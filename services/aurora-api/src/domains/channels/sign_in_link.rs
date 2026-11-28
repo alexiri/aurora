@@ -6,7 +6,6 @@
 use super::has_dm;
 use aurora_core::ApiError;
 use aurora_core::token::{self, TokenPrefix};
-use aurora_db::DbError;
 use aurora_db::repo::{channel_integrations as integrations, connectors, link_requests};
 use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
@@ -52,18 +51,19 @@ pub(crate) async fn make(
     let tok = token::generate(TokenPrefix::Invitation);
     let hash = token::hash(tok.expose());
     let made = match r.throttle_secs {
-        Some(throttle) => link_requests::insert_throttled(
-            conn,
-            r.integration_id,
-            r.platform_user_ref,
-            &hash,
-            LINK_TTL_SECS,
-            throttle,
-            r.email_hint,
-            r.display_name,
-        )
-        .await
-        .map_err(DbError::from)?,
+        Some(throttle) => {
+            link_requests::insert_throttled(
+                conn,
+                r.integration_id,
+                r.platform_user_ref,
+                &hash,
+                LINK_TTL_SECS,
+                throttle,
+                r.email_hint,
+                r.display_name,
+            )
+            .await?
+        }
         None => Some(
             link_requests::insert(
                 &mut *conn,

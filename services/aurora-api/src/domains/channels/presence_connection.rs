@@ -67,24 +67,6 @@ fn same_server(server: Option<String>, tenant_ref: &str) -> bool {
     server.is_some_and(|s| Some(s) == normalize_server(tenant_ref))
 }
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod server_tests {
-    use super::*;
-
-    /// Two addresses nobody can read are not the same server: no token is sent on that.
-    #[test]
-    fn an_unreadable_address_matches_nothing() {
-        let git = || normalize_server("https://git.test");
-        assert!(same_server(git(), "https://GIT.test:443/"));
-        assert!(!same_server(git(), "https://other.test"));
-        assert!(!same_server(git(), "git.test"));
-        assert!(!same_server(None, "https://git.test"));
-        assert!(!same_server(None, "git.test"));
-        assert!(!same_server(normalize_server("http://git.test"), ""));
-    }
-}
-
 /// The server of an app host and its base path.
 pub fn server_of(host: &str, base_path: Option<&str>) -> Option<String> {
     normalize_server(&format!("https://{host}{}", base_path.unwrap_or("")))
@@ -869,4 +851,22 @@ pub async fn option_spec(
         method_id: spec.method_id,
         candidates,
     }))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod server_tests {
+    use super::*;
+
+    /// Two addresses nobody can read are not the same server: no token is sent on that.
+    #[test]
+    fn an_unreadable_address_matches_nothing() {
+        let git = || normalize_server("https://git.test");
+        assert!(same_server(git(), "https://GIT.test:443/"));
+        assert!(!same_server(git(), "https://other.test"));
+        assert!(!same_server(git(), "git.test"));
+        assert!(!same_server(None, "https://git.test"));
+        assert!(!same_server(None, "git.test"));
+        assert!(!same_server(normalize_server("http://git.test"), ""));
+    }
 }

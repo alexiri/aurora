@@ -772,12 +772,11 @@ async fn an_organization_account_limited_to_reading_backs_no_presence() {
         )
         .await;
     assert!(s == 200 || s == 201, "{s} {v}");
-    let (connection, limit): (Uuid, Option<String>) = sqlx::query_as(
-        "SELECT id, limit_level FROM app_connections WHERE workspace_id IS NULL",
-    )
-    .fetch_one(w.m.h.pool())
-    .await
-    .unwrap();
+    let (connection, limit): (Uuid, Option<String>) =
+        sqlx::query_as("SELECT id, limit_level FROM app_connections WHERE workspace_id IS NULL")
+            .fetch_one(w.m.h.pool())
+            .await
+            .unwrap();
     assert_eq!(limit.as_deref(), Some("read"));
     let pool = w.m.h.pool().clone();
     let limit_to = |level: &'static str| {
@@ -803,7 +802,10 @@ async fn an_organization_account_limited_to_reading_backs_no_presence() {
         "{v}"
     );
     let said = v["error"]["message"].as_str().unwrap();
-    assert!(said.contains("organization limits this account to reading"), "{said}");
+    assert!(
+        said.contains("organization limits this account to reading"),
+        "{said}"
+    );
     assert!(checks.is_empty(), "the token went nowhere: {checks:?}");
     // It is not offered either.
     let (s, options) = w
@@ -815,18 +817,29 @@ async fn an_organization_account_limited_to_reading_backs_no_presence() {
         )
         .await;
     assert_eq!(s, 200, "{options}");
-    assert!(!options.to_string().contains(&connection.to_string()), "{options}");
+    assert!(
+        !options.to_string().contains(&connection.to_string()),
+        "{options}"
+    );
 
     limit_to("act").await;
     let (s, v, _) = w.attach(agent, existing, account(ACCOUNT)).await;
     assert_eq!(s, 201, "{v}");
     let presence: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    assert!(w.served_presence(presence).await.get("credentials").is_some());
+    assert!(
+        w.served_presence(presence)
+            .await
+            .get("credentials")
+            .is_some()
+    );
     // Limited afterwards: the host loses the token and cannot write one back.
     limit_to("read").await;
     let served = w.served_presence(presence).await;
     assert!(served.get("credentials").is_none(), "{served}");
-    assert_eq!(served["status_reason"], "connection_unavailable", "{served}");
+    assert_eq!(
+        served["status_reason"], "connection_unavailable",
+        "{served}"
+    );
     let (s, v) = w.write_back(w.replica, connection, 1).await;
     assert_eq!(
         (s, v["error"]["code"].as_str()),
@@ -868,11 +881,7 @@ async fn backed_presences_name_only_agents_the_caller_may_see() {
         .await;
     assert_eq!(s, 201, "{v}");
     let elsewhere = w.m.h.workspace(w.org).await;
-    let secret = w
-        .m
-        .h
-        .hosted_agent(w.org, elsewhere, "secretproject")
-        .await;
+    let secret = w.m.h.hosted_agent(w.org, elsewhere, "secretproject").await;
     sqlx::query(
         "INSERT INTO channel_presences (id, agent_id, integration_id, mode, platform_user_ref, \
          handle, status, connection_id) VALUES ($1,$2,$3,'dedicated','u-other','other','active',$4)",
@@ -896,10 +905,7 @@ async fn backed_presences_name_only_agents_the_caller_may_see() {
         }
         assert_eq!(s, 200, "{path}: {v}");
         let backed = backed_names(&v);
-        assert!(
-            !backed.contains(&"secretproject".to_owned()),
-            "{path}: {v}"
-        );
+        assert!(!backed.contains(&"secretproject".to_owned()), "{path}: {v}");
         if path.contains(&connection.to_string()) {
             assert_eq!(backed, vec!["rex".to_owned()], "{path}: {v}");
         }
@@ -926,9 +932,12 @@ fn backed_names(v: &Value) -> Vec<String> {
         Value::Object(o) => {
             for (k, x) in o {
                 if k == "backs_presences" {
-                    out.extend(x.as_array().into_iter().flatten().filter_map(|p| {
-                        p["agent"]["name"].as_str().map(str::to_owned)
-                    }));
+                    out.extend(
+                        x.as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|p| p["agent"]["name"].as_str().map(str::to_owned)),
+                    );
                 } else {
                     out.extend(backed_names(x));
                 }

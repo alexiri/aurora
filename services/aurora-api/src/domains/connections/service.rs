@@ -151,7 +151,12 @@ pub async fn visible_backing(
     connections: &[Uuid],
 ) -> Result<Vec<BackingPresence>, ApiError> {
     let all = aurora_db::repo::channel_presences::backed_by(&state.pool, connections).await?;
-    if all.is_empty() || caller.org(state, org).await.is_ok_and(|a| a.role.is_admin()) {
+    if all.is_empty()
+        || caller
+            .org(state, org)
+            .await
+            .is_ok_and(|a| a.role.is_admin())
+    {
         return Ok(all);
     }
     let mut seen: HashMap<Uuid, bool> = HashMap::new();

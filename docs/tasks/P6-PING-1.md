@@ -375,14 +375,66 @@ the `agent_text` unit tests and conformance `s22`–`s24`.
 - Host access, write-back (compare-and-set under `aurora:refresh:<id>`, critical audit in its transaction) and the
   all-or-nothing attach: proofs above. Tracker tokens are copied into correlated ops only as a sealed reference,
   opened at claim.
-- The log canary covers the attach, the connector's config poll and the connection read, not the write-back (its
-  test checks the audit row and stored rows).
+- The log canary covers the attach, the connector's config poll, the connection read and (after the review) the
+  token write-back.
+- **Left as built, the inverted capability report** (managed connectors only). A connector's
+  `credentials.validate` report can switch a capability its manifest offers off, never on. For most capabilities
+  off is the stricter reading (`dm: false` included). For `open_spaces` it is the looser one: an integration whose
+  report switches it off is treated as chat (a shared bot and space bindings become possible, narration cards are
+  posted, threads collapse without `threads`). The trackers are managed built-in connectors, whose code is trusted
+  for this.
+- Cards (approval, reach, pickers) build their own posts, not through the gate in `send::post`. None carries a
+  sign-in link; the reach card is already skipped without a private channel.
 
 **For the reviewer and the next lanes.**
-- With the placeholder now edited into the answer, a failed `message.update` (for example, a person deleted the
-  "Working…" comment) leaves that first part on the dashboard only; there is no second post. The Jira lane's
-  restricted-visibility rule depends on never posting anew without the visibility.
+- A failed placeholder edit is now posted anew (see below). The repost can arrive after the answer's later parts,
+  and after claims that all lapsed it can repeat an edit that did land. The Jira lane relies on the repost carrying
+  the same `reply_to`: it must refuse a `reply_to` whose comment is gone.
 - The retry does not buffer more than before for any other connection; for a `fields` connection a body of a
   declared size within the limit is now read in full before it is sent.
 - P6-PING-4 reads `sso_username_seen`, `PresenceOption.can_attach` and `connection`, `Connection.token` and
-  `backs_presences`, and the two attention kinds.
+  `backs_presences`, and the two attention kinds. New refusal it shows: 422 `presence_connection_read_only`.
+
+### Security review fixes (2026-11-28)
+The Opus review of `cf28832e` found no security MUST: SEC-175 and SEC-176 hold as built. One commit each, each
+with a test seen failing first.
+- **MUST 1, the lost answer.** The placeholder's `message.update` keeps the whole post under a payload key the
+  claim never hands out; any terminal failure, reported or by lapsed claims, queues it as `message.post`
+  `answer-repost:<turn>`. The fake refuses a `reply_to` whose comment is deleted.
+  `a_failed_placeholder_edit_is_posted_anew`; `fake.rs::a_restricted_comments_placeholder_keeps_its_visibility_as_the_answer`.
+- **SHOULD 1, D-519(k).** An organization account limited to `read` backs no presence: 422
+  `presence_connection_read_only`; not offered, not served, no write-back.
+  `an_organization_account_limited_to_reading_backs_no_presence`.
+- **SHOULD 2, unreadable servers.** One strict comparison (`same_server`) for all three checks.
+  `an_unreadable_address_matches_nothing`, `two_unreadable_server_addresses_do_not_match` (before: 500).
+- **SHOULD 3, no sign-in link without DMs.** One minting function (`channels/sign_in_link.rs`) for the inbox, the
+  `link` command, card clicks and `link-start` (403 `sign_in_link_unavailable`); `send::post` queues nothing for one
+  person without a private channel; the agent's message tool to a person is refused.
+  `without_a_private_channel_there_is_no_sign_in_link_by_any_route`.
+- **SHOULD 4.** `20261201000297` adds the actor-kind check `NOT VALID`.
+  `audit_actor_kind_migration`. `20261201000287`, whose comment says this would not help, is merged and left
+  byte for byte (a migration's checksum).
+- **A second username link.** A partial unique index in `20261201000296`: one `sso_username` link per person and
+  integration. `a_username_links_only_the_one_active_member_who_has_it`.
+- **Write-back account.** The connect method's probe runs with the rotated token and must read the stored account
+  (422 `presence_account_mismatch` / `credentials_invalid`, 503 `credential_check_failed`).
+  `a_rotated_token_of_another_account_is_refused`. It runs under the credential lock, outside any transaction.
+- **Turn context.** The tagged item's title is said to be untrusted. `the_turn_context_of_a_tag_names_the_item_and_the_server`.
+- **History.** Every read sends `before` = the tagging message (not for a tag on the item itself), so later
+  messages are never shown as earlier. `every_tag_reads_what_was_written_since_the_last_one`,
+  `mid_thread_mention_adds_untrusted_context_block`, conformance `s23`.
+- **Owner e-mail and push** name the linked person's Aurora name.
+  `a_member_without_access_asks_its_owners_by_mail_and_nothing_is_posted`.
+- **`backs_presences`** lists agents of workspaces the caller has access to; the organization's owners and admins,
+  who administer every agent, see all. A refused delete (`connection_in_use`) still names the agent: it needs the
+  right to remove the account. `backed_presences_name_only_agents_the_caller_may_see`.
+- **Two earlier tests now proven by sabotage**, nothing sabotaged committed (`services/aurora-api/src` identical to
+  the last commit afterwards): with the connection's status check removed
+  `the_host_gets_no_token_when_any_condition_fails` failed (the disabled account's token was served); with the
+  token logged in the write-back, and separately in the attach,
+  `a_pasted_token_makes_the_connection_grant_and_presence_at_once` failed on the captured line. The canary now
+  covers the write-back.
+
+**Tests run for these** (`scripts/dev/test.sh p6ping1`): `aurora-api` over the affected filters 597 passed;
+conformance 25, fake 7, Mattermost 126, `aurora-db` (the new migration test, schema, order, deletion) 7; the four
+web drift guards 25. Clippy on the touched crates, format, the schema extract and the guards at the final commit.
