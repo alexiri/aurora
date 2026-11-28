@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import { Button } from "@/components/ui/button";
 import { usePatchOnboarding } from "@/lib/api/onboarding";
+import { writeUrl } from "@/lib/url-state";
 import { cn } from "@/lib/utils";
 
 import { TOUR_EVENT } from "./tour-events";
@@ -109,7 +110,7 @@ export function Tour({ setNavOpen }: { setNavOpen: (open: boolean) => void }) {
     const url = new URL(window.location.href);
     if (url.searchParams.get("tour") === "1") {
       url.searchParams.delete("tour");
-      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      writeUrl(url);
       start();
     }
     return () => {

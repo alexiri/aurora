@@ -15,6 +15,7 @@ import { useChannelLinkPreview, useConfirmChannelLink, useDmDefaultOptions } fro
 import { useSession } from "@/lib/api/queries";
 import { isUnauthorized, loginUrl } from "@/lib/auth/use-unauthorized-redirect";
 import { wsRoutes } from "@/lib/routes";
+import { writeUrl } from "@/lib/url-state";
 
 import { personName } from "@/lib/workspace-name";
 import { channelError } from "./shared";
@@ -25,7 +26,7 @@ const STORE = "aurora.channel-link-token";
 /** Remove the single-use token from the address bar (and history entry). */
 function stripToken() {
   try {
-    window.history.replaceState(window.history.state, "", PATH);
+    writeUrl(PATH);
   } catch {
     // ignore
   }

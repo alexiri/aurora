@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Field, inputClass } from "@/components/ui/field";
 import { LoadMore } from "@/components/ui/load-more";
 import { Select } from "@/components/ui/select";
+import { writeUrl } from "@/lib/url-state";
 import { cn } from "@/lib/utils";
 import { useActivity } from "@/lib/api/approvals";
 import { useAgents } from "@/lib/api/queries";
@@ -58,7 +59,7 @@ export function ActivityView({ wsId, base }: { wsId: string; base: string }) {
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("agent", id);
     else url.searchParams.delete("agent");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    writeUrl(url);
   };
   const [kind, setKind] = useState<ActivityKind | "">("");
   const [outcome, setOutcome] = useState<ActivityOutcome | "">("");

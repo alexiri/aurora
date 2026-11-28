@@ -1050,22 +1050,32 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     under the tool group (which stays, as the record of the call); at most
     570 px wide, the actions wrapping under the text when there is no room.
     The words come from the event; nothing is read from tool names or results.
-    - **Saved** (a neutral card with a bookmark tile): "<Agent> remembered", the
-      title, one line of the content (wrapping on a phone), **View** and
-      **Undo**. **View** opens `?tab=memory&memory=<key>` for people who may
+    - **Saved** (a neutral card with a bookmark tile): headed "<Agent> saved a
+      new memory" when the event's `created` is true, otherwise "<Agent>
+      updated a memory" (D-521; the group's accessible name adds ": <title>"),
+      then the title, one line of the content (wrapping on a phone), **View**
+      and **Undo**. **View** opens `?tab=memory&memory=<key>` for people who may
       read the agent's memories (own access to the workspace, or emergency read
-      access). **Undo** is for people who may edit the agent (own access): a
-      created memory is deleted, a changed one restored to
-      `previous_revision`; the card then reads "Undone · **Redo**" and a toast
-      confirms. A restore brings a changed memory back; deleting a memory takes
+      access), after any earlier navigation. **Undo** is for people who may edit
+      the agent (own access): a created memory is deleted, a changed one
+      restored to `previous_revision`; the card then reads "Undone · **Redo**"
+      and a toast confirms. The buttons show **Undo** and **Redo**; their
+      tooltips and toasts say what they do:
+
+      | | Undo tooltip (accessible name) | Toast after Undo | Redo tooltip |
+      |---|---|---|---|
+      | created | "Delete this memory" ("Undo: delete this memory") | "Memory deleted" | "Save this memory again" |
+      | changed | "Put back the earlier version" ("Undo: put back the earlier version") | "Earlier version restored" | "Put back <Agent>'s version" |
+
+      After a Redo the toast says "Memory saved again". A restore brings a changed memory back; deleting a memory takes
       its revisions along, so Redo of a created one writes it again (it then
       reads as added by that person). The memory is read again at the click,
       and when it is no longer what the card saved (a later revision, another
       memory under the key, or none) the button reads **Changed since**,
       disabled, with the reason under the text: a newer edit is never
       overwritten.
-    - **Refused** (an amber card): "<Agent> tried to remember this but
-      couldn't", the event's `message` followed by "What it wanted to add:" and
+    - **Refused** (an amber card): "<Agent> couldn't save this memory" (also
+      the folded line), the event's `message` followed by "What it wanted to add:" and
       the preview; **Save it yourself** (people who may edit the agent) and
       **Dismiss**. Save it yourself opens the Memory page: for a locked memory,
       that memory in edit mode with the text appended; otherwise the new-memory

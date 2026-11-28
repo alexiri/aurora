@@ -13,6 +13,7 @@ import { SkeletonRows } from "@/components/ui/skeleton";
 import { useMemories, useMemorySearch, type MemorySearchHit } from "@/lib/api/memory";
 import { useMe } from "@/lib/api/queries";
 import { clearMemoryDraft, peekMemoryDraft } from "@/lib/chat/memory-draft";
+import { writeUrl } from "@/lib/url-state";
 
 import { MemoryEditor } from "./memory-editor";
 import { MemoryHistory } from "./memory-history";
@@ -56,7 +57,7 @@ function writeAddress(key: string | null, history: boolean) {
   else url.searchParams.delete("memory");
   if (key && history) url.searchParams.set("history", "1");
   else url.searchParams.delete("history");
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  writeUrl(url);
 }
 
 type Form = { kind: "new" } | { kind: "edit"; key: string } | null;
@@ -83,12 +84,15 @@ export function MemoryTab({
   const [selected, setSelected] = useState<string | null>(() => read("memory"));
   const [historyOpen, setHistoryOpen] = useState(() => read("history") === "1");
   // A link that only changes `?memory=` (a "View" elsewhere on the page) is followed. What this page writes itself comes
-  // back through the router too, and is not a link: while searching it must not replace the memory that Clear restores.
+  // back through the router too (`writeUrl`), and is not a link: while searching it must not replace the memory that
+  // Clear restores. `ownKey` is the key the address is expected to show; once the router has shown another, an earlier
+  // write no longer counts, or a link back to that memory would be taken for it.
   const routerKey = params.get("memory");
   const [lastRouterKey, setLastRouterKey] = useState(routerKey);
   const [ownKey, setOwnKey] = useState(routerKey);
   if (routerKey !== lastRouterKey) {
     setLastRouterKey(routerKey);
+    setOwnKey(routerKey);
     if (routerKey && routerKey !== ownKey && routerKey !== selected) {
       setSelected(routerKey);
       setHistoryOpen(params.get("history") === "1");

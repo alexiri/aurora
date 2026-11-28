@@ -36,6 +36,7 @@ import { useMe } from "@/lib/api/queries";
 import { newIdempotencyKey } from "@/lib/chat/idempotency";
 import { markStopped, useStoppedTurns } from "@/lib/chat/stopped";
 import { classifySend, followupSignal, sendNowFailures, type TranscriptState } from "@/lib/chat/transcript";
+import { writeUrl } from "@/lib/url-state";
 
 import { ComposerChip, UploadChip } from "./attachments";
 import type { ReplyTarget } from "./chat-actions";
@@ -187,7 +188,7 @@ export function Composer({
     const url = new URL(window.location.href);
     if (!url.searchParams.has("draft")) return;
     url.searchParams.delete("draft");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    writeUrl(url);
   }, []);
 
   // The remembered `Aa` choice.

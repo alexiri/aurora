@@ -15,6 +15,7 @@ import { json, mockFetch } from "./support/api";
 vi.mock("next/navigation", () => ({
   useParams: () => ({ org: "acme", ws: "main" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (

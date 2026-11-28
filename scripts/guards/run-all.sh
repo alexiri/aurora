@@ -84,6 +84,9 @@ echo "== agent-content-advisory (SEC-91, SEC-150: the gateway, policy, hook host
 bash scripts/guards/agent-content-advisory.sh --self-test
 bash scripts/guards/agent-content-advisory.sh
 
+echo "== no-raw-history-write (FIX-301, D-521: web/src writes the address only through lib/url-state.ts writeUrl)"
+bash scripts/guards/no-raw-history-write.sh
+
 echo "== no-sqlx-test (FIX-255: #[sqlx::test] reads DATABASE_URL/.env past the test kit; banned)"
 python3 -I scripts/guards/no-sqlx-test.py --self-test
 python3 -I scripts/guards/no-sqlx-test.py

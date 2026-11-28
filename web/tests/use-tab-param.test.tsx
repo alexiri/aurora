@@ -47,6 +47,42 @@ describe("useTabParam", () => {
     expect(result.current[0]).toBe("instructions");
   });
 
+  // (FIX-301, D-521) View on a memory card: the router said `tab=memory`, the person clicked Chat, and the link to
+  // `tab=memory` was "no change" to a router that never heard of the click. The mock below does what Next's patch does.
+  it("a local setTab followed by a router value equal to the earlier router value switches", () => {
+    search = "tab=access";
+    window.history.replaceState({ __NA: true }, "", "/o/acme/w/main/agents/daneel?tab=access");
+    const original = window.history.replaceState.bind(window.history);
+    const patched = vi.spyOn(window.history, "replaceState").mockImplementation((data: unknown, unused: string, url?: string | URL | null) => {
+      if ((data as { __NA?: boolean } | null)?.__NA) return original(data, unused, url);
+      original({ __NA: true }, unused, url);
+      search = new URL(String(url), window.location.href).search.slice(1);
+    });
+    const { result, rerender } = renderHook(() => useTabParam(PAGES, "chat"));
+    act(() => result.current[1]("chat"));
+    rerender();
+    expect(result.current[0]).toBe("chat");
+    // The link's navigation: back to the value the router had before the click.
+    search = "tab=access";
+    rerender();
+    expect(result.current[0]).toBe("access");
+    patched.mockRestore();
+  });
+
+  // The router applies a write in a transition. A link followed before that has rendered is batched with it, so the
+  // router goes from the old address straight to the link's and never shows the tab the person clicked: only the rest
+  // of the query tells the two apart (Memory, then Chat, then View).
+  it("follows a link whose tab equals the router's last one when the router never showed the click in between", () => {
+    const { result, rerender } = renderHook(() => useTabParam(PAGES, "chat"));
+    act(() => result.current[1]("instructions"));
+    // The urgent render of the click: the router has not moved yet, and the click stands.
+    rerender();
+    expect(result.current[0]).toBe("instructions");
+    search = "tab=access&memory=grafana";
+    rerender();
+    expect(result.current[0]).toBe("access");
+  });
+
   it("follows the router from one valid tab to another while window.location still shows the old one (Try it in chat from Access)", () => {
     const { result, rerender } = renderHook(() => useTabParam(PAGES, "chat"));
     expect(result.current[0]).toBe("access");
