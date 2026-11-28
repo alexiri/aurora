@@ -14,6 +14,8 @@ import { useApp, useDeleteConnection, usePatchConnection } from "@/lib/api/apps"
 import { accountActions } from "@/lib/accounts";
 import { SendTestDialog } from "@/components/webhook/send-test-dialog";
 import { ValueInput } from "@/components/credentials/value-input";
+import { Notice } from "@/components/ui/notice";
+import { connectionInUseText, removeBlockedText } from "@/lib/channels";
 
 import { useOrg } from "@/lib/api/queries";
 
@@ -73,7 +75,11 @@ export function AccountMenu({
   const others = account.agents.filter((a) => a.agent.id !== agent?.id).map((a) => a.agent.name);
   const alsoRemovesFrom = others.length > 0 ? `Also removes it from ${others.join(", ")}` : "Nobody else uses it";
   const off = account.health.state === "disabled";
-  const error = patchConn.error ?? delConn.error ?? patchSecret.error ?? delSecret.error;
+  // (P6-PING-4, C-1185) An account an agent answers tags with stays until that agent is disconnected.
+  const backing = account.backs_presences?.[0];
+  const blocked = backing ? removeBlockedText(backing.agent.name, backing.integration_label) : null;
+  const inUse = connectionInUseText(delConn.error);
+  const error = patchConn.error ?? (inUse ? null : delConn.error) ?? patchSecret.error ?? delSecret.error;
   const renameError = isConn ? patchConn.error : patchSecret.error;
   const renameBusy = isConn ? patchConn.isPending : patchSecret.isPending;
   // A turned-off account runs nothing and an expired sign-in is fixed by Reconnect: there is nothing to test.
@@ -117,10 +123,10 @@ export function AccountMenu({
               </span>
             </MenuItem>
           ) : null}
-          <MenuItem className="text-danger-ink" onSelect={() => setRemoving(true)}>
+          <MenuItem className="text-danger-ink" disabled={!!blocked} onSelect={() => setRemoving(true)}>
             <span>
               {agent ? "Delete account…" : "Remove"}
-              {agent ? <span className="block text-xs text-muted">{alsoRemovesFrom}</span> : null}
+              {blocked ? <span className="block text-xs text-ink-2">{blocked}</span> : agent ? <span className="block text-xs text-muted">{alsoRemovesFrom}</span> : null}
             </span>
           </MenuItem>
         </MenuContent>
@@ -204,7 +210,13 @@ export function AccountMenu({
           if (isConn) delConn.mutate(account.ref.id, done);
           else delSecret.mutate(undefined, done);
         }}
-      />
+      >
+        {inUse ? (
+          <Notice tone="danger" role="alert">
+            {inUse}
+          </Notice>
+        ) : undefined}
+      </ConfirmDialog>
     </>
   );
 }

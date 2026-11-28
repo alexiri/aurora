@@ -46,7 +46,7 @@ const presence = {
 };
 const option = {
   integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "@daneel on chat.example.com",
-  modes: ["shared"], presence_setup: {}, attached: false,
+  modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false,
 };
 const spaces = {
   items: [

@@ -32,6 +32,7 @@ import { KeyCheckLine } from "./key-check";
 import { AccountMenu } from "./account-menu";
 import { TechnicalDetails } from "@/components/ui/technical-details";
 import { ConnectionDetails } from "./connection-details";
+import { RenewalLine } from "./renewal-line";
 
 /** One agent's entry in "who can use it": opens the access choice and **Remove access** (`14 §1`). */
 /** "Bob's workspace" for an agent's workspace, read from the organization's workspace list (a personal one carries its owner). */
@@ -232,6 +233,8 @@ export function AccountRow({
             />
           ) : null}
           {account.status_reason === "instance_deleted" && account.health.state === "disabled" ? <InstanceRemoved orgId={orgId} /> : null}
+          {/* (P6-PING-4, C-1187) How its token renews, and who answers tags with it. */}
+          <RenewalLine token={account.token} backs={account.backs_presences} />
           {test.isPending ? <p className="text-sm text-muted" role="status">Testing…</p> : null}
           {/* (P5-WEBHOOK-4, C-913) An Outgoing webhook: its host and limit, Edit and Send test, for those who manage it. */}
           {account.app?.app_id === "webhook" && account.ref.type === "connection" && account.can.manage ? (

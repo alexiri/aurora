@@ -21,6 +21,10 @@ import { CardGrid, CardGridSkeleton } from "@/components/ui/card-grid";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { showUndoToast } from "@/components/ui/undo-toast";
 import { accountKeys, useAccounts, type Account } from "@/lib/api/accounts";
+import { channelKeys } from "@/lib/api/channels";
+import { api, ApiError } from "@/lib/api/client";
+import { channelError } from "@/components/channels/shared";
+import { unwrap } from "@/lib/api/unwrap";
 import { useAgentAiKeys } from "@/lib/api/agent-ai-keys";
 import { useGrantSecretToAgent } from "@/lib/api/credential-grants";
 import { errorMessage } from "@/lib/api/errors";
@@ -215,6 +219,25 @@ export function AccountsList({
     void qc.invalidateQueries({ queryKey: appKeys.connections(scope) });
   }, [qc, scope]);
   useConnectChannel(refresh);
+  // (P6-PING-4, C-1187) After a new token, the agents that answer tags with the account take it up by themselves. One
+  // that cannot is named with why: only the role refusal says an owner of its workspace has to do it.
+  const [stillOff, setStillOff] = useState<{ id: string; agent: string; error: unknown }[]>([]);
+  const reattachBacked = useCallback(
+    async (a: Account) => {
+      const failed: { id: string; agent: string; error: unknown }[] = [];
+      for (const p of a.backs_presences ?? []) {
+        try {
+          await unwrap(api.POST("/v1/presences/{id}/reattach", { params: { path: { id: p.id } }, body: {} }));
+        } catch (error) {
+          failed.push({ id: p.id, agent: p.agent.name, error });
+        }
+        void qc.invalidateQueries({ queryKey: channelKeys.presences(p.agent.id) });
+      }
+      setStillOff(failed);
+      refresh();
+    },
+    [qc, refresh],
+  );
   const who = useWhoCan(
     scope.kind === "workspace" ? { workspaceId: scope.id } : { orgId: scope.id },
     scope.kind === "workspace" ? "workspace_owner" : "org_admin",
@@ -281,6 +304,13 @@ export function AccountsList({
   return (
     <div className="space-y-4">
       {banner}
+      {stillOff.map((f) => (
+        <Notice key={f.id} tone="pending" role="status">
+          {f.error instanceof ApiError && f.error.code === "presence_attach_owner_only"
+            ? `The new token is saved, but ${f.agent} didn't start listening again. An owner of the agent's workspace can replace the token from the agent's chats.`
+            : `The new token is saved, but ${f.agent} didn't start listening again: ${channelError(f.error)}`}
+        </Notice>
+      ))}
       {reconnecting && !reconnectOk ? (
         <Notice tone="pending" role="status">
           {!target
@@ -420,6 +450,7 @@ export function AccountsList({
           orgScope={scope.kind === "organization"}
           orgId={orgId}
           reconnect={target.ref.id}
+          onReconnected={() => void reattachBacked(target)}
           onClose={() => {
             setReconnecting(null);
             refresh();

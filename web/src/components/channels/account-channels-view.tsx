@@ -14,6 +14,7 @@ import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/unwrap";
 import { useDmDefaultOptions, useDmDefaults, useMyChannelLinks, useMyChatPlatforms, useSetDmDefault, useUnlinkMine } from "@/lib/api/channels";
 import { useSession } from "@/lib/api/queries";
+import { linkMethodLabel } from "@/lib/channels";
 
 import { MutationError } from "./shared";
 
@@ -171,7 +172,7 @@ export function AccountChannelsView() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
                     <span className="font-medium text-ink">{l.tenant_label}</span>
                     <code className="font-mono text-xs text-ink-2">{l.platform_user_ref}</code>
-                    <span className="text-xs text-muted">{l.method.replace(/_/g, " ")}</span>
+                    <span className="text-xs text-muted">{linkMethodLabel(l.method)}</span>
                     <Button
                       variant="outline"
                       size="sm"
