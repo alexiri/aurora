@@ -425,7 +425,9 @@ baseline_allowlist = [ { host = "pypi.org" }, { host = "files.pythonhosted.org" 
                        { host = "registry.npmjs.org" }, { host = "rubygems.org" },
                        { host = "index.rubygems.org" }, { host = "github.com" },
                        { host = "codeload.github.com" }, { host = "*.githubusercontent.com" },
-                       { host = "conda.anaconda.org" } ]   # conda-forge, for pixi (11 §Sandbox image)
+                       # conda-forge only, for pixi (11 §Sandbox image): without the path,
+                       # every channel on the host passes, Anaconda's licensed ones too
+                       { host = "conda.anaconda.org", path = "/conda-forge/**" } ]
 ```
 
 Built-in `known_llm_hosts` (maintained with releases): `api.openai.com`,
@@ -477,7 +479,8 @@ override changes nothing else (same package list, same labels, same tag scheme
 internal mirror of `https://conda.anaconda.org/conda-forge` (Artifactory, Nexus or a prefix.dev
 mirror). It takes a plain `http(s)` URL without credentials (the agent can read the file), is
 rendered into the image's `/etc/pixi/config.toml` under `[mirrors]`, and changes nothing else.
-The mirror's host then belongs on the egress allow-list in place of `conda.anaconda.org`. pixi
+The mirror's host then belongs on the egress allow-list in place of `conda.anaconda.org`, with a
+path that covers only the mirrored channel. pixi
 uses the sharded index of a mirror that has one and the full `repodata.json` of one that has none.
 At scale a nearby mirror saves the gateway's download and TLS-interception cost of every first use.
 The mirror is a default like the channel list: an agent's own configuration can replace it, and the
