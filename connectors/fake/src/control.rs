@@ -335,6 +335,9 @@ struct InjectMessage {
     /// a redelivery: the platform message is not duplicated.
     #[serde(default)]
     message_ref: Option<String>,
+    /// (`open_spaces` mode) A restricted comment: `{"type", "value"}`.
+    #[serde(default)]
+    visibility: Option<Value>,
 }
 
 async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
@@ -439,6 +442,7 @@ async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
                 reactions: vec![],
                 at: now(),
                 reply_to: None,
+                visibility: m.visibility.clone(),
             });
         }
         (payload, message_ref)

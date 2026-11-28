@@ -51716,6 +51716,10 @@
               }
             ]
           },
+          "sso_username_seen": {
+            "type": "boolean",
+            "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
+          },
           "status": {
             "$ref": "#/components/schemas/IntegrationStatus"
           },
@@ -64940,6 +64944,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "sso_username_seen": {
+                  "type": "boolean",
+                  "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
                 },
                 "status": {
                   "$ref": "#/components/schemas/IntegrationStatus"

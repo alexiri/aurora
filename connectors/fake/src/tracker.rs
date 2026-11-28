@@ -62,6 +62,7 @@ impl Platform {
                 reactions: vec![],
                 at: now(),
                 reply_to: None,
+                visibility: None,
             });
         }
     }

@@ -7,7 +7,8 @@ use aurora_channels::{Capability, CapabilitySet, Content};
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_protocol::connector::{
-    MentionSpeaker, MessagePostOp, OutFile, ReactionOp, Sender, Space, StatusOp, Target,
+    MentionSpeaker, MessagePostOp, MessageUpdateOp, OutFile, ReactionOp, Sender, Space, StatusOp,
+    Target,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -386,6 +387,25 @@ pub async fn status(
         text: (kind == "status.set").then(|| "Working…".to_owned()),
     })?;
     enqueue_kind(conn, ctx, kind, sender, payload, dedupe).await
+}
+
+/// `message.update`: new content for a message the sender posted.
+pub async fn update(
+    conn: &mut PgConnection,
+    ctx: &Ctx,
+    sender: &Sender,
+    space_ref: &str,
+    message_ref: &str,
+    content: &Content,
+    dedupe: String,
+) -> Result<Uuid, ApiError> {
+    let payload = to_value(&MessageUpdateOp {
+        space_ref: space_ref.to_owned(),
+        message_ref: message_ref.to_owned(),
+        sender: sender.clone(),
+        content: to_value(content)?,
+    })?;
+    enqueue_kind(conn, ctx, "message.update", sender, payload, dedupe).await
 }
 
 /// `message.delete`.

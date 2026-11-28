@@ -435,6 +435,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     }
 
     // 11. Receipt.
+    let door = door_of(link.id, &m, tag.as_ref());
     receipt(
         &ctx,
         &mut conn,
@@ -442,6 +443,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         &m,
         reply_thread,
         &row.event_id,
+        crate::domains::channels::mirror::reply_to_door(&door, &link.kind),
     )
     .await?;
     Ok(outcome(if already { "duplicate" } else { "turn_created" }))
@@ -1226,6 +1228,7 @@ async fn receipt(
     m: &MessagePosted,
     thread: &str,
     event_id: &str,
+    reply: Option<send::ReplyTo>,
 ) -> Result<(), InboxError> {
     use aurora_channels::capability::SeenReceipt;
     let key = format!("receipt:{event_id}");
@@ -1265,14 +1268,31 @@ async fn receipt(
             .retry()?;
         }
         SeenReceipt::PlaceholderPost => {
-            send::say(
+            // A redelivery after the placeholder became the answer posts no second one.
+            if channel_ops::by_dedupe_key(
+                &mut *conn,
+                &format!("placeholder-answered:{event_id}"),
+            )
+            .await
+            .retry()?
+            .is_some()
+            {
+                return Ok(());
+            }
+            // (C-1181) It replies to the same message as the answer that will replace it, so a
+            // connector can restrict it the way that message is restricted.
+            send::post(
                 conn,
                 ctx,
-                sender,
-                &m.space.reference,
-                thread,
-                "Working…",
-                format!("placeholder:{event_id}"),
+                send::Post {
+                    sender: sender.clone(),
+                    target: send::space_target(&m.space.reference, thread),
+                    content: Content::platform("Working…"),
+                    files: Vec::new(),
+                    ephemeral_to: None,
+                    dedupe: format!("placeholder:{event_id}"),
+                    reply,
+                },
             )
             .await
             .retry()?;

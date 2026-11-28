@@ -450,6 +450,13 @@ impl FakeConnector {
                 for (name, bytes) in downloads {
                     p.attachments.insert((message_ref.clone(), name), bytes);
                 }
+                // (C-1181) An answer never shows more people than its question did. Set when the
+                // comment is created: an edit keeps it.
+                let visibility = m
+                    .reply_to
+                    .as_ref()
+                    .and_then(|r| p.find(r))
+                    .and_then(|x| x.visibility.clone());
                 p.messages.push(PostedMessage {
                     message_ref: message_ref.clone(),
                     space_ref,
@@ -464,6 +471,7 @@ impl FakeConnector {
                     reactions: vec![],
                     at: now(),
                     reply_to: m.reply_to,
+                    visibility,
                 });
                 if p.failures.lose_results > 0 {
                     p.failures.lose_results -= 1;

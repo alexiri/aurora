@@ -9307,6 +9307,11 @@ export interface components {
             /** Format: uuid */
             org_id: string;
             shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+            /**
+             * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+             *     member of the organization has a username from the chosen sign-in service.
+             */
+            sso_username_seen?: boolean;
             status: components["schemas"]["IntegrationStatus"];
             status_reason?: string | null;
             tenant_label: string;
@@ -13579,6 +13584,11 @@ export interface components {
                 /** Format: uuid */
                 org_id: string;
                 shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+                /**
+                 * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+                 *     member of the organization has a username from the chosen sign-in service.
+                 */
+                sso_username_seen?: boolean;
                 status: components["schemas"]["IntegrationStatus"];
                 status_reason?: string | null;
                 tenant_label: string;

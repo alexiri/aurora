@@ -43,6 +43,11 @@ pub struct ChannelIntegration {
     /// reported by the connector.
     #[schema(value_type = Object)]
     pub config: serde_json::Value,
+    /// (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+    /// member of the organization has a username from the chosen sign-in service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sso_username_seen: Option<bool>,
     pub shared_bot: Option<SharedBotInfo>,
     pub status: IntegrationStatus,
     pub status_reason: Option<String>,

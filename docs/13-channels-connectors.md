@@ -504,7 +504,7 @@ must match the event's. The connector never interprets tokens.
 | `addressed` | (phase 6, P6-PINGS, C-1180) absent = `[]`: the connector never sends `item.addressed`; otherwise the reasons it may send |
 | `edits` | settle cards by posting a new short "settled" message |
 | `buttons` / `menus` / `text_input` | card shows a dashboard link, plus `approve <code>` / `deny <code>` commands when `commands` exists (code = first 8 base32 chars of the approval id) |
-| `reactions` | seen-receipt becomes a "Working…" placeholder post, deleted (or edited to the answer) when done; (phase 6, C-1184) where a refusal would be the `speak_no_evil` reaction (`dm: false`), it becomes plain silence. (P6-PINGS, C-1181, D-519(e)) Where `edits` exists the placeholder is **edited into the answer** (the answer's first post replaces its text; the rest follow as new posts) and the failure line replaces it the same way; without `edits` it is deleted when the answer posts |
+| `reactions` | seen-receipt becomes a "Working…" placeholder post, deleted (or edited to the answer) when done; (phase 6, C-1184) where a refusal would be the `speak_no_evil` reaction (`dm: false`), it becomes plain silence. (P6-PINGS, C-1181, D-519(e)) Where `edits` exists the placeholder is **edited into the answer** (the answer's first post replaces its text; the rest follow as new posts) and the failure line replaces it the same way; without `edits` it is deleted when the answer posts. (As built, P6-PING-1) The placeholder is posted with the answer's `reply_to` and `mention_speaker`; the edit is a `message.update`, so **the connector keeps what the placeholder was created with** (where it replies, who may see it). A placeholder still queued is dropped and the answer posted as usual; a placeholder that became the answer is never deleted |
 | `ephemeral` | DM the person, naming the space it concerns by its label ("In #general: …", "In your group message with Ann, Bob: …"; FIX-128, D-194): never by an internal id, and with no prefix at all when the notice goes to the DM it is about |
 | `native_status` | placeholder post as above. (Phase 5, FIX-158, D-319) Also the working indicator: when a turn of a chat thread goes `running` the core enqueues `status.set` (dedupe `working:<turn_id>`) to that thread link (a doorless turn: the latest link), and `status.clear` (`working-clear:<turn_id>`) before the turn's answer posts. A platform with `reactions` and `native_status` shows both: the 👀 at once, "is typing…" while the turn runs. No status op without the capability, none for web/API turns |
 
@@ -947,7 +947,8 @@ phase 1 (RFE-001) the sign-in link is the default and only automatic path**:
   sign-ins give usernames (its `username_claim`, `04 §OIDC`) and the connector sends the
   author's username (`author.handle` of `message.posted`, `actor.handle` of
   `item.addressed`; a connector that sends none links nobody); the settings say "No
-  member of <org> has a username from this sign-in service yet." while that is so. A
+  member of <org> has a username from this sign-in service yet." while that is so (the
+  integration's `sso_username_seen`, C-1183). A
   platform author whose username (the handle without its sigil) equals, compared
   case-insensitively and exactly (no trimming, no Unicode folding beyond ASCII case),
   the `user_identities.username` of **exactly one** user at that provider who is an

@@ -985,6 +985,86 @@ async fn the_sso_username_switch_is_validated_and_audited() {
     }
 }
 
+/// (C-1183) `sso_username_seen` says whether the switch can link anyone: absent while it is off,
+/// else whether an active member of this organization has a username from the chosen sign-in
+/// service.
+#[tokio::test]
+async fn the_integration_says_whether_a_member_has_a_username() {
+    let w = W::new().await;
+    let id = w.integration(&w.fake, "T1").await;
+    let path = format!("/v1/channel-integrations/{id}");
+    let seen = async || {
+        let (s, v) = w.call(&w.owner, Method::GET, &path, None).await;
+        assert_eq!(s, 200, "{v}");
+        let org = v["org_id"].as_str().unwrap().to_owned();
+        let (s, list) = w
+            .call(
+                &w.owner,
+                Method::GET,
+                &format!("/v1/orgs/{org}/channel-integrations"),
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{list}");
+        assert_eq!(
+            list["items"][0].get("sso_username_seen"),
+            v.get("sso_username_seen"),
+            "the list says what the item says"
+        );
+        v.get("sso_username_seen").cloned()
+    };
+    assert_eq!(seen().await, None);
+    let on = json!({"config": {"sso_username_autolink": true, "identity_provider": "dev"}});
+    let ((s, v), _) = tokio::join!(
+        w.call(&w.owner, Method::PATCH, &path, Some(on)),
+        w.serve(&w.fake, 1, |_| validate_ok("T1"))
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["sso_username_seen"], false, "{v}");
+    assert_eq!(seen().await, Some(json!(false)));
+    // A username from another sign-in service, and one of somebody outside the organization, do
+    // not count.
+    let identity = async |user: Uuid, provider: &str| {
+        sqlx::query(
+            "INSERT INTO user_identities (id, user_id, provider_id, subject, email_at_link, username) \
+             VALUES ($1, $2, $3, $4, 'j@x.test', 'jdoe')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user)
+        .bind(provider)
+        .bind(Uuid::now_v7().to_string())
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    };
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM org_members WHERE org_id = \
+         (SELECT org_id FROM channel_integrations WHERE id = $1) AND role = 'owner' LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let outsider: Uuid = Uuid::now_v7();
+    sqlx::query("INSERT INTO users (id, email, display_name) VALUES ($1, 'o@x.test', 'O')")
+        .bind(outsider)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    identity(owner, "other").await;
+    identity(outsider, "dev").await;
+    assert_eq!(seen().await, Some(json!(false)));
+    identity(owner, "dev").await;
+    assert_eq!(seen().await, Some(json!(true)));
+    let off = json!({"config": {"sso_username_autolink": false}});
+    let ((s, v), _) = tokio::join!(
+        w.call(&w.owner, Method::PATCH, &path, Some(off)),
+        w.serve(&w.fake, 1, |_| validate_ok("T1"))
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(seen().await, None);
+}
+
 #[tokio::test]
 async fn presence_no_shared_bot_and_unsupported_mode() {
     let w = W::new().await;

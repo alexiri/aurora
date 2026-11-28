@@ -1700,7 +1700,7 @@ async fn mirror_clears_placeholder_and_status() {
             .await
             .unwrap();
     assert_eq!(st, "dropped");
-    // Placeholder posted: deleted once the answer is out.
+    // Placeholder posted: with `edits` it becomes the answer (C-1181), and is not deleted.
     w.post(i, "p2", {
         let mut p = dm("U1", "q2", "B1");
         p["message_ref"] = json!("m2");
@@ -1712,9 +1712,37 @@ async fn mirror_clears_placeholder_and_status() {
         (None, json!({"outcome": "ok", "data": {"message_ref": if working { "PH1" } else { "A1" }, "thread_ref": ""}}))
     }).await;
     w.finish("done", Some("slow"), None).await;
+    let edits = w.ops("message.update").await;
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0]["message_ref"], "PH1");
+    assert_eq!(edits[0]["content"]["text"], "slow");
+    assert!(w.ops("message.delete").await.is_empty());
+    // Without `edits` a posted placeholder is deleted once the answer is out.
+    sqlx::query(
+        "UPDATE channel_integrations SET config = jsonb_set(config, '{_capabilities,edits}', 'false') WHERE id=$1",
+    )
+    .bind(i)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    w.serve(1, |_| {
+        (None, json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}))
+    })
+    .await;
+    w.post(i, "p3", {
+        let mut p = dm("U1", "q3", "B1");
+        p["message_ref"] = json!("m3");
+        p
+    })
+    .await;
+    w.serve(1, |_| {
+        (None, json!({"outcome": "ok", "data": {"message_ref": "PH2", "thread_ref": ""}}))
+    })
+    .await;
+    w.finish("done", Some("again"), None).await;
     let del = w.ops("message.delete").await;
     assert_eq!(del.len(), 1);
-    assert_eq!(del[0]["message_ref"], "PH1");
+    assert_eq!(del[0]["message_ref"], "PH2");
 }
 
 // ------------------------------------------- FIX-158: the receipt lives until the answer posts

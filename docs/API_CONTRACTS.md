@@ -3116,9 +3116,15 @@ body. No route here is ever an agent tool.
 - C-1181 **Context and reply** (P6-PING-1). `history.read` gains `after?: message_ref` (only messages after it, oldest
   first; without it an `open_spaces` connector returns the item's description first, as a message whose
   `message_ref` is the item's ref). `message.post` gains `reply_to?: message_ref` and `mention_speaker?: { handle }`,
-  set by the core only on an answer, failure line or frozen line of a thread-link turn, from the turn's source event
-  in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with `invalid`. **On every
-  platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
+  set by the core only on an answer, failure line, frozen line or "Working…" placeholder of a thread-link turn, from
+  the turn's source event in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with
+  `invalid`. **As built (P6-PING-1), the placeholder** (posted only where there is neither `reactions` nor
+  `native_status`, `13 §4.5`) carries the same `reply_to` and `mention_speaker` as the answer to come. Where the
+  platform has `edits` and the placeholder has been posted, the turn's first answer part or its failure line is a
+  `message.update` of it (with no `reply_to` of its own): **a connector keeps what the message was created with when
+  it edits it** (where it replies and who may see it; `27` relies on this for restricted comments), and the core never
+  deletes a placeholder that became the answer. A placeholder still queued is dropped and the answer posted as usual.
+  **On every platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
   `group` thread link reads context (the first without `after`, skipped when the tagging message starts the thread;
   later ones with `after = thread_links.history_after`, at most 20); `direct` links read none; `history_after` is set to
   the tagging message after the turn is created. `message.posted.author` gains `handle?` (C-1183). On `open_spaces`
@@ -3152,7 +3158,10 @@ body. No route here is ever an agent tool.
   active member of the integration's org whose identity at that provider has `lower(username) = lower(<platform
   username>)` → `user_links` row with `method: "sso_username"`, critical audit `user_link.create` `{ via:
   "sso_username", provider }`; otherwise no link. `UserLink.method` gains `"sso_username"`. Audit
-  `channel_integration.username_autolink_enable|disable` (critical).
+  `channel_integration.username_autolink_enable|disable` (critical). **As built (P6-PING-1):** `ChannelIntegration`
+  gains read-only `sso_username_seen?: boolean`, on every route that returns one (all org owner/admin): present only
+  while the switch is on; `true` when at least one active member of the integration's org has a username at the
+  configured provider. It backs the settings sentence of `13 §5.13` (P6-PING-4).
 - C-1184 **The refusal reaction** (P6-PING-1; D-493(b), D-519(e)). Neutral reaction name `speak_no_evil` (🙊). On an
   integration whose connector declares `dm: false` and `reactions`, an unlinked author or a linked one without access gets one
   `reaction.add` `{ emoji: "speak_no_evil" }` on the tagging message (or the item, for an `item.addressed` event

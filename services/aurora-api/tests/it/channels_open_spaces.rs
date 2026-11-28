@@ -508,6 +508,55 @@ async fn the_answer_and_the_failure_line_reply_to_the_tag_and_doorless_posts_do_
     );
 }
 
+/// Without reactions the receipt is a "Working…" comment. It replies to the tag like the answer
+/// does (the connector restricts it the way the tag was restricted), becomes the answer or the
+/// failure line where the platform has edits, and is then never deleted.
+#[tokio::test]
+async fn the_placeholder_replies_to_the_tag_and_becomes_the_answer() {
+    let (w, _) = tracker(json!({}), json!({"reactions": false})).await;
+    w.link(w.integ, "U1", w.member).await;
+    for (id, item, message, status) in [
+        ("c1", "grp/proj#1", "n1", "done"),
+        ("c2", "grp/proj#2", "n2", "failed"),
+    ] {
+        tag(&w, id, "message.posted", comment("U1", item, message, "hi")).await;
+        run_with_history(&w, 1, json!([])).await;
+        let placeholder = w.ops("message.post").await.pop().unwrap();
+        assert_eq!(placeholder["content"]["text"], "Working…");
+        assert_eq!(placeholder["reply_to"], message);
+        assert_eq!(placeholder["mention_speaker"]["handle"], "@ann");
+        w.serve(1, |_| {
+            let data = json!({"message_ref": format!("PH-{id}"), "thread_ref": ""});
+            (None, json!({"outcome": "ok", "data": data}))
+        })
+        .await;
+        w.finish(status, (status == "done").then_some("the answer"), None)
+            .await;
+        let updates = w.ops("message.update").await;
+        let last = updates.last().expect("the placeholder is edited");
+        assert_eq!(last["message_ref"], format!("PH-{id}"));
+        assert_eq!(last["space_ref"], "p1");
+        let said = last["content"]["text"].as_str().unwrap();
+        let expected = if status == "done" {
+            "the answer"
+        } else {
+            "Something went wrong"
+        };
+        assert!(said.contains(expected), "{said}");
+    }
+    assert_eq!(w.ops("message.update").await.len(), 2);
+    assert!(answer_posts(&w).await.is_empty(), "nothing else was posted");
+    // The sweep of open receipts leaves the answers alone.
+    sqlx::query("UPDATE channel_ops SET created_at = created_at - interval '1 day'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    aurora_api::domains::channels::mirror::sweep_orphan_receipts(w.h.pool())
+        .await
+        .unwrap();
+    assert!(w.ops("message.delete").await.is_empty());
+}
+
 #[tokio::test]
 async fn the_frozen_line_replies_to_the_tag() {
     let (w, a) = tracker(json!({}), json!({})).await;

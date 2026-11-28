@@ -213,6 +213,12 @@ once per 5 s each. The body is never read.
 | `presence.deprovision` | nothing on Jira: `ok` |
 | `presence.provision`, `spaces.list`, `space.members`, `status.*`, `user_token.verify` | `unsupported` |
 
+- **What the core sends** (C-1181, as built; this lane relies on it). The "Working…" placeholder is a
+  `message.post` with the same `reply_to` (and `mention_speaker`) as the answer to come, so the connector
+  takes the placeholder's visibility from that comment. The answer's first part, or the failure line, then
+  arrives as a `message.update` of the placeholder, with no `reply_to`: the connector **keeps the
+  visibility the placeholder was created with** when it edits it (a `PUT` sends the stored `visibility`
+  again, read from the comment if it does not hold it).
 - **Restricted comments** (D-495(e)). When the tagging comment has a `visibility` (a group or a project
   role), the placeholder and the answer copy it **verbatim** (`{ "type", "value" }`), so an answer never
   shows more people than the question did. The REST docs show `type: "role"`; `type: "group"` is not

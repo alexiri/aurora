@@ -52,6 +52,11 @@ pub struct PostedMessage {
     /// (C-1181) The message this post replies to, when the core set one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    /// (`open_spaces` mode) Who may see the comment (`{"type", "value"}`): a group or a project
+    /// role. `None` is everybody who sees the item. A reply takes the visibility of what it
+    /// answers when it is created, and an edit keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<serde_json::Value>,
 }
 
 /// (`open_spaces` mode) An issue or merge request. Its description is a message whose

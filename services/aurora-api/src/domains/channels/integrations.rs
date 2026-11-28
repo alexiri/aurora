@@ -15,6 +15,7 @@ use aurora_db::conflict_code;
 use aurora_db::repo::channel_integrations::{self as repo, IntegrationRow, NewIntegration};
 use aurora_db::repo::channel_ops;
 use aurora_db::repo::connectors;
+use aurora_db::repo::identities;
 use aurora_protocol::connector::CredentialsValidateResult;
 use aurora_secrets::{SecretRef, ValueSource};
 use serde_json::{Value, json};
@@ -24,8 +25,24 @@ const CONFIG_MAX: usize = 16 * 1024;
 const CREDENTIALS_MAX: usize = 64 * 1024;
 const TENANT_CONSTRAINT: &str = "channel_integrations_connector_id_tenant_ref_key";
 
-pub fn view(r: &IntegrationRow) -> ChannelIntegration {
+/// The integration as its administrators see it (every route that returns one requires them).
+async fn view_of(s: &AppState, r: &IntegrationRow) -> Result<ChannelIntegration, ApiError> {
+    let mut out = view(r);
+    if sso_autolink_on(&r.config) {
+        let provider = r
+            .config
+            .get("identity_provider")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        out.sso_username_seen =
+            Some(identities::any_member_username(&s.pool, provider, r.org_id).await?);
+    }
+    Ok(out)
+}
+
+fn view(r: &IntegrationRow) -> ChannelIntegration {
     ChannelIntegration {
+        sso_username_seen: None,
         id: r.id,
         org_id: r.org_id,
         connector_id: r.connector_id.clone(),
@@ -63,14 +80,18 @@ pub async fn list(
     c.org(s, org).await?.require_admin()?;
     let rows = repo::page_for_org(&s.pool, org, p.after_key(), p.fetch()).await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
+    let mut items = Vec::with_capacity(page.items.len());
+    for row in &page.items {
+        items.push(view_of(s, row).await?);
+    }
     Ok(Page {
-        items: page.items.iter().map(view).collect(),
+        items,
         next_cursor: page.next_cursor,
     })
 }
 
 pub async fn get(s: &AppState, c: &Caller, id: Uuid) -> Result<ChannelIntegration, ApiError> {
-    Ok(view(&load_admin(s, c, id).await?))
+    view_of(s, &load_admin(s, c, id).await?).await
 }
 
 fn invalid_field(path: &str, m: &str) -> ApiError {
@@ -479,7 +500,7 @@ pub async fn create(
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Integration vanished."))?;
-    Ok(view(&row))
+    view_of(s, &row).await
 }
 
 pub async fn patch(
@@ -638,7 +659,7 @@ async fn get_row(s: &AppState, id: Uuid) -> Result<ChannelIntegration, ApiError>
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Integration not found."))?;
-    Ok(view(&row))
+    view_of(s, &row).await
 }
 
 /// `DELETE /channel-integrations/{id}`: deprovisions dedicated presences (best effort), then
