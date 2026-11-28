@@ -44,10 +44,13 @@ use is the live check**; what it finds is recorded here with the date and the se
       "connection": { "app_id": "jira-dc", "method_id": "token",
                       "credential_field": "access_token", "account_metadata": "account" } } },
   "limits": { "message_max_chars": 30000, "writes_per_space_per_minute": 20 },
-  "public_callbacks": ["doorbell"]
+  "public_callbacks": ["doorbell"],
+  "doorbell": { "path": "/jira/doorbell/{integration_id}/{secret}", "secret_in": "path" }
 }
 ```
 
+- **`doorbell`** (`13 §3`, `§5.13`): the optional webhook's path; its address holds the
+  `doorbell_secret` the core makes, so the whole address is secret. It is shown once.
 - **`threads: false`**: Jira comments are flat. The thread is the issue: `thread_ref = "issue:<id>"`
   (the numeric id, so a moved issue keeps its thread; the key, such as `OPS-123`, is the label). The
   answer is a new comment that starts with `[~<speaker>]` (`13 §4.5`).

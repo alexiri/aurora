@@ -54,6 +54,10 @@ pub struct ConnectionRow {
     pub token_expires_at: Option<DateTime<Utc>>,
     pub token_renewal: Option<String>,
     pub token_renewal_reason: Option<String>,
+    /// (C-1190) `rotate_days_before` of the integration a presence using this connection is on
+    /// (30 when unset or not a whole number 1–180; the largest of several); null without one.
+    /// The only thing read of an integration's settings here.
+    pub token_rotate_days_before: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -62,7 +66,14 @@ const SELECT: &str = "SELECT c.id, c.org_id, c.workspace_id, c.app_id, c.package
     c.label, c.status, c.status_reason, c.scopes, c.requested_scopes, c.metadata, c.tenant_host, c.oauth_client_id, \
     c.connect_method, c.access, c.limit_level, c.instance_id, ai.host AS instance_host, ai.base_path AS instance_base_path, ai.label AS instance_label, \
     c.credentials_expires_at, c.connected_by, u.display_name AS connected_by_name, c.last_used_at, \
-    c.last_check_at, c.last_check_result, c.last_ok_at, c.last_error_at, c.last_error, c.last_test_at, c.last_test_result, c.token_expires_at, c.token_renewal, c.token_renewal_reason, c.created_at, c.updated_at FROM app_connections c LEFT JOIN users u ON u.id = c.connected_by \
+    c.last_check_at, c.last_check_result, c.last_ok_at, c.last_error_at, c.last_error, c.last_test_at, c.last_test_result, c.token_expires_at, c.token_renewal, c.token_renewal_reason, \
+    (SELECT max(CASE WHEN i.config->>'rotate_days_before' ~ '^[0-9]{1,3}$' \
+                     THEN CASE WHEN (i.config->>'rotate_days_before')::int BETWEEN 1 AND 180 \
+                               THEN (i.config->>'rotate_days_before')::int ELSE 30 END \
+                     ELSE 30 END) \
+       FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id \
+      WHERE p.connection_id = c.id) AS token_rotate_days_before, \
+    c.created_at, c.updated_at FROM app_connections c LEFT JOIN users u ON u.id = c.connected_by \
     LEFT JOIN app_instances ai ON ai.id = c.instance_id";
 
 pub async fn get<'e, E: PgExecutor<'e>>(

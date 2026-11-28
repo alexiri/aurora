@@ -1,6 +1,7 @@
 //! Integration setup and lifecycle (docs/13 §5.8; C-33).
 
 use super::deprovision;
+use super::doorbell;
 use super::dto::*;
 use super::presences;
 use super::{capability_enabled, map_correlated, object_field};
@@ -350,7 +351,12 @@ pub async fn probe(
     })
 }
 
-async fn seal_json(s: &AppState, id: Uuid, org: Uuid, v: &Value) -> Result<SecretRef, ApiError> {
+pub(super) async fn seal_json(
+    s: &AppState,
+    id: Uuid,
+    org: Uuid,
+    v: &Value,
+) -> Result<SecretRef, ApiError> {
     let bytes = serde_json::to_vec(v).map_err(|e| ApiError::internal(e.to_string()))?;
     s.vault
         .seal(&integration_seal_ctx(id, org), Secret::from(bytes))
@@ -358,7 +364,7 @@ async fn seal_json(s: &AppState, id: Uuid, org: Uuid, v: &Value) -> Result<Secre
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
-async fn open_json(s: &AppState, r: &IntegrationRow) -> Result<Value, ApiError> {
+pub(super) async fn open_json(s: &AppState, r: &IntegrationRow) -> Result<Value, ApiError> {
     let sealed: SecretRef = r
         .credentials_ref
         .parse()
@@ -399,7 +405,7 @@ pub async fn create(
     c: &Caller,
     org: Uuid,
     req: CreateIntegrationRequest,
-) -> Result<ChannelIntegration, ApiError> {
+) -> Result<CreatedChannelIntegration, ApiError> {
     c.org(s, org).await?.require_admin()?;
     let config = check_config(&req.config)?;
     check_sso(s, &config)?;
@@ -419,9 +425,21 @@ pub async fn create(
         CREDENTIALS_MAX,
         open_spaces,
     )?;
+    // (C-1190) The connector checks what the person gave; the stored document also carries the
+    // doorbell secret made here.
+    let doorbell = doorbell::spec(&connector);
+    if doorbell.is_some() {
+        doorbell::refuse_chosen(&config, "/config")?;
+        doorbell::refuse_chosen(&credentials, "/credentials")?;
+    }
+    let doorbell = doorbell.map(|spec| (spec, doorbell::generate()));
+    let stored = match &doorbell {
+        Some((_, secret)) => doorbell::with_secret(credentials.clone(), secret),
+        None => credentials.clone(),
+    };
 
     let id = Uuid::now_v7();
-    let sealed = seal_json(s, id, org, &credentials).await?;
+    let sealed = seal_json(s, id, org, &stored).await?;
     let placeholder = format!("pending:{id}");
     if let Err(e) = repo::insert(
         &s.pool,
@@ -500,7 +518,11 @@ pub async fn create(
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Integration vanished."))?;
-    view_of(s, &row).await
+    Ok(CreatedChannelIntegration {
+        integration: view_of(s, &row).await?,
+        doorbell: doorbell
+            .map(|(spec, secret)| doorbell::address(s, &connector, &spec, id, &secret)),
+    })
 }
 
 pub async fn patch(
@@ -545,6 +567,15 @@ pub async fn patch(
             .ok_or_else(|| {
                 ApiError::unavailable("connector_unavailable", "The connector is not active.")
             })?;
+        let has_doorbell = doorbell::spec(&connector).is_some();
+        if has_doorbell {
+            if let Some(config) = &new_config {
+                doorbell::refuse_chosen(config, "/config")?;
+            }
+            if let Some(creds) = &new_creds {
+                doorbell::refuse_chosen(creds, "/credentials")?;
+            }
+        }
         let config = new_config.unwrap_or_else(|| {
             let mut c = row.config.clone();
             if let Some(o) = c.as_object_mut() {
@@ -552,10 +583,13 @@ pub async fn patch(
             }
             c
         });
-        let creds = match &new_creds {
+        let mut creds = match &new_creds {
             Some(v) => v.clone(),
             None => open_json(s, &row).await?,
         };
+        if has_doorbell {
+            creds = doorbell::without_secret(creds);
+        }
         let res = validate(s, &connector.id, &config, &creds).await?;
         if res.tenant_ref != row.tenant_ref {
             return Err(ApiError::unprocessable(
@@ -567,7 +601,12 @@ pub async fn patch(
         let config = config_with_capabilities(config, effective, &res);
         check_autolink(&config, effective)?;
         let shared = shared_bot_json(&res);
+        // (C-1190) New credentials keep the stored doorbell secret.
         let sealed = match &new_creds {
+            Some(v) if has_doorbell => {
+                let kept = doorbell::keeping_secret(v, &open_json(s, &row).await?);
+                Some(seal_json(s, row.id, row.org_id, &kept).await?)
+            }
             Some(v) => Some(seal_json(s, row.id, row.org_id, v).await?),
             None => None,
         };
@@ -583,6 +622,17 @@ pub async fn patch(
                 return Err(e);
             }
         };
+        // The secret carried over was read before the connector was asked: a newer one made
+        // meanwhile must not be put back.
+        if has_doorbell && col.is_some() {
+            let now = repo::get_for_update(&mut t, row.id).await?;
+            if now.is_none_or(|n| n.credentials_version != row.credentials_version) {
+                if let Some(new) = &col {
+                    discard(s, row.org_id, row.id, false, new).await;
+                }
+                return Err(doorbell::changed_meanwhile());
+            }
+        }
         let old = repo::replace_settings(
             &mut *t,
             row.id,
