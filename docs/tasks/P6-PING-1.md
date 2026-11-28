@@ -435,6 +435,17 @@ with a test seen failing first.
   `a_pasted_token_makes_the_connection_grant_and_presence_at_once` failed on the captured line. The canary now
   covers the write-back.
 
+**After the re-check: `unsaved_rotation`** (coordinator, 2026-11-28). A refused write-back needed to reach the
+owners at once without a made-up expiry date, so `presence-report` takes a new reason, `unsaved_rotation` (`failed`
+also covers failures that leave the stored token working). `20261201000297` adds it and `token_unsaved_at`,
+`token_unsaved_notified_at`. While `token_unsaved_at` is set, the `account_expiring` items show whatever the date,
+with "must be replaced" wording; one e-mail goes with the report (the daily pass is the fallback) until a token is
+stored; the expiry warning does not also fire. Only storing a token ends it: the write-back, or a reconnect, which
+now clears every `token_*` value of the token it replaces (before, the old expiry stayed until the next report).
+The dedup is per connection (the token's), so presences sharing one get one e-mail.
+`an_unsaved_rotation_asks_for_a_new_token_at_once_and_mails_once`, seen failing (first on the unknown reason, then,
+with the value added, on the missing item).
+
 **Tests run for these** (`scripts/dev/test.sh p6ping1`): `aurora-api` over the affected filters 597 passed;
 conformance 25, fake 7, Mattermost 126, `aurora-db` (the new migration test, schema, order, deletion) 7; the four
 web drift guards 25. Clippy on the touched crates, format, the schema extract and the guards at the final commit.

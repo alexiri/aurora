@@ -999,7 +999,8 @@ one writer besides the person**:
 4. **Seal and swap** in one transaction: open the current credential JSON, replace only the manifest's
    `credential_field` (`access_token`), seal it (before the transaction, as refresh does),
    `UPDATE … SET credentials_ref=$new, credentials_version=credentials_version+1, token_expires_at=$exp,
-   token_renewal='automatic', token_renewal_reason=NULL WHERE id=$id AND credentials_version=$expected`,
+   token_renewal='automatic', token_renewal_reason=NULL, token_unsaved_at=NULL,
+   token_unsaved_notified_at=NULL WHERE id=$id AND credentials_version=$expected`,
    and the critical audit row `connection.credential_rotate` (`04 §Audit`) through
    `audit::commit_critical`. A failure discards the new ref and answers 503; the connector retries.
 5. **After commit**: `NOTIFY aurora_gateway_invalidate { scope: "connection", id }` (every gateway drops
@@ -1019,7 +1020,12 @@ request, so the retry is safe. A second `401` is returned as is and recorded as 
 default 30; `token_lifetime_days`, default 365, capped by the server), not secrets. The connector
 reports what it learns (`POST /v1/connector/presence-report`): `token_expires_at`, `token_renewal`
 (`automatic` or `manual`) and `token_renewal_reason` on the connection (`03 §Planned changes`). The
-expiry warning (14 days before, `13 §5.13`) reads them.
+expiry warning (14 days before, `13 §5.13`) reads them. A connector that made a new token the core
+would not store reports `manual` with **`unsaved_rotation`** and the true `token_expires_at`: the stored
+token has to be replaced **now**, so the warning shows at once, whatever the date, with one e-mail
+(`token_unsaved_at`, `token_unsaved_notified_at`). The state ends only when a token is stored: the
+write-back, or a person's reconnect, which clears every `token_*` value of the token it replaces
+(nothing is known of the new one until the connector reports it).
 
 **A person's Replace** (the C-842 dialog on the account, `14 §7`) writes the connection as today
 (bumping `credentials_version`); the connector's next write-back with the old version gets 409 and

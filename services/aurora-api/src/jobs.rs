@@ -362,7 +362,8 @@ async fn run_scim_expiry_notices(
 /// and is not renewed automatically, 14 days before: to the people who manage the account (the
 /// workspace's own owners, or the organization's owners and admins). The claim is one `UPDATE`,
 /// so every replica may run this; `mail = None` (e-mail off) claims nothing, so the notice goes
-/// once e-mail is on. Returns the e-mails sent.
+/// once e-mail is on. The pass also sends any "replace this token now" e-mail its report did not.
+/// Returns the e-mails sent.
 pub async fn sweep_token_expiry(
     pool: &PgPool,
     mail: Option<&crate::domains::attachments::sweep::QuotaMail>,
@@ -370,8 +371,22 @@ pub async fn sweep_token_expiry(
     let Some(mail) = mail else {
         return Ok(0);
     };
-    let mut sent = 0;
+    let mut sent = send_replace_notices(pool, mail, None).await?;
     for claimed in aurora_db::repo::attention::claim_expiry_notices(pool).await? {
+        sent += mail_token_expiry(pool, mail, &claimed).await?;
+    }
+    Ok(sent)
+}
+
+/// (C-1187) One e-mail per token that has to be replaced now (a rotation that could not be
+/// stored), to the same people, until a new token is stored. `only` limits it to a connection.
+pub async fn send_replace_notices(
+    pool: &PgPool,
+    mail: &crate::domains::attachments::sweep::QuotaMail,
+    only: Option<uuid::Uuid>,
+) -> Result<usize, aurora_core::ApiError> {
+    let mut sent = 0;
+    for claimed in aurora_db::repo::attention::claim_replace_notices(pool, only).await? {
         sent += mail_token_expiry(pool, mail, &claimed).await?;
     }
     Ok(sent)
@@ -393,13 +408,7 @@ async fn mail_token_expiry(
     let Some(row) = rows.into_iter().find(|r| r.id == claimed.id) else {
         return Ok(0);
     };
-    let (subject, detail) = crate::domains::attention::text::expiring_text(
-        &row.name,
-        row.expires_at,
-        &row.agent,
-        row.agents,
-        &row.host,
-    );
+    let (subject, detail) = crate::domains::attention::text::token_text(&row);
     let Some((org_slug, ws_slug)) =
         aurora_db::repo::contacts::slugs(pool, claimed.org_id, claimed.workspace_id).await?
     else {

@@ -443,7 +443,10 @@ pub async fn reconnect_cas<'e, E: PgExecutor<'e>>(
          status_reason = CASE WHEN status IN ('reauth_required','orphaned') THEN NULL ELSE status_reason END, \
          status = CASE WHEN status IN ('reauth_required','orphaned') THEN 'active' ELSE status END, \
          reauth_required_at = NULL, last_check_at = NULL, last_check_result = NULL, last_ok_at = NULL, \
-         last_error_at = NULL, last_error = NULL, last_test_at = NULL, last_test_result = NULL, updated_at = now() \
+         last_error_at = NULL, last_error = NULL, last_test_at = NULL, last_test_result = NULL, \
+         token_expires_at = NULL, token_renewal = NULL, token_renewal_reason = NULL, \
+         token_expiry_notified_for = NULL, token_unsaved_at = NULL, token_unsaved_notified_at = NULL, \
+         updated_at = now() \
          WHERE id = $1 AND credentials_version = $2 AND instance_id IS NOT DISTINCT FROM $13",
     )
     .bind(n.id)

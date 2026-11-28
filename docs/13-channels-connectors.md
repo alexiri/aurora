@@ -231,7 +231,7 @@ Base `/v1/connector`. Auth `Authorization: Bearer aun_…`; every call after
 | `POST /ops/claim` | `{ max: 1..100, wait_secs: 0..25 }` → `{ ops: [Operation] }` — claimed with lease `OP_LEASE` |
 | `POST /ops/results` | `{ results: [{ op_id, outcome: "ok"|"error", data?, error?: { code, message, retry_after_secs? } }] }` → `{ ok: true }` |
 | `POST /credentials` | `{ target: { integration_id | presence_id | connection_id }, expected_version, credentials, expires_at? }` → `{ version }` or 409 `stale_version` (compare-and-set write-back of rotated platform credentials). (phase 6, P6-PINGS, D-494, C-1186) `connection_id`: the rotated token of the app connection a presence of this connector points at, `credentials = { token }`; accepted only while an **active** presence on an integration this replica owns points at that connection; written under the connection's credential lock, audited `connection.credential_rotate` (critical), followed by `aurora_gateway_invalidate { scope: "connection", id }` (`08 §8.1`) |
-| `POST /presence-report` | (phase 6, P6-PINGS, D-519(b), C-1187) `{ presence_id, token?: { expires_at: Timestamp \| null, renewal: "automatic" \| "manual", reason?: "not_supported" \| "refused" \| "missing_scope" \| "no_expiry" \| "failed" }, poll?: { state: "normal" \| "slowed", interval_secs } }` → `{ ok: true }`; only for an active presence on an integration this replica owns; `token` updates the backing connection's `token_expires_at`, `token_renewal` and `token_renewal_reason` (`03`), `poll` the presence's `needs_attention` (`poll_slowed`) or back to `active`. Idempotent; a report that changes nothing writes nothing |
+| `POST /presence-report` | (phase 6, P6-PINGS, D-519(b), C-1187) `{ presence_id, token?: { expires_at: Timestamp \| null, renewal: "automatic" \| "manual", reason?: "not_supported" \| "refused" \| "missing_scope" \| "no_expiry" \| "failed" \| "unsaved_rotation" }, poll?: { state: "normal" \| "slowed", interval_secs } }` → `{ ok: true }`; only for an active presence on an integration this replica owns; `token` updates the backing connection's `token_expires_at`, `token_renewal` and `token_renewal_reason` (`03`; `unsaved_rotation` asks for a new token at once and stays until one is stored, §5.13), `poll` the presence's `needs_attention` (`poll_slowed`) or back to `active`. Idempotent; a report that changes nothing writes nothing |
 | `POST /link-start` | `{ integration_id, platform_user_ref }` → `{ url, expires_at }` (sign-in link for an unlinked person) |
 | `PUT /files/{op_id}` | raw bytes of a fetched inbound file for a claimed `file.fetch` op (≤ the op's `max_bytes`; headers `Content-Type`, `X-Aurora-Filename`) → `{ attachment_id }` |
 | `GET /files/{attachment_id}` | bytes of an outbound attachment referenced by a claimed `message.post` op of this replica (any other attachment → 404) |
@@ -1212,6 +1212,11 @@ and for Jira no `threads` and no `reactions` (§4.5). The core names no platform
   who manage the account. After the expiry, the platform's `401` makes the presence `disabled`
   (`credential_dead`) and the account's health "no longer accepts this token" (`14 §7`), and the
   owners are told.
+- **A rotation that could not be stored** (P6-PING-1 review, C-1187): a connector whose new token the core would
+  not take reports `renewal: "manual"`, `reason: "unsaved_rotation"`, with the true `expires_at`. The same
+  attention item appears **at once**, whatever that date: "The <Account> token must be replaced". One e-mail goes
+  with the report, and no other until a token is stored (the write-back, or a person's Replace), which ends the
+  state; no later report does.
 - **A lost token** (GitLab only, `26`): when the host dies between GitLab's rotate (which revokes the
   old token) and the stored write-back, the next poll's `401` makes the presence `disabled`
   (`credential_dead`) and the owners paste a new token (Replace on the account, then Re-attach).

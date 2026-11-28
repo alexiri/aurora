@@ -320,13 +320,16 @@ fn expiring_item(
     manages: bool,
     ask: &str,
 ) -> AttentionItem {
-    let (title, mut detail) =
-        text::expiring_text(&e.name, e.expires_at, &e.agent, e.agents, &e.host);
+    let (title, mut detail) = text::token_text(e);
     if !manages {
         detail = format!("{detail} {ask}");
     }
-    let since = e.expires_at
-        - chrono::Duration::days(i64::from(aurora_db::repo::attention::TOKEN_WARNING_DAYS));
+    // Waiting since the rotation was lost, else since the warning window opened.
+    let warning = chrono::Duration::days(i64::from(aurora_db::repo::attention::TOKEN_WARNING_DAYS));
+    let since = e
+        .replace_since
+        .or_else(|| e.expires_at.map(|at| at - warning))
+        .unwrap_or_else(chrono::Utc::now);
     let item = AttentionItem::new(
         kind,
         level,

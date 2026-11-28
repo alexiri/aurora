@@ -10,6 +10,7 @@
 use super::auth::ConnectorCtx;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::attachments::sweep::QuotaMail;
 use crate::domains::channels::presence_connection::{
     self as backed, POLL_SLOWED, connection_spec, connection_usable, presence_live,
 };
@@ -328,7 +329,8 @@ async fn swap(
          UPDATE app_connections a
             SET credentials_ref = $3, credentials_version = a.credentials_version + 1,
                 token_expires_at = $4, token_renewal = 'automatic',
-                token_renewal_reason = NULL, updated_at = now()
+                token_renewal_reason = NULL, token_unsaved_at = NULL,
+                token_unsaved_notified_at = NULL, updated_at = now()
            FROM o
           WHERE a.id = $1 AND a.credentials_version = $2
          RETURNING o.credentials_ref",
@@ -372,6 +374,22 @@ async fn swap(
     Ok(old)
 }
 
+/// The one e-mail of a token that has to be replaced goes with the report that says so, not
+/// with the next daily pass (which sends it only if this did not). Never fails the report.
+/// `approvals.email_notifications = false` switches it off with the other attention mail.
+async fn notify_replace(s: &AppState, connection: Uuid) {
+    if !s.ops().approvals.email_notifications {
+        return;
+    }
+    let mail = QuotaMail {
+        mailer: s.mailer.clone(),
+        external_url: s.config.external_url.clone(),
+    };
+    if let Err(e) = crate::jobs::send_replace_notices(&s.pool, &mail, Some(connection)).await {
+        tracing::warn!(error = %e.message(), "token replacement e-mail not sent");
+    }
+}
+
 /// `(agent_id, status, status_reason, connection_id, owned by the reporting replica)`.
 type ReportedPresence = (Uuid, String, Option<String>, Option<Uuid>, bool);
 
@@ -404,12 +422,22 @@ pub async fn report(s: &AppState, c: &ConnectorCtx, req: &PresenceReport) -> Res
         let reason = (renewal == "manual")
             .then(|| token.reason.as_ref().map(|r| r.as_str().to_owned()))
             .flatten();
+        // `unsaved_rotation` says the stored token itself has to be replaced: only storing a
+        // token ends it (the write-back, a person's Replace), so no later report overwrites it.
+        // The date is always what the platform said.
         sqlx::query(
             "UPDATE app_connections
-                SET token_expires_at = $2, token_renewal = $3, token_renewal_reason = $4
+                SET token_expires_at = $2,
+                    token_renewal =
+                        CASE WHEN token_unsaved_at IS NULL THEN $3 ELSE token_renewal END,
+                    token_renewal_reason =
+                        CASE WHEN token_unsaved_at IS NULL THEN $4 ELSE token_renewal_reason END,
+                    token_unsaved_at = COALESCE(token_unsaved_at,
+                        CASE WHEN $4 = 'unsaved_rotation' THEN now() END)
               WHERE id = $1
-                AND (token_expires_at, token_renewal, token_renewal_reason)
-                    IS DISTINCT FROM ($2, $3, $4)",
+                AND (token_expires_at IS DISTINCT FROM $2
+                     OR (token_unsaved_at IS NULL
+                         AND (token_renewal, token_renewal_reason) IS DISTINCT FROM ($3, $4)))",
         )
         .bind(connection)
         .bind(expires_at)
@@ -418,6 +446,7 @@ pub async fn report(s: &AppState, c: &ConnectorCtx, req: &PresenceReport) -> Res
         .execute(&s.pool)
         .await
         .map_err(DbError::from)?;
+        notify_replace(s, connection).await;
     }
     if let Some(poll) = &req.poll {
         let (new_status, new_reason) = match poll.state {

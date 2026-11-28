@@ -102,6 +102,9 @@ open_vocab! {
         MissingScope = "missing_scope",
         NoExpiry = "no_expiry",
         Failed = "failed",
+        /// A new token was made and could not be stored: the stored one must be replaced now,
+        /// whatever its expiry date.
+        UnsavedRotation = "unsaved_rotation",
     }
 }
 open_vocab! {

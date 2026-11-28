@@ -3237,9 +3237,13 @@ body. No route here is ever an agent tool.
   changes.
 - C-1187 **Token state, rotation settings and the expiry warning** (P6-PING-1, P6-PING-4; D-519(b), (f)).
   - `POST /v1/connector/presence-report { presence_id, token?: { expires_at: Timestamp | null, renewal: "automatic" |
-    "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" }, poll?: { state:
-    "normal" | "slowed", interval_secs: integer } }` → 200 `{ ok: true }`; 403 unless the presence is active on an
-    integration this replica owns; writes only on a change.
+    "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" | "unsaved_rotation" },
+    poll?: { state: "normal" | "slowed", interval_secs: integer } }` → 200 `{ ok: true }`; 403 unless the presence is
+    active on an integration this replica owns; writes only on a change. **`unsaved_rotation`** (P6-PING-1 review):
+    a new token was made and could not be stored, so the stored one has to be replaced now. `expires_at` is stored
+    as reported (never invented). Once reported, `renewal` and `renewal_reason` stay until a token is stored (the
+    write-back, or a person's reconnect, which clears every `token_*` value of the old token); later reports change
+    only `expires_at`.
   - Integration settings (connector fields): `poll_seconds` (30, 15–3600), `rotate_days_before` (30, 1–180),
     `token_lifetime_days` (365, 1–3650).
   - `Connection` (and the accounts list row, C-917) gains `token: { expires_at: Timestamp | null, renewal:
@@ -3256,6 +3260,11 @@ body. No route here is ever an agent tool.
     expires." (several agents: "<n> agents stop …"); `action` "Replace token" for those who manage the account, else
     null and "Ask a workspace owner." / "Ask an organization admin.". One e-mail per expiry date
     (`token_expiry_notified_for`) to the same people, subject "The <Account> token expires on <date>".
+  - **The same items, at once, for `unsaved_rotation`**, whatever `token_expires_at` is (also none): title "The
+    <Account> token must be replaced", detail "A new token couldn't be saved. <Agent> stops answering on <host> when
+    its connector restarts. Paste a new token now." (several: "<n> agents stop …"). One e-mail, sent with the report
+    (the daily pass only if that failed to claim it), subject = the title, **until a token is stored**, however often
+    it is reported; the expiry warning and its e-mail do not also apply meanwhile.
 - C-1188 **GitLab connector manifest** (P6-PING-2): exactly as `26 §Manifest` (`package.id` `gitlab`, the capabilities,
   `instance_setup` `public_url` and `catchup_window_secs`, `integration_setup`, `presence_setup` with `connection: {
   app_id: "gitlab", method_id: "token", credential_field: "access_token", account_metadata: "username" }`, limits,

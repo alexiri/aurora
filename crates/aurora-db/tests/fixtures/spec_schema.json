@@ -248,6 +248,8 @@
       "token_expiry_notified_for",
       "token_renewal",
       "token_renewal_reason",
+      "token_unsaved_at",
+      "token_unsaved_notified_at",
       "workspace_id"
     ],
     "app_instances": [
@@ -2012,6 +2014,8 @@
       "token_expiry_notified_for": "timestamptz null",
       "token_renewal": "text null",
       "token_renewal_reason": "text null",
+      "token_unsaved_at": "timestamptz null",
+      "token_unsaved_notified_at": "timestamptz null",
       "workspace_id": "uuid null"
     },
     "app_instances": {

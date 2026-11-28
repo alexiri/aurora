@@ -68,15 +68,15 @@ Read first:
   - **A renamed account** (`presence_account_mismatch`; security review of P6-PING-1). **Before rotating**, read
     `GET /user` with the current token: if its username is no longer the presence's handle (renamed after the
     attach), do **not** rotate; `presence-report` `renewal: "manual"`, `reason: "failed"` with the current
-    `expires_at`, so the expiry warning fires while the old token still works. If the write-back **still** answers
-    `422 presence_account_mismatch` (renamed in between), the stored token is already dead: keep the new one in
-    memory and in use (retry the write-back once a day only; a rename back lets it through), and **report that a
-    person must paste a new token, at once**: `renewal: "manual"`, `reason: "failed"`, `expires_at` = **24 hours
-    from now**, sent again with each daily read until the stored version moves. The report has no text of its own
-    and the core shows `account_expiring` only for a **future** expiry within 14 days (a past, empty or month-away
-    date shows nothing): this is what puts "Paste a new token before it expires." in front of the owners now (with
-    its e-mail, one per reported date, so one a day until someone acts). The core still refuses that write-back,
-    so after a host restart the agent gets `credential_dead` unless a person has pasted a new token.
+    `expires_at`, so the expiry warning fires while the old token still works.
+  - **A refused write-back** (`422 presence_account_mismatch`, a rename in between; or any other `422` for the new
+    token). The stored token is already dead: keep the new one in memory and in use (retry the write-back once a
+    day only; a rename back lets it through), and at once `presence-report` `renewal: "manual"`, `reason:
+    "unsaved_rotation"` (C-1187) with the **real** `expires_at` of the stored token, the one read before
+    rotating, never an invented date. The core then asks the owners for a new token now ("The <Account> token must
+    be replaced"), with one e-mail, until a token is stored: a person's Replace, or a retry that gets through.
+    Nothing needs repeating; the core ignores a later report's `renewal` and `reason` until then. After a host
+    restart the agent gets `credential_dead` unless a person has pasted a new token.
   - The token is never logged, never put in an error, a metric label or a status message. It is `Secret` in memory,
     redacted in `Debug`.
 - **Doorbell:** `POST /gl/doorbell/<integration id>`. Constant-time `X-Gitlab-Token` check; never parse the body;

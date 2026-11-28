@@ -5,6 +5,7 @@
 use crate::domains::app_setup_requests::dto::RequestLevel;
 use crate::domains::apps::setup::SetupNeed;
 use aurora_core::sanitize;
+use aurora_db::repo::attention::ExpiringTokenRow;
 
 const NAME_MAX: usize = 80;
 
@@ -240,31 +241,33 @@ pub fn cannot_answer_text(agent: &str, reason: &str) -> (String, String) {
     )
 }
 
-/// (P6-PINGS, C-1187) "The ops-bot token expires on 2026-12-12" and who stops answering where
-/// then. `agent` is one of the `agents` that use it.
-pub fn expiring_text(
-    account: &str,
-    expires: chrono::DateTime<chrono::Utc>,
-    agent: &str,
-    agents: i64,
-    host: &str,
-) -> (String, String) {
-    let who = if agents > 1 {
-        format!("{agents} agents stop")
+/// (P6-PINGS, C-1187) The title and detail of a tracker token that needs a person, for the
+/// attention item and its e-mail. Expiring: "The ops-bot token expires on 2026-12-12" and who
+/// stops answering where then. To be replaced now (a rotation that could not be stored): "The
+/// ops-bot token must be replaced", whatever its date.
+pub fn token_text(e: &ExpiringTokenRow) -> (String, String) {
+    let who = if e.agents > 1 {
+        format!("{} agents stop", e.agents)
     } else {
-        format!("{} stops", name(agent))
+        format!("{} stops", name(&e.agent))
     };
-    (
-        format!(
-            "The {} token expires on {}",
-            name(account),
-            expires.format("%Y-%m-%d")
+    let (account, host) = (name(&e.name), name(&e.host));
+    match (e.replace_since, e.expires_at) {
+        (None, Some(expires)) => (
+            format!(
+                "The {account} token expires on {}",
+                expires.format("%Y-%m-%d")
+            ),
+            format!("{who} answering on {host} then. Paste a new token before it expires."),
         ),
-        format!(
-            "{who} answering on {} then. Paste a new token before it expires.",
-            name(host)
+        _ => (
+            format!("The {account} token must be replaced"),
+            format!(
+                "A new token couldn't be saved. {who} answering on {host} when its connector \
+                 restarts. Paste a new token now."
+            ),
         ),
-    )
+    }
 }
 
 #[cfg(test)]

@@ -1318,6 +1318,139 @@ async fn a_report_writes_only_a_change_and_slows_the_presence() {
     );
 }
 
+/// A rotation whose new token could not be stored: the stored one is no longer the account's
+/// working token, whatever its expiry date says. The owners are asked to replace it at once, by
+/// one e-mail, until a new token is stored; the date stays the true one.
+#[tokio::test]
+async fn an_unsaved_rotation_asks_for_a_new_token_at_once_and_mails_once() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let (presence, connection) = w.attached(agent).await;
+    w.config().await;
+    let feed = format!("/v1/workspaces/{}/attention", w.ws);
+    let items = async || {
+        let (s, v) = w.call(&w.owner, Method::GET, &feed, None).await;
+        assert_eq!(s, 200, "{v}");
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "account_expiring")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let report = async |token: Value| {
+        let (s, v) = w
+            .plane(
+                w.replica,
+                Method::POST,
+                "/presence-report",
+                Some(json!({"presence_id": presence, "token": token})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    };
+    let far = (chrono::Utc::now() + chrono::Duration::days(300)).to_rfc3339();
+    let unsaved = |expires: Value| json!({"expires_at": expires, "renewal": "manual", "reason": "unsaved_rotation"});
+    let sweep = async || {
+        let mail = aurora_api::domains::attachments::sweep::QuotaMail {
+            mailer: w.m.h.mail.clone(),
+            external_url: "https://aurora.test".into(),
+        };
+        aurora_api::jobs::sweep_token_expiry(w.m.h.pool(), Some(&mail))
+            .await
+            .unwrap()
+    };
+    w.m.h.mail.clear();
+    report(unsaved(json!(far))).await;
+
+    // Now, although the date is most of a year away.
+    let now = items().await;
+    assert_eq!(now.len(), 1, "{now:?}");
+    let label: String = sqlx::query_scalar("SELECT label FROM app_connections WHERE id=$1")
+        .bind(connection)
+        .fetch_one(w.m.h.pool())
+        .await
+        .unwrap();
+    let title = format!("The {label} token must be replaced");
+    assert_eq!(now[0]["title"], title.as_str(), "{now:?}");
+    assert_eq!(
+        now[0]["detail"],
+        "A new token couldn't be saved. rex stops answering on git.test when its connector \
+         restarts. Paste a new token now."
+    );
+    assert_eq!(now[0]["action"]["label"], "Replace token");
+    // One e-mail, at once.
+    let sent = w.m.h.mail.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].to.as_str(), sent[0].subject.as_str()),
+        ("owner@x.io", title.as_str())
+    );
+    // The stored date is what the platform said, nothing made up.
+    let stored: (Option<chrono::DateTime<chrono::Utc>>, Option<String>) = sqlx::query_as(
+        "SELECT token_expires_at, token_renewal_reason FROM app_connections WHERE id=$1",
+    )
+    .bind(connection)
+    .fetch_one(w.m.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        stored.0.map(|d| d.timestamp()),
+        Some(
+            chrono::DateTime::parse_from_rfc3339(&far)
+                .unwrap()
+                .timestamp()
+        )
+    );
+    assert_eq!(stored.1.as_deref(), Some("unsaved_rotation"));
+
+    // Never a second one: not for the next report, another date (near enough for the expiry
+    // warning, or none), a report that says otherwise, or the daily pass. Only a new token ends
+    // it.
+    report(unsaved(json!(far))).await;
+    report(unsaved(json!(soon()))).await;
+    sweep().await;
+    report(unsaved(Value::Null)).await;
+    report(json!({"expires_at": far, "renewal": "automatic"})).await;
+    sweep().await;
+    assert_eq!(w.m.h.mail.sent().len(), 1, "{:?}", w.m.h.mail.sent());
+    assert_eq!(items().await[0]["title"], title.as_str());
+
+    // The connector's write-back gets through after all: the item goes.
+    let (s, v) = w.write_back(w.replica, connection, 1).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(items().await.is_empty());
+    // It happens again, a new event with its own e-mail, and this time a person pastes a token.
+    report(unsaved(Value::Null)).await;
+    assert_eq!(items().await.len(), 1, "no date at all");
+    assert_eq!(w.m.h.mail.sent().len(), 2);
+    let (s, v) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            "/v1/apps/pingapp/connect",
+            Some(
+                json!({"scope": "workspace", "workspace_id": w.ws, "method_id": "token",
+                        "fields": {"access_token": "pasted-by-a-person"},
+                        "reconnect_connection_id": connection}),
+            ),
+        )
+        .await;
+    assert!(s == 200 || s == 201, "{s} {v}");
+    assert!(items().await.is_empty());
+    let left: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT token_renewal_reason, token_expires_at::text FROM app_connections WHERE id=$1",
+    )
+    .bind(connection)
+    .fetch_one(w.m.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(left, (None, None), "nothing is known of the new token yet");
+    sweep().await;
+    assert_eq!(w.m.h.mail.sent().len(), 2);
+}
+
 #[tokio::test]
 async fn a_token_about_to_expire_asks_for_attention_and_mails_once() {
     let w = world().await;

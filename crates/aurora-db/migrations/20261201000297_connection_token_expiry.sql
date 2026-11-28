@@ -5,8 +5,12 @@ ALTER TABLE app_connections
     ADD COLUMN token_expires_at timestamptz NULL,
     ADD COLUMN token_renewal text NULL CHECK (token_renewal IN ('automatic', 'manual')),
     ADD COLUMN token_renewal_reason text NULL CHECK (token_renewal_reason IN
-        ('not_supported', 'refused', 'missing_scope', 'no_expiry', 'failed')),
-    ADD COLUMN token_expiry_notified_for timestamptz NULL;
+        ('not_supported', 'refused', 'missing_scope', 'no_expiry', 'failed', 'unsaved_rotation')),
+    ADD COLUMN token_expiry_notified_for timestamptz NULL,
+    -- Since when the stored token has had to be replaced (a rotation that could not be stored,
+    -- reason `unsaved_rotation`), and when its one e-mail went. Both end when a token is stored.
+    ADD COLUMN token_unsaved_at timestamptz NULL,
+    ADD COLUMN token_unsaved_notified_at timestamptz NULL;
 
 -- A connector writing a rotated token back (`connection.credential_rotate`) is its own kind of
 -- actor in the audit log. NOT VALID: adding a validated check reads the whole log under an
