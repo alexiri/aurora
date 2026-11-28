@@ -214,7 +214,7 @@ describe("push service worker", () => {
   });
 
   it("template_update: fixed text, the sentence only when carried, and the agents path it was given (FIX-251, D-488(a))", async () => {
-    const path = "/o/acme/w/main/agents?needs_update=1";
+    const path = "/o/acme/w/main/agents?needs_update=1&review=1";
     const plain = await push(JSON.stringify({ v: 1, type: "template_update", url: path, detail: "SECRET-CANARY" }));
     expect(plain.title).toBe("Aurora — a template update is available");
     expect(plain.options.body).toBe("Open the Agents page to review the updates.");

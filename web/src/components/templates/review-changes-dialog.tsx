@@ -45,9 +45,12 @@ export function ReviewChangesDialog({
   templateName,
   offer,
   agentBase,
+  stale = false,
   onStale,
   onClose,
 }: {
+  /** The offer moved on while the person reviewed the one before it: say so above the fresh one. */
+  stale?: boolean;
   agentId: string;
   agentName: string;
   templateName: string;
@@ -110,7 +113,7 @@ export function ReviewChangesDialog({
       <DialogContent
         title="Review changes"
         description={`Version ${offer.version} of ${templateName}. ${agentName} keeps working as it is until you apply it.`}
-        size="lg"
+        size="3xl"
         footer={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Button type="button" variant="outline" disabled={apply.isPending} onClick={() => apply.mutate({ version: offer.version, content_sha256: offer.content_sha256, parts: [] })}>
@@ -134,6 +137,11 @@ export function ReviewChangesDialog({
         }
       >
         <div className="space-y-4 text-sm text-ink-2" data-testid="review-changes">
+          {stale ? (
+            <Notice tone="pending" role="status">
+              <p>This template was updated. Check the changes, then apply.</p>
+            </Notice>
+          ) : null}
           {apply.isError ? <ErrorNotice error={apply.error} /> : null}
           <p data-testid="memories-note">Memories are never changed by an update.</p>
           {unresolved ? (

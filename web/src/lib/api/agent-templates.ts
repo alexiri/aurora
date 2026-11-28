@@ -298,9 +298,10 @@ export const agentTemplateKeys = {
   helper: (agentId: string, path: string) => ["agents", agentId, "helpers", "content", path] as const,
 };
 
-/** The provenance and the update offer of one agent (C-1112). */
-export function useAgentTemplate(agentId: string | undefined) {
+/** The provenance and the update offer of one agent (C-1112). `fresh` reads it again on mount, whatever is cached. */
+export function useAgentTemplate(agentId: string | undefined, { fresh = false }: { fresh?: boolean } = {}) {
   return useQuery({
+    ...(fresh ? { refetchOnMount: "always" as const } : {}),
     queryKey: agentTemplateKeys.status(agentId ?? ""),
     queryFn: () => unwrap(api.GET("/v1/agents/{agent}/template", { params: { path: { agent: agentId! } } })),
     enabled: !!agentId,

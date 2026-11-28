@@ -141,7 +141,7 @@ async fn tell_workspace(
          memories are never changed."
     );
     let link = format!(
-        "{}/o/{}/w/{}/agents?needs_update=1",
+        "{}/o/{}/w/{}/agents?needs_update=1&review=1",
         state.config.external_url.trim_end_matches('/'),
         ws.org_slug,
         ws.ws_slug

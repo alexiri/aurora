@@ -9357,6 +9357,8 @@ async fn an_approval_tells_exactly_the_people_who_can_apply() {
         assert!(m.body.contains("memories are never changed"), "{m:?}");
         // Never an e-mail address as a label in the body.
         assert!(!m.body.contains("@x.io"), "{m:?}");
+        // The link lands in the Agents page's walkthrough of the agents that are behind.
+        assert!(m.link.ends_with("/agents?needs_update=1&review=1"), "{m:?}");
     }
     // The dedup row: exactly one, for this workspace and version.
     let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
@@ -9396,7 +9398,8 @@ async fn an_approval_tells_exactly_the_people_who_can_apply() {
         items[0]["action"]["href"]
             .as_str()
             .unwrap()
-            .ends_with("/agents?needs_update=1")
+            .ends_with("/agents?needs_update=1&review=1")
+            && items[0]["href"] == items[0]["action"]["href"]
             && items[0]["action"]["href"]
                 .as_str()
                 .unwrap()

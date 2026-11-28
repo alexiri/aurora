@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { AgentsList } from "@/components/agents-list";
 import { ReviewUpdates } from "@/components/agents/review-updates";
@@ -58,7 +58,10 @@ export function AgentsView() {
   const { org, ws } = useParams<{ org: string; ws: string }>();
   // (FIX-251, D-488(a)) `?needs_update=1`: the filter the update notice's **Review updates** lands
   // on — the list shows only the agents whose template offers a newer version.
-  const needsUpdateFilter = useSearchParams().get("needs_update") === "1";
+  const search = useSearchParams();
+  const needsUpdateFilter = search.get("needs_update") === "1";
+  // (D-520) `review=1`: the Needs-you item, its e-mail and its push land in the walkthrough.
+  const wantsReview = search.get("review") === "1";
   const router = useRouter();
   const qc = useQueryClient();
   const resolved = useResolve(org, ws);
@@ -72,6 +75,22 @@ export function AgentsView() {
   // The agents the running walkthrough reviews, fixed when it starts: every apply refetches the
   // list, so `behind` shrinks under a walkthrough that steps through it, skipping agents.
   const [reviewing, setReviewing] = useState<{ id: string; name: string; handle: string }[] | null>(null);
+  // `review=1` is taken once, when the list and the workspace have answered (a stale list being read again is
+  // waited for): the walkthrough starts as if **Review updates** had been pressed, and the parameter leaves the
+  // address, so that a reload or Back does not start it again. An emergency reader never gets it.
+  const [reviewTaken, setReviewTaken] = useState(false);
+  const answered = !!agents.data && !agents.isFetching && !!workspace.data;
+  if (wantsReview && !reviewTaken && answered) {
+    setReviewTaken(true);
+    if (!isEmergencyReader(workspace.data) && behind.length > 0) {
+      setReviewing(behind.map((a) => ({ id: a.id, name: a.name, handle: a.handle })));
+    }
+  }
+  if (!wantsReview && reviewTaken) setReviewTaken(false);
+  const dropReview = wantsReview && reviewTaken;
+  useEffect(() => {
+    if (dropReview) router.replace(needsUpdateFilter ? `${base}?needs_update=1` : base);
+  }, [dropReview, needsUpdateFilter, base, router]);
   // The walkthrough is over: the applies changed what is behind, so the list reads again and the
   // filter (now empty) is cleared.
   const onReviewed = () => {

@@ -22,6 +22,7 @@ import { ChatActionsContext, type ChatActions, type ReplyTarget } from "./chat-a
 import { AccountsBanner } from "@/components/accounts/attention";
 import { Composer } from "./composer";
 import { FirstSuccessCards } from "./first-success";
+import { TemplateUpdateLine } from "./template-update-line";
 import { ThreadHeader } from "./thread-header";
 import { TranscriptView } from "./transcript-view";
 import type { AgentIdent } from "./types";
@@ -312,6 +313,7 @@ export function ChatThread({
         ) : (
           <>
             <AccountsBanner workspaceId={wsId} agent={{ id: agentId, name: agentName }} base={base} />
+            <TemplateUpdateLine wsId={wsId} agentId={agentId} base={base} />
           {!canWrite ? (
             // Only a missing AI key gets here: the composer gives way to it (the action is in the card above, or in the header).
             <NoModelBar agentId={agentId} agentName={agentName} />

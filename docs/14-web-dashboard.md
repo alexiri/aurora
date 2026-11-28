@@ -668,7 +668,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
   - **Header** (D-507, P5-NAV-1; design `docs/design/navigation/`, nav-2a), **the same on every section and in the same
     place** (Chat, Automations, Computer, every Settings page, a BYO agent and an emergency reader): a name row — 44 px
     avatar, the "Agents /" breadcrumb above the name (Space Grotesk 600), and on the name's line `@handle` (mono,
-    `muted`, Expert), the state, the attention chip and **Update available** when they apply (a BYO agent: its kind
+    `muted`, Expert), the state, the attention chip and **Update available** when they apply (a button that opens the
+    template update's review over the current page, D-520; a BYO agent: its kind
     chip) — then the **tab row**. The line wraps inside the name column when it is long ("Can't answer: no AI key" shows
     whole; its one action is a row of its own above the tabs). On a phone the name row is compact: back to Agents, 32 px
     avatar, name with the state under it, and the 44 px **Status** button on Chat; on a hosted agent's other sections
@@ -1382,7 +1383,7 @@ here, add it here and document it.
 | States | `Loading`, `EmptyState`, `ErrorState` | Every list/query shows one of the three. |
 | Notice | `Notice` (`neutral`, `accent`, `pending`, `danger`) | Inline callout for conflicts, warnings, errors and info. Use `role="alert"` after an action, `role="status"` otherwise. |
 | Popover | `Popover`, `PopoverTrigger`, `PopoverContent` (`ui/popover.tsx`, Radix) | (phase 5, P5-AGENT-2) A small non-modal panel anchored to a control (the status rail's Needs-you items). Esc closes it and returns focus to the trigger; use `Menu` for a list of commands and `Dialog` when the content needs the whole screen. |
-| Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form; both pin their actions in the dialog's bordered footer. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56; always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
+| Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form; both pin their actions in the dialog's bordered footer. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56, `3xl` 80 for a review of several diffs (D-520); always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
 | Badges and dots | `Badge`, `StatusDot` | Status pills and dots. They always carry text; tone is `neutral`, `accent`, `pending` or `danger`. |
 | Status lines | `StatusLine` | A dot and one sentence, with an optional action ("Reconnect"). The dot sits on the sentence's first line, and a long sentence wraps beside it. The action follows the sentence however wide the row is, and goes under it when there is no room. |
 | Tabs | `Tabs` (`segmented`, `underline`), `SubTabs` | `segmented` switches a view of the same data, `underline` moves between the pages of one topic (the agent page's tab row), and `SubTabs` is the quiet second row under a tab (D-507). A strip scrolls within itself (`scroll`, the default). `overflow="menu"` (FIX-129) instead collapses what does not fit (measured with a `ResizeObserver`) into a trailing **More ▾** menu button (`aria-haspopup="menu"`, `aria-expanded`, Enter/Space opens, Escape closes); the selected tab is always shown (it replaces the last visible tab if it lives in the menu); arrow keys, Home and End still move across every tab. The agent page no longer uses it. |
@@ -1428,7 +1429,8 @@ Binding for every label, title, empty state, error and help text. Code and API n
 fails when one of them appears in a rendered string (with an empty `VOCABULARY_EXEMPT`). **Introduced at**
 is the altitude where the word first shows (Use, Set up or Expert, `D-406`); a word never shows at a lower
 altitude than its column says (P5-REFINE-3 enforces it). The words of the layer above the agent page were
-unified by D-407 (P5-REFINE-1).
+unified by D-407 (P5-REFINE-1). D-407's word **Came with this workspace** (the default agent's chip) was retired by
+D-520: the default agent has no chip.
 
 | Say | Not | Meaning | Introduced at |
 |---|---|---|---|
@@ -1462,7 +1464,6 @@ unified by D-407 (P5-REFINE-1).
 | **Remove this message's content…** ("Removing…") | Redact…, Redacting… | replace a message's content for everyone | Use |
 | **Language <Agent> remembers in** ("Language agents remember in" for a workspace) | Memory language | the language of memory search | Expert |
 | **Locked** (a memory: the badge, the switch, "Lock it", "Locked by <name> on <date>") | Read-only, pinned, protected | a memory a person locked so <Agent> can read it but not change or delete it (P6-MEMLOCK, C-1150) | Use |
-| **Came with this workspace** | Default agent, Default (badge) | the agent a new workspace starts with | Use |
 | **Emergency read access** ("Open emergency read access", "End now") | Break-glass, emergency grant | time-limited read-only access an organization owner opens on one workspace, with a reason; everyone in the workspace is told and every read is recorded (FIX-236) | Set up |
 | **"Emergency read access until <time>…"** (the reader's banner); **"<Name>, an organization owner, has emergency read access…"** (the people's banner) | `emergency_reader`, `audience.emergency` | the state the workspace is in while a grant is active | Use |
 | **Until <time>**, **Ended**, **Expired**, **Access lost** | end_reason, expiry | how a grant ended, in the history lists | Set up |
@@ -1495,7 +1496,7 @@ unified by D-407 (P5-REFINE-1).
 | **Waiting for review** | Pending approval | a new template version an instance admin must read and approve before it is offered; people keep using the offered version meanwhile | Expert |
 | **Waiting for its package** | Awaiting package | a version Aurora has read whose package the repository has not published yet | Expert |
 | **Offered in <org>** | Enabled in, Available in | the organization's switch for one template: off hides it from new agents; agents already made from it keep working | Set up |
-| **Update available** | Outdated, Version available | the accent mark on an agent's card and on the agent page header when the agent's template offers a newer version; the header mark opens the agent's Settings › Manage review | Use |
+| **Update available** | Outdated, Version available | the accent mark on an agent's card and on the agent page header when the agent's template offers a newer version; the header mark is a button that opens the agent's review over the current page (D-520) | Use |
 | **Needs update** | Outdated, Behind | the Agents page's filter (`?needs_update=1`) and its banner: only the agents whose template offers a newer version are listed, with the count and the way back to all of them | Use |
 | **Review updates** | Update wizard, Apply all | the walkthrough behind the update notice and the banner: each agent that needs an update, one review at a time, every offer read fresh from the agent's status; an agent whose offer is gone is skipped, and the last close ends on the unfiltered page | Use |
 | **Keep mine**, **Take the new one**, **Edit your own text** | Resolve, Accept mine, Overwrite | the three choices of one conflict hunk in the review: the agent's text, the new version's, or the person's own edit, diffed as it is written | Use |
@@ -2964,19 +2965,39 @@ the toast "<Agent> is ready" opens the new agent's chat.
 to an agent made from it are told: the workspace's attention feed carries the notice ("<Template>
 <version> is available for N agents in <Workspace>", informational, counted under the agents topic)
 while the offer stands and at least one agent is behind, its **Review updates** action opens the
-Agents page filtered `?needs_update=1`, and e-mail and Web Push follow the person's notice
-preferences like for the other notices. The filtered Agents page shows a banner with the count and
-**Review updates**; each agent card carries the **Update available** mark, and the agent page header
-marks it too, linked to Settings › Manage. **Review updates** walks the agents that are behind, one
+Agents page filtered `?needs_update=1&review=1`, and e-mail and Web Push (which carry the same
+address) follow the person's notice preferences like for the other notices. The filtered Agents page
+shows a banner with the count and **Review updates**; each agent card carries the **Update
+available** mark. **Review updates** walks the agents that are behind, one
 review at a time, each offer read fresh from the agent's own template status; an agent whose offer is
 gone by the time it is read is skipped, and the last close returns to the unfiltered page.
+(D-520) With `review=1` the page starts that walkthrough by itself, once, as if the button had been
+pressed, when at least one agent is behind, and drops `review=1` from the address (replacing the
+history entry), so a reload or Back does not start it again; with none behind the banner says "No
+agents need an update.". An emergency reader never gets the walkthrough.
+
+(D-520) **Updates where people are.** In the chat of an agent that is behind, wherever the composer or
+the "no AI model" bar appears (never in an archived or read-only conversation, under emergency read
+access or for a BYO agent), one line sits above it, in the style and place of the accounts banner:
+"**<Template> <version>** is available for <Agent>. <Agent> keeps working as it is until you apply
+it." with **Review changes** and **Not now**; on a phone the buttons wrap to their own row. **Not
+now** hides the line for this agent and version for this viewer only (`localStorage`,
+`aurora.templateUpdate.notNow.<agent id>` = the version; blocked storage keeps it hidden while the
+thread is open); a newer version shows it again, and **Skip this version** in the dialog stays the
+shared, server-side choice. The agent page header's **Update available** is a button (named "Update
+available: review the update for <Agent>", the visible words first, WCAG 2.5.3; 44 px on touch). The line's **Review changes** and the header's button open one
+agent's review over the current page (`ReviewAgentUpdate`): it reads the offer fresh, showing a
+small "Review changes" dialog with "Reading <Agent>'s update…" and **Close**, then the dialog below;
+an offer gone by then says "<Agent> is up to date.". After a 409 `template_version_changed` it reads
+again and reopens the dialog on the fresh offer, its ticks and choices reset, with "This template
+was updated. Check the changes, then apply.".
 
 The agent's **Template section** (C-1117) sits on Settings › Manage, above Export and import, and is shown only for
 agents made from a template or holding helper files. It says "Made from <template> <version>" and lists the helper
 files ("2 helper files in .aurora/helpers"): **View** opens a dialog with one fold per file — path, size, Executable,
 the text as plain text — and **Remove** takes one file or all of them, each with a confirm that says a template update
 offering them again brings them back. When a newer version is offered, the section says "Version <v> is available.
-<Agent> keeps working as it is until you apply it." and **Review changes** opens the dialog: the new version's
+<Agent> keeps working as it is until you apply it." and **Review changes** opens the dialog (size `3xl`, 80 rem, D-520): the new version's
 **About this template** (its README, rendered as C-1116, in a fold), then each part with its state in words and a full
 diff, the checkboxes (ticked for `unchanged_here`, `new` and a clean merge, unticked otherwise; an unreachable new
 library skill gets the "Needs the skill library <repo>" sentence and no checkbox), the inputs needed, and the apps
