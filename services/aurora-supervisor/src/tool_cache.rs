@@ -47,8 +47,11 @@ impl Default for Budget {
 /// The step the boot waits for: renames an over-budget cache aside. Returns the folders, below
 /// `home`, that are to be deleted (that one, and any left over from an earlier boot).
 pub fn set_aside(home: &Path, boot_id: Uuid, budget: Budget) -> Vec<PathBuf> {
-    // A linked `.cache` or `.cache/pixi` goes as a link; what it points at is left alone.
-    nofollow::clear_link_chain(home, Path::new(CACHE_DIR));
+    // A linked `.cache/pixi` goes as a link; what it points at is left alone. A linked `.cache`
+    // stays: every open below refuses it, so nothing behind it is reached.
+    if let Err(error) = nofollow::remove_link_beneath(home, Path::new(CACHE_DIR)) {
+        tracing::warn!(%error, "a linked tool cache was not removed");
+    }
     let parent = Path::new(PARENT);
     let mut old = match nofollow::names_beneath(home, parent, OLD_PREFIX, OLD_MAX) {
         Ok(names) => names.into_iter().map(|n| parent.join(n)).collect(),
@@ -245,26 +248,40 @@ mod tests {
         assert_eq!(prune(&s.home(), small(59, 100)).len(), 1);
     }
 
-    /// `.cache` or `.cache/pixi` as a link is removed as a link; what it points at is not
-    /// measured, renamed or deleted.
+    /// `.cache/pixi` as a link is removed as a link; what it points at is not measured, renamed
+    /// or deleted.
     #[test]
     fn a_linked_cache_is_removed_as_a_link_and_its_target_left_alone() {
-        for at in [".cache", CACHE_DIR] {
-            let s = Scratch::new();
-            let outside = s.outside();
-            let link = s.home().join(at);
-            fs::create_dir_all(link.parent().unwrap()).unwrap();
-            let target = if at == ".cache" {
-                outside.clone()
-            } else {
-                outside.join("pixi")
-            };
-            symlink(&target, &link).unwrap();
-            assert!(prune(&s.home(), small(1, 1)).is_empty(), "{at}");
-            assert!(fs::symlink_metadata(&link).is_err(), "{at}: the link stays");
-            assert_eq!(names(&outside), ["pixi"], "{at}");
-            assert_eq!(names(&outside.join("pixi")), ["keep"], "{at}");
-        }
+        let s = Scratch::new();
+        let outside = s.outside();
+        let link = s.home().join(CACHE_DIR);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(outside.join("pixi"), &link).unwrap();
+        assert!(prune(&s.home(), small(1, 1)).is_empty());
+        assert!(
+            fs::symlink_metadata(&link).is_err(),
+            "the link is still there"
+        );
+        assert_eq!(names(&outside), ["pixi"]);
+        assert_eq!(names(&outside.join("pixi")), ["keep"]);
+    }
+
+    /// A linked `.cache` is the agent's own arrangement for its other caches: it stays, and
+    /// nothing behind it is measured, renamed or deleted (the opens refuse a link).
+    #[test]
+    fn a_linked_dot_cache_stays_and_nothing_behind_it_is_touched() {
+        let s = Scratch::new();
+        let outside = s.outside();
+        fs::create_dir_all(outside.join("pixi.old-aaaa")).unwrap();
+        let link = s.home().join(".cache");
+        symlink(&outside, &link).unwrap();
+        assert!(prune(&s.home(), small(1, 1)).is_empty());
+        assert!(
+            fs::symlink_metadata(&link).unwrap().is_symlink(),
+            "the link is gone"
+        );
+        assert_eq!(names(&outside), ["pixi", "pixi.old-aaaa"]);
+        assert_eq!(names(&outside.join("pixi")), ["keep"]);
     }
 
     /// Nothing below the cache is followed: not when measuring, and not when deleting.

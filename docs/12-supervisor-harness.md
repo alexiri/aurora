@@ -50,8 +50,9 @@ platform's agent inside the agent's computer. It:
    over-budget cache is renamed to `.cache/pixi.old-<last 8 characters of the boot id>`, which
    the boot waits for, and deleted in the background, as are `pixi.old-*` leftovers of earlier
    boots. Everything runs beneath the home's descriptor without following a link or opening
-   anything but a folder; a linked `.cache` or `.cache/pixi` is removed as a link, its target
-   untouched. An error is logged and skipped: it never fails a boot. Installed tools
+   anything but a folder; a linked `.cache/pixi` is removed as a link, its target untouched,
+   and a linked `.cache` stays, with nothing behind it measured or deleted. The walk stops at a
+   mount boundary. An error is logged and skipped: it never fails a boot. Installed tools
    (`/workspace/.pixi`) are never pruned.
 4. Starts the loopback proxies (the open proxy only with the `browser` capability, `11`).
 5. Dials the runner with the bootstrap token; on success stores the session

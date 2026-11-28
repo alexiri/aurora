@@ -221,6 +221,21 @@ pub(crate) fn remove_file_beneath(home: &Path, rel: &Path) -> io::Result<()> {
     }
 }
 
+/// Removes `rel` below `home` when it is a link, and only then. Nothing is reached through a
+/// link: with one above `rel`, or a folder missing there, there is nothing to do.
+pub(crate) fn remove_link_beneath(home: &Path, rel: &Path) -> io::Result<()> {
+    let (parent, name) = split(rel)?;
+    let dir = match open_dir_beneath(home, parent) {
+        Ok(dir) => dir,
+        Err(e) if absent(&e) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if kind_of(dir.as_fd(), name)? == Some(FileType::Symlink) {
+        rustix::fs::unlinkat(&dir, name, AtFlags::empty())?;
+    }
+    Ok(())
+}
+
 /// The last component of `rel` and the path to its folder.
 fn split(rel: &Path) -> io::Result<(&Path, &OsStr)> {
     rel.parent()
