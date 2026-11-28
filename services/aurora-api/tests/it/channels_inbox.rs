@@ -1125,6 +1125,8 @@ async fn mid_thread_mention_adds_untrusted_context_block() {
         w.serve(1, |op| {
             assert_eq!(op["kind"], "history.read");
             assert_eq!(op["payload"]["after"], "m-what do you think");
+            // Up to the tag: what is written after it is no "earlier message".
+            assert_eq!(op["payload"]["before"], "m-and now");
             (None, json!({"outcome": "ok", "data": {"messages": []}}))
         })
     );

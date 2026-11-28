@@ -361,8 +361,26 @@ async fn every_tag_reads_what_was_written_since_the_last_one() {
     .await;
     let reads = run_with_history(&w, 1, json!([history_message("n5", "Bob", "in between")])).await;
     assert_eq!(reads[0]["after"], "n3", "{reads:?}");
+    // The newest 20 before the tag, however much was written after it meanwhile.
+    assert_eq!(reads[0]["before"], "n7", "{reads:?}");
     assert!(w.turn_text().await.contains("in between"));
     w.finish("done", None, None).await;
+    // A tag in the item's description has nothing "before" it: it reads what is new.
+    tag(
+        &w,
+        "c2d",
+        "message.posted",
+        comment("U1", "grp/proj#1", "grp/proj#1", "edited the description"),
+    )
+    .await;
+    let reads = run_with_history(&w, 1, json!([])).await;
+    assert_eq!(reads[0]["after"], "n7", "{reads:?}");
+    assert!(reads[0].get("before").is_none(), "{reads:?}");
+    w.finish("done", None, None).await;
+    sqlx::query("UPDATE thread_links SET history_after = 'n7'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
     // An assignment (no message of its own) leaves the cursor where it was.
     tag(
         &w,

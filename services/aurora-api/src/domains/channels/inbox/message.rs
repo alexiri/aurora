@@ -1030,7 +1030,10 @@ async fn fetch_context(
         space_ref: space.reference.clone(),
         thread_ref: send::thread_opt(thread),
         limit: CONTEXT_MESSAGES,
-        before: tagging.filter(|_| after.is_none()).map(str::to_owned),
+        // Up to the tag, so the newest 20 are what led to it even when much has been written
+        // since. A tag that is the thread itself (an item's description, edited) has nothing
+        // before it.
+        before: tagging.filter(|t| *t != thread).map(str::to_owned),
         after,
     })
     .map_err(|e| InboxError::Fatal(e.to_string()))?;

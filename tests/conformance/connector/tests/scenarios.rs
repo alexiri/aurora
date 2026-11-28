@@ -2000,6 +2000,11 @@ async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
     let later = refs(&t.op("history.read", history(Some("n1"))).await?);
     assert_eq!(later.first().map(String::as_str), Some("n2"), "{later:?}");
     assert!(!later.contains(&"n1".to_owned()) && !later.contains(&ITEM.to_owned()));
+    // With both, what is between them: what the core asks for up to a tag.
+    let mut both = history(Some("n1"));
+    both["before"] = json!("n3");
+    let between = refs(&t.op("history.read", both).await?);
+    assert_eq!(between, vec!["n2".to_owned()]);
 
     let reaction = t
         .op(

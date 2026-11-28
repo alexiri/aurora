@@ -3131,7 +3131,9 @@ body. No route here is ever an agent tool.
   and posts nothing: without it nothing says who may see the answer.
   **On every platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
   `group` thread link reads context (the first without `after`, skipped when the tagging message starts the thread;
-  later ones with `after = thread_links.history_after`, at most 20); `direct` links read none; `history_after` is set to
+  later ones with `after = thread_links.history_after`, at most 20; **every read also sends `before` = the tagging
+  message**, unless the tag is the thread's own ref (an item's description), so the newest 20 are those that led to
+  the tag, however much was written since; a connector honours both together); `direct` links read none; `history_after` is set to
   the tagging message after the turn is created. `message.posted.author` gains `handle?` (C-1183). On `open_spaces`
   (capability-bound): the item is the `thread_ref` the connector sends; no narration cards; the "where you talk"
   fragment line (for connectors that declare `addressed`) and the turn-context line of `13 §5.7` (agent-facing: no
