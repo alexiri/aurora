@@ -114,6 +114,7 @@ RUN dnf -y install --setopt=install_weak_deps=False epel-release \
 # before it is unpacked; a mismatch fails the build. The configuration is the image's, in /etc/pixi
 # (the agent cannot write it). These are defaults, not controls: the gateway's egress policy is
 # what decides where packages may come from.
+# The pin: the newest release published at least 14 days before it is taken (bump both digests with it).
 ARG PIXI_VERSION=0.84.2
 ARG PIXI_SHA256_X86_64=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae
 ARG PIXI_SHA256_AARCH64=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110
