@@ -61,6 +61,30 @@ pub fn normalize_server(url: &str) -> Option<String> {
     Some(format!("https://{host}{port}{base}"))
 }
 
+/// Whether the normalized address `server` is the integration's `tenant_ref`. An address that
+/// cannot be read is no server: two of them are never the same one.
+fn same_server(server: Option<String>, tenant_ref: &str) -> bool {
+    server.is_some_and(|s| Some(s) == normalize_server(tenant_ref))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod server_tests {
+    use super::*;
+
+    /// Two addresses nobody can read are not the same server: no token is sent on that.
+    #[test]
+    fn an_unreadable_address_matches_nothing() {
+        let git = || normalize_server("https://git.test");
+        assert!(same_server(git(), "https://GIT.test:443/"));
+        assert!(!same_server(git(), "https://other.test"));
+        assert!(!same_server(git(), "git.test"));
+        assert!(!same_server(None, "https://git.test"));
+        assert!(!same_server(None, "git.test"));
+        assert!(!same_server(normalize_server("http://git.test"), ""));
+    }
+}
+
 /// The server of an app host and its base path.
 pub fn server_of(host: &str, base_path: Option<&str>) -> Option<String> {
     normalize_server(&format!("https://{host}{}", base_path.unwrap_or("")))
@@ -120,8 +144,7 @@ pub fn connection_usable(
         && !limited_to_reading(c)
         && c.org_id == integration.org_id
         && right_kind(c, spec, snap)
-        && connection_server(c, snap)
-            .is_some_and(|s| Some(s) == normalize_server(&integration.tenant_ref))
+        && same_server(connection_server(c, snap), &integration.tenant_ref)
 }
 
 /// A presence the host serves with its token: active, or only slowed.
@@ -234,7 +257,7 @@ fn account_of(
     res: CredentialsValidateResult,
     integration: &IntegrationRow,
 ) -> Result<aurora_protocol::connector::ValidatedPresence, ApiError> {
-    if normalize_server(&res.tenant_ref) != normalize_server(&integration.tenant_ref) {
+    if !same_server(normalize_server(&res.tenant_ref), &integration.tenant_ref) {
         return Err(ApiError::unprocessable(
             "presence_server_mismatch",
             "This token belongs to a different server.",
@@ -293,7 +316,7 @@ async fn existing_connection(
             "Choose a connection made with this app's personal token (not a sign-in).",
         ));
     }
-    if connection_server(&row, snap) != normalize_server(&integration.tenant_ref) {
+    if !same_server(connection_server(&row, snap), &integration.tenant_ref) {
         return Err(ApiError::unprocessable(
             "presence_server_mismatch",
             "This connection is for a different server.",

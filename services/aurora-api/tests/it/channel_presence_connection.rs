@@ -623,6 +623,28 @@ async fn the_account_server_and_connection_must_match() {
     assert!(!w.stored_text().await.contains(CANARY));
 }
 
+/// An integration whose address cannot be read matches no account, whatever the connector says.
+#[tokio::test]
+async fn two_unreadable_server_addresses_do_not_match() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    sqlx::query("UPDATE channel_integrations SET tenant_ref='http://git.test' WHERE id=$1")
+        .bind(w.integ)
+        .execute(w.m.h.pool())
+        .await
+        .unwrap();
+    let mut answer = account(ACCOUNT);
+    answer["data"]["tenant_ref"] = json!("http://elsewhere.test");
+    let (s, v, _) = w
+        .attach(agent, json!({"connection": {"token": CANARY}}), answer)
+        .await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (422, Some("presence_server_mismatch")),
+        "{v}"
+    );
+}
+
 #[tokio::test]
 async fn an_existing_connection_is_checked_before_it_is_used() {
     let w = world().await;
