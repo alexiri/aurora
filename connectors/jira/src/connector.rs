@@ -332,6 +332,7 @@ impl JiraConnector {
     fn open(&self, integ: Arc<Integ>, presences: &[Presence], integration: &Integration) {
         for account in integ.apply(integration, presences) {
             tokio::spawn(rotation::saver(integ.clone(), account.clone()));
+            tokio::spawn(rotation::sweeper(integ.clone(), account.clone()));
             tokio::spawn(poll::run(integ.clone(), account));
         }
     }

@@ -262,8 +262,12 @@ fn refused(reply: &Reply, restricted: bool) -> OpError {
     reply.error()
 }
 
-/// The comment Jira stored must be restricted exactly as asked; otherwise it is deleted.
+/// The comment Jira stored must be restricted exactly as asked; otherwise it is deleted. A
+/// delete that fails is tried again with the account's current token (a rotation may just have
+/// deleted the one this operation holds), and queued until the comment is gone.
 async fn keep_restriction(
+    integ: &Integ,
+    account: &Account,
     s: &Session<'_>,
     issue: u64,
     made: &Comment,
@@ -272,17 +276,33 @@ async fn keep_restriction(
     if made.visibility.as_ref() == wanted {
         return Ok(());
     }
-    if let Err(e) = s
-        .delete(&format!("/rest/api/2/issue/{issue}/comment/{}", made.id))
-        .await
-    {
-        tracing::error!(
-            code = e.code.as_str(),
-            comment = %made.id,
-            "a comment with the wrong restriction could not be deleted"
-        );
+    if delete_comment(s, issue, &made.id).await.is_err() {
+        let token = account.token();
+        let now = integ.jira.session(&token, Some(&account.meter));
+        if let Err(e) = delete_comment(&now, issue, &made.id).await {
+            tracing::error!(
+                code = e.code.as_str(),
+                comment = %made.id,
+                "a comment with the wrong restriction is still there; deleting it is retried"
+            );
+            let connection = lock(&account.state).connection;
+            if let Some(c) = connection {
+                integ.settings.host.ledger.unwanted(c, issue, &made.id);
+            }
+        }
     }
     Err(restriction_not_kept())
+}
+
+/// Deletes a comment; one that is already gone is deleted.
+pub async fn delete_comment(s: &Session<'_>, issue: u64, comment: &str) -> R<()> {
+    match s
+        .delete(&format!("/rest/api/2/issue/{issue}/comment/{comment}"))
+        .await
+    {
+        Err(e) if e.code != ErrorCode::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Marks a comment with the operation that made it. Best effort: where properties do not work,
@@ -434,7 +454,7 @@ async fn post(
     if op.maybe_sent {
         let me = account.me(s).await?;
         if let Some(made) = already_made(s, &me, thread.issue, &body, &m.op_marker, wanted).await? {
-            keep_restriction(s, thread.issue, &made, wanted).await?;
+            keep_restriction(integ, account, s, thread.issue, &made, wanted).await?;
             return answer(&made.id);
         }
     }
@@ -448,7 +468,7 @@ async fn post(
     let made: Comment = parse(reply.body)?;
     // Marked first: a try that cannot delete a wrongly restricted comment still finds it.
     mark(s, &made.id, &m.op_marker).await;
-    keep_restriction(s, thread.issue, &made, wanted).await?;
+    keep_restriction(integ, account, s, thread.issue, &made, wanted).await?;
     answer(&made.id)
 }
 
@@ -512,7 +532,7 @@ async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpd
         return Err(refused(&reply, wanted.is_some()));
     }
     let made: Comment = parse(reply.body)?;
-    keep_restriction(s, issue, &made, wanted.as_ref()).await?;
+    keep_restriction(integ, account, s, issue, &made, wanted.as_ref()).await?;
     Ok(json!({}))
 }
 

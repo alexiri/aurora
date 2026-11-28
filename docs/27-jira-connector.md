@@ -345,7 +345,10 @@ the budget asked for. The body is never read.
   keeps the restriction, but `"visibility": null` removes it** (10.3.28), so the key is left out
   unless there is a restriction, and an edit of a restricted comment sends it. After every post
   and edit **the comment Jira returned must be restricted exactly as asked, or it is deleted** and
-  the operation is `forbidden`. Otherwise the answer has no restriction. An `item.addressed` or
+  the operation is `forbidden`. A delete that fails is tried again at once with the account's
+  current token (a rotation may just have deleted the one in hand), then queued for the whole host
+  and retried (1 s, doubling to a minute) until the comment is gone; a host restart forgets the
+  queue (logged as an error each time it fails). Otherwise the answer has no restriction. An `item.addressed` or
   description tag has none.
 - Failure line, approval cards and the frozen line are comments under the shared-space rules: an
   approval card gives no details and has no buttons (D-192). No narration cards (D-495(d)).

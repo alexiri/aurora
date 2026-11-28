@@ -370,6 +370,50 @@ pub async fn saver(integ: Arc<Integ>, account: Arc<Account>) {
     }
 }
 
+/// Deletes the comments Jira stored with the wrong restriction that could not be deleted at
+/// once, until they are gone, while the presence is served here. A task of its own: nothing
+/// that waits (a token write-back) may hold it up.
+pub async fn sweeper(integ: Arc<Integ>, account: Arc<Account>) {
+    let mut stopped = account.stopped();
+    let work = async {
+        loop {
+            let (connection, paused) = {
+                let st = lock(&account.state);
+                (st.connection, st.paused)
+            };
+            if let Some(c) = connection.filter(|_| !paused) {
+                sweep(&integ, &account, c).await;
+            }
+            tokio::time::sleep(SAVER_TICK).await;
+        }
+    };
+    tokio::select! {
+        () = work => {}
+        _ = stopped.wait_for(|s| *s) => {}
+        () = integ.handle.closed() => {}
+    }
+}
+
+async fn sweep(integ: &Integ, account: &Account, connection: Uuid) {
+    let ledger = &integ.settings.host.ledger;
+    for due in ledger.unwanted_due(connection) {
+        let token = account.token();
+        let s = integ.jira.session(&token, Some(&account.meter));
+        match crate::ops::delete_comment(&s, due.issue, &due.comment).await {
+            Ok(()) => ledger.deleted(connection, &due.comment),
+            Err(e) => {
+                tracing::error!(
+                    code = e.code.as_str(),
+                    comment = %due.comment,
+                    "a comment with the wrong restriction is still there"
+                );
+                let (first, longest) = integ.settings.writeback_backoff;
+                ledger.not_deleted(connection, &due.comment, first, longest);
+            }
+        }
+    }
+}
+
 /// Deletes the tokens that are due to go.
 async fn retire(integ: &Integ, account: &Account, connection: Uuid) {
     let ledger = &integ.settings.host.ledger;

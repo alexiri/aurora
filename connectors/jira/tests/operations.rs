@@ -262,6 +262,44 @@ async fn a_comment_stored_without_its_restriction_is_deleted() {
     t.finish().await;
 }
 
+/// A delete that fails (a rotation just took the token away, or Jira errs) is tried again
+/// with the account's current token, and after that until the comment is gone: a wrongly
+/// restricted comment is never left behind.
+#[tokio::test]
+async fn a_comment_that_cannot_be_deleted_at_once_is_deleted_later() {
+    // The first delete fails: the retry removes it before the operation answers.
+    for status in [401, 500] {
+        let t = start(Options::default(), |j| j.state().ignores_visibility = true).await;
+        t.jira
+            .state()
+            .fail("DELETE", "/comment/", status, Value::Null, 1);
+        let r = t.op("message.post", t.post(ROLE_THREAD, json!({}))).await;
+        assert_eq!(failed(&r), ErrorCode::Forbidden, "{status}");
+        assert!(
+            t.comments(ISSUE).is_empty(),
+            "{status}: {:?}",
+            t.comments(ISSUE)
+        );
+        t.finish().await;
+    }
+    // Both tries fail: it is queued, and tried until it is gone, across a lost lease.
+    let t = start(Options::default(), |j| j.state().ignores_visibility = true).await;
+    t.jira
+        .state()
+        .fail("DELETE", "/comment/", 500, Value::Null, 5);
+    let r = t.op("message.post", t.post(ROLE_THREAD, json!({}))).await;
+    assert_eq!(failed(&r), ErrorCode::Forbidden);
+    assert_eq!(t.comments(ISSUE).len(), 1);
+    t.lose_lease().await;
+    t.reopen(&t.token, 1);
+    t.wait("the comment is gone", || {
+        t.comments(ISSUE).is_empty().then_some(())
+    })
+    .await;
+    assert!(t.jira.state().count("DELETE", "/comment/") >= 6);
+    t.finish().await;
+}
+
 /// §Risks: the text-limit error's shape. Any `400` on a comment is `invalid`, and it is
 /// never retried with less restriction or as other text.
 #[tokio::test]
