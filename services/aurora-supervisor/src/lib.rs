@@ -35,4 +35,5 @@ pub mod servers;
 pub mod spawn;
 pub mod streams;
 pub mod supervisor;
+pub mod tool_cache;
 pub mod tools;

@@ -366,7 +366,7 @@ blocked for you.",
 
 /// The instruction file for a sandbox without `aurora-agent` (the in-sandbox command, P5-GUIDE-6).
 pub fn render(i: &RenderInputs) -> String {
-    render_with(i, false, Some("/workspace/.claude/skills"))
+    render_with(i, false, false, Some("/workspace/.claude/skills"))
 }
 
 /// (P5-SKILLDIR, C-1140) The Skills fragment: `path` is the absolute skills folder
@@ -381,9 +381,36 @@ fn skills_fragment(path: Option<&str>) -> String {
     }
 }
 
+/// Where the image puts pixi; the *Adding tools* section is rendered only where it is there.
+pub const PIXI_BIN: &str = "/usr/local/bin/pixi";
+
+/// (D-517) How an agent adds command-line tools: once by default, installed only when it will
+/// need the tool again.
+const ADDING_TOOLS: &str = "## Adding tools
+
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
+To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
+for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
+for a while.
+Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
+a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
+ones you no longer need with `pixi global uninstall <package>`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
+For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
+`gem install`.
+
+";
+
 /// `agent_cli`: the sandbox has the `aurora-agent` command (C-653); the index and the preamble
-/// paragraph then carry its sentences. `skills_path`: the absolute skills folder (C-1140).
-pub fn render_with(i: &RenderInputs, agent_cli: bool, skills_path: Option<&str>) -> String {
+/// paragraph then carry its sentences. `pixi`: the sandbox has [`PIXI_BIN`]. `skills_path`: the
+/// absolute skills folder (C-1140).
+pub fn render_with(
+    i: &RenderInputs,
+    agent_cli: bool,
+    pixi: bool,
+    skills_path: Option<&str>,
+) -> String {
     let index = index_mode(&i.apps);
     let mut o = String::new();
     let name = inline(&i.agent.name, NAME_MAX);
@@ -599,6 +626,10 @@ again later. Never end a turn with \"I will report when it is done\" unless you 
 will wake you; say in your reply what will wake you and when.\n\n",
     );
 
+    if pixi {
+        o.push_str(ADDING_TOOLS);
+    }
+
     o.push_str("## Machine\n\n");
     let _ = writeln!(o, "- Home: /workspace");
     if let Some(tz) = i.timezone.as_deref().filter(|t| !t.is_empty()) {
@@ -625,7 +656,7 @@ mod tests {
         ] {
             let t = skills_fragment(Some(path));
             insta::assert_snapshot!(format!("skills_fragment_{name}"), t);
-            let r = render_with(&sample(), false, Some(path));
+            let r = render_with(&sample(), false, false, Some(path));
             assert!(r.contains(&t), "{r}");
             assert!(r.contains(&format!("in {path} (also $SKILLS_DIR in every shell)")));
         }
@@ -700,6 +731,35 @@ mod tests {
             helpers: None,
             memory_locked: false,
         }
+    }
+
+    /// (P6-PIXI, D-517) The *Adding tools* section, word for word, only where the sandbox has
+    /// pixi: an older or custom image says nothing, and the rest of the file stays the same.
+    #[test]
+    fn adding_tools_section_only_with_pixi() {
+        const GOLDEN: &str = "## Adding tools
+
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
+To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
+for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
+for a while.
+Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
+a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
+ones you no longer need with `pixi global uninstall <package>`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
+For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
+`gem install`.
+
+";
+        let with = render_with(&sample(), false, true, SKILLS);
+        let without = render_with(&sample(), false, false, SKILLS);
+        assert!(
+            with.contains(&format!("{GOLDEN}## Machine\n")),
+            "the section sits before Machine:\n{with}"
+        );
+        assert_eq!(with.replace(GOLDEN, ""), without);
+        assert!(!without.contains("pixi") && !without.contains("Adding tools"));
     }
 
     // (P4-011B-2) The parking paragraph is rendered only while parking is enabled.
@@ -796,7 +856,7 @@ mod tests {
     fn platform_tools_fragment_snapshots_for_both_modes() {
         let mut i = sample();
         i.platform_tools = Some(tool_families());
-        let on = render_with(&i, true, SKILLS);
+        let on = render_with(&i, true, false, SKILLS);
         assert!(on.contains("## Platform tools"));
         assert!(on.contains(
             "- memory (`memory_save`, `memory_get`, `memory_list`, `memory_search`): what you remember"
@@ -813,15 +873,15 @@ mod tests {
         insta::assert_snapshot!("platform_tools_on_demand", on);
 
         i.platform_tools.as_mut().unwrap().mode = "all".into();
-        let all = render_with(&i, true, SKILLS);
+        let all = render_with(&i, true, false, SKILLS);
         assert!(!all.contains("Platform tools"), "{all}");
         insta::assert_snapshot!("platform_tools_all", all);
 
         // No command in the sandbox, or no inputs from an older API: nothing is hidden, nothing said.
         i.platform_tools.as_mut().unwrap().mode = "on_demand".into();
-        assert!(!render_with(&i, false, SKILLS).contains("Platform tools"));
+        assert!(!render_with(&i, false, false, SKILLS).contains("Platform tools"));
         i.platform_tools = None;
-        assert!(!render_with(&i, true, SKILLS).contains("Platform tools"));
+        assert!(!render_with(&i, true, false, SKILLS).contains("Platform tools"));
 
         // The measured size of the fragment (chars / 4, P5-GUIDE-7's report).
         let frag = platform_tools_fragment(&tool_families());
@@ -934,7 +994,7 @@ mod tests {
         let r = render(&i);
         assert!(r.contains("Requests to connected apps run from your sandbox"));
         assert!(!r.contains("aurora-agent"));
-        let r = render_with(&i, true, SKILLS);
+        let r = render_with(&i, true, false, SKILLS);
         assert!(r.contains("`aurora-agent call` does both for you"));
         assert!(r.contains("`aurora-agent search <words>`"));
         assert!(!r.contains("`tools.md` lists every operation"));

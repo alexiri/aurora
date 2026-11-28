@@ -42,6 +42,18 @@ platform's agent inside the agent's computer. It:
    in-flight cap (32; over it `tools_unavailable`) and a request-line bound (1 MiB).
 3. Writes boot `files` (`only_if_absent_or_sentinel` honoured: never overwrite a
    file lacking the `aurora-managed` sentinel), writes `/run/aurora/ca.pem`.
+   (D-517, SEC-174) Then, before anything of the agent's starts (a turn, a terminal, a process),
+   it bounds the cache of one-off tool runs, `/workspace/.cache/pixi`: it measures the apparent
+   size (`metadata.len()`, so sparse files count; a file with several names counted once) and the
+   entries, and stops as soon as it is over `TOOL_CACHE_MAX` (2 GiB, a constant, no setting) or
+   200,000 entries (a tree more than 64 folders deep, which cannot be measured, is over too). An
+   over-budget cache is renamed to `.cache/pixi.old-<last 8 characters of the boot id>`, which
+   the boot waits for, and deleted in the background, as are `pixi.old-*` leftovers of earlier
+   boots. Everything runs beneath the home's descriptor without following a link or opening
+   anything but a folder; a linked `.cache/pixi` is removed as a link, its target untouched,
+   and a linked `.cache` stays, with nothing behind it measured or deleted. The walk stops at a
+   mount boundary. An error is logged and skipped: it never fails a boot. Installed tools
+   (`/workspace/.pixi`) are never pruned.
 4. Starts the loopback proxies (the open proxy only with the `browser` capability, `11`).
 5. Dials the runner with the bootstrap token; on success stores the session
    credential for reconnects; sends `ready { harness_capabilities, version }`.
@@ -1002,6 +1014,20 @@ The home (`/workspace`) holds:
    the projection itself is unchanged.
 3. **Ephemeral** `/run/aurora`: CA, tools socket, boot-time stubs outside home.
 
+**Instruction files: the *Adding tools* section (D-517).** Where the sandbox has pixi
+(`/usr/local/bin/pixi` is an executable file, looked at once when the supervisor starts, like the
+`aurora-agent` wrapper), the rendered instructions carry a section **Adding tools**, before
+*Machine*; an older or custom image without it says nothing, and the rest of the file is the same
+byte for byte. It says: there is no root and no system package manager, and tools can be added if
+the network allows it (pixi fails where the gateway does not allow `conda.anaconda.org`, which no
+default does); run a tool once with
+`pixi exec --spec <package> -- <command>` (downloaded the first time, cached for a while);
+`pixi global install <package>` only for a tool that will be needed again in later sessions
+(installed tools stay on `PATH` and use the home's disk; `pixi global uninstall`); package names
+are conda-forge's, found with `pixi search '*<word>*'` (the usual `yq` is `go-yq`); and `uvx` /
+`uv tool install`, `npx` / `npm install -g` and `gem install` for Python, Node.js and Ruby tools.
+The text is pinned by a golden test.
+
 ### Sync protocol
 
 - The API sends `home.sync` in ordered **parts** of one **generation**, each ≤
@@ -1276,11 +1302,12 @@ file is logged and does not fail the sync. The sandbox image ships the `psql` cl
   sweep has no exception, which is why the name has no prefix) — the shell has
   exactly the privilege a `process_start` command already has, in a PTY.
 - **`PATH` and interactive defaults (FIX-138).** One `PATH` for both shells, a turn and the
-  terminal: `/workspace/.local/bin:/workspace/.local/share/gem/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin`
+  terminal: `/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin`
   (the image's `ENV PATH`, `/etc/profile.d/aurora.sh` for bash login shells, `/etc/zshenv` for zsh,
   the PTY spawn's environment and the supervisor's spawn default `spawn::IMAGE_PATH`; the second
-  entry holds the executables of installed gems, under the image's `GEM_HOME`, which every child
-  inherits, `11 §Sandbox image`). `/opt/aurora/bin`
+  entry holds the executables of installed gems, under the image's `GEM_HOME`, and the third those
+  of `pixi global install`, under `PIXI_HOME` (D-517); every child inherits `GEM_HOME`,
+  `PIXI_HOME` and `PIXI_CACHE_DIR`, `11 §Sandbox image`). `/opt/aurora/bin`
   is the directory of the `claude` and `codex` wrappers (below). System-wide **interactive** defaults (aliases `ls`,
   `ll`, `la`, `l`, `grep`, colours, a prompt `user@<agent handle>:cwd`, history size and
   de-duplication, zsh `compinit`) live only in the image's system files — `/etc/profile.d/aurora.sh`

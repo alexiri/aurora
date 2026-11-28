@@ -16,15 +16,20 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// (FIX-138) The one `PATH` of the image: the agent's own tools (`npm -g`, `/workspace/.local`;
-/// then the executables of its gems), the harness wrappers (`/opt/aurora/bin`), then the system.
+/// then the executables of its gems and of `pixi global install`), the harness wrappers
+/// (`/opt/aurora/bin`), then the system.
 /// Keep identical to the image's `ENV PATH`, `/etc/profile.d/aurora.sh` (bash) and `/etc/zshenv`
 /// (zsh); a turn and the terminal use it too.
 pub const IMAGE_PATH: &str = "/workspace/.local/bin:/workspace/.local/share/gem/bin:\
-                              /opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
+                              /workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
 const DEFAULT_PATH: &str = IMAGE_PATH;
 /// (FIX-298) Where `gem install` and `bundle install` write: the home, so gems need no root and
 /// persist with it. The image's `ENV GEM_HOME`; its `bin` is on [`IMAGE_PATH`].
 const DEFAULT_GEM_HOME: &str = "/workspace/.local/share/gem";
+/// (D-517) pixi's installed tools (`PIXI_HOME`, whose `bin` is on [`IMAGE_PATH`]) and its cache
+/// (`PIXI_CACHE_DIR`, `crate::tool_cache` prunes it at boot). The image's `ENV`.
+const DEFAULT_PIXI_HOME: &str = "/workspace/.pixi";
+const DEFAULT_PIXI_CACHE_DIR: &str = "/workspace/.cache/pixi";
 /// Credential stand-in that is safe to pass (`adapters::claude_code::config::PLACEHOLDER`).
 const PLACEHOLDER: &str = "aurora-placeholder";
 
@@ -88,7 +93,12 @@ where
             _ => false,
         })
         .collect();
-    for (name, default) in [("PATH", DEFAULT_PATH), ("GEM_HOME", DEFAULT_GEM_HOME)] {
+    for (name, default) in [
+        ("PATH", DEFAULT_PATH),
+        ("GEM_HOME", DEFAULT_GEM_HOME),
+        ("PIXI_HOME", DEFAULT_PIXI_HOME),
+        ("PIXI_CACHE_DIR", DEFAULT_PIXI_CACHE_DIR),
+    ] {
         if !env.iter().any(|(k, _)| k == name) {
             env.push((name.into(), default.into()));
         }
@@ -279,10 +289,11 @@ mod tests {
         );
     }
 
-    /// (FIX-298) A child gets a gem home inside the agent's home, and the one `PATH` finds the
-    /// gems' executables right after the agent's own `~/.local/bin`.
+    /// (FIX-298, D-517) A child gets a gem home and pixi's two folders inside the agent's home,
+    /// and the one `PATH` finds the gems' executables and then the tools `pixi global install`
+    /// put there, right after the agent's own `~/.local/bin`.
     #[test]
-    fn a_child_gets_the_gem_home_and_the_path_that_finds_gem_executables() {
+    fn a_child_gets_the_tool_homes_and_the_path_that_finds_their_executables() {
         let env = child_env([("PATH", IMAGE_PATH)]);
         let get = |name: &str| {
             env.iter()
@@ -294,11 +305,23 @@ mod tests {
         let want =
             std::env::var("GEM_HOME").unwrap_or_else(|_| "/workspace/.local/share/gem".to_owned());
         assert_eq!(get("GEM_HOME"), Some(want));
+        for (name, default) in [
+            ("PIXI_HOME", "/workspace/.pixi"),
+            ("PIXI_CACHE_DIR", "/workspace/.cache/pixi"),
+        ] {
+            let want = std::env::var(name).unwrap_or_else(|_| default.to_owned());
+            assert_eq!(get(name), Some(want), "{name}");
+        }
+        // The cache the boot prunes is the one the children use.
+        assert_eq!(
+            format!("/workspace/{}", crate::tool_cache::CACHE_DIR),
+            "/workspace/.cache/pixi"
+        );
         assert_eq!(
             get("PATH").as_deref(),
             Some(
-                "/workspace/.local/bin:/workspace/.local/share/gem/bin:/opt/aurora/bin:\
-                 /usr/local/bin:/usr/bin:/bin"
+                "/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:\
+                 /opt/aurora/bin:/usr/local/bin:/usr/bin:/bin"
             )
         );
         // `GEM_PATH` stays unset, so RubyGems still finds the system's default gems.

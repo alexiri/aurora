@@ -122,6 +122,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!(path = %p.display(), "boot file kept (exists without sentinel)");
     }
 
+    // (D-517) Before anything of the agent's starts: a one-off tool cache that grew over its
+    // budget is set aside now (an instant rename) and deleted while the sandbox runs.
+    let _pruning =
+        aurora_supervisor::tool_cache::prune_at_boot(PathBuf::from(boot::HOME_DIR), doc.boot_id)
+            .await;
+
     // (P4-HAR, D-122, SEC-66) The harness is the boot document's, from the compile-time
     // registry. An unknown id or a runtime missing from the image refuses the boot before
     // `ready` (reason `harness_unsupported`): there is no fallback to another harness.
