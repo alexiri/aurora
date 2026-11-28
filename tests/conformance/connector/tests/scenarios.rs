@@ -1926,7 +1926,10 @@ async fn s22_open_spaces_tags_reach_the_core_once() -> R {
             anyhow::bail!("not item.addressed: {:?}", events[n + 1]);
         };
         assert_eq!(tag.reason.as_str(), *reason);
-        assert_eq!((tag.thread_ref.as_str(), tag.item.reference.as_str()), (ITEM, ITEM));
+        assert_eq!(
+            (tag.thread_ref.as_str(), tag.item.reference.as_str()),
+            (ITEM, ITEM)
+        );
         assert_eq!(tag.actor.handle.as_deref(), Some("@u1"));
     }
     // Nothing is left to send: another poll adds nothing.
@@ -2007,8 +2010,11 @@ async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
         .await?;
     ok_data(&reaction);
     let reacted = t.messages().await?;
-    assert!(reacted.iter().any(|m| m["message_ref"] == "n1"
-        && m["reactions"][0][0] == "speak_no_evil"));
+    assert!(
+        reacted
+            .iter()
+            .any(|m| m["message_ref"] == "n1" && m["reactions"][0][0] == "speak_no_evil")
+    );
     t.h.finish().await?;
     Ok(())
 }
@@ -2023,19 +2029,17 @@ async fn s24_open_spaces_rotation_report_and_doorbell() -> R {
     let rotate = json!({"presence_id": t.presence, "expires_at": "2027-11-28T00:00:00Z"});
     let stored = t.done("/fake/rotate", rotate).await?;
     assert_eq!(stored["version"], 2);
-    let (version, credentials) = t
-        .h
-        .core
-        .connection_credentials(t.connection)
-        .ok_or_else(|| anyhow::anyhow!("no stored token"))?;
+    let (version, credentials) =
+        t.h.core
+            .connection_credentials(t.connection)
+            .ok_or_else(|| anyhow::anyhow!("no stored token"))?;
     assert_eq!(version, 2);
     assert_ne!(credentials["token"], json!(t.token));
-    let write = t
-        .h
-        .core
-        .credential_writes()
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("no write-back"))?;
+    let write =
+        t.h.core
+            .credential_writes()
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("no write-back"))?;
     assert_eq!(write.target.connection_id, Some(t.connection));
     assert_eq!(write.expires_at.as_deref(), Some("2027-11-28T00:00:00Z"));
     // Another writer was first: the stored token stays.

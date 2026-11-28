@@ -1726,7 +1726,10 @@ async fn mirror_clears_placeholder_and_status() {
     .await
     .unwrap();
     w.serve(1, |_| {
-        (None, json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}))
+        (
+            None,
+            json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}),
+        )
     })
     .await;
     w.post(i, "p3", {
@@ -1736,7 +1739,10 @@ async fn mirror_clears_placeholder_and_status() {
     })
     .await;
     w.serve(1, |_| {
-        (None, json!({"outcome": "ok", "data": {"message_ref": "PH2", "thread_ref": ""}}))
+        (
+            None,
+            json!({"outcome": "ok", "data": {"message_ref": "PH2", "thread_ref": ""}}),
+        )
     })
     .await;
     w.finish("done", Some("again"), None).await;

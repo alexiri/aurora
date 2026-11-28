@@ -1269,13 +1269,10 @@ async fn receipt(
         }
         SeenReceipt::PlaceholderPost => {
             // A redelivery after the placeholder became the answer posts no second one.
-            if channel_ops::by_dedupe_key(
-                &mut *conn,
-                &format!("placeholder-answered:{event_id}"),
-            )
-            .await
-            .retry()?
-            .is_some()
+            if channel_ops::by_dedupe_key(&mut *conn, &format!("placeholder-answered:{event_id}"))
+                .await
+                .retry()?
+                .is_some()
             {
                 return Ok(());
             }

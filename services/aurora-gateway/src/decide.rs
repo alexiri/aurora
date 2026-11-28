@@ -2129,7 +2129,8 @@ impl PolicyHandler {
                     app_host: app_host.clone(),
                     account_health: hook.account_health.clone(),
                     health_told: hook.health_told.clone(),
-                }) as Box<dyn Retry>),
+                })
+                    as Box<dyn Retry>),
                 _ => None,
             };
             return Outcome::Forward(PreparedRequest {
@@ -3271,9 +3272,9 @@ pub fn finalize_request(
 /// Whether the connection was made with a `fields` connect method: a pasted token.
 fn from_fields_method(app: &aurora_registry::snapshot::AppEntry, method: Option<&str>) -> bool {
     method.is_some_and(|id| {
-        app.connect.iter().any(|c| {
-            matches!(c, aurora_registry::manifest::Connect::Fields(_)) && c.id() == id
-        })
+        app.connect
+            .iter()
+            .any(|c| matches!(c, aurora_registry::manifest::Connect::Fields(_)) && c.id() == id)
     })
 }
 

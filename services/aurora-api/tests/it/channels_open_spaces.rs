@@ -22,11 +22,7 @@ fn the_channels_domain_names_no_connector() {
     let mut read = 0;
     while let Some(path) = files.pop() {
         if path.is_dir() {
-            files.extend(
-                std::fs::read_dir(&path)
-                    .unwrap()
-                    .map(|e| e.unwrap().path()),
-            );
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
             continue;
         }
         read += 1;
