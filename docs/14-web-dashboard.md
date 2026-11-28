@@ -2984,8 +2984,8 @@ it." with **Review changes** and **Not now**; on a phone the buttons wrap to the
 now** hides the line for this agent and version for this viewer only (`localStorage`,
 `aurora.templateUpdate.notNow.<agent id>` = the version; blocked storage keeps it hidden while the
 thread is open); a newer version shows it again, and **Skip this version** in the dialog stays the
-shared, server-side choice. The agent page header's **Update available** is a button ("Review the
-update for <Agent>", 44 px on touch). The line's **Review changes** and the header's button open one
+shared, server-side choice. The agent page header's **Update available** is a button (named "Update
+available: review the update for <Agent>", the visible words first, WCAG 2.5.3; 44 px on touch). The line's **Review changes** and the header's button open one
 agent's review over the current page (`ReviewAgentUpdate`): it reads the offer fresh, showing a
 small "Review changes" dialog with "Reading <Agent>'s update…" and **Close**, then the dialog below;
 an offer gone by then says "<Agent> is up to date.". After a 409 `template_version_changed` it reads
