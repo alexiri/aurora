@@ -468,10 +468,14 @@ pub(crate) fn remove_tree_beneath(home: &Path, rel: &Path) -> io::Result<()> {
         Err(e) => return Err(e.into()),
     }
     let top = open_child_dir(dir.as_fd(), name)?;
+    let device = rustix::fs::fstat(&top)?.st_dev;
+    if rustix::fs::fstat(&dir)?.st_dev != device {
+        return Err(invalid("a mount point is not removed"));
+    }
     // What is too deep to walk is moved up to the top, and the tree is gone over again: a
     // bounded number of times, so that one being grown meanwhile cannot hold the caller.
     for _ in 0..REMOVE_MAX_PASSES {
-        if !empty_folder(&top, &top, 0)? {
+        if !empty_folder(&top, device, &top, 0)? {
             break;
         }
     }
@@ -483,8 +487,9 @@ pub(crate) fn remove_tree_beneath(home: &Path, rel: &Path) -> io::Result<()> {
 
 /// Removes what `dir` (at `depth` below `top`) holds, a batch of names at a time: a folder with
 /// millions of files takes no more memory than one with a thousand. A folder without write
-/// permission is given it back first. True: something was moved up to `top`.
-fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> {
+/// permission is given it back first. A folder that is not on `device` (a mount) is not entered:
+/// it stays, so the folders above it cannot be removed. True: something was moved up to `top`.
+fn empty_folder(top: &OwnedFd, device: u64, dir: &OwnedFd, depth: usize) -> io::Result<bool> {
     let mode = rustix::fs::fstat(dir)?.st_mode & 0o7777;
     if mode & 0o700 != 0o700 {
         // Best effort: a removal below says what it cannot do.
@@ -501,18 +506,25 @@ fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> 
         }
         #[cfg(test)]
         tests::held(list.len());
+        // A batch that changes nothing (mounts only) would be read again and again.
+        let mut progress = false;
         for (name, kind) in list {
             if kind != FileType::Directory {
                 match rustix::fs::unlinkat(dir, &name, AtFlags::empty()) {
-                    Ok(()) | Err(Errno::NOENT) => {}
+                    Ok(()) | Err(Errno::NOENT) => progress = true,
                     Err(e) => return Err(e.into()),
                 }
             } else if depth < WALK_MAX_DEPTH {
                 let child = open_child_dir(dir.as_fd(), &name)?;
-                moved |= empty_folder(top, &child, depth + 1)?;
+                if rustix::fs::fstat(&child)?.st_dev != device {
+                    continue;
+                }
+                let moved_below = empty_folder(top, device, &child, depth + 1)?;
+                moved |= moved_below;
+                progress |= moved_below;
                 // It still holds something only when its content was moved up just now.
                 match rustix::fs::unlinkat(dir, &name, AtFlags::REMOVEDIR) {
-                    Ok(()) | Err(Errno::NOENT) => {}
+                    Ok(()) | Err(Errno::NOENT) => progress = true,
                     Err(Errno::NOTEMPTY) if moved => {}
                     Err(e) => return Err(e.into()),
                 }
@@ -520,7 +532,11 @@ fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> 
                 let to = Uuid::now_v7().simple().to_string();
                 rustix::fs::renameat(dir, &name, top, to.as_str())?;
                 moved = true;
+                progress = true;
             }
+        }
+        if !progress {
+            break;
         }
     }
     Ok(moved)
@@ -530,8 +546,9 @@ fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> 
 /// files of more than `max_bytes` bytes of apparent size together (a file with several names in
 /// the tree counted once). The walk stops as soon as it knows. A tree deeper than
 /// [`WALK_MAX_DEPTH`] cannot be measured and counts as over. Links are neither followed nor
-/// counted by size, and nothing but a folder is opened. `rel` missing, or a link, or not a
-/// folder, is not over; a folder below it that cannot be read is logged and left out.
+/// counted by size, and nothing but a folder is opened. The walk stays on the home's device: a
+/// folder on another (a mount) is not entered. `rel` missing, a link, not a folder or a mount,
+/// is not over; a folder below it that cannot be read is logged and left out.
 pub(crate) fn tree_exceeds_beneath(
     home: &Path,
     rel: &Path,
@@ -539,6 +556,7 @@ pub(crate) fn tree_exceeds_beneath(
     max_entries: u64,
 ) -> io::Result<bool> {
     struct Left {
+        device: u64,
         bytes: u64,
         entries: u64,
         linked: HashSet<(u64, u64)>,
@@ -575,6 +593,9 @@ pub(crate) fn tree_exceeds_beneath(
                     left.bytes = rest;
                 }
                 FileType::Directory => {
+                    if stat.st_dev != left.device {
+                        continue;
+                    }
                     if depth + 1 >= WALK_MAX_DEPTH {
                         return Ok(true);
                     }
@@ -597,7 +618,12 @@ pub(crate) fn tree_exceeds_beneath(
         Err(e) if absent(&e) => return Ok(false),
         Err(e) => return Err(e),
     };
+    let device = rustix::fs::fstat(open_dir(home)?)?.st_dev;
+    if rustix::fs::fstat(&dir)?.st_dev != device {
+        return Ok(false);
+    }
     let mut left = Left {
+        device,
         bytes: max_bytes,
         entries: max_entries,
         linked: HashSet::new(),
@@ -693,6 +719,35 @@ mod tests {
 
     pub(super) fn held(names: usize) {
         HELD.with(|h| h.set((h.get().0.max(names), h.get().1 + 1)));
+    }
+
+    /// The measuring walk stays on the home's device: `/proc` is a real mount below `/`.
+    #[test]
+    fn the_measure_does_not_cross_a_mount() {
+        if !Path::new("/proc/self").exists() {
+            return;
+        }
+        // One entry would be over; nothing of the other device is looked at.
+        assert!(!tree_exceeds_beneath(Path::new("/"), Path::new("proc"), u64::MAX, 0).unwrap());
+    }
+
+    /// A removal does not go into a folder on another device. (A test cannot mount, so the
+    /// device the walk is told to stay on is another than the folder's.)
+    #[test]
+    fn a_removal_does_not_enter_another_device() {
+        let home = std::env::temp_dir().join(format!("nofollow-{}", Uuid::now_v7().simple()));
+        fs::create_dir_all(home.join("tree/mounted")).unwrap();
+        fs::write(home.join("tree/mounted/keep"), "x").unwrap();
+        fs::write(home.join("tree/own"), "x").unwrap();
+        let top = open_dir_beneath(&home, Path::new("tree")).unwrap();
+        let here = rustix::fs::fstat(&top).unwrap().st_dev;
+        let moved = empty_folder(&top, here + 1, &top, 0);
+        let kept = home.join("tree/mounted/keep").exists();
+        let own = home.join("tree/own").exists();
+        fs::remove_dir_all(&home).unwrap();
+        assert!(!moved.unwrap());
+        assert!(kept, "the other device was entered");
+        assert!(!own, "a file of the folder itself stayed");
     }
 
     /// A folder with very many files is removed a batch at a time: the supervisor's memory does
