@@ -57,7 +57,7 @@ function useMemoryAccess(wsId: string) {
   return { mayRead: own || emergency, mayEdit: own && !emergency };
 }
 
-/** (mem-5, C-1172) What the agent remembered, or tried to, under the tool calls of its turn. */
+/** (mem-5, C-1172) The memory the agent saved or updated, or could not save, under the tool calls of its turn. */
 export function MemoryCard(props: Props) {
   return props.ev.type === "memory.saved" ? <SavedCard {...props} /> : <RefusedCard {...props} />;
 }
@@ -131,7 +131,7 @@ function SavedCard({ ev, state, wsId, base, agent }: Props) {
           const m = await restore.mutateAsync(previous!);
           setMark({ undone: true, revision: m.revision, createdAt: m.created_at });
         }
-        toast("Memory undone", undefined, { success: true });
+        toast(created ? "Memory deleted" : "Earlier version restored", undefined, { success: true });
         return;
       }
       if (created) {
@@ -170,15 +170,20 @@ function SavedCard({ ev, state, wsId, base, agent }: Props) {
   const showView = mayRead && Boolean(agent?.handle) && !gone;
   const title = str(p.title) || key;
   const actionClass = "max-md:min-h-11";
+  // (D-521) What happened to the memory: "remembered" would read as recalling it.
+  const heading = `${name} ${created ? "saved a new memory" : "updated a memory"}`;
+  // What Undo and Redo do here. The buttons show the one word; Undo's name starts with it (WCAG 2.5.3).
+  const undoes = created ? "delete this memory" : "put back the earlier version";
+  const redoes = created ? "Save this memory again" : `Put back ${name}'s version`;
 
   return (
-    <div data-testid="memory-card" role="group" aria-label={`${name} remembered ${title}`} className="max-w-142.5 space-y-2">
+    <div data-testid="memory-card" role="group" aria-label={`${heading}: ${title}`} className="max-w-142.5 space-y-2">
       <div className="flex flex-wrap items-center gap-3 rounded-card border border-line-strong bg-surface px-3.5 py-3 dark:bg-canvas">
         <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-control bg-accent-soft text-accent-ink">
           <BookmarkIcon className="size-5" />
         </span>
         <div className="min-w-0 flex-1 basis-44">
-          <p className="text-xs font-semibold uppercase tracking-wide text-accent-ink">{name} remembered</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-accent-ink">{heading}</p>
           <p className="break-words text-sm font-semibold text-ink">{title}</p>
           {str(p.preview) ? <p className="break-words text-sm text-ink-2 md:truncate">{str(p.preview)}</p> : null}
           {changed ? <p className="text-xs text-muted">{reason}</p> : null}
@@ -197,12 +202,21 @@ function SavedCard({ ev, state, wsId, base, agent }: Props) {
             ) : mark.undone ? (
               <span className="flex items-center gap-1 text-sm text-muted">
                 Undone ·
-                <Button type="button" variant="ghost" size="sm" className={actionClass} disabled={busy} onClick={() => void act()}>
+                <Button type="button" variant="ghost" size="sm" className={actionClass} disabled={busy} title={redoes} onClick={() => void act()}>
                   Redo
                 </Button>
               </span>
             ) : (
-              <Button type="button" variant="ghost" size="sm" className={actionClass} disabled={busy} onClick={() => void act()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={actionClass}
+                disabled={busy}
+                title={`${undoes.charAt(0).toUpperCase()}${undoes.slice(1)}`}
+                aria-label={`Undo: ${undoes}`}
+                onClick={() => void act()}
+              >
                 Undo
               </Button>
             )}
@@ -226,7 +240,7 @@ function RefusedCard({ ev, wsId, base, agent }: Props) {
   const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const heading = `${name} tried to remember this but couldn't`;
+  const heading = `${name} couldn't save this memory`;
   const Icon = locked ? LockIcon : BookmarkIcon;
 
   async function saveYourself() {

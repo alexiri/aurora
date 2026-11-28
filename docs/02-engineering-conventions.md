@@ -124,6 +124,11 @@ generated from the API's OpenAPI document, Playwright for end-to-end tests.
   never write their own wall-clock into lifecycle columns.
 - **Configuration**: see `15 §Configuration`. Every service validates its
   configuration completely at startup and refuses to start on any error.
+- **The dashboard writes the address in one place** (D-521): only through
+  `web/src/lib/url-state.ts` `writeUrl`, never `history.pushState` or
+  `replaceState` directly (a write that carries `window.history.state` is not
+  synced to Next's router, so `useSearchParams` goes stale; guard
+  `scripts/guards/no-raw-history-write.sh`).
 - **Logging**: structured JSON; every log line carries `service`, `instance`,
   and when known `org_id`, `workspace_id`, `agent_id`, `conversation_id`,
   `turn_id`, `request_id`. URLs are logged only through the redactor (query

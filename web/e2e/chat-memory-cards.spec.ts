@@ -5,9 +5,10 @@ import { DEFAULT, MINE, openChat, type Ev, type Fixture } from "./support/chat-m
 import { agent } from "./support/mock-api";
 import { overflow } from "./support/open";
 
-// P5-MEMORY-4 (mem-5, C-1172): the chat says what the agent remembered, or why it could not. The two events are
-// recorded transcript events with the mockup's words (docs/design/skills-memory/after/mem-5.png). Who may View, Undo
-// or save is covered by the vitest tests and, on the server, by the memory routes' own checks.
+// P5-MEMORY-4 (mem-5, C-1172): the chat says what happened to a memory, or why it could not be saved. The two events
+// are recorded transcript events with the mockup's content (docs/design/skills-memory/after/mem-5.png); the headings
+// are FIX-301's (D-521). Who may View, Undo or save is covered by the vitest tests and, on the server, by the memory
+// routes' own checks.
 
 const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const ADDED = "PLAT is now the key for the platform team's board.";
@@ -91,12 +92,14 @@ for (const scheme of ["light", "dark"] as const) {
       test("both cards say what happened, and nothing is called Deny", async ({ page }) => {
         await open(page, scheme);
         const [saved, refused] = [page.getByTestId("memory-card").nth(0), page.getByTestId("memory-card").nth(1)];
-        await expect(saved).toContainText("Daneel remembered");
+        await expect(saved).toContainText("Daneel saved a new memory");
+        await expect(page.getByRole("group", { name: "Daneel saved a new memory: Grafana service account" })).toBeVisible();
         await expect(saved).toContainText("Grafana service account");
         await expect(saved).toContainText("Needs read access to the prod folder.");
         await expect(saved.getByRole("link", { name: "View" })).toBeVisible();
-        await expect(saved.getByRole("button", { name: "Undo" })).toBeVisible();
-        await expect(refused).toContainText("Daneel tried to remember this but couldn't");
+        await expect(saved.getByRole("button", { name: "Undo: delete this memory", exact: true })).toHaveText("Undo");
+        await expect(saved.getByRole("button", { name: "Undo: delete this memory", exact: true })).toHaveAttribute("title", "Delete this memory");
+        await expect(refused).toContainText("Daneel couldn't save this memory");
         await expect(refused).toContainText(`${LOCKED} What it wanted to add:`);
         await expect(refused).toContainText(ADDED);
         await expect(refused.getByRole("button", { name: "Save it yourself" })).toBeVisible();
@@ -122,10 +125,10 @@ for (const scheme of ["light", "dark"] as const) {
       test("Undo takes the memory away and says so; Dismiss folds the refusal", async ({ page }) => {
         const { deleted } = await open(page, scheme);
         const [saved, refused] = [page.getByTestId("memory-card").nth(0), page.getByTestId("memory-card").nth(1)];
-        await saved.getByRole("button", { name: "Undo" }).click();
+        await saved.getByRole("button", { name: "Undo: delete this memory", exact: true }).click();
         await expect(saved).toContainText("Undone ·");
-        await expect(saved.getByRole("button", { name: "Redo" })).toBeVisible();
-        await expect(page.getByTestId("undo-toast")).toContainText("Memory undone");
+        await expect(saved.getByRole("button", { name: "Redo", exact: true })).toHaveAttribute("title", "Save this memory again");
+        await expect(page.getByTestId("undo-toast")).toContainText("Memory deleted");
         expect(deleted).toEqual(["grafana-service-account"]);
         await refused.getByRole("button", { name: "Dismiss" }).click();
         await expect(refused).not.toContainText(ADDED);
