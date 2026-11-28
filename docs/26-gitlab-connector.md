@@ -328,6 +328,11 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
     `reply_to`, failure lines and cards. GitLab gives a reply its discussion's visibility, so when
     `reply_to` there names a note of a discussion that is not internal, the post is a new internal
     comment instead of a reply.
+  - **The connector checks that it stayed internal.** When a note was to be internal and GitLab's
+    answer does not say it is, the connector deletes it and the post is `forbidden` (so too for the
+    "working" placeholder, a failure line and the frozen line, which are posts like any other).
+    `message.update` and `message.delete` through an `<item>#internal` reference change only a note
+    that is internal (else `forbidden`).
   - `history.read` leaves internal notes out unless it reads `<item>#internal` **and** the tag
     (`before`) is itself an internal note. With no `before` (a read by the agent's tool) or one that
     cannot be found, they are left out.

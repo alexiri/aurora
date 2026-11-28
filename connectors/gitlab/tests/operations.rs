@@ -628,6 +628,67 @@ async fn a_reply_to_an_internal_tag_asks_to_be_internal() {
     t.finish().await;
 }
 
+/// The connector does not take it on trust: a note that was to be internal and is not is taken
+/// back, and the post fails. This is every post of an internal conversation, the "working"
+/// placeholder, the failure line and the frozen line among them.
+#[tokio::test]
+async fn a_note_gitlab_did_not_keep_internal_is_deleted() {
+    let t = start(Options::default(), |_| {}).await;
+    let (secret, discussion) = t.gl.state().comment_internal(ISSUE, ANN, "internal");
+    let tag = format!("{INTERNAL}:note:{secret}:{discussion}");
+    t.gl.state().ignores_internal = true;
+    let before = t.notes(ISSUE);
+    for extra in [json!({"reply_to": tag}), json!({})] {
+        let r = t.op("message.post", t.post(INTERNAL, extra.clone())).await;
+        assert_eq!(failed(&r), ErrorCode::Forbidden, "{extra}");
+        assert_eq!(t.notes(ISSUE), before, "{extra}: nothing is left");
+    }
+    t.finish().await;
+}
+
+/// An edit through the internal conversation changes only an internal note: the new text (the
+/// answer or the failure line over the placeholder) is for those readers alone.
+#[tokio::test]
+async fn a_public_note_is_not_edited_through_the_internal_thread() {
+    let t = start(Options::default(), |_| {}).await;
+    let posted = data(&t.op("message.post", t.post(THREAD, json!({}))).await);
+    let public = posted["message_ref"].as_str().unwrap().to_owned();
+    let through = public.replacen(THREAD, INTERNAL, 1);
+    let before = t.notes(ISSUE);
+    for (kind, payload) in [
+        (
+            "message.update",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": through,
+                   "sender": {"presence_id": t.presence}, "content": {"text": "internal text"}}),
+        ),
+        (
+            "message.delete",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": through,
+                   "sender": {"presence_id": t.presence}}),
+        ),
+    ] {
+        assert_eq!(
+            failed(&t.op(kind, payload).await),
+            ErrorCode::Forbidden,
+            "{kind}"
+        );
+    }
+    assert_eq!(t.notes(ISSUE), before);
+    // The internal conversation's own note is edited as ever.
+    let posted = data(&t.op("message.post", t.post(INTERNAL, json!({}))).await);
+    let r = t
+        .op(
+            "message.update",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": posted["message_ref"],
+                   "sender": {"presence_id": t.presence}, "content": {"text": "done"}}),
+        )
+        .await;
+    data(&r);
+    let newest = t.gl.state().notes_of(ISSUE).pop().unwrap().1;
+    assert!(newest.internal && newest.body.starts_with("done"));
+    t.finish().await;
+}
+
 /// A tag whose discussion was not found: the reply to an internal one is a new internal note,
 /// and nothing else is ever posted as a reply to such a reference.
 #[tokio::test]

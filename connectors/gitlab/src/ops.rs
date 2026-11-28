@@ -293,22 +293,45 @@ async fn post(
     Ok(json!({"message_ref": reference.to_string(), "thread_ref": thread_ref}))
 }
 
+fn no_note() -> OpError {
+    OpError::new(ErrorCode::Unavailable, "GitLab named no note")
+}
+
+/// A note that had to be internal is taken back when GitLab did not say it is: a GitLab that
+/// dropped the request would have shown its text to everyone who reads the item.
+async fn keep_internal(s: &Session<'_>, wanted: bool, made: &notes::Note, path: String) -> R<()> {
+    if !wanted || made.is_internal() {
+        return Ok(());
+    }
+    if let Err(e) = s.delete(&path).await {
+        tracing::error!(
+            code = e.code.as_str(),
+            note = made.id,
+            "a comment that should be internal is not, and could not be deleted"
+        );
+    }
+    Err(OpError::new(
+        ErrorCode::Forbidden,
+        "GitLab did not keep the comment internal",
+    ))
+}
+
 /// Writes one note where `answer` says. Returns the note and its discussion.
 async fn create(s: &Session<'_>, at: &Location, answer: Place, body: &str) -> R<(u64, String)> {
     let mut request = json!({"body": body});
     if answer.internal {
         request["internal"] = Value::Bool(true);
     }
-    let id = |v: &Value| {
-        v.get("id")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| OpError::new(ErrorCode::Unavailable, "GitLab named no note"))
-    };
     if let Some(d) = answer.discussion {
-        let note = s
-            .post(&format!("{}/discussions/{d}/notes", at.path()), &request)
-            .await?;
-        return Ok((id(&note)?, d));
+        let base = format!("{}/discussions/{d}/notes", at.path());
+        let made: notes::Note = parse(s.post(&base, &request).await?).map_err(|_| no_note())?;
+        // A commit's notes are changed through their discussion only.
+        let path = match at.route {
+            Route::Commit { .. } => format!("{base}/{}", made.id),
+            Route::Item { .. } => format!("{}/notes/{}", at.path(), made.id),
+        };
+        keep_internal(s, answer.internal, &made, path).await?;
+        return Ok((made.id, d));
     }
     // A commit has comments only as discussions. On an issue or a merge request a plain note is
     // used: a discussion started by the API is a thread a merge request may have to resolve.
@@ -317,14 +340,16 @@ async fn create(s: &Session<'_>, at: &Location, answer: Place, body: &str) -> R<
             s.post(&format!("{}/discussions", at.path()), &request)
                 .await?,
         )?;
-        let note = made
-            .notes
-            .first()
-            .ok_or_else(|| OpError::new(ErrorCode::Unavailable, "GitLab named no note"))?;
+        let note = made.notes.first().ok_or_else(no_note)?;
+        let path = format!("{}/discussions/{}/notes/{}", at.path(), made.id, note.id);
+        keep_internal(s, answer.internal, note, path).await?;
         return Ok((note.id, made.id));
     }
-    let note = s.post(&format!("{}/notes", at.path()), &request).await?;
-    let note = id(&note)?;
+    let made: notes::Note =
+        parse(s.post(&format!("{}/notes", at.path()), &request).await?).map_err(|_| no_note())?;
+    let path = format!("{}/notes/{}", at.path(), made.id);
+    keep_internal(s, answer.internal, &made, path).await?;
+    let note = made.id;
     // The note is posted: a failure to learn its discussion must not post it again.
     let discussion = match notes::find(s, at, note).await {
         Ok(Some(p)) => p.discussion,
@@ -414,6 +439,13 @@ async fn own_note_path(
         return Err(OpError::new(
             ErrorCode::Forbidden,
             "only the agent's own comment can be changed",
+        ));
+    }
+    // What the internal conversation writes is for those who read internal notes.
+    if reference.thread.internal && !found.is_internal() {
+        return Err(OpError::new(
+            ErrorCode::Forbidden,
+            "the comment is not internal",
         ));
     }
     Ok(path)

@@ -121,6 +121,8 @@ pub struct GlState {
     /// Discussions a listing leaves out (past a page cap, or not listed yet); reading one by
     /// its id still works.
     pub hidden_discussions: std::collections::HashSet<String>,
+    /// A GitLab that takes a note asking to be internal and makes it a public one.
+    pub ignores_internal: bool,
     /// How long the rotate route waits before it answers (the token is rotated at once).
     pub rotate_delay: Option<std::time::Duration>,
     next: u64,
@@ -752,7 +754,8 @@ fn item_route(
                     body: text(),
                     created_at,
                     system: false,
-                    internal: st.discussions[i].notes.first().is_some_and(|n| n.internal),
+                    internal: !st.ignores_internal
+                        && st.discussions[i].notes.first().is_some_and(|n| n.internal),
                     asked_internal: internal(),
                     awards: Vec::new(),
                 };
@@ -783,9 +786,10 @@ fn item_route(
         }
         ("POST", ["notes"]) => {
             let (n, _) = st.comment(item, me, &text());
+            let ignored = st.ignores_internal;
             if let Some(made) = st.note_mut(n) {
                 made.asked_internal = internal();
-                made.internal = made.asked_internal == Some(true);
+                made.internal = !ignored && made.asked_internal == Some(true);
             }
             let made =
                 note(st, &n.to_string()).map(|(d, i)| st.note_json(&st.discussions[d].notes[i]));
