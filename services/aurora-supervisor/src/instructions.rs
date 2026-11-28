@@ -388,7 +388,8 @@ pub const PIXI_BIN: &str = "/usr/local/bin/pixi";
 /// need the tool again.
 const ADDING_TOOLS: &str = "## Adding tools
 
-You have no root and no system package manager, but you can add command-line tools yourself.
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
 To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
 for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
 for a while.
@@ -738,7 +739,8 @@ mod tests {
     fn adding_tools_section_only_with_pixi() {
         const GOLDEN: &str = "## Adding tools
 
-You have no root and no system package manager, but you can add command-line tools yourself.
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
 To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
 for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
 for a while.

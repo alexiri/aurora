@@ -1018,7 +1018,9 @@ The home (`/workspace`) holds:
 (`/usr/local/bin/pixi` is an executable file, looked at once when the supervisor starts, like the
 `aurora-agent` wrapper), the rendered instructions carry a section **Adding tools**, before
 *Machine*; an older or custom image without it says nothing, and the rest of the file is the same
-byte for byte. It says: there is no root and no system package manager; run a tool once with
+byte for byte. It says: there is no root and no system package manager, and tools can be added if
+the network allows it (pixi fails where the gateway does not allow `conda.anaconda.org`, which no
+default does); run a tool once with
 `pixi exec --spec <package> -- <command>` (downloaded the first time, cached for a while);
 `pixi global install <package>` only for a tool that will be needed again in later sessions
 (installed tools stay on `PATH` and use the home's disk; `pixi global uninstall`); package names

@@ -239,7 +239,7 @@ old tree's folders (`set_tree_modes`, no-follow), then `remove_tree_beneath`.
 ### Instruction text as shipped
 > ## Adding tools
 >
-> You have no root and no system package manager, but you can add command-line tools yourself.
+> You have no root and no system package manager, but you can add command-line tools yourself, if your network allows it.
 > To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached for a while.
 > Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the ones you no longer need with `pixi global uninstall <package>`.
 > Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
