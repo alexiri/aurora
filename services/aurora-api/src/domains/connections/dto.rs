@@ -1,6 +1,6 @@
 use aurora_db::repo::connections::ConnectionRow;
 use aurora_registry::snapshot::{ClaimStatus, Snapshot};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::{IntoParams, ToSchema};
@@ -49,6 +49,8 @@ pub struct ConnectionToken {
     /// `automatic` | `manual`; null when not known.
     pub renewal: Option<String>,
     pub renewal_reason: Option<String>,
+    /// (C-1190) When an automatically renewed token is next renewed; null otherwise.
+    pub renews_at: Option<DateTime<Utc>>,
 }
 
 impl ConnectionToken {
@@ -58,8 +60,19 @@ impl ConnectionToken {
             expires_at: r.token_expires_at,
             renewal: r.token_renewal.clone(),
             renewal_reason: r.token_renewal_reason.clone(),
+            renews_at: renews_at(r),
         })
     }
+}
+
+/// The connector renews a token that expires in fewer than the integration's
+/// `rotate_days_before` days.
+fn renews_at(r: &ConnectionRow) -> Option<DateTime<Utc>> {
+    if r.token_renewal.as_deref() != Some("automatic") {
+        return None;
+    }
+    let days = TimeDelta::try_days(i64::from(r.token_rotate_days_before?))?;
+    r.token_expires_at?.checked_sub_signed(days)
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

@@ -522,6 +522,25 @@ pub async fn replace_settings<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// (C-1190) Put another sealed credentials document in place and nothing else: the version moves,
+/// so the config feed changes and a connector's older write-back is refused.
+pub async fn swap_credentials<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    credentials_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_integrations
+            SET credentials_ref=$2, credentials_version=credentials_version+1, updated_at=now()
+          WHERE id=$1",
+    )
+    .bind(id)
+    .bind(credentials_ref)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
 pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query("DELETE FROM channel_integrations WHERE id=$1")
         .bind(id)

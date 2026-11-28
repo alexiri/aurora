@@ -3273,6 +3273,24 @@ body. No route here is ever an agent tool.
   `threads: false`, `reactions: false`, `addressed: ["assigned"]`, `presence_setup` fields `token` and `projects` with
   `connection: { app_id: "jira-dc", method_id: "token", credential_field: "access_token", account_metadata: "account"
   }`), signed likewise.
+- C-1190 **The renewal date and the doorbell** (FIX-300; `13 §3`, `§5.13`; used by P6-PING-4).
+  - `ConnectionToken` gains `renews_at: Timestamp | null` (always present): with `renewal: "automatic"` and an
+    `expires_at`, `expires_at` minus the `rotate_days_before` of the integration the connection's presence is on (30
+    when unset or not a whole number 1–180; with several, the earliest date); `null` otherwise, and for a connection no
+    presence uses. Everyone who reads the `ConnectionToken` reads it; nothing else of the integration's settings is
+    shown.
+  - Manifest: `doorbell?: { path: string, secret_in: "header" | "path" }` (`13 §3`; managed built-in types only, else
+    400 `invalid_request` at `/manifest/doorbell`; adding or changing it is a widening). GitLab (C-1188):
+    `{ "path": "/gl/doorbell/{integration_id}", "secret_in": "header" }`; Jira (C-1189):
+    `{ "path": "/jira/doorbell/{integration_id}/{secret}", "secret_in": "path" }`.
+  - `POST /v1/orgs/{org}/channel-integrations` → 201 `ChannelIntegration & { doorbell: Doorbell | null }`, with
+    `Cache-Control: no-store`. No other response carries `doorbell`.
+  - `POST /v1/channel-integrations/{id}/doorbell-secret` (S/K, org owner/admin, no body) → 200 `Doorbell`,
+    `Cache-Control: no-store`; errors 403, 404, 409 `conflict`, 422 `doorbell_unsupported` (it does not need the
+    connector to be running). Critical audit `channel_integration.doorbell_rotate`, no secret.
+  - `Doorbell = { url: string, secret: string | null }` (`secret` null for `secret_in: "path"`; then `url` is secret).
+  - `config.doorbell_secret` or `credentials.doorbell_secret` on create or `PATCH` of an integration with a doorbell →
+    400 `invalid_request`.
 
 ```ts
 type PresenceConnectionSpec = { app_id: string; app_name: string; method_id: string;

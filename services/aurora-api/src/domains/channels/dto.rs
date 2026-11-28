@@ -55,6 +55,26 @@ pub struct ChannelIntegration {
     pub updated_at: DateTime<Utc>,
 }
 
+/// (C-1190) The webhook a person sets up on the platform so that it rings the connector. Shown
+/// once, so it has no `Debug`.
+#[derive(Serialize, ToSchema)]
+pub struct Doorbell {
+    /// The address to call. When `secret` is null it holds the secret and is secret itself.
+    pub url: String,
+    /// The secret to enter beside the address; null when the address holds it.
+    pub secret: Option<String>,
+}
+
+/// The answer to creating an integration: the only read of its doorbell besides making a new
+/// secret.
+#[derive(Serialize, ToSchema)]
+pub struct CreatedChannelIntegration {
+    #[serde(flatten)]
+    pub integration: ChannelIntegration,
+    /// Null when the connector has no doorbell.
+    pub doorbell: Option<Doorbell>,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct CreateIntegrationRequest {
     pub connector_id: String,

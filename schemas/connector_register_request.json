@@ -11,6 +11,17 @@
           "default": {},
           "type": "object"
         },
+        "doorbell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManifestDoorbell"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "(C-1190) The address of the connector's `doorbell` callback. Only a managed connector of\na built-in type may declare it. Absent = no doorbell (and the key is not serialized)."
+        },
         "instance_setup": {
           "anyOf": [
             {
@@ -49,6 +60,14 @@
       ],
       "type": "object"
     },
+    "DoorbellSecretIn": {
+      "description": "(C-1190) Where the platform presents the doorbell secret.",
+      "enum": [
+        "header",
+        "path"
+      ],
+      "type": "string"
+    },
     "InstanceSetup": {
       "description": "`instance_setup`: the integration form-field schema (09 §3.4) plus the field types `url`,\n`number` and `generated_secret`, and an optional `default`. Fields stay raw JSON on the wire;\nthe API validates them (`services/aurora-api` `domains/connectors/setup.rs`).",
       "properties": {
@@ -80,6 +99,23 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "ManifestDoorbell": {
+      "description": "(C-1190) `doorbell`: the callback's path under the connector's public address.",
+      "properties": {
+        "path": {
+          "description": "Starts with `/`; holds `{integration_id}` once and, for `secret_in: \"path\"`,\n`{secret}` once.",
+          "type": "string"
+        },
+        "secret_in": {
+          "$ref": "#/$defs/DoorbellSecretIn"
+        }
+      },
+      "required": [
+        "path",
+        "secret_in"
       ],
       "type": "object"
     },

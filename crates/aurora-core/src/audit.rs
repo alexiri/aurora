@@ -191,6 +191,7 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "channel_integration.autolink_enable",
     "channel_integration.create",
     "channel_integration.delete",
+    "channel_integration.doorbell_rotate",
     "channel_integration.update",
     // (P6-PINGS, C-1183) The SSO-username auto-link switch.
     "channel_integration.username_autolink_disable",

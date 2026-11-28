@@ -35,6 +35,7 @@ mod automation_continuity;
 mod avatars;
 mod byo;
 mod calendar_invitations;
+mod channel_doorbell;
 mod channel_presence_connection;
 mod channels_cards;
 mod channels_inbox;

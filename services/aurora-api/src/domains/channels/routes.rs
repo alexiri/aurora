@@ -1,5 +1,5 @@
 use super::dto::*;
-use super::{bindings, integrations, links, presences, reach};
+use super::{bindings, doorbell, integrations, links, presences, reach};
 use crate::app::AppState;
 use crate::http::auth::{Caller, SessionCaller};
 use crate::http::error::ErrorEnvelope;
@@ -8,7 +8,7 @@ use crate::http::pagination::{Page, PageParams};
 use aurora_core::ApiError;
 use axum::body::Bytes;
 use axum::extract::State;
-use http::StatusCode;
+use http::{HeaderName, StatusCode, header};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_integrations, create_integration))
         .routes(routes!(probe_integration))
+        .routes(routes!(regenerate_doorbell_secret))
         .routes(routes!(
             get_integration,
             patch_integration,
@@ -62,12 +63,13 @@ async fn list_integrations(
 }
 
 /// Create an integration: credentials are sealed and validated synchronously by the connector
-/// (C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
+/// (C-33). `doorbell` is the platform webhook to set up (shown only here), or null.
+/// 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
 #[utoipa::path(post, path = "/orgs/{org}/channel-integrations", operation_id = "createChannelIntegration",
     tag = "channels",
     params(("org" = Uuid, Path, description = "Organization id")),
     request_body = CreateIntegrationRequest,
-    responses((status = 201, body = ChannelIntegration), (status = 403, body = ErrorEnvelope),
+    responses((status = 201, body = CreatedChannelIntegration), (status = 403, body = ErrorEnvelope),
         (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
         (status = 422, body = ErrorEnvelope), (status = 502, body = ErrorEnvelope),
         (status = 503, body = ErrorEnvelope)),
@@ -77,11 +79,39 @@ async fn create_integration(
     State(s): State<AppState>,
     Path(org): Path<Uuid>,
     Json(req): Json<CreateIntegrationRequest>,
-) -> Result<(StatusCode, Json<ChannelIntegration>), ApiError> {
+) -> Result<
+    (
+        StatusCode,
+        [(HeaderName, &'static str); 1],
+        Json<CreatedChannelIntegration>,
+    ),
+    ApiError,
+> {
     Ok((
         StatusCode::CREATED,
+        NO_STORE,
         Json(integrations::create(&s, &c, org, req).await?),
     ))
+}
+
+/// A shown-once secret is never kept by a cache.
+const NO_STORE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+
+/// Make a new doorbell secret (org owner/admin). The old one stops being served at once; the
+/// answer is the only read of the new one. 422 `doorbell_unsupported`.
+#[utoipa::path(post, path = "/channel-integrations/{id}/doorbell-secret",
+    operation_id = "regenerateChannelIntegrationDoorbellSecret", tag = "channels",
+    params(("id" = Uuid, Path, description = "Integration id")),
+    responses((status = 200, body = Doorbell), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn regenerate_doorbell_secret(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<([(HeaderName, &'static str); 1], Json<Doorbell>), ApiError> {
+    Ok((NO_STORE, Json(doorbell::regenerate(&s, &c, id).await?)))
 }
 
 /// Probe credentials before creating an integration (C-711): returns the choices a connector
