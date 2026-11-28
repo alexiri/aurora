@@ -773,6 +773,7 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "channel_integration.create": named("connected", "the chat platform", "a chat platform"),
   "channel_integration.update": named("changed", "the chat platform", "a chat platform"),
   "channel_integration.delete": named("disconnected", "the chat platform", "a chat platform", "important"),
+  "channel_integration.doorbell_rotate": plain("made a new webhook secret for a chat platform", "important"),
   "channel_integration.autolink_enable": plain("turned on linking people by verified e-mail on a chat platform", "important"),
   "channel_integration.autolink_disable": plain("turned off linking people by verified e-mail on a chat platform", "important"),
   "channel_integration.username_autolink_enable": plain("turned on linking people by their sign-in username on a chat platform", "important"),

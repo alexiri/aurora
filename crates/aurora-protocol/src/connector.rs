@@ -227,6 +227,27 @@ pub struct ConnectorManifest {
     /// digest of an older manifest is unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_setup: Option<InstanceSetup>,
+    /// (C-1190) The address of the connector's `doorbell` callback. Only a managed connector of
+    /// a built-in type may declare it. Absent = no doorbell (and the key is not serialized).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doorbell: Option<ManifestDoorbell>,
+}
+
+/// (C-1190) `doorbell`: the callback's path under the connector's public address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ManifestDoorbell {
+    /// Starts with `/`; holds `{integration_id}` once and, for `secret_in: "path"`,
+    /// `{secret}` once.
+    pub path: String,
+    pub secret_in: DoorbellSecretIn,
+}
+
+/// (C-1190) Where the platform presents the doorbell secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorbellSecretIn {
+    Header,
+    Path,
 }
 
 /// `instance_setup`: the integration form-field schema (09 §3.4) plus the field types `url`,

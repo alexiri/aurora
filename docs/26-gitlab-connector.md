@@ -46,12 +46,15 @@ the live check of everything else.
       "connection": { "app_id": "gitlab", "method_id": "token",
                       "credential_field": "access_token", "account_metadata": "username" } } },
   "limits": { "message_max_chars": 60000, "writes_per_space_per_minute": 20 },
-  "public_callbacks": ["doorbell"]
+  "public_callbacks": ["doorbell"],
+  "doorbell": { "path": "/gl/doorbell/{integration_id}", "secret_in": "header" }
 }
 ```
 
 - `open_spaces`: anyone who can read an issue or merge request can comment on it, so the item is the
   thread, the description comes first in history, and no narration cards are posted (`13 §4.5`).
+- `doorbell` (`13 §3`, `§5.13`): the optional webhook's path below the connector's public address.
+  The core makes `doorbell_secret`, shows it once with the address and can make a new one.
 - `dm: false`: GitLab has no direct messages, so no sign-in link is sent and strangers get silence
   and a 🙊 (`13 §5.1` steps 4–5). Every other rule (attach by `can_own`, linking, context on every
   tag, `reply_to`) is the one every platform has (D-519(e)).

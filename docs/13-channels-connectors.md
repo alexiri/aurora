@@ -105,6 +105,16 @@ credential field that holds the token and the connection metadata key that names
 self-hosted (`aun_`) registration whose manifest declares it is refused as an invalid manifest
 ("presence connections are reserved for built-in connectors"), so only a type the connector host
 announces (`§3.1`, signed like every host type) can ever be handed an app connection's token. Adding `connection`, `open_spaces` or `addressed` to an approved manifest is a widening; declaring `dm: false` is a narrowing.
+(FIX-300, C-1190) A connector with a **doorbell** callback (§5.13) says where it is served:
+`"doorbell": { "path": "<template>", "secret_in": "header" | "path" }`. `path` is a plain path under
+the connector's public address (§3.1): it starts with `/`, holds `{integration_id}` exactly once and
+`{secret}` exactly once when `secret_in` is `path` (never when it is `header`), and otherwise only
+letters, digits, `-`, `_`, `.` and `/` (at most 200 characters, no empty or `.`/`..` segment), for
+example `/gl/doorbell/{integration_id}` or `/jira/doorbell/{integration_id}/{secret}`. It comes with
+`public_callbacks: ["doorbell"]` and an `integration_setup` field `doorbell_secret` of type
+`generated_secret`. **The same rule as `connection`:** only a managed connector of a built-in type
+may declare it ("a doorbell is reserved for built-in connectors"), and adding or changing it is a
+widening.
 Strings are sanitized; the icon and guide follow app-package asset rules. (FIX-183, D-398) The admin view says whether the icon exists (`has_icon`, C-1044), so the dashboard requests `GET /v1/connectors/{id}/icon` only for a connector that has one and shows the monogram tile otherwise.
 
 (phase 4, P4-MCON) The manifest may also carry `"instance_setup": { "fields": [ … ] }`:
@@ -1229,6 +1239,20 @@ reports `poll: { state: "slowed" }` and the presence is `needs_attention` (`poll
 fits again. An optional **doorbell** webhook (`public_callbacks: ["doorbell"]`, verified with the
 integration's generated `doorbell_secret`, constant-time) only makes the connector poll the affected
 presences at once, at most once per 5 s each; its body is never an event.
+
+**The doorbell secret** (FIX-300, C-1190). For a connector whose manifest declares `doorbell` (§3),
+creating the integration generates `doorbell_secret` (32 random bytes, URL-safe base64 without
+padding, so it fits in a path) and seals it with the integration's other credentials; the host gets
+it in the integration's `credentials` in the config feed. Nobody chooses it: it is refused in
+`config` and `credentials`, it is not sent with `credentials.validate`, and new credentials (a
+person's `PATCH` or the connector's write-back) keep the stored one. It is shown **once**, as
+`doorbell: { url, secret }` in the create answer: `url` is the connector's `public_url` setting
+(default `<server.external_url>/connectors/<id>`) plus the manifest's path; `secret` is the secret
+for `secret_in: "header"` and `null` for `"path"`, where the `url` holds it and is secret itself.
+`doorbell` is `null` without a doorbell. No read returns it, and it is never logged or audited. An
+org owner or admin makes a new one (`POST /v1/channel-integrations/{id}/doorbell-secret`, the same
+object; critical audit `channel_integration.doorbell_rotate`): the core serves only the new one from
+then on, so the old one stops working when the connector reads its next config.
 
 ## 6. Invariants (enforced by the core)
 

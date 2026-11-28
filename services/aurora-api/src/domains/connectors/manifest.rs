@@ -7,7 +7,7 @@
 //! * `_widening` — the human-readable reasons the announced manifest needs approval.
 
 use aurora_core::{FieldError, sanitize};
-use aurora_protocol::connector::ConnectorManifest;
+use aurora_protocol::connector::{ConnectorManifest, DoorbellSecretIn, ManifestDoorbell};
 use aurora_registry::package::{check_guide, check_png};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -190,6 +190,10 @@ pub fn widening(base: Option<&ConnectorManifest>, new: &ConnectorManifest) -> Ve
             sanitize::one_line(&c.app_id, 64)
         ));
     }
+    // (C-1190) A new or moved public address that rings the connector.
+    if new.doorbell.is_some() && base.doorbell != new.doorbell {
+        out.push("New or changed doorbell address.".to_owned());
+    }
     let had: BTreeSet<(&str, String)> = setup_fields(base)
         .into_iter()
         .map(|(k, f)| (k, f.to_string()))
@@ -227,6 +231,56 @@ fn clean(field: &str, s: &str, max: usize, errs: &mut Vec<FieldError>) {
             "must be non-empty single-line text without control characters",
         ));
     }
+}
+
+/// The `integration_setup` field whose value the core generates for a doorbell.
+pub const DOORBELL_FIELD: &str = "doorbell_secret";
+const DOORBELL_PATH_MAX: usize = 200;
+
+/// (C-1190) The path is appended to the connector's public address and shown to people, so it
+/// is a plain path: no query, fragment, escape, authority or dot segment can be written in it.
+fn check_doorbell(m: &ConnectorManifest, d: &ManifestDoorbell) -> Result<(), &'static str> {
+    if !m.public_callbacks.iter().any(|c| c == "doorbell") {
+        return Err("needs the `doorbell` public callback");
+    }
+    if !m
+        .integration_setup
+        .get("fields")
+        .and_then(Value::as_array)
+        .is_some_and(|a| {
+            a.iter().any(|f| {
+                f.get("name").and_then(Value::as_str) == Some(DOORBELL_FIELD)
+                    && f.get("type").and_then(Value::as_str) == Some("generated_secret")
+            })
+        })
+    {
+        return Err("needs a `doorbell_secret` integration field of type `generated_secret`");
+    }
+    let wanted = usize::from(d.secret_in == DoorbellSecretIn::Path);
+    if d.path.matches("{integration_id}").count() != 1
+        || d.path.matches("{secret}").count() != wanted
+    {
+        return Err(
+            "the path needs {integration_id} once, and {secret} once only for secret_in `path`",
+        );
+    }
+    // The placeholders become plain letters, so any other brace is refused below.
+    let plain = d
+        .path
+        .replace("{integration_id}", "i")
+        .replace("{secret}", "s");
+    let segments_ok = plain.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/').all(|seg| {
+            !matches!(seg, "" | "." | "..")
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+    });
+    if d.path.len() > DOORBELL_PATH_MAX || !segments_ok {
+        return Err("must be a plain path starting with / (at most 200 characters)");
+    }
+    Ok(())
 }
 
 /// String and asset rules (docs/13 §3: "strings are sanitized; the icon and guide follow
@@ -273,6 +327,12 @@ pub fn validate(m: &ConnectorManifest) -> Vec<FieldError> {
             "/manifest/presence_setup/dedicated/connection",
             "needs app_id, method_id, credential_field and account_metadata",
         )),
+    }
+    // (C-1190) A doorbell is complete or refused.
+    if let Some(d) = &m.doorbell
+        && let Err(why) = check_doorbell(m, d)
+    {
+        errs.push(FieldError::new("/manifest/doorbell", why));
     }
     if let Err(why) = super::setup::parse_fields(m) {
         errs.push(FieldError::new(
@@ -325,6 +385,74 @@ mod widening_tests {
             "limits": {}, "public_callbacks": []
         }))
         .unwrap()
+    }
+
+    fn doorbell_manifest(doorbell: Value) -> ConnectorManifest {
+        serde_json::from_value(json!({
+            "package": {"id": "t", "version": "1.0.0", "contract": 1, "publisher": "acme"},
+            "about": {"name": "t"}, "capabilities": {},
+            "integration_setup": {"fields": [
+                {"name": "doorbell_secret", "label": "Secret", "type": "generated_secret"}]},
+            "presence_setup": {}, "limits": {}, "public_callbacks": ["doorbell"],
+            "doorbell": doorbell
+        }))
+        .unwrap()
+    }
+
+    /// (C-1190) A doorbell's address template is a plain path that names the integration, holds
+    /// the secret exactly when it travels in the path, and comes with its callback and field.
+    #[test]
+    fn a_doorbell_declaration_is_complete_or_refused() {
+        let refused =
+            |m: &ConnectorManifest| validate(m).iter().any(|e| e.path == "/manifest/doorbell");
+        for good in [
+            json!({"path": "/t/doorbell/{integration_id}", "secret_in": "header"}),
+            json!({"path": "/t/doorbell/{integration_id}/{secret}", "secret_in": "path"}),
+        ] {
+            let m = doorbell_manifest(good.clone());
+            assert!(!refused(&m), "{good}");
+            let mut no_callback = m.clone();
+            no_callback.public_callbacks.clear();
+            assert!(refused(&no_callback), "{good}");
+            let mut no_field = m;
+            no_field.integration_setup = json!({"fields": []});
+            assert!(refused(&no_field), "{good}");
+        }
+        for (path, secret_in) in [
+            ("/d", "header"),
+            ("d/{integration_id}", "header"),
+            ("/d/{integration_id}/{integration_id}", "header"),
+            ("/d/{integration_id}/{secret}", "header"),
+            ("/d/{integration_id}", "path"),
+            ("/d/{integration_id}/{secret}/{secret}", "path"),
+            ("/d/{integration_id}/{other}", "header"),
+            ("/d/{integration_id}?k=1", "header"),
+            ("/d/{integration_id}#f", "header"),
+            ("/../{integration_id}", "header"),
+            ("//evil.example/{integration_id}", "header"),
+            ("/d d/{integration_id}", "header"),
+            ("/d/%2e%2e/{integration_id}", "header"),
+        ] {
+            let m = doorbell_manifest(json!({"path": path, "secret_in": secret_in}));
+            assert!(refused(&m), "{path} {secret_in}");
+        }
+    }
+
+    /// (C-1190) A new or changed doorbell waits for approval; dropping one does not.
+    #[test]
+    fn a_new_or_changed_doorbell_is_a_widening() {
+        let with = doorbell_manifest(
+            json!({"path": "/t/doorbell/{integration_id}", "secret_in": "header"}),
+        );
+        let moved =
+            doorbell_manifest(json!({"path": "/other/{integration_id}", "secret_in": "header"}));
+        let mut without = with.clone();
+        without.doorbell = None;
+        let reason = vec!["New or changed doorbell address.".to_owned()];
+        assert_eq!(widening(Some(&without), &with), reason);
+        assert_eq!(widening(Some(&with), &moved), reason);
+        assert!(widening(Some(&with), &with).is_empty());
+        assert!(widening(Some(&with), &without).is_empty());
     }
 
     fn connection(app: &str) -> Value {

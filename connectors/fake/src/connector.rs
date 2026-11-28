@@ -819,6 +819,7 @@ impl Connector for FakeConnector {
             },
             public_callbacks: vec![],
             instance_setup: self.managed.then(Self::instance_setup),
+            doorbell: None,
         }
     }
 
