@@ -489,6 +489,7 @@
     ],
     "channel_presences": [
       "agent_id",
+      "attached_at",
       "connection_id",
       "credentials_ref",
       "credentials_version",
@@ -2255,6 +2256,7 @@
     },
     "channel_presences": {
       "agent_id": "uuid",
+      "attached_at": "timestamptz null",
       "connection_id": "uuid null",
       "credentials_ref": "text null",
       "credentials_version": "bigint not null",

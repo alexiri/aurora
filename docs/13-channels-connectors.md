@@ -256,8 +256,11 @@ Shapes:
 // Presence
 { "id", "integration_id", "mode": "dedicated"|"shared", "agent": { "id", "handle", "name", "avatar_url" },
   "platform_user_ref"?, "handle"?, "credentials"?, "credentials_version"?, "status",
-  "connection_id"? }   // phase 6, C-1185: set for a connection-backed presence; then `credentials` is
+  "connection_id"?,    // phase 6, C-1185: set for a connection-backed presence; then `credentials` is
                        // { "token" } opened from that connection and `credentials_version` is the connection's
+  "attached_at"? }     // phase 6, C-1180: when the presence was attached, its last re-attach if any
+                       // (RFC 3339). A connector of an issue tracker sends no tag made before it;
+                       // absent from an older core, where it sends none older than 7 days
 // Binding
 { "integration_id", "space_ref", "agent_id", "listen": "mentions"|"all", "followups_need_mention": false }
 // Operation

@@ -316,6 +316,7 @@ async fn start(g: Gitlab) -> Live {
         status_reason: None,
         connection_id: Some(connection),
         setup: None,
+        attached_at: None,
     });
     let unused = Arc::new(FakeGitlab::start().await);
     let driver = Arc::new(GitlabDriver::new(

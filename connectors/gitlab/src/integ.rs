@@ -167,6 +167,8 @@ pub struct AccountState {
     pub dead: Option<u64>,
     pub user_ref: String,
     pub username: String,
+    /// When the presence was attached, when the core says.
+    pub attached_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// One presence: the agent's own GitLab account.
@@ -365,9 +367,15 @@ impl Integ {
                 .trim_start_matches('@')
                 .to_owned();
             let user_ref = p.platform_user_ref.clone().unwrap_or_default();
+            let attached_at = p
+                .attached_at
+                .as_deref()
+                .and_then(|a| chrono::DateTime::parse_from_rfc3339(a).ok())
+                .map(|a| a.with_timezone(&chrono::Utc));
             if let Some(a) = accounts.get(&p.id) {
                 let mut st = lock(&a.state);
                 st.user_ref = user_ref;
+                st.attached_at = attached_at;
                 st.username = username;
                 st.connection = p.connection_id;
                 match token {
@@ -399,6 +407,7 @@ impl Integ {
                     dead: None,
                     user_ref,
                     username,
+                    attached_at,
                 }),
                 meter: Meter::new(self.settings.budget_window),
                 ring: Notify::new(),

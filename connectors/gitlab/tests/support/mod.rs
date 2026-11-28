@@ -176,6 +176,7 @@ pub fn presence_of(
         status_reason: None,
         connection_id: Some(connection),
         setup: None,
+        attached_at: None,
     }
 }
 

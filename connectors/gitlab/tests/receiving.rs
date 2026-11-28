@@ -405,6 +405,49 @@ async fn a_ring_does_not_override_a_slowed_interval() {
     t.finish().await;
 }
 
+/// A to-do of `age` before now.
+fn old_todo(t: &T, thread_item: u64, age: chrono::Duration) {
+    let mut st = t.gl.state();
+    st.push_todo(NM, "assigned", ANN, thread_item, None);
+    let at = chrono::Utc::now() - age;
+    st.todos.last_mut().unwrap().created_at = at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+}
+
+/// What was tagged before the account was attached is nobody's request to this agent: it is
+/// marked done and not sent, nor read.
+#[tokio::test]
+async fn todos_from_before_the_attach_are_not_sent() {
+    let t = start(Options::default(), |_| {}).await;
+    let mut attached = presence_of(t.presence, t.integration, t.connection, &t.token, 1);
+    attached.attached_at = Some(chrono::Utc::now().to_rfc3339());
+    t.h.core.add_presence(attached);
+    t.wait("the attach time", || t.account().map(|_| ())).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    old_todo(&t, ISSUE, chrono::Duration::hours(2));
+    old_todo(&t, OTHER, chrono::Duration::days(400));
+    // A tag made a moment before, by a GitLab whose clock is a little behind, still counts.
+    old_todo(&t, MR, chrono::Duration::seconds(20));
+    t.settle().await;
+    let events = t.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(addressed(&events[0]).thread_ref, "MergeRequest:601");
+    assert_eq!(t.gl.state().pending(NM), 0, "marked done");
+    t.finish().await;
+}
+
+/// A core that sends no attach time: nothing older than seven days is sent.
+#[tokio::test]
+async fn without_an_attach_time_nothing_older_than_a_week_is_sent() {
+    let t = start(Options::default(), |_| {}).await;
+    old_todo(&t, ISSUE, chrono::Duration::days(8));
+    old_todo(&t, MR, chrono::Duration::days(6));
+    t.settle().await;
+    let events = t.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(addressed(&events[0]).thread_ref, "MergeRequest:601");
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn the_doorbell_needs_the_secret_and_its_body_is_nothing() {
     let t = start(Options::default(), |_| {}).await;

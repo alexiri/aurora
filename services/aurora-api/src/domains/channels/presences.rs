@@ -877,6 +877,8 @@ pub async fn reattach(
         }
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    // (C-1180) Tags from before now are not this attach's.
+    repo::set_attached_now(&mut *conn, id).await?;
     memory::bump_agent_sync(&mut conn, row.agent_id).await?;
     drop(conn);
     audit_presence(s, c, &agent, "channel_presence.reattach", id, json!({}));

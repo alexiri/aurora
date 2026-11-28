@@ -1721,6 +1721,7 @@ The assignments revision (`13 §3.1`, C-456) is the sequence `connector_assignme
 | status_reason | text null | |
 | connection_id | uuid null FK→app_connections | (phase 6, P6-PINGS, D-494, C-1185; migration `20261201000296_channel_pings.sql`) the app connection whose token this presence uses (`13 §5.13`); set only for a `dedicated` presence of a connector whose manifest names a backing connection, and then `credentials_ref` is null (CHECK `connection_id IS NULL OR credentials_ref IS NULL`). The FK is `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED` (as built, P6-PING-1: checked at commit, so a workspace or agent delete that removes the presence and the connection together passes; a non-deferred check fails it, because the workspace cascade removes the connection before the presence); a plain delete of the connection is refused first by the API, 409 `connection_in_use` |
 | setup | jsonb null | (phase 6, C-1185) the non-secret `presence_setup` fields of the presence (Jira: `{ "projects": ["OPS", …] }`, at most 50 keys); validated against the manifest's field list on write; delivered to the connector in the config `Presence` as `setup` |
+| attached_at | timestamptz null | (phase 6, C-1180; migration `20261201000298_presence_attached_at.sql`) the presence's last re-attach; null until one. The config `Presence.attached_at` is `COALESCE(attached_at, created_at)` |
 | index | (connection_id) WHERE connection_id IS NOT NULL | |
 
 Presences are served by the replica that owns their integration (no

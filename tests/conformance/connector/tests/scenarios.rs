@@ -1137,6 +1137,7 @@ async fn s13_dedicated_presence_lifecycle() -> R {
         status_reason: None,
         connection_id: None,
         setup: None,
+        attached_at: None,
     });
     let pop = |kind: &'static str, payload: Value| {
         let c = &c;
@@ -1851,6 +1852,7 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
         status_reason: None,
         connection_id: Some(t.connection),
         setup: None,
+        attached_at: None,
     });
     for (item, title) in [(ITEM, "The build fails"), ("p1#2", "Another one")] {
         t.done(

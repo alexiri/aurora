@@ -271,6 +271,16 @@ like any other and ignored there; the connector also drops them before sending, 
 was down finds every tag it missed on its first poll; no cursor is needed. `catchup_window_secs`
 does not apply to GitLab.
 
+**Not before the attach** (C-1180). A newly attached account may hold years of pending to-dos. A
+to-do created before the presence's `attached_at` (the config's `Presence`: its creation, or its
+last re-attach; one minute of margin for GitLab's clock) is marked done and counted
+(`aurora_connector_gitlab_before_attach_todo_total`), and nothing is sent; so is one made while a
+presence was disabled, once it is re-attached. Without `attached_at` (an older core), to-dos older
+than 7 days are treated so.
+
+**A to-do that keeps failing** (an error other than `404`) is tried again after a minute, doubling
+up to an hour, and costs no request until then, so it cannot use up the budget ahead of newer tags.
+
 **Doorbell (optional).** A project or group webhook on *Comments*, *Issues events* and *Merge request
 events*, address `<public_url>/gl/doorbell/<integration id>`, secret token = the integration's
 `doorbell_secret`. GitLab sends it as `X-Gitlab-Token` in plain text (docs.gitlab.com/user/project/

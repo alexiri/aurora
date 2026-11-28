@@ -195,6 +195,15 @@ pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, Db
         > 0)
 }
 
+/// (C-1180) The presence was re-attached now.
+pub async fn set_attached_now<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("UPDATE channel_presences SET attached_at=now(), updated_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
 pub async fn set_status<'e, E: PgExecutor<'e>>(
     exec: E,
     id: Uuid,

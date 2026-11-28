@@ -192,6 +192,11 @@ memory. When the connector opens an integration (start or takeover) every cursor
 `now − catchup_window_secs` (default 600 s, at most 86 400). A tag older than the window, made while
 every replica was down for longer, is missed (`17` residual).
 
+**Not before the attach** (C-1180). No event is sent for a tag made before the presence's
+`attached_at` (the config's `Presence`: its creation, or last re-attach), less a minute for the
+server's clock; without it (an older core), none older than 7 days. This also bounds the catch-up of
+a newly attached account (as GitLab, `26`).
+
 **Budget** (D-519(d)). Per presence per interval: one search per side (projects, assignments), plus
 one comment read per updated issue. At most 60 requests per presence per minute; past it the
 interval doubles (at most 300 s), the connector reports `poll: { state: "slowed" }`, and the presence

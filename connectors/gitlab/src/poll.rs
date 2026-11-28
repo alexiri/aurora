@@ -22,6 +22,8 @@ use crate::todos::{self, Action, Todo, User};
 /// Targets the first version does not deliver (group-level epics and work items).
 pub const UNSUPPORTED_TARGET_METRIC: &str = "aurora_connector_gitlab_unsupported_target_total";
 
+/// To-dos made before the presence was attached (or too old to tell).
+pub const BEFORE_ATTACH_METRIC: &str = "aurora_connector_gitlab_before_attach_todo_total";
 /// To-dos collapsed into another of the same tag.
 pub const COLLAPSED_METRIC: &str = "aurora_connector_gitlab_collapsed_todo_total";
 
@@ -431,7 +433,29 @@ fn subject(todo: &Todo) -> Option<Subject> {
     })
 }
 
+/// How far GitLab's clock may be behind the core's for a tag made just after the attach.
+const ATTACH_SKEW: chrono::Duration = chrono::Duration::seconds(60);
+/// Without an attach time (an older core): the oldest tag still sent.
+const MAX_AGE: chrono::Duration = chrono::Duration::days(7);
+
+/// Whether the tag was made before the account was the agent's: GitLab keeps every pending
+/// to-do, so a newly attached account may hold years of them.
+fn before_attach(account: &Account, todo: &Todo) -> bool {
+    let Ok(made) = chrono::DateTime::parse_from_rfc3339(&todo.created_at) else {
+        return false;
+    };
+    let from = match lock(&account.state).attached_at {
+        Some(attached) => attached - ATTACH_SKEW,
+        None => chrono::Utc::now() - MAX_AGE,
+    };
+    made < from
+}
+
 async fn handle(integ: &Integ, s: &Session<'_>, account: &Account, todo: &Todo) -> R<Handled> {
+    if before_attach(account, todo) {
+        metrics::counter!(BEFORE_ATTACH_METRIC).increment(1);
+        return Ok(Handled::Done);
+    }
     let action = todos::action(&todo.action_name);
     if action == Action::Ignore {
         return Ok(Handled::Done);
