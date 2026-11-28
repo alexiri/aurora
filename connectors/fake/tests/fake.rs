@@ -198,6 +198,29 @@ async fn a_restricted_comments_placeholder_keeps_its_visibility_as_the_answer() 
     let answer = all.last().ok_or("no answer")?;
     assert!(answer.text.contains("the answer"), "{}", answer.text);
     assert_eq!(answer.visibility, Some(restricted));
+    // A question that is gone takes no answer: nothing can say who may see one.
+    f.platform
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .find("n1")
+        .ok_or("no comment")?
+        .deleted = true;
+    let before = posted(&f).len();
+    let orphan = f
+        .execute(op(
+            "message.post",
+            json!({
+                "target": {"space_ref": "C1", "thread_ref": "C1#1"}, "sender": "shared",
+                "content": {"text": "the answer"}, "op_marker": "m3", "reply_to": "n1"
+            }),
+        ))
+        .await;
+    assert_eq!(
+        orphan.error.map(|e| e.code),
+        Some(ErrorCode::Invalid),
+        "a reply to a deleted comment is refused"
+    );
+    assert_eq!(posted(&f).len(), before);
     // An answer to an unrestricted message is unrestricted.
     let open = f
         .execute(op(

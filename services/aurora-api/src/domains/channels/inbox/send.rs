@@ -153,26 +153,33 @@ fn to_value<T: serde::Serialize>(v: &T) -> Result<Value, ApiError> {
     serde_json::to_value(v).map_err(|e| ApiError::internal(e.to_string()))
 }
 
-/// Queue a `message.post` (the op engine stamps `op_marker` with the op id).
-pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, ApiError> {
-    let (reply_to, mention_speaker) = match p.reply {
+/// The wire form of `p`.
+fn post_payload(p: &Post) -> Result<Value, ApiError> {
+    let (reply_to, mention_speaker) = match &p.reply {
         Some(r) => (
-            Some(r.message_ref),
-            r.speaker_handle.map(|handle| MentionSpeaker { handle }),
+            Some(r.message_ref.clone()),
+            r.speaker_handle
+                .clone()
+                .map(|handle| MentionSpeaker { handle }),
         ),
         None => (None, None),
     };
-    let payload = to_value(&MessagePostOp {
+    to_value(&MessagePostOp {
         reply_to,
         mention_speaker,
-        target: p.target,
+        target: p.target.clone(),
         sender: p.sender.clone(),
         content: to_value(&p.content)?,
-        files: p.files,
-        ephemeral_to: p.ephemeral_to,
+        files: p.files.clone(),
+        ephemeral_to: p.ephemeral_to.clone(),
         op_marker: String::new(),
         user_footer: None,
-    })?;
+    })
+}
+
+/// Queue a `message.post` (the op engine stamps `op_marker` with the op id).
+pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, ApiError> {
+    let payload = post_payload(&p)?;
     ops::enqueue(
         conn,
         NewOp {
@@ -185,6 +192,27 @@ pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, A
         },
     )
     .await
+}
+
+/// Queue `p` as an edit of the message `message_ref` in `space_ref`. The op keeps the whole post
+/// ([`ops::REPOST_KEY`], never handed to the connector): if the edit fails, it is posted anew
+/// under `repost_dedupe`, with the same target and `reply_to`.
+pub async fn edit_into(
+    conn: &mut PgConnection,
+    ctx: &Ctx,
+    p: Post,
+    space_ref: &str,
+    message_ref: &str,
+    repost_dedupe: String,
+) -> Result<Uuid, ApiError> {
+    let mut payload = to_value(&MessageUpdateOp {
+        space_ref: space_ref.to_owned(),
+        message_ref: message_ref.to_owned(),
+        sender: p.sender.clone(),
+        content: to_value(&p.content)?,
+    })?;
+    payload[ops::REPOST_KEY] = json!({"dedupe_key": repost_dedupe, "post": post_payload(&p)?});
+    enqueue_kind(conn, ctx, "message.update", &p.sender, payload, p.dedupe).await
 }
 
 /// A platform-voice message in the thread everybody sees.
@@ -387,25 +415,6 @@ pub async fn status(
         text: (kind == "status.set").then(|| "Working…".to_owned()),
     })?;
     enqueue_kind(conn, ctx, kind, sender, payload, dedupe).await
-}
-
-/// `message.update`: new content for a message the sender posted.
-pub async fn update(
-    conn: &mut PgConnection,
-    ctx: &Ctx,
-    sender: &Sender,
-    space_ref: &str,
-    message_ref: &str,
-    content: &Content,
-    dedupe: String,
-) -> Result<Uuid, ApiError> {
-    let payload = to_value(&MessageUpdateOp {
-        space_ref: space_ref.to_owned(),
-        message_ref: message_ref.to_owned(),
-        sender: sender.clone(),
-        content: to_value(content)?,
-    })?;
-    enqueue_kind(conn, ctx, "message.update", sender, payload, dedupe).await
 }
 
 /// `message.delete`.

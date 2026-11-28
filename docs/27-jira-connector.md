@@ -218,7 +218,9 @@ once per 5 s each. The body is never read.
   takes the placeholder's visibility from that comment. The answer's first part, or the failure line, then
   arrives as a `message.update` of the placeholder, with no `reply_to`: the connector **keeps the
   visibility the placeholder was created with** when it edits it (a `PUT` sends the stored `visibility`
-  again, read from the comment if it does not hold it).
+  again, read from the comment if it does not hold it). When that edit fails (the placeholder was deleted),
+  the core posts the same content anew with the same `reply_to`: the connector reads the visibility from that
+  comment again, and when the comment is gone it answers `invalid` and posts nothing.
 - **Restricted comments** (D-495(e)). When the tagging comment has a `visibility` (a group or a project
   role), the placeholder and the answer copy it **verbatim** (`{ "type", "value" }`), so an answer never
   shows more people than the question did. The REST docs show `type: "role"`; `type: "group"` is not

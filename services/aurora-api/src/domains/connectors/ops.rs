@@ -57,6 +57,46 @@ pub fn router() -> OpenApiRouter<AppState> {
         .route("/connector/ops/results", post(results))
 }
 
+/// (C-1181) On a `message.update` that must not be lost: `{ dedupe_key, post }`, the whole
+/// `message.post` it stands for. The core's own; a claim never hands it to the connector.
+pub const REPOST_KEY: &str = "repost";
+
+/// The edit `id` failed for good: queue the post it stands for, in the caller's transaction. It
+/// carries the same `reply_to`, so a connector restricts it as it restricted the message that
+/// was to be edited, and refuses it when the message it replies to is gone too.
+async fn repost_failed_edit(
+    tx: &mut PgConnection,
+    id: Uuid,
+    integration_id: Option<Uuid>,
+    presence_id: Option<Uuid>,
+    payload: &Value,
+) -> Result<(), ApiError> {
+    let Some(repost) = payload.get(REPOST_KEY) else {
+        return Ok(());
+    };
+    let (Some(key), Some(post)) = (
+        repost.get("dedupe_key").and_then(Value::as_str),
+        repost.get("post"),
+    ) else {
+        tracing::error!(op_id = %id, "an edit's stored post is unreadable; nothing is posted");
+        return Ok(());
+    };
+    tracing::info!(op_id = %id, "an edit failed; posting its content anew");
+    enqueue(
+        tx,
+        NewOp {
+            kind: "message.post".to_owned(),
+            connector_id: None,
+            integration_id,
+            presence_id,
+            payload: post.clone(),
+            dedupe_key: Some(key.to_owned()),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 /// Wait to use for a correlated op of this kind.
 pub fn wait_for(kind: &str) -> Duration {
     if kind == "file.fetch" {
@@ -387,13 +427,16 @@ async fn claim(
                 };
                 // (SEC-176) A presence token travels as a sealed copy: opened only here, into
                 // the payload the connector receives; the stored row never holds it.
-                let payload = match open_presence_token(&s, &r).await {
+                let mut payload = match open_presence_token(&s, &r).await {
                     Ok(p) => p,
                     Err(()) => {
                         ops::reschedule(&s.pool, r.id, backoff_secs(r.attempts), true).await?;
                         continue;
                     }
                 };
+                if let Some(o) = payload.as_object_mut() {
+                    o.remove(REPOST_KEY);
+                }
                 out.push(Operation {
                     op_id: r.id,
                     kind,
@@ -651,6 +694,16 @@ async fn apply_result(s: &AppState, c: &ConnectorCtx, r: OpResult) -> Result<(),
                 )
                 .await?;
                 notify(&mut tx, Channel::OpResult, &json!({"op_id": op.id})).await?;
+                if op.kind == "message.update" {
+                    repost_failed_edit(
+                        &mut tx,
+                        op.id,
+                        op.integration_id,
+                        op.presence_id,
+                        &op.payload,
+                    )
+                    .await?;
+                }
                 ended = Some((status, Some(code.clone())));
             }
         }
@@ -710,6 +763,18 @@ pub async fn sweep_lapsed(pool: &aurora_db::PgPool) -> Result<usize, ApiError> {
     for (id, connector, status) in &moved {
         if status == "failed" {
             notify(&mut tx, Channel::OpResult, &json!({"op_id": id})).await?;
+            if let Some(row) = ops::get(&mut *tx, *id).await?
+                && row.kind == "message.update"
+            {
+                repost_failed_edit(
+                    &mut tx,
+                    row.id,
+                    row.integration_id,
+                    row.presence_id,
+                    &row.payload,
+                )
+                .await?;
+            }
         } else if seen.insert(connector.clone()) {
             notify(&mut tx, Channel::Ops, &json!({"connector": connector})).await?;
         }

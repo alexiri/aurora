@@ -409,6 +409,7 @@ impl FakeConnector {
                 if let Some(r) = &m.reply_to {
                     let belongs = p.messages.iter().any(|x| {
                         &x.message_ref == r
+                            && !x.deleted
                             && x.space_ref == space_ref
                             && (thread_in.is_empty()
                                 || x.thread_ref == thread_in

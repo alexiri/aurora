@@ -3124,6 +3124,11 @@ body. No route here is ever an agent tool.
   `message.update` of it (with no `reply_to` of its own): **a connector keeps what the message was created with when
   it edits it** (where it replies and who may see it; `27` relies on this for restricted comments), and the core never
   deletes a placeholder that became the answer. A placeholder still queued is dropped and the answer posted as usual.
+  **An edit that fails for good** (any terminal error, or claims that run out; the placeholder may have been deleted)
+  is queued as a `message.post` of the same content, target, `reply_to` and `mention_speaker`
+  (`dedupe_key = answer-repost:<turn_id>`; the core keeps that post on the update op and never hands it to the
+  connector). A connector refuses with `invalid` a `reply_to` whose message is **gone**, as one outside the thread,
+  and posts nothing: without it nothing says who may see the answer.
   **On every platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
   `group` thread link reads context (the first without `after`, skipped when the tagging message starts the thread;
   later ones with `after = thread_links.history_after`, at most 20); `direct` links read none; `history_after` is set to

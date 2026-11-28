@@ -153,6 +153,7 @@ async fn mirror(
             first_post(
                 conn,
                 &ctx,
+                t.id,
                 own,
                 send::Post {
                     sender: sender.clone(),
@@ -644,7 +645,7 @@ async fn post_answer(
             },
         };
         if n == 0 {
-            first_post(conn, ctx, own, post).await?;
+            first_post(conn, ctx, t.id, own, post).await?;
         } else {
             send::post(conn, ctx, post).await?;
         }
@@ -700,6 +701,7 @@ async fn post_answer(
 async fn first_post(
     conn: &mut PgConnection,
     ctx: &Ctx,
+    turn: uuid::Uuid,
     own: Option<&str>,
     post: send::Post,
 ) -> Result<(), ApiError> {
@@ -719,14 +721,14 @@ async fn first_post(
             .pointer("/target/space_ref")
             .and_then(Value::as_str)
     {
-        send::update(
+        // A failed edit must not lose what it carried (a person may delete the comment).
+        send::edit_into(
             conn,
             ctx,
-            &post.sender,
+            post,
             space,
             message,
-            &post.content,
-            post.dedupe,
+            format!("answer-repost:{turn}"),
         )
         .await?;
         let answered = format!("placeholder-answered:{event_id}");

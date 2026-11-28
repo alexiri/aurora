@@ -553,6 +553,67 @@ async fn the_placeholder_replies_to_the_tag_and_becomes_the_answer() {
     assert!(w.ops("message.delete").await.is_empty());
 }
 
+/// An edit that cannot happen (a person deleted the "Working…" comment) must not lose what it
+/// carried: it is posted anew, replying to the same message, so the connector restricts it the
+/// same way. That holds when the connector says so and when its claims run out.
+#[tokio::test]
+async fn a_failed_placeholder_edit_is_posted_anew() {
+    let (w, _) = tracker(json!({}), json!({"reactions": false})).await;
+    w.link(w.integ, "U1", w.member).await;
+    for (id, item, message, lapses) in [
+        ("c1", "grp/proj#1", "n1", false),
+        ("c2", "grp/proj#2", "n2", true),
+    ] {
+        tag(&w, id, "message.posted", comment("U1", item, message, "hi")).await;
+        run_with_history(&w, 1, json!([])).await;
+        w.serve(1, |_| {
+            let data = json!({"message_ref": format!("PH-{id}"), "thread_ref": ""});
+            (None, json!({"outcome": "ok", "data": data}))
+        })
+        .await;
+        w.finish("done", Some("the answer"), None).await;
+        assert!(answer_posts(&w).await.len() == usize::from(lapses));
+        if lapses {
+            sqlx::query(
+                "UPDATE channel_ops SET status='claimed', attempts=100, \
+                 lease_until=now() - interval '1 second' \
+                 WHERE kind='message.update' AND status='pending'",
+            )
+            .execute(w.h.pool())
+            .await
+            .unwrap();
+            aurora_api::domains::connectors::ops::sweep_lapsed(w.h.pool())
+                .await
+                .unwrap();
+        } else {
+            w.serve(1, |op| {
+                assert_eq!(op["kind"], "message.update");
+                assert!(
+                    op["payload"].get("repost").is_none(),
+                    "the connector is not handed the core's copy: {op}"
+                );
+                let gone = json!({"code": "not_found", "message": "no such comment"});
+                (None, json!({"outcome": "error", "error": gone}))
+            })
+            .await;
+        }
+        let posts = answer_posts(&w).await;
+        let anew = posts.last().expect("posted anew");
+        assert_eq!(anew["content"]["text"], "the answer", "{anew}");
+        assert_eq!(anew["reply_to"], message);
+        assert_eq!(anew["mention_speaker"]["handle"], "@ann");
+        assert_eq!(anew["target"]["thread_ref"], item);
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT dedupe_key FROM channel_ops WHERE dedupe_key LIKE 'answer-repost:%'",
+        )
+        .fetch_all(w.h.pool())
+        .await
+        .unwrap();
+        assert_eq!(keys.len(), 1 + usize::from(lapses), "{keys:?}");
+    }
+    assert_eq!(answer_posts(&w).await.len(), 2, "each once");
+}
+
 #[tokio::test]
 async fn the_frozen_line_replies_to_the_tag() {
     let (w, a) = tracker(json!({}), json!({})).await;
