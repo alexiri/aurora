@@ -162,6 +162,8 @@ pub struct BackingPresence {
     pub connection_id: Uuid,
     pub agent_id: Uuid,
     pub agent_name: String,
+    /// The agent's workspace: who may be told its name.
+    pub workspace_id: Uuid,
     pub integration_label: String,
 }
 
@@ -172,7 +174,7 @@ pub async fn backed_by<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<BackingPresence>, DbError> {
     Ok(sqlx::query_as(
         "SELECT p.id AS presence_id, p.connection_id, a.id AS agent_id, a.name AS agent_name,
-                i.tenant_label AS integration_label
+                a.workspace_id, i.tenant_label AS integration_label
            FROM channel_presences p
            JOIN agents a ON a.id = p.agent_id
            JOIN channel_integrations i ON i.id = p.integration_id

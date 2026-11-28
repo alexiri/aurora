@@ -7,9 +7,11 @@ use crate::http::auth::{Caller, require_own};
 use crate::http::pagination::{Page, Pagination};
 use aurora_core::ApiError;
 use aurora_db::repo::approvals;
+use aurora_db::repo::channel_presences::BackingPresence;
 use aurora_db::repo::connections::{self as repo, ConnectionRow};
 use aurora_db::repo::credentials;
 use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const LABEL_MAX: usize = 120;
@@ -71,6 +73,7 @@ impl Access {
 
 pub async fn list(
     state: &AppState,
+    caller: &Caller,
     org: Uuid,
     ws: Option<Uuid>,
     q: &ListQuery,
@@ -101,30 +104,72 @@ pub async fn list(
     let snap = registry::active_typed(state).await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
     let mut page = page.map(|r| Connection::new(r, snap.as_ref()));
-    fill_backing(state, &mut page.items).await?;
+    fill_backing(state, caller, org, &mut page.items).await?;
     Ok(page)
 }
 
-pub async fn view(state: &AppState, row: ConnectionRow) -> Result<Connection, ApiError> {
+pub async fn view(
+    state: &AppState,
+    caller: &Caller,
+    row: ConnectionRow,
+) -> Result<Connection, ApiError> {
     let snap = registry::active_typed(state).await?;
+    let org = row.org_id;
     let mut out = [Connection::new(row, snap.as_ref())];
-    fill_backing(state, &mut out).await?;
+    fill_backing(state, caller, org, &mut out).await?;
     let [out] = out;
     Ok(out)
 }
 
-/// (C-1187) The presences each connection backs.
-async fn fill_backing(state: &AppState, items: &mut [Connection]) -> Result<(), ApiError> {
+/// (C-1187) The presences each connection backs, as far as the caller may see their agents.
+async fn fill_backing(
+    state: &AppState,
+    caller: &Caller,
+    org: Uuid,
+    items: &mut [Connection],
+) -> Result<(), ApiError> {
     if items.is_empty() {
         return Ok(());
     }
     let ids: Vec<Uuid> = items.iter().map(|c| c.id).collect();
-    for p in aurora_db::repo::channel_presences::backed_by(&state.pool, &ids).await? {
+    for p in visible_backing(state, caller, org, &ids).await? {
         if let Some(c) = items.iter_mut().find(|c| c.id == p.connection_id) {
             c.backs_presences.push(p.into());
         }
     }
     Ok(())
+}
+
+/// The presences backed by `connections` (of `org`) whose agent the caller may see: those of a
+/// workspace the caller has access to; all of them for the organization's owners and admins, who
+/// administer every agent and its accounts. An organization account's list must not name the
+/// agents of other people's workspaces.
+pub async fn visible_backing(
+    state: &AppState,
+    caller: &Caller,
+    org: Uuid,
+    connections: &[Uuid],
+) -> Result<Vec<BackingPresence>, ApiError> {
+    let all = aurora_db::repo::channel_presences::backed_by(&state.pool, connections).await?;
+    if all.is_empty() || caller.org(state, org).await.is_ok_and(|a| a.role.is_admin()) {
+        return Ok(all);
+    }
+    let mut seen: HashMap<Uuid, bool> = HashMap::new();
+    let mut out = Vec::with_capacity(all.len());
+    for p in all {
+        let visible = match seen.get(&p.workspace_id) {
+            Some(v) => *v,
+            None => {
+                let v = caller.workspace(state, p.workspace_id).await.is_ok();
+                seen.insert(p.workspace_id, v);
+                v
+            }
+        };
+        if visible {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// Security-critical audit event of a connection change (RFE-008), committed with the change.

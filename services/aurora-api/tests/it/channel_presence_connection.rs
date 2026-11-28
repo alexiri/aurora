@@ -818,6 +818,111 @@ async fn an_organization_account_limited_to_reading_backs_no_presence() {
     );
 }
 
+/// An organization account may back agents of several workspaces: a person is told of those in
+/// workspaces they can see, never the names of agents in others. The organization's owners and
+/// admins, who administer every agent and the account, see them all.
+#[tokio::test]
+async fn backed_presences_name_only_agents_the_caller_may_see() {
+    let w = world().await;
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::POST,
+            "/v1/apps/pingapp/connect",
+            Some(
+                json!({"scope": "organization", "org_id": w.org, "method_id": "token",
+                        "fields": {"access_token": CANARY}, "limit": "act"}),
+            ),
+        )
+        .await;
+    assert!(s == 200 || s == 201, "{s} {v}");
+    let connection: Uuid =
+        sqlx::query_scalar("SELECT id FROM app_connections WHERE workspace_id IS NULL")
+            .fetch_one(w.m.h.pool())
+            .await
+            .unwrap();
+    let agent = w.agent("rex").await;
+    let (s, v, _) = w
+        .attach(
+            agent,
+            json!({"connection": {"connection_id": connection}}),
+            account(ACCOUNT),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let elsewhere = w.m.h.workspace(w.org).await;
+    let secret = w
+        .m
+        .h
+        .hosted_agent(w.org, elsewhere, "secretproject")
+        .await;
+    sqlx::query(
+        "INSERT INTO channel_presences (id, agent_id, integration_id, mode, platform_user_ref, \
+         handle, status, connection_id) VALUES ($1,$2,$3,'dedicated','u-other','other','active',$4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(secret)
+    .bind(w.integ)
+    .bind(connection)
+    .execute(w.m.h.pool())
+    .await
+    .unwrap();
+    for path in [
+        format!("/v1/connections/{connection}"),
+        format!("/v1/orgs/{}/connections", w.org),
+        format!("/v1/workspaces/{}/accounts", w.ws),
+        format!("/v1/orgs/{}/accounts", w.org),
+    ] {
+        let (s, v) = w.call(&w.owner, Method::GET, &path, None).await;
+        if s == 403 {
+            continue;
+        }
+        assert_eq!(s, 200, "{path}: {v}");
+        let backed = backed_names(&v);
+        assert!(
+            !backed.contains(&"secretproject".to_owned()),
+            "{path}: {v}"
+        );
+        if path.contains(&connection.to_string()) {
+            assert_eq!(backed, vec!["rex".to_owned()], "{path}: {v}");
+        }
+    }
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::GET,
+            &format!("/v1/connections/{connection}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        backed_names(&v),
+        vec!["rex".to_owned(), "secretproject".to_owned()]
+    );
+}
+
+/// The agent names of every `backs_presences` entry anywhere in `v`.
+fn backed_names(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o {
+                if k == "backs_presences" {
+                    out.extend(x.as_array().into_iter().flatten().filter_map(|p| {
+                        p["agent"]["name"].as_str().map(str::to_owned)
+                    }));
+                } else {
+                    out.extend(backed_names(x));
+                }
+            }
+        }
+        Value::Array(a) => out.extend(a.iter().flat_map(backed_names)),
+        _ => {}
+    }
+    out
+}
+
 #[tokio::test]
 async fn a_probe_names_the_account_and_stores_nothing() {
     let w = world().await;

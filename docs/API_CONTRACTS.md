@@ -3244,7 +3244,9 @@ body. No route here is ever an agent tool.
     `token_lifetime_days` (365, 1–3650).
   - `Connection` (and the accounts list row, C-917) gains `token: { expires_at: Timestamp | null, renewal:
     "automatic" | "manual" | null, renewal_reason: string | null } | null` (null for a connection no presence ever
-    reported on) and `backs_presences: { id: Uuid, agent: { id: Uuid, name: string }, integration_label: string }[]`.
+    reported on) and `backs_presences: { id: Uuid, agent: { id: Uuid, name: string }, integration_label: string }[]`
+    (as built: only presences whose agent the caller may see, i.e. of a workspace the caller has access to; the
+    organization's owners and admins see all).
   - `Presence` gains `connection: { id: Uuid, label: string, scope: "workspace" | "organization" } | null`,
     `setup: Record<string, unknown> | null` and `poll: "normal" | "slowed"`.
   - Attention (C-1080): workspace kind `account_expiring` and organization kind `org_account_expiring`, open only,

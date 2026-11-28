@@ -235,7 +235,14 @@ async fn list(
         .filter(|r| r.account.reference.kind == AccountRefType::Connection)
         .map(|r| r.account.reference.id)
         .collect();
-    for p in aurora_db::repo::channel_presences::backed_by(&state.pool, &connection_ids).await? {
+    let backed = crate::domains::connections::service::visible_backing(
+        state,
+        caller,
+        scope.org,
+        &connection_ids,
+    )
+    .await?;
+    for p in backed {
         for r in rows.iter_mut().filter(|r| {
             r.account.reference.kind == AccountRefType::Connection
                 && r.account.reference.id == p.connection_id
