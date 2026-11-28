@@ -6,11 +6,11 @@ import { ApiError } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 
 type S = components["schemas"];
-/** What a connector reported about an account's token (C-1187). `renews_at` arrives with FIX-300. */
-export type TokenState = S["ConnectionToken"] & { renews_at?: string | null };
+/** What a connector reported about an account's token (C-1187, C-1190). */
+export type TokenState = S["ConnectionToken"];
 export type BackedPresence = S["BackedPresence"];
-/** The webhook of a server, shown once (FIX-300): `secret` is null when the address itself carries it. */
-export type Doorbell = { url: string; secret: string | null };
+/** The webhook of a server, shown once (C-1190): without a `secret` the address itself carries it. */
+export type Doorbell = S["Doorbell"];
 
 /** An issue tracker: a platform whose spaces anyone can write in, where the agent has its own account (`13 §5.13`). */
 export const isTrackerConnector = (c: { capabilities: unknown } | undefined): boolean =>

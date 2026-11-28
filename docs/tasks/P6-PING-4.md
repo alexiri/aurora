@@ -188,12 +188,16 @@ screenshots at 390 px in both themes.)
   does not. "Signed-in username" on both link lists. The Automations chat row of a tracker says Disconnect, its
   state in words, and "Open settings".
 
-**Waiting on FIX-300** (C-1190; Orchestrator's answer 2026-11-28, "both A"). Built against its names with mocked data:
-`ConnectionToken.renews_at`, the create response's `doorbell`, `POST /v1/channel-integrations/{id}/doorbell-secret`.
-**After it merges:** regenerate `schema.d.ts` and drop the local types in `lib/channels.ts` (`TokenState`, `Doorbell`),
-`CreatedIntegration` and the cast in `useRegenerateDoorbell` (`lib/api/channels.ts`); check the route path. Until
-then Generate a new secret answers 404 against a real API, and no webhook or renewal date appears. The button shows
-when `integration_setup` has the generated `doorbell_secret` field.
+**FIX-300 (C-1190)** was first built against with mocked data (Orchestrator's answer 2026-11-28, "both A"). After
+its merge, master is merged here (no conflicts; `openapi.json`, `schema.d.ts`, `labels.ts` and the audit fixture are
+master's) and the web uses the generated `ConnectionToken.renews_at`, `CreatedChannelIntegration`, `Doorbell` and the
+typed `POST …/doorbell-secret`; no local type or cast is left. The generated `Doorbell.secret` may also be left out,
+which the dialog first read as a separate secret: it now treats that as null (test seen failing first). New words for
+422 `doorbell_unsupported` ("This server has no webhook to make a secret for.") and `identity_provider_unknown`.
+**Generate a new secret** shows when `integration_setup` has the generated `doorbell_secret` field; the web cannot
+see the manifest's `doorbell`, so a connector without one answers the sentence above.
+Rerun after the merge: 56 vitest files, 735 passed; `tracker-pings` 12 and `fix-127-mattermost` 45 passed; tsc, lint
+(0 errors), schema check, guards and `cargo fmt --check` clean.
 
 **Strings that differ from `14 §14`** (`14` amended): the webhook moved after Connect; the refusal sentences,
 including the account-mismatch fallback (the 422 carries no account names); the done screen's picker. Strings `14`

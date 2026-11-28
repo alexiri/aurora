@@ -2,8 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { Doorbell } from "@/lib/channels";
-
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
 import { useInvalidatingMutation } from "./mutations";
@@ -50,8 +48,8 @@ export function useIntegrations(orgId: string | undefined) {
   });
 }
 
-/** The create response also carries the server's webhook, once (FIX-300); `null` when the platform has none. */
-export type CreatedIntegration = ChannelIntegration & { doorbell?: Doorbell | null };
+/** The create response also carries the server's webhook, once (C-1190); `null` when the platform has none. */
+export type CreatedIntegration = S["CreatedChannelIntegration"];
 
 export function useCreateIntegration(orgId: string) {
   const qc = useQueryClient();
@@ -64,18 +62,12 @@ export function useCreateIntegration(orgId: string) {
   });
 }
 
-/**
- * (FIX-300) A new webhook secret; the old one stops working. The route is not in the generated schema until FIX-300
- * merges, so its types are written here (switch to the generated path then).
- */
+/** (C-1190) A new webhook secret; the old one stops working. The answer is the only read of the new one. */
 export function useRegenerateDoorbell() {
-  const post = api.POST as unknown as (
-    path: string,
-    init: { params: { path: { id: string } } },
-  ) => Promise<{ data?: Doorbell; error?: unknown; response: Response }>;
   return useMutation({
     gcTime: 0,
-    mutationFn: (id: string) => unwrap(post("/v1/channel-integrations/{id}/doorbell-secret", { params: { path: { id } } })),
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/channel-integrations/{id}/doorbell-secret", { params: { path: { id } } })),
   });
 }
 

@@ -21,7 +21,8 @@ export function DoorbellDialog({
   onClose: () => void;
 }) {
   if (!doorbell) return null;
-  const separate = doorbell.secret !== null;
+  // The field may be null or left out: either way the address holds the secret.
+  const separate = !!doorbell.secret;
   return (
     <SecretOnce
       secret={doorbell.secret ?? doorbell.url}

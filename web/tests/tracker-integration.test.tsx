@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { json } from "./support/api";
+import { err, json } from "./support/api";
 import { wrap } from "./support/render";
 import { gitlab, instance, integration, mattermost, org, recordingFetch, type Handler } from "./support/tracker";
 
@@ -144,6 +144,30 @@ describe("adding a GitLab server", () => {
     const dialog = await screen.findByRole("dialog", { name: "Webhook for gitlab.example.org" });
     expect(within(dialog).getByTestId("secret-key").textContent).toContain("/doorbell/i1/zzz");
     expect(dialog.textContent).toContain("This address contains a secret: treat it like a password.");
+  });
+
+  it("reads an answer that leaves the secret out the same way (the generated type allows it)", async () => {
+    setup([integration("gitlab")], {
+      "POST /v1/channel-integrations/i1/doorbell-secret": () =>
+        json(200, { url: "https://aurora.example.org/connectors/jira/jira/doorbell/i1/zzz" }),
+    });
+    wrap(<ChannelsView orgId="o1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Generate a new secret" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Generate a new webhook secret?" })).getByRole("button", { name: "Generate" }));
+    const dialog = await screen.findByRole("dialog", { name: "Webhook for gitlab.example.org" });
+    expect(within(dialog).getByTestId("secret-key").textContent).toContain("/doorbell/i1/zzz");
+    expect(dialog.textContent).toContain("This address contains a secret: treat it like a password.");
+    expect(dialog.textContent).not.toContain("Secret token");
+  });
+
+  it("words a server that has no webhook after all", async () => {
+    setup([integration("gitlab")], {
+      "POST /v1/channel-integrations/i1/doorbell-secret": () => err(422, "doorbell_unsupported", "This connector has no webhook."),
+    });
+    wrap(<ChannelsView orgId="o1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Generate a new secret" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Generate a new webhook secret?" })).getByRole("button", { name: "Generate" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This server has no webhook to make a secret for.");
   });
 });
 
