@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/api/errors";
 import { useAdminOrgs } from "@/lib/api/freeze";
 import { useAgents, useWorkspaces } from "@/lib/api/queries";
+import { writeUrl } from "@/lib/url-state";
 import { ApiError } from "@/lib/api/client";
 import { useInstanceUsage, useOrgUsage, useWorkspaceUsage, type InstanceUsage, type OrgUsage, type UsageCounters, type UsageModel, type WorkspaceUsage } from "@/lib/api/usage";
 import {
@@ -81,7 +82,7 @@ function useUsageParams(param: string): [UsageParams, (patch: Partial<UsageParam
       url.searchParams.delete("to");
     }
     put(param, next.filter);
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    writeUrl(url);
   };
   return [p, set];
 }

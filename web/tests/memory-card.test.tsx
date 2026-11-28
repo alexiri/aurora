@@ -9,8 +9,8 @@ import { STREAM_EVENT_TYPES } from "@/lib/chat/transcript";
 import { err, json } from "./support/api";
 import { wrap } from "./support/render";
 
-// P5-MEMORY-4 (mem-5, C-1172): the chat says what the agent remembered, or why it could not. The words are the
-// mockup's (docs/design/skills-memory/after/mem-5.png); who may View, Undo or save follows the workspace.
+// P5-MEMORY-4 (mem-5, C-1172): the chat says what happened to a memory, or why it could not be saved. The words are
+// the owner's (FIX-301, D-521: "remembered" reads like recall); who may View, Undo or save follows the workspace.
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", async (original) => ({
@@ -92,7 +92,13 @@ const pane = () =>
   );
 
 const card = () => screen.getByTestId("memory-card");
-const button = (name: string) => within(card()).queryByRole("button", { name });
+// Undo and Redo are found by their accessible names; what they show is still the one word.
+const UNDO_CREATED = "Undo: delete this memory";
+const UNDO_CHANGED = "Undo: put back the earlier version";
+const button = (name: string | RegExp) => within(card()).queryByRole("button", { name });
+const undoButton = () => button(/^Undo: /);
+const redoButton = () => button(/^Redo$/);
+const toastText = () => screen.getByTestId("undo-toast").textContent;
 const view = () => within(card()).queryByRole("link", { name: "View" });
 
 beforeEach(() => {
@@ -110,16 +116,36 @@ describe("memory events reach the transcript", () => {
 });
 
 describe("the saved card", () => {
-  it("says who remembered what, and View opens that memory on the Memory page", async () => {
+  it("says a new memory was saved, and View opens that memory on the Memory page", async () => {
     st.events = [e(1, "memory.saved", savedPayload)];
     mock({ my_role: "owner" }, { memory: memory() });
     pane();
-    expect(card().textContent).toContain("Daneel remembered");
+    expect(screen.getByRole("group", { name: "Daneel saved a new memory: Grafana service account" })).toBe(card());
+    expect(within(card()).getByText("Daneel saved a new memory")).toBeTruthy();
+    expect(card().textContent).not.toContain("remembered");
     expect(card().textContent).toContain("Grafana service account");
     expect(card().textContent).toContain("Needs read access to the prod folder.");
     await waitFor(() => expect(view()).not.toBeNull());
     expect(view()!.getAttribute("href")).toBe("/o/x/w/y/agents/daneel?tab=memory&memory=grafana-service-account");
-    await waitFor(() => expect(button("Undo")).not.toBeNull());
+    // The button shows Undo; its name starts with that word and says what it does, and so does its tooltip.
+    const undo = await waitFor(() => within(card()).getByRole("button", { name: UNDO_CREATED }));
+    expect(undo.textContent).toBe("Undo");
+    expect(undo.getAttribute("title")).toBe("Delete this memory");
+  });
+
+  it("says a memory was updated, and what Undo and Redo do to it", async () => {
+    st.events = [e(1, "memory.saved", changedPayload)];
+    mock({ my_role: "owner" }, { memory: memory({ revision: 3 }) });
+    pane();
+    expect(screen.getByRole("group", { name: "Daneel updated a memory: Grafana service account" })).toBe(card());
+    expect(within(card()).getByText("Daneel updated a memory")).toBeTruthy();
+    const undo = await waitFor(() => within(card()).getByRole("button", { name: UNDO_CHANGED }));
+    expect(undo.textContent).toBe("Undo");
+    expect(undo.getAttribute("title")).toBe("Put back the earlier version");
+    fireEvent.click(undo);
+    const redo = await waitFor(() => within(card()).getByRole("button", { name: "Redo" }));
+    expect(toastText()).toContain("Earlier version restored");
+    expect(redo.getAttribute("title")).toBe("Put back Daneel's version");
   });
 
   it("Undo deletes a created memory; Redo writes it again as it was", async () => {
@@ -127,14 +153,16 @@ describe("the saved card", () => {
     const store = { memory: memory({ locked: true }) as ReturnType<typeof memory> | null };
     const calls = mock({ my_role: "member" }, store);
     pane();
-    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: "Undo" })));
+    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: UNDO_CREATED })));
     await waitFor(() => expect(card().textContent).toContain("Undone ·"));
     expect(writes(calls)).toEqual(["DELETE /v1/agents/a1/memories/grafana-service-account"]);
-    expect(screen.getByTestId("undo-toast").textContent).toContain("Memory undone");
+    expect(toastText()).toContain("Memory deleted");
     expect(view()).toBeNull();
 
-    fireEvent.click(within(card()).getByRole("button", { name: "Redo" }));
-    await waitFor(() => expect(button("Undo")).not.toBeNull());
+    const redo = within(card()).getByRole("button", { name: "Redo" });
+    expect(redo.getAttribute("title")).toBe("Save this memory again");
+    fireEvent.click(redo);
+    await waitFor(() => expect(button(UNDO_CREATED)).not.toBeNull());
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       key: "grafana-service-account", title: "Grafana service account", description: "About Grafana",
       content: "Needs read access to the prod folder.", locked: true,
@@ -149,17 +177,17 @@ describe("the saved card", () => {
     const store = { memory: memory({ revision: 3 }) as ReturnType<typeof memory> | null };
     const calls = mock({ my_role: "owner" }, store);
     pane();
-    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: "Undo" })));
-    await waitFor(() => expect(button("Redo")).not.toBeNull());
-    fireEvent.click(button("Redo")!);
-    await waitFor(() => expect(button("Undo")).not.toBeNull());
+    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: UNDO_CHANGED })));
+    await waitFor(() => expect(redoButton()).not.toBeNull());
+    fireEvent.click(redoButton()!);
+    await waitFor(() => expect(button(UNDO_CHANGED)).not.toBeNull());
     expect(calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body])).toEqual([
       ["/v1/agents/a1/memories/grafana-service-account/restore", { revision: 2 }],
       ["/v1/agents/a1/memories/grafana-service-account/restore", { revision: 3 }],
     ]);
     // The restored text is revision 5 now, and still what this card saved: Undo works again.
-    fireEvent.click(button("Undo")!);
-    await waitFor(() => expect(button("Redo")).not.toBeNull());
+    fireEvent.click(button(UNDO_CHANGED)!);
+    await waitFor(() => expect(redoButton()).not.toBeNull());
     expect(calls.filter((c) => c.method === "POST").at(-1)?.body).toEqual({ revision: 2 });
   });
 
@@ -174,7 +202,7 @@ describe("the saved card", () => {
     const changed = await waitFor(() => within(card()).getByRole("button", { name: "Changed since" }));
     expect(changed).toHaveProperty("disabled", true);
     expect(card().textContent).toContain(reason);
-    expect(button("Undo")).toBeNull();
+    expect(undoButton()).toBeNull();
     // Nothing to open once the memory is gone.
     expect(view() === null).toBe(now === null);
     expect(writes(calls)).toEqual([]);
@@ -185,7 +213,7 @@ describe("the saved card", () => {
     const store = { memory: memory({ revision: 3 }) as ReturnType<typeof memory> | null };
     const calls = mock({ my_role: "owner" }, store);
     pane();
-    const undo = await waitFor(() => within(card()).getByRole("button", { name: "Undo" }));
+    const undo = await waitFor(() => within(card()).getByRole("button", { name: UNDO_CHANGED }));
     store.memory = memory({ revision: 4 });
     fireEvent.click(undo);
     await waitFor(() => expect(button("Changed since")).not.toBeNull());
@@ -197,7 +225,7 @@ describe("the saved card", () => {
     const store = { memory: memory() as ReturnType<typeof memory> | null };
     const calls = mock({ my_role: "owner" }, store);
     pane();
-    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: "Undo" })));
+    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: UNDO_CREATED })));
     const redo = await waitFor(() => within(card()).getByRole("button", { name: "Redo" }));
     store.memory = memory({ content: "someone else's" });
     fireEvent.click(redo);
@@ -209,9 +237,9 @@ describe("the saved card", () => {
     st.events = [e(1, "memory.saved", savedPayload)];
     mock({ my_role: "owner" }, { memory: memory() }, { "DELETE /v1/agents/a1/memories/grafana-service-account": () => err(500, "internal", "Something broke.") });
     pane();
-    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: "Undo" })));
+    fireEvent.click(await waitFor(() => within(card()).getByRole("button", { name: UNDO_CREATED })));
     expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(button("Undo")).not.toBeNull();
+    expect(button(UNDO_CREATED)).not.toBeNull();
     expect(screen.queryByTestId("undo-toast")).toBeNull();
   });
 });
@@ -237,7 +265,7 @@ describe("who may do what", () => {
     const calls = mock({ my_role: null, administers: true, emergency_reader: true }, { memory: memory() });
     pane();
     await waitFor(() => expect(view()).not.toBeNull());
-    expect(button("Undo")).toBeNull();
+    expect(undoButton()).toBeNull();
     expect(button("Changed since")).toBeNull();
     expect(calls.some((c) => c.path.includes("/memories"))).toBe(false);
   });
@@ -248,12 +276,13 @@ describe("the refused card", () => {
     st.events = [e(1, "memory.refused", refusedPayload)];
     mock({ my_role: "owner" }, { memory: memory({ key: "jira-project-keys" }) });
     pane();
-    expect(card().textContent).toContain("Daneel tried to remember this but couldn't");
+    expect(screen.getByRole("group", { name: "Daneel couldn't save this memory" })).toBe(card());
+    expect(within(card()).getByText("Daneel couldn't save this memory")).toBeTruthy();
     expect(card().textContent).toContain("“Jira project keys” is locked, so Daneel can't change it. What it wanted to add:");
     expect(card().textContent).toContain("PLAT is now the key for the platform team's board.");
     expect(card().textContent).not.toMatch(/deny/i);
     fireEvent.click(button("Dismiss")!);
-    expect(card().textContent).toContain("Daneel tried to remember this but couldn't");
+    expect(card().textContent).toContain("Daneel couldn't save this memory");
     expect(card().textContent).not.toContain("PLAT is now");
     expect(button("Save it yourself")).toBeNull();
     fireEvent.click(button("Show")!);

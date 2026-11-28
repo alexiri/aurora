@@ -14,6 +14,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { ErrorNotice } from "@/components/ui/notice";
 import { SaveBar, useSaveBar } from "@/components/ui/save-bar";
 import { useAgentSkills,useEffectiveSkills, useOrgSkills, useSetAgentSkillOff, useSetSkillEnabled, useWorkspaceSkills } from "@/lib/api/skills";
+import { writeUrl } from "@/lib/url-state";
 
 import { SkillEditor } from "./editor";
 import { AddFromLibrary, useCanAddFromLibrary } from "./add-from-library";
@@ -43,7 +44,7 @@ function writeAddress(key: string | null) {
   const url = new URL(window.location.href);
   if (key) url.searchParams.set("skill", key);
   else url.searchParams.delete("skill");
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  writeUrl(url);
 }
 
 type Form = { kind: "new" } | { kind: "edit"; key: string } | null;
@@ -84,10 +85,14 @@ export function SkillsList({ page }: { page: SkillPage }) {
   const [selected, setSelected] = useState<string | null>(
     () => routerKey ?? (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("skill")),
   );
+  // A change of the router's `?skill=` that this list did not write is a link, and is followed. Its own writes come
+  // back through the router too (`writeUrl`). `ownKey` is the key the address is expected to show; once the router has
+  // shown another, an earlier write no longer counts.
   const [lastRouterKey, setLastRouterKey] = useState(routerKey);
   const [ownKey, setOwnKey] = useState(routerKey);
   if (routerKey !== lastRouterKey) {
     setLastRouterKey(routerKey);
+    setOwnKey(routerKey);
     if (routerKey && routerKey !== ownKey && routerKey !== selected) setSelected(routerKey);
   }
   const select = useCallback((key: string | null) => {

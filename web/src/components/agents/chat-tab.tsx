@@ -23,6 +23,7 @@ import { chatApi, useConversationById, useConversationFolders, useConversations,
 import { lifecycleError, refreshConversations } from "./conversation-actions";
 import { useRetention } from "@/lib/api/org";
 import { useVerb } from "@/lib/palette-verb";
+import { writeUrl } from "@/lib/url-state";
 import { conversationTitle, filterConversations, groupConversations, isOwnDirect, sortByActivity, type ListGroups } from "@/lib/chat/layout";
 
 import type { AgentPageId } from "./sections";
@@ -58,6 +59,13 @@ const serverSnapshot = (): string | null => null;
 
 function useSelectedConversation(): [string | null, (id: string | null, mode?: "push" | "replace", seq?: number) => void] {
   const selected = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  // A `<Link>` to another conversation of this page (the rail's "What <Agent> did") renders while the address bar still
+  // shows the old one, and no event follows: the store is read again once the router's address has changed, when the
+  // address bar has it too. (`useSearchParams()` is null outside the app router.)
+  const routerQuery = useSearchParams()?.toString() ?? null;
+  useEffect(() => {
+    window.dispatchEvent(new Event(URL_EVENT));
+  }, [routerQuery]);
   // `seq` makes it a permalink (`?c=&m=`, P5-CHAT-2): the thread jumps to that message and highlights it.
   const select = useCallback((id: string | null, mode: "push" | "replace" = "push", seq?: number) => {
     const url = new URL(window.location.href);
@@ -67,8 +75,7 @@ function useSelectedConversation(): [string | null, (id: string | null, mode?: "
     else url.searchParams.delete("m");
     const next = `${url.pathname}${url.search}${url.hash}`;
     if (next === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
-    if (mode === "push") window.history.pushState(window.history.state, "", next);
-    else window.history.replaceState(window.history.state, "", next);
+    writeUrl(next, mode);
     window.dispatchEvent(new Event(URL_EVENT));
   }, []);
   return [selected, select];

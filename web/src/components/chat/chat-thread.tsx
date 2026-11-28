@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { NoModelBar, NoModelCard, useAnswerFix } from "@/components/agents/answer-fix";
@@ -17,6 +18,7 @@ import { buildPermalink, permalinkSeq, withoutMessageParam } from "@/lib/chat/pe
 import { markStopped, useStoppedTurns } from "@/lib/chat/stopped";
 import { activeTurnId } from "@/lib/chat/transcript";
 import { useTranscript } from "@/lib/chat/use-transcript";
+import { writeUrl } from "@/lib/url-state";
 
 import { ChatActionsContext, type ChatActions, type ReplyTarget } from "./chat-actions";
 import { AccountsBanner } from "@/components/accounts/attention";
@@ -109,6 +111,18 @@ export function ChatThread({
     return seq === null ? null : { seq, n: 1 };
   });
   const [missing, setMissing] = useState(false);
+  // A permalink to this conversation followed while it is open (the rail's "What <Agent> did") jumps too. The router
+  // sees `m` go when it is dropped below (`writeUrl`, D-521), so the same link followed again is a change again.
+  const search = useSearchParams();
+  const routerSeq = search ? permalinkSeq(search.toString(), convId) : null;
+  const [seenSeq, setSeenSeq] = useState(() => jump?.seq ?? null);
+  if (routerSeq !== seenSeq) {
+    setSeenSeq(routerSeq);
+    if (routerSeq !== null) {
+      setMissing(false);
+      setJump((j) => ({ seq: routerSeq, n: (j?.n ?? 0) + 1 }));
+    }
+  }
   // (D-414) The agent has no AI key at all: no composer, and the empty chat says "<Agent> has no AI model yet".
   // (FIX-277) Not asked for a reader: the grant doesn't cover it, and they have no composer to disable.
   const { noKey: noModel } = useAnswerFix(agentId, !emergency);
@@ -130,9 +144,9 @@ export function ChatThread({
   const ready = !loading && !error;
   useEffect(() => {
     if (ready && permalinkSeq(window.location.search, convId) !== null) {
-      window.history.replaceState(window.history.state, "", withoutMessageParam(window.location.href));
+      writeUrl(withoutMessageParam(window.location.href));
     }
-  }, [ready, convId]);
+  }, [ready, convId, routerSeq]);
   const onMissing = useCallback(() => setMissing(true), []);
   const active = activeTurnId(state, conversation ?? direct);
   const line = active ? (state.activity[active] ?? null) : null;
