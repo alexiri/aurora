@@ -1024,7 +1024,7 @@ default does); run a tool once with
 `pixi exec --spec <package> -- <command>` (downloaded the first time, cached for a while);
 `pixi global install <package>` only for a tool that will be needed again in later sessions
 (installed tools stay on `PATH` and use the home's disk; `pixi global uninstall`); package names
-are conda-forge's, found with `pixi search '*<word>*'` (the usual `yq` is `go-yq`); and `uvx` /
+are conda-forge's, found with `pixi search '*<word>*'`; and `uvx` /
 `uv tool install`, `npx` / `npm install -g` and `gem install` for Python, Node.js and Ruby tools.
 The text is pinned by a golden test.
 

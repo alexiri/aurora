@@ -396,7 +396,7 @@ for a while.
 Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
 a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
 ones you no longer need with `pixi global uninstall <package>`.
-Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them.
 For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
 `gem install`.
 
@@ -747,7 +747,7 @@ for a while.
 Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
 a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
 ones you no longer need with `pixi global uninstall <package>`.
-Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them.
 For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
 `gem install`.
 
