@@ -118,7 +118,8 @@ ARG PIXI_VERSION=0.84.2
 ARG PIXI_SHA256_X86_64=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae
 ARG PIXI_SHA256_AARCH64=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110
 # A deployment's mirror of https://conda.anaconda.org/conda-forge (docs/15); empty: no mirror. A
-# plain http(s) URL without credentials: the agent can read it.
+# plain https URL (packages are code: never over plain http) without credentials: the agent can
+# read it.
 ARG SANDBOX_CONDA_MIRROR=""
 RUN arch="$(uname -m)"; \
     case "$arch" in \
@@ -140,8 +141,8 @@ COPY --chmod=0644 images/sandbox/etc/pixi/config.toml /etc/pixi/config.toml
 # cannot parse the file or ignores a key, so its output is what is checked.
 RUN if [ -n "${SANDBOX_CONDA_MIRROR}" ]; then \
       case "${SANDBOX_CONDA_MIRROR}" in \
-        http://*|https://*) ;; \
-        *) echo "SANDBOX_CONDA_MIRROR must be an http(s) URL" >&2; exit 1 ;; \
+        https://*) ;; \
+        *) echo "SANDBOX_CONDA_MIRROR must be an https URL" >&2; exit 1 ;; \
       esac; \
       test -z "$(printf '%s' "${SANDBOX_CONDA_MIRROR}" | tr -d 'A-Za-z0-9._~:/%+-')" \
         || { echo "SANDBOX_CONDA_MIRROR has characters a mirror URL may not have here" >&2; exit 1; }; \

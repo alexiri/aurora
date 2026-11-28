@@ -477,7 +477,8 @@ override changes nothing else (same package list, same labels, same tag scheme
 (D-517) A second optional build argument, `SANDBOX_CONDA_MIRROR` (empty by default;
 `podman build --build-arg SANDBOX_CONDA_MIRROR=https://<mirror>/conda-forge`), points pixi at an
 internal mirror of `https://conda.anaconda.org/conda-forge` (Artifactory, Nexus or a prefix.dev
-mirror). It takes a plain `http(s)` URL without credentials (the agent can read the file), is
+mirror). It takes a plain `https` URL without credentials (the agent can read the file; anything
+else, `http` included, fails the build), is
 rendered into the image's `/etc/pixi/config.toml` under `[mirrors]`, and changes nothing else.
 The mirror's host then belongs on the egress allow-list in place of `conda.anaconda.org`, with a
 path that covers only the mirrored channel. pixi
