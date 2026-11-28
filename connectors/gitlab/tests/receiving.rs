@@ -315,6 +315,96 @@ async fn a_public_mention_without_its_discussion_waits_for_it() {
     t.finish().await;
 }
 
+/// GitLab files some to-dos twice (a review request): the same action on the same target by the
+/// same person is one tag for ten minutes.
+#[tokio::test]
+async fn duplicate_todos_are_one_tag() {
+    let t = start(
+        Options {
+            tune: |s| s.collapse_window = Duration::from_millis(1500),
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    let ask = |who: u64| {
+        t.gl.state()
+            .push_todo(NM, "review_requested", who, MR, None);
+    };
+    // Both wait while the core has not taken the one event.
+    t.h.core.hold_events(true);
+    ask(ANN);
+    ask(ANN);
+    let posts = t.h.core.event_posts();
+    t.poll().await;
+    t.wait("the post", || {
+        (t.h.core.event_posts() > posts).then_some(())
+    })
+    .await;
+    assert_eq!(t.gl.state().pending(NM), 2);
+    t.h.core.hold_events(false);
+    t.settle().await;
+    assert_eq!(t.events().len(), 1);
+    // And a third a little later.
+    ask(ANN);
+    t.settle().await;
+    assert_eq!(t.events().len(), 1);
+    // Another person's request is a tag of its own, and so is another comment.
+    ask(BOB);
+    t.gl.state().comment(MR, ANN, "@nm one");
+    t.gl.state().comment(MR, ANN, "@nm two");
+    t.settle().await;
+    assert_eq!(t.events().len(), 4, "{:?}", t.events());
+    // After the window the same request is a new one.
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    ask(ANN);
+    t.settle().await;
+    assert_eq!(t.events().len(), 5);
+    assert!(t.h.core.duplicates().is_empty());
+    t.finish().await;
+}
+
+/// A ring only brings the next poll forward: never past what GitLab asked for with a `429`.
+#[tokio::test]
+async fn a_ring_does_not_override_a_rate_limit() {
+    let t = start(Options::default(), |_| {}).await;
+    t.gl.state()
+        .failures
+        .push(("GET".into(), "/api/v4/todos".into(), 429, 1));
+    t.poll().await;
+    let polls = t.gl.state().polls();
+    for _ in 0..6 {
+        assert_eq!(t.ring_with(t.integration, Some(SECRET), "").await, 200);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(t.gl.state().polls(), polls, "GitLab asked for 30 s");
+    t.finish().await;
+}
+
+/// Nor past the interval of a presence that is over its budget.
+#[tokio::test]
+async fn a_ring_does_not_override_a_slowed_interval() {
+    let t = start(
+        Options {
+            tune: |s| {
+                s.budget = 0;
+                s.poll_override = Some(Duration::from_secs(5));
+                s.max_interval = Duration::from_secs(60);
+            },
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    let polls = t.gl.state().polls();
+    for _ in 0..6 {
+        assert_eq!(t.ring_with(t.integration, Some(SECRET), "").await, 200);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(t.gl.state().polls(), polls, "slowed to 10 s");
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn the_doorbell_needs_the_secret_and_its_body_is_nothing() {
     let t = start(Options::default(), |_| {}).await;

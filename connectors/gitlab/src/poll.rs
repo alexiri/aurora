@@ -2,7 +2,8 @@
 //! rings), the per-presence request budget, a dead token, and the daily expiry check
 //! (docs/26 §Receiving, `13 §5.13`).
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aurora_connector_sdk::EventAck;
@@ -21,9 +22,52 @@ use crate::todos::{self, Action, Todo, User};
 /// Targets the first version does not deliver (group-level epics and work items).
 pub const UNSUPPORTED_TARGET_METRIC: &str = "aurora_connector_gitlab_unsupported_target_total";
 
+/// To-dos collapsed into another of the same tag.
+pub const COLLAPSED_METRIC: &str = "aurora_connector_gitlab_collapsed_todo_total";
+
+/// What makes two to-dos one tag: the action, where it is (the comment, for a mention) and who
+/// made it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TagKey {
+    action: String,
+    target: String,
+    author: u64,
+}
+
+impl TagKey {
+    fn of(todo: &Todo) -> Option<Self> {
+        let author = todo.author.as_ref()?.id;
+        (!todo.target_url.is_empty()).then(|| Self {
+            action: todo.action_name.clone(),
+            target: todo.target_url.clone(),
+            author,
+        })
+    }
+}
+
+/// The tags an account's events were decided for lately.
+#[derive(Debug, Default)]
+pub struct Recent(Mutex<HashMap<TagKey, (u64, Instant)>>);
+
+impl Recent {
+    /// Whether another to-do than `todo` already made this tag's event within `window`. The same
+    /// to-do read again (its mark did not take) is sent again: the core knows it.
+    fn sent(&self, tag: &TagKey, todo: u64, window: Duration) -> bool {
+        let mut sent = lock(&self.0);
+        sent.retain(|_, (_, at)| at.elapsed() < window);
+        sent.get(tag).is_some_and(|(first, _)| *first != todo)
+    }
+
+    fn record(&self, tag: TagKey, todo: u64) {
+        lock(&self.0).insert(tag, (todo, Instant::now()));
+    }
+}
+
 /// What happens to a to-do once it was looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Handled {
+    /// Its event was decided by the core: marked done.
+    Sent,
     /// Marked done: there is nothing (more) to send.
     Done,
     /// Left pending: it is read again at the next poll.
@@ -39,7 +83,7 @@ pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
     }
     let mut slowed: Option<Duration> = None;
     let mut last: Option<Instant> = None;
-    let mut wait = Duration::ZERO;
+    let mut next = Next::after(Duration::ZERO);
     loop {
         let work = cycle(
             &integ,
@@ -47,28 +91,51 @@ pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
             &mut next_check,
             &mut slowed,
             &mut last,
-            wait,
+            next,
         );
         tokio::select! {
-            next = work => wait = next,
+            planned = work => next = planned,
             _ = stopped.wait_for(|s| *s) => return,
             () = integ.handle.closed() => return,
         }
     }
 }
 
-/// Waits for the next turn, polls once, and says how long to wait after it.
+/// When the next poll is: after `wait`, which a doorbell may shorten, but never below `floor`
+/// (what a rate limit asked for, or a slowed presence's interval).
+#[derive(Debug, Clone, Copy)]
+struct Next {
+    wait: Duration,
+    floor: Duration,
+}
+
+impl Next {
+    /// An ordinary wait: a ring may bring the poll forward (as far as the doorbell gap).
+    fn after(wait: Duration) -> Self {
+        Self {
+            wait,
+            floor: Duration::ZERO,
+        }
+    }
+
+    /// A wait no ring shortens.
+    fn held(wait: Duration) -> Self {
+        Self { wait, floor: wait }
+    }
+}
+
+/// Waits for the next turn, polls once, and says when the one after is.
 async fn cycle(
     integ: &Arc<Integ>,
     account: &Arc<Account>,
     next_check: &mut Instant,
     slowed: &mut Option<Duration>,
     last: &mut Option<Instant>,
-    wait: Duration,
-) -> Duration {
+    next: Next,
+) -> Next {
     let base = integ.dynamic().poll;
-    // The next turn: the interval, or the doorbell (never more often than the gap).
-    let due = Instant::now() + wait;
+    let planned = Instant::now();
+    let due = planned + next.wait;
     loop {
         if blocked(account) {
             account.changed.notified().await;
@@ -77,16 +144,17 @@ async fn cycle(
         tokio::select! {
             () = tokio::time::sleep_until(due) => break,
             () = account.ring.notified() => {
-                if let Some(at) = *last {
-                    tokio::time::sleep_until(at + integ.settings.doorbell_gap).await;
-                }
+                // Sooner, but never more often than the gap, and never before the floor.
+                let gap = last.map_or(planned, |at| at + integ.settings.doorbell_gap);
+                let earliest = gap.max(planned + next.floor);
+                tokio::time::sleep_until(earliest.min(due)).await;
                 break;
             }
             () = account.changed.notified() => {}
         }
     }
     if blocked(account) {
-        return base;
+        return Next::after(base);
     }
     *last = Some(Instant::now());
     if Instant::now() >= *next_check {
@@ -101,20 +169,24 @@ async fn cycle(
                 }
             };
     }
+    let slow_or = |slowed: &Option<Duration>| slowed.map_or(Next::after(base), Next::held);
     match poll_once(integ, account).await {
-        Ok(over) => pace(integ, account, slowed, over, base).await,
+        Ok(over) => {
+            pace(integ, account, slowed, over, base).await;
+            slow_or(slowed)
+        }
         Err(e) if e.code == ErrorCode::CredentialDead => {
             dead(integ, account).await;
-            base
+            Next::after(base)
         }
         Err(e) if e.code == ErrorCode::RateLimited => {
             let asked = Duration::from_secs(u64::from(e.retry_after_secs.unwrap_or(30)));
-            let next = pace(integ, account, slowed, true, base).await;
-            asked.max(next)
+            let paced = pace(integ, account, slowed, true, base).await;
+            Next::held(asked.max(paced))
         }
         Err(e) => {
             tracing::warn!(code = e.code.as_str(), "to-do poll failed");
-            slowed.unwrap_or(base)
+            slow_or(slowed)
         }
     }
 }
@@ -239,7 +311,23 @@ pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
         })
         .collect();
     list.sort_by_key(|t| t.id);
+    // Tags whose to-do waits in this poll: its duplicates wait with it.
+    let mut waiting: HashSet<TagKey> = HashSet::new();
     for todo in list {
+        let tag = TagKey::of(&todo);
+        if let Some(tag) = &tag {
+            if account
+                .recent
+                .sent(tag, todo.id, integ.settings.collapse_window)
+            {
+                metrics::counter!(COLLAPSED_METRIC).increment(1);
+                mark_done(&s, todo.id).await?;
+                continue;
+            }
+            if waiting.contains(tag) {
+                continue;
+            }
+        }
         if account.meter.used() >= integ.settings.budget {
             return Ok(true);
         }
@@ -255,7 +343,16 @@ pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
                 Handled::Keep
             }
         };
-        if handled == Handled::Done {
+        if let Some(tag) = tag {
+            match handled {
+                Handled::Sent => account.recent.record(tag, todo.id),
+                Handled::Keep => {
+                    waiting.insert(tag);
+                }
+                Handled::Done => {}
+            }
+        }
+        if handled != Handled::Keep {
             mark_done(&s, todo.id).await?;
         }
     }
@@ -365,12 +462,12 @@ async fn handle(integ: &Integ, s: &Session<'_>, account: &Account, todo: &Todo) 
     };
     // Marked done only once the core has decided.
     Ok(match integ.sink.post(event).await {
-        Ok(EventAck::Accepted | EventAck::Duplicate) => Handled::Done,
+        Ok(EventAck::Accepted | EventAck::Duplicate) => Handled::Sent,
         // The core never answered for this event: that is no decision.
         Ok(EventAck::Rejected(ErrorCode::Unavailable)) | Err(_) => Handled::Keep,
         Ok(EventAck::Rejected(code)) => {
             tracing::warn!(code = code.as_str(), "the core refused a tag");
-            Handled::Done
+            Handled::Sent
         }
     })
 }

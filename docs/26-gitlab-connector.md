@@ -253,6 +253,12 @@ For each to-do the connector:
    the core has decided. An event the core never answered for is no decision: the to-do stays pending.
    So does one whose GitLab reads failed (except a `404`: what it names is gone, so it is marked
    done).
+   **One tag once.** GitLab sometimes files the same tag twice (seen on CE 19.5.9 with a review
+   request). To-dos with the same `action_name`, `target_url` (so the same comment, for a mention)
+   and author are one tag: within a poll, and for 10 minutes after its event was decided, only the
+   first is sent; the others are marked done once it is accepted (counted,
+   `aurora_connector_gitlab_collapsed_todo_total`), and wait while it waits. A second re-assignment or
+   review by the same person on the same item within those 10 minutes is therefore not sent.
 5. **Mentions in the text** are written as the neutral tokens, with `mentions[].handle` = `@username`
    and `label` the display name (D-460); text a person typed cannot form a token. A note's
    `/uploads/…` links are the event's `files` (`upload:<project>:<secret>:<name>`, size unknown, at
@@ -269,7 +275,8 @@ does not apply to GitLab.
 events*, address `<public_url>/gl/doorbell/<integration id>`, secret token = the integration's
 `doorbell_secret`. GitLab sends it as `X-Gitlab-Token` in plain text (docs.gitlab.com/user/project/
 integrations/webhooks). The connector compares it in constant time, then polls every presence of that
-integration at once, at most once per 5 s per presence; a missing or wrong token is `401` and nothing
+integration at once, at most once per 5 s per presence (a ring only brings the next poll forward: never
+before that gap, before the end of a `429`'s `Retry-After`, or before a slowed presence's interval); a missing or wrong token is `401` and nothing
 happens. The body is not parsed. Group webhooks need a paid tier (same doc); without a doorbell the
 delay is the poll interval.
 
