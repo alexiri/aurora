@@ -437,11 +437,13 @@ dependencies = [
  "aurora-channels",
  "aurora-connector-fake",
  "aurora-connector-gitlab",
+ "aurora-connector-jira",
  "aurora-connector-sdk",
  "aurora-protocol",
  "axum",
  "bytes",
  "chrono",
+ "chrono-tz",
  "futures",
  "reqwest",
  "serde",
@@ -523,6 +525,34 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "aurora-connector-jira"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "aurora-channels",
+ "aurora-conformance-connector",
+ "aurora-connector-sdk",
+ "aurora-core",
+ "aurora-protocol",
+ "aurora-registry",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "metrics",
+ "percent-encoding",
+ "pulldown-cmark",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

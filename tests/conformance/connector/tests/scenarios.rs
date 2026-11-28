@@ -19,6 +19,7 @@ use aurora_channels::{
 use aurora_conformance_connector::driver::*;
 use aurora_conformance_connector::fake_core::eventually;
 use aurora_conformance_connector::gitlab_driver;
+use aurora_conformance_connector::jira_driver;
 use aurora_conformance_connector::mattermost_driver;
 use aurora_conformance_connector::target::{BOT_REF, Harness, StartOptions};
 use aurora_protocol::connector::*;
@@ -1767,6 +1768,9 @@ enum On {
     Fake,
     /// The GitLab connector against a wiremock GitLab.
     Gitlab,
+    /// The Jira Data Center connector against a wiremock Jira: flat comments, no reactions,
+    /// assignments the only tag besides a mention.
+    Jira,
 }
 
 /// A served tracker with one presence backed by an app connection, a project `p1` and one
@@ -1784,11 +1788,12 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
             .await?
         }
         On::Gitlab => gitlab_driver::start().await?,
+        On::Jira => jira_driver::start().await?,
     };
     // A tracker has no shared bot: the integration the harness made is replaced.
     let integration = match on {
         On::Fake => Uuid::now_v7(),
-        On::Gitlab => h.integration,
+        On::Gitlab | On::Jira => h.integration,
     };
     h.core.remove_integration(h.integration);
     h.core.add_integration_with(Integration {
@@ -1800,6 +1805,7 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
         credentials: match on {
             On::Fake => json!({}),
             On::Gitlab => json!({"doorbell_secret": gitlab_driver::SECRET}),
+            On::Jira => json!({"doorbell_secret": jira_driver::SECRET}),
         },
         credentials_version: 1,
         shared_bot: None,
@@ -1850,6 +1856,7 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
         platform_user_ref: Some(match on {
             On::Fake => "NM".into(),
             On::Gitlab => gitlab_driver::AGENT.to_string(),
+            On::Jira => jira_driver::AGENT.to_owned(),
         }),
         handle: Some("@nm".into()),
         credentials: Some(json!({"token": t.token})),
@@ -1857,7 +1864,8 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
         status: "active".into(),
         status_reason: None,
         connection_id: Some(t.connection),
-        setup: None,
+        // Jira finds mentions in the presence's projects only.
+        setup: (on == On::Jira).then(|| json!({"projects": [jira_driver::PROJECT_KEY]})),
         attached_at: None,
     });
     for (item, title) in [(ITEM, "The build fails"), ("p1#2", "Another one")] {
@@ -1895,6 +1903,11 @@ async fn s22_open_spaces_tags_reach_the_core_once() -> R {
 #[tokio::test]
 async fn s22_gitlab_tags_reach_the_core_once() -> R {
     tags_reach_the_core_once(On::Gitlab).await
+}
+
+#[tokio::test]
+async fn s22_jira_tags_reach_the_core_once() -> R {
+    tags_reach_the_core_once(On::Jira).await
 }
 
 async fn tags_reach_the_core_once(on: On) -> R {
@@ -1939,7 +1952,12 @@ async fn tags_reach_the_core_once(on: On) -> R {
     assert_eq!(own["ack"], "ignored", "{own}");
     assert_eq!(t.h.core.events().len(), 1);
 
-    for (n, reason) in aurora_connector_fake::tracker::ADDRESSED.iter().enumerate() {
+    // Jira declares assignments only.
+    let reasons: &[&str] = match on {
+        On::Jira => &["assigned"],
+        On::Fake | On::Gitlab => &aurora_connector_fake::tracker::ADDRESSED,
+    };
+    for (n, reason) in reasons.iter().enumerate() {
         t.done(
             "/fake/assign",
             json!({"item_ref": ITEM, "actor_ref": "U1", "assignee_ref": "NM", "reason": reason,
@@ -2018,10 +2036,18 @@ async fn replies_history_and_the_refusal_reaction(on: On) -> R {
         .iter()
         .find(|m| m["message_ref"] == reference)
         .ok_or_else(|| anyhow::anyhow!("no answer"))?;
-    assert_eq!(
-        (&answer["reply_to"], &answer["thread_ref"]),
-        (&json!("n1"), &json!(ITEM))
-    );
+    if on == On::Jira {
+        // Jira's comments are flat: the answer is a new comment naming whom it is for.
+        assert_eq!(
+            (&answer["text"], &answer["thread_ref"]),
+            (&json!("[~u1]\n\nthe answer"), &json!(ITEM))
+        );
+    } else {
+        assert_eq!(
+            (&answer["reply_to"], &answer["thread_ref"]),
+            (&json!("n1"), &json!(ITEM))
+        );
+    }
     // A message of another item is no place for this answer.
     let refused = t.op("message.post", post("p1#2")).await?;
     assert_eq!(err_code(&refused), ErrorCode::Invalid);
@@ -2075,6 +2101,7 @@ async fn replies_history_and_the_refusal_reaction(on: On) -> R {
     let between = refs(&t.op("history.read", both).await?);
     assert_eq!(between, vec!["n2".to_owned()]);
 
+    let before = t.messages().await?;
     let reaction = t
         .op(
             "reaction.add",
@@ -2082,15 +2109,45 @@ async fn replies_history_and_the_refusal_reaction(on: On) -> R {
                    "emoji": "speak_no_evil"}),
         )
         .await?;
-    ok_data(&reaction);
-    let reacted = t.messages().await?;
-    assert!(
-        reacted
+    if on == On::Jira {
+        // No reactions on Data Center: the refusal is silence.
+        assert_eq!(err_code(&reaction), ErrorCode::Unsupported);
+        assert_eq!(t.messages().await?, before, "nothing was posted");
+        // The seen-receipt is a "Working…" comment, edited into the answer.
+        let mut working = post("n1");
+        working["content"] = json!({"text": "Working…"});
+        let placeholder = ok_data(&t.op("message.post", working).await?)["message_ref"].clone();
+        ok_data(
+            &t.op(
+                "message.update",
+                json!({"space_ref": "p1", "message_ref": placeholder, "sender": t.sender(),
+                       "content": {"text": "done: the build is green"}}),
+            )
+            .await?,
+        );
+        let after = t.messages().await?;
+        assert_eq!(after.len(), before.len() + 1, "the answer is the placeholder");
+        let answer = after
             .iter()
-            .any(|m| m["message_ref"] == "n1" && m["reactions"][0][0] == "speak_no_evil")
-    );
+            .find(|m| m["message_ref"] == placeholder)
+            .ok_or_else(|| anyhow::anyhow!("no placeholder"))?;
+        assert_eq!(answer["text"], "[~u1]\n\ndone: the build is green");
+    } else {
+        ok_data(&reaction);
+        let reacted = t.messages().await?;
+        assert!(
+            reacted
+                .iter()
+                .any(|m| m["message_ref"] == "n1" && m["reactions"][0][0] == "speak_no_evil")
+        );
+    }
     t.h.finish().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn s23_jira_replies_history_and_the_placeholder() -> R {
+    replies_history_and_the_refusal_reaction(On::Jira).await
 }
 
 /// A rotation is a compare-and-set on the stored version: a conflict changes nothing. The
@@ -2103,6 +2160,11 @@ async fn s24_open_spaces_rotation_report_and_doorbell() -> R {
 #[tokio::test]
 async fn s24_gitlab_rotation_report_and_doorbell() -> R {
     rotation_report_and_doorbell(On::Gitlab).await
+}
+
+#[tokio::test]
+async fn s24_jira_rotation_report_and_doorbell() -> R {
+    rotation_report_and_doorbell(On::Jira).await
 }
 
 async fn rotation_report_and_doorbell(on: On) -> R {

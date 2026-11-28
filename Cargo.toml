@@ -34,6 +34,7 @@ members = [
   "connectors/builtin",
   "connectors/mattermost",
   "connectors/gitlab",
+  "connectors/jira",
   "tests/e2e-gateway",
   "tests/e2e-hosted",
   "tests/conformance/connector",
