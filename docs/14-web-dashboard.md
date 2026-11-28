@@ -3950,10 +3950,18 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   settings, Mattermost included, where it stays opt-in (there the "without it" line reads "Without it, people link their account the first time they
   write to an agent."); (3)
   **Polling and renewal** (collapsed, `advanced`): how often to check (30 s), renew tokens this many days before they
-  expire (30), new tokens last (365 days), and the optional webhook ("Optional: a webhook makes agents answer at once
-  instead of within 30 s." with the address and secret to copy: GitLab **Settings › Webhooks** secret token; Jira the
-  address with the secret in it); (4) **Connect**. The done screen says "GitLab at gitlab.example.org is ready. People
-  who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**.
+  expire (30), new tokens last (365 days), and the optional webhook's note ("Optional: a webhook makes agents answer at
+  once instead of within 30 s.", "Its address and secret are shown once, after you connect."); (4) **Connect**.
+  (As built, FIX-300, C-1190) The server makes the webhook secret and returns the webhook only from the create, so
+  after **Connect** the one-time-secret dialog **Webhook for <host>** shows it before the done screen: with a header
+  secret, the **Webhook address** to copy and the **Secret token** (GitLab **Settings › Webhooks** secret token);
+  where the secret is in the address (Jira), the whole address is the one-time value ("This address contains a secret:
+  treat it like a password."). The server's settings offer **Generate a new secret** (asks first: "The old secret
+  stops working at once. Put the new one into the webhook on the server."), which shows the same dialog. A tracker's
+  settings have no shared bot and no **Update credentials**. The done screen says "GitLab at gitlab.example.org is ready. People
+  who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**
+  (as built: it asks for the workspace and agent, then links to that agent's chats; the platform is named as its
+  connector names it, for example "Jira Data Center").
 - **The agent's chats** (agent › Automations › Chats, and the done screen's link). **On every chat platform,
   Mattermost included** (D-519(e)), an attach that widens who can give the agent work is for people who own the
   workspace: the agent's **own** bot or tracker account (dedicated mode); the **shared** bot stays open to members
@@ -3978,7 +3986,13 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
      hints are the connect journey's (§3).
   4. **Connect**: one request (`POST …/presences`). Errors in words: a different account ("The token belongs to
      @someone, but the account you picked is @nightmanager."), another server, an OAuth account ("Accounts signed in
-     with GitLab can't be used here; use a token."), not yours to give, a refused token. On success the dialog closes
+     with GitLab can't be used here; use a token."), not yours to give, a refused token. (As built: the refusal carries
+     no account names, so the two-name sentence is used when **Check** read one account and the person picked an
+     existing one; otherwise "The token belongs to a different account than the one you picked." The others read "This
+     account is on another server. Use an account of <host>.", "You can't give this account to <Agent>.",
+     "<Platform> refused this token." with the server's reason, "Some of these settings aren't valid. Check them and
+     try again.", "<Agent> is already connected to <host>.", and the server's own sentence for a read-only
+     organization account.) On success the dialog closes
      and the chats list shows the presence with "Tag @nightmanager on gitlab.example.org to talk to <Agent>."
 - **The presence row** shows the account and server, its state ("Listening", "Checking more slowly (too many
   requests)" for `poll: slowed`, "The token no longer works" for `credential_dead` with **Replace token** then
@@ -3986,8 +4000,8 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   `PATCH /v1/presences/{id}`), and **Disconnect** ("Disconnect <Agent> from GitLab? Tags stop reaching it. The account
   and its access stay under Apps & accounts.").
 - **The renewal line** (the account's row in Apps & accounts, §1, and the presence row): from `Connection.token`:
-  "Renewed automatically, next on <date>" (`renewal: automatic`; the date is `expires_at` minus
-  `rotate_days_before`), "Expires on <date>; renew it by pasting a new token" (`manual` or unknown with an expiry),
+  "Renewed automatically, next on <date>" (`renewal: automatic`; the date is the server's `renews_at`, FIX-300,
+  C-1190: `expires_at` minus `rotate_days_before`; without it, "Renewed automatically"), "Expires on <date>; renew it by pasting a new token" (`manual` or unknown with an expiry),
   "Never expires" (`no_expiry`), with the reason as a second line for `manual`: "This server doesn't let a token
   renew itself." (`not_supported`, `refused`), "The token needs the api scope to renew itself." (`missing_scope`),
   "The last renewal failed." (`failed`), "A new token couldn't be saved. Paste a new token now."

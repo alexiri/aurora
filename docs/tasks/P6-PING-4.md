@@ -170,3 +170,70 @@ Write each test before the code, and see it fail.
 (lane: screens built with their test ids; the strings as shipped where they differ from `14 §14`, with `14` amended;
 the shared components changed; the vitest and mocked Playwright runs; the production specs updated by reading;
 screenshots at 390 px in both themes.)
+
+**Built** (test ids of `14 §14`).
+- Server stepper (`tracker-connect-server`): Server with Check, People, Polling and renewal (folded), Connected.
+  Driven by `integration_setup`; the generated webhook secret is never a form field.
+- The sign-in-username switch with its help text, always-visible warning and confirmation (`sso-settings.tsx`), in the
+  stepper and on every connected platform. A tracker's row has no shared bot and no Update credentials; it has
+  **Generate a new secret**.
+- Connect dialog (`tracker-attach`, `-account`, `-projects`, `-access`), the tracker row (`tracker-presence-row`) with
+  Projects…, Replace token (then re-attach by itself) and Disconnect.
+- Owner-only dedicated attach on trackers and Mattermost. Also the existing row's **Re-attach** of a dedicated bot,
+  which a member could still press: now disabled with the reason (C-1182).
+- Renewal line (`account-renewal-line`), "Used by …", Remove disabled with its reason, the 409 in the same words;
+  replacing a token from the accounts list re-attaches every presence it backs, and names an agent that could not.
+- The two expiry items open that account's Replace dialog (the server's href is the list; the web adds
+  `?reconnect=<id from the item id>`). The agent header counts an expiring token; the banner above the message box
+  does not. "Signed-in username" on both link lists. The Automations chat row of a tracker says Disconnect, its
+  state in words, and "Open settings".
+
+**Waiting on FIX-300** (C-1190; Orchestrator's answer 2026-11-28, "both A"). Built against its names with mocked data:
+`ConnectionToken.renews_at`, the create response's `doorbell`, `POST /v1/channel-integrations/{id}/doorbell-secret`.
+**After it merges:** regenerate `schema.d.ts` and drop the local types in `lib/channels.ts` (`TokenState`, `Doorbell`),
+`CreatedIntegration` and the cast in `useRegenerateDoorbell` (`lib/api/channels.ts`); check the route path. Until
+then Generate a new secret answers 404 against a real API, and no webhook or renewal date appears. The button shows
+when `integration_setup` has the generated `doorbell_secret` field.
+
+**Strings that differ from `14 §14`** (`14` amended): the webhook moved after Connect; the refusal sentences,
+including the account-mismatch fallback (the 422 carries no account names); the done screen's picker. Strings `14`
+did not give: the states Setting up / Turned off / Needs attention; "The new token is saved, but <Agent> didn't start
+listening again. …".
+
+**Not changed.** The Chats group still says "Presences", "Where this agent is present on chat platforms." and, for
+chat platforms, "Integration" / "Attach": older text outside this brief, shown above the tracker row.
+
+**Shared components changed** (for the Orchestrator): `AccessChoice` gained an optional first card (`none`, used for
+"Only answer tags"; no change for other callers); `ConnectDialog` gained `onReconnected`. `integration-stepper.tsx`
+itself is unchanged: the tracker flow is `tracker-stepper.tsx`, from the same parts (Dialog, Stepper, DynamicForm,
+the probe and create hooks), because its steps differ.
+
+**Tests.** Failing first: the four new files, 35 of 35 failing plus the renewal-line file not loading;
+`tracker-expiry.test.tsx` 5 of 6 failing; the member's Re-attach case failing. After: 53 affected vitest files, 708
+passed (with the audit-action, arbitrary-value, UI-text and label guards), then the 12 files touched by the last fix,
+168 passed. Mocked Playwright: `tracker-pings` 12 passed, `fix-127-mattermost` 45 passed. `tsc --noEmit` clean, lint
+0 errors (7 older warnings), `extract-schema --check`, `guards/run-all.sh`, `cargo fmt --all --check` (no Rust
+changed). **Not run, left to CI** (the lane gate of 2026-11-27 over this brief's wider list): the whole vitest suite,
+the other mocked specs (`agent-tabs` has a changed mock), the production build.
+
+**Existing tests changed:** `can_attach` added to the presence-option mocks (`channels`, `agent-next-steps`,
+`narration-switch`, `automations-page`, `e2e/agent-tabs`, `e2e/support/mattermost-flow`). `person-name-guard` has one
+new allowed line with its reason (a tracker account's own name, not an Aurora person). No older test attached a
+dedicated Mattermost bot as a member, so none moved to an owner. **Production specs:** read (`*.prod.spec.ts`, the
+real-stack specs, `scripts/e2e`); none sees these screens.
+
+**Security notes** (for the Opus review).
+- The pasted token is React state of `TrackerAttachDialog` only. Probe and attach are plain requests
+  (`probePresence`, `attachTrackerPresence`), not mutations, so it is not in the query cache. Nothing writes it to
+  storage, the URL or a log. It is dropped on attach, on switching the account source, and with the dialog.
+  Projects… probes with `connection_id`. Replace token is the existing C-842 form. The input is `SecretInput`, whose
+  Show button reveals only what was typed.
+- The webhook secret: create and regenerate use `gcTime: 0` and `reset()`; the value is component state until the
+  one-time dialog closes.
+- Members: tracker attach and the dedicated option are disabled (submit too), Projects… and Replace token are not
+  rendered, a dedicated Re-attach is disabled. The API stays authoritative; its 403 shows the owner-only sentence.
+- The sign-in-username warning is always rendered beside the switch, and turning it on goes through a confirmation
+  that repeats it.
+
+**Screenshots** (390 px, both themes): looked at, no horizontal scroll, tokens only. Regenerate with
+`TRACKER_SHOTS=<dir> scripts/dev/test.sh <lane> web playwright tracker-pings --project=mocked`.

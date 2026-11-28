@@ -21,6 +21,9 @@ import { CardGrid, CardGridSkeleton } from "@/components/ui/card-grid";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { showUndoToast } from "@/components/ui/undo-toast";
 import { accountKeys, useAccounts, type Account } from "@/lib/api/accounts";
+import { channelKeys } from "@/lib/api/channels";
+import { api } from "@/lib/api/client";
+import { unwrap } from "@/lib/api/unwrap";
 import { useAgentAiKeys } from "@/lib/api/agent-ai-keys";
 import { useGrantSecretToAgent } from "@/lib/api/credential-grants";
 import { errorMessage } from "@/lib/api/errors";
@@ -215,6 +218,25 @@ export function AccountsList({
     void qc.invalidateQueries({ queryKey: appKeys.connections(scope) });
   }, [qc, scope]);
   useConnectChannel(refresh);
+  // (P6-PING-4, C-1187) After a new token, the agents that answer tags with the account take it up by themselves. One
+  // that cannot (its workspace is not the caller's) is named, so someone can do it from the agent's chats.
+  const [stillOff, setStillOff] = useState<string[]>([]);
+  const reattachBacked = useCallback(
+    async (a: Account) => {
+      const failed: string[] = [];
+      for (const p of a.backs_presences ?? []) {
+        try {
+          await unwrap(api.POST("/v1/presences/{id}/reattach", { params: { path: { id: p.id } }, body: {} }));
+        } catch {
+          failed.push(p.agent.name);
+        }
+        void qc.invalidateQueries({ queryKey: channelKeys.presences(p.agent.id) });
+      }
+      setStillOff(failed);
+      refresh();
+    },
+    [qc, refresh],
+  );
   const who = useWhoCan(
     scope.kind === "workspace" ? { workspaceId: scope.id } : { orgId: scope.id },
     scope.kind === "workspace" ? "workspace_owner" : "org_admin",
@@ -281,6 +303,12 @@ export function AccountsList({
   return (
     <div className="space-y-4">
       {banner}
+      {stillOff.length > 0 ? (
+        <Notice tone="pending" role="status">
+          The new token is saved, but {stillOff.join(", ")} didn&apos;t start listening again. An owner of the agent&apos;s workspace can
+          replace the token from the agent&apos;s chats.
+        </Notice>
+      ) : null}
       {reconnecting && !reconnectOk ? (
         <Notice tone="pending" role="status">
           {!target
@@ -420,6 +448,7 @@ export function AccountsList({
           orgScope={scope.kind === "organization"}
           orgId={orgId}
           reconnect={target.ref.id}
+          onReconnected={() => void reattachBacked(target)}
           onClose={() => {
             setReconnecting(null);
             refresh();

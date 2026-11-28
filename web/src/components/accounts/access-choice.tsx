@@ -19,7 +19,13 @@ export function AccessChoice({
   legend = "Access",
   orgName,
   sendOnly = false,
+  none,
 }: {
+  /**
+   * (P6-PING-4) A first card that gives no access at all ("Only answer tags"): chosen while `value` is `null`, and
+   * `onChoose` is called when it is picked.
+   */
+  none?: { label: string; description: string; onChoose: () => void };
   account: Pick<Account, "levels" | "limit" | "app" | "managed_by">;
   /** A send-only app (D-419): "Ask before each send" (recommended) and "Send without asking". Read only is never shown. */
   sendOnly?: boolean;
@@ -44,13 +50,17 @@ export function AccessChoice({
         disabled={disabled}
         onChange={(v) => {
           if (v !== "none") onChange(v);
+          else none?.onChoose();
         }}
-        options={levels.map((l) => ({
-          value: l,
-          label: levelLabel(l, sendOnly),
-          description: levelSentence(l, agentName, sendOnly),
-          badge: l === (sendOnly ? "ask" : "read") ? "Recommended" : undefined,
-        }))}
+        options={[
+          ...(none ? [{ value: "none" as const, label: none.label, description: none.description }] : []),
+          ...levels.map((l) => ({
+            value: l,
+            label: levelLabel(l, sendOnly),
+            description: levelSentence(l, agentName, sendOnly),
+            badge: !none && l === (sendOnly ? "ask" : "read") ? "Recommended" : undefined,
+          })),
+        ]}
       />
       {isLimited(account) ? (
         <div className="text-sm text-ink-2">

@@ -40,6 +40,11 @@ const ALLOWED: { file: string; has: string; why: string }[] = [
   { file: "src/components/channels/connected-done.tsx", has: "display_name", why: "a chat platform's name" },
   { file: "src/components/automations/automations-tab.tsx", has: "display_name", why: "a chat platform's name" },
   { file: "src/components/connectors/", has: "display_name", why: "a chat platform's or connector's name" },
+  {
+    file: "src/components/channels/tracker-attach-dialog.tsx",
+    has: "probe.account.display_name",
+    why: "the name of the agent's own tracker account as the platform has it, which the person must check; not an Aurora person",
+  },
   { file: "src/components/credentials/llm-form.tsx", has: "ep.display_name", why: "an AI endpoint's name" },
   { file: "src/lib/api/", has: "display_name", why: "API types and request payloads" },
 ];

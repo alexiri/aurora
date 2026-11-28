@@ -13,6 +13,7 @@ import { ItemList } from "@/components/ui/section";
 import { useDeclineSetup } from "@/lib/api/app-setup-requests";
 import { useAttentionFeed, type AttentionItem } from "@/lib/api/attention";
 import { useInvitations } from "@/lib/api/org";
+import { attentionActionHref } from "@/lib/channels";
 import { orgRoutes, TOPIC_LABEL } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { personName } from "@/lib/workspace-name";
@@ -116,7 +117,7 @@ function ItemRow({
         ) : (
           <>
             {item.action ? (
-              <Link href={item.action.href} aria-label={`${item.action.label}: ${item.title}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Link href={attentionActionHref(item, item.action)} aria-label={`${item.action.label}: ${item.title}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
                 {item.action.label}
               </Link>
             ) : null}
