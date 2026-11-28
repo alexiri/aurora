@@ -4,7 +4,7 @@
 //! above are the caller's to check; the `_beneath` ones open every directory below the home from
 //! its parent's descriptor, so none of those can be a link either.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write as _};
@@ -478,6 +478,112 @@ fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> 
         }
     }
     Ok(moved)
+}
+
+/// Whether the tree in the folder `rel` below `home` has more than `max_entries` entries, or
+/// files of more than `max_bytes` bytes of apparent size together (a file with several names in
+/// the tree counted once). The walk stops as soon as it knows. A tree deeper than
+/// [`WALK_MAX_DEPTH`] cannot be measured and counts as over. Links are neither followed nor
+/// counted by size, and nothing but a folder is opened. `rel` missing, or a link, or not a
+/// folder, is not over; a folder below it that cannot be read is logged and left out.
+pub(crate) fn tree_exceeds_beneath(
+    home: &Path,
+    rel: &Path,
+    max_bytes: u64,
+    max_entries: u64,
+) -> io::Result<bool> {
+    struct Left {
+        bytes: u64,
+        entries: u64,
+        linked: HashSet<(u64, u64)>,
+    }
+    fn walk(dir: &OwnedFd, left: &mut Left, depth: usize) -> io::Result<bool> {
+        // Read one at a time: a folder with millions of names is not collected first.
+        for entry in Dir::read_from(dir)? {
+            let entry = entry?;
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if name == "." || name == ".." {
+                continue;
+            }
+            let Some(rest) = left.entries.checked_sub(1) else {
+                return Ok(true);
+            };
+            left.entries = rest;
+            let stat = match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) => stat,
+                // Gone since it was listed.
+                Err(Errno::NOENT) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            match FileType::from_raw_mode(stat.st_mode) {
+                FileType::RegularFile => {
+                    #[allow(clippy::useless_conversion)] // `st_nlink` is narrower on aarch64.
+                    let names = u64::from(stat.st_nlink);
+                    if names > 1 && !left.linked.insert((stat.st_dev, stat.st_ino)) {
+                        continue;
+                    }
+                    let size = u64::try_from(stat.st_size).unwrap_or(0);
+                    let Some(rest) = left.bytes.checked_sub(size) else {
+                        return Ok(true);
+                    };
+                    left.bytes = rest;
+                }
+                FileType::Directory => {
+                    if depth + 1 >= WALK_MAX_DEPTH {
+                        return Ok(true);
+                    }
+                    match open_child_dir(dir.as_fd(), name).and_then(|c| walk(&c, left, depth + 1))
+                    {
+                        Ok(false) => {}
+                        Ok(true) => return Ok(true),
+                        Err(error) => {
+                            tracing::warn!(%error, "a folder of the tool cache was not measured");
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+    let dir = match open_dir_beneath(home, rel) {
+        Ok(dir) => dir,
+        Err(e) if absent(&e) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut left = Left {
+        bytes: max_bytes,
+        entries: max_entries,
+        linked: HashSet::new(),
+    };
+    walk(&dir, &mut left, 0)
+}
+
+/// The folders, files and links right in the folder `rel` below `home` whose name starts with
+/// `prefix`, at most `limit` of them; nothing when `rel` is not there or is reached by a link.
+pub(crate) fn names_beneath(
+    home: &Path,
+    rel: &Path,
+    prefix: &str,
+    limit: usize,
+) -> io::Result<Vec<OsString>> {
+    let dir = match open_dir_beneath(home, rel) {
+        Ok(dir) => dir,
+        Err(e) if absent(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    Ok(Dir::read_from(&dir)?
+        .filter_map(Result::ok)
+        .map(|e| OsStr::from_bytes(e.file_name().to_bytes()).to_owned())
+        .filter(|name| name.as_bytes().starts_with(prefix.as_bytes()))
+        .take(limit)
+        .collect())
+}
+
+/// Renames `from` to `to`, both names in the folder `rel` below `home`.
+pub(crate) fn rename_beneath(home: &Path, rel: &Path, from: &str, to: &str) -> io::Result<()> {
+    let dir = open_dir_beneath(home, rel)?;
+    Ok(rustix::fs::renameat(&dir, from, &dir, to)?)
 }
 
 /// The mode a regular file is to get (`None`: keep it), from the open file's metadata and its

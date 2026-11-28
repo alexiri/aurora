@@ -187,6 +187,9 @@ pub struct HomeProjector {
     locked_bytes: Arc<HashMap<String, Vec<u8>>>,
     /// (FIX-258) The uid the agent runs as: the only files whose mode a lock changes.
     agent_uid: u32,
+    /// (D-517) The sandbox has pixi: the instruction file then says how to add tools with it.
+    /// Decided by the supervisor at start, never by the API.
+    pixi: bool,
     /// (FIX-297) What this process installed, from the bytes it installed: the files are in
     /// the agent's home and are not read back.
     installed: Installed,
@@ -360,6 +363,7 @@ impl HomeProjector {
             skipped: BTreeSet::new(),
             locked_bytes: Arc::new(HashMap::new()),
             agent_uid: rustix::process::getuid().as_raw(),
+            pixi: false,
             installed: Installed::default(),
         }
     }
@@ -367,6 +371,11 @@ impl HomeProjector {
     /// The agent runs as another uid than the supervisor (the root supervisor mode).
     pub fn set_agent_uid(&mut self, uid: u32) {
         self.agent_uid = uid;
+    }
+
+    /// The sandbox has pixi (`instructions::PIXI_BIN`).
+    pub fn set_pixi(&mut self, pixi: bool) {
+        self.pixi = pixi;
     }
 
     /// Writes one file of the staging area, from the home's descriptor.
@@ -989,7 +998,12 @@ impl HomeProjector {
         let skills_path = self
             .skills_prefix()
             .map(|p| crate::harness::skills_dir_abs(&self.cfg.root, &p.to_string_lossy()));
-        let text = render_with(&inputs, self.cfg.agent_cli, skills_path.as_deref());
+        let text = render_with(
+            &inputs,
+            self.cfg.agent_cli,
+            self.pixi,
+            skills_path.as_deref(),
+        );
         for name in &self.cfg.instruction_files {
             let Some(rel) = clean_rel(name) else {
                 tracing::warn!("instruction file name refused");

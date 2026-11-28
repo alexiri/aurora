@@ -186,5 +186,102 @@ measured compressed sizes and raise it in the same commit.
   hosted e2e.
 
 ## Completion report
-(lane: pixi version and digests; config as shipped; hosts contacted; image size before/after; the prune's
-code path and its tests; the instruction text as shipped; live check result or "not run".)
+Lane `p6-pixi` (Sonnet), 2026-11-28. Built; the Opus security review before merge is open.
+
+### pixi
+- **0.84.2** (published 2026-11-10, the newest release at least 14 days old; 0.85.0 was 3 days old).
+- `x86_64` `6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae`, `aarch64`
+  `0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110` (both downloaded; they match the
+  release's `.sha256` files and GitHub's asset digests). Only `x86_64` was built and run.
+
+### Config as shipped
+`images/sandbox/etc/pixi/config.toml`: `default-channels = ["conda-forge"]`, `exclude-newer = "7d"`,
+`run-post-link-scripts = "false"`, `[cache] netfs-redirect = "never"`. No `tls-root-certs` and **no
+`repodata-config`**: sharding is already pixi's default (below).
+- `pixi config list` **exits 0 on a file it cannot parse and on an unknown key**, so the build step checks its
+  output (no `WARN`/`ERROR`, each expected line present).
+- `SANDBOX_CONDA_MIRROR` is limited to `http(s)://` and `A-Za-z0-9._~:/%+-` (no quote that could add TOML, no
+  `@`, so no credentials baked into a file the agent reads; also no `?`).
+- Checked with a small build of the two Containerfile steps, copied verbatim, on AlmaLinux: no mirror passes; a
+  mirror renders `[mirrors]`; a bad scheme, a quote, `user:pw@`, a broken file and a misspelt key each fail it.
+
+### Network (pixi 0.84.2 through an intercepting proxy, its CA in `SSL_CERT_FILE`)
+- **Only `conda.anaconda.org`** for `exec`, `global install` and `search` (718 requests in that run). No
+  prefix.dev, CDN, PyPI or name mapping, so nothing to turn off. Besides the index and packages it asks for
+  `/conda-forge/notices.json` (404). `SSL_CERT_FILE` was honoured without any `tls-root-certs` setting.
+- **Sharded by default**, for `conda.anaconda.org` and for a mirror. `exec` fetched
+  `repodata_shards.msgpack.zst` and shard files, never `repodata.json`. A local mirror with no shards got the
+  shard request (404), then fell back to `repodata.json`, and the run worked.
+- **First `pixi exec --spec go-yq`: 10.0 MB** = 8.1 MB of packages (4) + 1.9 MB of index (`linux-64` shard
+  index 0.58 MB, `noarch` 0.99 MB, package shards 0.35 MB). The index is above the brief's estimate of "well
+  under a megabyte", and far below the roughly 90 MB full form.
+- `pixi search` searches **every platform** unless given `-p`: `'*yq*'` was 4.0 MB (1.7 MB with
+  `-p linux-64`). It sends `repodata.json` HEAD/GET requests only for platforms conda-forge does not have (all
+  404); no full index was downloaded. The instruction keeps the portable form without `-p`.
+
+### Image size
+Full image 3.22 GB uncompressed. pixi's layer is 72.7 MB (about 32.9 MB with `gzip -6`); the config layers
+are about 4 kB. "Before" is that difference (about 3.15 GB), not a second build; compressed whole-image sizes
+were not measured. No image-size guard exists.
+
+### The prune
+`main.rs` calls `tool_cache::prune_at_boot` right after the boot files, before the proxies, the channel, the
+PTY engine and the supervisor exist. `set_aside` (awaited): `nofollow::clear_link_chain(".cache/pixi")`, list
+`pixi.old-*` (at most 1000 a boot), `nofollow::tree_exceeds_beneath` (streamed, stops early), then
+`renameat` inside `.cache`. `delete` (a detached plain thread, so a stop never waits for it): owner-write on the
+old tree's folders (`set_tree_modes`, no-follow), then `remove_tree_beneath`.
+- Choices inside the brief: a file with several names in the cache is **counted once** (pixi hard-links one-off
+  environments to its package cache; counting each name would halve the budget). A tree **more than 64 folders
+  deep** cannot be measured within the walk's descriptor bound and **counts as over budget**.
+- One `pixi exec` of `imagemagick` plus a `go-yq` install left a 778 MB cache (`du`), so a few large one-off
+  tools reach the 2 GiB bound.
+
+### Instruction text as shipped
+> ## Adding tools
+>
+> You have no root and no system package manager, but you can add command-line tools yourself.
+> To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached for a while.
+> Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the ones you no longer need with `pixi global uninstall <package>`.
+> Package names come from conda-forge: `pixi search '*<word>*'` finds them. The usual `yq` is `go-yq`.
+> For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, `gem install`.
+
+**One change of meaning from the proposal:** `pixi search <name>` matches the exact name only (`pixi search yq`
+does not list `go-yq`), so the text says `pixi search '*<word>*'`. In the built image (uid 1000, read-only
+root, 512 MiB `/tmp`, no capabilities, `no-new-privileges`; direct network, not the gateway) these worked:
+the `magick` example on a PNG, the search (lists `go-yq`), `global install`/`uninstall go-yq`, `yq` by name
+from bash and zsh, `uvx`, `uv tool install --help`; `npx`, `npm` and `gem` are on `PATH`.
+
+### Tests
+- **Fail-first** (before the implementation: stub `tool_cache`, `render_with` ignoring `pixi`, old `PATH`):
+  `-E 'test(/tool_cache|adding_tools|a_child_gets_the_tool_homes|shell_zsh_runs/)'` gave 12 failed, 2 passed
+  (the under-budget control and the budget constants, which a stub satisfies).
+- **After:** `scripts/dev/test.sh p6-pixi rust -p aurora-supervisor -E
+  'test(/tool_cache|instructions::|spawn::|pty_shell|spawn_env|nofollow|render_installed|boot_read/)'`:
+  46 passed (rerun after the last code change).
+- **Hosted,** `scripts/e2e/hosted.sh s13` with the full image, through `heavy.sh`, own prefix and subnets:
+  `s13`, `s13b`, `s13c`, `s13d` 4 passed. `s13d` **was not run against the old image** (no fail-first: it has
+  no pixi, and that would have been a second image build). The image was built **before** the delete moved
+  from a tokio blocking task to a plain thread; only the unit tests reran after that.
+- `cargo fmt --all --check` (exit 0), `cargo clippy -p aurora-supervisor -p aurora-e2e-hosted --all-targets
+  -- -D warnings`, `extract-schema.py --check`, `scripts/guards/run-all.sh`: pass. shellcheck on `aurora.sh`
+  reports SC2148, SC2317 and SC1091 on lines this change does not touch (a sourced file; no CI workflow lints
+  it). The full pipeline is left to CI.
+- **Live check on a kind cluster: not run.** The hosts and paths above come from the intercepting proxy, not
+  from Aurora's gateway.
+
+### Security notes (SEC-174, for the review)
+- **No link followed:** measuring uses `statat(SYMLINK_NOFOLLOW)` and opens only folders
+  (`O_DIRECTORY | O_NOFOLLOW`, from the parent's descriptor); rename is `renameat` on the `.cache` descriptor;
+  delete is FIX-297's `remove_tree_beneath`. Tests: `.cache` and `.cache/pixi` linked outside, a link inside
+  the cache, a leftover that is a link; `s13d` plants a link in the live cache.
+- **No blocking read:** no file in the tree is opened. Test: FIFOs in the cache.
+- **Nothing outside the home** is renamed, deleted or `chmod`ded; a hard link to an outside name only loses the
+  name in the cache.
+- `open_child_dir` (existing) gives the owner `rwx` back on an unreadable folder, through its own descriptor,
+  also while measuring; the delete sets 0700 on the old tree's folders only.
+- The boot waits for the walk, which reads at most 200,000 entries of the cache. Listing `.cache` for
+  leftovers reads all its direct entries (keeping at most 1000 names), so an agent that fills `.cache` itself
+  slows only its own boot.
+- A linked `.cache` is removed even if the agent made it on purpose (as the brief says), in every image.
+- **Posture:** no root, no setuid, read-only root and gateway-only egress unchanged. The channel list, cutoff,
+  post-link setting and mirror are described as **defaults, not controls** (`11`, `15`, `17`, the config).

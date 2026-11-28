@@ -424,7 +424,8 @@ minimum_posture = "credentialed_only"
 baseline_allowlist = [ { host = "pypi.org" }, { host = "files.pythonhosted.org" },
                        { host = "registry.npmjs.org" }, { host = "rubygems.org" },
                        { host = "index.rubygems.org" }, { host = "github.com" },
-                       { host = "codeload.github.com" }, { host = "*.githubusercontent.com" } ]
+                       { host = "codeload.github.com" }, { host = "*.githubusercontent.com" },
+                       { host = "conda.anaconda.org" } ]   # conda-forge, for pixi (11 §Sandbox image)
 ```
 
 Built-in `known_llm_hosts` (maintained with releases): `api.openai.com`,
@@ -470,6 +471,17 @@ default of `11 §Sandbox image`). This deployment sets
 `SANDBOX_BASE_IMAGE=gitlab-registry.cern.ch/linuxsupport/alma10-base:<tag>`. The
 override changes nothing else (same package list, same labels, same tag scheme
 — the content-hash tag includes the resolved base digest).
+
+(D-517) A second optional build argument, `SANDBOX_CONDA_MIRROR` (empty by default;
+`podman build --build-arg SANDBOX_CONDA_MIRROR=https://<mirror>/conda-forge`), points pixi at an
+internal mirror of `https://conda.anaconda.org/conda-forge` (Artifactory, Nexus or a prefix.dev
+mirror). It takes a plain `http(s)` URL without credentials (the agent can read the file), is
+rendered into the image's `/etc/pixi/config.toml` under `[mirrors]`, and changes nothing else.
+The mirror's host then belongs on the egress allow-list in place of `conda.anaconda.org`. pixi
+uses the sharded index of a mirror that has one and the full `repodata.json` of one that has none.
+At scale a nearby mirror saves the gateway's download and TLS-interception cost of every first use.
+The mirror is a default like the channel list: an agent's own configuration can replace it, and the
+gateway's egress policy is what decides which hosts can be reached.
 
 ## Networking: one URL
 

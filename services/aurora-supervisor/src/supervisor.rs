@@ -261,6 +261,10 @@ impl Supervisor {
             .filter(|_| own_uid.is_root())
             .unwrap_or_else(|| own_uid.as_raw());
         projector.set_agent_uid(agent_uid);
+        // (D-517) The same test as the wrapper's: an older or custom image says nothing.
+        projector.set_pixi(crate::agent_cli::agent_cli_available(std::path::Path::new(
+            crate::instructions::PIXI_BIN,
+        )));
         let mut harvester = Harvester::new(&cfg.working_dir);
         harvester.set_agent_uid(agent_uid);
         let home = Arc::new(StdMutex::new(HomeCtl {

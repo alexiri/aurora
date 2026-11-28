@@ -911,7 +911,8 @@ sync. Order:
  while idle (`12 §Harness interface`).
 
 Render inputs are delivered in the start payload and refreshed by home sync
-(`12 §Home projection`).
+(`12 §Home projection`). One section depends only on the sandbox, never on them: *Adding tools*
+(D-517, `12 §Home projection`).
 
 **App skills: the lowest tier (phase 5, P5-APPSKILL-2, D-453, C-1133, SEC-150, `24 §5.5`).** The
 skills an agent receives come from four tiers: **agent > workspace > organization > app**. The app

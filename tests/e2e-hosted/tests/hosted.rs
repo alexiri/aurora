@@ -2652,7 +2652,7 @@ async fn terminal_steps(
     out.split("=== step ").skip(1).map(str::to_owned).collect()
 }
 
-const IMAGE_PATH: &str = "/workspace/.local/bin:/workspace/.local/share/gem/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
+const IMAGE_PATH: &str = "/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
 
 /// Builds, in `/tmp`, a gem with an executable and a one-function C extension. No network.
 const PROBE_GEM_BUILD: &str = r##"set -eu
@@ -2805,6 +2805,162 @@ async fn s13c_gems_install_into_the_home_on_the_full_image() {
         out.contains("--- written outside /workspace and /tmp:\n--- end\n"),
         "{out}"
     );
+    st.finish().await;
+}
+
+/// Builds, in `/tmp/chan`, a conda channel with one `noarch` package: `hello`, a shell script in
+/// `bin/`. No network.
+const HELLO_CHANNEL_BUILD: &str = r##"set -eu
+python3 - <<'EOF'
+import hashlib, io, json, os, tarfile
+script = b"#!/bin/sh\necho hello-from-conda\n"
+index = {"name": "hello", "version": "1.0", "build": "0", "build_number": 0, "depends": [],
+         "noarch": "generic", "subdir": "noarch", "timestamp": 1577836800000}
+paths = {"paths_version": 1, "paths": [{"_path": "bin/hello", "path_type": "hardlink",
+         "sha256": hashlib.sha256(script).hexdigest(), "size_in_bytes": len(script)}]}
+os.makedirs("/tmp/chan/noarch")
+os.makedirs("/tmp/chan/linux-64")
+os.makedirs("/tmp/chan/linux-aarch64")
+package = "/tmp/chan/noarch/hello-1.0-0.tar.bz2"
+with tarfile.open(package, "w:bz2") as t:
+    for name, data, mode in [("bin/hello", script, 0o755),
+                             ("info/index.json", json.dumps(index).encode(), 0o644),
+                             ("info/paths.json", json.dumps(paths).encode(), 0o644)]:
+        info = tarfile.TarInfo(name)
+        info.size, info.mode = len(data), mode
+        t.addfile(info, io.BytesIO(data))
+raw = open(package, "rb").read()
+record = dict(index, md5=hashlib.md5(raw).hexdigest(), sha256=hashlib.sha256(raw).hexdigest(),
+              size=len(raw))
+for subdir, packages in [("noarch", {"hello-1.0-0.tar.bz2": record}), ("linux-64", {}),
+                         ("linux-aarch64", {})]:
+    with open(f"/tmp/chan/{subdir}/repodata.json", "w") as f:
+        json.dump({"info": {"subdir": subdir}, "packages": packages, "packages.conda": {}}, f)
+EOF
+touch /tmp/pixiprobe-started
+"##;
+
+/// P6-PIXI (e2e, hosted, **full image**): the agent's uid on the read-only root runs a conda
+/// package once (`pixi exec`) and installs it (`pixi global install`) into its home; the tool runs
+/// by bare name from a login bash and a turn's `process_start`, and still does after a restart.
+/// A cache over its budget (a 3 GiB sparse file) is gone after the restart, with the installed
+/// tool intact and no link in it followed. Needs no internet. Needs
+/// `AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh` (otherwise SKIPPED).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s13d_conda_tools_with_pixi_and_a_bounded_cache_on_the_full_image() {
+    if !enabled() {
+        return;
+    }
+    let Ok(image) = std::env::var("AURORA_E2EH_FULL_IMAGE_TAG") else {
+        eprintln!(
+            "SKIPPED: AURORA_E2EH_FULL_IMAGE_TAG is not set; run AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh"
+        );
+        return;
+    };
+    let (st, api) = fx(Opts {
+        image: Some(image),
+        ..Opts::default()
+    })
+    .await;
+    let conv = api.direct().await;
+    run_turn(&st, &api, &conv, "[[say: warm]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].clone();
+
+    // The instruction file tells the agent about pixi, since this image has it.
+    let (_, out) = exec_in(
+        &c,
+        "cat /workspace/AGENTS.md /workspace/CLAUDE.md 2>/dev/null",
+    );
+    assert!(out.contains("## Adding tools\n"), "{out}");
+
+    // As the agent (`exec_in` runs as uid 1000), with the image's own environment.
+    let (rc, out) = exec_in(&c, &format!("( {HELLO_CHANNEL_BUILD}\n) 2>&1"));
+    assert_eq!(rc, 0, "channel build failed: {out}");
+
+    // One-off: nothing is installed.
+    let (rc, out) = exec_in(
+        &c,
+        "cd /tmp && pixi exec -c file:///tmp/chan --spec hello -- hello 2>&1",
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+    let (rc, out) = exec_in(&c, "test ! -e /workspace/.pixi/bin/hello 2>&1");
+    assert_eq!(rc, 0, "pixi exec installed the tool: {out}");
+
+    // Installed: by bare name from a login bash and from a process the turn's tools start.
+    let (rc, out) = exec_in(
+        &c,
+        "cd /tmp && pixi global install -c file:///tmp/chan hello 2>&1",
+    );
+    assert_eq!(rc, 0, "global install failed: {out}");
+    let by_name = "env -u PATH /bin/bash -lc 'command -v hello; hello' 2>&1";
+    let (rc, out) = exec_in(&c, by_name);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("/workspace/.pixi/bin/hello\n"), "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+    let out = process_output(
+        &st,
+        &api,
+        &c,
+        &conv,
+        "pixiprobe",
+        "echo \"home=$PIXI_HOME cache=$PIXI_CACHE_DIR\"; echo \"path=$PATH\"; hello",
+        60,
+    )
+    .await;
+    assert!(
+        out.contains("home=/workspace/.pixi cache=/workspace/.cache/pixi\n"),
+        "{out}"
+    );
+    assert!(out.contains(&format!("path={IMAGE_PATH}\n")), "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+
+    // Nothing was written outside the home and `/tmp`.
+    let (_, out) = exec_in(
+        &c,
+        "find / \\( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /workspace -o -path /tmp \\) -prune \
+         -o -newer /tmp/pixiprobe-started -print 2>/dev/null || true",
+    );
+    assert_eq!(out.trim(), "", "written outside the home: {out}");
+
+    // A cache over its budget, with a link in it that points at a folder to keep.
+    let (rc, out) = exec_in(
+        &c,
+        "mkdir -p /workspace/keep && echo kept > /workspace/keep/file \
+         && ln -s /workspace/keep /workspace/.cache/pixi/planted-link \
+         && truncate -s 3G /workspace/.cache/pixi/planted-big 2>&1",
+    );
+    assert_eq!(rc, 0, "{out}");
+    let (s, b) = api
+        .post(&format!("/v1/agents/{}/restart", api.daneel), json!({}))
+        .await;
+    assert_eq!(s, 202, "{b}");
+    st.wait_sandbox(&api, "stopped", 90).await;
+    run_turn(&st, &api, &conv, "[[say: back]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].clone();
+
+    // The old cache goes (the delete runs in the background); the new boot's one has no trace of it.
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (_, left) = exec_in(
+            &c,
+            "ls -d /workspace/.cache/pixi.old-* /workspace/.cache/pixi/planted-* 2>/dev/null; true",
+        );
+        if left.trim().is_empty() {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "not pruned: {left}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let (rc, out) = exec_in(&c, "cat /workspace/keep/file");
+    assert_eq!((rc, out.trim()), (0, "kept"), "a link was followed");
+    let (rc, out) = exec_in(&c, by_name);
+    assert_eq!(rc, 0, "the installed tool stopped working: {out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
     st.finish().await;
 }
 
