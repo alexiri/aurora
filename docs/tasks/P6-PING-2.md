@@ -65,6 +65,18 @@ Read first:
   - **Rotation order** (security review of P6-PING-1): GitLab makes the old token inactive when it rotates, so the
     new one is the only working token and is **never discarded** before the write-back answers `200` or `409`: keep
     it in memory and in use, and retry the write-back until then, `503 credential_check_failed` included.
+  - **A renamed account** (`presence_account_mismatch`; security review of P6-PING-1). **Before rotating**, read
+    `GET /user` with the current token: if its username is no longer the presence's handle (renamed after the
+    attach), do **not** rotate; `presence-report` `renewal: "manual"`, `reason: "failed"` with the current
+    `expires_at`, so the expiry warning fires while the old token still works. If the write-back **still** answers
+    `422 presence_account_mismatch` (renamed in between), the stored token is already dead: keep the new one in
+    memory and in use (retry the write-back once a day only; a rename back lets it through), and **report that a
+    person must paste a new token, at once**: `renewal: "manual"`, `reason: "failed"`, `expires_at` = **24 hours
+    from now**, sent again with each daily read until the stored version moves. The report has no text of its own
+    and the core shows `account_expiring` only for a **future** expiry within 14 days (a past, empty or month-away
+    date shows nothing): this is what puts "Paste a new token before it expires." in front of the owners now (with
+    its e-mail, one per reported date, so one a day until someone acts). The core still refuses that write-back,
+    so after a host restart the agent gets `credential_dead` unless a person has pasted a new token.
   - The token is never logged, never put in an error, a metric label or a status message. It is `Secret` in memory,
     redacted in `Debug`.
 - **Doorbell:** `POST /gl/doorbell/<integration id>`. Constant-time `X-Gitlab-Token` check; never parse the body;
