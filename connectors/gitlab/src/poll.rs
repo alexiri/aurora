@@ -14,7 +14,7 @@ use crate::api::{R, Session, lock};
 use crate::inbound::{self, mentions_account};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
-use crate::refs::{ItemType, MessageRef, ThreadRef};
+use crate::refs::{ItemType, MessageRef, ThreadRef, UNKNOWN_DISCUSSION};
 use crate::rotation;
 use crate::todos::{self, Action, Todo, User};
 
@@ -458,10 +458,9 @@ async fn mention(
             if !mentions_account(&body, &own) {
                 return Ok(None);
             }
-            let message = match discussion {
-                Some(d) => MessageRef::note(subject.thread.clone(), id, &d),
-                None => MessageRef::item(subject.thread.clone()),
-            };
+            // The reference keeps naming the note, so the answer can check who may read it. A
+            // note's reply is never turned into a comment on the item, which anyone reads.
+            let message = MessageRef::note(subject.thread.clone(), id, &discussion);
             (message, body)
         }
         None => {
@@ -492,18 +491,27 @@ async fn mention(
 
 /// A note's body and discussion. A note does not name its discussion, so the item's
 /// discussions are listed. `None`: the note is gone.
-async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<(String, Option<String>)>> {
+///
+/// An internal note whose discussion is not listed is delivered all the same (its answer is a
+/// new internal note); any other waits for a later poll, since it could not be replied to.
+async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<(String, String)>> {
     if matches!(at.route, Route::Commit { .. }) {
         let found = notes::find(s, at, id).await?;
-        return Ok(found.map(|p| (p.note.body, Some(p.discussion))));
+        return Ok(found.map(|p| (p.note.body, p.discussion)));
     }
     let note = match s.get(&format!("{}/notes/{id}", at.path())).await {
         Ok(v) => parse::<notes::Note>(v)?,
         Err(e) if e.code == ErrorCode::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let discussion = notes::find(s, at, id).await?.map(|p| p.discussion);
-    Ok(Some((note.body, discussion)))
+    match notes::find(s, at, id).await? {
+        Some(p) => Ok(Some((note.body, p.discussion))),
+        None if note.is_internal() => Ok(Some((note.body, UNKNOWN_DISCUSSION.to_owned()))),
+        None => Err(OpError::new(
+            ErrorCode::Unavailable,
+            "the note's discussion is not listed",
+        )),
+    }
 }
 
 async fn addressed(

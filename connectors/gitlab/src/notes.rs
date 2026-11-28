@@ -22,6 +22,18 @@ pub struct Note {
     pub created_at: String,
     #[serde(default)]
     pub system: bool,
+    /// An internal note (GitLab also calls it confidential): not everyone who reads the item
+    /// may read it.
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub confidential: bool,
+}
+
+impl Note {
+    pub fn is_internal(&self) -> bool {
+        self.internal || self.confidential
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

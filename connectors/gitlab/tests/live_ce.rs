@@ -596,6 +596,66 @@ async fn the_connector_against_a_real_gitlab_ce() {
         json!(true),
         "a reply to an internal note must be internal"
     );
+    // The same answer through a reference whose discussion is unknown: a new internal comment.
+    let tag_id = internal.message_ref.split(':').nth(3).unwrap();
+    let blind = t
+        .ok(
+            "message.post",
+            t.post_payload(
+                &thread,
+                "Still in private.",
+                json!({"reply_to": format!("{thread}:note:{tag_id}:unknown")}),
+            ),
+        )
+        .await;
+    let blind_id = blind["message_ref"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .nth(3)
+        .unwrap()
+        .to_owned();
+    let stored =
+        t.g.get(
+            &t.ann.1,
+            &format!("{}/{noteable}/notes/{blind_id}", t.project_path()),
+        )
+        .await;
+    assert_eq!(stored["internal"], json!(true), "{stored}");
+    // History: internal notes are no context without an internal tag.
+    let public = t
+        .ok(
+            "history.read",
+            json!({"space_ref": t.project.to_string(), "thread_ref": thread, "limit": 20}),
+        )
+        .await
+        .to_string();
+    assert!(
+        !public.contains("internal:") && !public.contains("In private"),
+        "{public}"
+    );
+    // For an internal tag, the internal tag before it is context.
+    let later =
+        t.g.post(
+            &t.ann.1,
+            &format!("{}/{noteable}/notes", t.project_path()),
+            json!({"body": format!("again: @{nm}"), "internal": true}),
+        )
+        .await;
+    let again = t.said(|m| m.text.starts_with("again:")).await;
+    assert!(
+        again
+            .message_ref
+            .contains(&format!(":note:{}:", later["id"]))
+    );
+    let private = t
+        .ok("history.read", json!({"space_ref": t.project.to_string(), "thread_ref": thread, "limit": 20, "before": again.message_ref}))
+        .await
+        .to_string();
+    assert!(private.contains("internal:"), "{private}");
+    eprintln!(
+        "internal notes: replies stay internal, with and without the discussion; history keeps them to internal tags"
+    );
 
     // ---- reactions
     for emoji in ["eyes", "speak_no_evil", "eyes"] {

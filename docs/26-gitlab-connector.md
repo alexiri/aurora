@@ -233,7 +233,8 @@ For each to-do the connector:
    discussions). A note does not carry its discussion id **(CE 19.5.9: no such field)**, so the
    connector lists the item's discussions (`GET …/discussions?per_page=100`, `X-Total-Pages`, newest
    pages first, at most 20 pages) and takes the one whose `notes` hold the note; no route maps a note
-   to its discussion. `message_ref` = `<thread ref>:note:<note id>:<discussion id>`. A mention in a
+   to its discussion. When none holds it (the cap, or not listed yet), §History's internal-note rule
+   applies. `message_ref` = `<thread ref>:note:<note id>:<discussion id>`. A mention in a
    description has no note: `message_ref` is the item's ref.
 3. **Keeps direct tags only.** A group mention gives every group member a to-do, with `action_name`
    `mentioned` like a direct one **(CE 19.5.9)**, so the connector keeps a `mentioned` or
@@ -285,10 +286,21 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
 - At most 20 entries (the core's cap): the description (without `after`) and the newest of the rest,
   returned oldest first. Notes of every discussion of the item are included: the agent needs the whole
   picture of the item. The connector's own markers are removed.
-- Confidential notes and items: the account reads them only if GitLab lets it. The answer goes into
-  the same item, where the same people can read it. The connector never moves text between items.
-  **(CE 19.5.9)** A reply posted into the discussion of an **internal** note is itself internal
-  (`internal: true`), without the connector asking for it.
+- **Internal (confidential) notes** are read by fewer people than the item, so they never reach a
+  public answer:
+  - `history.read` leaves them out unless the tag (`before`) is itself an internal note. With no
+    `before` (a description tag, `item.addressed`, a read by the agent's tool) or one that cannot be
+    found, they are left out.
+  - An answer whose `reply_to` is an internal note is posted with `internal: true`. **(CE 19.5.9)**
+    GitLab also gives a reply the visibility of its discussion, but the connector never counts on it.
+  - An internal tag whose discussion is not listed is delivered as `<thread>:note:<id>:unknown`; its
+    answer is a new internal comment. Any other `reply_to` with an unknown discussion is refused
+    (`invalid`). A public tag whose discussion is not listed yet waits (its to-do stays pending): a
+    reply to it would otherwise become a new public comment.
+  - What stays with the core: one conversation covers an item, so what an internal turn read is part
+    of that conversation, and a later public turn is answered by the same agent that read it.
+- A confidential **item** (a confidential issue) is read by the same people throughout: its answer
+  goes into the same item. The connector never moves text between items.
 
 ## Posting
 

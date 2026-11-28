@@ -59,6 +59,10 @@ pub struct GlNote {
     pub body: String,
     pub created_at: String,
     pub system: bool,
+    /// An internal (confidential) note: only project members with the right role read it.
+    pub internal: bool,
+    /// The `internal` of the request that made it, when it asked for one.
+    pub asked_internal: Option<bool>,
     /// `(award id, name, user)`.
     pub awards: Vec<(u64, String, u64)>,
 }
@@ -114,6 +118,11 @@ pub struct GlState {
     pub failures: Vec<(String, String, u16, u32)>,
     /// Names whose lookup fails with `500`.
     pub lookup_broken: bool,
+    /// Discussions a listing leaves out (past a page cap, or not listed yet); reading one by
+    /// its id still works.
+    pub hidden_discussions: std::collections::HashSet<String>,
+    /// How long the rotate route waits before it answers (the token is rotated at once).
+    pub rotate_delay: Option<std::time::Duration>,
     next: u64,
     clock: u64,
 }
@@ -124,13 +133,11 @@ impl GlState {
         1000 + self.next
     }
 
+    /// The real time, a millisecond apart so that what is made later sorts later.
     fn now(&mut self) -> String {
         self.clock += 1;
-        format!(
-            "2026-11-28T10:{:02}:{:02}.000Z",
-            (self.clock / 60) % 60,
-            self.clock % 60
-        )
+        let at = chrono::Utc::now() + chrono::Duration::milliseconds(self.clock as i64);
+        at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
     }
 
     pub fn today(&self) -> NaiveDate {
@@ -310,11 +317,29 @@ impl GlState {
                 body: body.to_owned(),
                 created_at,
                 system: false,
+                internal: false,
+                asked_internal: None,
                 awards: Vec::new(),
             }],
         });
         self.tag(body, author, item, Some(note));
         (note, discussion)
+    }
+
+    /// [`Self::comment`] as an internal note.
+    pub fn comment_internal(&mut self, item: u64, author: u64, body: &str) -> (u64, String) {
+        let (note, discussion) = self.comment(item, author, body);
+        if let Some(n) = self.note_mut(note) {
+            n.internal = true;
+        }
+        (note, discussion)
+    }
+
+    pub fn note_mut(&mut self, note: u64) -> Option<&mut GlNote> {
+        self.discussions
+            .iter_mut()
+            .flat_map(|d| d.notes.iter_mut())
+            .find(|n| n.id == note)
     }
 
     // ------------------------------------------------------------ JSON
@@ -336,7 +361,8 @@ impl GlState {
 
     fn note_json(&self, n: &GlNote) -> Value {
         json!({"id": n.id, "body": n.body, "author": self.user_json(n.author),
-               "created_at": n.created_at, "system": n.system})
+               "created_at": n.created_at, "system": n.system,
+               "internal": n.internal, "confidential": n.internal})
     }
 
     fn discussion_json(&self, d: &GlDiscussion) -> Value {
@@ -433,7 +459,7 @@ impl Respond for Responder {
             return refuse(401, "401 Unauthorized");
         };
         let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        route(
+        let answer = route(
             &mut st,
             &method,
             &parts,
@@ -441,7 +467,11 @@ impl Respond for Responder {
             r,
             me,
             token.unwrap_or_default(),
-        )
+        );
+        match st.rotate_delay {
+            Some(delay) if path.ends_with("/self/rotate") => answer.set_delay(delay),
+            _ => answer,
+        }
     }
 }
 
@@ -667,6 +697,7 @@ fn item_route(
     let item = st.items[index].id;
     let text = || body(r)["body"].as_str().unwrap_or_default().to_owned();
     let name = || body(r)["name"].as_str().unwrap_or_default().to_owned();
+    let internal = || body(r)["internal"].as_bool();
     let discussion = |st: &GlState, d: &str| {
         st.discussions
             .iter()
@@ -687,8 +718,11 @@ fn item_route(
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(20);
             let page: usize = query.get("page").and_then(|v| v.parse().ok()).unwrap_or(1);
-            let all: Vec<&GlDiscussion> =
-                st.discussions.iter().filter(|d| d.item == item).collect();
+            let all: Vec<&GlDiscussion> = st
+                .discussions
+                .iter()
+                .filter(|d| d.item == item && !st.hidden_discussions.contains(&d.id))
+                .collect();
             let pages = all.len().div_ceil(per).max(1);
             let list: Vec<Value> = all
                 .into_iter()
@@ -711,12 +745,15 @@ fn item_route(
             Some(i) => {
                 let id = st.id();
                 let created_at = st.now();
+                // GitLab gives a reply the visibility of its discussion.
                 let n = GlNote {
                     id,
                     author: me,
                     body: text(),
                     created_at,
                     system: false,
+                    internal: st.discussions[i].notes.first().is_some_and(|n| n.internal),
+                    asked_internal: internal(),
                     awards: Vec::new(),
                 };
                 let v = st.note_json(&n);
@@ -746,6 +783,10 @@ fn item_route(
         }
         ("POST", ["notes"]) => {
             let (n, _) = st.comment(item, me, &text());
+            if let Some(made) = st.note_mut(n) {
+                made.asked_internal = internal();
+                made.internal = made.asked_internal == Some(true);
+            }
             let made =
                 note(st, &n.to_string()).map(|(d, i)| st.note_json(&st.discussions[d].notes[i]));
             created(made.unwrap_or(Value::Null))

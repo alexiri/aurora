@@ -46,6 +46,9 @@ pub enum ThreadRef {
     Commit { project: u64, sha: String },
 }
 
+/// The discussion of a note whose discussion GitLab did not name.
+pub const UNKNOWN_DISCUSSION: &str = "unknown";
+
 fn number(s: &str) -> Option<u64> {
     (!s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())

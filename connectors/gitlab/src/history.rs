@@ -150,6 +150,19 @@ pub async fn read(
     {
         slice = slice.get(i + 1..).unwrap_or_default();
     }
+    // What is read as context is answered where the tag is. Internal notes are context only
+    // when the tag (`before`) is an internal note itself; with no tag, or one that cannot be
+    // found, they are left out.
+    let internal = h
+        .before
+        .as_ref()
+        .and_then(here)
+        .and_then(|m| index(&m))
+        .is_some_and(|i| all[i].note.is_internal());
+    let readable: Vec<&Placed> = slice
+        .iter()
+        .filter(|p| internal || !p.note.is_internal())
+        .collect();
     let own = account.user_ref();
     let mut messages = Vec::new();
     // The description is the thread's first message, and only when nothing is asked "after".
@@ -158,7 +171,7 @@ pub async fn read(
         messages.push(description(integ, s, &own, &thread, &at).await?);
     }
     let room = limit - messages.len();
-    let newest = &slice[slice.len().saturating_sub(room)..];
+    let newest = &readable[readable.len().saturating_sub(room)..];
     messages.extend(newest.iter().map(|p| note_message(integ, &own, &thread, p)));
     Ok(json!(HistoryResult { messages }))
 }

@@ -291,6 +291,30 @@ async fn a_note_that_cannot_be_read_stays_pending_and_a_deleted_one_goes() {
     t.finish().await;
 }
 
+/// A public mention whose discussion is not found yet could never be replied to: it waits for
+/// a later poll, and is never turned into a comment of its own.
+#[tokio::test]
+async fn a_public_mention_without_its_discussion_waits_for_it() {
+    let t = start(Options::default(), |_| {}).await;
+    let (note, discussion) = {
+        let mut st = t.gl.state();
+        let (note, discussion) = st.comment(ISSUE, ANN, "@nm are you there?");
+        st.hidden_discussions.insert(discussion.clone());
+        (note, discussion)
+    };
+    t.poll().await;
+    assert!(t.events().is_empty(), "{:?}", t.events());
+    assert_eq!(t.gl.state().pending(NM), 1);
+    t.gl.state().hidden_discussions.clear();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    t.settle().await;
+    assert_eq!(
+        message(&t.events()[0]).message_ref,
+        format!("{THREAD}:note:{note}:{discussion}")
+    );
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn the_doorbell_needs_the_secret_and_its_body_is_nothing() {
     let t = start(Options::default(), |_| {}).await;

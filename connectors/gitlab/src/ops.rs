@@ -14,7 +14,7 @@ use crate::api::{R, Session, map_status};
 use crate::inbound::{self, MAX_FILES};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
-use crate::refs::{MessageRef, ThreadRef};
+use crate::refs::{MessageRef, ThreadRef, UNKNOWN_DISCUSSION};
 use crate::render::{self, Lookups};
 
 /// Distinct names of one message that are asked about; the rest are defused.
@@ -164,25 +164,51 @@ fn marker(op_marker: &str) -> String {
     format!("<!-- aurora-op:{id} -->")
 }
 
-/// A `reply_to` of this item whose message still exists; the discussion to answer in.
-async fn discussion_of(s: &Session<'_>, at: &Location, reply: &MessageRef) -> R<Option<String>> {
+/// Where an answer goes: into a discussion or as a new comment, and whether it is internal.
+#[derive(Default)]
+struct Place {
+    discussion: Option<String>,
+    internal: bool,
+}
+
+/// Where a `reply_to` of this item is answered; its message must still exist. The answer to an
+/// internal note is internal: it is asked for, never left to GitLab to carry over.
+async fn answer_place(s: &Session<'_>, at: &Location, reply: &MessageRef) -> R<Place> {
     let Some((note, discussion)) = &reply.note else {
-        return Ok(None);
+        return Ok(Place::default());
     };
     // GitLab finds a discussion only under its own item; the note must still be in it.
     let gone = || invalid("the message to reply to is not in this item");
-    let found = match s
-        .get(&format!("{}/discussions/{discussion}", at.path()))
-        .await
-    {
-        Ok(v) => parse::<notes::Discussion>(v)?,
-        Err(e) if e.code == ErrorCode::NotFound => return Err(gone()),
-        Err(e) => return Err(e),
+    let read = |path: String| async move {
+        match s.get(&path).await {
+            Err(e) if e.code == ErrorCode::NotFound => Err(gone()),
+            other => other,
+        }
     };
-    if !found.notes.iter().any(|n| n.id == *note) {
-        return Err(gone());
+    if discussion == UNKNOWN_DISCUSSION {
+        // The only such answer is a new comment, which is safe only as an internal one for an
+        // internal note. Anything else would show it to more readers than a reply would.
+        if matches!(at.route, Route::Commit { .. }) {
+            return Err(invalid("the message's discussion is unknown"));
+        }
+        let found: notes::Note = parse(read(format!("{}/notes/{note}", at.path())).await?)?;
+        if !found.is_internal() {
+            return Err(invalid("the message's discussion is unknown"));
+        }
+        return Ok(Place {
+            discussion: None,
+            internal: true,
+        });
     }
-    Ok(Some(discussion.clone()))
+    let found: notes::Discussion =
+        parse(read(format!("{}/discussions/{discussion}", at.path())).await?)?;
+    let Some(tag) = found.notes.iter().find(|n| n.id == *note) else {
+        return Err(gone());
+    };
+    Ok(Place {
+        internal: tag.is_internal() || found.notes.first().is_some_and(notes::Note::is_internal),
+        discussion: Some(discussion.clone()),
+    })
 }
 
 async fn post(
@@ -227,9 +253,9 @@ async fn post(
             return Ok(json!({"message_ref": reference.to_string(), "thread_ref": thread_ref}));
         }
     }
-    let discussion = match &reply {
-        Some(r) => discussion_of(s, &at, r).await?,
-        None => None,
+    let answer = match &reply {
+        Some(r) => answer_place(s, &at, r).await?,
+        None => Place::default(),
     };
     let speaker = m.mention_speaker.as_ref().and_then(speaker_mention);
     let mut body = body_of(integ, s, &m.content, speaker.as_deref()).await?;
@@ -239,7 +265,7 @@ async fn post(
     }
     // A new comment (not a reply in a discussion) starts by naming whom it is for. The name is
     // on a line of its own, so it cannot change how the text after it reads.
-    if discussion.is_none()
+    if answer.discussion.is_none()
         && let Some(handle) = &speaker
     {
         body = format!("{handle}\n\n{body}");
@@ -250,33 +276,25 @@ async fn post(
     }
     body.push_str("\n\n");
     body.push_str(&sent);
-    let (note, discussion) = create(s, &at, discussion, &body).await?;
+    let (note, discussion) = create(s, &at, answer, &body).await?;
     let reference = MessageRef::note(thread, note, &discussion);
     Ok(json!({"message_ref": reference.to_string(), "thread_ref": thread_ref}))
 }
 
-/// A discussion id GitLab did not name: a reply to such a note is refused.
-const UNKNOWN_DISCUSSION: &str = "unknown";
-
-/// Writes one note: into `discussion`, else as a new comment. Returns the note and its
-/// discussion.
-async fn create(
-    s: &Session<'_>,
-    at: &Location,
-    discussion: Option<String>,
-    body: &str,
-) -> R<(u64, String)> {
+/// Writes one note where `answer` says. Returns the note and its discussion.
+async fn create(s: &Session<'_>, at: &Location, answer: Place, body: &str) -> R<(u64, String)> {
+    let mut request = json!({"body": body});
+    if answer.internal {
+        request["internal"] = Value::Bool(true);
+    }
     let id = |v: &Value| {
         v.get("id")
             .and_then(Value::as_u64)
             .ok_or_else(|| OpError::new(ErrorCode::Unavailable, "GitLab named no note"))
     };
-    if let Some(d) = discussion {
+    if let Some(d) = answer.discussion {
         let note = s
-            .post(
-                &format!("{}/discussions/{d}/notes", at.path()),
-                &json!({"body": body}),
-            )
+            .post(&format!("{}/discussions/{d}/notes", at.path()), &request)
             .await?;
         return Ok((id(&note)?, d));
     }
@@ -284,11 +302,8 @@ async fn create(
     // used: a discussion started by the API is a thread a merge request may have to resolve.
     if matches!(at.route, Route::Commit { .. }) {
         let made: notes::Discussion = parse(
-            s.post(
-                &format!("{}/discussions", at.path()),
-                &json!({"body": body}),
-            )
-            .await?,
+            s.post(&format!("{}/discussions", at.path()), &request)
+                .await?,
         )?;
         let note = made
             .notes
@@ -296,9 +311,7 @@ async fn create(
             .ok_or_else(|| OpError::new(ErrorCode::Unavailable, "GitLab named no note"))?;
         return Ok((note.id, made.id));
     }
-    let note = s
-        .post(&format!("{}/notes", at.path()), &json!({"body": body}))
-        .await?;
+    let note = s.post(&format!("{}/notes", at.path()), &request).await?;
     let note = id(&note)?;
     // The note is posted: a failure to learn its discussion must not post it again.
     let discussion = match notes::find(s, at, note).await {

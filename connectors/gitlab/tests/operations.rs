@@ -495,6 +495,132 @@ async fn lookups_unsupported_operations_and_deprovision() {
     t.finish().await;
 }
 
+/// The texts `history.read` gives for the issue.
+async fn history_texts(t: &T, extra: Value) -> Vec<String> {
+    let mut payload = json!({"space_ref": PROJECT.to_string(), "thread_ref": THREAD, "limit": 20});
+    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+        payload[k] = v;
+    }
+    let r = t.op("history.read", payload).await;
+    serde_json::from_value::<HistoryResult>(data(&r))
+        .unwrap()
+        .messages
+        .into_iter()
+        .map(|m| m.text)
+        .collect()
+}
+
+/// An internal note is read only for a tag that is itself internal: what a public tag gets as
+/// context is answered in public.
+#[tokio::test]
+async fn internal_notes_are_context_only_for_an_internal_tag() {
+    let t = start(Options::default(), |_| {}).await;
+    let (_, public) = comment(&t, ISSUE, "public question");
+    let internal_tag = {
+        let mut st = t.gl.state();
+        st.comment_internal(ISSUE, ANN, "the password is swordfish");
+        let (note, discussion) = st.comment_internal(ISSUE, ANN, "and privately?");
+        format!("{THREAD}:note:{note}:{discussion}")
+    };
+    let (_, later) = comment(&t, ISSUE, "any news?");
+    for extra in [
+        json!({"before": later}),
+        json!({}),
+        json!({"after": public}),
+        json!({"after": public, "before": later}),
+        // A tag that cannot be found proves nothing about who may read the answer.
+        json!({"before": "Issue:501:note:5:abc"}),
+        json!({"before": THREAD}),
+    ] {
+        let texts = history_texts(&t, extra.clone()).await;
+        assert!(
+            !texts
+                .iter()
+                .any(|x| x.contains("swordfish") || x.contains("privately")),
+            "{extra}: {texts:?}"
+        );
+    }
+    // The internal tag's own context includes what is internal.
+    let texts = history_texts(&t, json!({"before": internal_tag})).await;
+    assert!(texts.iter().any(|x| x.contains("swordfish")), "{texts:?}");
+    assert!(texts.iter().any(|x| x == "public question"), "{texts:?}");
+    t.finish().await;
+}
+
+/// A reply to an internal tag asks to be internal; it does not count on GitLab giving it the
+/// discussion's visibility.
+#[tokio::test]
+async fn a_reply_to_an_internal_tag_asks_to_be_internal() {
+    let t = start(Options::default(), |_| {}).await;
+    let (_, public) = comment(&t, ISSUE, "public");
+    let (secret, discussion) = t.gl.state().comment_internal(ISSUE, ANN, "internal");
+    let internal = format!("{THREAD}:note:{secret}:{discussion}");
+    for (reply_to, wanted) in [(internal, Some(true)), (public, None)] {
+        data(
+            &t.op(
+                "message.post",
+                t.post(THREAD, json!({"reply_to": reply_to})),
+            )
+            .await,
+        );
+        let st = t.gl.state();
+        let newest = st.notes_of(ISSUE).pop().unwrap().1;
+        assert_eq!(newest.author, NM);
+        assert_eq!(newest.asked_internal, wanted, "{reply_to}");
+        assert_eq!(newest.internal, wanted == Some(true));
+    }
+    t.finish().await;
+}
+
+/// A tag whose discussion was not found: the reply to an internal one is a new internal note,
+/// and nothing else is ever posted as a reply to such a reference.
+#[tokio::test]
+async fn a_reply_without_a_known_discussion_is_internal_or_refused() {
+    let t = start(Options::default(), |_| {}).await;
+    let (secret, hidden) = {
+        let mut st = t.gl.state();
+        let (note, discussion) = st.comment_internal(ISSUE, ANN, "@nm quietly?");
+        st.hidden_discussions.insert(discussion.clone());
+        (note, discussion)
+    };
+    t.settle().await;
+    let tag = message(&t.events()[0]).message_ref;
+    assert_eq!(
+        tag,
+        format!("{THREAD}:note:{secret}:unknown"),
+        "not the item"
+    );
+    let r = t
+        .op(
+            "message.post",
+            t.post(
+                THREAD,
+                json!({"reply_to": tag, "mention_speaker": {"handle": "@ann"}}),
+            ),
+        )
+        .await;
+    data(&r);
+    let (discussion, newest) = t.gl.state().notes_of(ISSUE).pop().unwrap();
+    assert_ne!(discussion, hidden);
+    assert!(newest.internal && newest.asked_internal == Some(true));
+    assert!(newest.body.starts_with("@ann\n\n"), "{}", newest.body);
+    // A public note, or one that cannot be read, behind such a reference: refused.
+    let (public, _) = t.gl.state().comment(ISSUE, ANN, "public");
+    let before = t.notes(ISSUE);
+    for note in [public, 999_999] {
+        let reply_to = format!("{THREAD}:note:{note}:unknown");
+        let r = t
+            .op(
+                "message.post",
+                t.post(THREAD, json!({"reply_to": reply_to})),
+            )
+            .await;
+        assert_eq!(failed(&r), ErrorCode::Invalid, "{reply_to}");
+    }
+    assert_eq!(t.notes(ISSUE), before);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn gitlabs_answers_become_the_neutral_errors() {
     let t = start(Options::default(), |_| {}).await;
