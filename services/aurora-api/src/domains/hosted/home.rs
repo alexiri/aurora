@@ -656,15 +656,40 @@ async fn render_inputs(
         }
     }
     folders.sort_by(|a, b| a.app_id.cmp(&b.app_id));
-    let channels: Vec<Value> = hosted::home_presences(conn, agent)
-        .await?
-        .into_iter()
-        .map(|p| {
-            json!({"platform": p.platform,
-                   "label": aurora_core::sanitize::label(&p.tenant_label),
-                   "mode": p.mode, "handle": p.handle})
-        })
-        .collect();
+    let mut channels: Vec<Value> = Vec::new();
+    for p in hosted::home_presences(conn, agent).await? {
+        // (C-1181) Where people can tag the account without writing to it, one line says so.
+        let manifest = aurora_db::repo::connectors::get(&mut *conn, &p.platform)
+            .await?
+            .and_then(|r| crate::domains::connectors::effective_manifest(&r));
+        let pinged = p.handle.as_deref().and_then(|h| {
+            crate::domains::channels::agent_text::pinged_line(
+                h,
+                &p.tenant_ref,
+                &crate::domains::channels::addressed_reasons(manifest.as_ref()),
+            )
+        });
+        let mut v = json!({"platform": p.platform,
+               "label": aurora_core::sanitize::label(&p.tenant_label),
+               "mode": p.mode, "handle": p.handle});
+        if let Some(line) = pinged {
+            v["pinged"] = json!(line);
+        }
+        channels.push(v);
+    }
+    // The page where a person connects the agent's accounts (it can say what is missing).
+    let chat_settings_url = match aurora_db::repo::agents::get(&mut *conn, agent).await? {
+        Some(a) => Some(
+            crate::domains::channels::cards::workspace_page_url_for(
+                conn,
+                &state.config.external_url,
+                a.workspace_id,
+                &format!("agents/{}?tab=channels", a.handle),
+            )
+            .await?,
+        ),
+        None => None,
+    };
     let peers: Vec<Value> = hosted::home_peers(conn, agent)
         .await?
         .into_iter()
@@ -696,6 +721,7 @@ async fn render_inputs(
             "brief": if inputs.brief.trim().is_empty() { Value::Null } else { json!(inputs.brief) },
             "models": models,
             "apps": apps, "databases": databases, "links": links, "servers": servers, "channels": channels,
+            "chat_settings_url": chat_settings_url,
             "peers": peers,
             "memory_language": inputs.memory_language,
             "schedules": schedules,

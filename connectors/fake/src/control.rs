@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::connector::{FakeConnector, now};
-use crate::platform::{Failures, FakeFile, FakeSpace, FakeUser, PostedMessage};
+use crate::platform::{Failures, FakeFile, FakeItem, FakeSpace, FakeUser, PostedMessage};
 
 type Ctl = State<Arc<FakeConnector>>;
 type Reply = (StatusCode, Json<Value>);
@@ -70,7 +70,215 @@ pub fn router(f: Arc<FakeConnector>) -> Router {
         .route("/fake/working", get(working))
         .route("/fake/failures", post(set_failures))
         .route("/fake/reset", post(reset))
+        // (`open_spaces` mode, docs/13 §7)
+        .route("/fake/items", post(put_item))
+        .route("/fake/assign", post(assign))
+        .route("/fake/account-tokens", post(put_account_token))
+        .route("/fake/presences", get(list_presences))
+        .route("/fake/doorbell", post(doorbell))
+        .route("/fake/polls", get(polls))
+        .route("/fake/rotate", post(rotate))
+        .route("/fake/presence-report", post(report))
         .with_state(f)
+}
+
+#[derive(Deserialize)]
+struct NewItem {
+    #[serde(flatten)]
+    item: FakeItem,
+    reporter_ref: String,
+    #[serde(default)]
+    description: String,
+}
+
+async fn put_item(State(f): Ctl, Json(n): Json<NewItem>) -> Reply {
+    lock(&f.platform).put_item(n.item, &n.reporter_ref, &n.description);
+    (StatusCode::OK, Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct Assign {
+    item_ref: String,
+    actor_ref: String,
+    assignee_ref: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    message_ref: Option<String>,
+    #[serde(default)]
+    event_id: Option<String>,
+    /// Hold the tag until a poll (a doorbell) reads it.
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// A person assigns an item to an agent account, or asks it to review or approve: the platform
+/// holds the tag until a poll reads it, which happens at once unless `quiet`.
+async fn assign(State(f): Ctl, Json(a): Json<Assign>) -> Reply {
+    let (event_id, payload) = {
+        let mut p = lock(&f.platform);
+        let Some(item) = p.items.get(&a.item_ref).cloned() else {
+            return bad("unknown item");
+        };
+        let Some(actor) = p.users.get(&a.actor_ref).cloned() else {
+            return bad("unknown actor");
+        };
+        let Some(space) = p.spaces.get(&item.space_ref).cloned() else {
+            return bad("unknown space");
+        };
+        let reason = a.reason.clone().unwrap_or_else(|| "assigned".to_owned());
+        let (Ok(reason), Ok(kind), Ok(space_kind)) = (
+            AddressReason::from_wire(&reason),
+            ItemKind::from_wire(&item.kind),
+            SpaceKind::from_wire(&space.kind),
+        ) else {
+            return bad("unknown reason or kind");
+        };
+        // A person's own action by the account itself is the agent's: never an event.
+        if a.actor_ref == a.assignee_ref {
+            return (StatusCode::OK, Json(json!({"ack": "ignored"})));
+        }
+        let payload = ItemAddressed {
+            space: Space {
+                reference: space.reference,
+                kind: space_kind,
+                label: space.label,
+            },
+            thread_ref: item.reference.clone(),
+            item: Item {
+                reference: item.reference,
+                kind,
+                title: item.title,
+                url: item.url,
+            },
+            actor: Author {
+                reference: actor.reference,
+                kind: AuthorKind::Person,
+                display_name: actor.display_name,
+                email: None,
+                email_verified: None,
+                handle: Some(format!("@{}", actor.handle)),
+            },
+            reason,
+            message_ref: a.message_ref.clone(),
+            addressed_bot_ref: a.assignee_ref.clone(),
+        };
+        let id = a.event_id.clone().unwrap_or_else(|| p.next_id("fake-tag-"));
+        match serde_json::to_value(payload) {
+            Ok(v) => (id, v),
+            Err(e) => return bad(e),
+        }
+    };
+    f.queue_tag(event_id.clone(), EventKind::ItemAddressed, payload);
+    if a.quiet {
+        return (
+            StatusCode::OK,
+            Json(json!({"ack": "held", "event_id": event_id})),
+        );
+    }
+    let mut out = json!({"event_id": event_id, "ack": "held"});
+    for (id, ack) in f.poll().await {
+        if id == event_id {
+            out = match ack {
+                Ok(a) => ack_json(&a),
+                Err(e) => json!({"error": e}),
+            };
+            out["event_id"] = json!(event_id);
+        }
+    }
+    (StatusCode::OK, Json(out))
+}
+
+#[derive(Deserialize)]
+struct NewAccountToken {
+    user_ref: String,
+    #[serde(default)]
+    expires_at: Option<String>,
+}
+
+async fn put_account_token(State(f): Ctl, Json(t): Json<NewAccountToken>) -> Reply {
+    let mut p = lock(&f.platform);
+    if !p.users.contains_key(&t.user_ref) {
+        return bad("no such user");
+    }
+    let token = p.new_account_token(&t.user_ref, t.expires_at);
+    (StatusCode::OK, Json(json!({"token": token})))
+}
+
+/// The served presences, without their credentials.
+async fn list_presences(State(f): Ctl) -> Reply {
+    let items: Vec<Value> = f
+        .presences()
+        .into_iter()
+        .map(|p| {
+            json!({"id": p.id, "status": p.status, "connection_id": p.connection_id,
+                   "credentials_version": p.credentials_version,
+                   "has_credentials": p.credentials.is_some()})
+        })
+        .collect();
+    (StatusCode::OK, Json(json!({"presences": items})))
+}
+
+/// The public doorbell: the body is never read; it only causes a poll.
+async fn doorbell(State(f): Ctl) -> Reply {
+    let sent = f.doorbell().await;
+    (StatusCode::OK, Json(json!({"polled": sent})))
+}
+
+async fn polls(State(f): Ctl) -> Reply {
+    let p = lock(&f.platform);
+    (
+        StatusCode::OK,
+        Json(json!({"polls": p.polls, "pending": p.pending_tags.len()})),
+    )
+}
+
+#[derive(Deserialize)]
+struct Rotate {
+    presence_id: Uuid,
+    #[serde(default)]
+    expires_at: Option<String>,
+    #[serde(default)]
+    expected_version: Option<u64>,
+}
+
+async fn rotate(State(f): Ctl, Json(r): Json<Rotate>) -> Reply {
+    match f
+        .rotate(r.presence_id, r.expires_at, r.expected_version)
+        .await
+    {
+        Ok(version) => (StatusCode::OK, Json(json!({"version": version}))),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e}))),
+    }
+}
+
+#[derive(Deserialize)]
+struct Report {
+    presence_id: Uuid,
+    #[serde(default)]
+    automatic: bool,
+    #[serde(default)]
+    slowed: Option<bool>,
+}
+
+async fn report(State(f): Ctl, Json(r): Json<Report>) -> Reply {
+    let renewal = if r.automatic {
+        TokenRenewal::Automatic
+    } else {
+        TokenRenewal::Manual
+    };
+    let poll = r.slowed.map(|slowed| PollReport {
+        state: if slowed {
+            PollState::Slowed
+        } else {
+            PollState::Normal
+        },
+        interval_secs: if slowed { 60 } else { 30 },
+    });
+    match f.report(r.presence_id, renewal, poll).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))),
+        Err(e) => (StatusCode::CONFLICT, Json(json!({"error": e}))),
+    }
 }
 
 async fn put_user(State(f): Ctl, Json(u): Json<FakeUser>) -> Reply {
@@ -127,6 +335,9 @@ struct InjectMessage {
     /// a redelivery: the platform message is not duplicated.
     #[serde(default)]
     message_ref: Option<String>,
+    /// (`open_spaces` mode) A restricted comment: `{"type", "value"}`.
+    #[serde(default)]
+    visibility: Option<Value>,
 }
 
 async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
@@ -208,6 +419,7 @@ async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
                 display_name: author.display_name.clone(),
                 email: author.email.clone(),
                 email_verified: author.email.as_ref().map(|_| author.email_verified),
+                handle: Some(format!("@{}", author.handle)),
             },
             text: m.text.clone(),
             bot_mentioned: mentions.iter().any(|x| x.kind == MentionKind::Bot),
@@ -229,10 +441,19 @@ async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
                 deleted: false,
                 reactions: vec![],
                 at: now(),
+                reply_to: None,
+                visibility: m.visibility.clone(),
             });
         }
         (payload, message_ref)
     };
+    // (`open_spaces`) The agent account's own comment is never an event.
+    if f.is_open_spaces() && f.is_own_account(&m.author_ref) {
+        return (
+            StatusCode::OK,
+            Json(json!({"ack": "ignored", "message_ref": message_ref})),
+        );
+    }
     let (status, Json(mut body)) = match f
         .post_event_with_id(
             m.integration_id,

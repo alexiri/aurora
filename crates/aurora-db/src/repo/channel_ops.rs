@@ -409,6 +409,21 @@ pub async fn sweep_lapsed(
     .await?)
 }
 
+/// (C-1181) Renames an op's dedupe key: a "Working…" placeholder that became the answer stops
+/// being a receipt, so nothing clears (deletes) it.
+pub async fn set_dedupe_key<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    key: &str,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE channel_ops SET dedupe_key=$2, updated_at=now() WHERE id=$1")
+        .bind(id)
+        .bind(key)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
 /// Cancel a still-`pending` op (a correlated caller gave up).
 pub async fn drop_pending<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query(

@@ -363,6 +363,8 @@ impl ActionHandler for SendAsMe {
                 agent_name: sanitize::label(&agent.name),
                 owner_label,
             }),
+            reply_to: None,
+            mention_speaker: None,
         })
         .map_err(|_| failed("Internal error."))?;
         if let Some(o) = payload.as_object_mut() {

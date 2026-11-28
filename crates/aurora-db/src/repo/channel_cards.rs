@@ -212,7 +212,7 @@ pub async fn latest_thread_link<'e, E: PgExecutor<'e>>(
 ) -> Result<Option<crate::repo::thread_links::ThreadLinkRow>, DbError> {
     Ok(sqlx::query_as(
         "SELECT id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref,
-                sender, revision, created_at
+                sender, revision, created_at, history_after
            FROM thread_links WHERE conversation_id=$1
           ORDER BY updated_at DESC, id DESC LIMIT 1",
     )

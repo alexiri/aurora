@@ -43,6 +43,11 @@ pub struct ChannelIntegration {
     /// reported by the connector.
     #[schema(value_type = Object)]
     pub config: serde_json::Value,
+    /// (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+    /// member of the organization has a username from the chosen sign-in service.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sso_username_seen: Option<bool>,
     pub shared_bot: Option<SharedBotInfo>,
     pub status: IntegrationStatus,
     pub status_reason: Option<String>,
@@ -74,7 +79,7 @@ pub struct ProbeIntegrationRequest {
     pub credentials: serde_json::Value,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ProbeChoice {
     pub value: String,
     pub label: String,
@@ -170,6 +175,13 @@ pub struct Presence {
     pub status: PresenceStatus,
     pub status_reason: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// (C-1185) The app connection whose token the presence uses; null for any other presence.
+    pub connection: Option<PresenceConnectionRef>,
+    /// (C-1185) Its non-secret settings.
+    #[schema(value_type = Option<Object>)]
+    pub setup: Option<serde_json::Value>,
+    /// (C-1187) `slowed` while its polling was slowed to keep within the platform's limits.
+    pub poll: PresencePoll,
 }
 
 /// One integration an agent may attach a presence to (C-39): metadata only.
@@ -185,6 +197,11 @@ pub struct PresenceOption {
     pub presence_setup: serde_json::Value,
     /// The agent already has a presence on this integration.
     pub attached: bool,
+    /// (C-1182) The modes the caller may attach: a dedicated presence needs `can_own`.
+    pub can_attach: Vec<PresenceMode>,
+    /// (C-1182) The app connection a dedicated presence here is backed by, with the
+    /// connections the caller may give; null for any other platform.
+    pub connection: Option<PresenceConnectionSpec>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -204,6 +221,108 @@ pub struct AttachPresenceRequest {
     /// Values for the connector's `presence_setup.dedicated.fields` (manual setup).
     #[serde(default)]
     pub fields: Option<BTreeMap<String, String>>,
+    /// (C-1185) The agent's account on a platform whose presence is backed by an app
+    /// connection: a pasted token (write-only) or an existing connection.
+    #[serde(default)]
+    pub connection: Option<PresenceConnectionInput>,
+    /// (C-1185) The agent's access to the account's app, given with the attach.
+    #[serde(default)]
+    pub grant: Option<PresenceGrant>,
+    /// (C-1185) The non-secret presence settings (e.g. the projects to watch).
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub setup: Option<serde_json::Value>,
+}
+
+/// `{ "token": … }` or `{ "connection_id": … }`. The token is never returned or logged.
+#[derive(Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum PresenceConnectionInput {
+    Token { token: String },
+    Existing { connection_id: Uuid },
+}
+
+impl std::fmt::Debug for PresenceConnectionInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Token { .. } => f.write_str("Token([redacted])"),
+            Self::Existing { connection_id } => write!(f, "Existing({connection_id})"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+pub struct PresenceGrant {
+    pub level: crate::domains::grants::levels::Level,
+}
+
+/// `PATCH /v1/presences/{id}`.
+#[derive(Deserialize, ToSchema)]
+pub struct PatchPresenceRequest {
+    #[schema(value_type = Object)]
+    pub setup: serde_json::Value,
+}
+
+/// `POST /v1/agents/{agent}/presences:probe`.
+#[derive(Deserialize, ToSchema)]
+pub struct ProbePresenceRequest {
+    pub integration_id: Uuid,
+    pub connection: PresenceConnectionInput,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProbedAccount {
+    pub handle: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PresenceProbe {
+    pub account: ProbedAccount,
+    pub token_expires_at: Option<DateTime<Utc>>,
+    /// Per setup field that declares `choices: "from_validate"` (e.g. `projects`).
+    #[schema(value_type = Object)]
+    pub choices: BTreeMap<String, Vec<ProbeChoice>>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionScope {
+    Workspace,
+    Organization,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PresenceConnectionRef {
+    pub id: Uuid,
+    pub label: String,
+    pub scope: ConnectionScope,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PresenceCandidate {
+    pub id: Uuid,
+    pub label: String,
+    pub scope: ConnectionScope,
+    pub account: Option<String>,
+}
+
+/// (C-1182) The app connection a dedicated presence on this integration is backed by.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PresenceConnectionSpec {
+    pub app_id: String,
+    pub app_name: String,
+    pub method_id: String,
+    /// Existing connections the caller may give for this server.
+    pub candidates: Vec<PresenceCandidate>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PresencePoll {
+    Normal,
+    Slowed,
 }
 
 #[derive(Deserialize, ToSchema, Default)]

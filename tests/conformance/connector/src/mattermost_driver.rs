@@ -1068,6 +1068,9 @@ impl PlatformDriver for MattermostDriver {
             credentials: Some(json!({"token": tok["token"], "token_id": tok["id"]})),
             credentials_version: Some(1),
             status: "active".into(),
+            status_reason: None,
+            connection_id: None,
+            setup: None,
         });
         // The connector opens the bot's socket at its next config poll.
         let end = tokio::time::Instant::now() + WAIT;

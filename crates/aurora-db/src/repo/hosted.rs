@@ -1472,6 +1472,8 @@ pub struct HomePresence {
     pub tenant_label: String,
     pub mode: String,
     pub handle: Option<String>,
+    /// The integration's tenant: for a tracker, its server's address.
+    pub tenant_ref: String,
 }
 
 /// The agent's active presences on usable integrations.
@@ -1481,9 +1483,12 @@ pub async fn home_presences(
 ) -> Result<Vec<HomePresence>, DbError> {
     Ok(sqlx::query_as(
         "SELECT i.connector_id AS platform, i.tenant_label, p.mode,
-                COALESCE(p.handle, i.shared_bot->>'handle') AS handle
+                COALESCE(p.handle, i.shared_bot->>'handle') AS handle, i.tenant_ref
          FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
-         WHERE p.agent_id = $1 AND p.status = 'active' AND i.status = 'active'
+         WHERE p.agent_id = $1 AND i.status = 'active'
+           AND (p.status = 'active'
+                OR (p.connection_id IS NOT NULL AND p.status = 'needs_attention'
+                    AND p.status_reason = 'poll_slowed'))
          ORDER BY i.connector_id, i.tenant_label, p.id",
     )
     .bind(agent)

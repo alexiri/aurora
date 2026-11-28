@@ -142,6 +142,14 @@ pub fn all() -> Vec<(&'static str, Schema)> {
             "connector_event_reaction_added",
             schema_for!(c::ReactionAdded),
         ),
+        (
+            "connector_event_item_addressed",
+            schema_for!(c::ItemAddressed),
+        ),
+        (
+            "connector_presence_report_request",
+            schema_for!(c::PresenceReport),
+        ),
         ("connector_inbound_event", schema_for!(c::InboundEvent)),
         ("connector_operation", schema_for!(c::Operation)),
         ("connector_op_message_post", schema_for!(c::MessagePostOp)),

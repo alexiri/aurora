@@ -161,9 +161,34 @@ pub fn widening(base: Option<&ConnectorManifest>, new: &ConnectorManifest) -> Ve
     let mut out = Vec::new();
     let was = enabled(base);
     for c in enabled(new) {
-        if !was.contains(c) {
+        // `dm` is on when absent: judged below.
+        if !was.contains(c) && c != "dm" {
             out.push(format!("New capability: {}.", sanitize::one_line(c, 64)));
         }
+    }
+    // (P6-PINGS, C-1182) Taking `dm: false` back gives the connector a private channel again.
+    if !base.has_dm() && new.has_dm() {
+        out.push("New capability: dm.".to_owned());
+    }
+    // (C-1180) A new `item.addressed` reason, and (C-1185) a new or changed backing app
+    // connection, are widenings.
+    let reasons = base.addressed_reasons();
+    for r in new.addressed_reasons() {
+        if !reasons.contains(&r) {
+            out.push(format!(
+                "New capability: addressed ({}).",
+                sanitize::one_line(&r, 64)
+            ));
+        }
+    }
+    let connection = |m: &ConnectorManifest| m.presence_connection().ok().flatten();
+    if let Some(c) = connection(new)
+        && connection(base).as_ref() != Some(&c)
+    {
+        out.push(format!(
+            "New or changed presence connection: the token of {} connections.",
+            sanitize::one_line(&c.app_id, 64)
+        ));
     }
     let had: BTreeSet<(&str, String)> = setup_fields(base)
         .into_iter()
@@ -232,6 +257,23 @@ pub fn validate(m: &ConnectorManifest) -> Vec<FieldError> {
             &mut errs,
         );
     }
+    // (C-1185) A backing connection is complete or refused.
+    match m.presence_connection() {
+        Ok(None) => {}
+        Ok(Some(c))
+            if [
+                &c.app_id,
+                &c.method_id,
+                &c.credential_field,
+                &c.account_metadata,
+            ]
+            .iter()
+            .all(|v| !v.is_empty() && sanitize::one_line(v, 64) == **v) => {}
+        _ => errs.push(FieldError::new(
+            "/manifest/presence_setup/dedicated/connection",
+            "needs app_id, method_id, credential_field and account_metadata",
+        )),
+    }
     if let Err(why) = super::setup::parse_fields(m) {
         errs.push(FieldError::new(
             "/manifest/instance_setup",
@@ -268,4 +310,75 @@ pub fn validate(m: &ConnectorManifest) -> Vec<FieldError> {
 pub fn icon_bytes(stored: &Value) -> Option<Vec<u8>> {
     let b64 = stored.get("about")?.get("icon_png_b64")?.as_str()?;
     STANDARD.decode(b64).ok()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod widening_tests {
+    use super::*;
+
+    fn manifest(capabilities: Value, presence_setup: Value) -> ConnectorManifest {
+        serde_json::from_value(json!({
+            "package": {"id": "t", "version": "1.0.0", "contract": 1, "publisher": "acme"},
+            "about": {"name": "t"}, "capabilities": capabilities,
+            "integration_setup": {"fields": []}, "presence_setup": presence_setup,
+            "limits": {}, "public_callbacks": []
+        }))
+        .unwrap()
+    }
+
+    fn connection(app: &str) -> Value {
+        json!({"dedicated": {"connection": {"app_id": app, "method_id": "token",
+               "credential_field": "access_token", "account_metadata": "username"}}})
+    }
+
+    /// (C-1180, C-1182, C-1185) Taking back `dm: false`, a new reason a person's action may
+    /// start a turn, and a new or changed backing connection each wait for approval; declaring
+    /// `dm: false`, fewer reasons or no connection do not.
+    #[test]
+    fn what_widens_a_connectors_reach_waits_for_approval() {
+        let base = manifest(
+            json!({"dm": false, "addressed": ["assigned"]}),
+            connection("a"),
+        );
+        assert!(widening(Some(&base), &base).is_empty());
+        for narrower in [
+            manifest(json!({"dm": false, "addressed": []}), connection("a")),
+            manifest(json!({"dm": false}), json!({})),
+        ] {
+            assert!(widening(Some(&base), &narrower).is_empty());
+        }
+        for (new, reason) in [
+            (
+                manifest(json!({"addressed": ["assigned"]}), connection("a")),
+                "New capability: dm.",
+            ),
+            (
+                manifest(
+                    json!({"dm": true, "addressed": ["assigned"]}),
+                    connection("a"),
+                ),
+                "New capability: dm.",
+            ),
+            (
+                manifest(
+                    json!({"dm": false, "addressed": ["assigned", "review_requested"]}),
+                    connection("a"),
+                ),
+                "New capability: addressed (review_requested).",
+            ),
+            (
+                manifest(
+                    json!({"dm": false, "addressed": ["assigned"]}),
+                    connection("b"),
+                ),
+                "New or changed presence connection: the token of b connections.",
+            ),
+        ] {
+            assert_eq!(widening(Some(&base), &new), vec![reason.to_owned()]);
+        }
+        // A platform that had a private channel loses nothing by saying it has none.
+        let chat = manifest(json!({}), json!({}));
+        assert!(widening(Some(&chat), &manifest(json!({"dm": false}), json!({}))).is_empty());
+    }
 }

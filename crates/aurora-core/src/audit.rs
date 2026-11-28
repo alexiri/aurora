@@ -39,6 +39,8 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     // (P4-011B-3, C-833) the instance's Web Push signing key rotated (CLI)
     "push.vapid_rotate",
     "connection.create",
+    // (P6-PINGS, C-1186) A connector writes back the rotated token of a presence's connection.
+    "connection.credential_rotate",
     "connection.delete",
     "connection.disable",
     "connection.enable",
@@ -190,6 +192,9 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "channel_integration.create",
     "channel_integration.delete",
     "channel_integration.update",
+    // (P6-PINGS, C-1183) The SSO-username auto-link switch.
+    "channel_integration.username_autolink_disable",
+    "channel_integration.username_autolink_enable",
     "user_link.create",
     "user_link.delete",
     // Instance settings (phase 5, SET-1, D-236, C-777, SEC-90): a dashboard/API write, an import,

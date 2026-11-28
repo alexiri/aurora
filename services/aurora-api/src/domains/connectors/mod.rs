@@ -23,6 +23,7 @@ mod managed;
 pub(crate) mod manifest;
 pub mod ops;
 mod plane;
+mod presence_token;
 pub(crate) mod readiness;
 mod routes;
 mod setup;

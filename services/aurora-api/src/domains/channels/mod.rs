@@ -12,6 +12,7 @@
 //! * plaintext credentials sent in a `credentials.validate` op payload are blanked once the op
 //!   finished.
 pub mod actions;
+pub mod agent_text;
 mod bindings;
 pub mod card_requests;
 pub mod cards;
@@ -24,9 +25,12 @@ mod links;
 pub mod messaging;
 pub mod mirror;
 pub mod narration;
+pub mod presence_connection;
 pub mod presences;
 mod reach;
+mod reach_notify;
 mod routes;
+pub(crate) mod sign_in_link;
 
 use aurora_core::{ApiError, sanitize};
 use serde_json::Value;
@@ -86,6 +90,28 @@ pub(crate) fn object_field(
         return Err(bad("too large"));
     }
     Ok(v)
+}
+
+/// (C-1182, D-519(e)) Whether the platform has a private channel to a person: `dm`, absent =
+/// `true`. Every policy that differs between platforms reads a capability like this one, never a
+/// connector's name.
+pub(crate) fn has_dm(manifest: Option<&Value>, config: &Value) -> bool {
+    let off = |v: Option<&Value>| matches!(v, Some(Value::Bool(false)));
+    !off(manifest.and_then(|m| m.pointer("/capabilities/dm")))
+        && !off(config.pointer("/_capabilities/dm"))
+}
+
+/// (C-1180) The `item.addressed` reasons the connector declares (`addressed`).
+pub(crate) fn addressed_reasons(manifest: Option<&Value>) -> Vec<String> {
+    manifest
+        .and_then(|m| m.pointer("/capabilities/addressed"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Whether the connector offers `name` for this integration: the manifest enables it and the

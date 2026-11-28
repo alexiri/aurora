@@ -578,6 +578,7 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "connect.exchange": named("connected", "the app", "an app"),
   "connection.create": named("connected", "the account", "an account"),
   "connection.delete": named("removed", "the account", "an account", "important"),
+  "connection.credential_rotate": plain("renewed an agent's account token on a chat platform"),
   "connection.update": named("changed", "the account", "an account"),
   "connection.disable": named("turned off", "the account", "an account", "important"),
   "connection.enable": named("turned on", "the account", "an account"),
@@ -774,7 +775,10 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "channel_integration.delete": named("disconnected", "the chat platform", "a chat platform", "important"),
   "channel_integration.autolink_enable": plain("turned on linking people by verified e-mail on a chat platform", "important"),
   "channel_integration.autolink_disable": plain("turned off linking people by verified e-mail on a chat platform", "important"),
+  "channel_integration.username_autolink_enable": plain("turned on linking people by their sign-in username on a chat platform", "important"),
+  "channel_integration.username_autolink_disable": plain("turned off linking people by their sign-in username on a chat platform", "important"),
   "channel_presence.attach": plain("put an agent on a chat platform"),
+  "channel_presence.update": plain("changed what an agent watches on a chat platform"),
   "channel_presence.detach": plain("took an agent off a chat platform"),
   "channel_presence.reattach": plain("put an agent back on a chat platform"),
   "channel.credential_dead": { sentence: () => "A chat platform stopped accepting its credential", weight: "important" },
@@ -994,6 +998,8 @@ function nameFromAddress(label: string): string {
 export function auditActor(e: { actor_kind?: string; actor_label: string; actor_name?: string | null }): { name: string; full: string } {
   const kind = e.actor_kind ?? "user";
   if (kind === "system") return { name: "Aurora", full: MACHINE_ACTORS[e.actor_label] ?? (e.actor_label.startsWith("connector:") ? "A chat platform" : "Aurora") };
+  // (P6-PINGS, C-1186) A chat platform's connector writing a renewed token back.
+  if (kind === "connector") return { name: "A chat platform", full: "A chat platform" };
   // A person with no display name is stored by their address (actor_name too): their name is then the address's local part.
   const given = e.actor_name?.trim();
   const person = given ? (given.includes("@") ? personName(given) : given) : e.actor_label ? nameFromAddress(e.actor_label) : "Someone";

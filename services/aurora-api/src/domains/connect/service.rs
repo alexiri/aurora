@@ -1352,6 +1352,280 @@ pub async fn ensure_credential_free_in_tx(
     Ok((row, Some(SealedCredentials(sctx, sref))))
 }
 
+// ---- a pasted token that backs a chat presence (P6-PINGS, D-494, C-1185) ----------------------
+
+/// A workspace connection of a pasted token, probed and sealed, not yet written: the caller
+/// writes it in its own transaction with [`write_token_connection_in_tx`], or discards the sealed
+/// credential with [`PreparedConnection::discard`].
+pub struct PreparedConnection {
+    pub id: Uuid,
+    pub label: String,
+    /// The account the app method's probe read (`metadata`).
+    pub metadata: Map<String, Value>,
+    snap: std::sync::Arc<Snapshot>,
+    app_id: String,
+    method_id: String,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    instance: Option<InstanceRow>,
+    access: Option<String>,
+    scopes: Vec<String>,
+    keys: Vec<String>,
+    sctx: SealContext,
+    sref: SecretRef,
+}
+
+impl PreparedConnection {
+    /// Remove the sealed credential of a connection that was never written.
+    pub async fn discard(&self, state: &AppState) {
+        discard(state, &self.sctx, &self.sref).await;
+    }
+}
+
+/// What a pasted token has to match.
+pub struct TokenConnect<'a> {
+    pub app_id: &'a str,
+    pub method_id: &'a str,
+    pub credential_field: &'a str,
+    pub token: &'a str,
+    /// The tracker's server (`https://host[:port][/base]`), normalized.
+    pub server: &'a str,
+    /// The access the connection gets, from the grant's level when one is asked.
+    pub access: Option<&'a str>,
+}
+
+/// The registered instance of `app_id` (or its default host) at `server`; `None` when neither is.
+async fn instance_at(
+    state: &AppState,
+    app: &AppEntry,
+    org: Uuid,
+    server: &str,
+) -> Result<Option<Option<InstanceRow>>, ApiError> {
+    use crate::domains::channels::presence_connection::server_of;
+    let Some(instances) = &app.instances else {
+        return Ok(None);
+    };
+    if instances
+        .default_host
+        .as_deref()
+        .and_then(|h| server_of(h, None))
+        .is_some_and(|s| s == server)
+    {
+        return Ok(Some(None));
+    }
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM app_instances WHERE app_id = $1 AND status = 'active' \
+         AND (org_id IS NULL OR org_id = $2) ORDER BY org_id NULLS LAST, id",
+    )
+    .bind(&app.app_id)
+    .bind(org)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(DbError::from)?;
+    for id in rows {
+        if let Some(i) = app_instances::get(&state.pool, id).await?
+            && server_of(&i.host, i.base_path.as_deref()).is_some_and(|s| s == server)
+        {
+            return Ok(Some(Some(i)));
+        }
+    }
+    Ok(None)
+}
+
+/// The app's token connect writer, before any transaction: the same authorization, the same form
+/// check, the method's own probe (against the registered server at `server`) and the seal as a
+/// connect from the dashboard.
+pub async fn prepare_token_connection(
+    state: &AppState,
+    caller: &Caller,
+    workspace_id: Uuid,
+    n: &TokenConnect<'_>,
+) -> Result<PreparedConnection, ApiError> {
+    let snap = registry::active_typed(state)
+        .await?
+        .ok_or_else(|| ApiError::not_found("App not found."))?;
+    let (app, pkg) = find_app(&snap, n.app_id)?;
+    let t = authorize_scope(
+        state,
+        caller,
+        "workspace",
+        Some(workspace_id),
+        None,
+        n.app_id,
+    )
+    .await?;
+    let org_id = t.org;
+    let method = app
+        .connect
+        .iter()
+        .find_map(|c| match c {
+            Connect::Fields(f) if f.id == n.method_id => Some(f),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            ApiError::unprocessable(
+                "presence_connection_kind",
+                "The app has no personal-token connect method of that name.",
+            )
+        })?;
+    let instance = instance_at(state, app, org_id, n.server)
+        .await?
+        .ok_or_else(|| {
+            ApiError::unprocessable(
+                "presence_server_mismatch",
+                "The app is not connected to that server: ask an administrator to add it as a \
+                 self-hosted app.",
+            )
+        })?;
+    let mut input = BTreeMap::new();
+    input.insert(n.credential_field.to_owned(), n.token.to_owned());
+    let parsed = fields::parse(&method.fields, &input)?;
+    let g = from_fields(parsed);
+    if g.credentials.get(n.credential_field).is_none() {
+        return Err(ApiError::internal(
+            "The connect method does not store the token credential.",
+        ));
+    }
+    let access = n.access.map(str::to_owned);
+    let ctx = Ctx {
+        state,
+        snap: &snap,
+        app,
+        pkg,
+        user: caller.user_id,
+        t,
+        reconnect: None,
+        instance,
+        access: access.clone(),
+        limit: None,
+        grant: None,
+    };
+    let rejected =
+        || ApiError::unprocessable("credentials_invalid", "The app rejected this token.");
+    let mut metadata = g.metadata.clone();
+    let mut probe_label = None;
+    if let Some(p) = &method.probe {
+        let out = probe::run(
+            &state.connect,
+            &snap,
+            app,
+            p,
+            &Vars {
+                credentials: &g.credentials,
+                metadata: &g.metadata,
+                tenant_host: g.tenant_host.as_deref(),
+                fields: &g.fields,
+                instance_host: ctx.instance_host(),
+                instance_base_path: ctx.instance_base_path(),
+                instance_registered: ctx.instance.is_some(),
+                app_host: ctx.app_host(),
+            },
+        )
+        .await
+        .map_err(|_| rejected())?;
+        metadata.extend(out.metadata);
+        probe_label = out.label;
+    }
+    let scopes = if method.scopes.is_empty() {
+        g.requested.clone()
+    } else {
+        ctx.probe_declared_scopes(method, &g).await
+    };
+    let label = probe_label
+        .and_then(|l| probe::clean_label(&l))
+        .unwrap_or_else(|| app.about.name.clone());
+    let id = ids::new_id();
+    let sctx = SealContext {
+        purpose: Purpose::ConnectionCredentials,
+        owner_id: id,
+        org_id,
+        workspace_id: Some(workspace_id),
+    };
+    let bytes =
+        serde_json::to_vec(&g.credentials).map_err(|_| ApiError::internal("Internal error."))?;
+    let sref = state
+        .vault
+        .seal(&sctx, aurora_core::Secret::new(bytes))
+        .await
+        .map_err(secret_err)?;
+    let mut keys: Vec<String> = g.credentials.keys().cloned().collect();
+    keys.sort_unstable();
+    let instance = ctx.instance.clone();
+    drop(ctx);
+    Ok(PreparedConnection {
+        id,
+        label,
+        metadata,
+        app_id: n.app_id.to_owned(),
+        method_id: n.method_id.to_owned(),
+        org_id,
+        workspace_id,
+        instance,
+        access,
+        scopes,
+        keys,
+        sctx,
+        sref,
+        snap: std::sync::Arc::new(snap),
+    })
+}
+
+/// Writes a [`PreparedConnection`] in the caller's transaction (the one connection writer), and
+/// returns its critical `connection.create` row for the caller to commit.
+pub async fn write_token_connection_in_tx(
+    state: &AppState,
+    tx: &mut audit::Tx,
+    caller: &Caller,
+    p: &PreparedConnection,
+) -> Result<AuditEvent, ApiError> {
+    let (app, pkg) = find_app(&p.snap, &p.app_id)?;
+    let ctx = Ctx {
+        state,
+        snap: &p.snap,
+        app,
+        pkg,
+        user: caller.user_id,
+        t: Target {
+            org: p.org_id,
+            ws: Some(p.workspace_id),
+        },
+        reconnect: None,
+        instance: p.instance.clone(),
+        access: p.access.clone(),
+        limit: None,
+        grant: None,
+    };
+    let col = p.sref.to_column();
+    let metadata = Value::Object(p.metadata.clone());
+    let n = NewConnection {
+        id: p.id,
+        org_id: p.org_id,
+        workspace_id: Some(p.workspace_id),
+        app_id: &p.app_id,
+        package_id: &pkg.package_id,
+        app_version: &pkg.version,
+        label: &p.label,
+        credentials_ref: &col,
+        credentials_expires_at: None,
+        scopes: &p.scopes,
+        requested_scopes: &[],
+        metadata: &metadata,
+        tenant_host: None,
+        oauth_client_id: None,
+        connected_by: caller.user_id,
+        instance_id: p.instance.as_ref().map(|i| i.id),
+        credential_keys: &p.keys,
+        connect_method: Some(&p.method_id),
+        access: p.access.as_deref(),
+        limit_level: None,
+        config: None,
+        replace_label: false,
+    };
+    let extra = json!({"via": "chat_presence"});
+    let (_, ev) = ctx.write_in_tx(tx, caller, &n, Some(extra)).await?;
+    Ok(ev)
+}
+
 fn from_fields(p: Parsed) -> Gathered {
     Gathered {
         credentials: p.credentials,

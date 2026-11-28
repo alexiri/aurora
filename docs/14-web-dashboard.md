@@ -3990,12 +3990,15 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   `rotate_days_before`), "Expires on <date>; renew it by pasting a new token" (`manual` or unknown with an expiry),
   "Never expires" (`no_expiry`), with the reason as a second line for `manual`: "This server doesn't let a token
   renew itself." (`not_supported`, `refused`), "The token needs the api scope to renew itself." (`missing_scope`),
-  "The last renewal failed." (`failed`). An account that backs a presence says so: "Used by <Agent> to answer tags on
+  "The last renewal failed." (`failed`), "A new token couldn't be saved. Paste a new token now."
+  (`unsaved_rotation`; it replaces the "Expires on …" line, with or without a date). An account that backs a presence says so: "Used by <Agent> to answer tags on
   <host>", and its **Remove** is disabled with "Disconnect <Agent> from <host> first." (409 `connection_in_use`).
 - **The expiry warning** (C-1187): the attention items `account_expiring` / `org_account_expiring` appear in Needs you
   and the level's feed with "The <Account> token expires on <date>" and **Replace token** (the C-842 dialog, then the
   presence re-attaches by itself through `POST /v1/presences/{id}/reattach`); the agent's header counts it among
-  "accounts need attention" from 14 days before the date.
+  "accounts need attention" from 14 days before the date. The same two kinds appear **at once**, whatever the date,
+  for `unsaved_rotation` (a rotation whose new token couldn't be stored), titled "The <Account> token must be
+  replaced", with the server's detail and the same action; the dashboard shows title and detail as sent.
 - **Linked chat accounts** (Account › Chat platforms, and the organization's user-link list) show the method "Signed-in
   username" for `sso_username` links.
 - Test ids: `tracker-connect-server`, `tracker-attach`, `tracker-attach-account`, `tracker-attach-projects`,

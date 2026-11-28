@@ -49,6 +49,11 @@ pub struct ConnectionRow {
     pub last_error: Option<String>,
     pub last_test_at: Option<DateTime<Utc>>,
     pub last_test_result: Option<String>,
+    /// (phase 6, C-1187) A pasted token that backs an issue-tracker presence: what its connector
+    /// last reported or wrote. All null for a connection no presence ever reported on.
+    pub token_expires_at: Option<DateTime<Utc>>,
+    pub token_renewal: Option<String>,
+    pub token_renewal_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -57,7 +62,7 @@ const SELECT: &str = "SELECT c.id, c.org_id, c.workspace_id, c.app_id, c.package
     c.label, c.status, c.status_reason, c.scopes, c.requested_scopes, c.metadata, c.tenant_host, c.oauth_client_id, \
     c.connect_method, c.access, c.limit_level, c.instance_id, ai.host AS instance_host, ai.base_path AS instance_base_path, ai.label AS instance_label, \
     c.credentials_expires_at, c.connected_by, u.display_name AS connected_by_name, c.last_used_at, \
-    c.last_check_at, c.last_check_result, c.last_ok_at, c.last_error_at, c.last_error, c.last_test_at, c.last_test_result, c.created_at, c.updated_at FROM app_connections c LEFT JOIN users u ON u.id = c.connected_by \
+    c.last_check_at, c.last_check_result, c.last_ok_at, c.last_error_at, c.last_error, c.last_test_at, c.last_test_result, c.token_expires_at, c.token_renewal, c.token_renewal_reason, c.created_at, c.updated_at FROM app_connections c LEFT JOIN users u ON u.id = c.connected_by \
     LEFT JOIN app_instances ai ON ai.id = c.instance_id";
 
 pub async fn get<'e, E: PgExecutor<'e>>(
@@ -438,7 +443,10 @@ pub async fn reconnect_cas<'e, E: PgExecutor<'e>>(
          status_reason = CASE WHEN status IN ('reauth_required','orphaned') THEN NULL ELSE status_reason END, \
          status = CASE WHEN status IN ('reauth_required','orphaned') THEN 'active' ELSE status END, \
          reauth_required_at = NULL, last_check_at = NULL, last_check_result = NULL, last_ok_at = NULL, \
-         last_error_at = NULL, last_error = NULL, last_test_at = NULL, last_test_result = NULL, updated_at = now() \
+         last_error_at = NULL, last_error = NULL, last_test_at = NULL, last_test_result = NULL, \
+         token_expires_at = NULL, token_renewal = NULL, token_renewal_reason = NULL, \
+         token_expiry_notified_for = NULL, token_unsaved_at = NULL, token_unsaved_notified_at = NULL, \
+         updated_at = now() \
          WHERE id = $1 AND credentials_version = $2 AND instance_id IS NOT DISTINCT FROM $13",
     )
     .bind(n.id)

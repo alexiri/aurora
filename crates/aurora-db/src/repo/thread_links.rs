@@ -17,9 +17,25 @@ pub struct ThreadLinkRow {
     pub sender: serde_json::Value,
     pub revision: i64,
     pub created_at: DateTime<Utc>,
+    /// (C-1181) The message of the last turn of this link: the next context read starts after it.
+    pub history_after: Option<String>,
 }
 
-const COLS: &str = "id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref, sender, revision, created_at";
+const COLS: &str = "id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref, sender, revision, created_at, history_after";
+
+/// (C-1181) Move the link's context cursor to the message a turn was just made for.
+pub async fn set_history_after<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    message_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE thread_links SET history_after=$2, updated_at=now() WHERE id=$1")
+        .bind(id)
+        .bind(message_ref)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
 
 /// The link of a platform thread (`thread_ref` is `''` on platforms without threads).
 pub async fn thread_link<'e, E: PgExecutor<'e>>(

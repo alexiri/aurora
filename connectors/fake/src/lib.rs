@@ -5,5 +5,6 @@
 pub mod connector;
 pub mod control;
 pub mod platform;
+pub mod tracker;
 
 pub use connector::FakeConnector;

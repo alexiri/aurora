@@ -230,6 +230,20 @@ describe("push service worker", () => {
     expect(stray.options.data.url, "a path outside Aurora becomes the home page").toBe("/");
   });
 
+  it("reach_request: fixed text, the sentence only when carried, and the agent's page (P6-PING-1, D-495(c))", async () => {
+    const path = "/o/acme/w/main/agents/rex?tab=channels";
+    const plain = await push(JSON.stringify({ v: 1, type: "reach_request", url: path, detail: "SECRET-CANARY" }));
+    expect(plain.title).toBe("Aurora — someone asks to reach your agent");
+    expect(plain.options.body).toBe("Open the agent to decide.");
+    expect(plain.options.tag).toBe("aurora-reach-request");
+    expect(plain.options.data.url).toBe(path);
+    expect(JSON.stringify(plain)).not.toContain("SECRET-CANARY");
+    const named = await push(JSON.stringify({ v: 1, type: "reach_request", url: path, title: "Ann asks to reach Rex" }));
+    expect(named.title).toBe("Aurora — Ann asks to reach Rex");
+    const stray = await push(JSON.stringify({ v: 1, type: "reach_request", url: "https://evil.example/x" }));
+    expect(stray.options.data.url, "a path outside Aurora becomes the home page").toBe("/");
+  });
+
   it("never shows a field outside the payload contract", async () => {
     const s = await push(
       JSON.stringify({ v: 1, type: "approval.pending", approval_id: "ap-5", title: "SECRET-CANARY", body: "SECRET-CANARY", url: "/o/a/w/b/approvals" }),

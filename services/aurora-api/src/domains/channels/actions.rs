@@ -18,27 +18,25 @@ use crate::audit::{self, AuditEvent};
 use crate::domains::action_approvals::dto::ActionDecision;
 use crate::domains::agent_links::dto::{LinkPolicy, SetPolicyBody};
 use crate::domains::approvals::dto::Decision as GateDecision;
+use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::domains::connectors::inbox::{InboxError, InboxHandler};
 use crate::domains::peer_tasks::service as peers;
 use crate::http::auth::{Caller, Principal};
 use aurora_channels::{ActionKind, ActionToken, Content, Decision, TokenError};
 use aurora_core::ApiError;
-use aurora_core::token::{self, TokenPrefix};
 use aurora_db::DbError;
 use aurora_db::repo::channel_cards as card_repo;
 use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_db::repo::{
     action_approvals, agent_links, agents, approvals, channel_integrations, channel_presences,
-    dm_defaults, link_requests, peer_tasks, reach_grants, space_bindings, turns, user_links, users,
+    dm_defaults, peer_tasks, reach_grants, space_bindings, turns, user_links, users,
 };
 use aurora_protocol::connector::ActionInvoked;
 use chrono::{DateTime, Utc};
 use http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-const LINK_TTL_SECS: f64 = 30.0 * 60.0;
 
 /// (FIX-225, D-470) What a click on a card control answers when the agent's harness cannot take a
 /// message while its turn runs.
@@ -150,30 +148,24 @@ impl Click<'_> {
     }
 
     async fn link_prompt(&self) -> Result<(), ApiError> {
-        let tok = token::generate(TokenPrefix::Invitation);
         let mut conn = self.state.pool.acquire().await.map_err(DbError::from)?;
         // FIX-112: at most one prompt per person per 10 minutes.
-        if link_requests::insert_throttled(
+        let made = sign_in_link::make(
             &mut conn,
-            self.integ.id,
-            &self.ev.clicker_ref,
-            &token::hash(tok.expose()),
-            LINK_TTL_SECS,
-            super::inbox::LINK_PROMPT_INTERVAL_SECS,
-            None,
-            None,
+            &self.state.config.external_url,
+            sign_in_link::Request {
+                integration_id: self.integ.id,
+                platform_user_ref: &self.ev.clicker_ref,
+                email_hint: None,
+                display_name: None,
+                throttle_secs: Some(super::inbox::LINK_PROMPT_INTERVAL_SECS),
+            },
         )
-        .await?
-        .is_none()
-        {
+        .await?;
+        let SignInLink::Made { url, .. } = made else {
             return Ok(());
-        }
+        };
         drop(conn);
-        let url = format!(
-            "{}/link/channel?token={}",
-            self.state.config.external_url.trim_end_matches('/'),
-            tok.expose()
-        );
         self.tell(Content::platform(&format!(
             "Link your Aurora account to use this button: {url}"
         )))

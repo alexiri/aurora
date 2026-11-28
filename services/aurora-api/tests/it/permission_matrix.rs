@@ -1578,6 +1578,16 @@ const ROWS: &[Row] = &[
     r("POST", "/v1/agents/{agent}/presences", G::WsUse, false),
     r("DELETE", "/v1/presences/{id}", G::WsUse, false),
     r("POST", "/v1/presences/{id}/reattach", G::WsUse, false),
+    // (P6-PINGS, D-519(e), C-1182) Probing an agent's account and changing a presence's settings
+    // follow the attach rule of a dedicated presence (`channels_mgmt` pins the same rule on the
+    // attach and re-attach routes, whose rows above attach a shared one).
+    r(
+        "POST",
+        "/v1/agents/{agent}/presences:probe",
+        G::WsOwn,
+        false,
+    ),
+    r("PATCH", "/v1/presences/{id}", G::WsOwn, false),
     r("GET", "/v1/agents/{agent}/space-bindings", G::WsOwn, false),
     r("PATCH", "/v1/space-bindings/{id}", G::WsOwn, false),
     r("DELETE", "/v1/space-bindings/{id}", G::WsOwn, false),
@@ -2164,6 +2174,10 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
         ("POST", "/v1/agents/{agent}/presences") => {
             json!({"integration_id": Uuid::now_v7(), "mode": "shared"})
         }
+        ("POST", "/v1/agents/{agent}/presences:probe") => {
+            json!({"integration_id": Uuid::now_v7(), "connection": {"token": "matrix"}})
+        }
+        ("PATCH", "/v1/presences/{id}") => json!({"setup": {}}),
         ("POST", "/v1/channel-links/confirm") => {
             json!({"token": "aui_matrix", "platform_user_ref": "U1"})
         }

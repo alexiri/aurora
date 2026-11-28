@@ -244,6 +244,12 @@
       "status",
       "status_reason",
       "tenant_host",
+      "token_expires_at",
+      "token_expiry_notified_for",
+      "token_renewal",
+      "token_renewal_reason",
+      "token_unsaved_at",
+      "token_unsaved_notified_at",
       "workspace_id"
     ],
     "app_instances": [
@@ -483,6 +489,7 @@
     ],
     "channel_presences": [
       "agent_id",
+      "connection_id",
       "credentials_ref",
       "credentials_version",
       "handle",
@@ -490,6 +497,7 @@
       "integration_id",
       "mode",
       "platform_user_ref",
+      "setup",
       "status",
       "status_reason"
     ],
@@ -1496,6 +1504,7 @@
     "thread_links": [
       "agent_id",
       "conversation_id",
+      "history_after",
       "id",
       "integration_id",
       "kind",
@@ -1607,7 +1616,8 @@
       "id",
       "provider_id",
       "subject",
-      "user_id"
+      "user_id",
+      "username"
     ],
     "user_idp_roles": [
       "claim_values",
@@ -2000,6 +2010,12 @@
       "status": "text",
       "status_reason": "text null",
       "tenant_host": "text null",
+      "token_expires_at": "timestamptz null",
+      "token_expiry_notified_for": "timestamptz null",
+      "token_renewal": "text null",
+      "token_renewal_reason": "text null",
+      "token_unsaved_at": "timestamptz null",
+      "token_unsaved_notified_at": "timestamptz null",
       "workspace_id": "uuid null"
     },
     "app_instances": {
@@ -2239,6 +2255,7 @@
     },
     "channel_presences": {
       "agent_id": "uuid",
+      "connection_id": "uuid null",
       "credentials_ref": "text null",
       "credentials_version": "bigint not null",
       "handle": "text null",
@@ -2246,6 +2263,7 @@
       "integration_id": "uuid",
       "mode": "text",
       "platform_user_ref": "text null",
+      "setup": "jsonb null",
       "status": "text",
       "status_reason": "text null"
     },
@@ -3252,6 +3270,7 @@
     "thread_links": {
       "agent_id": "uuid",
       "conversation_id": "uuid",
+      "history_after": "text null",
       "id": "uuid not null",
       "integration_id": "uuid",
       "kind": "text",
@@ -3363,7 +3382,8 @@
       "id": "uuid not null",
       "provider_id": "text not null",
       "subject": "text not null",
-      "user_id": "uuid"
+      "user_id": "uuid",
+      "username": "text null"
     },
     "user_idp_roles": {
       "claim_values": "text[] not null",

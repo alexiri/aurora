@@ -51,21 +51,22 @@ const OPS = { id: "w1", name: "Ops" };
 const entry = (over: Partial<AgentAccess> = {}): AgentAccess => ({ agent: DANEEL, workspace: OPS, level: "read", ...over }) as AgentAccess;
 const OWNER = { give_access: true, change_access: true, manage: true };
 const MEMBER = { give_access: false, change_access: false, manage: false };
+const UNBACKED: Account["backs_presences"] = [];
 
 const app = (over: Record<string, unknown> = {}): Account =>
   ({
     ref: { type: "connection", id: "c1" }, kind: "app", name: "AWS prod", scope: "workspace", levels: ["read", "ask", "act"],
-    app: { app_id: "aws", name: "AWS", custom_only: false }, health: { state: "not_used", last_used_at: null }, agents: [entry()], can: OWNER, ...over,
+    app: { app_id: "aws", name: "AWS", custom_only: false }, health: { state: "not_used", last_used_at: null }, agents: [entry()], can: OWNER, backs_presences: UNBACKED, ...over,
   }) as Account;
 const website = (over: Record<string, unknown> = {}): Account =>
   ({
     ref: { type: "secret", id: "s1" }, kind: "website", name: "Stripe API", scope: "workspace", levels: [], health: { state: "not_used" },
-    agents: [entry({ level: "use" })], can: OWNER, ...over,
+    agents: [entry({ level: "use" })], can: OWNER, backs_presences: UNBACKED, ...over,
   }) as Account;
 const aiKey = (over: Record<string, unknown> = {}): Account =>
   ({
     ref: { type: "secret", id: "s2" }, kind: "ai_key", name: "Team key", scope: "workspace", levels: [], health: { state: "not_used" },
-    agents: [entry({ level: "use" })], can: OWNER, ...over,
+    agents: [entry({ level: "use" })], can: OWNER, backs_presences: UNBACKED, ...over,
   }) as Account;
 
 const listWs = (items: Account[]) => {

@@ -253,7 +253,24 @@ pub struct OidcProvider {
     pub group_claim: Option<String>,
     /// `id_token` (default, also when empty) or `userinfo`.
     pub group_claim_source: String,
+    /// (phase 6, P6-PINGS, D-519(g)) Dot path into the validated ID token holding the person's
+    /// SSO username; unset = `preferred_username`. Written to `user_identities.username` at every
+    /// sign-in; read only by a chat integration's SSO-username auto-link.
+    pub username_claim: Option<String>,
 }
+
+/// The default of [`OidcProvider::username_claim`].
+pub const DEFAULT_USERNAME_CLAIM: &str = "preferred_username";
+
+impl OidcProvider {
+    /// The claim the SSO username is read from.
+    pub fn username_claim(&self) -> &str {
+        self.username_claim
+            .as_deref()
+            .unwrap_or(DEFAULT_USERNAME_CLAIM)
+    }
+}
+
 impl Default for OidcProvider {
     fn default() -> Self {
         Self {
@@ -275,6 +292,7 @@ impl Default for OidcProvider {
             role_mappings: vec![],
             group_claim: None,
             group_claim_source: String::new(),
+            username_claim: None,
         }
     }
 }

@@ -3116,15 +3116,31 @@ body. No route here is ever an agent tool.
 - C-1181 **Context and reply** (P6-PING-1). `history.read` gains `after?: message_ref` (only messages after it, oldest
   first; without it an `open_spaces` connector returns the item's description first, as a message whose
   `message_ref` is the item's ref). `message.post` gains `reply_to?: message_ref` and `mention_speaker?: { handle }`,
-  set by the core only on an answer, failure line or frozen line of a thread-link turn, from the turn's source event
-  in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with `invalid`. **On every
-  platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
+  set by the core only on an answer, failure line, frozen line or "Working…" placeholder of a thread-link turn, from
+  the turn's source event in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with
+  `invalid`. **As built (P6-PING-1), the placeholder** (posted only where there is neither `reactions` nor
+  `native_status`, `13 §4.5`) carries the same `reply_to` and `mention_speaker` as the answer to come. Where the
+  platform has `edits` and the placeholder has been posted, the turn's first answer part or its failure line is a
+  `message.update` of it (with no `reply_to` of its own): **a connector keeps what the message was created with when
+  it edits it** (where it replies and who may see it; `27` relies on this for restricted comments), and the core never
+  deletes a placeholder that became the answer. A placeholder still queued is dropped and the answer posted as usual.
+  **An edit that fails for good** (any terminal error, or claims that run out; the placeholder may have been deleted)
+  is queued as a `message.post` of the same content, target, `reply_to` and `mention_speaker`
+  (`dedupe_key = answer-repost:<turn_id>`; the core keeps that post on the update op and never hands it to the
+  connector). A connector refuses with `invalid` a `reply_to` whose message is **gone**, as one outside the thread,
+  and posts nothing: without it nothing says who may see the answer.
+  **On every platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
   `group` thread link reads context (the first without `after`, skipped when the tagging message starts the thread;
-  later ones with `after = thread_links.history_after`, at most 20); `direct` links read none; `history_after` is set to
+  later ones with `after = thread_links.history_after`, at most 20; **every read also sends `before` = the tagging
+  message**, unless the tag is the thread's own ref (an item's description), so the newest 20 are those that led to
+  the tag, however much was written since; a connector honours both together); `direct` links read none; `history_after` is set to
   the tagging message after the turn is created. `message.posted.author` gains `handle?` (C-1183). On `open_spaces`
   (capability-bound): the item is the `thread_ref` the connector sends; no narration cards; the "where you talk"
   fragment line (for connectors that declare `addressed`) and the turn-context line of `13 §5.7` (agent-facing: no
-  internal ids).
+  internal ids). **As built (P6-PING-1):** when more than `limit` messages follow `after`, a connector answers the
+  **newest** `limit` of them, oldest first (`26`, `27`); the turn-context line is added to `item.addressed` turns;
+  the fragment sentence names only the declared reasons ("people mention you, assign you issues and ask you to review
+  merge requests", or "people mention you in comments and assign you issues" where only `assigned` is declared).
 - C-1182 **Capabilities and the attach role** (P6-PING-1; D-493(b), (e), D-495(c), D-519(e)).
   - **An attach that widens who can give the agent work needs `can_own`**, the same on every integration (Mattermost
     included). `POST /v1/agents/{agent}/presences` and `POST /v1/presences/{id}/reattach` for a **dedicated**
@@ -3138,9 +3154,15 @@ body. No route here is ever an agent tool.
   - **Manifest capability `dm: boolean`** (absent = `true`). With `dm: false`: the sign-in link is never sent; an
     unlinked author creates nothing; a linked author without access gets the `pending` person reach grant with the
     owners told by dashboard, e-mail and push, and nothing on the platform except C-1184's reaction. With `dm` the
-    refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before.
+    refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before. **As built
+    (security review):** this holds for every route to a link, in one place: no link request is made for such an
+    integration (inbox, the `link` command, a click on a card), and `POST /v1/connector/link-start` answers 403
+    `sign_in_link_unavailable`; a message for one person (a direct message or an ephemeral post, command replies
+    included) is not queued, and the agent's message tool to a person is refused.
   - **Manifest capability `open_spaces: boolean`** (absent = false): no shared presence or space binding
     (`mode_unsupported`, 422 `space_not_bindable`); the item is the thread; no narration cards (`13 §4.5`).
+  - **As built (P6-PING-1):** the owners' push for a reach request that has no card DM is the type `reach_request`.
+    The attach and reattach role is one function (`attach_role`).
 - C-1183 **SSO-username linking** (P6-PING-1; D-493(a), D-519(g)). OIDC provider setting `username_claim` (default
   `preferred_username`) → `user_identities.username` at every sign-in. Integration config keys
   `sso_username_autolink: boolean` (default false) and `identity_provider: string` (a configured provider id),
@@ -3152,7 +3174,11 @@ body. No route here is ever an agent tool.
   active member of the integration's org whose identity at that provider has `lower(username) = lower(<platform
   username>)` → `user_links` row with `method: "sso_username"`, critical audit `user_link.create` `{ via:
   "sso_username", provider }`; otherwise no link. `UserLink.method` gains `"sso_username"`. Audit
-  `channel_integration.username_autolink_enable|disable` (critical).
+  `channel_integration.username_autolink_enable|disable` (critical). **As built (P6-PING-1):** `ChannelIntegration`
+  gains read-only `sso_username_seen?: boolean`, on every route that returns one (all org owner/admin): present only
+  while the switch is on; `true` when at least one active member of the integration's org has a username at the
+  configured provider. It backs the settings sentence of `13 §5.13` (P6-PING-4). A person gets at most one
+  `sso_username` link on an integration: another platform account that arrives with their username is not linked.
 - C-1184 **The refusal reaction** (P6-PING-1; D-493(b), D-519(e)). Neutral reaction name `speak_no_evil` (🙊). On an
   integration whose connector declares `dm: false` and `reactions`, an unlinked author or a linked one without access gets one
   `reaction.add` `{ emoji: "speak_no_evil" }` on the tagging message (or the item, for an `item.addressed` event
@@ -3183,6 +3209,14 @@ body. No route here is ever an agent tool.
   - `DELETE /v1/connections/{id}` while a presence points at it → 409 `connection_in_use` `details: { agent: { id,
     name }, integration_label }`. Detach leaves the connection and grants.
   - `presence.deprovision` for such a presence carries no credential copy; the connector answers `ok`.
+  - **As built (P6-PING-1):** `channel_presences.connection_id` is `ON DELETE NO ACTION DEFERRABLE INITIALLY
+    DEFERRED` (a workspace delete removes connections before presences within one cascade). The connector's
+    `Presence` also carries `status_reason`. The probe's role refusal is the generic 403 `forbidden` (the attach and
+    reattach answer `presence_attach_owner_only`). `PATCH` is audited `channel_presence.update`. A presence whose
+    poll is `slowed` counts as `active` for host access, the write-back, the report and the inbox.
+  - **As built (security review, D-519(k)):** 422 `presence_connection_read_only` at attach, probe and reattach for
+    an organization connection whose limit is `read`; such a connection is offered by no presence option, is not
+    served to the host and takes no write-back.
 - C-1186 **Rotation write-back and the gateway's re-read** (P6-PING-1; D-494(c), (d)). `POST /v1/connector/credentials`
   accepts `target: { connection_id }`, `expected_version`, `credentials: { token }`, `expires_at?`; 403
   `credential_target_forbidden` unless an active presence on an integration this replica owns points at the
@@ -3191,17 +3225,32 @@ body. No route here is ever an agent tool.
   automatic`; critical audit `connection.credential_rotate` (actor kind `connector`; metadata ids, versions,
   `expires_at`); then `aurora_gateway_invalidate { scope: "connection", id }`. Gateway: an upstream `401` on a request
   injected from a `fields` connection whose `credentials_version` moved since it was cached → reload and retry once
-  (body held in full only); otherwise the `401` stands.
+  (body held in full only); otherwise the `401` stands. **As built (P6-PING-1):** `audit_log.actor_kind` gains
+  `connector`. The gateway holds a body in full when there is none, or when its **declared** size is at most the
+  gateway's condition-body limit (`CONDITION_BODY_BUFFER`, 256 KiB); a body of undeclared size, or a larger one,
+  streams and is not retried. The retry applies to a `fields` connect method without a refreshing token, with an
+  `active` connection, and never to a request that placed a credential in its URL (the response check's needles are
+  made from the first send), to a person-pinned server, to an upgrade, or to a request a transform or an
+  interception handles. **(Security review)** before the swap the connect method's `probe`, run with the new
+  token, must read the stored `account_metadata`: 422 `presence_account_mismatch` (another account, or no probe),
+  422 `credentials_invalid` (the platform refuses the token), 503 `credential_check_failed` (no answer); nothing
+  changes.
 - C-1187 **Token state, rotation settings and the expiry warning** (P6-PING-1, P6-PING-4; D-519(b), (f)).
   - `POST /v1/connector/presence-report { presence_id, token?: { expires_at: Timestamp | null, renewal: "automatic" |
-    "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" }, poll?: { state:
-    "normal" | "slowed", interval_secs: integer } }` → 200 `{ ok: true }`; 403 unless the presence is active on an
-    integration this replica owns; writes only on a change.
+    "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" | "unsaved_rotation" },
+    poll?: { state: "normal" | "slowed", interval_secs: integer } }` → 200 `{ ok: true }`; 403 unless the presence is
+    active on an integration this replica owns; writes only on a change. **`unsaved_rotation`** (P6-PING-1 review):
+    a new token was made and could not be stored, so the stored one has to be replaced now. `expires_at` is stored
+    as reported (never invented). Once reported, `renewal` and `renewal_reason` stay until a token is stored (the
+    write-back, or a person's reconnect, which clears every `token_*` value of the old token); later reports change
+    only `expires_at`.
   - Integration settings (connector fields): `poll_seconds` (30, 15–3600), `rotate_days_before` (30, 1–180),
     `token_lifetime_days` (365, 1–3650).
   - `Connection` (and the accounts list row, C-917) gains `token: { expires_at: Timestamp | null, renewal:
     "automatic" | "manual" | null, renewal_reason: string | null } | null` (null for a connection no presence ever
-    reported on) and `backs_presences: { id: Uuid, agent: { id: Uuid, name: string }, integration_label: string }[]`.
+    reported on) and `backs_presences: { id: Uuid, agent: { id: Uuid, name: string }, integration_label: string }[]`
+    (as built: only presences whose agent the caller may see, i.e. of a workspace the caller has access to; the
+    organization's owners and admins see all).
   - `Presence` gains `connection: { id: Uuid, label: string, scope: "workspace" | "organization" } | null`,
     `setup: Record<string, unknown> | null` and `poll: "normal" | "slowed"`.
   - Attention (C-1080): workspace kind `account_expiring` and organization kind `org_account_expiring`, open only,
@@ -3211,6 +3260,11 @@ body. No route here is ever an agent tool.
     expires." (several agents: "<n> agents stop …"); `action` "Replace token" for those who manage the account, else
     null and "Ask a workspace owner." / "Ask an organization admin.". One e-mail per expiry date
     (`token_expiry_notified_for`) to the same people, subject "The <Account> token expires on <date>".
+  - **The same items, at once, for `unsaved_rotation`**, whatever `token_expires_at` is (also none): title "The
+    <Account> token must be replaced", detail "A new token couldn't be saved. <Agent> stops answering on <host> when
+    its connector restarts. Paste a new token now." (several: "<n> agents stop …"). One e-mail, sent with the report
+    (the daily pass only if that failed to claim it), subject = the title, **until a token is stored**, however often
+    it is reported; the expiry warning and its e-mail do not also apply meanwhile.
 - C-1188 **GitLab connector manifest** (P6-PING-2): exactly as `26 §Manifest` (`package.id` `gitlab`, the capabilities,
   `instance_setup` `public_url` and `catchup_window_secs`, `integration_setup`, `presence_setup` with `connection: {
   app_id: "gitlab", method_id: "token", credential_field: "access_token", account_metadata: "username" }`, limits,

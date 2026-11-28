@@ -15016,6 +15016,15 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -15026,6 +15035,121 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/presences:probe": {
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The account a token reads, before the agent's own account is attached (C-1185; `can_own`).\nStores nothing and never echoes the token.",
+        "operationId": "probeAgentPresence",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbePresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceProbe"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -34898,6 +35022,101 @@
             "api_key": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Change a connection-backed presence's settings (the attach rule).",
+        "operationId": "patchPresence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Presence id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
       }
     },
     "/v1/presences/{id}/reattach": {
@@ -34942,6 +35161,15 @@
           },
           "401": {
             "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -46135,7 +46363,8 @@
           "levels",
           "health",
           "agents",
-          "can"
+          "can",
+          "backs_presences"
         ],
         "properties": {
           "agents": {
@@ -46153,6 +46382,13 @@
                 "type": "null"
               }
             ]
+          },
+          "backs_presences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackedPresence"
+            },
+            "description": "(C-1185) The chat presences that use this account."
           },
           "can": {
             "$ref": "#/components/schemas/AccountCan"
@@ -46238,6 +46474,17 @@
               "null"
             ],
             "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+          },
+          "token": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionToken",
+                "description": "(P6-PINGS, C-1187) An app account only: the expiry and renewal of a token that backs a\nchat presence; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "verification": {
             "oneOf": [
@@ -50354,6 +50601,17 @@
           "mode"
         ],
         "properties": {
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionInput",
+                "description": "(C-1185) The agent's account on a platform whose presence is backed by an app\nconnection: a pasted token (write-only) or an existing connection."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fields": {
             "type": [
               "object",
@@ -50367,12 +50625,30 @@
               "type": "string"
             }
           },
+          "grant": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceGrant",
+                "description": "(C-1185) The agent's access to the account's app, given with the attach."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "integration_id": {
             "type": "string",
             "format": "uuid"
           },
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
+          },
+          "setup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "(C-1185) The non-secret presence settings (e.g. the projects to watch)."
           }
         }
       },
@@ -50667,7 +50943,9 @@
           "broken_account",
           "agent_cannot_answer",
           "my_request",
-          "template_update"
+          "template_update",
+          "account_expiring",
+          "org_account_expiring"
         ]
       },
       "AttentionLevel": {
@@ -50896,6 +51174,27 @@
         },
         "additionalProperties": false
       },
+      "BackedPresence": {
+        "type": "object",
+        "description": "(C-1187) A chat presence that uses this connection's token.",
+        "required": [
+          "id",
+          "agent",
+          "integration_label"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/BackingAgent"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "integration_label": {
+            "type": "string"
+          }
+        }
+      },
       "BackfillResult": {
         "type": "object",
         "description": "What a backfill did: grants written, and grants that already existed or were refused\n(an unusable credential, or an app that allows only custom access).",
@@ -50933,6 +51232,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "BackingAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "BatchDecided": {
         "type": "object",
@@ -51400,6 +51715,10 @@
                 "type": "null"
               }
             ]
+          },
+          "sso_username_seen": {
+            "type": "boolean",
+            "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
           },
           "status": {
             "$ref": "#/components/schemas/IntegrationStatus"
@@ -52254,7 +52573,8 @@
           "access",
           "created_at",
           "updated_at",
-          "injecting"
+          "injecting",
+          "backs_presences"
         ],
         "properties": {
           "access": {
@@ -52266,6 +52586,13 @@
           },
           "app_version": {
             "type": "string"
+          },
+          "backs_presences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackedPresence"
+            },
+            "description": "(C-1185) The chat presences that use this connection: it cannot be removed while any\ndoes."
           },
           "connect_method": {
             "type": [
@@ -52404,6 +52731,17 @@
               "null"
             ]
           },
+          "token": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionToken",
+                "description": "(C-1187) The expiry and renewal of a token that backs a chat presence; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -52516,6 +52854,39 @@
           }
         ],
         "description": "A connection grant seen from the connection (FIX-020, C-504)."
+      },
+      "ConnectionScope": {
+        "type": "string",
+        "enum": [
+          "workspace",
+          "organization"
+        ]
+      },
+      "ConnectionToken": {
+        "type": "object",
+        "description": "(P6-PINGS, C-1187) What the connector of a presence this connection backs reported about its\ntoken.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "renewal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`automatic` | `manual`; null when not known."
+          },
+          "renewal_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "ConnectorAdmin": {
         "type": "object",
@@ -63400,7 +63771,8 @@
                 "levels",
                 "health",
                 "agents",
-                "can"
+                "can",
+                "backs_presences"
               ],
               "properties": {
                 "agents": {
@@ -63418,6 +63790,13 @@
                       "type": "null"
                     }
                   ]
+                },
+                "backs_presences": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackedPresence"
+                  },
+                  "description": "(C-1185) The chat presences that use this account."
                 },
                 "can": {
                   "$ref": "#/components/schemas/AccountCan"
@@ -63503,6 +63882,17 @@
                     "null"
                   ],
                   "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+                },
+                "token": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectionToken",
+                      "description": "(P6-PINGS, C-1187) An app account only: the expiry and renewal of a token that backs a\nchat presence; null otherwise."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "verification": {
                   "oneOf": [
@@ -64555,6 +64945,10 @@
                     }
                   ]
                 },
+                "sso_username_seen": {
+                  "type": "boolean",
+                  "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
+                },
                 "status": {
                   "$ref": "#/components/schemas/IntegrationStatus"
                 },
@@ -64611,7 +65005,8 @@
                 "access",
                 "created_at",
                 "updated_at",
-                "injecting"
+                "injecting",
+                "backs_presences"
               ],
               "properties": {
                 "access": {
@@ -64623,6 +65018,13 @@
                 },
                 "app_version": {
                   "type": "string"
+                },
+                "backs_presences": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackedPresence"
+                  },
+                  "description": "(C-1185) The chat presences that use this connection: it cannot be removed while any\ndoes."
                 },
                 "connect_method": {
                   "type": [
@@ -64759,6 +65161,17 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "token": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectionToken",
+                      "description": "(C-1187) The expiry and renewal of a token that backs a chat presence; null otherwise."
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "updated_at": {
@@ -68627,6 +69040,18 @@
           }
         }
       },
+      "PatchPresenceRequest": {
+        "type": "object",
+        "description": "`PATCH /v1/presences/{id}`.",
+        "required": [
+          "setup"
+        ],
+        "properties": {
+          "setup": {
+            "type": "object"
+          }
+        }
+      },
       "PatchPreviewShareRequest": {
         "type": "object",
         "properties": {
@@ -70470,12 +70895,24 @@
           "tenant_label",
           "mode",
           "status",
-          "created_at"
+          "created_at",
+          "poll"
         ],
         "properties": {
           "agent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionRef",
+                "description": "(C-1185) The app connection whose token the presence uses; null for any other presence."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connector_id": {
             "type": "string"
@@ -70501,6 +70938,17 @@
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
           },
+          "poll": {
+            "$ref": "#/components/schemas/PresencePoll",
+            "description": "(C-1187) `slowed` while its polling was slowed to keep within the platform's limits."
+          },
+          "setup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "(C-1185) Its non-secret settings."
+          },
           "status": {
             "$ref": "#/components/schemas/PresenceStatus"
           },
@@ -70512,6 +70960,119 @@
           },
           "tenant_label": {
             "type": "string"
+          }
+        }
+      },
+      "PresenceCandidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "scope"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConnectionScope"
+          }
+        }
+      },
+      "PresenceConnectionInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "connection_id"
+            ],
+            "properties": {
+              "connection_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "`{ \"token\": … }` or `{ \"connection_id\": … }`. The token is never returned or logged."
+      },
+      "PresenceConnectionRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConnectionScope"
+          }
+        }
+      },
+      "PresenceConnectionSpec": {
+        "type": "object",
+        "description": "(C-1182) The app connection a dedicated presence on this integration is backed by.",
+        "required": [
+          "app_id",
+          "app_name",
+          "method_id",
+          "candidates"
+        ],
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_name": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceCandidate"
+            },
+            "description": "Existing connections the caller may give for this server."
+          },
+          "method_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PresenceGrant": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/Level"
           }
         }
       },
@@ -70546,12 +71107,31 @@
           "tenant_label",
           "modes",
           "presence_setup",
-          "attached"
+          "attached",
+          "can_attach"
         ],
         "properties": {
           "attached": {
             "type": "boolean",
             "description": "The agent already has a presence on this integration."
+          },
+          "can_attach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceMode"
+            },
+            "description": "(C-1182) The modes the caller may attach: a dedicated presence needs `can_own`."
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionSpec",
+                "description": "(C-1182) The app connection a dedicated presence here is backed by, with the\nconnections the caller may give; null for any other platform."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connector_id": {
             "type": "string"
@@ -70588,6 +71168,43 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PresenceOption"
+            }
+          }
+        }
+      },
+      "PresencePoll": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "slowed"
+        ]
+      },
+      "PresenceProbe": {
+        "type": "object",
+        "required": [
+          "account",
+          "choices",
+          "warnings"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ProbedAccount"
+          },
+          "choices": {
+            "type": "object",
+            "description": "Per setup field that declares `choices: \"from_validate\"` (e.g. `projects`)."
+          },
+          "token_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -71015,6 +71632,38 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ProbePresenceRequest": {
+        "type": "object",
+        "description": "`POST /v1/agents/{agent}/presences:probe`.",
+        "required": [
+          "integration_id",
+          "connection"
+        ],
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/PresenceConnectionInput"
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ProbedAccount": {
+        "type": "object",
+        "required": [
+          "handle",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
           }
         }
       },

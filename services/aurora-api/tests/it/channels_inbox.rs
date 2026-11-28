@@ -21,6 +21,10 @@ use uuid::Uuid;
 #[path = "narration.rs"]
 mod narration;
 
+// P6-PING-1: issue trackers as channels, and the rules every platform shares (same world).
+#[path = "channels_open_spaces.rs"]
+mod open_spaces;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",
@@ -59,6 +63,15 @@ async fn world() -> W {
 }
 
 async fn world_with(config: Value) -> W {
+    let caps: serde_json::Map<String, Value> = ALL_CAPS
+        .iter()
+        .map(|c| ((*c).to_owned(), json!(true)))
+        .collect();
+    world_caps(config, Value::Object(caps)).await
+}
+
+/// A world whose connector declares exactly `caps`.
+async fn world_caps(config: Value, caps: Value) -> W {
     let h = Harness::new().await;
     let root = h.user("root@x.io", true).await;
     let admin = cookie(&h.good_session(root).await.1);
@@ -82,10 +95,6 @@ async fn world_with(config: Value) -> W {
         .await;
     assert_eq!(s, 201, "{v}");
     let tok = v["token"].as_str().unwrap().to_owned();
-    let caps: serde_json::Map<String, Value> = ALL_CAPS
-        .iter()
-        .map(|c| ((*c).to_owned(), json!(true)))
-        .collect();
     let m = json!({
         "package": {"id": "fake", "version": "1.0.0", "contract": 1, "publisher": "acme"},
         "about": {"name": "Fake"},
@@ -1101,17 +1110,31 @@ async fn mid_thread_mention_adds_untrusted_context_block() {
     );
     assert!(!t.contains('\u{202e}'), "bidi controls are stripped");
     assert!(t.ends_with("what do you think"));
-    // Not asked again for a thread that is already linked.
+    // (P6-PINGS, D-519(e), C-1181) A later turn of the thread reads once more, only what was
+    // written after the message that was answered.
     w.finish("done", None, None).await;
-    let n = w
-        .count("SELECT count(*) FROM channel_ops WHERE kind='history.read'")
-        .await;
-    w.post(w.integ, "e2", chan("U1", "and now", Some("T0"), true))
-        .await;
+    w.send(
+        w.integ,
+        "e2",
+        "message.posted",
+        chan("U1", "and now", Some("T0"), true),
+    )
+    .await;
+    tokio::join!(
+        w.run(),
+        w.serve(1, |op| {
+            assert_eq!(op["kind"], "history.read");
+            assert_eq!(op["payload"]["after"], "m-what do you think");
+            // Up to the tag: what is written after it is no "earlier message".
+            assert_eq!(op["payload"]["before"], "m-and now");
+            (None, json!({"outcome": "ok", "data": {"messages": []}}))
+        })
+    );
+    assert_eq!(w.outcome("e2").await["result"], "turn_created");
     assert_eq!(
         w.count("SELECT count(*) FROM channel_ops WHERE kind='history.read'")
             .await,
-        n
+        2
     );
 }
 
@@ -1679,7 +1702,7 @@ async fn mirror_clears_placeholder_and_status() {
             .await
             .unwrap();
     assert_eq!(st, "dropped");
-    // Placeholder posted: deleted once the answer is out.
+    // Placeholder posted: with `edits` it becomes the answer (C-1181), and is not deleted.
     w.post(i, "p2", {
         let mut p = dm("U1", "q2", "B1");
         p["message_ref"] = json!("m2");
@@ -1691,9 +1714,43 @@ async fn mirror_clears_placeholder_and_status() {
         (None, json!({"outcome": "ok", "data": {"message_ref": if working { "PH1" } else { "A1" }, "thread_ref": ""}}))
     }).await;
     w.finish("done", Some("slow"), None).await;
+    let edits = w.ops("message.update").await;
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0]["message_ref"], "PH1");
+    assert_eq!(edits[0]["content"]["text"], "slow");
+    assert!(w.ops("message.delete").await.is_empty());
+    // Without `edits` a posted placeholder is deleted once the answer is out.
+    sqlx::query(
+        "UPDATE channel_integrations SET config = jsonb_set(config, '{_capabilities,edits}', 'false') WHERE id=$1",
+    )
+    .bind(i)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    w.serve(1, |_| {
+        (
+            None,
+            json!({"outcome": "ok", "data": {"message_ref": "A1", "thread_ref": ""}}),
+        )
+    })
+    .await;
+    w.post(i, "p3", {
+        let mut p = dm("U1", "q3", "B1");
+        p["message_ref"] = json!("m3");
+        p
+    })
+    .await;
+    w.serve(1, |_| {
+        (
+            None,
+            json!({"outcome": "ok", "data": {"message_ref": "PH2", "thread_ref": ""}}),
+        )
+    })
+    .await;
+    w.finish("done", Some("again"), None).await;
     let del = w.ops("message.delete").await;
     assert_eq!(del.len(), 1);
-    assert_eq!(del[0]["message_ref"], "PH1");
+    assert_eq!(del[0]["message_ref"], "PH2");
 }
 
 // ------------------------------------------- FIX-158: the receipt lives until the answer posts

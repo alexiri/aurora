@@ -178,6 +178,106 @@ pub async fn org_accounts_needing_attention<'e, E: PgExecutor<'e>>(
     candidates(exec, org, None, limit).await
 }
 
+/// How long before a token expires its account needs attention (C-1187).
+pub const TOKEN_WARNING_DAYS: i32 = 14;
+
+/// (C-1187) A token that backs a chat presence and needs a person: it is not renewed
+/// automatically and expires soon, or it has to be replaced now (`replace_since`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ExpiringTokenRow {
+    pub id: Uuid,
+    pub name: String,
+    /// The date the platform gave, if any.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Since when a rotation that could not be stored has left the stored token to be replaced,
+    /// whatever its date.
+    pub replace_since: Option<DateTime<Utc>>,
+    /// How many agents use it, and one of them.
+    pub agents: i64,
+    pub agent: String,
+    /// The tracker it is used on.
+    pub host: String,
+}
+
+/// The tokens needing a person among the workspace's own accounts (`workspace`), or the
+/// organization's (`None`): those to replace now first, then the expiring ones, soonest first.
+pub async fn expiring_tokens<'e, E: PgExecutor<'e>>(
+    exec: E,
+    org: Uuid,
+    workspace: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<ExpiringTokenRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT c.id, c.label AS name, c.token_expires_at AS expires_at, \
+                c.token_unsaved_at AS replace_since, \
+                count(DISTINCT p.agent_id) AS agents, min(a.name) AS agent, \
+                min(i.tenant_label) AS host \
+           FROM app_connections c \
+           JOIN channel_presences p ON p.connection_id = c.id \
+           JOIN agents a ON a.id = p.agent_id \
+           JOIN channel_integrations i ON i.id = p.integration_id \
+          WHERE c.org_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2 AND c.status = 'active' \
+            AND (c.token_unsaved_at IS NOT NULL \
+                 OR (c.token_renewal IS DISTINCT FROM 'automatic' AND c.token_expires_at > now() \
+                     AND c.token_expires_at <= now() + make_interval(days => $3))) \
+          GROUP BY c.id \
+          ORDER BY (c.token_unsaved_at IS NULL), c.token_expires_at, c.id LIMIT $4",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(TOKEN_WARNING_DAYS)
+    .bind(limit)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// A warning this call claimed (the e-mail goes once per expiry date).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ClaimedExpiry {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+}
+
+/// Claims every due expiry warning not yet sent for its current expiry date: one `UPDATE`, so
+/// two replicas never both get a row.
+pub async fn claim_expiry_notices<'e, E: PgExecutor<'e>>(
+    exec: E,
+) -> Result<Vec<ClaimedExpiry>, DbError> {
+    Ok(sqlx::query_as(
+        "UPDATE app_connections c SET token_expiry_notified_for = c.token_expires_at \
+          WHERE c.status = 'active' AND c.token_renewal IS DISTINCT FROM 'automatic' \
+            AND c.token_unsaved_at IS NULL \
+            AND c.token_expires_at > now() \
+            AND c.token_expires_at <= now() + make_interval(days => $1) \
+            AND c.token_expiry_notified_for IS DISTINCT FROM c.token_expires_at \
+            AND EXISTS (SELECT 1 FROM channel_presences p WHERE p.connection_id = c.id) \
+         RETURNING c.id, c.org_id, c.workspace_id",
+    )
+    .bind(TOKEN_WARNING_DAYS)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// Claims the "replace this token now" notices not yet sent (of `only`, when given): one
+/// `UPDATE`, one claim until a new token is stored, however often the connector reports it.
+pub async fn claim_replace_notices<'e, E: PgExecutor<'e>>(
+    exec: E,
+    only: Option<Uuid>,
+) -> Result<Vec<ClaimedExpiry>, DbError> {
+    Ok(sqlx::query_as(
+        "UPDATE app_connections c SET token_unsaved_notified_at = now() \
+          WHERE c.status = 'active' AND c.token_unsaved_at IS NOT NULL \
+            AND c.token_unsaved_notified_at IS NULL \
+            AND ($1::uuid IS NULL OR c.id = $1) \
+            AND EXISTS (SELECT 1 FROM channel_presences p WHERE p.connection_id = c.id) \
+         RETURNING c.id, c.org_id, c.workspace_id",
+    )
+    .bind(only)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// `workspace = None` matches no workspace row (`= NULL` is never true).
 async fn candidates<'e, E: PgExecutor<'e>>(
     exec: E,

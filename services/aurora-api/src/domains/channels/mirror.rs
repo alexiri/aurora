@@ -107,6 +107,7 @@ async fn mirror(
         return Ok(());
     };
     let target = send::space_target(&link.space_ref, &link.thread_ref);
+    let reply = reply_of(t, &link, proactive);
 
     // The working indicator goes first, so the platform never shows "typing" under the answer.
     clear_working(conn, t.id).await?;
@@ -119,6 +120,7 @@ async fn mirror(
 
     // (FIX-158, D-319) The receipt stays until this thread link gets the answer or the failure
     // line; aborted turns only clear their own.
+    let own = t.source_event_id.as_deref().filter(|_| !proactive);
     let mut posted = false;
     if t.status != "aborted" {
         let shared = matches!(sender, Sender::Shared(_));
@@ -148,9 +150,11 @@ async fn mirror(
             if let Some(a) = &attribution {
                 text = format!("{a}\n\n{text}");
             }
-            send::post(
+            first_post(
                 conn,
                 &ctx,
+                t.id,
+                own,
                 send::Post {
                     sender: sender.clone(),
                     target: target.clone(),
@@ -158,6 +162,7 @@ async fn mirror(
                     files: Vec::new(),
                     ephemeral_to: None,
                     dedupe: format!("answer:{}", t.id),
+                    reply: reply.clone(),
                 },
             )
             .await?;
@@ -171,11 +176,12 @@ async fn mirror(
                 &target,
                 attribution.as_deref(),
                 external_url,
+                reply.as_ref(),
+                own,
             )
             .await?;
         }
     }
-    let own = t.source_event_id.as_deref().filter(|_| !proactive);
     if posted {
         let reason = if t.status == "failed" {
             "failed"
@@ -208,6 +214,35 @@ async fn mirror(
     }
     thread_links::bump_revision(&mut *conn, link.id).await?;
     Ok(())
+}
+
+/// (C-1181) What a turn's answer, failure line and attachments reply to: the message that
+/// started the turn **in this thread link**, from the turn's door (never from text). A doorless
+/// turn's post replies to nothing. In a group thread the speaker's handle goes with it, for a
+/// platform that cannot reply inside a discussion.
+fn reply_of(
+    t: &TurnRow,
+    link: &thread_links::ThreadLinkRow,
+    proactive: bool,
+) -> Option<send::ReplyTo> {
+    if proactive {
+        return None;
+    }
+    reply_to_door(&t.door, &link.kind)
+}
+
+/// What a post of the turn behind `door` replies to, in a thread link of `kind`.
+pub(super) fn reply_to_door(door: &Value, kind: &str) -> Option<send::ReplyTo> {
+    let text = |k: &str| {
+        door.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Some(send::ReplyTo {
+        message_ref: text("ref")?,
+        speaker_handle: text("speaker_handle").filter(|_| kind == "group"),
+    })
 }
 
 /// (P5-UX-17, C-984) An agent asked for an app in a conversation that is mirrored to a chat
@@ -285,6 +320,7 @@ async fn access_request_line(
             content: Content::platform(&text),
             files: Vec::new(),
             ephemeral_to: None,
+            reply: None,
             dedupe: format!("access-request:{request_id}"),
         },
     )
@@ -346,6 +382,7 @@ async fn platform_note(
             content: Content::platform(text),
             files: Vec::new(),
             ephemeral_to: None,
+            reply: None,
             dedupe: dedupe.to_owned(),
         },
     )
@@ -560,6 +597,7 @@ pub async fn sweep_orphan_receipts(pool: &sqlx::PgPool) -> Result<usize, ApiErro
 }
 
 /// Posts the turn's answer chunks and files; `true` when anything was posted.
+#[allow(clippy::too_many_arguments)]
 async fn post_answer(
     conn: &mut PgConnection,
     ctx: &Ctx,
@@ -568,6 +606,8 @@ async fn post_answer(
     target: &Target,
     attribution: Option<&str>,
     external_url: &str,
+    reply: Option<&send::ReplyTo>,
+    own: Option<&str>,
 ) -> Result<bool, ApiError> {
     let texts = transcript::answer_texts(&mut *conn, t.conversation_id, t.id).await?;
     let answer = texts.join("\n\n");
@@ -587,27 +627,28 @@ async fn post_answer(
                 Content::platform(a).text.unwrap_or_default()
             );
         }
-        send::post(
-            conn,
-            ctx,
-            send::Post {
-                sender: sender.clone(),
-                target: target.clone(),
-                content: Content {
-                    text: Some(text),
-                    card: None,
-                    narration: None,
-                },
-                files: Vec::new(),
-                ephemeral_to: None,
-                dedupe: if n == 0 {
-                    format!("answer:{}", t.id)
-                } else {
-                    format!("answer:{}:{n}", t.id)
-                },
+        let post = send::Post {
+            sender: sender.clone(),
+            target: target.clone(),
+            content: Content {
+                text: Some(text),
+                card: None,
+                narration: None,
             },
-        )
-        .await?;
+            files: Vec::new(),
+            ephemeral_to: None,
+            reply: reply.cloned(),
+            dedupe: if n == 0 {
+                format!("answer:{}", t.id)
+            } else {
+                format!("answer:{}:{n}", t.id)
+            },
+        };
+        if n == 0 {
+            first_post(conn, ctx, t.id, own, post).await?;
+        } else {
+            send::post(conn, ctx, post).await?;
+        }
     }
     // Files from `send_file` follow the answer.
     let files = attachments::out_for_turn(&mut *conn, t.id).await?;
@@ -644,11 +685,58 @@ async fn post_answer(
             content: Content::platform(&text),
             files: out,
             ephemeral_to: None,
+            reply: reply.cloned(),
             dedupe: format!("answer-files:{}", t.id),
         },
     )
     .await?;
     Ok(true)
+}
+
+/// The first thing a turn says in its thread, the answer's first part or the failure line
+/// (C-1181). Where the platform has `edits` and the turn's "Working…" placeholder is posted, the
+/// placeholder is edited into it (it keeps what it was created with: where it replies and who
+/// may see it) and stops being a receipt. A placeholder that is not posted is left to
+/// [`clear_receipt`] and this is an ordinary post.
+async fn first_post(
+    conn: &mut PgConnection,
+    ctx: &Ctx,
+    turn: uuid::Uuid,
+    own: Option<&str>,
+    post: send::Post,
+) -> Result<(), ApiError> {
+    if let Some(event_id) = own
+        && ctx.caps.has(&aurora_channels::Capability::Edits)
+        && let Some(op) =
+            channel_ops::by_dedupe_key(&mut *conn, &format!("placeholder:{event_id}")).await?
+        && op.status == "done"
+        && op.integration_id == Some(ctx.id())
+        && let Some(message) = op
+            .result
+            .as_ref()
+            .and_then(|r| r.get("message_ref"))
+            .and_then(Value::as_str)
+        && let Some(space) = op
+            .payload
+            .pointer("/target/space_ref")
+            .and_then(Value::as_str)
+    {
+        // A failed edit must not lose what it carried (a person may delete the comment).
+        send::edit_into(
+            conn,
+            ctx,
+            post,
+            space,
+            message,
+            format!("answer-repost:{turn}"),
+        )
+        .await?;
+        let answered = format!("placeholder-answered:{event_id}");
+        channel_ops::set_dedupe_key(&mut *conn, op.id, &answered).await?;
+        return Ok(());
+    }
+    send::post(conn, ctx, post).await?;
+    Ok(())
 }
 
 /// Removes whatever receipt the inbox left: the reaction, the native status, or the

@@ -1,13 +1,14 @@
 //! Outbound helpers of the inbox, commands and mirror: the integration's effective
 //! capabilities and typed operation builders (docs/13 §4.2, §4.5).
 
-use crate::domains::channels::capability_enabled;
+use crate::domains::channels::{capability_enabled, has_dm};
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, CapabilitySet, Content};
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_protocol::connector::{
-    MessagePostOp, OutFile, ReactionOp, Sender, Space, StatusOp, Target,
+    MentionSpeaker, MessagePostOp, MessageUpdateOp, OutFile, ReactionOp, Sender, Space, StatusOp,
+    Target,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -55,6 +56,26 @@ impl Ctx {
 
     pub fn id(&self) -> Uuid {
         self.integ.id
+    }
+
+    /// (C-1182) A private channel to a person (direct message or ephemeral post).
+    pub fn has_dm(&self) -> bool {
+        has_dm(self.manifest.as_ref(), &self.integ.config)
+    }
+
+    /// (C-1182) Anyone on the platform can write where the agent is tagged.
+    pub fn open_spaces(&self) -> bool {
+        capability_enabled(self.manifest.as_ref(), &self.integ.config, "open_spaces")
+    }
+
+    /// The thread a message belongs to: collapsed without `threads`, except in open spaces,
+    /// where the connector always sends the item (C-1181).
+    pub fn thread_of<'a>(&self, thread_ref: &'a str) -> &'a str {
+        if self.open_spaces() {
+            thread_ref
+        } else {
+            self.caps.thread_ref(thread_ref)
+        }
     }
 
     fn shared_field(&self, key: &str) -> Option<String> {
@@ -115,23 +136,61 @@ pub struct Post {
     pub files: Vec<OutFile>,
     pub ephemeral_to: Option<String>,
     pub dedupe: String,
+    /// (C-1181) Set on a turn's answer, failure line and frozen line.
+    pub reply: Option<ReplyTo>,
+}
+
+/// (C-1181) The message a post answers: the event that started the turn in the same thread link
+/// (never taken from text) and, where the connector cannot reply inside a discussion, whom to
+/// mention first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub message_ref: String,
+    pub speaker_handle: Option<String>,
 }
 
 fn to_value<T: serde::Serialize>(v: &T) -> Result<Value, ApiError> {
     serde_json::to_value(v).map_err(|e| ApiError::internal(e.to_string()))
 }
 
-/// Queue a `message.post` (the op engine stamps `op_marker` with the op id).
-pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, ApiError> {
-    let payload = to_value(&MessagePostOp {
-        target: p.target,
+/// The wire form of `p`.
+fn post_payload(p: &Post) -> Result<Value, ApiError> {
+    let (reply_to, mention_speaker) = match &p.reply {
+        Some(r) => (
+            Some(r.message_ref.clone()),
+            r.speaker_handle
+                .clone()
+                .map(|handle| MentionSpeaker { handle }),
+        ),
+        None => (None, None),
+    };
+    to_value(&MessagePostOp {
+        reply_to,
+        mention_speaker,
+        target: p.target.clone(),
         sender: p.sender.clone(),
         content: to_value(&p.content)?,
-        files: p.files,
-        ephemeral_to: p.ephemeral_to,
+        files: p.files.clone(),
+        ephemeral_to: p.ephemeral_to.clone(),
         op_marker: String::new(),
         user_footer: None,
-    })?;
+    })
+}
+
+/// Queue a `message.post` (the op engine stamps `op_marker` with the op id).
+///
+/// (C-1182) What is for one person (a direct message, an ephemeral post) is not sent where the
+/// platform has no private channel: `None`, nothing queued. Every such post comes through here.
+pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Option<Uuid>, ApiError> {
+    let for_one_person = matches!(p.target, Target::User { .. }) || p.ephemeral_to.is_some();
+    if for_one_person && !ctx.has_dm() {
+        tracing::debug!(
+            integration_id = %ctx.id(),
+            "a message for one person is not sent: this platform has no private channel"
+        );
+        return Ok(None);
+    }
+    let payload = post_payload(&p)?;
     ops::enqueue(
         conn,
         NewOp {
@@ -144,6 +203,28 @@ pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, A
         },
     )
     .await
+    .map(Some)
+}
+
+/// Queue `p` as an edit of the message `message_ref` in `space_ref`. The op keeps the whole post
+/// ([`ops::REPOST_KEY`], never handed to the connector): if the edit fails, it is posted anew
+/// under `repost_dedupe`, with the same target and `reply_to`.
+pub async fn edit_into(
+    conn: &mut PgConnection,
+    ctx: &Ctx,
+    p: Post,
+    space_ref: &str,
+    message_ref: &str,
+    repost_dedupe: String,
+) -> Result<Uuid, ApiError> {
+    let mut payload = to_value(&MessageUpdateOp {
+        space_ref: space_ref.to_owned(),
+        message_ref: message_ref.to_owned(),
+        sender: p.sender.clone(),
+        content: to_value(&p.content)?,
+    })?;
+    payload[ops::REPOST_KEY] = json!({"dedupe_key": repost_dedupe, "post": post_payload(&p)?});
+    enqueue_kind(conn, ctx, "message.update", &p.sender, payload, p.dedupe).await
 }
 
 /// A platform-voice message in the thread everybody sees.
@@ -155,7 +236,7 @@ pub async fn say(
     thread_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     post(
         conn,
         ctx,
@@ -166,9 +247,11 @@ pub async fn say(
             files: Vec::new(),
             ephemeral_to: None,
             dedupe,
+            reply: None,
         },
     )
     .await
+    .map(|_| ())
 }
 
 /// What a private notice sent as a DM says about the space it concerns (docs/13 §4.5), or
@@ -200,7 +283,7 @@ pub async fn private(
     user_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     use aurora_channels::capability::PrivateNotice;
     let (target, ephemeral_to, text) = match ctx.caps.private_notice() {
         PrivateNotice::Ephemeral => (
@@ -229,12 +312,14 @@ pub async fn private(
             files: Vec::new(),
             ephemeral_to,
             dedupe,
+            reply: None,
         },
     )
     .await
+    .map(|_| ())
 }
 
-/// A DM to a person regardless of capabilities.
+/// A DM to a person (nothing where the platform has no private channel, see [`post`]).
 pub async fn direct(
     conn: &mut PgConnection,
     ctx: &Ctx,
@@ -242,7 +327,7 @@ pub async fn direct(
     user_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     post(
         conn,
         ctx,
@@ -255,9 +340,11 @@ pub async fn direct(
             files: Vec::new(),
             ephemeral_to: None,
             dedupe,
+            reply: None,
         },
     )
     .await
+    .map(|_| ())
 }
 
 async fn enqueue_kind(
@@ -282,7 +369,7 @@ async fn enqueue_kind(
     .await
 }
 
-/// `reaction.add` / `reaction.remove` with the neutral emoji name.
+/// `reaction.add` / `reaction.remove` of the seen receipt (`eyes`).
 pub async fn reaction(
     conn: &mut PgConnection,
     ctx: &Ctx,
@@ -292,11 +379,36 @@ pub async fn reaction(
     message_ref: &str,
     dedupe: String,
 ) -> Result<Uuid, ApiError> {
+    reaction_named(
+        conn,
+        ctx,
+        kind,
+        sender,
+        space_ref,
+        message_ref,
+        "eyes",
+        dedupe,
+    )
+    .await
+}
+
+/// `reaction.add` / `reaction.remove` with a neutral emoji name.
+#[allow(clippy::too_many_arguments)]
+pub async fn reaction_named(
+    conn: &mut PgConnection,
+    ctx: &Ctx,
+    kind: &str,
+    sender: &Sender,
+    space_ref: &str,
+    message_ref: &str,
+    emoji: &str,
+    dedupe: String,
+) -> Result<Uuid, ApiError> {
     let payload = to_value(&ReactionOp {
         space_ref: space_ref.to_owned(),
         message_ref: message_ref.to_owned(),
         sender: sender.clone(),
-        emoji: "eyes".to_owned(),
+        emoji: emoji.to_owned(),
     })?;
     enqueue_kind(conn, ctx, kind, sender, payload, dedupe).await
 }

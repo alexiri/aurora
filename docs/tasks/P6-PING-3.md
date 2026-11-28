@@ -68,6 +68,13 @@ Read first:
   - create first: `POST /rest/pat/latest/tokens` with the current token;
   - write back;
   - delete the old token only after the write-back is stored;
+  - **Rotation order** (security review of P6-PING-1): create the new token first, and revoke the old one only after
+    the write-back returns `200`; then a `503 credential_check_failed` can never leave the agent without a working
+    token;
+  - **A renamed account** (security review of P6-PING-1): if a rotation's write-back answers
+    `422 presence_account_mismatch` (renamed after the attach), delete the **new** token, keep the old one, and
+    `presence-report` `renewal: "manual"`, `reason: "failed"` with the **old** token's `expires_at`, so the expiry
+    warning fires;
   - on a conflict, delete the **new** token;
   - `refused` and `no_expiry` reports;
   - the token never logged.

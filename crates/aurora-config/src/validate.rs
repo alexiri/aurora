@@ -2420,6 +2420,18 @@ fn check_role_mappings(c: &mut Ctx, prefix: &str, p: &OidcProvider) {
     if !matches!(p.group_claim_source.as_str(), "" | "id_token" | "userinfo") {
         c.err(k("group_claim_source"), "must be id_token or userinfo");
     }
+    // (P6-PINGS, D-519(g)) The SSO username's claim follows the same path rule.
+    if let Some(uc) = &p.username_claim
+        && (uc.is_empty()
+            || uc.len() > 200
+            || uc.split('.').any(str::is_empty)
+            || uc.contains(char::is_whitespace))
+    {
+        c.err(
+            k("username_claim"),
+            "must be a claim name such as `preferred_username` or `cern_upn`",
+        );
+    }
     if !p.role_mappings.is_empty() && p.role_claim.is_none() {
         c.err(k("role_claim"), "required when role_mappings is set");
     }

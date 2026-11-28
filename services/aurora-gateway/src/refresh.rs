@@ -33,8 +33,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
-const STRIPES: usize = 64;
-const LOCK_POLL: Duration = Duration::from_millis(25);
 /// The wall clock of one token endpoint call.
 pub const TOKEN_CALL_WALL: Duration = Duration::from_secs(15);
 const DEFAULT_LIFETIME_SECS: i64 = 3600;
@@ -71,7 +69,8 @@ pub struct TokenManager {
     /// How often a refused token endpoint is logged, per host.
     refused_log: LogThrottle,
     minter: Option<Arc<dyn Minter>>,
-    stripes: Vec<tokio::sync::Mutex<()>>,
+    /// The connection credential lock, shared with the API's connector write-back.
+    locks: aurora_db::locks::RefreshLocks,
     lock_wait: Duration,
     margin: Duration,
     /// (RFE-014) A refresh needs Postgres: it is refused at once while that is unreachable.
@@ -96,7 +95,7 @@ impl TokenManager {
             upstream,
             refused_log: LogThrottle::default(),
             minter,
-            stripes: (0..STRIPES).map(|_| tokio::sync::Mutex::new(())).collect(),
+            locks: aurora_db::locks::RefreshLocks::new(),
             lock_wait: REFRESH_LOCK_WAIT,
             margin: REFRESH_MARGIN,
             health: None,
@@ -184,29 +183,15 @@ impl TokenManager {
     }
 
     async fn run(&self, job: Job) -> Result<ConnCand, RefreshError> {
-        let id = job.conn.id;
-        let stripe = &self.stripes[(id.as_u128() % STRIPES as u128) as usize];
-        let _local = stripe.lock().await;
-        let mut pg = self
-            .pool
-            .acquire()
+        let lock = self
+            .locks
+            .acquire(&self.pool, job.conn.id, self.lock_wait)
             .await
-            .map_err(|_| RefreshError::Unavailable)?;
-        let deadline = tokio::time::Instant::now() + self.lock_wait;
-        loop {
-            match repo::try_refresh_lock(&mut pg, id).await {
-                Ok(true) => break,
-                Ok(false) if tokio::time::Instant::now() < deadline => {
-                    tokio::time::sleep(LOCK_POLL).await;
-                }
-                _ => return Err(RefreshError::Unavailable),
-            }
-        }
+            .ok()
+            .flatten()
+            .ok_or(RefreshError::Unavailable)?;
         let out = self.locked(&job).await;
-        if !matches!(repo::refresh_unlock(&mut pg, id).await, Ok(true)) {
-            // Never return a connection that may still hold the session lock to the pool.
-            drop(pg.detach());
-        }
+        lock.release().await;
         out
     }
 

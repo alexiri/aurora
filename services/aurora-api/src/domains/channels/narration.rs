@@ -247,7 +247,9 @@ async fn target_of(conn: &mut PgConnection, t: &TurnRow) -> Result<Option<Target
     let Some(ctx) = ctx_of(conn, link.integration_id).await? else {
         return Ok(None);
     };
-    if !ctx.caps.has(&aurora_channels::Capability::Edits) {
+    // (D-495(d), D-519(e)) Never where the platform's posts are a permanent record people are
+    // notified about (`open_spaces`): a step list edited many times is noise there.
+    if !ctx.caps.has(&aurora_channels::Capability::Edits) || ctx.open_spaces() {
         return Ok(None);
     }
     let Ok(sender) = serde_json::from_value::<Sender>(link.sender.clone()) else {
@@ -310,6 +312,7 @@ pub async fn start(conn: &mut PgConnection, t: &TurnRow) -> Result<(), ApiError>
             files: Vec::new(),
             ephemeral_to: None,
             dedupe: post_key(t.id),
+            reply: None,
         },
     )
     .await?;

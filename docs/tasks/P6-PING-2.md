@@ -62,6 +62,21 @@ Read first:
   - write it back with retries;
   - on `409 stale_version`, revoke the new token with `DELETE /personal_access_tokens/self` and take the stored one;
   - report `manual` with the reason when rotation is impossible.
+  - **Rotation order** (security review of P6-PING-1): GitLab makes the old token inactive when it rotates, so the
+    new one is the only working token and is **never discarded** before the write-back answers `200` or `409`: keep
+    it in memory and in use, and retry the write-back until then, `503 credential_check_failed` included.
+  - **A renamed account** (`presence_account_mismatch`; security review of P6-PING-1). **Before rotating**, read
+    `GET /user` with the current token: if its username is no longer the presence's handle (renamed after the
+    attach), do **not** rotate; `presence-report` `renewal: "manual"`, `reason: "failed"` with the current
+    `expires_at`, so the expiry warning fires while the old token still works.
+  - **A refused write-back** (`422 presence_account_mismatch`, a rename in between; or any other `422` for the new
+    token). The stored token is already dead: keep the new one in memory and in use (retry the write-back once a
+    day only; a rename back lets it through), and at once `presence-report` `renewal: "manual"`, `reason:
+    "unsaved_rotation"` (C-1187) with the **real** `expires_at` of the stored token, the one read before
+    rotating, never an invented date. The core then asks the owners for a new token now ("The <Account> token must
+    be replaced"), with one e-mail, until a token is stored: a person's Replace, or a retry that gets through.
+    Nothing needs repeating; the core ignores a later report's `renewal` and `reason` until then. After a host
+    restart the agent gets `credential_dead` unless a person has pasted a new token.
   - The token is never logged, never put in an error, a metric label or a status message. It is `Secret` in memory,
     redacted in `Debug`.
 - **Doorbell:** `POST /gl/doorbell/<integration id>`. Constant-time `X-Gitlab-Token` check; never parse the body;

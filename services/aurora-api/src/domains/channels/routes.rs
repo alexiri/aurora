@@ -27,6 +27,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(presence_options))
         .routes(routes!(detach_presence))
         .routes(routes!(reattach_presence))
+        .routes(routes!(probe_presence))
+        .routes(routes!(patch_presence))
         .routes(routes!(list_bindings, create_binding))
         .routes(routes!(my_integration_spaces))
         .routes(routes!(patch_binding, delete_binding))
@@ -241,7 +243,8 @@ async fn presence_options(
 #[utoipa::path(post, path = "/agents/{agent}/presences", operation_id = "attachAgentPresence", tag = "channels",
     params(("agent" = Uuid, Path, description = "Agent id")),
     request_body = AttachPresenceRequest,
-    responses((status = 201, body = Presence), (status = 404, body = ErrorEnvelope),
+    responses((status = 201, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope),
         (status = 409, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
         (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
@@ -275,7 +278,8 @@ async fn detach_presence(
 #[utoipa::path(post, path = "/presences/{id}/reattach", operation_id = "reattachPresence", tag = "channels",
     params(("id" = Uuid, Path, description = "Presence id")),
     request_body(content = ReattachRequest, description = "Optional"),
-    responses((status = 200, body = Presence), (status = 404, body = ErrorEnvelope),
+    responses((status = 200, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope),
         (status = 422, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn reattach_presence(
@@ -292,6 +296,40 @@ async fn reattach_presence(
         })?
     };
     Ok(Json(presences::reattach(&s, &c, id, req.fields).await?))
+}
+
+/// The account a token reads, before the agent's own account is attached (C-1185; `can_own`).
+/// Stores nothing and never echoes the token.
+#[utoipa::path(post, path = "/agents/{agent}/presences:probe", operation_id = "probeAgentPresence", tag = "channels",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    request_body = ProbePresenceRequest,
+    responses((status = 200, body = PresenceProbe), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
+        (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn probe_presence(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+    Json(req): Json<ProbePresenceRequest>,
+) -> Result<Json<PresenceProbe>, ApiError> {
+    Ok(Json(presences::probe(&s, &c, agent, req).await?))
+}
+
+/// Change a connection-backed presence's settings (the attach rule).
+#[utoipa::path(patch, path = "/presences/{id}", operation_id = "patchPresence", tag = "channels",
+    params(("id" = Uuid, Path, description = "Presence id")),
+    request_body = PatchPresenceRequest,
+    responses((status = 200, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn patch_presence(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<PatchPresenceRequest>,
+) -> Result<Json<Presence>, ApiError> {
+    Ok(Json(presences::patch(&s, &c, id, req).await?))
 }
 
 // --------------------------------------------------------------------- bindings

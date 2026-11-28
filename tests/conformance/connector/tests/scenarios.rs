@@ -18,6 +18,7 @@ use aurora_channels::{
 };
 use aurora_conformance_connector::driver::*;
 use aurora_conformance_connector::fake_core::eventually;
+use aurora_conformance_connector::mattermost_driver;
 use aurora_conformance_connector::target::{BOT_REF, Harness, StartOptions};
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
@@ -980,6 +981,7 @@ async fn s12_capabilities_declared_are_honoured() -> R {
     let declared = vec!["commands".to_owned()];
     let c = ctx(StartOptions {
         capabilities: Some(declared.clone()),
+        ..StartOptions::default()
     })
     .await?;
 
@@ -1131,6 +1133,9 @@ async fn s13_dedicated_presence_lifecycle() -> R {
         credentials: Some(res.credentials.clone()),
         credentials_version: Some(1),
         status: "active".into(),
+        status_reason: None,
+        connection_id: None,
+        setup: None,
     });
     let pop = |kind: &'static str, payload: Value| {
         let c = &c;
@@ -1671,5 +1676,423 @@ async fn s21_a_persons_token_verifies_and_posts_as_that_person() -> R {
     assert_eq!(err_code(&r), ErrorCode::CredentialDead);
     assert_eq!(c.0.driver.posts(Some("C1")).await?.len(), before);
     c.0.finish().await?;
+    Ok(())
+}
+
+// ------------------------------------------------ open_spaces (phase 6)
+//
+// An issue tracker. The platform's side (items, assignments, the doorbell, rotation) is the
+// fake connector's control API, so these run against the fake only.
+
+const SERVER: &str = "https://tracker.test";
+const ITEM: &str = "p1#1";
+
+struct Tracker {
+    h: Harness,
+    control: String,
+    integration: Uuid,
+    presence: Uuid,
+    connection: Uuid,
+    token: String,
+    http: reqwest::Client,
+}
+
+impl Tracker {
+    async fn control(&self, path: &str, body: Value) -> anyhow::Result<(u16, Value)> {
+        let r = self
+            .http
+            .post(format!("{}{path}", self.control))
+            .json(&body)
+            .send()
+            .await?;
+        Ok((r.status().as_u16(), r.json().await.unwrap_or(Value::Null)))
+    }
+
+    async fn done(&self, path: &str, body: Value) -> anyhow::Result<Value> {
+        let (status, v) = self.control(path, body).await?;
+        anyhow::ensure!(status == 200, "{path}: {status} {v}");
+        Ok(v)
+    }
+
+    async fn read(&self, path: &str) -> anyhow::Result<Value> {
+        Ok(self
+            .http
+            .get(format!("{}{path}", self.control))
+            .send()
+            .await?
+            .json()
+            .await?)
+    }
+
+    async fn messages(&self) -> anyhow::Result<Vec<Value>> {
+        Ok(self.read("/fake/posted?space_ref=p1").await?["messages"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn sender(&self) -> Value {
+        json!({"presence_id": self.presence})
+    }
+
+    async fn op(&self, kind: &str, payload: Value) -> anyhow::Result<OpResult> {
+        let id = Uuid::now_v7();
+        let mut payload = payload;
+        if kind == "message.post" {
+            payload["op_marker"] = json!(id);
+        }
+        self.h
+            .core
+            .enqueue_with_id(id, kind, Some(self.integration), payload);
+        self.h
+            .core
+            .wait_result(id, T)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("no result for {kind}"))
+    }
+}
+
+/// A served tracker with one presence backed by an app connection, a project `p1` and one
+/// issue. `None` when the suite targets another platform.
+async fn tracker() -> anyhow::Result<Option<Tracker>> {
+    if std::env::var(mattermost_driver::PLATFORM_ENV).as_deref() == Ok("mattermost") {
+        return Ok(None);
+    }
+    let mut h = Harness::start_fake(StartOptions {
+        open_spaces: true,
+        ..StartOptions::default()
+    })
+    .await?;
+    // A tracker has no shared bot: the integration the harness made is replaced.
+    let integration = Uuid::now_v7();
+    h.core.remove_integration(h.integration);
+    h.core.add_integration_with(Integration {
+        id: integration,
+        org_id: Uuid::now_v7(),
+        tenant_ref: SERVER.into(),
+        tenant_label: "tracker.test".into(),
+        config: json!({"server_url": SERVER}),
+        credentials: json!({}),
+        credentials_version: 1,
+        shared_bot: None,
+        status: "active".into(),
+    });
+    h.integration = integration;
+    h.approve_and_wait().await?;
+    let control = h
+        .control
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("no control API"))?;
+    let mut t = Tracker {
+        h,
+        control,
+        integration,
+        presence: Uuid::now_v7(),
+        connection: Uuid::now_v7(),
+        token: String::new(),
+        http: reqwest::Client::new(),
+    };
+    t.h.driver.add_user(UserSpec::bot("NM")).await?;
+    t.h.driver
+        .add_user(UserSpec::person("U1", Some("alice@example.com"), true))
+        .await?;
+    t.h.driver
+        .add_space(SpaceSpec {
+            reference: "p1".into(),
+            kind: "channel".into(),
+            label: "group/project".into(),
+        })
+        .await?;
+    let minted = t
+        .done("/fake/account-tokens", json!({"user_ref": "NM"}))
+        .await?;
+    t.token = minted["token"].as_str().unwrap_or_default().to_owned();
+    t.h.core
+        .add_connection(t.connection, 1, json!({"token": t.token}));
+    t.h.core.add_presence(Presence {
+        id: t.presence,
+        integration_id: integration,
+        mode: PresenceMode::Dedicated,
+        agent: AgentRef {
+            id: Uuid::now_v7(),
+            handle: "rex".into(),
+            name: "Rex".into(),
+            avatar_url: None,
+        },
+        platform_user_ref: Some("NM".into()),
+        handle: Some("@nm".into()),
+        credentials: Some(json!({"token": t.token})),
+        credentials_version: Some(1),
+        status: "active".into(),
+        status_reason: None,
+        connection_id: Some(t.connection),
+        setup: None,
+    });
+    for (item, title) in [(ITEM, "The build fails"), ("p1#2", "Another one")] {
+        t.done(
+            "/fake/items",
+            json!({"ref": item, "space_ref": "p1", "kind": "issue", "title": title,
+                   "url": format!("{SERVER}/group/project/-/issues/1"),
+                   "reporter_ref": "U1", "description": format!("about {title}")}),
+        )
+        .await?;
+    }
+    let presence = json!(t.presence);
+    let deadline = std::time::Instant::now() + T;
+    while !t.read("/fake/presences").await?["presences"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|p| p["id"] == presence))
+    {
+        anyhow::ensure!(
+            std::time::Instant::now() < deadline,
+            "the presence was never served"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    Ok(Some(t))
+}
+
+/// A mention in a comment and every declared `item.addressed` reason reach the core exactly
+/// once: the platform keeps a tag until the core took it, and the account's own actions are
+/// never events.
+#[tokio::test]
+async fn s22_open_spaces_tags_reach_the_core_once() -> R {
+    let Some(t) = tracker().await? else {
+        return Ok(());
+    };
+    let said = t
+        .done(
+            "/fake/messages",
+            json!({"space_ref": "p1", "thread_ref": ITEM, "author_ref": "U1",
+                   "text": "<@bot:NM> can you look?", "message_ref": "n1"}),
+        )
+        .await?;
+    assert_eq!(said["ack"], "accepted", "{said}");
+    let mention =
+        t.h.core
+            .wait_event(T, |e| e.kind == EventKind::MessagePosted)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("no mention"))?;
+    let mention = posted(&mention);
+    assert_eq!(
+        (
+            mention.thread_ref.as_deref(),
+            mention.addressed_bot_ref.as_str()
+        ),
+        (Some(ITEM), "NM")
+    );
+    let own = t
+        .done(
+            "/fake/messages",
+            json!({"space_ref": "p1", "thread_ref": ITEM, "author_ref": "NM",
+                   "text": "<@bot:NM> note to self", "message_ref": "n2"}),
+        )
+        .await?;
+    assert_eq!(own["ack"], "ignored", "{own}");
+    let own = t
+        .done(
+            "/fake/assign",
+            json!({"item_ref": ITEM, "actor_ref": "NM", "assignee_ref": "NM"}),
+        )
+        .await?;
+    assert_eq!(own["ack"], "ignored", "{own}");
+    assert_eq!(t.h.core.events().len(), 1);
+
+    for (n, reason) in aurora_connector_fake::tracker::ADDRESSED.iter().enumerate() {
+        t.done(
+            "/fake/assign",
+            json!({"item_ref": ITEM, "actor_ref": "U1", "assignee_ref": "NM", "reason": reason,
+                   "quiet": true}),
+        )
+        .await?;
+        // The core has not taken the event yet: the platform keeps the tag, through a failed
+        // post too.
+        t.h.core.fail_next_event_posts(1);
+        t.h.core.hold_events(true);
+        let posts = t.h.core.event_posts();
+        let (rung, kept) = tokio::join!(t.done("/fake/doorbell", json!({})), async {
+            let sent = eventually(T, || (t.h.core.event_posts() > posts).then_some(())).await;
+            let kept = t.read("/fake/polls").await;
+            t.h.core.hold_events(false);
+            sent.ok_or_else(|| anyhow::anyhow!("nothing was sent"))
+                .and(kept)
+        });
+        rung?;
+        assert_eq!(kept?["pending"], 1, "{reason}");
+        assert_eq!(t.read("/fake/polls").await?["pending"], 0, "{reason}");
+        let events = t.h.core.events();
+        assert_eq!(events.len(), n + 2, "{reason}");
+        let Ok(EventPayload::ItemAddressed(tag)) = events[n + 1].parse() else {
+            anyhow::bail!("not item.addressed: {:?}", events[n + 1]);
+        };
+        assert_eq!(tag.reason.as_str(), *reason);
+        assert_eq!(
+            (tag.thread_ref.as_str(), tag.item.reference.as_str()),
+            (ITEM, ITEM)
+        );
+        assert_eq!(tag.actor.handle.as_deref(), Some("@u1"));
+    }
+    // Nothing is left to send: another poll adds nothing.
+    let before = t.h.core.events().len();
+    t.done("/fake/doorbell", json!({})).await?;
+    assert_eq!(t.h.core.events().len(), before);
+    assert!(t.h.core.duplicates().is_empty());
+    t.h.finish().await?;
+    Ok(())
+}
+
+/// The answer lands as a reply to the tagging message and nowhere else, `history.read` works
+/// with and without `after`, and a refusal is one reaction.
+#[tokio::test]
+async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
+    let Some(t) = tracker().await? else {
+        return Ok(());
+    };
+    for (r, text) in [("n1", "<@bot:NM> first"), ("n2", "second"), ("n3", "third")] {
+        t.done(
+            "/fake/messages",
+            json!({"space_ref": "p1", "thread_ref": ITEM, "author_ref": "U1",
+                   "text": text, "message_ref": r}),
+        )
+        .await?;
+    }
+    let post = |reply_to: &str| {
+        json!({"target": {"space_ref": "p1", "thread_ref": ITEM}, "sender": t.sender(),
+               "content": {"text": "the answer"}, "reply_to": reply_to,
+               "mention_speaker": {"handle": "@u1"}})
+    };
+    let sent = t.op("message.post", post("n1")).await?;
+    let reference = ok_data(&sent)["message_ref"].clone();
+    let landed = t.messages().await?;
+    let answer = landed
+        .iter()
+        .find(|m| m["message_ref"] == reference)
+        .ok_or_else(|| anyhow::anyhow!("no answer"))?;
+    assert_eq!(
+        (&answer["reply_to"], &answer["thread_ref"]),
+        (&json!("n1"), &json!(ITEM))
+    );
+    // A message of another item is no place for this answer.
+    let refused = t.op("message.post", post("p1#2")).await?;
+    assert_eq!(err_code(&refused), ErrorCode::Invalid);
+    assert_eq!(t.messages().await?.len(), landed.len());
+
+    // A comment that is gone takes no reply: nothing can say who may see one, so nothing is
+    // posted. (The account's own comment here, which every platform lets it delete.)
+    let own = ok_data(&t.op("message.post", post("n1")).await?)["message_ref"].clone();
+    let own = own
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no message_ref"))?
+        .to_owned();
+    ok_data(
+        &t.op(
+            "message.delete",
+            json!({"space_ref": "p1", "message_ref": own, "sender": t.sender()}),
+        )
+        .await?,
+    );
+    let shown = t.messages().await?;
+    let refused = t.op("message.post", post(&own)).await?;
+    assert_eq!(err_code(&refused), ErrorCode::Invalid);
+    assert_eq!(t.messages().await?, shown, "nothing was posted");
+
+    let history = |after: Option<&str>| {
+        let mut p = json!({"space_ref": "p1", "thread_ref": ITEM, "limit": 20});
+        if let Some(a) = after {
+            p["after"] = json!(a);
+        }
+        p
+    };
+    let refs = |r: &OpResult| -> Vec<String> {
+        ok_data(r)["messages"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| m["message_ref"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let all = refs(&t.op("history.read", history(None)).await?);
+    assert_eq!(all.first().map(String::as_str), Some(ITEM), "{all:?}");
+    assert!(all.contains(&"n2".to_owned()), "{all:?}");
+    let later = refs(&t.op("history.read", history(Some("n1"))).await?);
+    assert_eq!(later.first().map(String::as_str), Some("n2"), "{later:?}");
+    assert!(!later.contains(&"n1".to_owned()) && !later.contains(&ITEM.to_owned()));
+    // With both, what is between them: what the core asks for up to a tag.
+    let mut both = history(Some("n1"));
+    both["before"] = json!("n3");
+    let between = refs(&t.op("history.read", both).await?);
+    assert_eq!(between, vec!["n2".to_owned()]);
+
+    let reaction = t
+        .op(
+            "reaction.add",
+            json!({"space_ref": "p1", "message_ref": "n1", "sender": t.sender(),
+                   "emoji": "speak_no_evil"}),
+        )
+        .await?;
+    ok_data(&reaction);
+    let reacted = t.messages().await?;
+    assert!(
+        reacted
+            .iter()
+            .any(|m| m["message_ref"] == "n1" && m["reactions"][0][0] == "speak_no_evil")
+    );
+    t.h.finish().await?;
+    Ok(())
+}
+
+/// A rotation is a compare-and-set on the stored version: a conflict changes nothing. The
+/// presence report reaches the core, and a doorbell only causes a poll.
+#[tokio::test]
+async fn s24_open_spaces_rotation_report_and_doorbell() -> R {
+    let Some(t) = tracker().await? else {
+        return Ok(());
+    };
+    let rotate = json!({"presence_id": t.presence, "expires_at": "2027-11-28T00:00:00Z"});
+    let stored = t.done("/fake/rotate", rotate).await?;
+    assert_eq!(stored["version"], 2);
+    let (version, credentials) =
+        t.h.core
+            .connection_credentials(t.connection)
+            .ok_or_else(|| anyhow::anyhow!("no stored token"))?;
+    assert_eq!(version, 2);
+    assert_ne!(credentials["token"], json!(t.token));
+    let write =
+        t.h.core
+            .credential_writes()
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("no write-back"))?;
+    assert_eq!(write.target.connection_id, Some(t.connection));
+    assert_eq!(write.expires_at.as_deref(), Some("2027-11-28T00:00:00Z"));
+    // Another writer was first: the stored token stays.
+    let (status, v) = t
+        .control(
+            "/fake/rotate",
+            json!({"presence_id": t.presence, "expected_version": 1}),
+        )
+        .await?;
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(
+        t.h.core.connection_credentials(t.connection),
+        Some((2, credentials))
+    );
+
+    t.done(
+        "/fake/presence-report",
+        json!({"presence_id": t.presence, "automatic": true, "slowed": true}),
+    )
+    .await?;
+    let reports = t.h.core.presence_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].presence_id, t.presence);
+
+    let polls = t.read("/fake/polls").await?["polls"].as_u64().unwrap_or(0);
+    t.done("/fake/doorbell", json!({"anything": "is ignored"}))
+        .await?;
+    assert_eq!(t.read("/fake/polls").await?["polls"], polls + 1);
+    assert!(t.h.core.events().is_empty());
+    t.h.finish().await?;
     Ok(())
 }

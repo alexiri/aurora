@@ -32,7 +32,7 @@ use aurora_db::repo::action_approvals::{self, ActionApprovalRow};
 use aurora_db::repo::app_setup_requests::{self as repo, AskerRow, MineDone, RequestRow};
 use aurora_db::repo::approvals::{self, ApprovalRow};
 use aurora_db::repo::attention::{
-    self as arepo, AccessRow, AccountHealthRow, HostedAgentRow, LibraryUpdatesRow,
+    self as arepo, AccessRow, AccountHealthRow, ExpiringTokenRow, HostedAgentRow, LibraryUpdatesRow,
 };
 use aurora_db::repo::contacts;
 use aurora_registry::snapshot::Snapshot;
@@ -306,6 +306,44 @@ struct OrgOpen {
     library_updates: Vec<LibraryUpdatesRow>,
     /// The organization's own accounts that stopped working.
     accounts: Vec<(AccountHealthRow, HealthState)>,
+    /// (C-1187) The organization's account tokens that expire soon.
+    expiring: Vec<ExpiringTokenRow>,
+}
+
+/// The action of an expiring token for who can replace it, else who to ask.
+fn expiring_item(
+    kind: AttentionKind,
+    level: AttentionLevel,
+    topic: &str,
+    e: &ExpiringTokenRow,
+    accounts: String,
+    manages: bool,
+    ask: &str,
+) -> AttentionItem {
+    let (title, mut detail) = text::token_text(e);
+    if !manages {
+        detail = format!("{detail} {ask}");
+    }
+    // Waiting since the rotation was lost, else since the warning window opened.
+    let warning = chrono::Duration::days(i64::from(aurora_db::repo::attention::TOKEN_WARNING_DAYS));
+    let since = e
+        .replace_since
+        .or_else(|| e.expires_at.map(|at| at - warning))
+        .unwrap_or_else(chrono::Utc::now);
+    let item = AttentionItem::new(
+        kind,
+        level,
+        topic,
+        e.id.to_string(),
+        (title, detail),
+        since,
+        accounts.clone(),
+    );
+    if manages {
+        item.action("Replace token", accounts)
+    } else {
+        item
+    }
 }
 
 /// The organization's open items. The caller must already be known to be an owner or admin of
@@ -320,10 +358,12 @@ async fn org_open(s: &AppState, c: &Caller, org: Uuid) -> Result<OrgOpen, ApiErr
         Vec::new()
     };
     let accounts = broken(arepo::org_accounts_needing_attention(&s.pool, org, FEED_LIMIT).await?);
+    let expiring = arepo::expiring_tokens(&s.pool, org, None, FEED_LIMIT).await?;
     Ok(OrgOpen {
         requests,
         library_updates,
         accounts,
+        expiring,
     })
 }
 
@@ -394,7 +434,7 @@ pub async fn org_feed(
     }
     let o = org_open(s, c, org).await?;
     let mut items = render_requests(s, o.requests, RequestLevel::Organization, done).await?;
-    if !o.library_updates.is_empty() || !o.accounts.is_empty() {
+    if !o.library_updates.is_empty() || !o.accounts.is_empty() || !o.expiring.is_empty() {
         let not_found = || ApiError::not_found("Organization not found.");
         let (slug, _) = contacts::slugs(&s.pool, org, None)
             .await?
@@ -412,6 +452,17 @@ pub async fn org_feed(
                 .iter()
                 .map(|(a, st)| org_account_item(a, *st, &name, &slug)),
         );
+        items.extend(o.expiring.iter().map(|e| {
+            expiring_item(
+                AttentionKind::OrgAccountExpiring,
+                AttentionLevel::Organization,
+                TOPIC_APPS,
+                e,
+                dash_paths::org_accounts(&slug),
+                true,
+                "Ask an organization admin.",
+            )
+        }));
     }
     Ok(list_of(items, done))
 }
@@ -436,6 +487,8 @@ struct WsOpen {
     actions: Vec<ActionApprovalRow>,
     access: Vec<AccessRow>,
     accounts: Vec<(AccountHealthRow, HealthState)>,
+    /// (C-1187) The workspace's account tokens that expire soon.
+    expiring: Vec<ExpiringTokenRow>,
     /// (C-1080 `agent_cannot_answer`) Hosted agents with no usable AI key or model; workspace owners only.
     cannot_answer: Vec<(HostedAgentRow, AnswerReason)>,
     mine: Vec<RequestRow>,
@@ -532,11 +585,13 @@ async fn ws_open(s: &AppState, c: &Caller, auth: &WorkspaceAuth) -> Result<WsOpe
     };
     let mine = repo::open_of_asker(&s.pool, auth.org_id, c.user_id).await?;
     let template_updates = template_updates_of(s, ws).await?;
+    let expiring = arepo::expiring_tokens(&s.pool, auth.org_id, Some(ws), FEED_LIMIT).await?;
     Ok(WsOpen {
         approvals,
         actions,
         access,
         accounts,
+        expiring,
         cannot_answer,
         mine,
         template_updates,
@@ -815,6 +870,17 @@ pub async fn workspace_feed(
                 .iter()
                 .map(|(a, r)| cannot_answer_item(a, *r, &sl)),
         );
+        items.extend(o.expiring.iter().map(|e| {
+            expiring_item(
+                AttentionKind::AccountExpiring,
+                AttentionLevel::Workspace,
+                TOPIC_ACCOUNTS,
+                e,
+                dash_paths::ws_accounts(&sl.org, &sl.ws),
+                auth.can_own(),
+                "Ask a workspace owner.",
+            )
+        }));
         items.extend(o.mine.iter().map(|r| {
             let ask = my_asks
                 .iter()
@@ -1011,7 +1077,8 @@ pub async fn counts(
                     .iter()
                     .map(|r| subject_topic(&r.subject))
                     .chain(open.library_updates.iter().map(|_| TOPIC_SKILLS))
-                    .chain(open.accounts.iter().map(|_| TOPIC_APPS)),
+                    .chain(open.accounts.iter().map(|_| TOPIC_APPS))
+                    .chain(open.expiring.iter().map(|_| TOPIC_APPS)),
             );
             Some(OrgCount {
                 org_id: o,
@@ -1032,6 +1099,7 @@ pub async fn counts(
                         .chain(o.actions.iter().map(|_| TOPIC_APPROVALS))
                         .chain(o.access.iter().map(|_| TOPIC_ACCOUNTS))
                         .chain(o.accounts.iter().map(|_| TOPIC_ACCOUNTS))
+                        .chain(o.expiring.iter().map(|_| TOPIC_ACCOUNTS))
                         .chain(o.cannot_answer.iter().map(|_| TOPIC_AGENTS))
                         .chain(o.template_updates.iter().map(|_| TOPIC_AGENTS)),
                 );

@@ -2564,6 +2564,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/presences:probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The account a token reads, before the agent's own account is attached (C-1185; `can_own`).
+         *     Stores nothing and never echoes the token.
+         */
+        post: operations["probeAgentPresence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/previews": {
         parameters: {
             query?: never;
@@ -5839,7 +5859,8 @@ export interface paths {
         delete: operations["detachPresence"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change a connection-backed presence's settings (the attach rule). */
+        patch: operations["patchPresence"];
         trace?: never;
     };
     "/v1/presences/{id}/reattach": {
@@ -7586,6 +7607,8 @@ export interface components {
         Account: {
             agents: components["schemas"]["AgentAccess"][];
             app?: components["schemas"]["AccountApp"] | null;
+            /** @description (C-1185) The chat presences that use this account. */
+            backs_presences: components["schemas"]["BackedPresence"][];
             can: components["schemas"]["AccountCan"];
             connected_by?: components["schemas"]["PersonName"] | null;
             /**
@@ -7615,6 +7638,7 @@ export interface components {
              *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
              */
             status_reason?: string | null;
+            token?: components["schemas"]["ConnectionToken"] | null;
             verification?: components["schemas"]["Verification"] | null;
         };
         AccountAgent: {
@@ -8915,13 +8939,17 @@ export interface components {
             workspace_id: string;
         };
         AttachPresenceRequest: {
+            connection?: components["schemas"]["PresenceConnectionInput"] | null;
             /** @description Values for the connector's `presence_setup.dedicated.fields` (manual setup). */
             fields?: {
                 [key: string]: string;
             } | null;
+            grant?: components["schemas"]["PresenceGrant"] | null;
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /** @description (C-1185) The non-secret presence settings (e.g. the projects to watch). */
+            setup?: Record<string, never> | null;
         };
         /** @description One attachment (API_CONTRACTS C-30). */
         Attachment: {
@@ -9022,7 +9050,7 @@ export interface components {
          * @description (FIX-167 Part B, C-1022) What an item of `GET /v1/admin/attention` is about.
          * @enum {string}
          */
-        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "library_update" | "org_account_broken" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request" | "template_update";
+        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "library_update" | "org_account_broken" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request" | "template_update" | "account_expiring" | "org_account_expiring";
         /**
          * @description (C-1080) The level an item belongs to.
          * @enum {string}
@@ -9107,6 +9135,13 @@ export interface components {
             /** @description Default the workspace's time zone (as a schedule create). */
             timezone?: string | null;
         };
+        /** @description (C-1187) A chat presence that uses this connection's token. */
+        BackedPresence: {
+            agent: components["schemas"]["BackingAgent"];
+            /** Format: uuid */
+            id: string;
+            integration_label: string;
+        };
         /**
          * @description What a backfill did: grants written, and grants that already existed or were refused
          *     (an unusable credential, or an app that allows only custom access).
@@ -9124,6 +9159,11 @@ export interface components {
              *     An id that is not one of the placement's starter grants is refused.
              */
             credential_ids?: string[] | null;
+        };
+        BackingAgent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         BatchDecided: {
             /** Format: int32 */
@@ -9267,6 +9307,11 @@ export interface components {
             /** Format: uuid */
             org_id: string;
             shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+            /**
+             * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+             *     member of the organization has a username from the chosen sign-in service.
+             */
+            sso_username_seen?: boolean;
             status: components["schemas"]["IntegrationStatus"];
             status_reason?: string | null;
             tenant_label: string;
@@ -9562,6 +9607,11 @@ export interface components {
             app_id: string;
             app_version: string;
             /**
+             * @description (C-1185) The chat presences that use this connection: it cannot be removed while any
+             *     does.
+             */
+            backs_presences: components["schemas"]["BackedPresence"][];
+            /**
              * @description (FIX-123, D-214) The `connect[]` method id the connection was made with; `null` when
              *     unknown (rows older than the column of an app with several methods).
              */
@@ -9597,6 +9647,7 @@ export interface components {
             status: string;
             status_reason?: string | null;
             tenant_host?: string | null;
+            token?: components["schemas"]["ConnectionToken"] | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: uuid */
@@ -9631,6 +9682,19 @@ export interface components {
             /** Format: uuid */
             workspace_id: string;
             workspace_name: string;
+        };
+        /** @enum {string} */
+        ConnectionScope: "workspace" | "organization";
+        /**
+         * @description (P6-PINGS, C-1187) What the connector of a presence this connection backs reported about its
+         *     token.
+         */
+        ConnectionToken: {
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** @description `automatic` | `manual`; null when not known. */
+            renewal?: string | null;
+            renewal_reason?: string | null;
         };
         ConnectorAdmin: {
             /** Format: date-time */
@@ -13180,6 +13244,8 @@ export interface components {
             items: {
                 agents: components["schemas"]["AgentAccess"][];
                 app?: components["schemas"]["AccountApp"] | null;
+                /** @description (C-1185) The chat presences that use this account. */
+                backs_presences: components["schemas"]["BackedPresence"][];
                 can: components["schemas"]["AccountCan"];
                 connected_by?: components["schemas"]["PersonName"] | null;
                 /**
@@ -13209,6 +13275,7 @@ export interface components {
                  *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
                  */
                 status_reason?: string | null;
+                token?: components["schemas"]["ConnectionToken"] | null;
                 verification?: components["schemas"]["Verification"] | null;
             }[];
             next_cursor?: string | null;
@@ -13517,6 +13584,11 @@ export interface components {
                 /** Format: uuid */
                 org_id: string;
                 shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+                /**
+                 * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+                 *     member of the organization has a username from the chosen sign-in service.
+                 */
+                sso_username_seen?: boolean;
                 status: components["schemas"]["IntegrationStatus"];
                 status_reason?: string | null;
                 tenant_label: string;
@@ -13535,6 +13607,11 @@ export interface components {
                 access: string;
                 app_id: string;
                 app_version: string;
+                /**
+                 * @description (C-1185) The chat presences that use this connection: it cannot be removed while any
+                 *     does.
+                 */
+                backs_presences: components["schemas"]["BackedPresence"][];
                 /**
                  * @description (FIX-123, D-214) The `connect[]` method id the connection was made with; `null` when
                  *     unknown (rows older than the column of an app with several methods).
@@ -13571,6 +13648,7 @@ export interface components {
                 status: string;
                 status_reason?: string | null;
                 tenant_host?: string | null;
+                token?: components["schemas"]["ConnectionToken"] | null;
                 /** Format: date-time */
                 updated_at: string;
                 /** Format: uuid */
@@ -14760,6 +14838,10 @@ export interface components {
             settings?: components["schemas"]["OrgSettingsPatch"] | null;
             slug?: string | null;
         };
+        /** @description `PATCH /v1/presences/{id}`. */
+        PatchPresenceRequest: {
+            setup: Record<string, never>;
+        };
         PatchPreviewShareRequest: {
             cwd?: string | null;
             start_command?: string | null;
@@ -15336,6 +15418,7 @@ export interface components {
         Presence: {
             /** Format: uuid */
             agent_id: string;
+            connection?: components["schemas"]["PresenceConnectionRef"] | null;
             connector_id: string;
             /** Format: date-time */
             created_at: string;
@@ -15345,9 +15428,44 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
+            poll: components["schemas"]["PresencePoll"];
+            /** @description (C-1185) Its non-secret settings. */
+            setup?: Record<string, never> | null;
             status: components["schemas"]["PresenceStatus"];
             status_reason?: string | null;
             tenant_label: string;
+        };
+        PresenceCandidate: {
+            account?: string | null;
+            /** Format: uuid */
+            id: string;
+            label: string;
+            scope: components["schemas"]["ConnectionScope"];
+        };
+        /** @description `{ "token": … }` or `{ "connection_id": … }`. The token is never returned or logged. */
+        PresenceConnectionInput: {
+            token: string;
+        } | {
+            /** Format: uuid */
+            connection_id: string;
+        };
+        PresenceConnectionRef: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            scope: components["schemas"]["ConnectionScope"];
+        };
+        /** @description (C-1182) The app connection a dedicated presence on this integration is backed by. */
+        PresenceConnectionSpec: {
+            app_id: string;
+            app_name: string;
+            /** @description Existing connections the caller may give for this server. */
+            candidates: components["schemas"]["PresenceCandidate"][];
+            method_id: string;
+        };
+        PresenceGrant: {
+            level: components["schemas"]["Level"];
         };
         PresenceList: {
             items: components["schemas"]["Presence"][];
@@ -15358,6 +15476,9 @@ export interface components {
         PresenceOption: {
             /** @description The agent already has a presence on this integration. */
             attached: boolean;
+            /** @description (C-1182) The modes the caller may attach: a dedicated presence needs `can_own`. */
+            can_attach: components["schemas"]["PresenceMode"][];
+            connection?: components["schemas"]["PresenceConnectionSpec"] | null;
             connector_id: string;
             connector_name: string;
             /** Format: uuid */
@@ -15369,6 +15490,16 @@ export interface components {
         };
         PresenceOptionList: {
             items: components["schemas"]["PresenceOption"][];
+        };
+        /** @enum {string} */
+        PresencePoll: "normal" | "slowed";
+        PresenceProbe: {
+            account: components["schemas"]["ProbedAccount"];
+            /** @description Per setup field that declares `choices: "from_validate"` (e.g. `projects`). */
+            choices: Record<string, never>;
+            /** Format: date-time */
+            token_expires_at?: string | null;
+            warnings: string[];
         };
         /** @enum {string} */
         PresenceStatus: "pending_setup" | "active" | "disabled" | "needs_attention";
@@ -15498,6 +15629,16 @@ export interface components {
             };
             tenant_label?: string | null;
             warnings: string[];
+        };
+        /** @description `POST /v1/agents/{agent}/presences:probe`. */
+        ProbePresenceRequest: {
+            connection: components["schemas"]["PresenceConnectionInput"];
+            /** Format: uuid */
+            integration_id: string;
+        };
+        ProbedAccount: {
+            display_name: string;
+            handle: string;
         };
         /** @description `POST /v1/admin/settings/sign_in/provider-test` body (C-780). */
         ProviderTestRequest: {
@@ -29682,6 +29823,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -29691,6 +29840,90 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    probeAgentPresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbePresenceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceProbe"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43883,6 +44116,74 @@ export interface operations {
             };
         };
     };
+    patchPresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Presence id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPresenceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Presence"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     reattachPresence: {
         parameters: {
             query?: never;
@@ -43910,6 +44211,14 @@ export interface operations {
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

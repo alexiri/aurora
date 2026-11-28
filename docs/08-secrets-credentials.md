@@ -974,7 +974,8 @@ one writer besides the person**:
   connector host receives it decrypted in `GET /v1/connector/config`, like a presence credential, only
   under the conditions of `13 §5.13` *Host access* (an active presence of a managed, built-in type the
   host's token is bound to points at it; the connection is an active `fields` connection of the method
-  the manifest names; same server). Nothing else opens it for a connector; the token is never put in a
+  the manifest names; same server; and, D-519(k), not an organization account limited to `read`,
+  which backs no presence and takes no write-back). Nothing else opens it for a connector; the token is never put in a
   channel op payload, a log, an audit row or anything an agent can read.
 - **No OAuth connection** can back a presence (the gateway refreshes those, and a credential has one
   writer); the attach refuses it (422 `presence_connection_kind`).
@@ -991,10 +992,15 @@ one writer besides the person**:
    interleave.
 3. **Re-read** the row; if `credentials_version ≠ expected_version` → 409 `stale_version` (a person
    replaced the token, or another replica wrote first); nothing changes and nothing is audited.
+   Then **check the account** (security review): the connect method's `probe`, run with the new token,
+   must read the same `account_metadata` as the connection holds; another account → 422
+   `presence_account_mismatch`, a refused token → 422 `credentials_invalid`, no answer → 503
+   `credential_check_failed` (the connector retries). Nothing changes in any of the three.
 4. **Seal and swap** in one transaction: open the current credential JSON, replace only the manifest's
    `credential_field` (`access_token`), seal it (before the transaction, as refresh does),
    `UPDATE … SET credentials_ref=$new, credentials_version=credentials_version+1, token_expires_at=$exp,
-   token_renewal='automatic', token_renewal_reason=NULL WHERE id=$id AND credentials_version=$expected`,
+   token_renewal='automatic', token_renewal_reason=NULL, token_unsaved_at=NULL,
+   token_unsaved_notified_at=NULL WHERE id=$id AND credentials_version=$expected`,
    and the critical audit row `connection.credential_rotate` (`04 §Audit`) through
    `audit::commit_critical`. A failure discards the new ref and answers 503; the connector retries.
 5. **After commit**: `NOTIFY aurora_gateway_invalidate { scope: "connection", id }` (every gateway drops
@@ -1014,7 +1020,12 @@ request, so the retry is safe. A second `401` is returned as is and recorded as 
 default 30; `token_lifetime_days`, default 365, capped by the server), not secrets. The connector
 reports what it learns (`POST /v1/connector/presence-report`): `token_expires_at`, `token_renewal`
 (`automatic` or `manual`) and `token_renewal_reason` on the connection (`03 §Planned changes`). The
-expiry warning (14 days before, `13 §5.13`) reads them.
+expiry warning (14 days before, `13 §5.13`) reads them. A connector that made a new token the core
+would not store reports `manual` with **`unsaved_rotation`** and the true `token_expires_at`: the stored
+token has to be replaced **now**, so the warning shows at once, whatever the date, with one e-mail
+(`token_unsaved_at`, `token_unsaved_notified_at`). The state ends only when a token is stored: the
+write-back, or a person's reconnect, which clears every `token_*` value of the token it replaces
+(nothing is known of the new one until the connector reports it).
 
 **A person's Replace** (the C-842 dialog on the account, `14 §7`) writes the connection as today
 (bumping `credentials_version`); the connector's next write-back with the old version gets 409 and

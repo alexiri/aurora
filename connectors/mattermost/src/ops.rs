@@ -760,6 +760,15 @@ async fn history_read(integ: &Arc<Integ>, h: HistoryReadOp) -> R<Value> {
     {
         posts.truncate(i);
     }
+    // (C-1181) `after`: only the posts created after that one (ties broken by id). At most the
+    // newest `limit`, oldest first. An `after` that is gone answers like no `after`.
+    if let Some(i) = h
+        .after
+        .as_ref()
+        .and_then(|a| posts.iter().position(|p| &p.id == a))
+    {
+        posts.drain(..=i);
+    }
     let start = posts.len().saturating_sub(h.limit as usize);
     let mut messages = Vec::new();
     for p in &posts[start..] {

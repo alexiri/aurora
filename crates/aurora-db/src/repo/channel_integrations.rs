@@ -328,6 +328,10 @@ pub struct FeedPresence {
     pub agent_handle: String,
     pub agent_name: String,
     pub agent_avatar_public_key: Option<String>,
+    /// (C-1185) A connection-backed presence has no credential of its own.
+    pub connection_id: Option<Uuid>,
+    pub setup: Option<serde_json::Value>,
+    pub status_reason: Option<String>,
 }
 
 impl std::fmt::Debug for FeedPresence {
@@ -350,11 +354,16 @@ pub async fn active_presences<'e, E: PgExecutor<'e>>(
         "SELECT p.id, p.integration_id, ci.org_id, p.mode, p.platform_user_ref, p.handle,
                 p.credentials_ref, p.credentials_version, p.status,
                 a.id AS agent_id, a.handle AS agent_handle, a.name AS agent_name,
-                a.avatar_public_key AS agent_avatar_public_key
+                a.avatar_public_key AS agent_avatar_public_key, p.connection_id, p.setup,
+                p.status_reason
            FROM channel_presences p
            JOIN channel_integrations ci ON ci.id=p.integration_id
            JOIN agents a ON a.id=p.agent_id
-          WHERE p.integration_id = ANY($1) AND p.status='active'
+          WHERE p.integration_id = ANY($1)
+            AND (p.status='active'
+                 -- A connection-backed presence stays in the feed while it is slowed or its
+                 -- connection is unusable: without credentials then (13 §5.13).
+                 OR (p.connection_id IS NOT NULL AND p.status='needs_attention'))
           ORDER BY p.created_at, p.id",
     )
     .bind(integration_ids)
