@@ -140,15 +140,24 @@ async fn do_register(
         return Err(ApiError::invalid_request("Invalid manifest.", errs));
     }
     // (D-519(a), SEC-176) Only a built-in type the connector host runs may ever be handed an app
-    // connection's token.
-    if !conn.managed && m.presence_setup.pointer("/dedicated/connection").is_some() {
-        return Err(ApiError::invalid_request(
-            "Invalid manifest.",
-            vec![aurora_core::FieldError::new(
+    // connection's token, or (C-1190) a public address with a secret the core makes.
+    if !conn.managed {
+        let mut reserved = Vec::new();
+        if m.presence_setup.pointer("/dedicated/connection").is_some() {
+            reserved.push(aurora_core::FieldError::new(
                 "/manifest/presence_setup/dedicated/connection",
                 "presence connections are reserved for built-in connectors",
-            )],
-        ));
+            ));
+        }
+        if m.doorbell.is_some() {
+            reserved.push(aurora_core::FieldError::new(
+                "/manifest/doorbell",
+                "a doorbell is reserved for built-in connectors",
+            ));
+        }
+        if !reserved.is_empty() {
+            return Err(ApiError::invalid_request("Invalid manifest.", reserved));
+        }
     }
 
     // (P5-REFINE-6, C-1068, D-142) A managed connector registers with the signature its host
@@ -531,6 +540,18 @@ async fn do_credentials(
             return Err(stale());
         }
         let ctx = integration_seal_ctx(row.id, row.org_id);
+        // (C-1190) The doorbell secret is the core's: a write-back keeps the stored one. The
+        // compare-and-set below refuses it if another one was stored since this read.
+        let plain = if crate::domains::channels::doorbell::spec(&c.connector).is_some() {
+            let stored = open_json(s, &ctx, &row.credentials_ref)
+                .await
+                .ok_or_else(|| ApiError::internal("Stored credentials are unreadable."))?;
+            let kept =
+                crate::domains::channels::doorbell::keeping_secret(&req.credentials, &stored);
+            serde_json::to_vec(&kept).map_err(invalid)?
+        } else {
+            plain
+        };
         let new_ref = s
             .vault
             .seal(&ctx, Secret::from(plain))

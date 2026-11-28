@@ -18,6 +18,7 @@ pub mod card_requests;
 pub mod cards;
 pub mod commands;
 pub mod deprovision;
+pub mod doorbell;
 mod dto;
 pub mod inbox;
 mod integrations;

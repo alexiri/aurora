@@ -659,6 +659,7 @@ impl Connector for MattermostConnector {
             },
             public_callbacks: vec!["actions".into(), "commands".into()],
             instance_setup: self.managed.then(Self::instance_setup),
+            doorbell: None,
         }
     }
 

@@ -59,7 +59,7 @@ apps:
           - bearer: "{credentials.access_token}"
 "#;
 
-fn manifest() -> Value {
+pub(crate) fn manifest() -> Value {
     json!({
         "package": {"id": "tracker", "version": "1.0.0", "contract": 1, "publisher": "acme"},
         "about": {"name": "Tracker"},
@@ -80,16 +80,16 @@ fn manifest() -> Value {
     })
 }
 
-struct W {
-    m: M,
-    org: Uuid,
+pub(crate) struct W {
+    pub(crate) m: M,
+    pub(crate) org: Uuid,
     ws: Uuid,
-    integ: Uuid,
-    replica: Uuid,
-    owner: String,
+    pub(crate) integ: Uuid,
+    pub(crate) replica: Uuid,
+    pub(crate) owner: String,
     owner_id: Uuid,
-    member: String,
-    admin: String,
+    pub(crate) member: String,
+    pub(crate) admin: String,
 }
 
 fn headers(c: &str) -> [(&str, &str); 2] {
@@ -97,6 +97,12 @@ fn headers(c: &str) -> [(&str, &str); 2] {
 }
 
 async fn world() -> W {
+    world_with(manifest(), Value::Null).await.0
+}
+
+/// A world whose tracker type announces `man`, added with the instance `settings` (null: none).
+/// Also returns the body the create of its integration answered.
+pub(crate) async fn world_with(man: Value, settings: Value) -> (W, Value) {
     let oauth = MockOAuth::start().await;
     let mut m = M::new().await;
     m.h.state = m.h.state.clone().with_connect_override(oauth.base());
@@ -108,16 +114,15 @@ async fn world() -> W {
         a.install(APP).await;
     }
     let host = Uuid::now_v7();
-    let man = manifest();
     let (s, v) = m.host_register(host, "1.0.0", &[&man]).await;
     assert_eq!(s, 200, "{v}");
+    let mut add = json!({"id": "tracker", "managed": true,
+                         "approve_manifest_digest": m.digest(&man)});
+    if !settings.is_null() {
+        add["settings"] = settings;
+    }
     let (s, v) = m
-        .admin(
-            Method::POST,
-            "/v1/admin/connectors",
-            Some(json!({"id": "tracker", "managed": true,
-                        "approve_manifest_digest": m.digest(&man)})),
-        )
+        .admin(Method::POST, "/v1/admin/connectors", Some(add))
         .await;
     assert_eq!(s, 201, "{v}");
     let b = bearer(&m.host_token);
@@ -178,7 +183,7 @@ async fn world() -> W {
     assert_eq!(reply.0, 201, "{}", reply.1);
     w.integ = reply.1["id"].as_str().unwrap().parse().unwrap();
     w.config().await;
-    w
+    (w, reply.1)
 }
 
 /// What the connector answers a presence token check with.
@@ -189,7 +194,7 @@ fn account(handle: &str) -> Value {
 }
 
 impl W {
-    async fn plane(
+    pub(crate) async fn plane(
         &self,
         replica: Uuid,
         m: Method,
@@ -215,14 +220,14 @@ impl W {
         (s.as_u16(), v)
     }
 
-    async fn config(&self) -> Value {
+    pub(crate) async fn config(&self) -> Value {
         let (s, v) = self.plane(self.replica, Method::GET, "/config", None).await;
         assert_eq!(s, 200, "{v}");
         v
     }
 
     /// Plays the connector until `n` ops were answered; returns them as claimed.
-    async fn play(&self, n: usize, f: impl Fn(&Value) -> Value) -> Vec<Value> {
+    pub(crate) async fn play(&self, n: usize, f: impl Fn(&Value) -> Value) -> Vec<Value> {
         let mut seen = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
         while seen.len() < n && Instant::now() < deadline {
@@ -253,7 +258,13 @@ impl W {
         seen
     }
 
-    async fn call(&self, who: &str, m: Method, path: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) async fn call(
+        &self,
+        who: &str,
+        m: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
         let (s, _, v) = self.m.h.send(m, path, &headers(who), body).await;
         (s.as_u16(), v)
     }
@@ -322,7 +333,7 @@ impl W {
     }
 
     /// Every stored op payload and audit row as text.
-    async fn stored_text(&self) -> String {
+    pub(crate) async fn stored_text(&self) -> String {
         let ops: Vec<(Value,)> = sqlx::query_as("SELECT payload FROM channel_ops")
             .fetch_all(self.m.h.pool())
             .await
@@ -378,7 +389,7 @@ impl W {
 
 /// Everything logged while the guard is held (this test's thread).
 #[derive(Clone, Default)]
-struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+pub(crate) struct Logs(pub(crate) std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -1242,6 +1253,135 @@ async fn a_rotated_token_of_another_account_is_refused() {
 }
 
 // ------------------------------------------------------------------ reports and expiry
+
+/// The dashboard's "renewed automatically, next on …" date: the expiry minus the integration's
+/// `rotate_days_before`, also for a member who cannot read the integration's settings.
+#[tokio::test]
+async fn the_connection_says_when_an_automatically_renewed_token_is_next_renewed() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let (presence, connection) = w.attached(agent).await;
+    w.config().await;
+    let report = async |token: Value| {
+        let (s, v) = w
+            .plane(
+                w.replica,
+                Method::POST,
+                "/presence-report",
+                Some(json!({"presence_id": presence, "token": token})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    };
+    // Neither a workspace's owner nor its member can read the integration, and so not its
+    // settings.
+    for who in [&w.owner, &w.member] {
+        let (s, _) = w
+            .call(
+                who,
+                Method::GET,
+                &format!("/v1/channel-integrations/{}", w.integ),
+                None,
+            )
+            .await;
+        assert_eq!(s, 403);
+    }
+    let read = async || {
+        let (s, v) = w
+            .call(
+                &w.owner,
+                Method::GET,
+                &format!("/v1/connections/{connection}"),
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["token"].clone()
+    };
+    let configure = async |days: Value| {
+        sqlx::query(
+            "UPDATE channel_integrations SET config = config || jsonb_build_object(\
+             'rotate_days_before', $2::jsonb) WHERE id=$1",
+        )
+        .bind(w.integ)
+        .bind(days)
+        .execute(w.m.h.pool())
+        .await
+        .unwrap();
+    };
+    let instant = |v: &Value| {
+        chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap_or_else(|| panic!("{v}")))
+            .unwrap()
+            .to_utc()
+    };
+    let at = |s: &str| instant(&json!(s));
+    let automatic = json!({"expires_at": "2027-06-01T00:00:00Z", "renewal": "automatic"});
+    report(automatic.clone()).await;
+    // The connectors' own default is 30 days.
+    assert_eq!(
+        instant(&read().await["renews_at"]),
+        at("2027-05-02T00:00:00Z")
+    );
+    configure(json!(10)).await;
+    assert_eq!(
+        instant(&read().await["renews_at"]),
+        at("2027-05-22T00:00:00Z")
+    );
+    // A setting nobody can read as days never breaks the read: the default applies.
+    for junk in [
+        json!("soon"),
+        json!(0),
+        json!(100000),
+        json!(2.5),
+        json!([7]),
+    ] {
+        configure(junk.clone()).await;
+        assert_eq!(
+            instant(&read().await["renews_at"]),
+            at("2027-05-02T00:00:00Z"),
+            "{junk}"
+        );
+    }
+    configure(json!(10)).await;
+    // The same date wherever a `ConnectionToken` is returned.
+    let (s, list) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/v1/workspaces/{}/accounts", w.ws),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{list}");
+    let row = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["token"].is_object())
+        .unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(
+        instant(&row["token"]["renews_at"]),
+        at("2027-05-22T00:00:00Z")
+    );
+    assert!(!list.to_string().contains("rotate_days_before"), "{list}");
+
+    report(json!({"expires_at": null, "renewal": "automatic"})).await;
+    let token = read().await;
+    assert!(
+        token.get("renews_at").is_some_and(Value::is_null),
+        "{token}"
+    );
+    report(
+        json!({"expires_at": "2027-06-01T00:00:00Z", "renewal": "manual",
+                  "reason": "refused"}),
+    )
+    .await;
+    let token = read().await;
+    assert!(
+        token.get("renews_at").is_some_and(Value::is_null),
+        "{token}"
+    );
+}
 
 fn soon() -> String {
     (chrono::Utc::now() + chrono::Duration::days(10)).to_rfc3339()

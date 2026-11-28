@@ -20478,6 +20478,102 @@
         ]
       }
     },
+    "/v1/channel-integrations/{id}/doorbell-secret": {
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Make a new doorbell secret (org owner/admin). The old one stops being served at once; the\nanswer is the only read of the new one. 422 `doorbell_unsupported`.",
+        "operationId": "regenerateChannelIntegrationDoorbellSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Doorbell"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/channel-integrations/{id}/user-links": {
       "get": {
         "tags": [
@@ -30277,7 +30373,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Create an integration: credentials are sealed and validated synchronously by the connector\n(C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.",
+        "summary": "Create an integration: credentials are sealed and validated synchronously by the connector\n(C-33). `doorbell` is the platform webhook to set up (shown only here), or null.\n409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.",
         "operationId": "createChannelIntegration",
         "parameters": [
           {
@@ -30306,7 +30402,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ChannelIntegration"
+                  "$ref": "#/components/schemas/CreatedChannelIntegration"
                 }
               }
             }
@@ -52885,6 +52981,14 @@
               "string",
               "null"
             ]
+          },
+          "renews_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "(C-1190) When an automatically renewed token is next renewed; null otherwise."
           }
         }
       },
@@ -55045,6 +55149,30 @@
           }
         }
       },
+      "CreatedChannelIntegration": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChannelIntegration"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "doorbell": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Doorbell",
+                    "description": "Null when the connector has no doorbell."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The answer to creating an integration: the only read of its doorbell besides making a new\nsecret."
+      },
       "CreatedFromTemplate": {
         "type": "object",
         "description": "(C-1111) The 201 answer: the new agent and everything that was created with it; each\nwebhook's secret is shown once.",
@@ -55553,6 +55681,26 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "Doorbell": {
+        "type": "object",
+        "description": "(C-1190) The webhook a person sets up on the platform so that it rings the connector. Shown\nonce, so it has no `Debug`.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret to enter beside the address; null when the address holds it."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address to call. When `secret` is null it holds the secret and is secret itself."
           }
         }
       },

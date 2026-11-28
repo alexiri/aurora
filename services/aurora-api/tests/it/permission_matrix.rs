@@ -1548,6 +1548,12 @@ const ROWS: &[Row] = &[
     r("PATCH", "/v1/channel-integrations/{id}", G::Admin, false),
     r("DELETE", "/v1/channel-integrations/{id}", G::Admin, false),
     r(
+        "POST",
+        "/v1/channel-integrations/{id}/doorbell-secret",
+        G::Admin,
+        false,
+    ),
+    r(
         "GET",
         "/v1/channel-integrations/{id}/user-links",
         G::Admin,

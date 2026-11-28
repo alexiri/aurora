@@ -3569,6 +3569,26 @@ export interface paths {
         patch: operations["patchChannelIntegration"];
         trace?: never;
     };
+    "/v1/channel-integrations/{id}/doorbell-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new doorbell secret (org owner/admin). The old one stops being served at once; the
+         *     answer is the only read of the new one. 422 `doorbell_unsupported`.
+         */
+        post: operations["regenerateChannelIntegrationDoorbellSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/channel-integrations/{id}/user-links": {
         parameters: {
             query?: never;
@@ -5172,7 +5192,8 @@ export interface paths {
         put?: never;
         /**
          * Create an integration: credentials are sealed and validated synchronously by the connector
-         *     (C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
+         *     (C-33). `doorbell` is the platform webhook to set up (shown only here), or null.
+         *     409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
          */
         post: operations["createChannelIntegration"];
         delete?: never;
@@ -9695,6 +9716,11 @@ export interface components {
             /** @description `automatic` | `manual`; null when not known. */
             renewal?: string | null;
             renewal_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description (C-1190) When an automatically renewed token is next renewed; null otherwise.
+             */
+            renews_at?: string | null;
         };
         ConnectorAdmin: {
             /** Format: date-time */
@@ -10402,6 +10428,13 @@ export interface components {
             id: string;
         };
         /**
+         * @description The answer to creating an integration: the only read of its doorbell besides making a new
+         *     secret.
+         */
+        CreatedChannelIntegration: components["schemas"]["ChannelIntegration"] & {
+            doorbell?: components["schemas"]["Doorbell"] | null;
+        };
+        /**
          * @description (C-1111) The 201 answer: the new agent and everything that was created with it; each
          *     webhook's secret is shown once.
          */
@@ -10572,6 +10605,16 @@ export interface components {
              */
             org_id: string;
             shared_bot?: components["schemas"]["SharedBotRef"] | null;
+        };
+        /**
+         * @description (C-1190) The webhook a person sets up on the platform so that it rings the connector. Shown
+         *     once, so it has no `Debug`.
+         */
+        Doorbell: {
+            /** @description The secret to enter beside the address; null when the address holds it. */
+            secret?: string | null;
+            /** @description The address to call. When `secret` is null it holds the secret and is secret itself. */
+            url: string;
         };
         DraftRequest: {
             default_action: components["schemas"]["DefaultAction"];
@@ -33746,6 +33789,78 @@ export interface operations {
             };
         };
     };
+    regenerateChannelIntegrationDoorbellSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Doorbell"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listIntegrationUserLinks: {
         parameters: {
             query?: {
@@ -40843,7 +40958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelIntegration"];
+                    "application/json": components["schemas"]["CreatedChannelIntegration"];
                 };
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */
