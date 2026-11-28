@@ -3207,6 +3207,9 @@ body. No route here is ever an agent tool.
     `Presence` also carries `status_reason`. The probe's role refusal is the generic 403 `forbidden` (the attach and
     reattach answer `presence_attach_owner_only`). `PATCH` is audited `channel_presence.update`. A presence whose
     poll is `slowed` counts as `active` for host access, the write-back, the report and the inbox.
+  - **As built (security review, D-519(k)):** 422 `presence_connection_read_only` at attach, probe and reattach for
+    an organization connection whose limit is `read`; such a connection is offered by no presence option, is not
+    served to the host and takes no write-back.
 - C-1186 **Rotation write-back and the gateway's re-read** (P6-PING-1; D-494(c), (d)). `POST /v1/connector/credentials`
   accepts `target: { connection_id }`, `expected_version`, `credentials: { token }`, `expires_at?`; 403
   `credential_target_forbidden` unless an active presence on an integration this replica owns points at the

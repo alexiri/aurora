@@ -705,6 +705,86 @@ async fn an_existing_connection_is_checked_before_it_is_used() {
     assert_eq!(v["connection"]["id"], json!(connection), "{v}");
 }
 
+/// (D-519(k)) An agent's answers are posted as its account: an organization account that is
+/// limited to reading backs no presence, at the attach and afterwards.
+#[tokio::test]
+async fn an_organization_account_limited_to_reading_backs_no_presence() {
+    let w = world().await;
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::POST,
+            "/v1/apps/pingapp/connect",
+            Some(
+                json!({"scope": "organization", "org_id": w.org, "method_id": "token",
+                        "fields": {"access_token": CANARY}, "limit": "read"}),
+            ),
+        )
+        .await;
+    assert!(s == 200 || s == 201, "{s} {v}");
+    let (connection, limit): (Uuid, Option<String>) = sqlx::query_as(
+        "SELECT id, limit_level FROM app_connections WHERE workspace_id IS NULL",
+    )
+    .fetch_one(w.m.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(limit.as_deref(), Some("read"));
+    let pool = w.m.h.pool().clone();
+    let limit_to = |level: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE app_connections SET limit_level = $2, \
+                 access = CASE WHEN $2 = 'read' THEN 'read' ELSE 'write' END WHERE id = $1",
+            )
+            .bind(connection)
+            .bind(level)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let agent = w.agent("rex").await;
+    let existing = json!({"connection": {"connection_id": connection}});
+    let (s, v, checks) = w.attach(agent, existing.clone(), account(ACCOUNT)).await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (422, Some("presence_connection_read_only")),
+        "{v}"
+    );
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(said.contains("organization limits this account to reading"), "{said}");
+    assert!(checks.is_empty(), "the token went nowhere: {checks:?}");
+    // It is not offered either.
+    let (s, options) = w
+        .call(
+            &w.owner,
+            Method::GET,
+            &format!("/v1/agents/{agent}/presence-options"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{options}");
+    assert!(!options.to_string().contains(&connection.to_string()), "{options}");
+
+    limit_to("act").await;
+    let (s, v, _) = w.attach(agent, existing, account(ACCOUNT)).await;
+    assert_eq!(s, 201, "{v}");
+    let presence: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+    assert!(w.served_presence(presence).await.get("credentials").is_some());
+    // Limited afterwards: the host loses the token and cannot write one back.
+    limit_to("read").await;
+    let served = w.served_presence(presence).await;
+    assert!(served.get("credentials").is_none(), "{served}");
+    assert_eq!(served["status_reason"], "connection_unavailable", "{served}");
+    let (s, v) = w.write_back(w.replica, connection, 1).await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (403, Some("credential_target_forbidden")),
+        "{v}"
+    );
+}
+
 #[tokio::test]
 async fn a_probe_names_the_account_and_stores_nothing() {
     let w = world().await;

@@ -92,8 +92,24 @@ fn right_kind(c: &ConnectionRow, spec: &PresenceConnection, snap: Option<&Snapsh
         })
 }
 
+/// (D-519(k)) An organization account whose limit is `read`: no agent may change anything with
+/// it, and the connector would post an agent's answers as it.
+fn limited_to_reading(c: &ConnectionRow) -> bool {
+    c.workspace_id.is_none()
+        && levels::connection_limit(c.limit_level.as_deref(), &c.access) == levels::Level::Read
+}
+
+fn read_only_account() -> ApiError {
+    ApiError::unprocessable(
+        "presence_connection_read_only",
+        "Your organization limits this account to reading, so an agent can't use it as its own: \
+         its answers would be posted as that account. Choose another account.",
+    )
+}
+
 /// (13 §5.13 *Host access*) Whether the connection behind a presence may be handed to the host:
-/// active, the manifest's app and token method, on the integration's own server.
+/// active, the manifest's app and token method, on the integration's own server, and not limited
+/// to reading.
 pub fn connection_usable(
     c: &ConnectionRow,
     spec: &PresenceConnection,
@@ -101,6 +117,7 @@ pub fn connection_usable(
     integration: &IntegrationRow,
 ) -> bool {
     c.status == "active"
+        && !limited_to_reading(c)
         && c.org_id == integration.org_id
         && right_kind(c, spec, snap)
         && connection_server(c, snap)
@@ -266,6 +283,9 @@ async fn existing_connection(
         || row.status != "active"
     {
         return Err(not_givable());
+    }
+    if limited_to_reading(&row) {
+        return Err(read_only_account());
     }
     if !right_kind(&row, spec, snap) {
         return Err(ApiError::unprocessable(
@@ -681,8 +701,11 @@ pub async fn reattach(
         .connection_id
         .ok_or_else(|| ApiError::internal("The presence has no connection."))?;
     let snap = registry::active_typed(s).await?;
-    let row = connections::get(&s.pool, connection_id)
-        .await?
+    let found = connections::get(&s.pool, connection_id).await?;
+    if found.as_ref().is_some_and(limited_to_reading) {
+        return Err(read_only_account());
+    }
+    let row = found
         .filter(|r| connection_usable(r, &p.spec, snap.as_ref(), p.integration))
         .ok_or_else(|| {
             ApiError::unprocessable(

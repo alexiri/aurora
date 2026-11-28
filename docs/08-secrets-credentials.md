@@ -974,7 +974,8 @@ one writer besides the person**:
   connector host receives it decrypted in `GET /v1/connector/config`, like a presence credential, only
   under the conditions of `13 §5.13` *Host access* (an active presence of a managed, built-in type the
   host's token is bound to points at it; the connection is an active `fields` connection of the method
-  the manifest names; same server). Nothing else opens it for a connector; the token is never put in a
+  the manifest names; same server; and, D-519(k), not an organization account limited to `read`,
+  which backs no presence and takes no write-back). Nothing else opens it for a connector; the token is never put in a
   channel op payload, a log, an audit row or anything an agent can read.
 - **No OAuth connection** can back a presence (the gateway refreshes those, and a credential has one
   writer); the attach refuses it (422 `presence_connection_kind`).
