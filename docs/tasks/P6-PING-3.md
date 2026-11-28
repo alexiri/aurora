@@ -68,6 +68,9 @@ Read first:
   - create first: `POST /rest/pat/latest/tokens` with the current token;
   - write back;
   - delete the old token only after the write-back is stored;
+  - **Rotation order** (security review of P6-PING-1): create the new token first, and revoke the old one only after
+    the write-back returns `200`; then a `503 credential_check_failed` can never leave the agent without a working
+    token;
   - on a conflict, delete the **new** token;
   - `refused` and `no_expiry` reports;
   - the token never logged.

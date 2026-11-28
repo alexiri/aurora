@@ -62,6 +62,9 @@ Read first:
   - write it back with retries;
   - on `409 stale_version`, revoke the new token with `DELETE /personal_access_tokens/self` and take the stored one;
   - report `manual` with the reason when rotation is impossible.
+  - **Rotation order** (security review of P6-PING-1): GitLab makes the old token inactive when it rotates, so the
+    new one is the only working token and is **never discarded** before the write-back answers `200` or `409`: keep
+    it in memory and in use, and retry the write-back until then, `503 credential_check_failed` included.
   - The token is never logged, never put in an error, a metric label or a status message. It is `Secret` in memory,
     redacted in `Debug`.
 - **Doorbell:** `POST /gl/doorbell/<integration id>`. Constant-time `X-Gitlab-Token` check; never parse the body;
