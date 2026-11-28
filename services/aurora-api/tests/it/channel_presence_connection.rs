@@ -363,8 +363,37 @@ impl W {
 
 // ------------------------------------------------------------------ attach
 
+/// Everything logged while the guard is held (this test's thread).
+#[derive(Clone, Default)]
+struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
+    type Writer = Logs;
+    fn make_writer(&'a self) -> Logs {
+        self.clone()
+    }
+}
+
 #[tokio::test]
 async fn a_pasted_token_makes_the_connection_grant_and_presence_at_once() {
+    let logs = Logs::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(logs.clone())
+            .finish(),
+    );
+    tracing::callsite::rebuild_interest_cache();
     let w = world().await;
     let agent = w.agent("rex").await;
     let (s, v, ops) = w
@@ -439,6 +468,14 @@ async fn a_pasted_token_makes_the_connection_grant_and_presence_at_once() {
     assert_eq!(served["connection_id"], json!(connection));
     assert_eq!(served["credentials_version"], 1);
     assert_eq!(served["setup"]["projects"], "OPS");
+    // Nothing logged along the way holds it either.
+    let logged = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+    assert!(logged.len() > 1_000, "the log was captured");
+    assert!(
+        !logged.contains(CANARY),
+        "{}",
+        logged.lines().find(|l| l.contains(CANARY)).unwrap_or("")
+    );
 }
 
 #[tokio::test]

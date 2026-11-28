@@ -99,6 +99,7 @@ async fn main() -> ExitCode {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one per command-line flag
 async fn serve(
     cfg: &ConnectorConfig,
     core_url: &str,

@@ -596,6 +596,7 @@ pub async fn sweep_orphan_receipts(pool: &sqlx::PgPool) -> Result<usize, ApiErro
 }
 
 /// Posts the turn's answer chunks and files; `true` when anything was posted.
+#[allow(clippy::too_many_arguments)]
 async fn post_answer(
     conn: &mut PgConnection,
     ctx: &Ctx,

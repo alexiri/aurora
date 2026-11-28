@@ -328,10 +328,13 @@ async fn swap(
     Ok(old)
 }
 
+/// `(agent_id, status, status_reason, connection_id, owned by the reporting replica)`.
+type ReportedPresence = (Uuid, String, Option<String>, Option<Uuid>, bool);
+
 /// `POST /v1/connector/presence-report` (C-1187): what the connector learned about a presence's
 /// token and polling. Writes only on a change.
 pub async fn report(s: &AppState, c: &ConnectorCtx, req: &PresenceReport) -> Result<(), ApiError> {
-    let found: Option<(Uuid, String, Option<String>, Option<Uuid>, bool)> = sqlx::query_as(
+    let found: Option<ReportedPresence> = sqlx::query_as(
         "SELECT p.agent_id, p.status, p.status_reason, p.connection_id,
                 COALESCE(i.owner_replica_id = $3, false) AS owned
            FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id

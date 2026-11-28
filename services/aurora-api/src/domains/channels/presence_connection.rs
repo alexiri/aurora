@@ -243,7 +243,7 @@ fn account_mismatch() -> ApiError {
 /// Which token an attach or probe uses.
 enum Source<'a> {
     Pasted(&'a str),
-    Existing(ConnectionRow, String),
+    Existing(Box<ConnectionRow>, String),
 }
 
 /// An existing connection, checked: visible to the caller, the manifest's app and token method
@@ -490,7 +490,7 @@ pub async fn attach(
                 *connection_id,
             )
             .await?;
-            Source::Existing(row, token)
+            Source::Existing(Box::new(row), token)
         }
     };
     // Repeated attaches are refused before any network call or seal.
