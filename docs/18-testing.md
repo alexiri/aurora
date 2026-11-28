@@ -1071,14 +1071,16 @@ the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira se
   failure line and the frozen line carry `reply_to`, a doorless post carries none; no narration card on `open_spaces`
   with `narration_cards` on; the receipt and its removal.
 - **The standardized rules on Mattermost** (D-519(e); `api/it/channels.rs` with the fake connector's default `dm`
-  capabilities, plus the Mattermost connector's own tests): an attach with only `can_use` is refused 403
-  `presence_attach_owner_only` with its message, and with `can_own` it is 201; a presence attached before stays and
-  works; the DM-default PUT and the link confirm refuse an unattached agent for a member (422 `agent_not_reachable`)
-  and accept an attached one; context since the last answer on a Mattermost-like thread (a second mention brings the
-  posts written in between, at most 20, the tagging post left out; a direct conversation reads none); the
+  capabilities, plus the Mattermost connector's own tests): a **dedicated** attach with only `can_use` is refused 403
+  `presence_attach_owner_only` with its message, and with `can_own` it is 201; a **shared** attach with `can_use` is
+  201, and the DM-default PUT and the link confirm still attach an own agent to the shared bot for a member (the
+  FIX-220 tests unchanged); a presence attached before stays and works; context since the last answer on a
+  Mattermost-like thread (a second mention brings the posts written in between, at most 20, the tagging post left
+  out; a direct conversation reads none, and a later turn in a space bound with `listen: all` queues no
+  `history.read`); the
   SSO-username link on a Mattermost-like integration (on, one match → linked before any sign-in link; off → the
   sign-in link as before); the sign-in link and the refusal line still go privately with `dm`. Existing `channels.rs`
-  tests that assumed `can_use` attach are updated in the same commit, never loosened. Connector:
+  tests that assumed a `can_use` dedicated attach are updated in the same commit, never loosened. Connector:
   `connectors/mattermost` sends `author.handle` and answers `history.read` with `after`.
 - **Linking** (C-1183): `username_claim` written at sign-in (default and a custom claim; missing claim → null);
   the opt-in's 422s, its critical audit rows, a link row with `method = sso_username`.
@@ -1092,8 +1094,8 @@ the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira se
 - **Dashboard** (P6-PING-4): `web/tests/tracker-*.test.tsx` and `web/e2e/tracker-pings.spec.ts` (mocked): the server
   stepper (probe, the warning text always visible, advanced collapsed), the attach dialog (paste and existing account,
   Jira projects, the access step defaulting to "Only answer tags", every 422 in words), the owner-only message for a
-  member on every platform including Mattermost, the SSO-username switch on a Mattermost integration, the DM-agent
-  choice limited to attached agents for a member, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
+  member's dedicated attach on every platform including Mattermost (the shared bot still offered), the SSO-username
+  switch with its single-sign-on help text on a Mattermost integration, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
   themes; axe clean.
 
 ### GitLab connector (phase 6, P6-PING-2, `26`, C-1188, SEC-177)

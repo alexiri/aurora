@@ -3920,12 +3920,13 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   existing stepper with these steps: (1) **Server**: "Your GitLab server" (`server_url`, with the base path, for
   example `https://its.example.org/jira`) → **Check** (the probe; "Reached GitLab at gitlab.example.org."); (2)
   **People**: the switch **Recognise people by their sign-in username** (`sso_username_autolink`) with the identity
-  provider select (shown only when the instance has more than one), and under it, always visible, the warning "Only
+  provider select (shown only when the instance has more than one), the switch's help text "Safe only when every
+  account on <platform> is created by single sign-on.", and under it, always visible, the warning "Only
   turn this on if every account on <server> comes from your sign-in service. Someone who creates a local account with
   a colleague's username could then give that colleague's agents work in their name." With it off, the step says
   "Without it, nobody's tags reach an agent until an admin links their account (Linked chat accounts)."
-  (D-519(e)) The same switch, provider select and warning are on **every** chat platform's integration settings,
-  Mattermost included (there the "without it" line reads "Without it, people link their account the first time they
+  (D-519(e)) The same switch, provider select, help text and warning are on **every** chat platform's integration
+  settings, Mattermost included, where it stays opt-in (there the "without it" line reads "Without it, people link their account the first time they
   write to an agent."); (3)
   **Polling and renewal** (collapsed, `advanced`): how often to check (30 s), renew tokens this many days before they
   expire (30), new tokens last (365 days), and the optional webhook ("Optional: a webhook makes agents answer at once
@@ -3933,12 +3934,14 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   address with the secret in it); (4) **Connect**. The done screen says "GitLab at gitlab.example.org is ready. People
   who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**.
 - **The agent's chats** (agent › Automations › Chats, and the done screen's link). **On every chat platform,
-  Mattermost included** (D-519(e)), attaching is for people who own the workspace (`PresenceOption.can_attach`). For an
-  issue-tracker integration the attach control reads **Connect <Agent>'s GitLab account**; for Mattermost it is the
-  existing attach. Others read "Only owners of <Workspace> can connect <Agent> to <platform>, because everyone there
-  could then give it work." Disconnect stays available to members. Presences attached before stay listed and work. On
-  the link page and in Account › Chat platforms, the agent choice for direct messages lists, for a member without
-  `can_own`, only agents already on the shared bot, with "Ask a workspace owner to connect the others."
+  Mattermost included** (D-519(e)), an attach that widens who can give the agent work is for people who own the
+  workspace: the agent's **own** bot or tracker account (dedicated mode); the **shared** bot stays open to members
+  (`PresenceOption.can_attach` lists the modes the viewer may attach). For an issue-tracker integration the attach
+  control reads **Connect <Agent>'s GitLab account**; for Mattermost it is the existing attach, with the dedicated
+  choice disabled for members. Members read, beside it, "Only owners of <Workspace> can give <Agent> its own
+  <platform> account, because everyone there could then give it work." Disconnect stays available to members.
+  Presences attached before stay listed and work. The link page and Account › Chat platforms (the agent that answers
+  direct messages through the shared bot) are unchanged.
 - **The connect dialog** (one dialog, steps; C-1185):
   1. **Account**: "Use a GitLab account that belongs to <Agent>, not your own: everything tagged to it reaches
      <Agent>." Two choices: **Paste a token** ("Create a personal access token while signed in as the agent's account,

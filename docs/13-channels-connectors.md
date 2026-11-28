@@ -500,7 +500,7 @@ must match the event's. The connector never interprets tokens.
 |------------|----------------------|
 | `threads` | `thread_ref = ""`: a conversation spans the whole DM or space. (phase 6, P6-PINGS, C-1181) A connector that declares `open_spaces` always sends the **item** as `thread_ref` (an issue, a merge request), with or without `threads`; there `threads` says only whether an answer can be a reply inside a comment's discussion (`reply_to`, §4.2); without it the answer is a new comment that starts with a mention of the speaker |
 | `dm` | (phase 6, P6-PINGS, D-519(e), C-1182) absent = `true`. `false`: there is no private channel to a person (no direct message, and `ephemeral` is not declared either). Then, on every connector alike: the sign-in link is never sent (it would be readable by others); a refusal is said by nothing but the `speak_no_evil` reaction where `reactions` exists, or silence (§5.1 steps 4–5); owners learn of a reach request in the dashboard and by e-mail and push instead of a card DM; nothing private (an ephemeral notice) is ever posted |
-| `open_spaces` | (phase 6, P6-PINGS, D-493, C-1182) absent = false: the platform's spaces are chat spaces with members. `true`: anyone on the platform who can read an item can write in it (an issue tracker). What follows from that, and only that: the connector sends the **item** as `thread_ref` (so one item is one conversation, by the generic thread-link key); without `after`, `history.read` returns the item's description first; every space is `channel` or `private`; no space bindings and no shared presence (a space is not a room someone invites a bot into); no narration cards, because a tracker comment is a permanent record people get notified about, and a step list edited a dozen times is noise there (an edited comment can notify the item's watchers: Jira's notification schemes have an event for it), not a live status line; the fragment line of §5.7. Every **policy** (attach by `can_own`, linking, refusal, context, replies) is the same as on any platform (§5.1, §5.7, §5.9, D-519(e)) |
+| `open_spaces` | (phase 6, P6-PINGS, D-493, C-1182) absent = false: the platform's spaces are chat spaces with members. `true`: anyone on the platform who can read an item can write in it (an issue tracker). What follows from that, and only that: the connector sends the **item** as `thread_ref` (so one item is one conversation, by the generic thread-link key); without `after`, `history.read` returns the item's description first; every space is `channel` or `private`; no space bindings and no shared presence (a space is not a room someone invites a bot into); no narration cards, because a tracker comment is a permanent record people get notified about, and a step list edited a dozen times is noise there (an edited comment can notify the item's watchers: Jira's notification schemes have an event for it), not a live status line; the fragment line of §5.7. Every **policy** (the attach rule, linking, refusal, context, replies) is the same as on any platform (§5.1, §5.7, §5.9, D-519(e)) |
 | `addressed` | (phase 6, P6-PINGS, C-1180) absent = `[]`: the connector never sends `item.addressed`; otherwise the reasons it may send |
 | `edits` | settle cards by posting a new short "settled" message |
 | `buttons` / `menus` / `text_input` | card shows a dashboard link, plus `approve <code>` / `deny <code>` commands when `commands` exists (code = first 8 base32 chars of the approval id) |
@@ -648,7 +648,9 @@ idempotent). Steps:
    left out of the block (it is the turn text). After the turn is created,
    `history_after` is set to the tagging message's `message_ref` (an `item.addressed`
    event without `message_ref` leaves it unchanged). A `direct` link reads nothing:
-   every message of a direct conversation is already a turn. A failed read never
+   every message of a direct conversation is already a turn. Likewise a thread in a
+   space whose binding has `listen: all` reads nothing after its first turn: every
+   message there is already a turn, so the read would add nothing (D-519(e)). A failed read never
    blocks the turn: the block then says "Earlier messages could not be read." The
    cost is one correlated read per turn in a group link.
 9. **Files**: `file.fetch` each file (correlated), creating `bound`
@@ -809,24 +811,29 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
 
 ### 5.7 Presence lifecycle
 
-- **Attach** (dashboard; phase 0–5 `can_use`, from phase 6 `can_own`, below): choose integration and mode (offered per
+- **Attach** (dashboard; the role below): choose integration and mode (offered per
   capabilities and integration config). `shared` → row `active` immediately
   (requires the integration's shared bot). `dedicated` → `pending_setup` and a
   `presence.provision` op; result stores bot identity and credentials →
   `active`. Platforms without provisioning use `presence_setup` fields (manual
   token paste) validated by `credentials.validate`.
-  (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **Attaching a presence needs
-  `can_own` of the agent's workspace (own right, FIX-234) on every integration**,
-  Mattermost included: a presence widens who can give the agent work (anyone who can
-  reach the bot can ask, and the owners then decide reach requests). It applies to
-  every attach path: the attach and re-attach routes and the implicit shared-bot
-  attach of the link page and the DM-default PUT (FIX-220: a person with only
-  `can_use` can still choose an agent that is already attached; choosing one that is
-  not is 422 `agent_not_reachable`, "Ask a workspace owner to connect <Agent> to
-  <platform>."). The refusal is 403 `presence_attach_owner_only` ("Only owners of
-  <Workspace> can connect <Agent> to a chat platform."). Detach keeps `can_use`.
-  **Existing presences stay** as they are; only new attaches are checked (`15
-  §Upgrades`). (C-1185) When the manifest names a
+  (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **The rule: an attach that widens
+  who can give the agent work needs `can_own`** of the agent's workspace (own right,
+  FIX-234); one that does not stays `can_use`. Applied the same way on every
+  integration, Mattermost included:
+  - **A dedicated presence** (the agent's own channel bot, or its own tracker account)
+    widens it: anyone who can reach that bot or tag that account can ask, and the
+    owners then decide reach requests. Attaching and re-attaching it need **`can_own`**
+    (phase 0–5: `can_use`); otherwise 403 `presence_attach_owner_only` ("Only owners
+    of <Workspace> can connect <Agent> to <platform>.").
+  - **A shared presence** (the integration's shared bot answering for the agent) does
+    not: through the shared bot an agent reaches only people for whom it is their own
+    agent (D-473, their direct messages and DM default) and spaces a `can_own` person
+    bound (§5.3). So attaching it stays **`can_use`**, through the attach route and
+    through the implicit attach of the link page's agent choice and the DM-default PUT
+    (FIX-220, unchanged).
+  - Detach keeps `can_use`. **Existing presences stay** as they are; only new attaches
+    are checked (`15 §Upgrades`). (C-1185) When the manifest names a
   backing connection, the attach takes a pasted token or an existing connection and
   the agent's app access in one request (§5.13).
 - **Detach / agent delete** → `presence.deprovision` op (best effort), row
@@ -950,7 +957,10 @@ phase 1 (RFE-001) the sign-in link is the default and only automatic path**:
   audited (`channel_integration.username_autolink_enable` / `.username_autolink_disable`,
   critical). The dashboard states the consequence: *"Only turn this on if every account
   on <server> comes from your sign-in service. Someone who creates a local account with
-  a colleague's username could then give that colleague's agents work in their name."* Disabling
+  a colleague's username could then give that colleague's agents work in their name."*
+  The switch's help text, on every platform (Mattermost included, where it stays
+  opt-in), says plainly: *"Safe only when every account on <platform> is created by
+  single sign-on."* Disabling
   does not remove links made with it; they stay listed with their method.
 - Org admins may create links manually (`method = admin`). A platform user
   links to at most one Aurora user per integration; people manage their links
@@ -1108,7 +1118,7 @@ stays hidden until Q-UTOK-1 is answered.
 Center, `27`). When a person tags that account (a mention in a comment or description, an
 assignment, a review or approver request, a review of the agent's merge request) the agent gets a
 turn, and its answer is posted back where the tag was. The policy is the one every platform has
-(D-519(e): attach by `can_own`, linking, refusal, context on every turn, `reply_to`); what differs
+(D-519(e): the attach rule of §5.7, linking, refusal, context on every turn, `reply_to`); what differs
 comes only from the capabilities these connectors declare: `open_spaces`, `dm: false`, `addressed`,
 and for Jira no `threads` and no `reactions` (§4.5). The core names no platform.
 
@@ -1234,8 +1244,9 @@ presences at once, at most once per 5 s each; its body is never an event.
    type on the same server (§5.13): the host receives it like a presence
    credential, and the connector is that token's only writer.
 6. (phase 6, P6-PINGS, D-519(e), SEC-175) **The rules are the platform's
-   capabilities, never its name.** Every connector gets the same policy (attach by
-   `can_own`, linking, refusal, context, replies); where a platform has no private
+   capabilities, never its name.** Every connector gets the same policy (an attach
+   that widens who can give the agent work needs `can_own`, linking, refusal,
+   context, replies); where a platform has no private
    channel (`dm: false`) nothing is posted for an unlinked or unauthorized author
    and no sign-in link is ever written where others can read it.
 

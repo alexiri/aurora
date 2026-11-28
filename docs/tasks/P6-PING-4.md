@@ -2,8 +2,9 @@
 
 ## Why
 People set up what P6-PING-1..3 build (`docs/tasks/P6-PINGS.md`). The owner made every policy rule the same on every
-chat platform (D-519(e)), so two of these screens change for Mattermost too: attaching an agent is for workspace
-owners, and the sign-in-username switch is on every integration.
+chat platform (D-519(e)), so two of these screens change for Mattermost too: giving an agent its own bot is for
+workspace owners (an attach that widens who can give the agent work; the shared bot stays open to members), and the
+sign-in-username switch is on every integration.
 
 - An organization owner or admin adds a GitLab or Jira server once.
 - A person who owns an agent's workspace connects the agent's own account with its token, or picks an existing
@@ -40,18 +41,19 @@ Read first:
 - The done screen as `14 §14`.
 - Editing the integration later shows the same switch and warning. Turning the switch on asks first, with the
   warning in the confirmation.
-- **Every chat platform, Mattermost included** (D-519(e)): the same switch, provider select and warning on the
-  integration's settings, with Mattermost's own "without it" line (`14 §14`).
+- **Every chat platform, Mattermost included** (D-519(e)): the same switch (opt-in), provider select, help text
+  ("Safe only when every account on <platform> is created by single sign-on.") and warning on the integration's
+  settings, with Mattermost's own "without it" line (`14 §14`).
 
 ### 2. Connecting an agent's account (`14 §14`, the agent's chats)
-- **On every chat platform, Mattermost included** (D-519(e)), attach is owner-only, from
-  `PresenceOption.can_attach`:
-  - members read the owner-only message; Disconnect stays available to them; existing presences stay listed;
+- **On every chat platform, Mattermost included** (D-519(e)): an attach that widens who can give the agent work is
+  owner-only. `PresenceOption.can_attach` lists the modes the viewer may attach:
+  - the agent's **own** bot or tracker account (dedicated) is for owners; members read the owner-only message beside
+    the disabled choice; Disconnect stays available to them; existing presences stay listed;
+  - the **shared** bot stays available to members, as today;
   - owners get the existing attach (Mattermost) or **Connect <Agent>'s GitLab account** (trackers);
   - a 403 `presence_attach_owner_only` from a stale page shows the same message;
-  - on the link page and in Account › Chat platforms, the agent choice for direct messages lists, for a member
-    without `can_own`, only agents already on the shared bot, with "Ask a workspace owner to connect the others."
-    (from `GET /v1/me/dm-default-options`'s `attached`); a 422 `agent_not_reachable` shows that sentence.
+  - the link page and Account › Chat platforms (the agent for direct messages through the shared bot) are unchanged.
 - **The dialog** (one dialog, steps), as `14 §14`:
   - **Account:**
     - **Paste a token** (a password input, never echoed back, cleared on close) or **Use an existing account**
@@ -114,10 +116,11 @@ Write each test before the code, and see it fail.
   - every renewal-line wording;
   - Remove disabled with its reason;
   - the two attention items with their action;
-  - the member's owner-only message, on a tracker **and on Mattermost** (the existing Mattermost attach tests change
-    to an owner, in the same commit);
-  - the SSO-username switch and warning on a Mattermost integration;
-  - the DM-agent choice limited to attached agents for a member, and the 422 sentence.
+  - the member's owner-only message for a dedicated attach, on a tracker **and on Mattermost** (the existing tests of
+    a member's dedicated Mattermost attach change to an owner, in the same commit), and a member's shared-bot attach
+    still offered;
+  - the SSO-username switch, its help text ("Safe only when every account on <platform> is created by single
+    sign-on.") and the warning on a Mattermost integration.
 - 390 px and both themes for each new screen. The axe run covers the new test ids of `14 §14`.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)

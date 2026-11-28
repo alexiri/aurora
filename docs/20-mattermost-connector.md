@@ -27,8 +27,10 @@ is not a target (MM-001 findings were identical on 12.0.2).
   flow, and the setup guide says so.
 - `public_callbacks: ["actions", "commands"]`.
 - (phase 6, P6-PINGS, D-519(e), P6-PING-1) **The standardized channel rules apply to Mattermost
-  unchanged in kind** (`13 §5.1`, `§5.7`, `§5.9`): attaching an agent needs `can_own` (existing
-  presences stay); the SSO-username link is available beside the verified-email one, so
+  unchanged in kind** (`13 §5.1`, `§5.7`, `§5.9`): giving an agent its own (dedicated) bot needs
+  `can_own`, while attaching it to the shared bot stays `can_use` (an attach that widens who can give
+  the agent work needs `can_own`; existing presences stay); the SSO-username link is available, opt-in,
+  beside the verified-email one, so
   `message.posted` carries `author.handle = "@<username>"`; a second mention in a thread brings the
   posts since the agent's last answer (`history.read` `after`, below); answers carry `reply_to`,
   which changes nothing here (the post's `root_id` is already the thread). Mattermost keeps the

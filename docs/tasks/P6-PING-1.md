@@ -8,8 +8,8 @@ builds everything they share in the core, the gateway and the fake connector, so
 their platform. The core keeps no platform names (the `no-integration-names` guard).
 
 The owner also asked that every policy rule be the same on every platform (D-519(e)): only what a platform can or
-cannot do differs, through capabilities. So this brief also changes Mattermost in three places (item 11): attach needs
-`can_own`, the SSO-username link is offered there too, and a second mention in a thread brings the messages since the
+cannot do differs, through capabilities. So this brief also changes Mattermost in three places (item 11): giving an agent its
+own bot needs `can_own` (the shared bot stays `can_use`), the SSO-username link is offered there too, and a second mention in a thread brings the messages since the
 agent's last answer.
 
 Read first:
@@ -148,20 +148,27 @@ The gateway role gets no new grant.
 ### 11. Mattermost under the standardized rules (D-519(e))
 The owner standardized every policy rule across platforms. Mattermost's behaviour changes in three places; build
 them here (this lane owns the core) and in `connectors/mattermost` (two small changes):
-- **Attach needs `can_own`** on every integration (`04` matrix, `13 §5.7`, C-34 amended, C-1182):
-  - attach and re-attach answer 403 `presence_attach_owner_only` with "Only owners of <Workspace> can connect <Agent>
-    to a chat platform." for a caller with only `can_use`;
-  - the implicit shared-bot attach of `PUT /v1/me/dm-defaults` and of the link confirm's `agent_id` (FIX-220,
-    C-1147): a caller without `can_own` may choose only an agent already attached, else 422 `agent_not_reachable`
-    ("Ask a workspace owner to connect <Agent> to <platform>.");
+- **An attach that widens who can give the agent work needs `can_own`**, the same rule on every integration (`04`
+  matrix, `13 §5.7`, C-34 amended, C-1182). Implement it as one function (`attach_role(mode)`), not per connector:
+  - a **dedicated** presence (the agent's own bot or tracker account) widens it: attach and re-attach answer 403
+    `presence_attach_owner_only` with "Only owners of <Workspace> can connect <Agent> to <platform>." for a caller
+    with only `can_use`;
+  - a **shared** presence does not (the shared bot reaches only people whose own agent it is, and spaces an owner
+    bound): it stays `can_use`, through the attach route and the implicit attach of `PUT /v1/me/dm-defaults` and the
+    link confirm's `agent_id` (FIX-220, C-1147, **unchanged**: do not touch those paths);
   - presences that exist are not touched; detach keeps `can_use`;
-  - `PresenceOption.can_attach` (C-1182);
+  - `PresenceOption.can_attach` (C-1182: the modes the caller may attach);
   - write the `15 §Upgrades` note's behaviour exactly; no migration.
 - **SSO-username linking** on any integration: `connectors/mattermost` sends `author.handle = "@<username>"` on
   `message.posted` (it already reads the user for e-mail; no extra call). The core links before the sign-in link.
 - **Context since the last answer** on Mattermost threads: `connectors/mattermost` answers `history.read` with
   `after` (`20 §Operations`: the thread's posts created after that post, oldest first, at most `limit`). The core's
-  step 8 is the same for every connector with `history`.
+  step 8 is the same for every connector with `history`, and it skips the read where it adds nothing: a `direct`
+  link, and every turn after the first in a space whose binding has `listen: all` (every message there is already a
+  turn).
+- **The SSO-username switch** stays opt-in on Mattermost, with the warning text of `13 §5.9` and the help text "Safe
+  only when every account on <platform> is created by single sign-on." (the text is P6-PING-4's; the API only
+  stores the switch).
 - `reply_to` is set on every platform; the Mattermost connector ignores it beyond the thread it already posts in
   (accept the field, post as before).
 - Nothing else of Mattermost changes: `dm` stays (sign-in link, private refusal line, owners' card DM), narration cards
@@ -175,12 +182,16 @@ The GitLab and Jira connectors themselves (P6-PING-2, P6-PING-3), any web screen
 Write each test before the code, and see it fail.
 - `18 §Issue trackers as channels`: Contract, Inbox, Linking, Presence connection, Expiry.
 - The proofs listed in `17` SEC-175 and SEC-176.
-- Permission-matrix rows: `can_use` attach is 403 `presence_attach_owner_only` on every integration, and `can_own` is
-  201; detach stays `can_use`.
+- Permission-matrix rows: a `can_use` attach of a **dedicated** presence is 403 `presence_attach_owner_only` on every
+  integration, and `can_own` is 201; a `can_use` attach of a **shared** presence is 201; detach stays `can_use`.
 - **Mattermost (item 11), `18 §Issue trackers as channels` › The standardized rules on Mattermost:**
-  - an attach with only `can_use` on a Mattermost-like integration is refused with the clear error and message, and
-    an existing presence still works;
+  - a dedicated attach with only `can_use` on a Mattermost-like integration is refused with the clear error and
+    message, and an existing presence still works;
+  - a member still attaches an agent to the shared bot and sets it as their DM default (the FIX-220 tests stay
+    green, untouched);
   - context since the last answer works on a Mattermost-like thread (a second mention brings the posts in between);
+  - no history read on a later turn in a space bound with `listen: all` (no `history.read` op is queued), nor in a
+    direct conversation;
   - the SSO-username link works on a Mattermost-like integration;
   - `connectors/mattermost` unit tests: `author.handle` on `message.posted`; `history.read` with `after` (wiremock).
 - `audit` coverage: `connection.credential_rotate`, `channel_integration.username_autolink_*` and
@@ -188,7 +199,7 @@ Write each test before the code, and see it fail.
 - Gateway: retried once after a version move; no retry without a move; no retry for a streamed body; a second `401`
   stands.
 - Run the existing `channels.rs`, `connectors_managed.rs` and `user_tokens.rs` tests. Only those that assumed a
-  `can_use` attach or the old first-turn-only context change, in the same commit and to the new rule (never loosened);
+  `can_use` attach of a dedicated presence or the old first-turn-only context change, in the same commit and to the new rule (never loosened);
   everything else stays green untouched.
 
 ## Tests move with the change
@@ -203,7 +214,8 @@ An Opus reviewer reviews against SEC-175 and SEC-176 before the merge. The check
 - The auto-link cannot match a non-member or several users.
 - No sign-in link is ever sent where `dm` is false.
 - No rule tests a platform name; Mattermost gets exactly the standardized rules (item 11).
-- No attach path is left at `can_use` (the routes, the DM-default PUT, the link confirm).
+- Every attach that widens who can give the agent work (a dedicated presence, by any route) needs `can_own`; only
+  shared-bot attaches stay `can_use`, and the rule is one function.
 - `reply_to` is never taken from text.
 - The token is delivered only under every host-access condition, and never to a self-hosted connector.
 - The write-back is a compare-and-set under the lock, with the critical audit in its transaction.
@@ -221,7 +233,6 @@ An Opus reviewer reviews against SEC-175 and SEC-176 before the merge. The check
   - `crates/aurora-gateway` (the re-read);
   - `connectors/fake`, `tests/conformance/connector`;
   - `connectors/mattermost` (`author.handle`, `history.read` `after` only) and `docs/20`;
-  - the FIX-220 attach paths (`PUT /v1/me/dm-defaults`, the link confirm);
   - OpenAPI and `schema.d.ts` (regenerated);
   - the `04` matrix and audit rows if they need correcting as built;
   - `docs/tests/security-coverage.md` rows for SEC-175 and SEC-176.
