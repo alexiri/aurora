@@ -221,6 +221,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/peer-tasks", &["get"]),
     ("/agents/{agent}/presence-options", &["get"]),
     ("/agents/{agent}/presences", &["get", "post"]),
+    ("/agents/{agent}/presences:probe", &["post"]),
     ("/agents/{agent}/previews", &["get", "post"]),
     ("/agents/{agent}/reach", &["get"]),
     ("/agents/{agent}/restart", &["post"]),
@@ -288,7 +289,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/eval-schedules/{id}", &["get", "patch", "delete"]),
     ("/previews/{id}", &["get", "patch", "delete"]),
     ("/previews/{id}/start", &["post"]),
-    ("/presences/{id}", &["delete"]),
+    ("/presences/{id}", &["delete", "patch"]),
     ("/presences/{id}/reattach", &["post"]),
     ("/space-bindings/{id}", &["patch", "delete"]),
 ];

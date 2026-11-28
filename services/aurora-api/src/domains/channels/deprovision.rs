@@ -105,7 +105,9 @@ fn store_unavailable() -> ApiError {
 struct Item {
     op_id: Uuid,
     target: DeprovisionTarget,
-    sealed: SecretRef,
+    /// `None` for a connection-backed presence (C-1185): its op carries no credential, the
+    /// connector answers `ok` without touching the platform, and a person revokes the token there.
+    sealed: Option<SecretRef>,
 }
 
 /// Sealed credential copies for the dedicated presences about to be deleted.
@@ -132,6 +134,14 @@ pub async fn prepare(s: &AppState, scope: Scope) -> Result<Prepared, ApiError> {
     // One decryption per integration.
     let mut creds: HashMap<Uuid, Option<Vec<u8>>> = HashMap::new();
     for t in targets {
+        if t.connection_backed {
+            prepared.items.push(Item {
+                op_id: Uuid::now_v7(),
+                target: t,
+                sealed: None,
+            });
+            continue;
+        }
         let plain = match creds.get(&t.integration_id) {
             Some(p) => p.clone(),
             None => {
@@ -160,7 +170,7 @@ pub async fn prepare(s: &AppState, scope: Scope) -> Result<Prepared, ApiError> {
             Ok(sealed) => prepared.items.push(Item {
                 op_id,
                 target: t,
-                sealed,
+                sealed: Some(sealed),
             }),
             Err(e) => {
                 tracing::error!(error = %e, "deprovision credential copy not sealed");
@@ -214,7 +224,7 @@ impl Prepared {
                     "Channel presences changed while deleting; try again.",
                 ));
             };
-            let payload = json!({
+            let mut payload = json!({
                 "presence_id": t.presence_id,
                 "reason": self.scope.reason().as_str(),
                 "platform_user_ref": t.platform_user_ref,
@@ -223,9 +233,11 @@ impl Prepared {
                 "tenant_label": t.tenant_label,
                 "config": t.config,
                 // Internal: stripped at claim.
-                "credentials_ref": item.sealed.to_column(),
                 "org_id": t.org_id,
             });
+            if let Some(sealed) = &item.sealed {
+                payload["credentials_ref"] = json!(sealed.to_column());
+            }
             let id = ops::enqueue_with_id(
                 tx,
                 item.op_id,
@@ -249,8 +261,10 @@ impl Prepared {
     /// The delete committed: drop the copies no op uses, record the unreadable ones.
     pub async fn committed(self, s: &AppState) {
         for i in &self.items {
-            if !self.used.contains(&i.op_id) {
-                discard_ref(s, i.op_id, i.target.org_id, &i.sealed).await;
+            if !self.used.contains(&i.op_id)
+                && let Some(sealed) = &i.sealed
+            {
+                discard_ref(s, i.op_id, i.target.org_id, sealed).await;
             }
         }
         for t in &self.unreadable {
@@ -270,7 +284,9 @@ impl Prepared {
     /// The delete did not commit: discard every sealed copy (best effort).
     pub async fn rollback(&self, s: &AppState) {
         for i in &self.items {
-            discard_ref(s, i.op_id, i.target.org_id, &i.sealed).await;
+            if let Some(sealed) = &i.sealed {
+                discard_ref(s, i.op_id, i.target.org_id, sealed).await;
+            }
         }
     }
 }

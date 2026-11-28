@@ -16,6 +16,7 @@ mod mention_text;
 mod message;
 pub mod send;
 pub(crate) mod speaker;
+pub(crate) mod tagged;
 
 use crate::app::AppState;
 use crate::domains::connectors::inbox::{InboxError, InboxHandler};
@@ -33,8 +34,9 @@ pub fn handlers() -> Vec<Arc<dyn InboxHandler>> {
     vec![Arc::new(ChannelInbox)]
 }
 
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     "message.posted",
+    "item.addressed",
     "message.edited",
     "message.deleted",
     "reaction.added",
@@ -55,7 +57,7 @@ impl InboxHandler for ChannelInbox {
     async fn handle(&self, state: &AppState, row: &InboxRow) -> Result<Value, InboxError> {
         super::mirror::init(&state.config.external_url);
         match row.kind.as_str() {
-            "message.posted" => message::handle(state, row).await,
+            "message.posted" | "item.addressed" => message::handle(state, row).await,
             _ => events::handle(state, row).await,
         }
     }

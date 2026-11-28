@@ -325,6 +325,15 @@ impl CoreClient {
             .await
     }
 
+    /// (phase 6, C-1187) `POST /presence-report`.
+    pub async fn presence_report(&self, req: &PresenceReport) -> Result<(), ClientError> {
+        req.validate()?;
+        let _: OkResponse = self
+            .json(Method::POST, "/presence-report", Some(req), Self::SHORT)
+            .await?;
+        Ok(())
+    }
+
     /// `POST /link-start`.
     pub async fn link_start(
         &self,

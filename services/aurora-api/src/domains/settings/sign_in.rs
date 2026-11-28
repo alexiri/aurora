@@ -48,6 +48,7 @@ const OIDC_KEYS: &[&str] = &[
     "role_mappings",
     "group_claim",
     "group_claim_source",
+    "username_claim",
 ];
 
 fn credential_like(k: &str) -> bool {

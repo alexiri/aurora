@@ -23,6 +23,7 @@ const TYPES = [
   "default_store",
   "peer_approval",
   "template_update",
+  "reach_request",
 ];
 const URL_PATTERN = /^\/o\/[A-Za-z0-9._~%/-]+(\?[A-Za-z0-9._~%=&-]*)?$/;
 
@@ -146,6 +147,17 @@ function build(raw) {
       title: item ? "Aurora — " + item : "Aurora — a template update is available",
       body: "Open the Agents page to review the updates.",
       tag: "aurora-template-update",
+      url: URL_PATTERN.test(url) ? url : "/",
+    };
+  }
+  if (data.type === "reach_request") {
+    // (P6-PING-1) Someone without access tagged an agent where nothing can be said to them. Fixed
+    // text; the sentence only when the device turned names on. Never what they wrote.
+    const item = text(data.title, 80);
+    return {
+      title: item ? "Aurora — " + item : "Aurora — someone asks to reach your agent",
+      body: "Open the agent to decide.",
+      tag: "aurora-reach-request",
       url: URL_PATTERN.test(url) ? url : "/",
     };
   }

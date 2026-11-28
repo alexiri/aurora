@@ -107,6 +107,7 @@ async fn mirror(
         return Ok(());
     };
     let target = send::space_target(&link.space_ref, &link.thread_ref);
+    let reply = reply_of(t, &link, proactive);
 
     // The working indicator goes first, so the platform never shows "typing" under the answer.
     clear_working(conn, t.id).await?;
@@ -158,6 +159,7 @@ async fn mirror(
                     files: Vec::new(),
                     ephemeral_to: None,
                     dedupe: format!("answer:{}", t.id),
+                    reply: reply.clone(),
                 },
             )
             .await?;
@@ -171,6 +173,7 @@ async fn mirror(
                 &target,
                 attribution.as_deref(),
                 external_url,
+                reply.as_ref(),
             )
             .await?;
         }
@@ -208,6 +211,31 @@ async fn mirror(
     }
     thread_links::bump_revision(&mut *conn, link.id).await?;
     Ok(())
+}
+
+/// (C-1181) What a turn's answer, failure line and attachments reply to: the message that
+/// started the turn **in this thread link**, from the turn's door (never from text). A doorless
+/// turn's post replies to nothing. In a group thread the speaker's handle goes with it, for a
+/// platform that cannot reply inside a discussion.
+fn reply_of(
+    t: &TurnRow,
+    link: &thread_links::ThreadLinkRow,
+    proactive: bool,
+) -> Option<send::ReplyTo> {
+    if proactive {
+        return None;
+    }
+    let text = |k: &str| {
+        t.door
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Some(send::ReplyTo {
+        message_ref: text("ref")?,
+        speaker_handle: text("speaker_handle").filter(|_| link.kind == "group"),
+    })
 }
 
 /// (P5-UX-17, C-984) An agent asked for an app in a conversation that is mirrored to a chat
@@ -285,6 +313,7 @@ async fn access_request_line(
             content: Content::platform(&text),
             files: Vec::new(),
             ephemeral_to: None,
+            reply: None,
             dedupe: format!("access-request:{request_id}"),
         },
     )
@@ -346,6 +375,7 @@ async fn platform_note(
             content: Content::platform(text),
             files: Vec::new(),
             ephemeral_to: None,
+            reply: None,
             dedupe: dedupe.to_owned(),
         },
     )
@@ -568,6 +598,7 @@ async fn post_answer(
     target: &Target,
     attribution: Option<&str>,
     external_url: &str,
+    reply: Option<&send::ReplyTo>,
 ) -> Result<bool, ApiError> {
     let texts = transcript::answer_texts(&mut *conn, t.conversation_id, t.id).await?;
     let answer = texts.join("\n\n");
@@ -600,6 +631,7 @@ async fn post_answer(
                 },
                 files: Vec::new(),
                 ephemeral_to: None,
+                reply: reply.cloned(),
                 dedupe: if n == 0 {
                     format!("answer:{}", t.id)
                 } else {
@@ -644,6 +676,7 @@ async fn post_answer(
             content: Content::platform(&text),
             files: out,
             ephemeral_to: None,
+            reply: reply.cloned(),
             dedupe: format!("answer-files:{}", t.id),
         },
     )

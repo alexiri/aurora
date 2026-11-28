@@ -350,6 +350,7 @@ impl MattermostConnector {
             capabilities: None,
             choices: BTreeMap::from([("team".to_owned(), choices)]),
             warnings,
+            presence: None,
         };
         Ok(json!(res))
     }
@@ -508,6 +509,7 @@ impl MattermostConnector {
             capabilities: (!caps.is_empty()).then_some(caps),
             choices: BTreeMap::new(),
             warnings: Vec::new(),
+            presence: None,
         };
         Ok(json!(res))
     }
@@ -598,9 +600,11 @@ impl MattermostConnector {
             target: CredentialTarget {
                 integration_id: Some(integ.id),
                 presence_id: None,
+                connection_id: None,
             },
             expected_version: d.credentials_version,
             credentials: creds,
+            expires_at: None,
         };
         match core.write_credentials(&req).await {
             Ok(r) => {

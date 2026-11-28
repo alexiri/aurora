@@ -99,6 +99,8 @@ pub fn classify(method: &Method, path: &str) -> Option<Class> {
         ["agents", _, "files", ..] => return Some(Class::Files),
         // (P5-UX-14, C-943) Testing an account contacts its upstream: its own small bucket.
         ["accounts", _, _, "test"] if post => return Some(Class::Check),
+        // (P6-PINGS, C-1185) Reading a token's account contacts the platform: the same bucket.
+        ["agents", _, "presences:probe"] if post => return Some(Class::Check),
         // (P5-REFINE-6, C-1070) Testing a sign-in app contacts its provider: the same bucket.
         ["oauth-clients", _, "test"] if post => return Some(Class::Check),
         // (P5-REFINE-7, C-1077) The schedule preview computes a cadence as you type.

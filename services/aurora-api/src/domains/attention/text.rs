@@ -240,6 +240,33 @@ pub fn cannot_answer_text(agent: &str, reason: &str) -> (String, String) {
     )
 }
 
+/// (P6-PINGS, C-1187) "The ops-bot token expires on 2026-12-12" and who stops answering where
+/// then. `agent` is one of the `agents` that use it.
+pub fn expiring_text(
+    account: &str,
+    expires: chrono::DateTime<chrono::Utc>,
+    agent: &str,
+    agents: i64,
+    host: &str,
+) -> (String, String) {
+    let who = if agents > 1 {
+        format!("{agents} agents stop")
+    } else {
+        format!("{} stops", name(agent))
+    };
+    (
+        format!(
+            "The {} token expires on {}",
+            name(account),
+            expires.format("%Y-%m-%d")
+        ),
+        format!(
+            "{who} answering on {} then. Paste a new token before it expires.",
+            name(host)
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

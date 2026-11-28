@@ -41,6 +41,54 @@ pub struct DatabaseRef {
     pub service: String,
 }
 
+/// (P6-PINGS, C-1187) What the connector of a presence this connection backs reported about its
+/// token.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ConnectionToken {
+    pub expires_at: Option<DateTime<Utc>>,
+    /// `automatic` | `manual`; null when not known.
+    pub renewal: Option<String>,
+    pub renewal_reason: Option<String>,
+}
+
+impl ConnectionToken {
+    /// `None` for a connection no presence ever reported on.
+    pub fn of(r: &ConnectionRow) -> Option<Self> {
+        (r.token_expires_at.is_some() || r.token_renewal.is_some()).then(|| Self {
+            expires_at: r.token_expires_at,
+            renewal: r.token_renewal.clone(),
+            renewal_reason: r.token_renewal_reason.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackingAgent {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// (C-1187) A chat presence that uses this connection's token.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackedPresence {
+    pub id: Uuid,
+    pub agent: BackingAgent,
+    pub integration_label: String,
+}
+
+impl From<aurora_db::repo::channel_presences::BackingPresence> for BackedPresence {
+    fn from(p: aurora_db::repo::channel_presences::BackingPresence) -> Self {
+        Self {
+            id: p.presence_id,
+            agent: BackingAgent {
+                id: p.agent_id,
+                name: p.agent_name,
+            },
+            integration_label: p.integration_label,
+        }
+    }
+}
+
 /// A connection. Credentials are never returned (SEC-12).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Connection {
@@ -81,6 +129,11 @@ pub struct Connection {
     pub injecting: Vec<Injecting>,
     /// Present for a connection of an app with a `database` section (C-230).
     pub database: Option<DatabaseRef>,
+    /// (C-1187) The expiry and renewal of a token that backs a chat presence; null otherwise.
+    pub token: Option<ConnectionToken>,
+    /// (C-1185) The chat presences that use this connection: it cannot be removed while any
+    /// does.
+    pub backs_presences: Vec<BackedPresence>,
 }
 
 impl Connection {
@@ -117,6 +170,7 @@ impl Connection {
             }),
             _ => None,
         };
+        let token = ConnectionToken::of(&r);
         let missing_scopes = r
             .requested_scopes
             .iter()
@@ -170,6 +224,8 @@ impl Connection {
             updated_at: r.updated_at,
             injecting,
             database,
+            token,
+            backs_presences: Vec::new(),
         }
     }
 }

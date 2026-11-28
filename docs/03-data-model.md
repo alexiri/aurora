@@ -64,7 +64,9 @@ External identities linked to a user (OIDC).
 | provider_id | text not null | OIDC provider id from config |
 | subject | text not null | `sub` claim |
 | email_at_link | citext not null | |
+| username | text null | (phase 6, P6-PINGS, D-519(g), C-1183; migration `20261201000296_channel_pings.sql`) the SSO username from the provider's `username_claim` (`04 §OIDC`, default `preferred_username`), written at every sign-in (null when the claim is missing or not 1–255 characters); CHECK `char_length(username) BETWEEN 1 AND 255` |
 | unique | (provider_id, subject) | |
+| index | (provider_id, lower(username)) | not unique: a provider may repeat a username, and the auto-link then links nobody |
 
 ### `sessions`
 | Column | Type | Notes |
@@ -329,7 +331,7 @@ Device-style CLI login.
 | id | uuid pk | |
 | org_id | uuid null | |
 | workspace_id | uuid null | |
-| actor_kind | text CHECK in (`user`,`service`,`agent`,`system`,`instance_admin`) | |
+| actor_kind | text CHECK in (`user`,`service`,`agent`,`system`,`instance_admin`,`connector`) | (phase 6, P6-PINGS, C-1186; migration `20261201000297_connection_token_expiry.sql`) `connector`: a connector writing a rotated token back (`connection.credential_rotate`) |
 | actor_id | uuid null | |
 | actor_label | text not null | denormalized email/name |
 | action | text not null | dotted, e.g. `secret.create`, `plugin.approve`, `approval.decide` |
@@ -415,6 +417,10 @@ Audit writes are best-effort and never fail the action (logged on failure). (pha
 | last_test_result | text null CHECK in (`ok`,`rejected`,`unreachable`,`unexpected`) | what Test said; shown as "Test passed … ago", never as the account working |
 | limit_level | text null CHECK in (`read`,`ask`,`act`) | (phase 5, P5-UX-11, D-353, C-990) the limit of an organization's account: no agent's access may exceed it. Set only for organization scope (`workspace_id IS NULL`), null otherwise; migration `20261201000251_app_connections_limit_level.sql` fills it from `access` (`read` → `read`, `write` → `act`). `access` stays in step (`read` for `read`, `write` otherwise) and keeps being what the gateway enforces |
 | config | jsonb null CHECK (`config IS NULL OR jsonb_typeof(config) = 'object'`) | (phase 5, P5-WEBHOOK-2, D-320, C-909; migration `20261201000243_app_connections_config.sql`) the core-owned configuration of a send-mode secret-link connection (an outgoing webhook): the `WebhookConfig` of `aurora-webhook` (template, slots, headers, method, signing flag, `rate`, preset id). Non-null only for such a connection; **holds no secret**: the URL, the secret values and the signing secret are sealed in the credential JSON (`credential_keys` lists `url`, `secret_values`, `signing_secret` by name). The API enforces ≤ `WEBHOOK_CONFIG_MAX` (32 KiB). The gateway reads it under its table-level `SELECT`, with the org's `settings.outgoing_webhooks` (`{ enabled, per_minute_max, per_day_max }`), at every send. A reconnect without a configuration keeps it |
+| token_expires_at | timestamptz null | (phase 6, P6-PINGS, D-519(b), C-1187; migration `20261201000297_connection_token_expiry.sql`) the expiry of a pasted token as the platform reports it: reported by the connector of a presence the connection backs (`POST /v1/connector/presence-report`) and set by every rotation write-back. Not the OAuth `credentials_expires_at` (which drives the gateway's refresh and stays untouched) |
+| token_renewal | text null CHECK in (`automatic`,`manual`) | (phase 6, C-1187) whether the connector renews the token itself; null = not known |
+| token_renewal_reason | text null CHECK in (`not_supported`,`refused`,`missing_scope`,`no_expiry`,`failed`) | (phase 6, C-1187) why renewal is `manual`; null otherwise |
+| token_expiry_notified_for | timestamptz null | (phase 6, D-519(f), C-1187) the `token_expires_at` value the expiry e-mail was last sent for, so one e-mail goes per expiry date; churn column |
 | index | (org_id, workspace_id, app_id) | |
 
 ### `app_oauth_clients` (BYOC)
@@ -1711,6 +1717,9 @@ The assignments revision (`13 §3.1`, C-456) is the sequence `connector_assignme
 | credentials_version | bigint not null default 1 | |
 | status | text CHECK in (`pending_setup`,`active`,`disabled`,`needs_attention`) | |
 | status_reason | text null | |
+| connection_id | uuid null FK→app_connections | (phase 6, P6-PINGS, D-494, C-1185; migration `20261201000296_channel_pings.sql`) the app connection whose token this presence uses (`13 §5.13`); set only for a `dedicated` presence of a connector whose manifest names a backing connection, and then `credentials_ref` is null (CHECK `connection_id IS NULL OR credentials_ref IS NULL`). The FK is `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED` (as built, P6-PING-1: checked at commit, so a workspace or agent delete that removes the presence and the connection together passes; a non-deferred check fails it, because the workspace cascade removes the connection before the presence); a plain delete of the connection is refused first by the API, 409 `connection_in_use` |
+| setup | jsonb null | (phase 6, C-1185) the non-secret `presence_setup` fields of the presence (Jira: `{ "projects": ["OPS", …] }`, at most 50 keys); validated against the manifest's field list on write; delivered to the connector in the config `Presence` as `setup` |
+| index | (connection_id) WHERE connection_id IS NOT NULL | |
 
 Presences are served by the replica that owns their integration (no
 presence-level ownership).
@@ -1743,7 +1752,7 @@ presence-level ownership).
 | integration_id | uuid FK→channel_integrations (cascade) | |
 | platform_user_ref | text not null | unique (integration_id, platform_user_ref) |
 | user_id | uuid FK→users (cascade) | |
-| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`) | |
+| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`,`sso_username`) | (phase 6, C-1183) `sso_username`: the SSO-username auto-link (`13 §5.9`) |
 | handle | text null | (phase 5, P5-PERSON, D-402, C-1055; migration `20261201000259_person_timezone_link_handle.sql`) the platform handle (without `@`, one line, ≤ 80) the last `user.lookup` result returned for this `(integration_id, platform_user_ref)`; written only when the API reads such a result, no backfill. Shown in the turn context block's `Working for` line (C-1053) |
 
 ### `link_requests`
@@ -1771,6 +1780,7 @@ presence-level ownership).
 | thread_ref | text not null | `''` when the platform has no threads |
 | sender | jsonb not null | `{ "mode": "dedicated", "presence_id" } | { "mode": "shared" }` |
 | revision | bigint not null default 0 | |
+| history_after | text null | (phase 6, P6-PINGS, D-519(e), C-1181; migration `20261201000296_channel_pings.sql`) the `message_ref` of the last message the agent answered in this link (`13 §5.1` step 8); read as `history.read` `after` for every later turn of a `group` link on a platform with `history`; null until the first turn. Churn column |
 | unique | (integration_id, agent_id, space_ref, thread_ref) | |
 
 ### `reach_grants`
@@ -1924,24 +1934,11 @@ Landed: the four P6-TPL-2 tables are in §5 (migration `20261201000278`), P6-TPL
 
 The gateway role has no access to any of these tables.
 
-#### Issue trackers as channels (phase 6, P6-PINGS, D-493..D-495, D-519, C-1181, C-1183, C-1185, C-1187; P6-PING-1)
-Two migrations, both placed by P6-PING-1, which moves these rows into the tables above in the same
-commit: `20261201000296_channel_pings.sql` (identity, links, presences, thread links) and
-`20261201000297_connection_token_expiry.sql` (the token columns of `app_connections`).
-
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| `user_identities.username` | text null | the SSO username from the provider's `username_claim` (`04 §OIDC`, default `preferred_username`), written at every sign-in (null when the claim is missing or not 1–255 characters); CHECK `char_length(username) BETWEEN 1 AND 255`; index `(provider_id, lower(username))` (not unique: a provider may repeat a username, and the auto-link then links nobody, D-519(g)). Migration `000296` | 6 (P6-PING-1, C-1183) |
-| `user_links.method` | (existing CHECK) | gains `sso_username` (`13 §5.9`); the CHECK is replaced in migration `000296` | 6 (P6-PING-1, C-1183) |
-| `channel_presences.connection_id` | uuid null FK→app_connections | the app connection whose token this presence uses (`13 §5.13`, D-494); set only for a `dedicated` presence of a connector whose manifest names a backing connection, and then `credentials_ref` is null (CHECK `connection_id IS NULL OR credentials_ref IS NULL`). The FK is `ON DELETE NO ACTION` (checked at the end of the statement, so a workspace or agent delete that removes the presence and the connection together passes); a plain delete of the connection is refused first by the API, 409 `connection_in_use`. Index `(connection_id)`. Migration `000296` | 6 (P6-PING-1, C-1185) |
-| `channel_presences.setup` | jsonb null | the non-secret `presence_setup` fields of the presence (Jira: `{ "projects": ["OPS", …] }`, at most 50 keys); validated against the manifest's field list on write; null when the connector has none. Delivered to the connector in the config `Presence` as `setup`. Migration `000296` | 6 (P6-PING-1, C-1185) |
-| `thread_links.history_after` | text null | the `message_ref` of the last message the agent answered in this link (`13 §5.1` step 8); read as `history.read` `after` for every turn of a `group` link on a platform with `history` (D-519(e), every connector); null until the first answer. Churn column. Migration `000296` | 6 (P6-PING-1, C-1181) |
-| `app_connections.token_expires_at` | timestamptz null | the expiry of a pasted token as the platform reports it: read by the connector of a presence the connection backs and reported (`POST /v1/connector/presence-report`), and set by every rotation write-back. Not the OAuth `credentials_expires_at` (which drives the gateway's refresh and stays untouched). Migration `000297` | 6 (P6-PING-1, C-1187) |
-| `app_connections.token_renewal` | text null CHECK in (`automatic`,`manual`) | whether the connector renews the token itself; null = not known (no presence has reported) | 6 (P6-PING-1, C-1187) |
-| `app_connections.token_renewal_reason` | text null CHECK in (`not_supported`,`refused`,`missing_scope`,`no_expiry`,`failed`) | why renewal is `manual`; null otherwise | 6 (P6-PING-1, C-1187) |
-| `app_connections.token_expiry_notified_for` | timestamptz null | the `token_expires_at` value the expiry e-mail was last sent for, so one e-mail goes per expiry date (D-519(f)); churn column | 6 (P6-PING-1, C-1187) |
-
-The gateway role gets no new grant: it never reads the token columns, and its existing table-level
+(Landed, P6-PING-1, D-493..D-495, D-519, C-1181, C-1183, C-1185, C-1187: `user_identities.username`,
+`user_links.method` `sso_username`, `channel_presences.connection_id`/`setup` and
+`thread_links.history_after` are in their tables above, migration `20261201000296_channel_pings.sql`;
+the `token_*` columns of `app_connections` are in its table, migration
+`20261201000297_connection_token_expiry.sql`.) The gateway role gets no new grant: it never reads the token columns, and its existing table-level
 `SELECT` on `app_connections` and column `UPDATE` list are unchanged (a rotation is written by the API
 on the connector's write-back, not by the gateway). `channel_integrations.config` gains the core-owned
 keys `sso_username_autolink` (bool, default false) and `identity_provider` (text, an OIDC provider id),

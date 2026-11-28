@@ -70,8 +70,50 @@ open_vocab! {
         CommandInvoked = "command.invoked",
         PresenceRemoved = "presence.removed",
         ReactionAdded = "reaction.added",
+        /// (phase 6, C-1180) A person tagged the agent's account without writing a message.
+        ItemAddressed = "item.addressed",
     }
 }
+open_vocab! {
+    /// (C-1180) What an `item.addressed` event is about.
+    pub enum ItemKind {
+        Issue = "issue", MergeRequest = "merge_request", Commit = "commit", WorkItem = "work_item",
+    }
+}
+open_vocab! {
+    /// (C-1180) Why the agent's account was tagged; a connector's `addressed` capability lists
+    /// the ones it may send.
+    pub enum AddressReason {
+        Assigned = "assigned",
+        ReviewRequested = "review_requested",
+        ApprovalRequested = "approval_requested",
+        ReviewSubmitted = "review_submitted",
+    }
+}
+open_vocab! {
+    /// (C-1187) Whether the connector renews a presence's token itself.
+    pub enum TokenRenewal { Automatic = "automatic", Manual = "manual" }
+}
+open_vocab! {
+    /// (C-1187) Why renewal is `manual`.
+    pub enum TokenRenewalReason {
+        NotSupported = "not_supported",
+        Refused = "refused",
+        MissingScope = "missing_scope",
+        NoExpiry = "no_expiry",
+        Failed = "failed",
+    }
+}
+open_vocab! {
+    /// (C-1187) Whether a presence is polled at its normal pace.
+    pub enum PollState { Normal = "normal", Slowed = "slowed" }
+}
+
+/// (C-1184) The neutral reaction of a refusal on a platform with no private channel.
+pub const REACTION_SPEAK_NO_EVIL: &str = "speak_no_evil";
+/// (C-1180) Max chars of an `item.addressed` title.
+pub const MAX_ITEM_TITLE_CHARS: usize = 300;
+const MAX_URL_CHARS: usize = 2_000;
 open_vocab! {
     pub enum OpKind {
         MessagePost = "message.post",
@@ -202,6 +244,51 @@ impl ConnectorManifest {
             .map(|(k, _)| k.as_str())
             .collect()
     }
+
+    /// (C-1182) `dm`: absent = `true`. `false`: no private channel to a person.
+    pub fn has_dm(&self) -> bool {
+        self.capabilities.get("dm").and_then(Value::as_bool) != Some(false)
+    }
+
+    /// (C-1182) `open_spaces`: anyone on the platform can write where the agent is tagged.
+    pub fn open_spaces(&self) -> bool {
+        self.capabilities
+            .get("open_spaces")
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+
+    /// (C-1180) The `item.addressed` reasons the connector may send (absent = none).
+    pub fn addressed_reasons(&self) -> Vec<String> {
+        self.capabilities
+            .get("addressed")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// (C-1185) The app connection backing a dedicated presence, when the manifest names one.
+    /// `Err` when the key is present and not the complete shape.
+    pub fn presence_connection(&self) -> Result<Option<PresenceConnection>, serde_json::Error> {
+        match self.presence_setup.pointer("/dedicated/connection") {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => serde_json::from_value(v.clone()).map(Some),
+        }
+    }
+}
+
+/// (C-1185) `presence_setup.dedicated.connection`: the app, its `fields` connect method, the
+/// credential field that holds the token and the connection metadata key naming the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PresenceConnection {
+    pub app_id: String,
+    pub method_id: String,
+    pub credential_field: String,
+    pub account_metadata: String,
 }
 
 impl Validate for ConnectorManifest {
@@ -352,6 +439,17 @@ pub struct Presence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credentials_version: Option<u64>,
     pub status: String,
+    /// (phase 6, C-1185) Why `status` is `needs_attention` (`connection_unavailable`: the
+    /// connection behind it may not be used, so no credentials are served).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
+    /// (phase 6, C-1185) Set for a presence backed by an app connection: then `credentials` is
+    /// `{ "token" }` opened from that connection and `credentials_version` is the connection's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<Uuid>,
+    /// (phase 6, C-1185) The presence's non-secret setup fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -449,6 +547,64 @@ pub struct Author {
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
+    /// (phase 6, C-1183) The author's platform username with its sigil (`@ann`); the
+    /// SSO-username link reads it. A connector that sends none links nobody that way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+}
+
+/// (C-1180) The item of an `item.addressed` event. Untrusted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Item {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub kind: ItemKind,
+    pub title: String,
+    /// `https`, on the integration's server.
+    pub url: String,
+}
+
+/// (C-1180) Payload of `item.addressed`: a person tagged the agent's account without writing a
+/// message. The actor is the speaker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemAddressed {
+    pub space: Space,
+    pub thread_ref: String,
+    pub item: Item,
+    pub actor: Author,
+    pub reason: AddressReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_ref: Option<String>,
+    pub addressed_bot_ref: String,
+}
+
+impl Validate for ItemAddressed {
+    fn validate(&self) -> Result<(), ValidationError> {
+        let required = |field, v: &str, max| {
+            if v.is_empty() {
+                Err(ValidationError::Invalid {
+                    field,
+                    reason: "empty",
+                })
+            } else {
+                check_chars(field, v, max)
+            }
+        };
+        required("thread_ref", &self.thread_ref, MAX_ID_CHARS)?;
+        required("item.ref", &self.item.reference, MAX_ID_CHARS)?;
+        required("item.title", &self.item.title, MAX_ITEM_TITLE_CHARS)?;
+        required("item.url", &self.item.url, MAX_URL_CHARS)?;
+        required("space.ref", &self.space.reference, MAX_ID_CHARS)?;
+        required("actor.ref", &self.actor.reference, MAX_ID_CHARS)?;
+        required("addressed_bot_ref", &self.addressed_bot_ref, MAX_ID_CHARS)?;
+        if !self.item.url.starts_with("https://") {
+            return Err(ValidationError::Invalid {
+                field: "item.url",
+                reason: "must be https",
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -567,6 +723,7 @@ pub enum EventPayload {
     CommandInvoked(CommandInvoked),
     PresenceRemoved(PresenceRemoved),
     ReactionAdded(ReactionAdded),
+    ItemAddressed(ItemAddressed),
     /// Kind not known to this build; log and skip.
     Other,
 }
@@ -602,6 +759,7 @@ impl InboundEvent {
             EventKind::CommandInvoked => EventPayload::CommandInvoked(serde_json::from_value(p)?),
             EventKind::PresenceRemoved => EventPayload::PresenceRemoved(serde_json::from_value(p)?),
             EventKind::ReactionAdded => EventPayload::ReactionAdded(serde_json::from_value(p)?),
+            EventKind::ItemAddressed => EventPayload::ItemAddressed(serde_json::from_value(p)?),
             EventKind::Other(_) => EventPayload::Other,
         })
     }
@@ -782,6 +940,9 @@ pub struct CredentialTarget {
     pub integration_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presence_id: Option<Uuid>,
+    /// (phase 6, C-1186) The app connection a presence of this connector points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -789,15 +950,87 @@ pub struct CredentialsRequest {
     pub target: CredentialTarget,
     pub expected_version: u64,
     pub credentials: Value,
+    /// (phase 6, C-1186) With a `connection_id` target: when the new token expires (RFC 3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
 }
 
 impl Validate for CredentialsRequest {
     fn validate(&self) -> Result<(), ValidationError> {
-        if self.target.integration_id.is_some() == self.target.presence_id.is_some() {
+        let t = &self.target;
+        let set = [
+            t.integration_id.is_some(),
+            t.presence_id.is_some(),
+            t.connection_id.is_some(),
+        ];
+        if set.iter().filter(|x| **x).count() != 1 {
             return Err(ValidationError::Invalid {
                 field: "target",
-                reason: "exactly one of integration_id, presence_id",
+                reason: "exactly one of integration_id, presence_id, connection_id",
             });
+        }
+        if self.expires_at.is_some() && t.connection_id.is_none() {
+            return Err(ValidationError::Invalid {
+                field: "expires_at",
+                reason: "only with a connection_id target",
+            });
+        }
+        if let Some(e) = &self.expires_at {
+            check_chars("expires_at", e, 64)?;
+        }
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------ presence report
+
+/// (phase 6, C-1187) `POST /v1/connector/presence-report`: what a connector learned about a
+/// presence's token and its polling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PresenceReport {
+    pub presence_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<TokenReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<PollReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TokenReport {
+    /// RFC 3339; `null` when the token never expires or the platform cannot say.
+    pub expires_at: Option<String>,
+    pub renewal: TokenRenewal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<TokenRenewalReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PollReport {
+    pub state: PollState,
+    pub interval_secs: u32,
+}
+
+impl Validate for PresenceReport {
+    fn validate(&self) -> Result<(), ValidationError> {
+        let unknown = |field| ValidationError::Invalid {
+            field,
+            reason: "unknown value",
+        };
+        if let Some(t) = &self.token {
+            if matches!(t.renewal, TokenRenewal::Other(_)) {
+                return Err(unknown("token.renewal"));
+            }
+            if matches!(t.reason, Some(TokenRenewalReason::Other(_))) {
+                return Err(unknown("token.reason"));
+            }
+            if let Some(e) = &t.expires_at {
+                check_chars("token.expires_at", e, 64)?;
+            }
+        }
+        if let Some(p) = &self.poll
+            && matches!(p.state, PollState::Other(_))
+        {
+            return Err(unknown("poll.state"));
         }
         Ok(())
     }
@@ -897,6 +1130,21 @@ pub struct MessagePostOp {
     /// post's footer, added at send time and never part of what the owner approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_footer: Option<UserFooter>,
+    /// (phase 6, C-1181) Set by the core on a turn's answer, failure line and frozen line: the
+    /// message that started the turn, in the same thread. A connector refuses one outside
+    /// `target.thread_ref` with `invalid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// (phase 6, C-1181) Whom a connector without reply threads mentions first when it cannot
+    /// reply inside a discussion (set with `reply_to` in a group thread).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mention_speaker: Option<MentionSpeaker>,
+}
+
+/// (C-1181) The platform handle (with sigil) of the person a reply is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MentionSpeaker {
+    pub handle: String,
 }
 
 /// Who a post made with a person's token is credited to in its footer (C-851).
@@ -1014,6 +1262,9 @@ pub struct HistoryReadOp {
     pub limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
+    /// (phase 6, C-1181) Only messages after this one in the same thread, oldest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1144,6 +1395,19 @@ pub struct CredentialsValidateResult {
     /// (C-710, probe mode) user-readable notes, never a credential.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// (phase 6, C-1185) For a presence token (`credentials: { token }`): the account it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence: Option<ValidatedPresence>,
+}
+
+/// (C-1185) The platform account a presence token belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ValidatedPresence {
+    pub platform_user_ref: String,
+    pub handle: String,
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_expires_at: Option<String>,
 }
 
 /// `user_token.verify` (P4-UTOK, C-854): the token itself arrives in `Operation.user_credential`.

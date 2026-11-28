@@ -514,6 +514,7 @@ async fn post_message(
             files: files.to_vec(),
             ephemeral_to: None,
             dedupe: post_key(conversation, key),
+            reply: None,
         },
     )
     .await?)
@@ -1127,6 +1128,7 @@ pub async fn read_conversation(
             thread_ref: send::thread_opt(&thread_ref),
             limit,
             before: None,
+            after: None,
         }),
         dedupe_key: None,
     };

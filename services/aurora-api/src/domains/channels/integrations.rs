@@ -91,7 +91,74 @@ fn check_config(config: &Value) -> Result<Value, ApiError> {
             "must be a boolean",
         ));
     }
+    if config
+        .get("sso_username_autolink")
+        .is_some_and(|v| !v.is_boolean())
+    {
+        return Err(invalid_field(
+            "/config/sso_username_autolink",
+            "must be a boolean",
+        ));
+    }
     Ok(config)
+}
+
+fn sso_autolink_on(config: &Value) -> bool {
+    config
+        .get("sso_username_autolink")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// (C-1183) With the SSO-username switch on, `identity_provider` names a configured sign-in
+/// service. The switch exists on every platform.
+fn check_sso(s: &AppState, config: &Value) -> Result<(), ApiError> {
+    if !sso_autolink_on(config) {
+        return Ok(());
+    }
+    let known = config
+        .get("identity_provider")
+        .and_then(Value::as_str)
+        .is_some_and(|p| crate::domains::oidc::service::provider(s, p).is_ok());
+    if known {
+        return Ok(());
+    }
+    Err(ApiError::unprocessable(
+        "identity_provider_unknown",
+        "Choose one of this Aurora's sign-in services.",
+    )
+    .with_details(json!({"fields": [{"path": "/config/identity_provider"}]})))
+}
+
+/// The `username_autolink_enable` / `username_autolink_disable` event when the switch changed, or
+/// the provider it trusts did (critical, committed with the change).
+fn sso_autolink_event(
+    c: &Caller,
+    org: Uuid,
+    id: Uuid,
+    was: &Value,
+    now: &Value,
+) -> Option<AuditEvent> {
+    let provider = |v: &Value| {
+        v.get("identity_provider")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let (before, after) = (sso_autolink_on(was), sso_autolink_on(now));
+    if before == after && (!after || provider(was) == provider(now)) {
+        return None;
+    }
+    let (action, config) = if after {
+        ("channel_integration.username_autolink_enable", now)
+    } else {
+        ("channel_integration.username_autolink_disable", was)
+    };
+    Some(
+        AuditEvent::by(c, action)
+            .org(org)
+            .target("channel_integration", id)
+            .metadata(json!({"identity_provider": provider(config)})),
+    )
 }
 
 fn autolink_on(config: &Value) -> bool {
@@ -314,11 +381,23 @@ pub async fn create(
 ) -> Result<ChannelIntegration, ApiError> {
     c.org(s, org).await?.require_admin()?;
     let config = check_config(&req.config)?;
-    let credentials = object_field(&req.credentials, "/credentials", CREDENTIALS_MAX, false)?;
+    check_sso(s, &config)?;
     let connector = connectors::get(&s.pool, &req.connector_id)
         .await?
         .filter(|r| r.status == "active")
         .ok_or_else(|| invalid_field("/connector_id", "unknown or inactive connector"))?;
+    // (C-1182) An open-spaces integration has no token of its own: presences bring theirs.
+    let open_spaces = capability_enabled(
+        crate::domains::connectors::effective_manifest_ref(&connector),
+        &config,
+        "open_spaces",
+    );
+    let credentials = object_field(
+        &req.credentials,
+        "/credentials",
+        CREDENTIALS_MAX,
+        open_spaces,
+    )?;
 
     let id = Uuid::now_v7();
     let sealed = seal_json(s, id, org, &credentials).await?;
@@ -390,6 +469,7 @@ pub async fn create(
             .metadata(json!({"connector_id": row.connector_id, "tenant_ref": res.tenant_ref})),
     ];
     events.extend(autolink_event(c, org, id, false, autolink_on(&new_config)));
+    events.extend(sso_autolink_event(c, org, id, &Value::Null, &new_config));
     if let Err(e) = audit::commit_critical_many(tx, &events).await {
         remove_failed(s, &row).await;
         return Err(e);
@@ -417,6 +497,9 @@ pub async fn patch(
         ));
     }
     let new_config = req.config.as_ref().map(check_config).transpose()?;
+    if let Some(config) = &new_config {
+        check_sso(s, config)?;
+    }
     let new_creds = req
         .credentials
         .as_ref()
@@ -432,6 +515,7 @@ pub async fn patch(
     // The transaction opens after the (network) re-validation, never across it.
     let mut open_tx: Option<audit::Tx> = None;
     let mut autolink_now = autolink_on(&row.config);
+    let mut config_now = row.config.clone();
     let mut replaced: Option<(Option<String>, Option<String>)> = None;
     if new_config.is_some() || new_creds.is_some() {
         let connector = connectors::get(&s.pool, &row.connector_id)
@@ -468,6 +552,7 @@ pub async fn patch(
         };
         let col = sealed.as_ref().map(SecretRef::to_column);
         autolink_now = autolink_on(&config);
+        config_now = config.clone();
         let mut t = match audit::begin(s).await {
             Ok(t) => t,
             Err(e) => {
@@ -526,6 +611,13 @@ pub async fn patch(
             row.id,
             autolink_on(&row.config),
             autolink_now,
+        ));
+        events.extend(sso_autolink_event(
+            c,
+            row.org_id,
+            row.id,
+            &row.config,
+            &config_now,
         ));
         audit::commit_critical_many(tx, &events).await
     }

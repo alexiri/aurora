@@ -308,6 +308,9 @@ struct Verified {
     role_values: Vec<String>,
     /// (P4-GRP-1, D-156) Values of the provider's `group_claim` (validated token or userinfo).
     group_values: Vec<String>,
+    /// (P6-PINGS, D-519(g)) The SSO username from `username_claim` of the validated ID token;
+    /// `None` when it is missing or not 1–255 characters.
+    username: Option<String>,
     /// (P4-ONB-1) The validated ID-token payload, the only source of workspace-name template
     /// variables (SEC-79); `Null` when it could not be read.
     claims: serde_json::Value,
@@ -407,7 +410,11 @@ async fn exchange(
     };
     let role_values = read(p.role_claim.as_deref(), p.role_claim_from_userinfo());
     let group_values = read(p.group_claim.as_deref(), p.group_claim_from_userinfo());
+    let username = payload
+        .as_ref()
+        .and_then(|pl| username_from(pl, p.username_claim()));
     Ok(Verified {
+        username,
         role_values,
         group_values,
         claims: payload.unwrap_or(serde_json::Value::Null),
@@ -420,6 +427,19 @@ async fn exchange(
             .map(|n| n.as_str().to_owned()),
         auth_time: claims.auth_time().map(|t| t.timestamp()),
     })
+}
+
+/// (D-519(g), C-1183) The SSO username at `path` of the ID token's claims: a string of 1–255
+/// characters after trimming, else `None` (written as null; it is never used to sign anyone in).
+fn username_from(payload: &serde_json::Value, path: &str) -> Option<String> {
+    // A claim whose own name holds a dot (a URL-style name) wins over the dot path.
+    let value = payload
+        .get(path)
+        .or_else(|| path.split('.').try_fold(payload, |v, k| v.get(k)))?;
+    let name = value.as_str()?.trim();
+    (1..=255)
+        .contains(&name.chars().count())
+        .then(|| name.to_owned())
 }
 
 fn domain_allowed(p: &OidcProvider, email: &str) -> bool {
@@ -588,6 +608,7 @@ async fn reauthenticate(
     if !sessions::stamp_reauth(&state.pool, session, user_id).await? {
         return Err(Fail("oidc_state_invalid"));
     }
+    identities::set_username(&state.pool, &p.id, &v.sub, v.username.as_deref()).await?;
     audit::record(
         state,
         AuditEvent::new(auth::actor(&user, client), "user.reauth", Outcome::Success)
@@ -776,6 +797,8 @@ async fn sign_in(
         Fail("oidc_failed")
     })?;
 
+    // (D-519(g), C-1183) The SSO username is refreshed at every sign-in.
+    identities::set_username(&mut *tx, &p.id, &v.sub, v.username.as_deref()).await?;
     user = users::record_login(&mut *tx, user.id).await?;
     let token = auth::issue_session(&mut tx, state, user.id, client)
         .await

@@ -21,6 +21,10 @@ use uuid::Uuid;
 #[path = "narration.rs"]
 mod narration;
 
+// P6-PING-1: issue trackers as channels, and the rules every platform shares (same world).
+#[path = "channels_open_spaces.rs"]
+mod open_spaces;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",
@@ -59,6 +63,15 @@ async fn world() -> W {
 }
 
 async fn world_with(config: Value) -> W {
+    let caps: serde_json::Map<String, Value> = ALL_CAPS
+        .iter()
+        .map(|c| ((*c).to_owned(), json!(true)))
+        .collect();
+    world_caps(config, Value::Object(caps)).await
+}
+
+/// A world whose connector declares exactly `caps`.
+async fn world_caps(config: Value, caps: Value) -> W {
     let h = Harness::new().await;
     let root = h.user("root@x.io", true).await;
     let admin = cookie(&h.good_session(root).await.1);
@@ -82,10 +95,6 @@ async fn world_with(config: Value) -> W {
         .await;
     assert_eq!(s, 201, "{v}");
     let tok = v["token"].as_str().unwrap().to_owned();
-    let caps: serde_json::Map<String, Value> = ALL_CAPS
-        .iter()
-        .map(|c| ((*c).to_owned(), json!(true)))
-        .collect();
     let m = json!({
         "package": {"id": "fake", "version": "1.0.0", "contract": 1, "publisher": "acme"},
         "about": {"name": "Fake"},
@@ -1101,17 +1110,29 @@ async fn mid_thread_mention_adds_untrusted_context_block() {
     );
     assert!(!t.contains('\u{202e}'), "bidi controls are stripped");
     assert!(t.ends_with("what do you think"));
-    // Not asked again for a thread that is already linked.
+    // (P6-PINGS, D-519(e), C-1181) A later turn of the thread reads once more, only what was
+    // written after the message that was answered.
     w.finish("done", None, None).await;
-    let n = w
-        .count("SELECT count(*) FROM channel_ops WHERE kind='history.read'")
-        .await;
-    w.post(w.integ, "e2", chan("U1", "and now", Some("T0"), true))
-        .await;
+    w.send(
+        w.integ,
+        "e2",
+        "message.posted",
+        chan("U1", "and now", Some("T0"), true),
+    )
+    .await;
+    tokio::join!(
+        w.run(),
+        w.serve(1, |op| {
+            assert_eq!(op["kind"], "history.read");
+            assert_eq!(op["payload"]["after"], "m-what do you think");
+            (None, json!({"outcome": "ok", "data": {"messages": []}}))
+        })
+    );
+    assert_eq!(w.outcome("e2").await["result"], "turn_created");
     assert_eq!(
         w.count("SELECT count(*) FROM channel_ops WHERE kind='history.read'")
             .await,
-        n
+        2
     );
 }
 

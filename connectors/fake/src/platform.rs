@@ -49,6 +49,33 @@ pub struct PostedMessage {
     pub deleted: bool,
     pub reactions: Vec<(String, String)>,
     pub at: String,
+    /// (C-1181) The message this post replies to, when the core set one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+}
+
+/// (`open_spaces` mode) An issue or merge request. Its description is a message whose
+/// `message_ref` is the item's ref, in the item's thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FakeItem {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub space_ref: String,
+    #[serde(default = "issue")]
+    pub kind: String,
+    pub title: String,
+    pub url: String,
+}
+
+fn issue() -> String {
+    "issue".into()
+}
+
+/// (`open_spaces` mode) A personal access token of an agent's account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountToken {
+    pub user_ref: String,
+    pub expires_at: Option<String>,
 }
 
 /// Failure injection switches (`POST /fake/failures`).
@@ -95,6 +122,15 @@ pub struct Platform {
     /// (P4-UTOK) Personal access tokens by value → the user they belong to
     /// (`POST /fake/person-tokens`). Never listed back.
     pub person_tokens: BTreeMap<String, String>,
+    /// (`open_spaces` mode) Items by ref.
+    pub items: BTreeMap<String, FakeItem>,
+    /// (`open_spaces` mode) Account tokens by value. Never listed back.
+    pub account_tokens: BTreeMap<String, AccountToken>,
+    /// (`open_spaces` mode) Tags the platform holds until a poll reads them: `(event id, kind,
+    /// payload)`. A tag leaves the list only once the core answered `accepted` or `duplicate`.
+    pub pending_tags: Vec<(String, String, serde_json::Value)>,
+    /// How many polls ran (a doorbell only causes one).
+    pub polls: u64,
 }
 
 impl Platform {

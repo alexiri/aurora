@@ -200,6 +200,12 @@ pub async fn build(
             .to_owned(),
     };
     lines.push(format!("Arrived through: {through}"));
+    // (P6-PINGS, C-1181) A tag names the item it came from.
+    if let Some(l) = &link
+        && let Some(line) = tagged_item(conn, turn, l).await?
+    {
+        lines.push(line);
+    }
 
     let mut out = String::from("<turn_context>\n");
     for l in lines {
@@ -208,6 +214,44 @@ pub async fn build(
     }
     out.push_str("</turn_context>");
     Ok(Some(out))
+}
+
+/// `This message came from issue OPS-123 "Disk full on node 12" (https://…) on its.example.org.`
+/// from the item the turn's door keeps (labels already) and the integration's server.
+async fn tagged_item(
+    conn: &mut PgConnection,
+    turn: &TurnRow,
+    link: &ThreadLinkRow,
+) -> Result<Option<String>, DbError> {
+    let Some(item) = turn.door.get("item") else {
+        return Ok(None);
+    };
+    let get = |k: &str, max: usize| {
+        item.get(k)
+            .and_then(Value::as_str)
+            .map(|s| v(s, max))
+            .filter(|s| !s.is_empty())
+    };
+    let (Some(kind), Some(reference), Some(title), Some(url)) = (
+        get("kind", 32),
+        get("ref", 120),
+        get("title", 300),
+        get("url", 2_000),
+    ) else {
+        return Ok(None);
+    };
+    let host = channel_integrations::get(&mut *conn, link.integration_id)
+        .await?
+        .and_then(|i| {
+            reqwest::Url::parse(&i.tenant_ref)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+        })
+        .map(|h| v(&h, 120));
+    let on = host.map(|h| format!(" on {h}")).unwrap_or_default();
+    Ok(Some(format!(
+        "This message came from {kind} {reference} \"{title}\" ({url}){on}."
+    )))
 }
 
 fn webhook_ref(turn: &TurnRow) -> Option<Uuid> {

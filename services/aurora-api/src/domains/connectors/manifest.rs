@@ -161,9 +161,34 @@ pub fn widening(base: Option<&ConnectorManifest>, new: &ConnectorManifest) -> Ve
     let mut out = Vec::new();
     let was = enabled(base);
     for c in enabled(new) {
-        if !was.contains(c) {
+        // `dm` is on when absent: judged below.
+        if !was.contains(c) && c != "dm" {
             out.push(format!("New capability: {}.", sanitize::one_line(c, 64)));
         }
+    }
+    // (P6-PINGS, C-1182) Taking `dm: false` back gives the connector a private channel again.
+    if !base.has_dm() && new.has_dm() {
+        out.push("New capability: dm.".to_owned());
+    }
+    // (C-1180) A new `item.addressed` reason, and (C-1185) a new or changed backing app
+    // connection, are widenings.
+    let reasons = base.addressed_reasons();
+    for r in new.addressed_reasons() {
+        if !reasons.contains(&r) {
+            out.push(format!(
+                "New capability: addressed ({}).",
+                sanitize::one_line(&r, 64)
+            ));
+        }
+    }
+    let connection = |m: &ConnectorManifest| m.presence_connection().ok().flatten();
+    if let Some(c) = connection(new)
+        && connection(base).as_ref() != Some(&c)
+    {
+        out.push(format!(
+            "New or changed presence connection: the token of {} connections.",
+            sanitize::one_line(&c.app_id, 64)
+        ));
     }
     let had: BTreeSet<(&str, String)> = setup_fields(base)
         .into_iter()
@@ -231,6 +256,23 @@ pub fn validate(m: &ConnectorManifest) -> Vec<FieldError> {
             64,
             &mut errs,
         );
+    }
+    // (C-1185) A backing connection is complete or refused.
+    match m.presence_connection() {
+        Ok(None) => {}
+        Ok(Some(c))
+            if [
+                &c.app_id,
+                &c.method_id,
+                &c.credential_field,
+                &c.account_metadata,
+            ]
+            .iter()
+            .all(|v| !v.is_empty() && sanitize::one_line(v, 64) == **v) => {}
+        _ => errs.push(FieldError::new(
+            "/manifest/presence_setup/dedicated/connection",
+            "needs app_id, method_id, credential_field and account_metadata",
+        )),
     }
     if let Err(why) = super::setup::parse_fields(m) {
         errs.push(FieldError::new(

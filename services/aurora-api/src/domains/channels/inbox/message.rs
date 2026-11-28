@@ -2,6 +2,7 @@
 
 use super::mention_text;
 use super::speaker::{self, Speaker};
+use super::tagged::{self, Tagged};
 use super::{Retry, ignored, outcome, send};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
@@ -10,6 +11,7 @@ use crate::domains::channels::card_requests::{DmDefaultChoose, ReachDecide, card
 use crate::domains::connectors::inbox::InboxError;
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::conversations::service::{self as conv, NewMessage};
+use aurora_channels::{Capability, Content};
 use aurora_core::limits::{ATTACH_IN_COUNT, ATTACH_IN_FILE_MAX, TURN_TEXT_MAX};
 use aurora_core::sanitize;
 use aurora_db::repo::agents::{self, AgentRow};
@@ -24,7 +26,8 @@ use aurora_db::repo::{
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
-    FileFetchResult, HistoryReadOp, HistoryResult, MessagePosted, Sender,
+    FileFetchResult, HistoryReadOp, HistoryResult, ItemAddressed, MAX_ITEM_TITLE_CHARS,
+    MessagePosted, REACTION_SPEAK_NO_EVIL, Sender, Space,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -45,8 +48,21 @@ enum Route {
 }
 
 pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, InboxError> {
-    let m: MessagePosted = serde_json::from_value(row.payload.clone())
-        .map_err(|e| InboxError::Fatal(format!("invalid message.posted payload: {e}")))?;
+    let bad =
+        |e: serde_json::Error| InboxError::Fatal(format!("invalid {} payload: {e}", row.kind));
+    // (C-1180) A tag without a message runs the same steps, with the actor as the speaker.
+    let (m, tag): (MessagePosted, Option<Tagged>) = if row.kind == "item.addressed" {
+        let a: ItemAddressed = serde_json::from_value(row.payload.clone()).map_err(bad)?;
+        let (m, t) = tagged::as_message(a);
+        (m, Some(t))
+    } else {
+        (
+            serde_json::from_value(row.payload.clone()).map_err(bad)?,
+            None,
+        )
+    };
+    // Whether `message_ref` is a message of its own (an assignment has none: it is the item's).
+    let has_message = tag.as_ref().is_none_or(|t| t.has_message);
     let pool = &state.pool;
     // 1. Integration: active and owned by the posting connector.
     let Some(iid) = row.integration_id else {
@@ -81,7 +97,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
 
     let space_kind = m.space.kind.as_str().to_owned();
     let is_dm = space_kind == "dm";
-    let platform_thread = ctx.caps.thread_ref(m.thread_ref.as_deref().unwrap_or(""));
+    let platform_thread = ctx.thread_of(m.thread_ref.as_deref().unwrap_or(""));
     let mut speaker: Option<Speaker> = None;
 
     // 3. Target agent.
@@ -105,14 +121,13 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     let thread_key = if is_dm {
         platform_thread.to_owned()
     } else {
-        ctx.caps
-            .thread_ref(
-                m.thread_ref
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(&m.message_ref),
-            )
-            .to_owned()
+        ctx.thread_of(
+            m.thread_ref
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(&m.message_ref),
+        )
+        .to_owned()
     };
     let existing_link =
         thread_links::thread_link(pool, iid, agent.id, &m.space.reference, &thread_key)
@@ -149,9 +164,15 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         Some(s) => s,
         None => resolve_speaker(state, &ctx, &m).await?,
     };
-    let reply_thread = ctx.caps.thread_ref(m.thread_ref.as_deref().unwrap_or(""));
+    let reply_thread = ctx.thread_of(m.thread_ref.as_deref().unwrap_or(""));
     let user_id = match sp {
         Speaker::NeedsLink => {
+            // (C-1182) Without a private channel the sign-in link is never sent: anyone could
+            // read it, and the first to click would claim the account.
+            if !ctx.has_dm() {
+                silent_refusal(state, &ctx, &routed.sender, &m, &row.event_id).await?;
+                return Ok(outcome("unlinked"));
+            }
             let mut conn = pool.acquire().await.retry()?;
             speaker::send_link_prompt(
                 state,
@@ -200,17 +221,25 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
                 &thread_key,
                 &m.author.reference,
             ) {
-                send::say(
+                // (C-1181) The frozen line goes where the tag was.
+                send::post(
                     &mut conn,
                     &ctx,
-                    &routed.sender,
-                    &m.space.reference,
-                    reply_thread,
-                    &format!(
-                        "{} is paused by an administrator.",
-                        sanitize::label(&agent.name)
-                    ),
-                    format!("frozen:{}", row.event_id),
+                    send::Post {
+                        sender: routed.sender.clone(),
+                        target: send::space_target(&m.space.reference, reply_thread),
+                        content: Content::platform(&format!(
+                            "{} is paused by an administrator.",
+                            sanitize::label(&agent.name)
+                        )),
+                        files: Vec::new(),
+                        ephemeral_to: None,
+                        dedupe: format!("frozen:{}", row.event_id),
+                        reply: Some(send::ReplyTo {
+                            message_ref: m.message_ref.clone(),
+                            speaker_handle: m.author.handle.clone().filter(|_| !is_dm),
+                        }),
+                    },
                 )
                 .await
                 .retry()?;
@@ -253,16 +282,27 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .retry()?
         .is_some();
 
-    // 8. Context: mentioned mid-thread in a thread that is new to this agent.
+    // 8. Context (C-1181, D-519(e)): every turn of a group thread reads what was written since
+    // the last message the agent answered; the first reads the thread so far, unless the tag
+    // itself starts it. Where every message is a turn already (a direct conversation, a space
+    // bound with `listen: all` after its first turn) a read would add nothing.
     let mut context = String::new();
-    let mid_thread = !is_dm
-        && existing_link.is_none()
+    let after = existing_link.as_ref().and_then(|l| l.history_after.clone());
+    let starts_thread = has_message
         && m.thread_ref
             .as_deref()
-            .is_some_and(|t| !t.is_empty() && t != m.message_ref)
-        && !thread_key.is_empty();
-    if !already && mid_thread && ctx.caps.can_read_history() {
-        context = fetch_context(state, &ctx, &routed, &m, &thread_key).await?;
+            .is_none_or(|t| t.is_empty() || t == m.message_ref);
+    let every_message_is_a_turn =
+        existing_link.is_some() && routed.binding.as_ref().is_some_and(|b| b.listen == "all");
+    if !already
+        && kind == "group"
+        && ctx.caps.can_read_history()
+        && !(after.is_none() && starts_thread)
+        && !every_message_is_a_turn
+    {
+        let tagging = has_message.then_some(m.message_ref.as_str());
+        context =
+            fetch_context(state, &ctx, &routed, &m.space, &thread_key, tagging, after).await?;
     }
 
     // 9. Files.
@@ -329,7 +369,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             &mut tx,
             &conversation,
             &NewMessage {
-                door: json!({"kind": "thread", "thread_link_id": link.id, "ref": m.message_ref}),
+                door: door_of(link.id, &m, tag.as_ref()),
                 speaker_kind: if user_id.is_some() { "person" } else { "bot" },
                 speaker_user_id: user_id,
                 speaker_label: &label,
@@ -368,6 +408,12 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .retry()?;
     if capped {
         return Ok(outcome("app_turn_cap"));
+    }
+    // (C-1181) The next read starts after this message; a tag without one leaves it where it was.
+    if has_message {
+        thread_links::set_history_after(&mut *conn, link.id, &m.message_ref)
+            .await
+            .retry()?;
     }
 
     // (phase 2, RFE-015) The person is told in platform voice when a file was refused for the
@@ -415,8 +461,55 @@ async fn resolve_speaker(
         &m.author.reference,
         m.author.email.as_deref(),
         m.author.email_verified == Some(true),
+        m.author.handle.as_deref(),
     )
     .await
+}
+
+/// The turn's door: where the question came in and what the answer replies to (C-1181), with the
+/// item of a tag for the turn context (`13 §5.7`).
+fn door_of(link: Uuid, m: &MessagePosted, tag: Option<&Tagged>) -> Value {
+    let mut door = json!({"kind": "thread", "thread_link_id": link, "ref": m.message_ref});
+    if let Some(h) = m.author.handle.as_deref().filter(|h| !h.is_empty()) {
+        door["speaker_handle"] = json!(tagged::field(h, 80));
+    }
+    if let Some(t) = tag {
+        door["item"] = json!({
+            "ref": tagged::field(&t.item.reference, 120),
+            "kind": tagged::kind_words(&t.item.kind),
+            "title": tagged::field(&t.item.title, MAX_ITEM_TITLE_CHARS),
+            "url": tagged::url(&t.item.url),
+        });
+    }
+    door
+}
+
+/// (C-1184) Where nothing can be said to a person privately, the refusal is one reaction on the
+/// tag (or on the item), where the platform has reactions, and otherwise silence.
+async fn silent_refusal(
+    state: &AppState,
+    ctx: &send::Ctx,
+    sender: &Sender,
+    m: &MessagePosted,
+    event_id: &str,
+) -> Result<(), InboxError> {
+    if !ctx.caps.has(&Capability::Reactions) {
+        return Ok(());
+    }
+    let mut conn = state.pool.acquire().await.retry()?;
+    send::reaction_named(
+        &mut conn,
+        ctx,
+        "reaction.add",
+        sender,
+        &m.space.reference,
+        &m.message_ref,
+        REACTION_SPEAK_NO_EVIL,
+        format!("refuse:{event_id}"),
+    )
+    .await
+    .retry()?;
+    Ok(())
 }
 
 fn presence_for(p: &PresenceAgent) -> Sender {
@@ -471,7 +564,7 @@ async fn route(
     }
     let shared: Vec<&PresenceAgent> = presences.iter().filter(|p| p.mode == "shared").collect();
     let sender = Sender::shared();
-    let reply_thread = ctx.caps.thread_ref(m.thread_ref.as_deref().unwrap_or(""));
+    let reply_thread = ctx.thread_of(m.thread_ref.as_deref().unwrap_or(""));
 
     if m.space.kind.as_str() == "dm" {
         // An existing thread link of this DM thread.
@@ -519,6 +612,10 @@ async fn route(
         let user = match sp {
             Speaker::User(u) => u,
             Speaker::NeedsLink => {
+                if !ctx.has_dm() {
+                    silent_refusal(state, ctx, &sender, m, event_id).await?;
+                    return Ok(Route::Stop(outcome("unlinked")));
+                }
                 let mut conn = pool.acquire().await.retry()?;
                 speaker::send_link_prompt(
                     state,
@@ -814,9 +911,13 @@ async fn refuse(
         }
         Some(g) => Some(g.id),
     };
+    // (C-1182) Without a private channel nothing is said on the platform: only the reaction.
+    if !ctx.has_dm() {
+        silent_refusal(state, ctx, &r.sender, m, &row.event_id).await?;
+    }
     // FIX-112: one notice per person and agent per 10 minutes (a new request always gets one).
-    let due = speaker::refusal_due(iid, r.agent.id, &m.author.reference);
-    if notify || due {
+    let due = ctx.has_dm() && speaker::refusal_due(iid, r.agent.id, &m.author.reference);
+    if ctx.has_dm() && (notify || due) {
         let mut conn = pool.acquire().await.retry()?;
         send::private(
             &mut conn,
@@ -840,8 +941,10 @@ async fn refuse(
     Ok(outcome("refused"))
 }
 
-/// A pending grant is itself the dashboard notice (reach list); owners linked on this
-/// integration additionally get the `reach.decide` card DM (BE-073 hook).
+/// A pending grant is itself the dashboard notice (reach list). Owners linked on this
+/// integration additionally get the `reach.decide` card DM (BE-073 hook) where the platform has
+/// a private channel; where it has none, the workspace's owners get an e-mail and a push instead
+/// (C-1182).
 async fn notify_owners(
     state: &AppState,
     ctx: &send::Ctx,
@@ -862,6 +965,12 @@ async fn notify_owners(
         .target("reach_grant", grant)
         .metadata(json!({"agent_id": r.agent.id, "integration_id": ctx.id()})),
     );
+    if !ctx.has_dm() {
+        crate::domains::channels::reach_notify::tell_owners(state, &r.agent, label)
+            .await
+            .retry()?;
+        return Ok(());
+    }
     let mut owners = Vec::new();
     for (uid, _) in channel_presences::setup_owners(pool, ctx.id(), 50)
         .await
@@ -900,19 +1009,27 @@ async fn notify_owners(
     Ok(())
 }
 
-/// Correlated `history.read`, rendered as a labelled block of sanitized untrusted text.
+/// What the context block says when the thread could not be read (the turn still runs).
+const UNREAD: &str = "Earlier messages could not be read.";
+
+/// Correlated `history.read`, rendered as a labelled block of sanitized untrusted text. `after`
+/// reads what was written since the last answered message; `tagging` (the message that tagged,
+/// when there is one) is the turn text and is left out. A failed read never blocks the turn.
 async fn fetch_context(
     state: &AppState,
     ctx: &send::Ctx,
     r: &Routed,
-    m: &MessagePosted,
+    space: &Space,
     thread: &str,
+    tagging: Option<&str>,
+    after: Option<String>,
 ) -> Result<String, InboxError> {
     let payload = serde_json::to_value(HistoryReadOp {
-        space_ref: m.space.reference.clone(),
+        space_ref: space.reference.clone(),
         thread_ref: send::thread_opt(thread),
         limit: CONTEXT_MESSAGES,
-        before: Some(m.message_ref.clone()),
+        before: tagging.filter(|_| after.is_none()).map(str::to_owned),
+        after,
     })
     .map_err(|e| InboxError::Fatal(e.to_string()))?;
     let res = ops::call_correlated(
@@ -931,18 +1048,23 @@ async fn fetch_context(
     let value = match res {
         Ok(v) => v,
         Err(CorrelatedError::Unavailable) => {
-            return Err(InboxError::Retry("connector_unavailable".into()));
+            tracing::warn!("history.read not answered; continuing without context");
+            return Ok(UNREAD.to_owned());
         }
         Err(CorrelatedError::Failed { code, .. }) => {
             tracing::warn!(code, "history.read failed; continuing without context");
-            return Ok(String::new());
+            return Ok(UNREAD.to_owned());
         }
     };
     let Ok(h) = serde_json::from_value::<HistoryResult>(value) else {
-        return Ok(String::new());
+        return Ok(UNREAD.to_owned());
     };
+    // What was written after the tag belongs to a later turn.
+    let upto = tagging
+        .and_then(|t| h.messages.iter().position(|m| m.message_ref == t))
+        .unwrap_or(h.messages.len());
     let mut lines = Vec::new();
-    for msg in h.messages.iter().take(CONTEXT_MESSAGES as usize) {
+    for msg in h.messages.iter().take(upto.min(CONTEXT_MESSAGES as usize)) {
         let who = sanitize::label(&msg.author.display_name);
         let text = sanitize::block(&msg.text, CONTEXT_MSG_CHARS).replace('\n', " ");
         lines.push(format!("- {who}: {text}"));

@@ -100,12 +100,31 @@ pub async fn list(
     .await?;
     let snap = registry::active_typed(state).await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
-    Ok(page.map(|r| Connection::new(r, snap.as_ref())))
+    let mut page = page.map(|r| Connection::new(r, snap.as_ref()));
+    fill_backing(state, &mut page.items).await?;
+    Ok(page)
 }
 
 pub async fn view(state: &AppState, row: ConnectionRow) -> Result<Connection, ApiError> {
     let snap = registry::active_typed(state).await?;
-    Ok(Connection::new(row, snap.as_ref()))
+    let mut out = [Connection::new(row, snap.as_ref())];
+    fill_backing(state, &mut out).await?;
+    let [out] = out;
+    Ok(out)
+}
+
+/// (C-1187) The presences each connection backs.
+async fn fill_backing(state: &AppState, items: &mut [Connection]) -> Result<(), ApiError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = items.iter().map(|c| c.id).collect();
+    for p in aurora_db::repo::channel_presences::backed_by(&state.pool, &ids).await? {
+        if let Some(c) = items.iter_mut().find(|c| c.id == p.connection_id) {
+            c.backs_presences.push(p.into());
+        }
+    }
+    Ok(())
 }
 
 /// Security-critical audit event of a connection change (RFE-008), committed with the change.
@@ -315,6 +334,29 @@ pub async fn delete(
 ) -> Result<usize, ApiError> {
     let mut tx = crate::audit::begin(state).await?;
     let ids = repo::with_children(&mut tx, row.id).await?;
+    // (C-1185) A connection an issue-tracker presence points at stays: detaching it is the way.
+    // The row locks serialize with an attach that is about to point at one.
+    for id in &ids {
+        repo::lock_for_update(&mut *tx, *id).await?;
+    }
+    if let Some(p) = aurora_db::repo::channel_presences::backed_by(&mut *tx, &ids)
+        .await?
+        .into_iter()
+        .next()
+    {
+        return Err(ApiError::conflict(
+            "connection_in_use",
+            format!(
+                "{} is connected to {} with this account: disconnect it there first.",
+                aurora_core::sanitize::label(&p.agent_name),
+                aurora_core::sanitize::label(&p.integration_label)
+            ),
+        )
+        .with_details(serde_json::json!({
+            "agent": {"id": p.agent_id, "name": p.agent_name},
+            "integration_label": p.integration_label,
+        })));
+    }
     let agents = repo::granted_agents(&mut tx, &ids).await?;
     repo::delete_derived_rules(&mut tx, &ids).await?;
     let refs = repo::credential_refs(&mut tx, &ids).await?;

@@ -57,6 +57,9 @@ pub struct ChannelInfo {
     /// `dedicated` (own bot) or `shared`.
     pub mode: String,
     pub handle: Option<String>,
+    /// (P6-PINGS, C-1181) The API's sentence for a platform where people tag the account without
+    /// writing to it; it replaces the plain line.
+    pub pinged: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +81,9 @@ pub struct RenderInputs {
     pub apps: Vec<AppInfo>,
     /// Presences: where the agent talks.
     pub channels: Vec<ChannelInfo>,
+    /// (P6-PINGS, C-1181) The page where a person connects the agent's accounts. Absent from an
+    /// older API.
+    pub chat_settings_url: Option<String>,
     pub peers: Vec<PeerInfo>,
     pub memory_language: String,
     pub schedules: Option<String>,
@@ -201,6 +207,7 @@ impl Default for RenderInputs {
             brief: None,
             apps: Vec::new(),
             channels: Vec::new(),
+            chat_settings_url: None,
             peers: Vec::new(),
             memory_language: "english".into(),
             schedules: None,
@@ -510,6 +517,10 @@ again.\n\n",
         o.push_str("You have no channel presences.\n\n");
     } else {
         for c in &i.channels {
+            if let Some(line) = c.pinged.as_deref().filter(|l| !l.trim().is_empty()) {
+                let _ = writeln!(o, "- {}", inline(line, 500));
+                continue;
+            }
             let _ = write!(
                 o,
                 "- {}: {}",
@@ -529,6 +540,17 @@ again.\n\n",
             o.push('\n');
         }
         o.push('\n');
+    }
+    if let Some(url) = i
+        .chat_settings_url
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+    {
+        let _ = writeln!(
+            o,
+            "A person connects your accounts at {}.\n",
+            inline(url, LINK_MAX)
+        );
     }
 
     o.push_str("## Peer agents\n\n");
@@ -717,6 +739,7 @@ mod tests {
                 label: "#general".into(),
                 ..ChannelInfo::default()
             }],
+            chat_settings_url: None,
             peers: vec![PeerInfo {
                 handle: "bob".into(),
                 description: "reviewer".into(),
@@ -1094,6 +1117,48 @@ For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or
         assert!(r.contains("- chat: Acme HQ (shared, @aurora)"));
         assert!(r.contains("- @bob: Bob (your side: ask; their side: allow)"));
         assert!(r.contains("daily: `0 9 * * *`"));
+    }
+
+    /// (P6-PINGS, C-1181) A platform where people tag the account without writing to it gets the
+    /// API's sentence instead of the plain presence line, and the section ends with where a
+    /// person connects accounts; nothing in it cites an internal document or number.
+    #[test]
+    fn a_tagged_presence_gets_its_sentence_and_the_settings_page() {
+        const LINE: &str = "`@nightmanager` on code.example.org: people mention you and assign \
+                            you issues. Your answer to such a message is posted there as a \
+                            comment for you. Don't also post it yourself.";
+        const URL: &str = "https://aurora.test/o/a/w/b/agents/ada?tab=channels";
+        let wire = serde_json::json!({
+            "agent": {"name": "Ada", "handle": "ada", "workspace": "Acme"},
+            "channels": [
+                {"platform": "tracker", "label": "code.example.org", "mode": "dedicated",
+                 "handle": "nightmanager", "pinged": LINE},
+                {"platform": "chat", "label": "Acme HQ", "mode": "shared", "handle": "aurora"}],
+            "chat_settings_url": URL,
+        });
+        let i: RenderInputs = serde_json::from_value(wire).unwrap();
+        let r = render(&i);
+        let section = r
+            .split("## Where you talk")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .unwrap();
+        assert!(section.contains(&format!("- {LINE}\n")), "{section}");
+        assert!(!section.contains("tracker: code.example.org"), "{section}");
+        assert!(section.contains("- chat: Acme HQ (shared, @aurora)"));
+        assert!(
+            section
+                .trim_end()
+                .ends_with(&format!("A person connects your accounts at {URL}.")),
+            "{section}"
+        );
+        for bad in ["D-", "C-", "SEC-", "FIX-", "§"] {
+            assert!(!section.contains(bad), "{bad:?} in {section}");
+        }
+        // An agent with no presence is told where, too.
+        let mut none = i.clone();
+        none.channels.clear();
+        assert!(render(&none).contains(&format!("A person connects your accounts at {URL}.")));
     }
 
     /// (P6-MEMLOCK, C-1151) The locked-memories sentence renders only when the API set

@@ -135,6 +135,11 @@ pub enum AttentionKind {
     /// (FIX-251, D-488(a)) A new agent template version is offered for the workspace's agents;
     /// shown to the people who can apply the update.
     TemplateUpdate,
+    /// (P6-PINGS, D-519(f), C-1187) A pasted token that backs a chat presence and is not renewed
+    /// automatically expires within 14 days (workspace level).
+    AccountExpiring,
+    /// (C-1187) The same for an organization's account (organization level).
+    OrgAccountExpiring,
 }
 
 impl AttentionKind {
@@ -149,6 +154,8 @@ impl AttentionKind {
                 | Self::AgentCannotAnswer
                 | Self::MyRequest
                 | Self::TemplateUpdate
+                | Self::AccountExpiring
+                | Self::OrgAccountExpiring
         )
     }
 }

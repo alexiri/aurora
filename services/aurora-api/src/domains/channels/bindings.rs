@@ -309,6 +309,16 @@ pub async fn create(
     if integ.org_id != agent.org_id {
         return Err(integration_not_found());
     }
+    // (C-1182) A space of an open-spaces platform is not a room an agent's bot is invited into.
+    let manifest = aurora_db::repo::connectors::get(&s.pool, &integ.connector_id)
+        .await?
+        .and_then(|r| crate::domains::connectors::effective_manifest(&r));
+    if super::capability_enabled(manifest.as_ref(), &integ.config, "open_spaces") {
+        return Err(ApiError::unprocessable(
+            "space_not_bindable",
+            "Spaces on this platform can't be bound to an agent.",
+        ));
+    }
     let me = linked_account(s, c, &integ).await?;
     let shared = presences::list_for_agent(&s.pool, agent.id)
         .await?

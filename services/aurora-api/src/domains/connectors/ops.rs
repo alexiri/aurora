@@ -295,6 +295,41 @@ async fn open_deprovision_copy(s: &AppState, r: &ops::Claimed) -> Result<Option<
     }
 }
 
+/// The payload of a claimed op: for a presence token check, the sealed copy becomes
+/// `credentials: { token }` and the internal keys are dropped.
+async fn open_presence_token(s: &AppState, r: &ops::Claimed) -> Result<Value, ()> {
+    use crate::domains::channels::presence_connection::{TOKEN_ORG, TOKEN_REF, token_copy_ctx};
+    let mut payload = r.payload.clone();
+    if r.kind != "credentials.validate" || payload.get(TOKEN_REF).is_none() {
+        return Ok(payload);
+    }
+    let sealed = payload
+        .get(TOKEN_REF)
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse::<aurora_secrets::SecretRef>().ok());
+    let org = payload
+        .get(TOKEN_ORG)
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse::<Uuid>().ok());
+    let (Some(sealed), Some(org)) = (sealed, org) else {
+        return Err(());
+    };
+    let plain = s
+        .vault
+        .open(&token_copy_ctx(r.id, org), &sealed)
+        .await
+        .map_err(|e| {
+            tracing::warn!(op_id = %r.id, error = %e, "presence token copy not opened");
+        })?;
+    let token = String::from_utf8(plain.expose().clone()).map_err(|_| ())?;
+    if let Some(o) = payload.as_object_mut() {
+        o.remove(TOKEN_REF);
+        o.remove(TOKEN_ORG);
+        o.insert("credentials".into(), json!({ "token": token }));
+    }
+    Ok(payload)
+}
+
 async fn claim(
     c: ConnectorCtx,
     State(s): State<AppState>,
@@ -350,6 +385,15 @@ async fn claim(
                 } else {
                     None
                 };
+                // (SEC-176) A presence token travels as a sealed copy: opened only here, into
+                // the payload the connector receives; the stored row never holds it.
+                let payload = match open_presence_token(&s, &r).await {
+                    Ok(p) => p,
+                    Err(()) => {
+                        ops::reschedule(&s.pool, r.id, backoff_secs(r.attempts), true).await?;
+                        continue;
+                    }
+                };
                 out.push(Operation {
                     op_id: r.id,
                     kind,
@@ -357,7 +401,7 @@ async fn claim(
                     presence_id: r.presence_id,
                     attempt: u32::try_from(r.attempts).unwrap_or(1),
                     maybe_sent: r.was_leased,
-                    payload: r.payload,
+                    payload,
                     credentials,
                     user_credential,
                 });

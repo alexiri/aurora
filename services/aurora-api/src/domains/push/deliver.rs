@@ -91,6 +91,9 @@ pub enum Kind {
     /// (FIX-251, D-488(a)) A new agent template version is offered; the people who can apply
     /// an update to an agent made from it are told.
     TemplateUpdate,
+    /// (P6-PINGS, D-495(c)) Someone without access tagged an agent where nothing can be said to
+    /// them; the workspace's owners are told.
+    ReachRequest,
 }
 
 impl Kind {
@@ -112,6 +115,7 @@ impl Kind {
             Self::DefaultStore => "default_store",
             Self::PeerApproval => "peer_approval",
             Self::TemplateUpdate => "template_update",
+            Self::ReachRequest => "reach_request",
         }
     }
 }
@@ -377,6 +381,20 @@ pub async fn notify_template_update(
     };
     send_all(state, &devices, |s| {
         lifecycle_message(s, Kind::TemplateUpdate, title, href)
+    })
+    .await
+}
+
+/// (P6-PINGS, D-495(c)) One push per device of `user` for a reach request.
+pub async fn notify_reach_request(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| {
+        lifecycle_message(s, Kind::ReachRequest, title, href)
     })
     .await
 }

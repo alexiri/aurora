@@ -864,6 +864,127 @@ async fn presence_shared_attach_detach() {
     );
 }
 
+/// (P6-PINGS, D-519(e), C-1182, SEC-175) An attach that widens who can give the agent work needs
+/// `can_own`, on every platform (this is a chat platform with direct messages): a dedicated
+/// attach or re-attach with only `can_use` is refused with its reason; a shared one stays
+/// `can_use`; a presence attached before keeps working; detach stays `can_use`.
+#[tokio::test]
+async fn a_dedicated_attach_needs_can_own_and_a_shared_one_does_not() {
+    let w = W::new().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let agent = w.agent("a1").await;
+    let refused = |v: &Value| {
+        assert_eq!(v["error"]["code"], "presence_attach_owner_only", "{v}");
+        assert_eq!(
+            v["error"]["message"], "Only owners of w can connect a1 to fake.",
+            "{v}"
+        );
+    };
+    let (s, v) = w.attach(&w.wsmember, agent, integ, "dedicated").await;
+    assert_eq!(s, 403, "{v}");
+    refused(&v);
+    assert_eq!(w.count("SELECT count(*) FROM channel_presences").await, 0);
+    let options = w
+        .call(
+            &w.wsmember,
+            Method::GET,
+            &format!("/v1/agents/{agent}/presence-options"),
+            None,
+        )
+        .await
+        .1;
+    assert_eq!(
+        options["items"][0]["can_attach"],
+        json!(["shared"]),
+        "{options}"
+    );
+    // The workspace's owner may, and the member may still detach it.
+    let p = w.dedicated(agent, integ, "BD1").await;
+    let path = format!("/v1/presences/{p}/reattach");
+    let (s, v) = w.call(&w.wsmember, Method::POST, &path, None).await;
+    assert_eq!(s, 403, "{v}");
+    refused(&v);
+    // The presence that exists is untouched.
+    let status: String = sqlx::query_scalar("SELECT status FROM channel_presences WHERE id=$1")
+        .bind(p)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "active");
+    let (s, v) = w
+        .call(
+            &w.wsmember,
+            Method::DELETE,
+            &format!("/v1/presences/{p}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    // The shared bot stays `can_use`.
+    let (s, v) = w.attach(&w.wsmember, agent, integ, "shared").await;
+    assert_eq!(s, 201, "{v}");
+}
+
+/// (C-1183) The SSO-username switch: a boolean with a configured sign-in service, on any
+/// platform, audited (critical) when it changes.
+#[tokio::test]
+async fn the_sso_username_switch_is_validated_and_audited() {
+    let w = W::new().await;
+    let id = w.integration(&w.fake, "T1").await;
+    let path = format!("/v1/channel-integrations/{id}");
+    let bad = json!({"config": {"sso_username_autolink": "yes"}});
+    let (s, v) = w.call(&w.owner, Method::PATCH, &path, Some(bad)).await;
+    assert_eq!(s, 400, "{v}");
+    for provider in [json!({}), json!({"identity_provider": "nope"})] {
+        let mut config = json!({"sso_username_autolink": true});
+        for (k, x) in provider.as_object().unwrap() {
+            config[k] = x.clone();
+        }
+        let (s, v) = w
+            .call(
+                &w.owner,
+                Method::PATCH,
+                &path,
+                Some(json!({"config": config})),
+            )
+            .await;
+        assert_eq!(
+            (s, v["error"]["code"].as_str()),
+            (422, Some("identity_provider_unknown")),
+            "{v}"
+        );
+    }
+    for (config, action) in [
+        (
+            json!({"sso_username_autolink": true, "identity_provider": "dev"}),
+            "channel_integration.username_autolink_enable",
+        ),
+        (
+            json!({"sso_username_autolink": false}),
+            "channel_integration.username_autolink_disable",
+        ),
+    ] {
+        let ((s, v), _) = tokio::join!(
+            w.call(
+                &w.owner,
+                Method::PATCH,
+                &path,
+                Some(json!({ "config": config }))
+            ),
+            w.serve(&w.fake, 1, |_| validate_ok("T1"))
+        );
+        assert_eq!(s, 200, "{v}");
+        // Critical: the row is there as soon as the change is.
+        let rows: Vec<(Value,)> = sqlx::query_as("SELECT metadata FROM audit_log WHERE action=$1")
+            .bind(action)
+            .fetch_all(w.h.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{action}");
+        assert_eq!(rows[0].0["identity_provider"], "dev", "{action}");
+    }
+}
+
 #[tokio::test]
 async fn presence_no_shared_bot_and_unsupported_mode() {
     let w = W::new().await;

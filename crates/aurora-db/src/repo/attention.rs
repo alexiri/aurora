@@ -178,6 +178,78 @@ pub async fn org_accounts_needing_attention<'e, E: PgExecutor<'e>>(
     candidates(exec, org, None, limit).await
 }
 
+/// How long before a token expires its account needs attention (C-1187).
+pub const TOKEN_WARNING_DAYS: i32 = 14;
+
+/// (C-1187) A token that backs a chat presence, is not renewed automatically and expires soon.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ExpiringTokenRow {
+    pub id: Uuid,
+    pub name: String,
+    pub expires_at: DateTime<Utc>,
+    /// How many agents use it, and one of them.
+    pub agents: i64,
+    pub agent: String,
+    /// The tracker it is used on.
+    pub host: String,
+}
+
+/// The expiring tokens of the workspace's own accounts (`workspace`), or of the organization's
+/// (`None`), soonest first.
+pub async fn expiring_tokens<'e, E: PgExecutor<'e>>(
+    exec: E,
+    org: Uuid,
+    workspace: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<ExpiringTokenRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT c.id, c.label AS name, c.token_expires_at AS expires_at, \
+                count(DISTINCT p.agent_id) AS agents, min(a.name) AS agent, \
+                min(i.tenant_label) AS host \
+           FROM app_connections c \
+           JOIN channel_presences p ON p.connection_id = c.id \
+           JOIN agents a ON a.id = p.agent_id \
+           JOIN channel_integrations i ON i.id = p.integration_id \
+          WHERE c.org_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2 AND c.status = 'active' \
+            AND c.token_renewal IS DISTINCT FROM 'automatic' AND c.token_expires_at > now() \
+            AND c.token_expires_at <= now() + make_interval(days => $3) \
+          GROUP BY c.id ORDER BY c.token_expires_at, c.id LIMIT $4",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(TOKEN_WARNING_DAYS)
+    .bind(limit)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// A warning this call claimed (the e-mail goes once per expiry date).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ClaimedExpiry {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+}
+
+/// Claims every due expiry warning not yet sent for its current expiry date: one `UPDATE`, so
+/// two replicas never both get a row.
+pub async fn claim_expiry_notices<'e, E: PgExecutor<'e>>(
+    exec: E,
+) -> Result<Vec<ClaimedExpiry>, DbError> {
+    Ok(sqlx::query_as(
+        "UPDATE app_connections c SET token_expiry_notified_for = c.token_expires_at \
+          WHERE c.status = 'active' AND c.token_renewal IS DISTINCT FROM 'automatic' \
+            AND c.token_expires_at > now() \
+            AND c.token_expires_at <= now() + make_interval(days => $1) \
+            AND c.token_expiry_notified_for IS DISTINCT FROM c.token_expires_at \
+            AND EXISTS (SELECT 1 FROM channel_presences p WHERE p.connection_id = c.id) \
+         RETURNING c.id, c.org_id, c.workspace_id",
+    )
+    .bind(TOKEN_WARNING_DAYS)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// `workspace = None` matches no workspace row (`= NULL` is never true).
 async fn candidates<'e, E: PgExecutor<'e>>(
     exec: E,

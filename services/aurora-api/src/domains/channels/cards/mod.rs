@@ -252,6 +252,8 @@ pub async fn post_card(
         ephemeral_to: None,
         op_marker: op_id.to_string(),
         user_footer: None,
+        reply_to: None,
+        mention_speaker: None,
     })?;
     if !enqueue(
         conn,
@@ -318,6 +320,8 @@ pub async fn notify_person(
         ephemeral_to,
         op_marker: op_id.to_string(),
         user_footer: None,
+        reply_to: None,
+        mention_speaker: None,
     })?;
     enqueue(
         conn,
@@ -417,6 +421,8 @@ async fn send_settle(
             ephemeral_to: None,
             op_marker: op_id.to_string(),
             user_footer: None,
+            reply_to: None,
+            mention_speaker: None,
         })?;
         enqueue(
             conn,
