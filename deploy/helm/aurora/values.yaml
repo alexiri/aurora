@@ -278,6 +278,11 @@ connectorHost:
   enabled: true
   replicas: 1
   resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+  # The built-in connector types the host announces (rendered as `connector_host.types`), and the
+  # types the host's own token is bound to (below), so a type is never announced without being
+  # bound. The host refuses a name it does not know at start; `jira` is accepted already and is
+  # announced once this release's host ships it (docs/15 §Upgrades).
+  types: [mattermost, gitlab, jira]
   # Also announce the `fake` test type (development and e2e only; the host warns at start).
   testTypes: false
   # FIX-120 (D-189): give this Deployment its own `auh_` token, bound to the connector types it runs,

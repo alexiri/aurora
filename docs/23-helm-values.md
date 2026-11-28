@@ -94,6 +94,7 @@ a conflicting `config` entry is merged away or fails the render:
 | `runner.image` | `image.registry`, `image.tag`, `runner.sandboxImage` | derived (D-159); a `config.runner.image` you set wins (legacy) |
 | `runner.k8s.*` | `sandboxes.namespace`, `runner.k8s.*` | namespace, core namespace, Service names, storage/runtime class, node selector, tolerations, pull secrets |
 | `connector_host.api_url` | — | in-cluster API Service |
+| `connector_host.types` | `connectorHost.types` | the chart's value replaces a `config.connector_host.types`, so the host and its bound token list the same types |
 | `connector_host.test_types` | `connectorHost.testTypes` | |
 | `api.gateway_internal_url` | — | `http://<fullname>-gateway:4103` (P4-GSL, D-154) |
 | `database.max_connections` | `database.maxConnections.api` | |
@@ -255,7 +256,8 @@ egress is `networkPolicy.telemetryTo` ([§NetworkPolicy](#networkpolicy)).
 | `runner.k8s.nodeSelector` / `.tolerations` | map / list | `{}` / `[]` | node selector and tolerations **of sandbox pods** | dedicated sandbox nodes |
 | `connectorHost.enabled` | bool | `true` | the built-in connector host (phase 4, P4-MCON; Mattermost); `false` = no managed connectors (self-hosted `connectors[]` unaffected) | no managed connectors |
 | `connectorHost.replicas` | int ≥ 1 | `1` | every replica runs every enabled managed connector | — |
-| `connectorHost.perHostToken` | bool | `true` | (FIX-120, D-189) the hooks job generates a token bound to the connector types this Deployment runs (`mattermost`, plus `fake` with `testTypes`) into the instance Secret (`AURORA_CONNECTOR_HOST_TOKEN_BOUND`, and `AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS` JSON for the api); the host presents it instead of the shared token, and the api then refuses the shared one (`15 §Upgrades`) | `false` keeps the instance-wide shared token |
+| `connectorHost.perHostToken` | bool | `true` | (FIX-120, D-189) the hooks job generates a token bound to the connector types this Deployment runs (`connectorHost.types`, plus `fake` with `testTypes`) into the instance Secret (`AURORA_CONNECTOR_HOST_TOKEN_BOUND`, and `AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS` JSON for the api); the host presents it instead of the shared token, and the api then refuses the shared one (`15 §Upgrades`) | `false` keeps the instance-wide shared token |
+| `connectorHost.types` | list of type ids | `[mattermost, gitlab, jira]` | (phase 6, D-519(j)) the built-in types the host announces (`connector_host.types`) and the types its bound token carries; the host refuses an unknown name at start; `jira` is accepted before the host ships it; an empty list fails the render. With a Secret you supply yourself, the token's `types` must include every type listed here, else registration is refused (`type_not_bound`) | `[mattermost]` keeps a hand-made token bound to Mattermost working (`15 §Upgrades`) |
 | `connectorHost.testTypes` | bool | `false` | also announce the `fake` connector type + test control API on the ops port; the host warns at start; **dev/e2e only** | local testing ([install-helm §Connector host](operator/install-helm.md#connector-host)) |
 | `connectors[]` | list of `{id, image, callbackPort (4190), tokenSecret: {name, key}, callbackIngress: {enabled, host, path}, replicas, resources, env}` | `[]` | self-hosted connectors the chart runs (types Aurora does not ship); each gets its own Deployment/Service/Ingress | a self-hosted connector ([install-helm §Connectors](operator/install-helm.md#connectors-optional)) |
 

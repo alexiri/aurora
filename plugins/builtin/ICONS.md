@@ -98,6 +98,10 @@ hex `#0058CC`, SVG sha256 `eb0c39d9be0cd4463c484199f672b5e99de37c0ae91ef26678efb
 with `rsvg-convert` at 256×256, transparent background, 12 % padding. Brand guidelines:
 <https://www.mattermost.org/brand-guidelines/>. A manifest carries one icon, so there is no dark variant.
 
+The GitLab connector (`connectors/gitlab/assets/icon.png`, P6-PING-2) is the same file as the
+`gitlab` package's `assets/icon.png` (the `gitlab` row above; its orange glyph reads on both
+surfaces).
+
 ## Provenance of the earlier icons
 
 The previous `assets/icon.png` of `gitlab`, `indico`, `postgresql`, `aws-keys` and `aws-role` had

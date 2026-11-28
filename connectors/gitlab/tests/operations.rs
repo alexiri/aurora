@@ -1,0 +1,526 @@
+//! docs/18 §GitLab connector: notes and posting (SEC-177 `reply_to`), history, reactions,
+//! files, lookups and error mapping.
+
+#![allow(clippy::panic, clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use aurora_connector_gitlab::refs::ThreadRef;
+use aurora_protocol::connector::*;
+use serde_json::{Value, json};
+use support::*;
+
+const THREAD: &str = "Issue:501";
+
+/// A person's comment and its message ref.
+fn comment(t: &T, item: u64, body: &str) -> (u64, String) {
+    let (note, discussion) = t.gl.state().comment(item, ANN, body);
+    (note, format!("Issue:{item}:note:{note}:{discussion}"))
+}
+
+#[tokio::test]
+async fn an_answer_replies_in_the_discussion_of_the_tag() {
+    let t = start(Options::default(), |_| {}).await;
+    let (note, tag) = comment(&t, ISSUE, "@nm help");
+    t.settle().await;
+    let r = t
+        .op(
+            "message.post",
+            t.post(
+                THREAD,
+                json!({"reply_to": tag, "mention_speaker": {"handle": "@ann"}}),
+            ),
+        )
+        .await;
+    let sent = data(&r);
+    let discussion = tag.rsplit(':').next().unwrap();
+    assert_eq!(sent["thread_ref"], THREAD);
+    let notes = t.notes(ISSUE);
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[1].0, discussion, "the same discussion");
+    assert_eq!(notes[1].1, NM);
+    // A reply names nobody first; the invisible marker ends it.
+    assert!(
+        notes[1].2.starts_with("the answer\n\n<!-- aurora-op:"),
+        "{}",
+        notes[1].2
+    );
+    let reference = sent["message_ref"].as_str().unwrap();
+    assert!(reference.ends_with(discussion));
+    assert!(
+        !reference.contains(&format!(":note:{note}:")),
+        "the reply's own note"
+    );
+    assert_eq!(notes[0].2, "@nm help", "the tag is untouched");
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_post_without_a_discussion_is_a_new_comment_that_names_the_speaker() {
+    let t = start(Options::default(), |_| {}).await;
+    for extra in [
+        // A tag in the description, and an `item.addressed` (reply_to is the item).
+        json!({"reply_to": THREAD, "mention_speaker": {"handle": "@ann"}}),
+        // A doorless post.
+        json!({"mention_speaker": {"handle": "@ann"}}),
+    ] {
+        let r = t.op("message.post", t.post(THREAD, extra)).await;
+        let reference = data(&r)["message_ref"].as_str().unwrap().to_owned();
+        let notes = t.notes(ISSUE);
+        let (discussion, author, body) = notes.last().unwrap().clone();
+        assert_eq!(author, NM);
+        assert!(body.starts_with("@ann\n\nthe answer"), "{body}");
+        assert!(reference.starts_with("Issue:501:note:") && reference.ends_with(&discussion));
+    }
+    // A speaker handle that is no user's name is not written.
+    for handle in [
+        "@all",
+        "@here",
+        "@acme/sub",
+        "ann",
+        "@ann @bob",
+        "@ann\n/close",
+    ] {
+        let r = t
+            .op(
+                "message.post",
+                t.post(THREAD, json!({"mention_speaker": {"handle": handle}})),
+            )
+            .await;
+        data(&r);
+        assert!(
+            t.notes(ISSUE).last().unwrap().2.starts_with("the answer"),
+            "{handle}"
+        );
+    }
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_reply_can_never_land_in_another_item() {
+    let t = start(Options::default(), |_| {}).await;
+    let (_, mine) = comment(&t, ISSUE, "here");
+    let (_, other) = comment(&t, OTHER, "there");
+    let other_discussion = other.rsplit(':').next().unwrap().to_owned();
+    let (note, _) = comment(&t, ISSUE, "again");
+    let gone = {
+        let (n, reference) = comment(&t, ISSUE, "will be deleted");
+        t.gl.state()
+            .discussions
+            .retain(|d| d.notes.iter().all(|x| x.id != n));
+        reference
+    };
+    let before = (t.notes(ISSUE), t.notes(OTHER));
+    for reply_to in [
+        // Another item's message, and the item itself of another thread.
+        other.clone(),
+        "Issue:502".to_owned(),
+        // This thread's name with the other item's discussion, or a note of another discussion.
+        format!("{THREAD}:note:{note}:{other_discussion}"),
+        format!("{THREAD}:note:1:{}", mine.rsplit(':').next().unwrap()),
+        // A deleted comment, and nonsense.
+        gone,
+        format!("{THREAD}:note:1:../../9/notes"),
+    ] {
+        let r = t
+            .op(
+                "message.post",
+                t.post(THREAD, json!({"reply_to": reply_to})),
+            )
+            .await;
+        assert_eq!(failed(&r), ErrorCode::Invalid, "{reply_to}");
+    }
+    assert_eq!(
+        (t.notes(ISSUE), t.notes(OTHER)),
+        before,
+        "nothing was posted"
+    );
+    // A space that is not the item's project is refused too.
+    let mut elsewhere = t.post(THREAD, json!({}));
+    elsewhere["target"]["space_ref"] = json!("7999");
+    assert_eq!(
+        failed(&t.op("message.post", elsewhere).await),
+        ErrorCode::Invalid
+    );
+    // Nobody but the agent's own account posts.
+    let mut shared = t.post(THREAD, json!({}));
+    shared["sender"] = json!("shared");
+    assert_eq!(
+        failed(&t.op("message.post", shared).await),
+        ErrorCode::Invalid
+    );
+    let private = t.post(THREAD, json!({"ephemeral_to": ANN.to_string()}));
+    assert_eq!(
+        failed(&t.op("message.post", private).await),
+        ErrorCode::Invalid
+    );
+    assert_eq!(t.notes(ISSUE), before.0);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_reclaimed_post_finds_its_marker_and_is_not_posted_twice() {
+    let t = start(Options::default(), |_| {}).await;
+    let mut payload = t.post(THREAD, json!({}));
+    payload["op_marker"] = json!("018f-marker");
+    let first = data(&t.op("message.post", payload.clone()).await);
+    // A person's copy of the marker is not the agent's post.
+    t.gl.state()
+        .comment(ISSUE, ANN, "<!-- aurora-op:018f-other -->");
+    let again = data(
+        &t.op_with("message.post", payload.clone(), |o| {
+            o.maybe_sent = true;
+            o.attempt = 2;
+        })
+        .await,
+    );
+    assert_eq!(first, again);
+    assert_eq!(t.notes(ISSUE).len(), 2);
+    let mut other = payload;
+    other["op_marker"] = json!("018f-other");
+    data(
+        &t.op_with("message.post", other, |o| o.maybe_sent = true)
+            .await,
+    );
+    assert_eq!(t.notes(ISSUE).len(), 3);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn an_agents_comment_can_neither_act_nor_ping_a_crowd() {
+    let t = start(Options::default(), |_| {}).await;
+    let content = "/merge\n@all @acme @acme/sub @nobody @bob hi @ann\n\n```\n/close @all\n```";
+    let posting = |t: &T| {
+        t.post(
+            THREAD,
+            json!({"content": {"text": content}, "mention_speaker": {"handle": "@ann"}}),
+        )
+    };
+    data(&t.op("message.post", posting(&t)).await);
+    let body = t.notes(ISSUE).pop().unwrap().2;
+    assert!(
+        body.starts_with(
+            "@ann\n\n\u{200B}/merge\n`@all` `@acme` `@acme/sub` `@nobody` @bob hi @ann\n\n\
+             ```\n/close @all\n```"
+        ),
+        "{body}"
+    );
+    // The lookup fails: only the speaker stays live.
+    t.gl.state().lookup_broken = true;
+    let content = "ping @ci and @ann";
+    let r = t
+        .op(
+            "message.post",
+            t.post(
+                THREAD,
+                json!({"content": {"text": content}, "mention_speaker": {"handle": "@ann"}}),
+            ),
+        )
+        .await;
+    data(&r);
+    assert!(
+        t.notes(ISSUE)
+            .pop()
+            .unwrap()
+            .2
+            .contains("ping `@ci` and @ann")
+    );
+    // An edit is rendered the same way.
+    let reference = data(&r)["message_ref"].clone();
+    data(
+        &t.op(
+            "message.update",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": reference,
+                   "sender": {"presence_id": t.presence},
+                   "content": {"text": "/close @all"}}),
+        )
+        .await,
+    );
+    assert_eq!(t.notes(ISSUE).pop().unwrap().2, "\u{200B}/close `@all`");
+    data(
+        &t.op(
+            "message.delete",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": reference,
+                   "sender": {"presence_id": t.presence}}),
+        )
+        .await,
+    );
+    assert_eq!(t.notes(ISSUE).len(), 1);
+    // The item's description is not the agent's to change.
+    let r = t
+        .op(
+            "message.update",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": THREAD,
+                   "sender": {"presence_id": t.presence}, "content": {"text": "x"}}),
+        )
+        .await;
+    assert_eq!(failed(&r), ErrorCode::Invalid);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn reactions_go_on_the_note_or_the_item() {
+    let t = start(Options::default(), |_| {}).await;
+    let (note, tag) = comment(&t, ISSUE, "look");
+    let react = |kind: &'static str, message: &str, emoji: &str| {
+        let payload = json!({"space_ref": PROJECT.to_string(), "message_ref": message,
+                             "sender": {"presence_id": t.presence}, "emoji": emoji});
+        t.op(kind, payload)
+    };
+    let awards = || -> (Vec<String>, Vec<String>) {
+        let st = t.gl.state();
+        let on_note = st
+            .notes_of(ISSUE)
+            .into_iter()
+            .filter(|(_, n)| n.id == note)
+            .flat_map(|(_, n)| n.awards.into_iter().map(|a| a.1))
+            .collect();
+        let on_item = st
+            .item(ISSUE)
+            .map(|i| i.awards.iter().map(|a| a.1.clone()).collect())
+            .unwrap_or_default();
+        (on_note, on_item)
+    };
+    data(&react("reaction.add", &tag, "eyes").await);
+    // Awarding twice is the reaction being there.
+    data(&react("reaction.add", &tag, "eyes").await);
+    data(&react("reaction.add", &tag, "speak_no_evil").await);
+    data(&react("reaction.add", THREAD, "eyes").await);
+    assert_eq!(awards().0, ["eyes", "speak_no_evil"]);
+    assert_eq!(awards().1, ["eyes"]);
+    data(&react("reaction.remove", &tag, "eyes").await);
+    data(&react("reaction.remove", THREAD, "eyes").await);
+    data(&react("reaction.remove", THREAD, "eyes").await);
+    assert_eq!(awards(), (vec!["speak_no_evil".into()], vec![]));
+    assert_eq!(
+        failed(&react("reaction.add", &tag, "thumbsup").await),
+        ErrorCode::Invalid
+    );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn history_starts_with_the_description_and_goes_on_after_a_message() {
+    let t = start(Options::default(), |_| {}).await;
+    let mut refs = Vec::new();
+    for n in 0..30 {
+        refs.push(comment(&t, ISSUE, &format!("comment {n}")).1);
+    }
+    {
+        let mut st = t.gl.state();
+        let system = st.discussions[3].notes[0].id;
+        for d in &mut st.discussions {
+            for n in &mut d.notes {
+                n.system = n.id == system;
+            }
+        }
+        st.comment(OTHER, ANN, "another item");
+    }
+    let read = |extra: Value| {
+        let mut payload =
+            json!({"space_ref": PROJECT.to_string(), "thread_ref": THREAD, "limit": 50});
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            payload[k] = v;
+        }
+        let t = &t;
+        async move {
+            let r = t.op("history.read", payload).await;
+            serde_json::from_value::<HistoryResult>(data(&r))
+                .unwrap()
+                .messages
+        }
+    };
+    let all = read(json!({})).await;
+    assert_eq!(all.len(), 20, "the core's cap");
+    assert_eq!(all[0].message_ref, THREAD);
+    assert_eq!(all[0].text, "plain description");
+    assert_eq!(all[0].author.handle.as_deref(), Some("@ann"));
+    let texts: Vec<_> = all[1..].iter().map(|m| m.text.clone()).collect();
+    assert_eq!(texts.first().map(String::as_str), Some("comment 11"));
+    assert_eq!(texts.last().map(String::as_str), Some("comment 29"));
+    assert!(all.windows(2).all(|w| w[0].at <= w[1].at), "oldest first");
+    // After: no description, only what follows, the newest 20.
+    let after = read(json!({"after": refs[25]})).await;
+    assert_eq!(
+        after
+            .iter()
+            .map(|m| m.message_ref.clone())
+            .collect::<Vec<_>>(),
+        refs[26..].to_vec()
+    );
+    // The system note (comment 3) is never read.
+    let early = read(json!({"after": refs[1], "before": refs[6]})).await;
+    let texts: Vec<_> = early.iter().map(|m| m.text.clone()).collect();
+    assert_eq!(texts, ["comment 2", "comment 4", "comment 5"]);
+    // After the item itself: every comment, no description.
+    assert_eq!(read(json!({"after": THREAD})).await.len(), 20);
+    // An unknown `after`: the newest, without the description.
+    let unknown = read(json!({"after": "Issue:501:note:5:abc"})).await;
+    assert_eq!(unknown.len(), 20);
+    assert!(unknown.iter().all(|m| m.message_ref != THREAD));
+    // A tag in the description has nothing before it.
+    assert_eq!(read(json!({"before": THREAD})).await.len(), 1);
+    // The refs are those of the events.
+    assert!(all.iter().skip(1).all(|m| refs.contains(&m.message_ref)));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn a_thread_it_has_not_seen_is_found_through_graphql() {
+    let t = start(Options::default(), |_| {}).await;
+    for thread in [THREAD, "MergeRequest:601", "WorkItem:501"] {
+        assert!(ThreadRef::parse(thread).is_some());
+        let r = t.op("message.post", t.post(thread, json!({}))).await;
+        data(&r);
+    }
+    assert_eq!(t.notes(ISSUE).len(), 2);
+    assert_eq!(t.notes(MR).len(), 1);
+    let graphql =
+        t.gl.state()
+            .requests
+            .iter()
+            .filter(|(_, p, _)| p == "/api/graphql")
+            .count();
+    assert_eq!(graphql, 3);
+    // An item GitLab does not know.
+    let r = t.op("message.post", t.post("Issue:999", json!({}))).await;
+    assert_eq!(failed(&r), ErrorCode::NotFound);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn files_go_up_to_the_project_and_come_down_from_it() {
+    let t = start(Options::default(), |_| {}).await;
+    let attachment = t.h.core.add_attachment("a b.txt", "text/plain", b"hello");
+    let r = t
+        .queued(
+            "message.post",
+            t.post(
+                THREAD,
+                json!({"files": [{"attachment_id": attachment, "name": "a b @all.txt",
+                                   "download_url": "x"}]}),
+            ),
+        )
+        .await;
+    data(&r);
+    let body = t.notes(ISSUE).pop().unwrap().2;
+    assert!(body.contains("](/uploads/"), "{body}");
+    assert!(!body.contains("[a b @all.txt]"), "{body}");
+    let (secret, name) = {
+        let st = t.gl.state();
+        let ((project, secret, name), bytes) = st.uploads.iter().next().unwrap();
+        assert_eq!((*project, bytes.as_slice()), (PROJECT, &b"hello"[..]));
+        (secret.clone(), name.clone())
+    };
+    // An inbound note's upload is a file of the event, fetched through the project route.
+    t.gl.state().comment(
+        ISSUE,
+        ANN,
+        &format!("@nm see [log](/uploads/{secret}/{name})"),
+    );
+    t.settle().await;
+    let file = message(t.events().last().unwrap()).files[0].clone();
+    assert_eq!(file.reference, format!("upload:7001:{secret}:{name}"));
+    // (The core's `file.fetch` names the presence, which the fake core's queue does not.)
+    let r = t
+        .queued(
+            "file.fetch",
+            json!({"file_ref": file.reference, "max_bytes": 100}),
+        )
+        .await;
+    assert!(data(&r)["attachment_id"].is_string());
+    assert_eq!(
+        t.h.core.uploads().last().map(|u| u.bytes.clone()),
+        Some(b"hello".to_vec())
+    );
+    let r = t
+        .op(
+            "file.fetch",
+            json!({"file_ref": file.reference, "max_bytes": 3}),
+        )
+        .await;
+    assert_eq!(failed(&r), ErrorCode::TooLarge);
+    let r = t
+        .op(
+            "file.fetch",
+            json!({"file_ref": "upload:7001:zz:x", "max_bytes": 3}),
+        )
+        .await;
+    assert_eq!(failed(&r), ErrorCode::Invalid);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn lookups_unsupported_operations_and_deprovision() {
+    let t = start(Options::default(), |_| {}).await;
+    for payload in [json!({"user_ref": CI.to_string()}), json!({"query": "@ci"})] {
+        let r = t
+            .op_with("user.lookup", payload, |o| o.presence_id = None)
+            .await;
+        let users: UsersResult = serde_json::from_value(data(&r)).unwrap();
+        assert_eq!(users.users.len(), 1);
+        assert_eq!(users.users[0].handle, "@ci");
+        assert!(users.users[0].is_bot);
+        assert!(users.users[0].email.is_none() && !users.users[0].email_verified);
+    }
+    let r = t.op("user.lookup", json!({"query": "acme"})).await;
+    assert_eq!(data(&r)["users"], json!([]));
+    for (kind, payload) in [
+        ("spaces.list", json!({"limit": 5})),
+        ("space.members", json!({"space_ref": "7001"})),
+        (
+            "presence.provision",
+            json!({"agent": {"handle": "a", "name": "A"}}),
+        ),
+        (
+            "status.set",
+            json!({"space_ref": "7001", "sender": {"presence_id": t.presence}}),
+        ),
+    ] {
+        assert_eq!(
+            failed(&t.op(kind, payload).await),
+            ErrorCode::Unsupported,
+            "{kind}"
+        );
+    }
+    // Deprovision touches nothing on GitLab.
+    let before = t.gl.state().requests.len();
+    let r = t
+        .op_with("presence.deprovision", json!({}), |o| {
+            o.integration_id = None
+        })
+        .await;
+    data(&r);
+    assert_eq!(t.gl.state().requests.len(), before);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn gitlabs_answers_become_the_neutral_errors() {
+    let t = start(Options::default(), |_| {}).await;
+    for (status, code) in [
+        (403, ErrorCode::Forbidden),
+        (404, ErrorCode::NotFound),
+        (413, ErrorCode::TooLarge),
+        (429, ErrorCode::RateLimited),
+        (500, ErrorCode::Unavailable),
+    ] {
+        t.gl.state()
+            .failures
+            .push(("POST".into(), "/notes".into(), status, 1));
+        let r = t.op("message.post", t.post(THREAD, json!({}))).await;
+        let e = r.error.clone().unwrap();
+        assert_eq!(e.code, code, "{status}");
+        assert!(
+            !e.message.contains("injected"),
+            "GitLab's text is not echoed"
+        );
+        assert!(!e.message.contains(&t.token));
+    }
+    for v in t.gl.state().tokens.values_mut() {
+        v.active = false;
+    }
+    let r = t.op("message.post", t.post(THREAD, json!({}))).await;
+    assert_eq!(failed(&r), ErrorCode::CredentialDead);
+    t.finish().await;
+}

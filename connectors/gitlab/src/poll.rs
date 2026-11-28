@@ -1,0 +1,534 @@
+//! One presence's loop: the to-do list every `poll_seconds` (or at once when the doorbell
+//! rings), the per-presence request budget, a dead token, and the daily expiry check
+//! (docs/26 §Receiving, `13 §5.13`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use aurora_connector_sdk::EventAck;
+use aurora_protocol::connector::*;
+use serde_json::Value;
+use tokio::time::Instant;
+
+use crate::api::{R, Session, lock};
+use crate::inbound::{self, mentions_account};
+use crate::integ::{Account, Integ, Location, Route, parse};
+use crate::notes;
+use crate::refs::{ItemType, MessageRef, ThreadRef};
+use crate::rotation;
+use crate::todos::{self, Action, Todo, User};
+
+/// Targets the first version does not deliver (group-level epics and work items).
+pub const UNSUPPORTED_TARGET_METRIC: &str = "aurora_connector_gitlab_unsupported_target_total";
+
+/// What happens to a to-do once it was looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handled {
+    /// Marked done: there is nothing (more) to send.
+    Done,
+    /// Left pending: it is read again at the next poll.
+    Keep,
+}
+
+/// The account's loop; ends when the presence or the integration goes away.
+pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
+    let mut stopped = account.stopped();
+    let mut next_check = Instant::now();
+    if !integ.settings.check_on_start {
+        next_check += integ.settings.rotation_every;
+    }
+    let mut slowed: Option<Duration> = None;
+    let mut last: Option<Instant> = None;
+    let mut wait = Duration::ZERO;
+    loop {
+        let work = cycle(
+            &integ,
+            &account,
+            &mut next_check,
+            &mut slowed,
+            &mut last,
+            wait,
+        );
+        tokio::select! {
+            next = work => wait = next,
+            _ = stopped.wait_for(|s| *s) => return,
+            () = integ.handle.closed() => return,
+        }
+    }
+}
+
+/// Waits for the next turn, polls once, and says how long to wait after it.
+async fn cycle(
+    integ: &Arc<Integ>,
+    account: &Arc<Account>,
+    next_check: &mut Instant,
+    slowed: &mut Option<Duration>,
+    last: &mut Option<Instant>,
+    wait: Duration,
+) -> Duration {
+    let base = integ.dynamic().poll;
+    // The next turn: the interval, or the doorbell (never more often than the gap).
+    let due = Instant::now() + wait;
+    loop {
+        if blocked(account) {
+            account.changed.notified().await;
+            continue;
+        }
+        tokio::select! {
+            () = tokio::time::sleep_until(due) => break,
+            () = account.ring.notified() => {
+                if let Some(at) = *last {
+                    tokio::time::sleep_until(at + integ.settings.doorbell_gap).await;
+                }
+                break;
+            }
+            () = account.changed.notified() => {}
+        }
+    }
+    if blocked(account) {
+        return base;
+    }
+    *last = Some(Instant::now());
+    if Instant::now() >= *next_check && lock(&account.state).unsaved.is_none() {
+        // A failed read is tried again an hour later (at once in tests with a short day).
+        let retry = integ.settings.rotation_every.min(Duration::from_secs(3600));
+        *next_check = Instant::now()
+            + match rotation::check(integ, account).await {
+                Ok(()) => integ.settings.rotation_every,
+                Err(e) => {
+                    tracing::warn!(code = e.code.as_str(), "token expiry check failed");
+                    retry
+                }
+            };
+    }
+    match poll_once(integ, account).await {
+        Ok(over) => pace(integ, account, slowed, over, base).await,
+        Err(e) if e.code == ErrorCode::CredentialDead => {
+            dead(integ, account).await;
+            base
+        }
+        Err(e) if e.code == ErrorCode::RateLimited => {
+            let asked = Duration::from_secs(u64::from(e.retry_after_secs.unwrap_or(30)));
+            let next = pace(integ, account, slowed, true, base).await;
+            asked.max(next)
+        }
+        Err(e) => {
+            tracing::warn!(code = e.code.as_str(), "to-do poll failed");
+            slowed.unwrap_or(base)
+        }
+    }
+}
+
+fn blocked(account: &Account) -> bool {
+    let st = lock(&account.state);
+    st.paused || st.dead == Some(st.served_version)
+}
+
+/// The budget: past it the interval doubles (at most `max_interval`) and the presence is
+/// reported slowed; a cycle that fits again restores both.
+async fn pace(
+    integ: &Integ,
+    account: &Account,
+    slowed: &mut Option<Duration>,
+    over: bool,
+    base: Duration,
+) -> Duration {
+    if over || account.meter.used() > integ.settings.budget {
+        let was = slowed.unwrap_or(base);
+        let next = (was * 2).min(integ.settings.max_interval.max(base));
+        let first = slowed.is_none();
+        *slowed = Some(next);
+        if first || next != was {
+            report_poll(integ, account, PollState::Slowed, next).await;
+        }
+        next
+    } else {
+        if slowed.take().is_some() {
+            report_poll(integ, account, PollState::Normal, base).await;
+        }
+        base
+    }
+}
+
+async fn report_poll(integ: &Integ, account: &Account, state: PollState, interval: Duration) {
+    let Some(core) = integ.core_client() else {
+        return;
+    };
+    let report = PresenceReport {
+        presence_id: account.presence_id,
+        token: None,
+        poll: Some(PollReport {
+            state,
+            interval_secs: u32::try_from(interval.as_secs()).unwrap_or(u32::MAX),
+        }),
+    };
+    if let Err(e) = core.presence_report(&report).await {
+        tracing::warn!(error = %e, "the poll report was not taken");
+    }
+}
+
+/// The token was refused. A person may just have replaced it, so it has to stay refused past
+/// the grace before the core hears of it.
+async fn dead(integ: &Integ, account: &Account) {
+    let (version, token) = {
+        let st = lock(&account.state);
+        (st.served_version, st.token.clone())
+    };
+    tokio::select! {
+        () = tokio::time::sleep(integ.settings.dead_grace) => {}
+        () = account.changed.notified() => {}
+    }
+    {
+        let st = lock(&account.state);
+        if st.served_version != version || st.token != token {
+            return;
+        }
+    }
+    let probe = integ.gl.session(&token, Some(&account.meter));
+    match probe.get("/api/v4/user").await {
+        Err(e) if e.code == ErrorCode::CredentialDead => {}
+        _ => return,
+    }
+    let payload = PresenceRemoved {
+        presence_id: Some(account.presence_id),
+        bot_ref: account.user_ref(),
+        reason: PresenceRemovedReason::TokenRevoked,
+    };
+    let event = InboundEvent::new(
+        format!(
+            "presence-removed:{}:{}:{version}",
+            integ.id, account.presence_id
+        ),
+        integ.id,
+        EventKind::PresenceRemoved,
+        now(),
+        &payload,
+    );
+    let Ok(event) = event else { return };
+    if let Ok(ack) = integ.sink.post(event).await
+        && ack != EventAck::Rejected(ErrorCode::Unavailable)
+    {
+        lock(&account.state).dead = Some(version);
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// One read of the to-do list, oldest first. `true` when the budget ran out before the end.
+pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
+    let token = account.token();
+    let s = integ.gl.session(&token, Some(&account.meter));
+    let reply = s
+        .get_q(
+            "/api/v4/todos",
+            &[("state", "pending"), ("per_page", "100")],
+        )
+        .await?;
+    let raw: Vec<Value> = parse(reply.body)?;
+    let mut list: Vec<Todo> = raw
+        .into_iter()
+        .filter_map(|v| {
+            serde_json::from_value(v)
+                .inspect_err(|_| tracing::warn!("an unreadable to-do was left alone"))
+                .ok()
+        })
+        .collect();
+    list.sort_by_key(|t| t.id);
+    for todo in list {
+        if account.meter.used() >= integ.settings.budget {
+            return Ok(true);
+        }
+        let handled = match handle(integ, &s, account, &todo).await {
+            Ok(h) => h,
+            Err(e) if matches!(e.code, ErrorCode::CredentialDead | ErrorCode::RateLimited) => {
+                return Err(e);
+            }
+            // What the to-do names is gone: there is nothing to send, now or later.
+            Err(e) if e.code == ErrorCode::NotFound => Handled::Done,
+            Err(e) => {
+                tracing::warn!(code = e.code.as_str(), "a to-do was left for later");
+                Handled::Keep
+            }
+        };
+        if handled == Handled::Done {
+            mark_done(&s, todo.id).await?;
+        }
+    }
+    Ok(false)
+}
+
+async fn mark_done(s: &Session<'_>, id: u64) -> R<()> {
+    match s
+        .post(&format!("/api/v4/todos/{id}/mark_as_done"), &Value::Null)
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.code == ErrorCode::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// What a to-do is about.
+struct Subject {
+    thread: ThreadRef,
+    at: Location,
+    kind: ItemKind,
+    title: String,
+    url: String,
+    description: String,
+}
+
+fn subject(todo: &Todo) -> Option<Subject> {
+    let target = todo.target.as_ref()?;
+    let project = todo.project.as_ref().map(|p| p.id).or(target.project_id)?;
+    let url = target
+        .web_url
+        .clone()
+        .or_else(|| Some(todo.target_url.split('#').next()?.to_owned()))
+        .filter(|u| !u.is_empty())?;
+    let (thread, route, kind) = if todo.target_type == "Commit" {
+        let sha = target.id.as_str()?.to_owned();
+        let thread = ThreadRef::parse(&format!("Commit:{project}:{sha}"))?;
+        (thread, Route::Commit { sha }, ItemKind::Commit)
+    } else {
+        let item = ItemType::from_name(&todo.target_type)?;
+        let thread = ThreadRef::Item {
+            kind: item,
+            id: target.id.as_u64()?,
+        };
+        let route = Route::Item {
+            kind: item,
+            iid: target.iid?,
+        };
+        let kind = match item {
+            ItemType::Issue => ItemKind::Issue,
+            ItemType::MergeRequest => ItemKind::MergeRequest,
+            ItemType::WorkItem => ItemKind::WorkItem,
+        };
+        (thread, route, kind)
+    };
+    let (title, description) = if kind == ItemKind::Commit {
+        let message = target.message.clone().unwrap_or_default();
+        (
+            inbound::title(target.title.as_deref().or(Some(&message))),
+            message,
+        )
+    } else {
+        (
+            inbound::title(target.title.as_deref()),
+            target.description.clone().unwrap_or_default(),
+        )
+    };
+    Some(Subject {
+        thread,
+        at: Location { project, route },
+        kind,
+        title,
+        url,
+        description,
+    })
+}
+
+async fn handle(integ: &Integ, s: &Session<'_>, account: &Account, todo: &Todo) -> R<Handled> {
+    let action = todos::action(&todo.action_name);
+    if action == Action::Ignore {
+        return Ok(Handled::Done);
+    }
+    let Some(subject) = subject(todo) else {
+        metrics::counter!(UNSUPPORTED_TARGET_METRIC).increment(1);
+        return Ok(Handled::Done);
+    };
+    // A tag with no person behind it wakes nobody; the account's own actions are its own.
+    let Some(author) = &todo.author else {
+        return Ok(Handled::Done);
+    };
+    if author.id.to_string() == account.user_ref()
+        || author.username.eq_ignore_ascii_case(&account.username())
+    {
+        return Ok(Handled::Done);
+    }
+    integ.remember_item(subject.thread.clone(), subject.at.clone());
+    let event = match action {
+        Action::Mention => match mention(integ, s, account, todo, &subject, author).await? {
+            Some(e) => e,
+            None => return Ok(Handled::Done),
+        },
+        Action::Addressed(reason) => {
+            addressed(integ, s, account, todo, &subject, author, reason).await?
+        }
+        Action::Ignore => return Ok(Handled::Done),
+    };
+    // Marked done only once the core has decided.
+    Ok(match integ.sink.post(event).await {
+        Ok(EventAck::Accepted | EventAck::Duplicate) => Handled::Done,
+        // The core never answered for this event: that is no decision.
+        Ok(EventAck::Rejected(ErrorCode::Unavailable)) | Err(_) => Handled::Keep,
+        Ok(EventAck::Rejected(code)) => {
+            tracing::warn!(code = code.as_str(), "the core refused a tag");
+            Handled::Done
+        }
+    })
+}
+
+async fn space(integ: &Integ, s: &Session<'_>, todo: &Todo, project: u64) -> R<Space> {
+    let known = integ.project(s, project).await?;
+    let label = todo
+        .project
+        .as_ref()
+        .map(|p| p.path_with_namespace.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| known.path_with_namespace.clone());
+    let kind = if known.visibility == "public" {
+        SpaceKind::Channel
+    } else {
+        SpaceKind::Private
+    };
+    Ok(Space {
+        reference: project.to_string(),
+        kind,
+        label,
+    })
+}
+
+async fn person(integ: &Integ, s: &Session<'_>, author: &User) -> R<Author> {
+    // The to-do's author does not say whether it is a bot; the user record does.
+    let bot = match integ.user(s, author.id).await {
+        Ok(u) => u.bot,
+        Err(e) if e.code == ErrorCode::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    Ok(Author {
+        reference: author.id.to_string(),
+        kind: if bot || author.bot {
+            AuthorKind::Bot
+        } else {
+            AuthorKind::Person
+        },
+        display_name: if author.name.is_empty() {
+            author.username.clone()
+        } else {
+            author.name.clone()
+        },
+        email: None,
+        email_verified: None,
+        handle: Some(format!("@{}", author.username)),
+    })
+}
+
+fn event<T: serde::Serialize>(
+    integ: &Integ,
+    todo: &Todo,
+    kind: EventKind,
+    payload: &T,
+) -> R<InboundEvent> {
+    // To-do ids are numbered per server and one connector serves several: the integration
+    // keeps them apart in the core's duplicate check.
+    InboundEvent::new(
+        format!("todo:{}:{}", integ.id, todo.id),
+        integ.id,
+        kind,
+        if todo.created_at.is_empty() {
+            now()
+        } else {
+            todo.created_at.clone()
+        },
+        payload,
+    )
+    .map_err(|_| OpError::new(ErrorCode::Invalid, "the event could not be built"))
+}
+
+/// A mention in a comment or a description, read back with the account's own token; `None`
+/// when the account itself is not named (a group mention).
+async fn mention(
+    integ: &Integ,
+    s: &Session<'_>,
+    account: &Account,
+    todo: &Todo,
+    subject: &Subject,
+    author: &User,
+) -> R<Option<InboundEvent>> {
+    let own = account.username();
+    let (message_ref, raw) = match todos::note_id(&todo.target_url) {
+        Some(id) => {
+            let Some((body, discussion)) = read_note(s, &subject.at, id).await? else {
+                return Ok(None);
+            };
+            if !mentions_account(&body, &own) {
+                return Ok(None);
+            }
+            let message = match discussion {
+                Some(d) => MessageRef::note(subject.thread.clone(), id, &d),
+                None => MessageRef::item(subject.thread.clone()),
+            };
+            (message, body)
+        }
+        None => {
+            if !mentions_account(&subject.description, &own) {
+                return Ok(None);
+            }
+            (
+                MessageRef::item(subject.thread.clone()),
+                subject.description.clone(),
+            )
+        }
+    };
+    let (text, mentions) = inbound::tokenize(integ, s, account, &raw).await;
+    let text: String = text.chars().take(MAX_EVENT_TEXT_CHARS).collect();
+    let payload = MessagePosted {
+        space: space(integ, s, todo, subject.at.project).await?,
+        thread_ref: Some(subject.thread.to_string()),
+        message_ref: message_ref.to_string(),
+        author: person(integ, s, author).await?,
+        files: inbound::uploads(subject.at.project, &raw),
+        text,
+        mentions,
+        bot_mentioned: true,
+        addressed_bot_ref: account.user_ref(),
+    };
+    event(integ, todo, EventKind::MessagePosted, &payload).map(Some)
+}
+
+/// A note's body and discussion. A note does not name its discussion, so the item's
+/// discussions are listed. `None`: the note is gone.
+async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<(String, Option<String>)>> {
+    if matches!(at.route, Route::Commit { .. }) {
+        let found = notes::find(s, at, id).await?;
+        return Ok(found.map(|p| (p.note.body, Some(p.discussion))));
+    }
+    let note = match s.get(&format!("{}/notes/{id}", at.path())).await {
+        Ok(v) => parse::<notes::Note>(v)?,
+        Err(e) if e.code == ErrorCode::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let discussion = notes::find(s, at, id).await?.map(|p| p.discussion);
+    Ok(Some((note.body, discussion)))
+}
+
+async fn addressed(
+    integ: &Integ,
+    s: &Session<'_>,
+    account: &Account,
+    todo: &Todo,
+    subject: &Subject,
+    author: &User,
+    reason: AddressReason,
+) -> R<InboundEvent> {
+    let thread = subject.thread.to_string();
+    let payload = ItemAddressed {
+        space: space(integ, s, todo, subject.at.project).await?,
+        thread_ref: thread.clone(),
+        item: Item {
+            reference: thread,
+            kind: subject.kind.clone(),
+            title: subject.title.clone(),
+            url: subject.url.clone(),
+        },
+        actor: person(integ, s, author).await?,
+        reason,
+        message_ref: None,
+        addressed_bot_ref: account.user_ref(),
+    };
+    event(integ, todo, EventKind::ItemAddressed, &payload)
+}

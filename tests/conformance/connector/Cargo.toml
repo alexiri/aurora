@@ -17,6 +17,9 @@ path = "src/lib.rs"
 [dependencies]
 aurora-channels = { workspace = true }
 aurora-connector-fake = { path = "../../../connectors/fake" }
+aurora-connector-gitlab = { path = "../../../connectors/gitlab" }
+chrono = { workspace = true }
+wiremock = { workspace = true }
 aurora-connector-sdk = { workspace = true }
 aurora-protocol = { workspace = true }
 anyhow = { workspace = true }

@@ -138,6 +138,13 @@ text search for the mention markup is unreliable, so mentions are read from the 
 minute precision, so the connector formats its cursor in the account's `timeZone` and subtracts a
 two-minute margin; the core's duplicate check makes the overlap harmless.
 
+**Event ids carry the integration.** The core removes duplicate events per `(connector, event_id)`,
+one managed connector serves several Jira servers, and issue, comment and changelog ids are numbered
+per server. So every `event_id` below, `presence.removed` included, has the integration id after its
+first part: `comment:<integration id>:<id>`, `comment:<integration id>:<id>:<updated epoch>`,
+`desc:<integration id>:<issue id>:<changelog id>`,
+`assign:<integration id>:<issue id>:<changelog id>` (as GitLab's, `26`).
+
 **Mentions: the presence's projects.** Every `poll_seconds`:
 
 ```
@@ -153,11 +160,13 @@ POST /rest/api/2/search
   exist on Jira; a user picker that adds many users is many single mentions, of which only the
   account's own counts.
 - An **edited** comment (`updated` after its `created`) that now mentions the account and did not
-  before is a tag too: `event_id = "comment:<id>:<updated epoch>"`.
+  before is a tag too: `event_id = "comment:<integration id>:<id>:<updated epoch>"`.
 - A description edited to add the mention is found in the issue's changelog
   (`expand=changelog`, the `description` item whose `toString` holds the mention and whose
-  `fromString` did not): `event_id = "desc:<issue id>:<changelog id>"`, `message_ref` = the item.
-- A new comment is `message.posted` with `bot_mentioned: true`, `event_id = "comment:<id>"`,
+  `fromString` did not): `event_id = "desc:<integration id>:<issue id>:<changelog id>"`,
+  `message_ref` = the item.
+- A new comment is `message.posted` with `bot_mentioned: true`,
+  `event_id = "comment:<integration id>:<id>"`,
   `message_ref = "comment:<issue id>:<comment id>"`, `space` the project (`ref` its id, `label` its key,
   `kind` `private`: Jira project permissions are not public by default, and the connector does not
   read permission schemes), `author` from the comment's `author` (`name`, `displayName`).
@@ -171,8 +180,9 @@ jql = assignee = currentUser() AND updated >= "<cursor − 2 min>"     (expand=c
 ```
 
 An `assignee` changelog item whose `to` is the account, made by a person (the history's `author`),
-becomes `item.addressed` `assigned` with `event_id = "assign:<issue id>:<changelog id>"`; a change
-made by the account itself is ignored.
+becomes `item.addressed` `assigned` with
+`event_id = "assign:<integration id>:<issue id>:<changelog id>"`; a change made by the account
+itself is ignored.
 
 **Cursors and catch-up** (D-519(c)). The search cursor and the per-issue comment cursors live in
 memory. When the connector opens an integration (start or takeover) every cursor starts at

@@ -651,7 +651,9 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   chart value `connectorHost.types`), and the chart's hook binds the host's token to the same
   list, so a type is never announced without being bound. The GitLab and Jira connectors call the
   tracker servers from the host with the agents' tokens: a tracker on a private range needs
-  `networkPolicy.connectorHostExtraEgress`. Their doorbell callbacks are served under
+  `networkPolicy.connectorHostExtraEgress`, and the GitLab connector also needs
+  `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` on the host (`connectorHost.extraEnv`): by default it
+  connects only to public addresses (`26`, as Mattermost, `20 §Transport`). Their doorbell callbacks are served under
   `/connectors/gitlab/gl/doorbell/…` and `/connectors/jira/jira/doorbell/…` by the existing edge rule.
 - **Sandboxes namespace**: ResourceQuota, LimitRange, PSA `restricted`, runner
   ServiceAccount + Role (`11 §kubernetes`).

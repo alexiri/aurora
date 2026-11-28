@@ -1552,6 +1552,34 @@ fn connector_host_config_defaults_token_and_overrides() {
     assert!(!format!("{c:?}").contains("auh_abc123"));
 }
 
+/// (phase 6, D-519(j)) `connector_host.types`: unset means every built-in type; a list is
+/// checked for its shape here (the host knows the names).
+#[test]
+fn connector_host_types_are_a_list_of_distinct_type_ids() {
+    let host = |toml: &str| {
+        load_with(
+            &format!("{BASE}[connector_host]\n{toml}\n"),
+            &[("AURORA_CONNECTOR_HOST_TOKEN", "auh_abc123")],
+        )
+        .and_then(|raw| raw.connector_host_config())
+    };
+    assert_eq!(host("").unwrap().types, None);
+    assert_eq!(
+        host("types = [\"alpha\", \"b-2\"]").unwrap().types,
+        Some(vec!["alpha".to_owned(), "b-2".to_owned()])
+    );
+    for bad in [
+        "types = []",
+        "types = [\"alpha\", \"alpha\"]",
+        "types = [\"\"]",
+        "types = [\"Alpha\"]",
+        "types = [\"a b\"]",
+    ] {
+        let e = host(bad).unwrap_err();
+        assert!(e.has_key("connector_host.types"), "{bad}: {e}");
+    }
+}
+
 /// (P4-SSH-2) The terminator's slice: `aut_` token and host key (both formats) required, defaults
 /// from `aurora_core::limits`, positive ceilings, the key never quoted in an error.
 #[test]

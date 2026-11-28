@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 
 use aurora_config::ConnectorHostConfig;
-use aurora_connector_host::{Host, HostConfig, compiled, signing};
+use aurora_connector_host::{Host, HostConfig, select, signing};
 use aurora_core::service::{self, exit_config};
 use clap::{Parser, Subcommand};
 
@@ -85,11 +85,10 @@ async fn serve(cfg: &ConnectorHostConfig) -> std::io::Result<()> {
             "connector_host.test_types is on: the `fake` test type is announced (development and e2e only)"
         );
     }
-    let host = Host::new(
-        HostConfig::new(&cfg.api_url, cfg.token.expose()),
-        compiled(cfg.test_types),
-    )
-    .map_err(|e| invalid(e.to_string()))?;
+    // (D-519(j)) Only the configured types are announced; an unknown name fails startup.
+    let types = select(cfg.test_types, cfg.types.as_deref()).map_err(&invalid)?;
+    let host = Host::new(HostConfig::new(&cfg.api_url, cfg.token.expose()), types)
+        .map_err(|e| invalid(e.to_string()))?;
     let host = std::sync::Arc::new(host);
 
     let metrics = service::install_metrics(SERVICE);

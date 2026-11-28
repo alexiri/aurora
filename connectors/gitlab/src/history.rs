@@ -1,0 +1,164 @@
+//! `history.read` (docs/26 §History): the item's description first (without `after`), then its
+//! notes of every discussion, without system notes; at most 20, oldest first.
+
+use aurora_protocol::connector::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::api::{R, Session};
+use crate::inbound::neutralize_tokens;
+use crate::integ::{Account, Integ, Location, Route, parse};
+use crate::notes::{self, Placed};
+use crate::refs::{MessageRef, ThreadRef};
+use crate::todos::User;
+
+/// The core's cap.
+const MAX_ENTRIES: u32 = 20;
+
+#[derive(Default, Deserialize)]
+struct Described {
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    author: Option<User>,
+    #[serde(default)]
+    author_name: Option<String>,
+    #[serde(default)]
+    created_at: String,
+}
+
+/// The text a person or the agent wrote, without the connector's own marker.
+fn visible(body: &str) -> String {
+    let mut text = body.to_owned();
+    while let Some(start) = text.find("<!-- aurora-op:") {
+        let end = text[start..]
+            .find("-->")
+            .map_or(text.len(), |e| start + e + 3);
+        text.replace_range(start..end, "");
+    }
+    neutralize_tokens(text.trim_end())
+        .chars()
+        .take(MAX_EVENT_TEXT_CHARS)
+        .collect()
+}
+
+fn author(integ: &Integ, own: &str, u: &User) -> Author {
+    let reference = u.id.to_string();
+    let bot = reference == own || u.bot || integ.users.get(&u.id).is_some_and(|c| c.bot);
+    Author {
+        reference,
+        kind: if bot {
+            AuthorKind::Bot
+        } else {
+            AuthorKind::Person
+        },
+        display_name: if u.name.is_empty() {
+            u.username.clone()
+        } else {
+            u.name.clone()
+        },
+        email: None,
+        email_verified: None,
+        handle: (!u.username.is_empty()).then(|| format!("@{}", u.username)),
+    }
+}
+
+fn note_message(integ: &Integ, own: &str, thread: &ThreadRef, p: &Placed) -> HistoryMessage {
+    HistoryMessage {
+        message_ref: MessageRef::note(thread.clone(), p.note.id, &p.discussion).to_string(),
+        author: author(integ, own, &p.note.author),
+        text: visible(&p.note.body),
+        at: p.note.created_at.clone(),
+    }
+}
+
+async fn description(
+    integ: &Integ,
+    s: &Session<'_>,
+    own: &str,
+    thread: &ThreadRef,
+    at: &Location,
+) -> R<HistoryMessage> {
+    let item: Described = parse(s.get(&at.path()).await?)?;
+    let (text, by) = if matches!(at.route, Route::Commit { .. }) {
+        // A commit names its author as a name, not as an account.
+        let name = item.author_name.unwrap_or_default();
+        (
+            item.message.unwrap_or_default(),
+            Author {
+                reference: "commit-author".to_owned(),
+                kind: AuthorKind::Person,
+                display_name: name,
+                email: None,
+                email_verified: None,
+                handle: None,
+            },
+        )
+    } else {
+        (
+            item.description.unwrap_or_default(),
+            author(integ, own, &item.author.unwrap_or_default()),
+        )
+    };
+    Ok(HistoryMessage {
+        message_ref: thread.to_string(),
+        author: by,
+        text: visible(&text),
+        at: item.created_at,
+    })
+}
+
+pub async fn read(
+    integ: &Integ,
+    s: &Session<'_>,
+    account: &Account,
+    h: &HistoryReadOp,
+) -> R<Value> {
+    let thread = h
+        .thread_ref
+        .as_deref()
+        .and_then(ThreadRef::parse)
+        .ok_or_else(|| OpError::new(ErrorCode::Invalid, "history is read per item"))?;
+    let at = integ.locate(s, &thread).await?;
+    if at.project.to_string() != h.space_ref {
+        return Err(OpError::new(
+            ErrorCode::Invalid,
+            "the item is not in that project",
+        ));
+    }
+    let limit = h.limit.clamp(1, MAX_ENTRIES) as usize;
+    let all = notes::all(s, &at).await?;
+    let here = |r: &String| MessageRef::parse(r).filter(|m| m.thread == thread);
+    let index = |m: &MessageRef| {
+        let id = m.note.as_ref()?.0;
+        all.iter().position(|p| p.note.id == id)
+    };
+    let mut slice: &[Placed] = &all;
+    // Up to `before`: a tag in the description has nothing before it.
+    if let Some(before) = h.before.as_ref().and_then(here) {
+        match (&before.note, index(&before)) {
+            (None, _) => slice = &[],
+            (Some(_), Some(i)) => slice = &all[..i],
+            (Some(_), None) => {}
+        }
+    }
+    let after = h.after.as_ref();
+    if let Some(m) = after.and_then(here)
+        && let Some(i) = index(&m)
+    {
+        slice = slice.get(i + 1..).unwrap_or_default();
+    }
+    let own = account.user_ref();
+    let mut messages = Vec::new();
+    // The description is the thread's first message, and only when nothing is asked "after".
+    let first = after.is_none();
+    if first {
+        messages.push(description(integ, s, &own, &thread, &at).await?);
+    }
+    let room = limit - messages.len();
+    let newest = &slice[slice.len().saturating_sub(room)..];
+    messages.extend(newest.iter().map(|p| note_message(integ, &own, &thread, p)));
+    Ok(json!(HistoryResult { messages }))
+}

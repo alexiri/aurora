@@ -70,7 +70,7 @@
       `ws://<advertised_host>:4108` (`16 §W18`/`W19`). */ -}}
 {{- $terminal := .Values.terminal.enabled | default false -}}
 {{- if or .Values.relay.enabled $terminal .Values.ssh.enabled }}{{- $_ := set $cfg.runner "stream_bind" "0.0.0.0" -}}{{- $_ := set $cfg.runner "advertised_host" (printf "%s-runner" $full) -}}{{- end -}}
-{{- $_ := set $cfg "connector_host" (merge (dict "api_url" (printf "http://%s-api:4101" $full) "test_types" (.Values.connectorHost.testTypes | default false)) (default (dict) $cfg.connector_host)) -}}
+{{- $_ := set $cfg "connector_host" (merge (dict "api_url" (printf "http://%s-api:4101" $full) "types" (include "aurora.connectorHostTypes" . | fromJsonArray) "test_types" (.Values.connectorHost.testTypes | default false)) (default (dict) $cfg.connector_host)) -}}
 {{- /* (P4-GRP-2; phase 5, SET-5, D-237(d)) SCIM: `scim.enabled` (top-level) says the deployment
       routes /scim/v2 to the API, so it renders `scim.available` — `scim.enabled` is an
       instance setting (Admin › Settings › Directory sync) that defaults to it. The rate limit

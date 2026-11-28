@@ -257,7 +257,9 @@ spec:
               # on every run (the types follow the values); the token inside is generated once.
               put AURORA_CONNECTOR_HOST_TOKEN_BOUND "auh_$(hex)"
               bound="$(get AURORA_CONNECTOR_HOST_TOKEN_BOUND)"
-              json="[{\"name\":\"connector-host\",\"token\":\"$bound\",\"types\":[\"mattermost\"{{ if .Values.connectorHost.testTypes }},\"fake\"{{ end }}]}]"
+              {{- $types := include "aurora.connectorHostTypes" . | fromJsonArray }}
+              {{- if and .Values.connectorHost.testTypes (not (has "fake" $types)) }}{{ $types = append $types "fake" }}{{ end }}
+              json="[{\"name\":\"connector-host\",\"token\":\"$bound\",\"types\":{{ toJson $types | replace "\"" "\\\"" }}}]"
               kubectl patch secret "$NAME" -p "{\"data\":{\"AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS\":\"$(printf '%s' "$json" | base64 | tr -d '\n')\"}}" >/dev/null
               {{- end }}
               # P4-PRV-2: the relay's anchor token (aul_…). One key: the relay reads it as

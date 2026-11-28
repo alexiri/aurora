@@ -324,6 +324,52 @@ async fn bootstrap_applies_bound_tokens_by_name_and_a_rotation_revokes_the_old_o
     assert_eq!(get(&t2).await, 200);
 }
 
+/// (phase 6, D-519(j), `15 §Upgrades`) An upgrade that adds built-in types: the chart's hook
+/// writes the bound token with the same name and value and the new list, and the start's upsert
+/// widens its types. A host limited to the old list registers before and after; the new types
+/// register only once they are bound.
+#[tokio::test]
+async fn an_upgrade_widens_the_charts_bound_token_and_keeps_the_old_type_served() {
+    use aurora_core::token::{self, TokenPrefix};
+    let m = M::new().await;
+    let tok = token::generate(TokenPrefix::ConnectorHost).expose().clone();
+    let bind = async |types: &[&str]| {
+        let types: Vec<String> = types.iter().map(|t| (*t).to_owned()).collect();
+        let mut conn = m.h.pool().acquire().await.unwrap();
+        aurora_db::repo::connector_hosts::upsert_bound_token(
+            &mut conn,
+            &token::hash(&tok),
+            "auh_",
+            "connector-host",
+            &types,
+        )
+        .await
+        .unwrap();
+    };
+    // Before the upgrade: the old chart bound the token to the one type.
+    bind(&["mattermost"]).await;
+    let host = Uuid::now_v7();
+    let (s, v) = register(&m, &tok, host, &["mattermost"]).await;
+    assert_eq!(s, 200, "{v}");
+    // A new host binary announcing more than its token is bound to is refused: why the chart
+    // renders one list for both.
+    let (s, v) = register(&m, &tok, host, &["mattermost", "gitlab"]).await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (403, Some("type_not_bound")),
+        "{v}"
+    );
+    // `connector_host.types = [mattermost]` keeps registering with the old token.
+    let (s, v) = register(&m, &tok, host, &["mattermost"]).await;
+    assert_eq!(s, 200, "{v}");
+    // The upgraded chart's hook: the same name and token, the default list.
+    bind(&["mattermost", "gitlab", "jira"]).await;
+    for types in [&["mattermost"][..], &["mattermost", "gitlab"]] {
+        let (s, v) = register(&m, &tok, host, types).await;
+        assert_eq!(s, 200, "{types:?} {v}");
+    }
+}
+
 #[tokio::test]
 async fn issuing_validates_audits_and_needs_an_instance_admin() {
     let m = M::new().await;

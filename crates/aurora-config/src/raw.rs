@@ -1240,6 +1240,9 @@ pub struct ConnectorHostSection {
     pub listen: String,
     /// Health and metrics.
     pub ops_port: u16,
+    /// The built-in connector types the host announces; unset: every built-in type. The host
+    /// refuses a name it does not know.
+    pub types: Option<Vec<String>>,
     /// Also announce the `fake` type (development and e2e only).
     pub test_types: bool,
 }
@@ -1249,6 +1252,7 @@ impl Default for ConnectorHostSection {
             api_url: "http://127.0.0.1:4101".into(),
             listen: "0.0.0.0:4110".into(),
             ops_port: 4192,
+            types: None,
             test_types: false,
         }
     }

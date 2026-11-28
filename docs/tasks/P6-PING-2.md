@@ -196,3 +196,93 @@ An Opus reviewer reviews against SEC-176 and SEC-177 before the merge. The check
 (lane: the CE image digest and version, every *(verify)* answer from the container check with the date, what CE could
 not show, and confirmation that the container and its volumes are removed; the quick-action escape that works; the rendering table as shipped; the rotation as built; the chart change and the upgrade test; anything in `26`
 that changed.)
+
+**Lane `p6-ping-2`, 2026-11-28, branch `alexiri/p6-ping-2`.**
+
+### What was built
+- `connectors/gitlab` (`aurora-connector-gitlab`): manifest (C-1188), validate, to-do polling per presence with the
+  budget, mentions read back with the account's token, operations (§Posting), history, rendering, rotation and
+  write-back, doorbell, managed entry.
+- `connectors/builtin`: the `gitlab` type; `select()` for `connector_host.types` (unknown name fails startup; `jira`
+  accepted, not yet announced; `fake` only under `test_types`). `connectors/builtin` holds the name check: the
+  platform-name guard keeps it out of `aurora-config`, which checks only the list's shape.
+- `aurora-config` `connector_host.types`; host `main.rs`.
+- Chart: `connectorHost.types` (default `[mattermost, gitlab, jira]`), helper `aurora.connectorHostTypes` (shape
+  check, empty fails), rendered into `connector_host.types` and into the `secrets` hook's bound token (`fake` added
+  with `testTypes`); `23` documents it. Upgrade proof:
+  `api/it/connectors_host_tokens.rs::an_upgrade_widens_the_charts_bound_token_and_keeps_the_old_type_served` (a
+  `[mattermost]` token keeps registering; a host announcing more is `type_not_bound`; the same token upserted with
+  the new list registers `gitlab`).
+- Conformance: s22–s24 run for both the fake tracker and GitLab (`s22_gitlab`…`s24_gitlab`, the deleted-comment
+  case in s23) against a stateful wiremock GitLab (`gitlab_platform.rs`, `gitlab_driver.rs`). The fake core gained
+  `reject_next_events` and `fail_next_credential_writes`.
+
+### Decisions (coordinator, 2026-11-28)
+- `event_id` is `todo:<integration id>:<todo id>` (and `presence-removed:<integration id>:…`): the core dedupes per
+  `(connector, event_id)` and to-do ids are per server. `26` fixed, and `27` for Jira.
+- The doorbell secret is read from `integration.credentials.doorbell_secret` only (FIX-300 generates it); missing or
+  under 16 characters: `401`.
+- **Open:** the manifest's `doorbell: { path: "/gl/doorbell/{integration_id}", secret_in: "header" }` (FIX-300)
+  needs FIX-300's `ConnectorManifest.doorbell` field, which was not on master when this lane finished. `26` already
+  shows it.
+
+### The real check (D-519(i))
+- Image `docker.io/gitlab/gitlab-ce@sha256:401d34250d131ea41a424ea2642ace099936c74c08bfec146debac4b35ec8a6c`
+  (`19.5.9-ce.0`), `GET /api/v4/version` → `19.5.9` (revision `8e69393a673`). Container
+  `p6-ping-2-gitlab-ce` (label `aurora.lane=p6-ping-2`), loopback port 4630, started and loaded through
+  `heavy.sh`/`test.sh`. **Removed with its three volumes** (`p6-ping-2-gitlab-{config,logs,data}`; it had no other
+  mounts); nothing pruned; its tokens deleted from the scratchpad. The pulled image stays in the image cache.
+- `connectors/gitlab/tests/live_ce.rs` passed (the real connector, a fake core): rotation and write-back with the old
+  token `401`; mention, group mention dropped, assignment, description, review request, commit and task tags; replies
+  into the tag's discussion; a reply to an internal note stays internal; award emoji; GraphQL; upload and API
+  download; a deleted comment refused; every escaped quick-action spelling shown and not run (issue and, with merge
+  rights, merge request) while an unescaped `/close` ran; no group, `@all` or entity spelling notified; one user's
+  name did; a revoked token → `presence.removed`.
+- Every *(verify)* answer is in `26` (marked **(CE 19.5.9)**). Where it differed or added to `26`: a group mention
+  is `mentioned`; project work items arrive as `Issue`; the entity spellings of `@` notify (now decoded and
+  defused); GitLab reads quick actions with its Markdown parser; history reads discussions (the only list with each
+  note's discussion id, which the core needs to match the tag), not the notes list; uploads download through
+  `GET /projects/:id/uploads/:secret/:filename`; commits have no award emoji; a token over the maximum gets
+  `400 … must be before <date>` and that date is accepted. Once, GitLab filed a second `review_requested` to-do for
+  one reviewer assignment (not reproduced); the connector sends one event per to-do.
+- **Quick-action escape that works:** U+200B before the `/`.
+- **Not checkable on CE** (watch on gitlab.cern.ch's first use): approver to-dos (approval rules are paid, `404`),
+  `review_approved`/`review_changes_requested`, group webhooks, a real webhook's `X-Gitlab-Token` at the doorbell,
+  how notes render (only stored text read). Also watch: a newly attached account's old pending to-dos all arrive at
+  once (GitLab keeps them; no catch-up window); duplicate `review_requested` to-dos.
+
+### Rendering and rotation as shipped
+`26 §Rendering` (table, one row per construct) and `26 §Rotation`. Beyond the brief: `::include` lines are escaped
+like commands; `@name` in math or an HTML block gets U+200B after `@`; a `409` waits for the config to show which
+token is stored before revoking, so a stored write-back whose answer was lost never gets the stored token revoked.
+
+### Tests (this lane; the full pipeline is left to CI)
+- `scripts/dev/test.sh p6-ping-2 rust -p aurora-connector-gitlab`: all pass (rendering 11, receiving 14,
+  operations 11, tokens 12, unit 13); `live_ce` ignored by default, run once against CE: pass.
+- `-p aurora-conformance-connector -E 'test(/s2[234]_/)'`: 6 passed (fake and GitLab).
+- `-p aurora-connector-host` (type/catalogue/signing/gitlab filters): pass; `-p aurora-config` filtered: pass;
+  `-p aurora-api` the upgrade test: pass.
+- `helm lint`, chart renders (default, `{mattermost}` + testTypes, empty and bad lists fail), guards.
+
+### Fail-first evidence
+- Rendering: run against placeholder functions: 8 of 11 failed (the 3 pass-through cases passed).
+- Host: against a `select()` that ignored the list and without the `gitlab` type: 5 failed. Config: did not compile
+  without the key.
+- The behaviour tests were written after the code. Their sensitivity was checked by breaking five guards at once
+  (reply-target membership, group-mention filter, doorbell comparison, the `409` wait, and a made-up `unavailable`
+  rejection): the tests for the first four failed (5 tests, both `409` cases). The fifth did not: no test reaches
+  the SDK's synthesized `unavailable` (the core answering a batch without naming an event). Sources restored and
+  compared byte for byte; nothing sabotaged was committed.
+
+### Security notes (SEC-177, SEC-176; for the review)
+- **Quick actions:** the one function `render::quick_actions`, applied last to every body (post and edit), and to the
+  plain-text fallback. Only a closed backtick fence at column 0 without inner fence lines is left alone.
+- **Mentions:** fail closed (lookup error → defused); reserved words and group paths always defused.
+- **Read-back:** events come only from the account's own to-do list and API reads; the doorbell never reads a body.
+- **Mark-done** only after `accepted`/`duplicate`/`rejected`; the SDK reports a whole batch the core refused with a
+  `4xx` as `rejected invalid`, which is therefore treated as a decision (an SDK limit, not changed here).
+- **`reply_to`:** must parse as this thread's, and the note must be in the discussion read under the target item;
+  every operation's item must be in its `space_ref` project.
+- **Token:** `Secret` in memory, `Token([redacted])` in `Debug`, only in the `private-token` header and the
+  write-back; GitLab's answer text never reaches an error. A conflict revokes only the connector's new token.
+- **Network:** public addresses only unless `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS`; no redirects.
