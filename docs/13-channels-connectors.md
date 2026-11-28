@@ -90,9 +90,13 @@ Manifest (JSON):
 ```
 
 Capability names are an open vocabulary; unknown capabilities are ignored.
-(phase 6, P6-PINGS, C-1180, C-1182) Two capabilities are added: `open_spaces: true` (anyone on the
-platform can write where the agent is tagged: an issue tracker's projects; §5.13) and `addressed:
-[reason]` (the `item.addressed` reasons the connector sends, §4.1). (C-1185, D-519(a)) A dedicated
+(phase 6, P6-PINGS, C-1180, C-1182, D-519(e)) Three capabilities are added: `dm` (absent = `true`,
+so every existing connector keeps it; `false`: the platform has no private channel to a person, no
+direct message and no ephemeral post), `open_spaces: true` (anyone on the platform can write where
+the agent is tagged: an issue tracker's projects; §5.13) and `addressed: [reason]` (the
+`item.addressed` reasons the connector sends, §4.1). **Policy is the same on every platform; only
+what a platform can or cannot do differs, and only through a declared capability** (D-519(e)): a
+rule never names a connector, and any connector with the same capabilities behaves the same. (C-1185, D-519(a)) A dedicated
 presence may be backed by an app connection instead of its own credential:
 `"presence_setup": { "dedicated": { "fields": ["token", …], "connection": { "app_id", "method_id",
 "credential_field", "account_metadata" } } }` names the app, its `fields` connect method, the
@@ -100,7 +104,7 @@ credential field that holds the token and the connection metadata key that names
 (§5.13). **Only a managed connector of a built-in type may declare `connection`** (D-519(a)): a
 self-hosted (`aun_`) registration whose manifest declares it is refused as an invalid manifest
 ("presence connections are reserved for built-in connectors"), so only a type the connector host
-announces (`§3.1`, signed like every host type) can ever be handed an app connection's token. Adding `connection`, `open_spaces` or `addressed` to an approved manifest is a widening.
+announces (`§3.1`, signed like every host type) can ever be handed an app connection's token. Adding `connection`, `open_spaces` or `addressed` to an approved manifest is a widening; declaring `dm: false` is a narrowing.
 Strings are sanitized; the icon and guide follow app-package asset rules. (FIX-183, D-398) The admin view says whether the icon exists (`has_icon`, C-1044), so the dashboard requests `GET /v1/connectors/{id}/icon` only for a connector that has one and shows the monogram tile otherwise.
 
 (phase 4, P4-MCON) The manifest may also carry `"instance_setup": { "fields": [ … ] }`:
@@ -262,7 +266,7 @@ code `reserved_event_id`.
 
 | Kind | Payload |
 |------|---------|
-| `message.posted` | `{ space: { ref, kind: "dm"|"group_dm"|"channel"|"private", label }, thread_ref?, message_ref, author: { ref, kind: "person"|"bot", display_name, email?, email_verified? }, text (neutral markup), mentions: [{ kind: "user"|"bot"|"space"|"broadcast", ref, handle?, label? }] (handle: how the platform writes the mention, sigil included; label: the display name; phase 5, FIX-219, C-1146), bot_mentioned: bool, addressed_bot_ref, files: [{ ref, name, size, content_type }] }` |
+| `message.posted` | `{ space: { ref, kind: "dm"|"group_dm"|"channel"|"private", label }, thread_ref?, message_ref, author: { ref, kind: "person"|"bot", display_name, email?, email_verified? }, text (neutral markup), mentions: [{ kind: "user"|"bot"|"space"|"broadcast", ref, handle?, label? }] (handle: how the platform writes the mention, sigil included; label: the display name; phase 5, FIX-219, C-1146), bot_mentioned: bool, addressed_bot_ref, files: [{ ref, name, size, content_type }] }`. (phase 6, P6-PINGS, C-1183) `author` gains `handle?` (the author's platform username with its sigil, `@ann`; the SSO-username link reads it, §5.9; Mattermost sends `@<username>`) |
 | `message.edited` / `message.deleted` | `{ space_ref, thread_ref?, message_ref, text? }` |
 | `bot.added` / `bot.removed` | `{ space: {ref, kind, label}, bot_ref, actor_ref? }` |
 | `action.invoked` | `{ token, clicker_ref, value?, space_ref?, message_ref? }` |
@@ -283,14 +287,14 @@ code `reserved_event_id`.
 | `file.fetch` | `{ file_ref, max_bytes }` → `{ upload_url_used: true, attachment_id }` (connector uploads the bytes to `PUT /v1/connector/files/{op_id}`) |
 | `user.lookup` | `{ user_ref } | { query, limit }` → `{ users: [{ ref, display_name, handle, email?, email_verified, is_bot }] }` |
 | `spaces.list` / `space.members` | `{ query?, limit }` / `{ space_ref }` → lists |
-| `history.read` | `{ space_ref, thread_ref?, limit ≤ 50, before?, after? }` → `{ messages: [{ message_ref, author, text, at }] }`. (phase 6, P6-PINGS, C-1181) `after` (a `message_ref` of the same thread): only messages after that one, oldest first; a connector of an `open_spaces` platform returns the item's description as the thread's **first** message (its `message_ref` is the item's ref) when `after` is absent, and never when it is present; an `after` the connector cannot find answers as if absent minus the description (the newest `limit`) |
+| `history.read` | `{ space_ref, thread_ref?, limit ≤ 50, before?, after? }` → `{ messages: [{ message_ref, author, text, at }] }`. (phase 6, P6-PINGS, C-1181) `after` (a `message_ref` of the same thread): only messages after that one, oldest first; a connector of an `open_spaces` platform returns the item's description as the thread's **first** message (its `message_ref` is the item's ref) when `after` is absent, and never when it is present; an `after` the connector cannot find answers as if absent minus the description (the newest `limit`). Every connector that declares `history` supports `after` (D-519(e); Mattermost: the thread's posts created after that post, `20 §Operations`) |
 | `presence.provision` | `{ agent: { handle, name, avatar_url } }` → `{ platform_user_ref, handle, credentials }` |
 | `presence.deprovision` / `presence.rename` / `presence.set_icon` | `{ presence_id, … }` |
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `{ config, user_credential_ref }` (a per-op sealed copy of a person's token, §5.11; opened at claim and delivered as `user_credential`) → `{ platform_user_ref, handle }`; a platform `401` answers `credential_dead` |
 | `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities? }` — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
 | `space.members` listing for binding | (FIX-127) also used by `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces?mine=true` (§5.3) to check the caller's linked account is a member |
 
-(phase 6, P6-PINGS, C-1181) `message.post` gains an optional `reply_to: message_ref`. The core sets it only on a turn's answer, failure line and frozen line, to the `message_ref` of the event that started the turn **in the same thread link** (never from text, never for a doorless turn). A connector with `threads` replies inside that message's discussion; without `threads`, or when `reply_to` is the item itself (a tag in a description, an `item.addressed` event), it posts a new message in the thread that **starts with a mention of the speaker** (`mention_speaker: { handle }`, set by the core with `reply_to`). A `reply_to` that does not belong to `target.thread_ref` is refused `invalid` and nothing is posted. Reaction names (`reaction.add`) are the neutral set `eyes`, `white_check_mark`, `x`, `hourglass_flowing_sand` and (C-1184) `speak_no_evil` (🙊, the refusal, §5.13); for a `message_ref` that is an item's ref the connector reacts on the item.
+(phase 6, P6-PINGS, C-1181, D-519(e)) `message.post` gains an optional `reply_to: message_ref`, on every platform. The core sets it only on a turn's answer, failure line and frozen line, to the `message_ref` of the event that started the turn **in the same thread link** (never from text, never for a doorless turn). A connector with `threads` replies inside that message's discussion (where its `thread_ref` already places the post in a one-level thread, as on Mattermost, the post is the same as before); without `threads`, or when `reply_to` is the item itself (a tag in a description, an `item.addressed` event), it posts a new message in the thread that **starts with a mention of the speaker** (`mention_speaker: { handle }`, set by the core with `reply_to` in a `group` link). A `reply_to` that does not belong to `target.thread_ref` is refused `invalid` and nothing is posted. Reaction names (`reaction.add`) are the neutral set `eyes`, `white_check_mark`, `x`, `hourglass_flowing_sand` and (C-1184) `speak_no_evil` (🙊, the refusal, §5.13); for a `message_ref` that is an item's ref the connector reacts on the item.
 
 (phase 5, P4-UTOK, D-282, C-857) `message.post` gains `sender: { user_token: <user_tokens id> }`, which posts as the token's owner (§5.11). Its payload carries `user_credential_ref`, a fresh SecretRef with purpose `channel_op_user_token` and owner = the op id; it is opened at claim, delivered to the connector as `user_credential` in the claimed operation (the wire `Operation` gains the optional string `user_credential`, redacted in `Debug`, present only on `user_token.verify` and on a `message.post` whose sender is a `user_token`), stripped from the payload the connector receives together with the other internal keys (`user_org_id`, `user_meta`), and discarded at the op's terminal state by the rule that follows for deprovision (the stored reference becomes JSON `null`; a failed discard is retried by the sweep). The claim hands a send out only while the token is `active`, the agent's grant is present and the owner's link on the integration exists; otherwise the op fails `credential_revoked` and its copy is discarded. A user-token post refuses `ephemeral_to` and `files` (`invalid`) in phase 5, and a `target` that is a person (a direct channel would need a second endpoint). `MessagePostOp` gains `user_footer: { agent_name, owner_label }`, the names of the footer the connector appends (`20 §Rendering`); the owner approved the text without it. A `401` marks the token `invalid` (§5.11), never the presence. `maybe_sent` on a user-token post: the connector looks for the op marker with the **bot's** token (a person's token has no other endpoint) and, when it cannot tell, does not post again.
 
@@ -495,11 +499,12 @@ must match the event's. The connector never interprets tokens.
 | Capability | Fallback when absent |
 |------------|----------------------|
 | `threads` | `thread_ref = ""`: a conversation spans the whole DM or space. (phase 6, P6-PINGS, C-1181) A connector that declares `open_spaces` always sends the **item** as `thread_ref` (an issue, a merge request), with or without `threads`; there `threads` says only whether an answer can be a reply inside a comment's discussion (`reply_to`, §4.2); without it the answer is a new comment that starts with a mention of the speaker |
-| `open_spaces` | (phase 6, P6-PINGS, D-493, C-1182) absent = false: the platform's spaces are chat spaces with members. `true`: anyone on the platform who can read an item can write in it (an issue tracker), and there is no private channel to a person. Then: no shared presence and no space bindings; every space is `channel` or `private`, never `dm`; attaching a presence needs `can_own`; the sign-in link is never sent; refusals are silence (or a `speak_no_evil` reaction where `reactions` exists); context comes on every tag; no narration cards (§5.13) |
+| `dm` | (phase 6, P6-PINGS, D-519(e), C-1182) absent = `true`. `false`: there is no private channel to a person (no direct message, and `ephemeral` is not declared either). Then, on every connector alike: the sign-in link is never sent (it would be readable by others); a refusal is said by nothing but the `speak_no_evil` reaction where `reactions` exists, or silence (§5.1 steps 4–5); owners learn of a reach request in the dashboard and by e-mail and push instead of a card DM; nothing private (an ephemeral notice) is ever posted |
+| `open_spaces` | (phase 6, P6-PINGS, D-493, C-1182) absent = false: the platform's spaces are chat spaces with members. `true`: anyone on the platform who can read an item can write in it (an issue tracker). What follows from that, and only that: the connector sends the **item** as `thread_ref` (so one item is one conversation, by the generic thread-link key); without `after`, `history.read` returns the item's description first; every space is `channel` or `private`; no space bindings and no shared presence (a space is not a room someone invites a bot into); no narration cards, because a tracker comment is a permanent record people get notified about, and a step list edited a dozen times is noise there (an edited comment can notify the item's watchers: Jira's notification schemes have an event for it), not a live status line; the fragment line of §5.7. Every **policy** (the attach rule, linking, refusal, context, replies) is the same as on any platform (§5.1, §5.7, §5.9, D-519(e)) |
 | `addressed` | (phase 6, P6-PINGS, C-1180) absent = `[]`: the connector never sends `item.addressed`; otherwise the reasons it may send |
 | `edits` | settle cards by posting a new short "settled" message |
 | `buttons` / `menus` / `text_input` | card shows a dashboard link, plus `approve <code>` / `deny <code>` commands when `commands` exists (code = first 8 base32 chars of the approval id) |
-| `reactions` | seen-receipt becomes a "Working…" placeholder post, deleted (or edited to the answer) when done; (phase 6, C-1184) on an `open_spaces` platform the refusal reaction becomes plain silence. (P6-PINGS, C-1181) On an `open_spaces` platform without `reactions` the placeholder is **edited into the answer** (the answer's first post replaces its text; the rest follow as new posts), never deleted, and the failure line replaces it the same way |
+| `reactions` | seen-receipt becomes a "Working…" placeholder post, deleted (or edited to the answer) when done; (phase 6, C-1184) where a refusal would be the `speak_no_evil` reaction (`dm: false`), it becomes plain silence. (P6-PINGS, C-1181, D-519(e)) Where `edits` exists the placeholder is **edited into the answer** (the answer's first post replaces its text; the rest follow as new posts) and the failure line replaces it the same way; without `edits` it is deleted when the answer posts |
 | `ephemeral` | DM the person, naming the space it concerns by its label ("In #general: …", "In your group message with Ann, Bob: …"; FIX-128, D-194): never by an internal id, and with no prefix at all when the notice goes to the DM it is about |
 | `native_status` | placeholder post as above. (Phase 5, FIX-158, D-319) Also the working indicator: when a turn of a chat thread goes `running` the core enqueues `status.set` (dedupe `working:<turn_id>`) to that thread link (a doorless turn: the latest link), and `status.clear` (`working-clear:<turn_id>`) before the turn's answer posts. A platform with `reactions` and `native_status` shows both: the 👀 at once, "is typing…" while the turn runs. No status op without the capability, none for web/API turns |
 
@@ -590,16 +595,19 @@ idempotent). Steps:
      account the person signs in with.
    Bot authors: allowed only through an approved `person` reach grant for the
    bot, metered by the app-turn cap.
-   (phase 6, P6-PINGS, D-493(a), C-1182, C-1183) **On an `open_spaces` integration**
-   the sign-in link is never sent (it would be a link token in a public comment, and
-   there is no private channel). An unlinked author is linked by **SSO username**
-   when the integration's `config.sso_username_autolink` is `true` and exactly one
-   active member of the integration's org has that username at the integration's
-   identity provider (§5.9); then `method = sso_username`, audit `user_link.create`
-   (`via: sso_username`, critical) and continue. Otherwise nothing is created (no
+   (phase 6, P6-PINGS, D-493(a), D-519(e), C-1182, C-1183) **On every integration**,
+   before the sign-in link: an unlinked author is linked by **SSO username** when the
+   integration's `config.sso_username_autolink` is `true`, the event carries
+   `author.handle`, and exactly one active member of the integration's org has that
+   username at the integration's identity provider (§5.9); then `method =
+   sso_username`, audit `user_link.create` (`via: sso_username`, critical) and
+   continue. The verified-email path above is unchanged and still needs its own
+   opt-in. **Still unlinked:** where the platform has a private channel to the person
+   (`dm`, the default) the sign-in link is sent as above; where it has none (`dm:
+   false`) the sign-in link is never sent (it would be a link token anyone could read,
+   and the first to click would claim the account), nothing is created (no
    `link_requests` row, no reach grant), the `speak_no_evil` reaction is added where
-   `reactions` exists (§5.13), and processing stops. The verified-email path above is
-   unchanged and still needs its own opt-in.
+   `reactions` exists (C-1184), and processing stops.
 5. **Authorization**: `can_use(user, agent workspace)` or an approved reach
    grant (person = author, or space = this space; (FIX-111) an approval may carry
    `expires_in`: past its `expires_at` the grant is no longer effective, the 60 s sweep
@@ -607,11 +615,13 @@ idempotent). Steps:
    refusal **before anything reaches the agent**, create/refresh a `pending`
    reach grant and notify the agent's workspace owners (dashboard + a
    `reach.decide` card DM to owners linked on this integration). Stop.
-   (phase 6, P6-PINGS, D-493(b), D-495(c), C-1182, C-1184) **On an `open_spaces`
-   integration** nothing is said on the platform: the `speak_no_evil` reaction is
-   added (where `reactions` exists) instead of the refusal line, the `pending` person
-   reach grant is created or refreshed as above, and the owners are told in the
-   dashboard and by e-mail and push (no card DM: there are none). Stop.
+   (phase 6, P6-PINGS, D-493(b), D-495(c), D-519(e), C-1182, C-1184) The reach
+   grant is the same on every platform. Only the delivery follows the capabilities:
+   the refusal line goes privately (ephemeral, or a DM) where `dm` exists; where it
+   does not (`dm: false`) nothing is said on the platform, and the `speak_no_evil`
+   reaction is added where `reactions` exists. Owners always see the request in the
+   dashboard; they get the `reach.decide` card DM where `dm` exists, and an e-mail and a
+   push where it does not. Stop.
 6. **Listen gate** (channels and group DMs): proceed only if the bot was
    mentioned, or `listen = all`, or the thread is already linked to this agent
    and `followups_need_mention = false`. Otherwise ignore silently.
@@ -619,22 +629,30 @@ idempotent). Steps:
    conversation with this person (one conversation, several doors); channel →
    `group` thread link keyed by the thread root (a top-level message roots a
    new thread) → its own `group` conversation.
-   (phase 6, P6-PINGS, C-1181) On an `open_spaces` integration the key is the
-   **item** (`thread_ref`), so every tag in one issue or merge request continues
-   one `group` conversation, whoever tags.
+   (phase 6, P6-PINGS, C-1181) The key is always the `thread_ref` the connector
+   sends. A connector that declares `open_spaces` sends the **item** (§4.5), so
+   every tag in one issue or merge request continues one `group` conversation,
+   whoever tags; no rule here names a platform.
 8. **Context**: mentioned mid-thread in a newly linked thread and `history`
    available → fetch the last 20 messages (correlated `history.read`) and
    include them in the turn text as a labelled, sanitized "earlier messages
    (untrusted)" block.
-   (phase 6, P6-PINGS, C-1181) On an `open_spaces` integration with `history`,
-   context comes on **every** tag: the first turn of a thread link reads with no
-   `after` (the item's title and description, then the comments, at most 20); every
-   later turn reads with `after = thread_links.history_after` (the comments since
-   the last message the agent answered, at most 20, oldest first). The tagging
-   message itself is left out of the block (it is the turn text). After the turn is
-   created, `history_after` is set to the tagging message's `message_ref` (an
-   `item.addressed` event without `message_ref` leaves it unchanged). A failed read
-   never blocks the turn: the block then says "Earlier comments could not be read."
+   (phase 6, P6-PINGS, C-1181, D-519(e)) **On every platform with `history`,
+   context comes on every turn of a `group` thread link, not only the first**: the
+   first turn of a link reads with no `after` (the last 20 messages of the thread; on
+   an `open_spaces` platform the item's title and description come first), skipped
+   when the tagging message itself starts the thread; every later turn reads with
+   `after = thread_links.history_after` (the messages since the last message the
+   agent answered, at most 20, oldest first), so what people wrote between two tags
+   reaches the agent (a Mattermost thread included). The tagging message itself is
+   left out of the block (it is the turn text). After the turn is created,
+   `history_after` is set to the tagging message's `message_ref` (an `item.addressed`
+   event without `message_ref` leaves it unchanged). A `direct` link reads nothing:
+   every message of a direct conversation is already a turn. Likewise a thread in a
+   space whose binding has `listen: all` reads nothing after its first turn: every
+   message there is already a turn, so the read would add nothing (D-519(e)). A failed read never
+   blocks the turn: the block then says "Earlier messages could not be read." The
+   cost is one correlated read per turn in a group link.
 9. **Files**: `file.fetch` each file (correlated), creating `bound`
    attachments or `failed` ones with a reason (phase 2, RFE-015: `quota_exceeded`
    when the org's attachment quota would be exceeded; the person is told in
@@ -674,8 +692,8 @@ with the actor as the author and speaker, counted as a mention (§5.13).
   same info string, a table is split by rows with the header and delimiter
   rows repeated, a list between items; no post exceeds `message_max_chars`
   after the connector's conversion (§4.6).
-- **Narration cards** (phase 5, P4-NARR, D-279, C-847, C-848): when the agent's `narration_cards` is on and the platform declares `edits`, the turn's receipt is a card that lists its tool steps and is updated as they run; it is collapsed to one summary line when the answer posts or the turn ends (D-286), and it is never the answer. Bounds and privacy: §5.12. (phase 6, P6-PINGS, D-495(d)) Never on an `open_spaces` integration, whatever the agent's setting: the answer only.
-- **Where the answer goes on an `open_spaces` platform** (phase 6, P6-PINGS, C-1181): every answer post, the failure line and the frozen line carry `reply_to` (§4.2), so the answer lands where the tag was; a doorless turn's post (§Doorless turns below) has none and is a new comment in the item. Shared-space attribution does not apply (dedicated presences only).
+- **Narration cards** (phase 5, P4-NARR, D-279, C-847, C-848): when the agent's `narration_cards` is on and the platform declares `edits`, the turn's receipt is a card that lists its tool steps and is updated as they run; it is collapsed to one summary line when the answer posts or the turn ends (D-286), and it is never the answer. Bounds and privacy: §5.12. (phase 6, P6-PINGS, D-495(d), D-519(e)) Never on a platform that declares `open_spaces`, whatever the agent's setting: the answer only. This is tied to the capability, not to a platform: a tracker comment is a permanent record whose edits can notify the item's watchers, so a step list edited many times is noise there, while on a chat platform it is a live status line.
+- **Where the answer goes** (phase 6, P6-PINGS, C-1181, D-519(e); every platform): every answer post, the failure line and the frozen line carry `reply_to` (§4.2), so the answer lands where the tag was; a doorless turn's post (§Doorless turns below) has none (on a tracker it is a new comment in the item). How a connector honours `reply_to` follows its `threads` capability (§4.5).
 - **Doorless turns** (system follow-ups, watch fires, schedule and peer-task
   reports, action-approval outcomes) in a conversation that has thread links
   are posted to its most recently used thread link. (FIX-192) A **schedule run**
@@ -793,15 +811,29 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
 
 ### 5.7 Presence lifecycle
 
-- **Attach** (dashboard, `can_use`): choose integration and mode (offered per
+- **Attach** (dashboard; the role below): choose integration and mode (offered per
   capabilities and integration config). `shared` → row `active` immediately
   (requires the integration's shared bot). `dedicated` → `pending_setup` and a
   `presence.provision` op; result stores bot identity and credentials →
   `active`. Platforms without provisioning use `presence_setup` fields (manual
   token paste) validated by `credentials.validate`.
-  (phase 6, P6-PINGS, D-493(e), C-1182) Attaching to an **`open_spaces`** integration
-  needs **`can_own`** of the agent's workspace (own right, FIX-234): it widens who can
-  give the agent work. Detach keeps `can_use`. (C-1185) When the manifest names a
+  (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **The rule: an attach that widens
+  who can give the agent work needs `can_own`** of the agent's workspace (own right,
+  FIX-234); one that does not stays `can_use`. Applied the same way on every
+  integration, Mattermost included:
+  - **A dedicated presence** (the agent's own channel bot, or its own tracker account)
+    widens it: anyone who can reach that bot or tag that account can ask, and the
+    owners then decide reach requests. Attaching and re-attaching it need **`can_own`**
+    (phase 0–5: `can_use`); otherwise 403 `presence_attach_owner_only` ("Only owners
+    of <Workspace> can connect <Agent> to <platform>.").
+  - **A shared presence** (the integration's shared bot answering for the agent) does
+    not: through the shared bot an agent reaches only people for whom it is their own
+    agent (D-473, their direct messages and DM default) and spaces a `can_own` person
+    bound (§5.3). So attaching it stays **`can_use`**, through the attach route and
+    through the implicit attach of the link page's agent choice and the DM-default PUT
+    (FIX-220, unchanged).
+  - Detach keeps `can_use`. **Existing presences stay** as they are; only new attaches
+    are checked (`15 §Upgrades`). (C-1185) When the manifest names a
   backing connection, the attach takes a pasted token or an existing connection and
   the agent's app access in one request (§5.13).
 - **Detach / agent delete** → `presence.deprovision` op (best effort), row
@@ -814,8 +846,8 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
 - Renames and avatar changes enqueue `presence.rename` / `presence.set_icon`.
 - Presence changes bump the agent's home sync generation ("where you talk"
   fragment and tool availability).
-  (phase 6, P6-PINGS, C-1181) For a presence on an `open_spaces` integration the
-  fragment has one line per presence, built from the integration's host and the
+  (phase 6, P6-PINGS, C-1181) For a presence on a connector that declares `addressed`
+  (people can tag the account without writing to it) the fragment has one line per presence, built from the integration's host and the
   presence handle and the reasons it sends, with no internal ids (D-483): "`@nightmanager` on
   gitlab.example.org: people mention you, assign you issues and ask you to review
   merge requests. Your answer to such a message is posted there as a comment for you.
@@ -850,7 +882,7 @@ admins to ask. Setup fields may carry `advanced: true` (collapsed in the dashboa
 (phase 6, P6-PINGS, C-1182, C-1187) An `open_spaces` integration (one per tracker server and
 organization) carries the connector's `integration_setup` fields (`26`, `27`: `server_url` with its
 base path, `poll_seconds`, `rotate_days_before`, `token_lifetime_days`, the optional doorbell) and
-the core-owned `sso_username_autolink` and `identity_provider` (§5.9). It has no shared bot and no
+the core-owned `sso_username_autolink` and `identity_provider` (§5.9; every integration has them). It has no shared bot and no
 token of its own: `credentials` is `{}`, and `credentials.validate` probes the server's version
 endpoint only, without a token (an answer `200` or `401` from the product counts as reachable;
 `tenant_ref` = the normalized server URL, `tenant_label` = its host and base path). Presences bring the tokens (§5.13).
@@ -907,14 +939,16 @@ phase 1 (RFE-001) the sign-in link is the default and only automatic path**:
   not remove existing links; org admins may delete links
   (`DELETE /v1/user-links/{id}`), and the dashboard lists each link's
   `method` so autolinked ones can be reviewed.
-- (phase 6, P6-PINGS, D-493(a), D-519(g), C-1183) **SSO-username auto-link** (opt-in,
-  `open_spaces` integrations): the org-admin settings
+- (phase 6, P6-PINGS, D-493(a), D-519(e), (g), C-1183) **SSO-username auto-link** (opt-in,
+  **every integration**, Mattermost included, beside the verified-email path): the org-admin settings
   `channel_integrations.config.sso_username_autolink` (boolean, default `false`) and
   `config.identity_provider` (the id of a configured OIDC provider, required when the
-  switch is on: 422 `identity_provider_unknown`). Allowed only on an integration whose
-  connector declares `open_spaces` (else 422 `autolink_unsupported`). A platform
-  author whose username (the event's `author.handle` without its sigil, or the
-  `platform_user_ref` when the connector says they are the same) equals, compared
+  switch is on: 422 `identity_provider_unknown`). It links only where the provider's
+  sign-ins give usernames (its `username_claim`, `04 §OIDC`) and the connector sends the
+  author's username (`author.handle` of `message.posted`, `actor.handle` of
+  `item.addressed`; a connector that sends none links nobody); the settings say "No
+  member of <org> has a username from this sign-in service yet." while that is so. A
+  platform author whose username (the handle without its sigil) equals, compared
   case-insensitively and exactly (no trimming, no Unicode folding beyond ASCII case),
   the `user_identities.username` of **exactly one** user at that provider who is an
   **active member of the integration's org**, is linked with `method = sso_username`;
@@ -923,7 +957,10 @@ phase 1 (RFE-001) the sign-in link is the default and only automatic path**:
   audited (`channel_integration.username_autolink_enable` / `.username_autolink_disable`,
   critical). The dashboard states the consequence: *"Only turn this on if every account
   on <server> comes from your sign-in service. Someone who creates a local account with
-  a colleague's username could then give that colleague's agents work in their name."* Disabling
+  a colleague's username could then give that colleague's agents work in their name."*
+  The switch's help text, on every platform (Mattermost included, where it stays
+  opt-in), says plainly: *"Safe only when every account on <platform> is created by
+  single sign-on."* Disabling
   does not remove links made with it; they stay listed with their method.
 - Org admins may create links manually (`method = admin`). A platform user
   links to at most one Aurora user per integration; people manage their links
@@ -1080,8 +1117,10 @@ stays hidden until Q-UTOK-1 is answered.
 (phase 6, P6-PINGS) An agent gets its own account on an issue tracker (GitLab, `26`; Jira Data
 Center, `27`). When a person tags that account (a mention in a comment or description, an
 assignment, a review or approver request, a review of the agent's merge request) the agent gets a
-turn, and its answer is posted back where the tag was. The connectors declare `open_spaces`, so the
-rules below replace the chat-platform ones where they differ. The core names no platform.
+turn, and its answer is posted back where the tag was. The policy is the one every platform has
+(D-519(e): the attach rule of §5.7, linking, refusal, context on every turn, `reply_to`); what differs
+comes only from the capabilities these connectors declare: `open_spaces`, `dm: false`, `addressed`,
+and for Jira no `threads` and no `reactions` (§4.5). The core names no platform.
 
 - **What arrives.** A mention is `message.posted` with `bot_mentioned: true`. A tag without a
   message is `item.addressed` (§4.1). A connector sends only **direct** tags of the presence's own
@@ -1095,16 +1134,17 @@ rules below replace the chat-platform ones where they differ. The core names no 
 - **Speakers** (SEC-175). Echo guard: anything the presence's own account wrote is ignored, its own
   app-connection comments included (same account). Other agents' accounts are not linked to people,
   so they are strangers: two agents cannot wake each other in a loop. Linking: an existing user link,
-  or the SSO-username auto-link (§5.9). Unlinked → silence and `speak_no_evil` (C-1184), nothing
-  stored. Linked without access → silence, `speak_no_evil`, and the usual `pending` reach grant with
-  the owners told (dashboard, e-mail, push). The `speak_no_evil` reaction is one `reaction.add`
+  or the SSO-username auto-link (§5.9). With `dm: false` (§5.1 steps 4–5): unlinked → silence and
+  `speak_no_evil` (C-1184), nothing stored; linked without access → silence, `speak_no_evil`, and the
+  usual `pending` reach grant with the owners told (dashboard, e-mail, push). The `speak_no_evil` reaction is one `reaction.add`
   (`dedupe_key = refuse:<event_id>`) on the message, or on the item for an `item.addressed` event
   without `message_ref`, and is never removed. Frozen agent: the one rate-limited frozen line of step
   2a, posted with `reply_to`.
 - **One conversation per item** (step 7), **context on every tag** (step 8), **the answer where the
   tag was** (`reply_to`, §4.2, §5.2). Approval cards follow D-192 in these spaces: title, agent, rule,
   expiry and a dashboard link; no buttons and no `approve <code>` (the connectors declare neither
-  `buttons` nor `commands`); approvers are reached by e-mail and push. No narration cards (D-495(d)).
+  `buttons` nor `commands`); approvers are reached by e-mail and push. No narration cards (D-495(d),
+  tied to `open_spaces`, §5.2).
 - **The answer is the conversation's reply**, as on a chat platform: it is not an app tool call, so
   the app's approval rules do not hold it back (D-493(c)). What the agent does through its app
   connection (its own comments, pushes, merges) keeps the app's rules.
@@ -1203,9 +1243,12 @@ presences at once, at most once per 5 s each; its body is never an event.
    connection that backs an active presence of a **managed, built-in** connector
    type on the same server (§5.13): the host receives it like a presence
    credential, and the connector is that token's only writer.
-6. (phase 6, P6-PINGS, SEC-175) **On an `open_spaces` platform nobody who is not
-   linked and authorized reaches the agent**, nothing is posted for them, and no
-   sign-in link is ever written where others can read it.
+6. (phase 6, P6-PINGS, D-519(e), SEC-175) **The rules are the platform's
+   capabilities, never its name.** Every connector gets the same policy (an attach
+   that widens who can give the agent work needs `can_own`, linking, refusal,
+   context, replies); where a platform has no private
+   channel (`dm: false`) nothing is posted for an unlinked or unauthorized author
+   and no sign-in link is ever written where others can read it.
 
 ## 7. The fake connector and conformance suite
 
@@ -1230,7 +1273,10 @@ presences at once, at most once per 5 s each; its body is never an event.
   `reactions`), the agent's own comments ignored, a rotation write-back with a
   compare-and-set conflict, and a doorbell that only causes a poll. The fake
   connector gains an `open_spaces` mode (items, comments, assignments, tokens with
-  an expiry) so the core's side runs without a tracker.
+  an expiry, `dm: false`) so the core's side runs without a tracker. (D-519(e)) For
+  every connector with `history`: `history.read` with `after`, and context since
+  the last answer on a second mention in a thread; for every connector that sends
+  `author.handle`: the SSO-username link.
 - The phase 0 end-to-end suite runs the **real core** with the fake connector
   and the fake harness.
 

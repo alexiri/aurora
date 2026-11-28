@@ -51,7 +51,8 @@ Read first:
   - `[~speaker]` first.
   - **Copy a restricted tag's `visibility` verbatim** to the placeholder, the answer and the failure line. A refused
     visibility posts nothing unrestricted (SEC-178).
-  - The op marker (comment property, or the fallback the real check chooses) and `maybe_sent`.
+  - `maybe_sent` by body equality among the account's last comments, with the comment-property marker where it works
+    (`27 §Posting`).
   - `presence.deprovision` → `ok`. Everything else `unsupported`.
 - **History:** description first without `after`, comments after `after`, at most 20.
 - **Rendering (SEC-178):**
@@ -79,24 +80,23 @@ Read first:
 - The chart's `connectorHost.types` default already lists it (P6-PING-2); check the hook renders it.
 
 ### 3. Docs
-- Update `27` with every *(verify)* you confirmed (date, server version, how) or found different.
+- Update `27` with what the docs confirmed or contradicted (with the page), keep `27 §Risks` true to the code, and
+  write the "what the first real use should watch for" list.
 
-## The real check (D-519(i))
-The owner provides a test account on the Jira CERN runs, with a token and a test project. Ask the Orchestrator; never
-commit the token, the account's name or the project key.
-
-Run once, by hand or with an `#[ignore]` env-gated test, and record each answer in `27`:
-- `serverInfo` (version, `deploymentType`);
-- whether the token can list its own account's tokens, and the name of the expiry field;
-- whether the token can create its successor and delete a token by id;
-- the error of a lifetime above the maximum;
-- `visibility` with `type: "group"` and `"role"` on a comment;
-- comment properties for the op marker;
-- that `[~name]` mentions resolve;
-- that an escaped `\{html}` and `\{include}` show as text;
-- the text-limit error on a too-long comment.
-
-If a fact differs from `27`, fix `27` and the code. If it changes a contract, stop and ask the Orchestrator.
+## No real check: fixtures from the docs, fail-safes for the rest (D-519(i))
+There is no Jira to check against before release: Data Center needs a licence, and the owner provides no accounts.
+- **Write the fixtures from Atlassian's published Data Center REST docs** (the REST API reference for the version
+  range the docs cover, the "Using personal access tokens" page, the comment and webhook pages). Each fixture file
+  names the page it follows in a comment. Do not invent fields the docs don't show; where the docs are silent, the
+  fixture is the failing case of the fail-safe.
+- **Every remaining *(verify)* item is a documented risk with a fail-safe**, exactly as `27 §Risks`: when a call is
+  not supported, the connector reports a clear `presence-report` state and does nothing unsafe (nothing posted
+  unrestricted, no token left behind, no repeated create). Each row of `27 §Risks` gets a test that proves its
+  fail-safe with the failing response.
+- **The owner's first real use is the live check.** Write in `27` (and in the report) what that use should watch for:
+  the expiry read, whether rotation reports `automatic` or `manual`, a restricted answer, a mention resolving.
+- If you find in the docs that a fact in `27` is wrong, fix `27` and the code. If it changes a contract, stop and ask
+  the Orchestrator.
 
 ## Not in this brief
 Jira Cloud (a later variant, D-495(b)), any core or web change, Confluence.
@@ -126,6 +126,8 @@ An Opus reviewer reviews against SEC-176 and SEC-178 before the merge. The check
 - The old token is deleted only after the write-back is stored, and only the connector's own new token after a
   conflict.
 - The token never leaves the connector except to Jira and the write-back.
+- Every `27 §Risks` row fails safe as written: an unsupported call never leads to an unrestricted post, a repeated
+  create, or a token left valid without a report.
 
 ## Placement
 - **After P6-PING-2 merges** (it reuses its structure and shares `connectors/builtin`), size **L**. One Sonnet lane
@@ -154,6 +156,6 @@ An Opus reviewer reviews against SEC-176 and SEC-178 before the merge. The check
 - No migration.
 
 ## Completion report
-(lane: the Jira version and every *(verify)* answer from the real check, with the date; whether token
-self-management works there, and so whether rotation is automatic; the conversion table as shipped; the op-marker
-mechanism chosen; the helpers moved to the SDK; anything in `27` that changed.)
+(lane: the Atlassian pages each fixture follows; each `27 §Risks` row and the test proving its fail-safe; what the
+owner's first real use should watch for; the conversion table as shipped; the helpers moved to the SDK; anything in
+`27` that changed.)

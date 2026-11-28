@@ -736,6 +736,18 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   not stop. Revoking every bound token makes the shared token work again (rollback). Hosts
   announce their types as before; a token bound to type A that registers type B is refused (403
   `type_not_bound`, naming B).
+- (phase 6, P6-PINGS, D-519(e)) **Giving an agent its own chat bot needs a workspace owner,
+  Mattermost included.** The rule: an attach that widens who can give the agent work needs
+  `can_own`. From this release, attaching or re-attaching a **dedicated** presence (the agent's own
+  bot, or its own tracker account) needs `can_own` of the agent's workspace (before: `can_use`).
+  The **shared** bot is unchanged: members still attach an agent to it and choose it for their
+  direct messages, because through it the agent reaches only people already allowed to use it.
+  **Existing presences stay** and keep working; members can still detach. Nothing to migrate; tell
+  members who gave agents their own bots themselves that a workspace owner does it now. Also new on
+  every platform, opt-in: linking people by their sign-in username (`username_claim`, `04 §OIDC`;
+  safe only when every account on the platform is created by single sign-on), and a second mention
+  in a thread brings the messages since the agent's last answer (not in spaces bound with
+  `listen: all`, where every message is already a turn).
 - (phase 6, P6-PINGS, D-519(j)) **New connector types `gitlab` and `jira`.** The host announces
   only `connector_host.types`. With the chart's own hook nothing is to do: the hook renders the
   same list into the bound token (`AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS` is upserted by name at

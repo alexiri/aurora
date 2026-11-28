@@ -3920,19 +3920,28 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
   existing stepper with these steps: (1) **Server**: "Your GitLab server" (`server_url`, with the base path, for
   example `https://its.example.org/jira`) → **Check** (the probe; "Reached GitLab at gitlab.example.org."); (2)
   **People**: the switch **Recognise people by their sign-in username** (`sso_username_autolink`) with the identity
-  provider select (shown only when the instance has more than one), and under it, always visible, the warning "Only
+  provider select (shown only when the instance has more than one), the switch's help text "Safe only when every
+  account on <platform> is created by single sign-on.", and under it, always visible, the warning "Only
   turn this on if every account on <server> comes from your sign-in service. Someone who creates a local account with
   a colleague's username could then give that colleague's agents work in their name." With it off, the step says
-  "Without it, nobody's tags reach an agent until an admin links their account (Linked chat accounts)."; (3)
+  "Without it, nobody's tags reach an agent until an admin links their account (Linked chat accounts)."
+  (D-519(e)) The same switch, provider select, help text and warning are on **every** chat platform's integration
+  settings, Mattermost included, where it stays opt-in (there the "without it" line reads "Without it, people link their account the first time they
+  write to an agent."); (3)
   **Polling and renewal** (collapsed, `advanced`): how often to check (30 s), renew tokens this many days before they
   expire (30), new tokens last (365 days), and the optional webhook ("Optional: a webhook makes agents answer at once
   instead of within 30 s." with the address and secret to copy: GitLab **Settings › Webhooks** secret token; Jira the
   address with the secret in it); (4) **Connect**. The done screen says "GitLab at gitlab.example.org is ready. People
   who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**.
-- **The agent's chats** (agent › Automations › Chats, and the done screen's link). For an issue-tracker integration
-  the attach control reads **Connect <Agent>'s GitLab account** and is shown to people who own the workspace; others
-  read "Only workspace owners can connect <Agent> to GitLab, because anyone on GitLab could then give it work."
-  (`requires_owner`).
+- **The agent's chats** (agent › Automations › Chats, and the done screen's link). **On every chat platform,
+  Mattermost included** (D-519(e)), an attach that widens who can give the agent work is for people who own the
+  workspace: the agent's **own** bot or tracker account (dedicated mode); the **shared** bot stays open to members
+  (`PresenceOption.can_attach` lists the modes the viewer may attach). For an issue-tracker integration the attach
+  control reads **Connect <Agent>'s GitLab account**; for Mattermost it is the existing attach, with the dedicated
+  choice disabled for members. Members read, beside it, "Only owners of <Workspace> can give <Agent> its own
+  <platform> account, because everyone there could then give it work." Disconnect stays available to members.
+  Presences attached before stay listed and work. The link page and Account › Chat platforms (the agent that answers
+  direct messages through the shared bot) are unchanged.
 - **The connect dialog** (one dialog, steps; C-1185):
   1. **Account**: "Use a GitLab account that belongs to <Agent>, not your own: everything tagged to it reaches
      <Agent>." Two choices: **Paste a token** ("Create a personal access token while signed in as the agent's account,

@@ -15,10 +15,13 @@ is the agent's own account, and its token is the agent's GitLab app connection (
 **Supported GitLab versions: those with the to-do and self-rotation APIs used below** (the version
 that added `POST /personal_access_tokens/self/rotate` is not stated in GitLab's API docs *(verify)*;
 an older server works without automatic renewal). **gitlab.cern.ch runs GitLab 19.5.9-ee** (revision
-`af63f84bf70`, as reported by the server's built-in MCP endpoint on 2026-11-28; P6-PING-2 confirms it
-with `GET /api/v4/version` in its real check). The API facts below cite the public GitLab docs read
-on 2026-11-28. Items marked *(verify)* were not confirmed there; the lane confirms each one against
-gitlab.cern.ch with a test account and records the answer here, with the date.
+`af63f84bf70`, as reported by the server's built-in MCP endpoint on 2026-11-28). The API facts below
+cite the public GitLab docs read on 2026-11-28. Items marked *(verify)* were not confirmed there.
+**P6-PING-2 checks them once against a throwaway GitLab CE container** (D-519(i): pinned by digest,
+run through `scripts/dev/heavy.sh` on the lane's own label, removed with its volumes afterwards) and
+records each answer here with the date and the CE version. What CE cannot answer (a paid-tier
+feature such as group webhooks) is recorded as such. The owner's first real use on gitlab.cern.ch is
+the live check of everything else.
 
 ## Manifest
 
@@ -31,7 +34,7 @@ gitlab.cern.ch with a test account and records the answer here, with the date.
     "reactions": true, "ephemeral": false, "native_status": false,
     "presence_dedicated": true, "presence_shared": false, "user_tokens": false,
     "email_verified": false, "commands": false, "history": true,
-    "open_spaces": true,
+    "open_spaces": true, "dm": false,
     "addressed": ["assigned", "review_requested", "approval_requested", "review_submitted"],
     "files": { "max_bytes": 10485760, "max_count": 10 }
   },
@@ -47,9 +50,11 @@ gitlab.cern.ch with a test account and records the answer here, with the date.
 }
 ```
 
-- `open_spaces`: anyone who can read an issue or merge request can comment on it, so `13 §5.13`
-  applies (attach needs `can_own`, silence for strangers, context on every tag, no sign-in link, no
-  narration cards).
+- `open_spaces`: anyone who can read an issue or merge request can comment on it, so the item is the
+  thread, the description comes first in history, and no narration cards are posted (`13 §4.5`).
+- `dm: false`: GitLab has no direct messages, so no sign-in link is sent and strangers get silence
+  and a 🙊 (`13 §5.1` steps 4–5). Every other rule (attach by `can_own`, linking, context on every
+  tag, `reply_to`) is the one every platform has (D-519(e)).
 - `email_verified: false`: GitLab shows another user's e-mail only when they made it public, or to an
   administrator's token. Linking uses the SSO username (`13 §5.9`).
 - `message_max_chars` 60 000 keeps answers readable; GitLab's own limit on a note body is 1 000 000
@@ -266,7 +271,7 @@ connector must change:
    author's rights, and the notes API "runs and then removes any quick actions" in notes on issues,
    merge requests, epics and commits (docs.gitlab.com/api/notes). Outside code blocks and code spans,
    the connector prefixes every line whose first non-blank characters are `/` followed by an ASCII
-   letter with a zero-width space (U+200B). GitLab documents no escape *(verify on gitlab.cern.ch
+   letter with a zero-width space (U+200B). GitLab documents no escape *(verify on the CE container
    that the escaped line is shown and not run; if the zero-width space is stripped, use a
    backslash, then a non-breaking space, and record which one works)*.
    - One rule covers `/merge`, `/approve`, `/close`, `/assign`, `/label`, `/award`, `/confidential`,
@@ -304,6 +309,7 @@ attaches the agent's own account with its token (`13 §5.13`). The host's bound 
 
 (`18 §GitLab connector`.) A fake GitLab (recorded fixtures, wiremock) for the to-do list, notes,
 discussions, award emoji, uploads, GraphQL resolution and token reads; the conformance suite
-(`13 §7`) with the GitLab capabilities; every rendering fixture above; and the lane's real check
-against gitlab.cern.ch with a test account (D-519(i)), whose results replace the *(verify)* marks
-here.
+(`13 §7`) with the GitLab capabilities; every rendering fixture above; and the lane's one real check
+against a throwaway GitLab CE container (D-519(i)), whose results replace the *(verify)* marks here
+(the fixtures are then re-recorded from the container where they differ). The owner's first use on
+gitlab.cern.ch is the live check.
