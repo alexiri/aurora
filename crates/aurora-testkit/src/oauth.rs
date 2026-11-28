@@ -153,10 +153,12 @@ async fn me(headers: axum::http::HeaderMap) -> Response {
     if a == "Bearer boom" {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    // A token `account:<email>` is that account's: a probe can tell accounts apart.
+    let email = a.strip_prefix("Bearer account:").unwrap_or("me@acme.io");
     // `X-OAuth-Scopes` is how some providers report a token's scopes (a probe can store it).
     (
         [("x-oauth-scopes", "repo, read:org")],
-        Json(json!({"email": "me@acme.io", "org": {"name": "Acme"}, "auth": a})),
+        Json(json!({"email": email, "org": {"name": "Acme"}, "auth": a})),
     )
         .into_response()
 }

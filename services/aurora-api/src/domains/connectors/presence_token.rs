@@ -10,6 +10,7 @@
 use super::auth::ConnectorCtx;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::connect::probe::ProbeCause;
 use crate::domains::channels::presence_connection::{
     self as backed, POLL_SLOWED, connection_spec, connection_usable, presence_live,
 };
@@ -227,6 +228,7 @@ async fn locked_write(
     // 4. Replace only the manifest's field, seal before the transaction, swap in it.
     let mut doc = backed::open_credential(s, &row).await?;
     doc.insert(spec.credential_field.clone(), Value::String(token));
+    check_account(s, snap.as_ref(), spec, &row, &doc).await?;
     let bytes = serde_json::to_vec(&doc).map_err(|_| ApiError::internal("Internal error."))?;
     let ctx = backed::credential_ctx(&row);
     let sealed = s
@@ -263,6 +265,48 @@ async fn locked_write(
     Ok(CredentialsResponse {
         version: u64::try_from(expected + 1).unwrap_or(0),
     })
+}
+
+/// The app's own probe, with the rotated token, must read the account the connection was made
+/// for (`account_metadata`): the connection is that account's, to the agent and to the person.
+/// Anything short of that changes nothing.
+async fn check_account(
+    s: &AppState,
+    snap: Option<&Snapshot>,
+    spec: &PresenceConnection,
+    row: &ConnectionRow,
+    doc: &serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    use crate::domains::accounts::test::{probe_of, probe_with};
+    let other_account = || {
+        ApiError::unprocessable(
+            "presence_account_mismatch",
+            "The new token belongs to a different account.",
+        )
+    };
+    let (snap, app) = snap
+        .and_then(|sn| Some((sn, sn.app(&row.app_id)?)))
+        .ok_or_else(forbidden)?;
+    let probe = probe_of(app, row.connect_method.as_deref()).ok_or_else(other_account)?;
+    let read = probe_with(s, snap, app, row, doc, probe)
+        .await
+        .map_err(|f| match f.cause {
+            ProbeCause::Rejected => ApiError::unprocessable(
+                "credentials_invalid",
+                "The platform did not accept the new token.",
+            ),
+            ProbeCause::Unreachable | ProbeCause::Unexpected => ApiError::unavailable(
+                "credential_check_failed",
+                "The new token couldn't be checked. Try again shortly.",
+            ),
+        })?;
+    let name = &spec.account_metadata;
+    let stored = row.metadata.get(name).and_then(Value::as_str);
+    let found = read.metadata.get(name).and_then(Value::as_str);
+    match (stored, found) {
+        (Some(a), Some(b)) if backed::same_account(a, b) => Ok(()),
+        _ => Err(other_account()),
+    }
 }
 
 /// The compare-and-set, its critical audit row and the gateway invalidation, in one transaction;

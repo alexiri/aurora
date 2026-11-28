@@ -268,7 +268,7 @@ fn account_of(
     })
 }
 
-fn same_account(handle: &str, probed: &str) -> bool {
+pub(crate) fn same_account(handle: &str, probed: &str) -> bool {
     let bare = |s: &str| s.trim().trim_start_matches('@').to_ascii_lowercase();
     !bare(probed).is_empty() && bare(handle) == bare(probed)
 }

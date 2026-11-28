@@ -336,13 +336,24 @@ impl W {
     }
 
     async fn write_back(&self, replica: Uuid, connection: Uuid, version: i64) -> (u16, Value) {
+        self.write_token(replica, connection, version, "rotated-token-9")
+            .await
+    }
+
+    async fn write_token(
+        &self,
+        replica: Uuid,
+        connection: Uuid,
+        version: i64,
+        token: &str,
+    ) -> (u16, Value) {
         self.plane(
             replica,
             Method::POST,
             "/credentials",
             Some(
                 json!({"target": {"connection_id": connection}, "expected_version": version,
-                "credentials": {"token": "rotated-token-9"},
+                "credentials": {"token": token},
                 "expires_at": "2027-06-01T00:00:00Z"}),
             ),
         )
@@ -1060,6 +1071,43 @@ async fn a_write_back_is_a_compare_and_set_by_the_owning_replica_and_audited() {
     assert_eq!(s, 204);
     let (s, v) = w.write_back(w.replica, connection, 2).await;
     assert_eq!(s, 403, "{v}");
+}
+
+/// The app's own probe reads the account of a rotated token before it replaces the stored one:
+/// a token of another account, or one the platform does not accept, changes nothing.
+#[tokio::test]
+async fn a_rotated_token_of_another_account_is_refused() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let (presence, connection) = w.attached(agent).await;
+    w.config().await;
+    for (token, status, code) in [
+        ("account:somebody@else.io", 422, "presence_account_mismatch"),
+        ("nope", 422, "credentials_invalid"),
+        ("boom", 503, "credential_check_failed"),
+    ] {
+        let (s, v) = w.write_token(w.replica, connection, 1, token).await;
+        assert_eq!(
+            (s, v["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{token}: {v}"
+        );
+        assert!(!v.to_string().contains(token), "{v}");
+        assert_eq!(w.connection_state(connection).await, (1, None, None));
+    }
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_log WHERE action='connection.credential_rotate'")
+            .await,
+        0
+    );
+    assert_eq!(
+        w.served_presence(presence).await["credentials"],
+        json!({"token": CANARY})
+    );
+    // The same account's new token is stored.
+    let own = format!("account:{ACCOUNT}");
+    let (s, v) = w.write_token(w.replica, connection, 1, &own).await;
+    assert_eq!((s, v["version"].as_i64()), (200, Some(2)), "{v}");
 }
 
 // ------------------------------------------------------------------ reports and expiry

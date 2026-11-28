@@ -3229,7 +3229,10 @@ body. No route here is ever an agent tool.
   streams and is not retried. The retry applies to a `fields` connect method without a refreshing token, with an
   `active` connection, and never to a request that placed a credential in its URL (the response check's needles are
   made from the first send), to a person-pinned server, to an upgrade, or to a request a transform or an
-  interception handles.
+  interception handles. **(Security review)** before the swap the connect method's `probe`, run with the new
+  token, must read the stored `account_metadata`: 422 `presence_account_mismatch` (another account, or no probe),
+  422 `credentials_invalid` (the platform refuses the token), 503 `credential_check_failed` (no answer); nothing
+  changes.
 - C-1187 **Token state, rotation settings and the expiry warning** (P6-PING-1, P6-PING-4; D-519(b), (f)).
   - `POST /v1/connector/presence-report { presence_id, token?: { expires_at: Timestamp | null, renewal: "automatic" |
     "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" }, poll?: { state:

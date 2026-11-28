@@ -992,6 +992,10 @@ one writer besides the person**:
    interleave.
 3. **Re-read** the row; if `credentials_version ≠ expected_version` → 409 `stale_version` (a person
    replaced the token, or another replica wrote first); nothing changes and nothing is audited.
+   Then **check the account** (security review): the connect method's `probe`, run with the new token,
+   must read the same `account_metadata` as the connection holds; another account → 422
+   `presence_account_mismatch`, a refused token → 422 `credentials_invalid`, no answer → 503
+   `credential_check_failed` (the connector retries). Nothing changes in any of the three.
 4. **Seal and swap** in one transaction: open the current credential JSON, replace only the manifest's
    `credential_field` (`access_token`), seal it (before the transaction, as refresh does),
    `UPDATE … SET credentials_ref=$new, credentials_version=credentials_version+1, token_expires_at=$exp,
