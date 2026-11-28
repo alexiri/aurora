@@ -26,6 +26,10 @@ const DIR_FLAGS: OFlags = OFlags::DIRECTORY
 const WALK_MAX_DEPTH: usize = 64;
 /// How often a tree removal goes over a tree deeper than that.
 const REMOVE_MAX_PASSES: usize = 1024;
+/// How many names of one folder a removal holds at a time, and how many such batches it takes
+/// from one folder (a hundred million names) before it gives up on it.
+const REMOVE_BATCH: usize = 1000;
+const REMOVE_MAX_BATCHES: usize = 100_000;
 
 /// Opens an existing regular file for reading. A link is an error, and so is anything that is not
 /// a regular file. That is looked at before the open, so that a device node is never opened, and
@@ -330,6 +334,11 @@ pub(crate) fn exists_beneath(home: &Path, rel: &Path) -> bool {
 
 /// What is in the folder `dir` holds open, each with its own type (never a link's target's).
 pub(crate) fn entries(dir: BorrowedFd<'_>) -> io::Result<Vec<(OsString, FileType)>> {
+    read_entries(dir, usize::MAX)
+}
+
+/// The first `limit` of [`entries`].
+fn read_entries(dir: BorrowedFd<'_>, limit: usize) -> io::Result<Vec<(OsString, FileType)>> {
     Ok(Dir::read_from(dir)?
         .filter_map(Result::ok)
         .map(|e| {
@@ -341,6 +350,7 @@ pub(crate) fn entries(dir: BorrowedFd<'_>) -> io::Result<Vec<(OsString, FileType
             FileType::Unknown => kind_of(dir, &name).ok().flatten().map(|k| (name, k)),
             kind => Some((name, kind)),
         })
+        .take(limit)
         .collect())
 }
 
@@ -456,25 +466,46 @@ pub(crate) fn remove_tree_beneath(home: &Path, rel: &Path) -> io::Result<()> {
     }
 }
 
-/// Removes what `dir` (at `depth` below `top`) holds. True: something was moved up to `top`.
+/// Removes what `dir` (at `depth` below `top`) holds, a batch of names at a time: a folder with
+/// millions of files takes no more memory than one with a thousand. A folder without write
+/// permission is given it back first. True: something was moved up to `top`.
 fn empty_folder(top: &OwnedFd, dir: &OwnedFd, depth: usize) -> io::Result<bool> {
+    let mode = rustix::fs::fstat(dir)?.st_mode & 0o7777;
+    if mode & 0o700 != 0o700 {
+        // Best effort: a removal below says what it cannot do.
+        let _ = rustix::fs::fchmod(dir, Mode::from_raw_mode(mode | 0o700));
+    }
     let mut moved = false;
-    for (name, kind) in entries(dir.as_fd())? {
-        if kind != FileType::Directory {
-            rustix::fs::unlinkat(dir, &name, AtFlags::empty())?;
-        } else if depth < WALK_MAX_DEPTH {
-            let child = open_child_dir(dir.as_fd(), &name)?;
-            moved |= empty_folder(top, &child, depth + 1)?;
-            // It still holds something only when its content was moved up just now.
-            match rustix::fs::unlinkat(dir, &name, AtFlags::REMOVEDIR) {
-                Ok(()) => {}
-                Err(Errno::NOTEMPTY) if moved => {}
-                Err(e) => return Err(e.into()),
+    // Read from the start each time, after the last batch is gone. Bounded, so that a folder
+    // being filled meanwhile cannot hold the caller; what is then left makes the caller's
+    // removal of the folder fail, and a later one goes on from there.
+    for _ in 0..REMOVE_MAX_BATCHES {
+        let list = read_entries(dir.as_fd(), REMOVE_BATCH)?;
+        if list.is_empty() {
+            break;
+        }
+        #[cfg(test)]
+        tests::held(list.len());
+        for (name, kind) in list {
+            if kind != FileType::Directory {
+                match rustix::fs::unlinkat(dir, &name, AtFlags::empty()) {
+                    Ok(()) | Err(Errno::NOENT) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            } else if depth < WALK_MAX_DEPTH {
+                let child = open_child_dir(dir.as_fd(), &name)?;
+                moved |= empty_folder(top, &child, depth + 1)?;
+                // It still holds something only when its content was moved up just now.
+                match rustix::fs::unlinkat(dir, &name, AtFlags::REMOVEDIR) {
+                    Ok(()) | Err(Errno::NOENT) => {}
+                    Err(Errno::NOTEMPTY) if moved => {}
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                let to = Uuid::now_v7().simple().to_string();
+                rustix::fs::renameat(dir, &name, top, to.as_str())?;
+                moved = true;
             }
-        } else {
-            let to = Uuid::now_v7().simple().to_string();
-            rustix::fs::renameat(dir, &name, top, to.as_str())?;
-            moved = true;
         }
     }
     Ok(moved)
@@ -631,5 +662,46 @@ fn walk_modes(dir: OwnedFd, dir_mode: u32, file_mode: Option<FileMode<'_>>, dept
                 let _ = set_mode(&file, mode);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    thread_local! {
+        /// The most names a removal held for one folder, and how often it read one.
+        static HELD: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    pub(super) fn held(names: usize) {
+        HELD.with(|h| h.set((h.get().0.max(names), h.get().1 + 1)));
+    }
+
+    /// A folder with very many files is removed a batch at a time: the supervisor's memory does
+    /// not grow with what the agent put there.
+    #[test]
+    fn a_large_flat_folder_is_removed_in_bounded_batches() {
+        let home = std::env::temp_dir().join(format!("nofollow-{}", Uuid::now_v7().simple()));
+        // At the top of the tree, and one folder down; read-only, as a package may leave one.
+        for folder in ["tree", "tree/sub"] {
+            fs::create_dir_all(home.join(folder)).unwrap();
+            for n in 0..3500 {
+                fs::File::create(home.join(folder).join(n.to_string())).unwrap();
+            }
+        }
+        fs::set_permissions(home.join("tree/sub"), fs::Permissions::from_mode(0o500)).unwrap();
+        HELD.with(|h| h.set((0, 0)));
+        let removed = remove_tree_beneath(&home, Path::new("tree"));
+        let (largest, reads) = HELD.with(Cell::get);
+        let gone = !home.join("tree").exists();
+        set_tree_modes(open_dir(&home).unwrap(), 0o700, None);
+        fs::remove_dir_all(&home).unwrap();
+        assert!(largest <= 1000, "{largest} names held at once");
+        removed.unwrap();
+        assert!(gone);
+        assert!(reads >= 7, "{reads} reads");
     }
 }

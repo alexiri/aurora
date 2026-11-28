@@ -87,10 +87,6 @@ pub fn set_aside(home: &Path, boot_id: Uuid, budget: Budget) -> Vec<PathBuf> {
 /// Deletes what [`set_aside`] returned.
 pub fn delete(home: &Path, folders: &[PathBuf]) {
     for rel in folders {
-        // A folder without write permission would keep what it holds.
-        if let Ok(dir) = nofollow::open_dir_beneath(home, rel) {
-            nofollow::set_tree_modes(dir, 0o700, None);
-        }
         if let Err(error) = nofollow::remove_tree_beneath(home, rel) {
             tracing::warn!(%error, "an old tool cache was not deleted");
         }
