@@ -222,9 +222,10 @@ that changed.)
   `(connector, event_id)` and to-do ids are per server. `26` fixed, and `27` for Jira.
 - The doorbell secret is read from `integration.credentials.doorbell_secret` only (FIX-300 generates it); missing or
   under 16 characters: `401`.
-- **Open:** the manifest's `doorbell: { path: "/gl/doorbell/{integration_id}", secret_in: "header" }` (FIX-300)
-  needs FIX-300's `ConnectorManifest.doorbell` field, which was not on master when this lane finished. `26` already
-  shows it.
+- After FIX-300 merged (master merged into this branch), the manifest declares
+  `doorbell: { path: "/gl/doorbell/{integration_id}", secret_in: "header" }`. New:
+  `api/it/connectors_host_tokens.rs::the_core_accepts_every_built_in_manifest` registers every built-in manifest
+  with the core's own checks (a test-only dependency of `aurora-api` on `aurora-connectors-builtin`).
 
 ### The real check (D-519(i))
 - Image `docker.io/gitlab/gitlab-ce@sha256:401d34250d131ea41a424ea2642ace099936c74c08bfec146debac4b35ec8a6c`
@@ -263,6 +264,11 @@ token is stored before revoking, so a stored write-back whose answer was lost ne
 - `-p aurora-connector-host` (type/catalogue/signing/gitlab filters): pass; `-p aurora-config` filtered: pass;
   `-p aurora-api` the upgrade test: pass.
 - `helm lint`, chart renders (default, `{mattermost}` + testTypes, empty and bad lists fail), guards.
+- Final, after merging master (FIX-300): gitlab 61 passed (`live_ce` ignored), conformance 6, host 10 and config
+  37 (filtered), `aurora-api` 9 (manifest acceptance, the upgrade test, `channel_doorbell`); `cargo fmt --check`,
+  clippy `-D warnings` on the six touched crates, `extract-schema.py --check`, `run-all.sh`: all pass. No web
+  change. `live_ce` ran before the merge; the merge changed no connector behaviour (the manifest gained
+  `doorbell`).
 
 ### Fail-first evidence
 - Rendering: run against placeholder functions: 8 of 11 failed (the 3 pass-through cases passed).

@@ -370,6 +370,29 @@ async fn an_upgrade_widens_the_charts_bound_token_and_keeps_the_old_type_served(
     }
 }
 
+/// Every built-in type's manifest passes the core's own checks (`register` refuses an invalid
+/// one before it looks at the signature, so an unsigned development build shows it).
+#[tokio::test]
+async fn the_core_accepts_every_built_in_manifest() {
+    let m = M::with_allow_unsigned().await;
+    let built_in = aurora_connectors_builtin::signable();
+    assert!(built_in.len() >= 2);
+    let types: Vec<Value> = built_in
+        .iter()
+        .map(|t| json!({"type_id": t.type_id, "manifest": t.manifest, "manifest_signature": ""}))
+        .collect();
+    let (s, _, v) = m
+        .host_req(
+            Some(&m.host_token),
+            Method::POST,
+            "/register",
+            Some(json!({"instance_id": Uuid::now_v7(), "version": "1.0.0", "types": types})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["rejected"], json!([]), "{v}");
+}
+
 #[tokio::test]
 async fn issuing_validates_audits_and_needs_an_instance_admin() {
     let m = M::new().await;

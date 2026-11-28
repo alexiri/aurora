@@ -351,6 +351,10 @@ impl Connector for GitlabConnector {
             },
             public_callbacks: vec!["doorbell".into()],
             instance_setup: self.managed.then(Self::instance_setup),
+            doorbell: Some(ManifestDoorbell {
+                path: "/gl/doorbell/{integration_id}".into(),
+                secret_in: DoorbellSecretIn::Header,
+            }),
         }
     }
 

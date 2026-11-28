@@ -288,6 +288,7 @@ dependencies = [
  "aurora-api",
  "aurora-channels",
  "aurora-config",
+ "aurora-connectors-builtin",
  "aurora-core",
  "aurora-counters",
  "aurora-crypto",

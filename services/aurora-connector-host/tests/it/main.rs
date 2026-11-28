@@ -433,6 +433,11 @@ async fn gitlab_runs_from_its_assignment_and_serves_its_doorbell() {
                "credential_field": "access_token", "account_metadata": "username"})
     );
     assert_eq!(m["public_callbacks"], json!(["doorbell"]));
+    // (C-1190) The path is the one the connector serves; the secret is GitLab's header.
+    assert_eq!(
+        m["doorbell"],
+        json!({"path": "/gl/doorbell/{integration_id}", "secret_in": "header"})
+    );
     let router = run.host.callback_router();
     let response = tower::ServiceExt::oneshot(
         router,
