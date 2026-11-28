@@ -3175,7 +3175,8 @@ body. No route here is ever an agent tool.
   `channel_integration.username_autolink_enable|disable` (critical). **As built (P6-PING-1):** `ChannelIntegration`
   gains read-only `sso_username_seen?: boolean`, on every route that returns one (all org owner/admin): present only
   while the switch is on; `true` when at least one active member of the integration's org has a username at the
-  configured provider. It backs the settings sentence of `13 §5.13` (P6-PING-4).
+  configured provider. It backs the settings sentence of `13 §5.13` (P6-PING-4). A person gets at most one
+  `sso_username` link on an integration: another platform account that arrives with their username is not linked.
 - C-1184 **The refusal reaction** (P6-PING-1; D-493(b), D-519(e)). Neutral reaction name `speak_no_evil` (🙊). On an
   integration whose connector declares `dm: false` and `reactions`, an unlinked author or a linked one without access gets one
   `reaction.add` `{ emoji: "speak_no_evil" }` on the tagging message (or the item, for an `item.addressed` event

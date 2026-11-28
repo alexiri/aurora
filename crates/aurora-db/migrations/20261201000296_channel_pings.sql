@@ -10,6 +10,11 @@ ALTER TABLE user_links DROP CONSTRAINT user_links_method_check;
 ALTER TABLE user_links
     ADD CONSTRAINT user_links_method_check
         CHECK (method IN ('verified_email', 'sign_in_link', 'admin', 'sso_username'));
+-- A username can be taken over by renaming a platform account to it: on one integration a person
+-- is found by username once. A second account with that username links nobody until the first
+-- link is removed.
+CREATE UNIQUE INDEX user_links_one_sso_username_uq ON user_links (integration_id, user_id)
+    WHERE method = 'sso_username';
 
 -- The app connection whose token a presence uses. NO ACTION, checked at commit (deferred): one
 -- delete that removes the presence and the connection together passes even though a cascade

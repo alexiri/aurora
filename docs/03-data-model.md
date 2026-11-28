@@ -1752,7 +1752,7 @@ presence-level ownership).
 | integration_id | uuid FK→channel_integrations (cascade) | |
 | platform_user_ref | text not null | unique (integration_id, platform_user_ref) |
 | user_id | uuid FK→users (cascade) | |
-| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`,`sso_username`) | (phase 6, C-1183) `sso_username`: the SSO-username auto-link (`13 §5.9`) |
+| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`,`sso_username`) | (phase 6, C-1183) `sso_username`: the SSO-username auto-link (`13 §5.9`); at most one such link per (`integration_id`, `user_id`) (a partial unique index: a renamed platform account takes over no second link) |
 | handle | text null | (phase 5, P5-PERSON, D-402, C-1055; migration `20261201000259_person_timezone_link_handle.sql`) the platform handle (without `@`, one line, ≤ 80) the last `user.lookup` result returned for this `(integration_id, platform_user_ref)`; written only when the API reads such a result, no backfill. Shown in the turn context block's `Working for` line (C-1053) |
 
 ### `link_requests`

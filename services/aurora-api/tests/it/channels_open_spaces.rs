@@ -884,6 +884,28 @@ async fn a_username_links_only_the_one_active_member_who_has_it() {
             .unwrap();
     assert_eq!(meta["via"], "sso_username", "{meta}");
     assert_eq!(meta["provider"], "dev", "{meta}");
+    // The username now arrives on another platform account (somebody renamed theirs to it): one
+    // person has one account found by username on a platform, so it links nobody.
+    w.finish("done", None, None).await;
+    tag(
+        &w,
+        "c2",
+        "message.posted",
+        comment("U2", "grp/proj#2", "n2", "hi"),
+    )
+    .await;
+    w.run().await;
+    assert_eq!(w.outcome("c2").await["result"], "unlinked");
+    let links: Vec<String> = sqlx::query_scalar("SELECT platform_user_ref FROM user_links")
+        .fetch_all(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(links, vec!["U1".to_owned()]);
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_log WHERE action='user_link.create'")
+            .await,
+        1
+    );
 }
 
 #[tokio::test]
