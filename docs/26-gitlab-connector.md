@@ -224,7 +224,9 @@ For each to-do the connector:
    - `space`: `ref` the project id, `label` its `path_with_namespace`, `kind` `channel` for a public
      project and `private` otherwise (visibility from `GET /projects/:id`, cached 5 minutes).
    - `thread_ref`: `<target_type>:<global id>` (`Issue:<id>`, `MergeRequest:<id>`), so a moved item
-     keeps its thread; a commit is `Commit:<project id>:<sha>`. The connector resolves a global id to
+     keeps its thread; a commit is `Commit:<project id>:<sha>`. A tag in an **internal** note has
+     the item's ref plus `#internal` (`Issue:<id>#internal`): a thread, and so a conversation, of
+     its own (§History). The connector resolves a global id to
      its project and `iid` from the to-do, and on a cache miss through GraphQL
      (`issue(id: "gid://gitlab/Issue/<id>") { iid projectId }`, likewise `mergeRequest`;
      `workItem(id: …) { iid project { id } }`) **(CE 19.5.9: all three answer; `iid` is a string,
@@ -315,18 +317,27 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
   returned oldest first. Notes of every discussion of the item are included: the agent needs the whole
   picture of the item. The connector's own markers are removed.
 - **Internal (confidential) notes** are read by fewer people than the item, so they never reach a
-  public answer:
-  - `history.read` leaves them out unless the tag (`before`) is itself an internal note. With no
-    `before` (a description tag, `item.addressed`, a read by the agent's tool) or one that cannot be
-    found, they are left out.
-  - An answer whose `reply_to` is an internal note is posted with `internal: true`. **(CE 19.5.9)**
-    GitLab also gives a reply the visibility of its discussion, but the connector never counts on it.
-  - An internal tag whose discussion is not listed is delivered as `<thread>:note:<id>:unknown`; its
-    answer is a new internal comment. Any other `reply_to` with an unknown discussion is refused
-    (`invalid`). A public tag whose discussion is not listed yet waits (its to-do stays pending): a
-    reply to it would otherwise become a new public comment.
-  - What stays with the core: one conversation covers an item, so what an internal turn read is part
-    of that conversation, and a later public turn is answered by the same agent that read it.
+  public turn or a public answer:
+  - **Two conversations.** The core keeps one conversation per `thread_ref`, so an item has two:
+    `<item>` and `<item>#internal`. A tag in an internal note belongs to the second, and so do its
+    `message_ref`s (`<item>#internal:note:<id>:<discussion>`). Public tags, description tags and
+    `item.addressed` belong to the first. What an internal turn read, and what the agent answered
+    in it, is no part of the public conversation. A commit has no internal notes, so
+    `Commit:…#internal` is not a reference. A `reply_to` of one of the two is `invalid` in the other.
+  - **Everything posted into `<item>#internal` is `internal: true`**: a reply, a post with no
+    `reply_to`, failure lines and cards. GitLab gives a reply its discussion's visibility, so when
+    `reply_to` there names a note of a discussion that is not internal, the post is a new internal
+    comment instead of a reply.
+  - `history.read` leaves internal notes out unless it reads `<item>#internal` **and** the tag
+    (`before`) is itself an internal note. With no `before` (a read by the agent's tool) or one that
+    cannot be found, they are left out.
+  - Should a `reply_to` in the public thread name an internal note, that answer is posted with
+    `internal: true` too. **(CE 19.5.9)** GitLab also gives a reply the visibility of its
+    discussion, but the connector never counts on it.
+  - An internal tag whose discussion is not listed is delivered as
+    `<item>#internal:note:<id>:unknown`; its answer is a new internal comment. Any other `reply_to`
+    with an unknown discussion is refused (`invalid`). A public tag whose discussion is not listed
+    yet waits (its to-do stays pending): a reply to it would otherwise become a new public comment.
 - A confidential **item** (a confidential issue) is read by the same people throughout: its answer
   goes into the same item. The connector never moves text between items.
 

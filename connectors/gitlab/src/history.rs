@@ -9,7 +9,7 @@ use crate::api::{R, Session};
 use crate::inbound::neutralize_tokens;
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes::{self, Placed};
-use crate::refs::{MessageRef, ThreadRef};
+use crate::refs::{MessageRef, Thread};
 use crate::todos::User;
 
 /// The core's cap.
@@ -65,7 +65,7 @@ fn author(integ: &Integ, own: &str, u: &User) -> Author {
     }
 }
 
-fn note_message(integ: &Integ, own: &str, thread: &ThreadRef, p: &Placed) -> HistoryMessage {
+fn note_message(integ: &Integ, own: &str, thread: &Thread, p: &Placed) -> HistoryMessage {
     HistoryMessage {
         message_ref: MessageRef::note(thread.clone(), p.note.id, &p.discussion).to_string(),
         author: author(integ, own, &p.note.author),
@@ -78,7 +78,7 @@ async fn description(
     integ: &Integ,
     s: &Session<'_>,
     own: &str,
-    thread: &ThreadRef,
+    thread: &Thread,
     at: &Location,
 ) -> R<HistoryMessage> {
     let item: Described = parse(s.get(&at.path()).await?)?;
@@ -119,9 +119,9 @@ pub async fn read(
     let thread = h
         .thread_ref
         .as_deref()
-        .and_then(ThreadRef::parse)
+        .and_then(Thread::parse)
         .ok_or_else(|| OpError::new(ErrorCode::Invalid, "history is read per item"))?;
-    let at = integ.locate(s, &thread).await?;
+    let at = integ.locate(s, &thread.item).await?;
     if at.project.to_string() != h.space_ref {
         return Err(OpError::new(
             ErrorCode::Invalid,
@@ -150,15 +150,15 @@ pub async fn read(
     {
         slice = slice.get(i + 1..).unwrap_or_default();
     }
-    // What is read as context is answered where the tag is. Internal notes are context only
-    // when the tag (`before`) is an internal note itself; with no tag, or one that cannot be
-    // found, they are left out.
-    let internal = h
-        .before
-        .as_ref()
-        .and_then(here)
-        .and_then(|m| index(&m))
-        .is_some_and(|i| all[i].note.is_internal());
+    // What is read as context is answered where the tag is. Internal notes are context only in
+    // the internal conversation, and only when the tag (`before`) is an internal note itself;
+    // with no tag, or one that cannot be found, they are left out.
+    let internal = thread.internal
+        && h.before
+            .as_ref()
+            .and_then(here)
+            .and_then(|m| index(&m))
+            .is_some_and(|i| all[i].note.is_internal());
     let readable: Vec<&Placed> = slice
         .iter()
         .filter(|p| internal || !p.note.is_internal())

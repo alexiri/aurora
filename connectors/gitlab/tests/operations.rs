@@ -544,6 +544,9 @@ async fn lookups_unsupported_operations_and_deprovision() {
     t.finish().await;
 }
 
+/// The issue's internal conversation.
+const INTERNAL: &str = "Issue:501#internal";
+
 /// The texts `history.read` gives for the issue.
 async fn history_texts(t: &T, extra: Value) -> Vec<String> {
     let mut payload = json!({"space_ref": PROJECT.to_string(), "thread_ref": THREAD, "limit": 20});
@@ -569,7 +572,7 @@ async fn internal_notes_are_context_only_for_an_internal_tag() {
         let mut st = t.gl.state();
         st.comment_internal(ISSUE, ANN, "the password is swordfish");
         let (note, discussion) = st.comment_internal(ISSUE, ANN, "and privately?");
-        format!("{THREAD}:note:{note}:{discussion}")
+        format!("{INTERNAL}:note:{note}:{discussion}")
     };
     let (_, later) = comment(&t, ISSUE, "any news?");
     for extra in [
@@ -580,6 +583,9 @@ async fn internal_notes_are_context_only_for_an_internal_tag() {
         // A tag that cannot be found proves nothing about who may read the answer.
         json!({"before": "Issue:501:note:5:abc"}),
         json!({"before": THREAD}),
+        json!({"before": internal_tag}),
+        // In the internal conversation too, only an internal tag brings internal notes.
+        json!({"thread_ref": INTERNAL}),
     ] {
         let texts = history_texts(&t, extra.clone()).await;
         assert!(
@@ -590,7 +596,8 @@ async fn internal_notes_are_context_only_for_an_internal_tag() {
         );
     }
     // The internal tag's own context includes what is internal.
-    let texts = history_texts(&t, json!({"before": internal_tag})).await;
+    let extra = json!({"thread_ref": INTERNAL, "before": internal_tag});
+    let texts = history_texts(&t, extra).await;
     assert!(texts.iter().any(|x| x.contains("swordfish")), "{texts:?}");
     assert!(texts.iter().any(|x| x == "public question"), "{texts:?}");
     t.finish().await;
@@ -603,12 +610,12 @@ async fn a_reply_to_an_internal_tag_asks_to_be_internal() {
     let t = start(Options::default(), |_| {}).await;
     let (_, public) = comment(&t, ISSUE, "public");
     let (secret, discussion) = t.gl.state().comment_internal(ISSUE, ANN, "internal");
-    let internal = format!("{THREAD}:note:{secret}:{discussion}");
-    for (reply_to, wanted) in [(internal, Some(true)), (public, None)] {
+    let internal = format!("{INTERNAL}:note:{secret}:{discussion}");
+    for (thread, reply_to, wanted) in [(INTERNAL, internal, Some(true)), (THREAD, public, None)] {
         data(
             &t.op(
                 "message.post",
-                t.post(THREAD, json!({"reply_to": reply_to})),
+                t.post(thread, json!({"reply_to": reply_to})),
             )
             .await,
         );
@@ -636,14 +643,14 @@ async fn a_reply_without_a_known_discussion_is_internal_or_refused() {
     let tag = message(&t.events()[0]).message_ref;
     assert_eq!(
         tag,
-        format!("{THREAD}:note:{secret}:unknown"),
+        format!("{INTERNAL}:note:{secret}:unknown"),
         "not the item"
     );
     let r = t
         .op(
             "message.post",
             t.post(
-                THREAD,
+                INTERNAL,
                 json!({"reply_to": tag, "mention_speaker": {"handle": "@ann"}}),
             ),
         )

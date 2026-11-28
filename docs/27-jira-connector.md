@@ -52,8 +52,9 @@ use is the live check**; what it finds is recorded here with the date and the se
 - **`doorbell`** (`13 §3`, `§5.13`): the optional webhook's path; its address holds the
   `doorbell_secret` the core makes, so the whole address is secret. It is shown once.
 - **`threads: false`**: Jira comments are flat. The thread is the issue: `thread_ref = "issue:<id>"`
-  (the numeric id, so a moved issue keeps its thread; the key, such as `OPS-123`, is the label). The
-  answer is a new comment that starts with `[~<speaker>]` (`13 §4.5`).
+  (the numeric id, so a moved issue keeps its thread; the key, such as `OPS-123`, is the label; a
+  restricted comment's tag has a thread of its own, §Posting). The answer is a new comment that
+  starts with `[~<speaker>]` (`13 §4.5`).
 - **`reactions: false`**: Data Center has no reactions on comments. The seen-receipt is a "Working…"
   comment edited into the answer (`13 §4.5`), and the 🙊 refusal becomes plain silence.
 - **`addressed: ["assigned"]`**: Jira has no review or approver requests; assignment is the only tag
@@ -216,7 +217,11 @@ once per 5 s each. The body is never read.
 - Without `after`: the issue's description first (as the item's own message, author = the
   reporter), then its comments, oldest first; with `after`, only the comments after that one. At most
   20 (the newest 20, oldest first).
-- Comments with restricted visibility are returned only if the account may see them (Jira decides).
+- **Restricted comments** are returned only in the conversation of their own visibility (§Posting,
+  one conversation per visibility): `history.read` of `issue:<id>` leaves out every comment that has a
+  `visibility`; of `issue:<id>#visibility:…` it returns the unrestricted comments and those whose
+  `visibility` is exactly the thread's, and those only when the tag (`before`) is itself such a
+  comment. And in either case only what the account may see (Jira decides).
 
 ## Posting
 
@@ -239,6 +244,19 @@ once per 5 s each. The body is never read.
   again, read from the comment if it does not hold it). When that edit fails (the placeholder was deleted),
   the core posts the same content anew with the same `reply_to`: the connector reads the visibility from that
   comment again, and when the comment is gone it answers `invalid` and posts nothing.
+- **One conversation per visibility** (as GitLab's internal notes, `26 §History`; P6-PING-3). The core
+  keeps one conversation per `thread_ref`, so restricted context and the agent's restricted answer
+  must never share one with a public tag:
+  - a tag in a comment with a `visibility` has
+    `thread_ref = "issue:<id>#visibility:<type>:<value>"` (`type` is `group` or `role`; `value`
+    percent-encoded, every byte outside `A–Z a–z 0–9 - . _ ~`). Each group or role has its own
+    conversation. Unrestricted comments, description tags and `item.addressed` stay on `issue:<id>`;
+  - **every comment posted into such a thread carries exactly that `visibility`**, with or without a
+    `reply_to`: answers, further parts, the "Working…" placeholder, failure lines and cards. When
+    the `reply_to` comment's visibility is not the thread's (it was changed, or it is another
+    comment), the post is `invalid` and nothing is posted;
+  - a thread reference whose marker cannot be read back exactly is `invalid`, never treated as the
+    public thread.
 - **Restricted comments** (D-495(e)). When the tagging comment has a `visibility` (a group or a project
   role), the placeholder and the answer copy it **verbatim** (`{ "type", "value" }`), so an answer never
   shows more people than the question did. The REST docs show `type: "role"`; `type: "group"` is not

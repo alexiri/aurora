@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use aurora_conformance_connector::gitlab_driver::SECRET;
 use aurora_protocol::connector::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::*;
 use uuid::Uuid;
 
@@ -397,6 +397,93 @@ async fn one_comment_filed_under_both_mention_actions_is_one_tag() {
     t.h.core.hold_events(false);
     t.settle().await;
     assert_eq!(t.events().len(), 1, "{:?}", t.events());
+    t.finish().await;
+}
+
+/// One conversation per thread: what an internal tag reads and what the agent answers to it
+/// stay out of the conversation a public tag on the same item goes on in.
+#[tokio::test]
+async fn an_internal_tag_and_a_public_tag_are_two_conversations() {
+    let t = start(Options::default(), |_| {}).await;
+    {
+        let mut st = t.gl.state();
+        st.comment_internal(ISSUE, ANN, "the password is swordfish");
+        st.comment_internal(ISSUE, ANN, "@nm what is it?");
+    }
+    t.settle().await;
+    let inside = message(&t.events()[0]);
+    let internal = inside.thread_ref.clone().unwrap();
+    assert_eq!(internal, format!("Issue:{ISSUE}#internal"));
+    assert!(inside.message_ref.starts_with(&format!("{internal}:note:")));
+    let (public_note, public_discussion) = t.gl.state().comment(ISSUE, ANN, "@nm status?");
+    t.settle().await;
+    let outside = message(&t.events()[1]);
+    let public = outside.thread_ref.clone().unwrap();
+    assert_eq!(public, format!("Issue:{ISSUE}"));
+    assert!(outside.message_ref.starts_with(&format!("{public}:note:")));
+
+    let post = |thread: &str, extra: Value| {
+        let mut payload = t.post(thread, extra);
+        payload["content"] = json!({"text": "it is swordfish"});
+        payload
+    };
+    // Everything posted in the internal conversation is internal: a reply to the tag, a post
+    // with no `reply_to`, and a reply that names a public comment, which must not join the
+    // public discussion (a reply there is public).
+    let named_public = format!("{internal}:note:{public_note}:{public_discussion}");
+    for extra in [
+        json!({"reply_to": inside.message_ref}),
+        json!({}),
+        json!({"reply_to": named_public}),
+    ] {
+        let sent = data(&t.op("message.post", post(&internal, extra.clone())).await);
+        assert_eq!(sent["thread_ref"], internal.as_str(), "{extra}");
+        let reference = sent["message_ref"].as_str().unwrap();
+        assert!(reference.starts_with(&format!("{internal}:note:")));
+        let (discussion, newest) = t.gl.state().notes_of(ISSUE).pop().unwrap();
+        assert_ne!(discussion, public_discussion, "{extra}");
+        assert!(
+            newest.internal && newest.asked_internal == Some(true),
+            "{extra}"
+        );
+    }
+    // A message of one conversation is no `reply_to` in the other.
+    let r = t
+        .op(
+            "message.post",
+            post(&public, json!({"reply_to": inside.message_ref})),
+        )
+        .await;
+    assert_eq!(failed(&r), ErrorCode::Invalid);
+
+    // The public turn's context, as the core reads it, holds nothing of the internal one.
+    for extra in [
+        json!({"before": outside.message_ref}),
+        json!({"before": inside.message_ref}),
+        json!({}),
+    ] {
+        let mut read = json!({"space_ref": PROJECT.to_string(), "thread_ref": public, "limit": 20});
+        for (k, v) in extra.as_object().unwrap() {
+            read[k] = v.clone();
+        }
+        let history = data(&t.op("history.read", read).await).to_string();
+        assert!(
+            !history.contains("swordfish") && !history.contains("what is it"),
+            "{extra}: {history}"
+        );
+        assert!(!history.contains("#internal"), "{history}");
+    }
+    // The internal turn's context has it, under the internal conversation's references.
+    let read = json!({"space_ref": PROJECT.to_string(), "thread_ref": internal,
+                      "limit": 20, "before": inside.message_ref});
+    let history = data(&t.op("history.read", read).await);
+    assert!(history.to_string().contains("swordfish"), "{history}");
+    for m in history["messages"].as_array().unwrap() {
+        assert!(
+            m["message_ref"].as_str().unwrap().starts_with(&internal),
+            "{m}"
+        );
+    }
     t.finish().await;
 }
 

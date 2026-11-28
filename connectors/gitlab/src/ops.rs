@@ -14,7 +14,7 @@ use crate::api::{R, Session, map_status};
 use crate::inbound::{self, MAX_FILES};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
-use crate::refs::{MessageRef, ThreadRef, UNKNOWN_DISCUSSION};
+use crate::refs::{MessageRef, Thread, ThreadRef, UNKNOWN_DISCUSSION};
 use crate::render::{self, Lookups};
 
 /// Distinct names of one message that are asked about; the rest are defused.
@@ -168,11 +168,20 @@ struct Place {
     internal: bool,
 }
 
-/// Where a `reply_to` of this item is answered; its message must still exist. The answer to an
-/// internal note is internal: it is asked for, never left to GitLab to carry over.
-async fn answer_place(s: &Session<'_>, at: &Location, reply: &MessageRef) -> R<Place> {
-    let Some((note, discussion)) = &reply.note else {
-        return Ok(Place::default());
+/// Where a post into `thread` is answered; a `reply_to` message must still exist. Everything in
+/// an internal conversation, and the answer to an internal note, is internal: it is asked for,
+/// never left to GitLab to carry over.
+async fn answer_place(
+    s: &Session<'_>,
+    at: &Location,
+    thread: &Thread,
+    reply: Option<&MessageRef>,
+) -> R<Place> {
+    let Some((note, discussion)) = reply.and_then(|r| r.note.as_ref()) else {
+        return Ok(Place {
+            discussion: None,
+            internal: thread.internal,
+        });
     };
     // GitLab finds a discussion only under its own item; the note must still be in it.
     let gone = || invalid("the message to reply to is not in this item");
@@ -202,8 +211,17 @@ async fn answer_place(s: &Session<'_>, at: &Location, reply: &MessageRef) -> R<P
     let Some(tag) = found.notes.iter().find(|n| n.id == *note) else {
         return Err(gone());
     };
+    let opened_internal = found.notes.first().is_some_and(notes::Note::is_internal);
+    // A reply takes its discussion's visibility, so an internal conversation never replies in a
+    // discussion that is not internal: it writes a new internal comment.
+    if thread.internal && !opened_internal {
+        return Ok(Place {
+            discussion: None,
+            internal: true,
+        });
+    }
     Ok(Place {
-        internal: tag.is_internal() || found.notes.first().is_some_and(notes::Note::is_internal),
+        internal: thread.internal || tag.is_internal() || opened_internal,
         discussion: Some(discussion.clone()),
     })
 }
@@ -226,7 +244,7 @@ async fn post(
     else {
         return Err(invalid("a GitLab post goes into an issue or merge request"));
     };
-    let thread = ThreadRef::parse(thread_ref).ok_or_else(|| invalid("unknown thread"))?;
+    let thread = Thread::parse(thread_ref).ok_or_else(|| invalid("unknown thread"))?;
     let reply = match &m.reply_to {
         None => None,
         Some(r) => Some(
@@ -235,7 +253,7 @@ async fn post(
                 .ok_or_else(|| invalid("reply_to is not a message of the target thread"))?,
         ),
     };
-    let at = place(integ, s, &thread, space_ref).await?;
+    let at = place(integ, s, &thread.item, space_ref).await?;
     let sent = marker(&m.op_marker);
     if op.maybe_sent {
         let own = account.user_ref();
@@ -250,10 +268,7 @@ async fn post(
             return Ok(json!({"message_ref": reference.to_string(), "thread_ref": thread_ref}));
         }
     }
-    let answer = match &reply {
-        Some(r) => answer_place(s, &at, r).await?,
-        None => Place::default(),
-    };
+    let answer = answer_place(s, &at, &thread, reply.as_ref()).await?;
     let speaker = m.mention_speaker.as_ref().and_then(speaker_mention);
     let mut body = body_of(integ, s, &m.content, speaker.as_deref()).await?;
     let links = upload(s, core, &at, &m.files).await?;
@@ -377,7 +392,7 @@ async fn own_note_path(
             "an item's description is not the agent's to change",
         ));
     };
-    let at = place(integ, s, &reference.thread, space_ref).await?;
+    let at = place(integ, s, &reference.thread.item, space_ref).await?;
     // A commit's notes are read and changed through their discussion only.
     let (path, found) = match at.route {
         Route::Commit { .. } => {
@@ -438,7 +453,7 @@ async fn react(
         return Err(invalid("unknown reaction"));
     }
     let reference = MessageRef::parse(&m.message_ref).ok_or_else(|| invalid("unknown message"))?;
-    let at = place(integ, s, &reference.thread, &m.space_ref).await?;
+    let at = place(integ, s, &reference.thread.item, &m.space_ref).await?;
     if matches!(at.route, Route::Commit { .. }) {
         return Err(OpError::new(
             ErrorCode::Forbidden,

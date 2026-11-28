@@ -51,6 +51,10 @@ Read first:
   - `[~speaker]` first.
   - **Copy a restricted tag's `visibility` verbatim** to the placeholder, the answer and the failure line. A refused
     visibility posts nothing unrestricted (SEC-178).
+  - **One conversation per visibility** (`27 §Posting`; found in P6-PING-2's review): a restricted tag gets its own
+    `thread_ref` (`issue:<id>#visibility:<type>:<value>`), everything posted into it carries that visibility, and no
+    history of `issue:<id>` holds a restricted comment. Test: a restricted tag, then an unrestricted one on the same
+    issue; the second conversation's context holds nothing of the first.
   - `maybe_sent` by body equality among the account's last comments, with the comment-property marker where it works
     (`27 §Posting`).
   - `presence.deprovision` → `ok`. Everything else `unsupported`.

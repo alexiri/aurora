@@ -571,11 +571,13 @@ async fn the_connector_against_a_real_gitlab_ce() {
         )
         .await;
     let internal = t.said(|m| m.text.starts_with("internal:")).await;
+    let inside = format!("{thread}#internal");
+    assert_eq!(internal.thread_ref.as_deref(), Some(inside.as_str()));
     let reply = t
         .ok(
             "message.post",
             t.post_payload(
-                &thread,
+                &inside,
                 "In private.",
                 json!({"reply_to": internal.message_ref}),
             ),
@@ -609,9 +611,9 @@ async fn the_connector_against_a_real_gitlab_ce() {
         .ok(
             "message.post",
             t.post_payload(
-                &thread,
+                &inside,
                 "Still in private.",
-                json!({"reply_to": format!("{thread}:note:{tag_id}:unknown")}),
+                json!({"reply_to": format!("{inside}:note:{tag_id}:unknown")}),
             ),
         )
         .await;
@@ -656,7 +658,7 @@ async fn the_connector_against_a_real_gitlab_ce() {
             .contains(&format!(":note:{}:", later["id"]))
     );
     let private = t
-        .ok("history.read", json!({"space_ref": t.project.to_string(), "thread_ref": thread, "limit": 20, "before": again.message_ref}))
+        .ok("history.read", json!({"space_ref": t.project.to_string(), "thread_ref": inside, "limit": 20, "before": again.message_ref}))
         .await
         .to_string();
     assert!(private.contains("internal:"), "{private}");

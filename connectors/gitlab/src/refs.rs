@@ -92,28 +92,84 @@ impl ThreadRef {
     }
 }
 
+/// What ends the `thread_ref` of an item's internal conversation.
+const INTERNAL: &str = "#internal";
+
+/// One conversation (`thread_ref`): an item as everyone who reads it sees it or, apart from
+/// that, what is said in its internal notes. The core keeps one conversation per `thread_ref`,
+/// so nothing read or answered in the internal one reaches the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub item: ThreadRef,
+    pub internal: bool,
+}
+
+impl From<ThreadRef> for Thread {
+    fn from(item: ThreadRef) -> Self {
+        Self {
+            item,
+            internal: false,
+        }
+    }
+}
+
+impl fmt::Display for Thread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mark = if self.internal { INTERNAL } else { "" };
+        write!(f, "{}{mark}", self.item)
+    }
+}
+
+impl Thread {
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.split(':');
+        let thread = Self::take(&mut parts)?;
+        parts.next().is_none().then_some(thread)
+    }
+
+    /// Only an issue, a merge request or a work item has internal notes: a commit's `#internal`
+    /// is no reference.
+    fn take<'a>(parts: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
+        let first = parts.next()?;
+        if first == "Commit" {
+            return ThreadRef::take(&mut std::iter::once(first).chain(parts.by_ref().take(2)))
+                .map(Self::from);
+        }
+        let id = parts.next()?;
+        let (id, internal) = match id.strip_suffix(INTERNAL) {
+            Some(id) => (id, true),
+            None => (id, false),
+        };
+        let item = ThreadRef::take(&mut [first, id].into_iter())?;
+        Some(Self { item, internal })
+    }
+}
+
 /// The item itself (its description), or one note in one discussion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageRef {
-    pub thread: ThreadRef,
+    pub thread: Thread,
     pub note: Option<(u64, String)>,
 }
 
 impl MessageRef {
-    pub fn item(thread: ThreadRef) -> Self {
-        Self { thread, note: None }
+    pub fn item(thread: impl Into<Thread>) -> Self {
+        Self {
+            thread: thread.into(),
+            note: None,
+        }
     }
 
-    pub fn note(thread: ThreadRef, id: u64, discussion: &str) -> Self {
+    pub fn note(thread: impl Into<Thread>, id: u64, discussion: &str) -> Self {
         Self {
-            thread,
+            thread: thread.into(),
             note: Some((id, discussion.to_owned())),
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         let mut parts = s.split(':');
-        let thread = ThreadRef::take(&mut parts)?;
+        let thread = Thread::take(&mut parts)?;
         let note = match parts.next() {
             None => None,
             Some("note") => {
@@ -150,6 +206,8 @@ mod tests {
             "Commit:5:0123456789abcdef",
             "Issue:12:note:99:6a9c1750b37d513a43987b574953fceb50b03ce7",
             "Commit:5:0123456789abcdef:note:4:abc",
+            "Issue:12#internal",
+            "MergeRequest:7#internal:note:99:abc",
         ] {
             assert_eq!(MessageRef::parse(s).unwrap().to_string(), s);
         }
@@ -170,6 +228,11 @@ mod tests {
             "Commit:5:../x",
             "Issue:12:extra",
             "Issue:12:note:1:abc:more",
+            "Issue:12#public",
+            "Issue:12#internal#internal",
+            "Issue:#internal",
+            "Issue:12:note:1:abc#internal",
+            "Commit:5:0123456789abcdef#internal",
         ] {
             assert!(MessageRef::parse(s).is_none(), "{s}");
         }

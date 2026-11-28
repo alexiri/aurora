@@ -15,7 +15,7 @@ use crate::api::{R, Session, lock};
 use crate::inbound::{self, mentions_account};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
-use crate::refs::{ItemType, MessageRef, ThreadRef, UNKNOWN_DISCUSSION};
+use crate::refs::{ItemType, MessageRef, Thread, ThreadRef, UNKNOWN_DISCUSSION};
 use crate::rotation;
 use crate::todos::{self, Action, Todo, User};
 
@@ -620,16 +620,21 @@ async fn mention(
     let own = account.username();
     let (message_ref, raw) = match todos::note_id(&todo.target_url) {
         Some(id) => {
-            let Some((body, discussion)) = read_note(s, &subject.at, id).await? else {
+            let Some(note) = read_note(s, &subject.at, id).await? else {
                 return Ok(None);
             };
-            if !mentions_account(&body, &own) {
+            if !mentions_account(&note.body, &own) {
                 return Ok(None);
             }
+            // An internal note is its own conversation, apart from the item's public one.
+            let thread = Thread {
+                item: subject.thread.clone(),
+                internal: note.internal,
+            };
             // The reference keeps naming the note, so the answer can check who may read it. A
             // note's reply is never turned into a comment on the item, which anyone reads.
-            let message = MessageRef::note(subject.thread.clone(), id, &discussion);
-            (message, body)
+            let message = MessageRef::note(thread, id, &note.discussion);
+            (message, note.body)
         }
         None => {
             if !mentions_account(&subject.description, &own) {
@@ -645,7 +650,7 @@ async fn mention(
     let text: String = text.chars().take(MAX_EVENT_TEXT_CHARS).collect();
     let payload = MessagePosted {
         space: space(integ, s, todo, subject.at.project).await?,
-        thread_ref: Some(subject.thread.to_string()),
+        thread_ref: Some(message_ref.thread.to_string()),
         message_ref: message_ref.to_string(),
         author: person(integ, s, author).await?,
         files: inbound::uploads(subject.at.project, &raw),
@@ -657,15 +662,27 @@ async fn mention(
     event(integ, todo, EventKind::MessagePosted, &payload).map(Some)
 }
 
-/// A note's body and discussion. A note does not name its discussion, so the item's
-/// discussions are listed. `None`: the note is gone.
+/// What a tagging note says, its discussion, and whether it is internal.
+struct Tagging {
+    body: String,
+    discussion: String,
+    internal: bool,
+}
+
+/// A tagging note. It does not name its discussion, so the item's discussions are listed.
+/// `None`: the note is gone.
 ///
 /// An internal note whose discussion is not listed is delivered all the same (its answer is a
 /// new internal note); any other waits for a later poll, since it could not be replied to.
-async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<(String, String)>> {
+async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Tagging>> {
+    let tagging = |note: notes::Note, discussion: String| Tagging {
+        internal: note.is_internal(),
+        body: note.body,
+        discussion,
+    };
     if matches!(at.route, Route::Commit { .. }) {
         let found = notes::find(s, at, id).await?;
-        return Ok(found.map(|p| (p.note.body, p.discussion)));
+        return Ok(found.map(|p| tagging(p.note, p.discussion)));
     }
     let note = match s.get(&format!("{}/notes/{id}", at.path())).await {
         Ok(v) => parse::<notes::Note>(v)?,
@@ -673,8 +690,8 @@ async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<(String,
         Err(e) => return Err(e),
     };
     match notes::find(s, at, id).await? {
-        Some(p) => Ok(Some((note.body, p.discussion))),
-        None if note.is_internal() => Ok(Some((note.body, UNKNOWN_DISCUSSION.to_owned()))),
+        Some(p) => Ok(Some(tagging(note, p.discussion))),
+        None if note.is_internal() => Ok(Some(tagging(note, UNKNOWN_DISCUSSION.to_owned()))),
         None => Err(OpError::new(
             ErrorCode::Unavailable,
             "the note's discussion is not listed",
