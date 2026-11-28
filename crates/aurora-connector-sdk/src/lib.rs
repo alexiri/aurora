@@ -3,10 +3,14 @@
 //! batching with ack-after-accept, and the [`Connector`] trait (`docs/13 §8`).
 #![forbid(unsafe_code)]
 
+pub mod cache;
 mod client;
 mod connector;
+pub mod net;
 mod runtime;
+pub mod secret;
 mod sink;
+pub mod unsaved;
 
 pub use client::{ClientError, ConfigPoll, CoreClient, RetryPolicy};
 pub use connector::{Connector, ConnectorError, IntegrationHandle};

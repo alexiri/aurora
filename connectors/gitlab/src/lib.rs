@@ -15,6 +15,5 @@ pub mod poll;
 pub mod refs;
 pub mod render;
 pub mod rotation;
-mod tls;
 pub mod todos;
 pub mod unsaved;

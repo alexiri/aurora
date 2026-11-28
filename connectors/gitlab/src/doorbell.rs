@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use aurora_connector_sdk::secret::constant_time_eq as same;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -13,15 +14,6 @@ use crate::connector::Shared;
 
 /// GitLab sends the webhook's secret token in this header, as it is.
 const HEADER: &str = "x-gitlab-token";
-
-/// Equality that does not say where two secrets differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    let mut differs = u8::from(a.len() != b.len());
-    for (i, x) in a.iter().enumerate() {
-        differs |= x ^ b.get(i).copied().unwrap_or(0);
-    }
-    differs == 0
-}
 
 async fn ring(
     State(shared): State<Arc<Shared>>,
