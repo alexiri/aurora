@@ -81,9 +81,15 @@ export function OpenEmergencyAccess({
   };
 
   const confirm = () => {
-    openMutation.mutate(
-      { reason: reason.trim(), hours: Number(hours) },
-      { onSuccess: () => { close(); go(); } },
+    // The promise, not `mutate`'s callbacks: the refetched workspace answer takes this component off the manage page
+    // before the other lists are back, and `mutate` drops its callbacks once that happens. A refusal is shown from
+    // the mutation's own state.
+    openMutation.mutateAsync({ reason: reason.trim(), hours: Number(hours) }).then(
+      () => {
+        close();
+        go();
+      },
+      () => undefined,
     );
   };
 

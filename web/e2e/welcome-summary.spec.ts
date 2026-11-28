@@ -89,6 +89,9 @@ for (const scheme of ["light", "dark"] as const) {
       test("giving the agent an app with Ask before changes: Welcome and the Access tab both say it asks", async ({ page }) => {
         const saved = await openJourney(page, "/o/acme/w/main/welcome", scheme);
         await page.getByRole("link", { name: "Give Daneel an app" }).click();
+        // The dialog belongs to the agent's page: until the navigation commits, Welcome stays on screen, and how long
+        // the dev server takes to answer it on a busy machine is not what this checks.
+        await page.waitForURL(/\/agents\/daneel\?tab=access/);
         const dialog = page.getByTestId("ws-connect-journey");
         await expect(page.getByRole("dialog", { name: "Give Daneel an app" })).toBeVisible();
         await dialog.getByRole("button", { name: "GitHub", exact: true }).click();

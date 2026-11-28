@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { wsRoutes } from "@/lib/routes";
 import { traceAction } from "@/lib/telemetry";
@@ -452,17 +452,27 @@ export function ackConnect(ack: { connectionId?: string; error?: string }): void
   }
 }
 
-/** Listens for the callback page's result on the channel. Every dashboard tab uses it to refresh its lists. */
+/**
+ * Listens for the callback page's result on the channel. Every dashboard tab uses it to refresh its lists.
+ *
+ * One channel for the component's life, and the handler is swapped in the commit itself: re-subscribing in a passive
+ * effect left a moment where the page showed the new state while the listener still ran the old handler, and a result
+ * arriving then was ignored (or lost with the closed channel).
+ */
 export function useConnectChannel(onMessage: (m: ConnectChannelMessage) => void) {
+  const handler = useRef(onMessage);
+  useLayoutEffect(() => {
+    handler.current = onMessage;
+  }, [onMessage]);
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const ch = new BroadcastChannel(CONNECT_CHANNEL);
     ch.onmessage = (ev: MessageEvent) => {
       const m = parseConnectMessage(ev.data);
-      if (m) onMessage(m);
+      if (m) handler.current(m);
     };
     return () => ch.close();
-  }, [onMessage]);
+  }, []);
 }
 
 /**
