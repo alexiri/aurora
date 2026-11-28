@@ -618,6 +618,7 @@ version = "0.1.0"
 dependencies = [
  "aurora-connector-fake",
  "aurora-connector-gitlab",
+ "aurora-connector-jira",
  "aurora-connector-mattermost",
  "aurora-connector-sdk",
  "aurora-crypto",

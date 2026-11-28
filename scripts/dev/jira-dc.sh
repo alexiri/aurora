@@ -68,23 +68,47 @@ step() { # page then form fields; fails when Jira answers an error page
   case $code in 2* | 3*) ;; *) return 1 ;; esac
 }
 
+admin() { # curl as the administrator
+  curl -s -m 900 -u "admin:$ADMIN_PASSWORD" -H 'X-Atlassian-Token: no-check' "$@"
+}
+
+restart() {
+  podman restart "$name" >/dev/null
+  wait_state RUNNING
+  # RUNNING comes a little before the REST API answers.
+  local _
+  for _ in $(seq 1 120); do
+    if [ "$(admin -o /dev/null -w '%{http_code}' "$BASE/rest/api/2/myself")" = 200 ]; then return 0; fi
+    sleep 5
+  done
+  echo "jira-dc.sh: the REST API did not answer" >&2
+  return 1
+}
+
 setup() {
   : "${JIRA_LICENSE_FILE:?set JIRA_LICENSE_FILE to the file holding the testing licence}"
   curl -s -b "$JAR" -c "$JAR" -L -o /dev/null "$BASE/secure/SetupDatabase!default.jspa"
+  # Creates the schema: several minutes.
   step SetupDatabase.jspa databaseOption=external databaseType=postgres72 \
     "jdbcHostname=$name-pg" jdbcPort=5432 jdbcDatabase=jira jdbcUsername=jira \
     "jdbcPassword=$(cat "$STATE/pgpass")" schemaName=public testingConnection=false
   step SetupApplicationProperties.jspa title=throwaway mode=private "baseURL=$BASE" nextStep=true
-  # The key goes in the request body from the file, never on a command line.
-  local code
-  code=$(curl -s -m 900 -b "$JAR" -c "$JAR" -o "$STATE/step.html" -w '%{http_code}' \
-    -H 'X-Atlassian-Token: no-check' --data-urlencode "setupLicenseKey@$JIRA_LICENSE_FILE" \
-    --data-urlencode "atl_token=$(token)" "$BASE/secure/SetupLicense.jspa")
-  echo "jira-dc.sh: SetupLicense.jspa -> $code"
   step SetupAdminAccount.jspa fullname=Admin email=admin@example.org username=admin \
     "password=$ADMIN_PASSWORD" "confirm=$ADMIN_PASSWORD"
   step SetupMailNotifications.jspa noemail=true
-  wait_state RUNNING
+  # 10.3.28 stays locked ("ERROR") after an Automation upgrade task fails during the database
+  # step; a restart clears it. Group-restricted comments are off by default.
+  podman exec "$name" sh -c \
+    'echo jira.comment.level.visibility.groups=true >>/var/atlassian/application-data/jira/jira-config.properties'
+  restart
+  # The licence goes in a request body made from the file, never on a command line.
+  (umask 077 && jq -n --rawfile k "$JIRA_LICENSE_FILE" '{licenseKey: ($k | gsub("\\s"; ""))}' \
+    >"$STATE/license.json")
+  local valid
+  valid=$(admin -H 'Content-Type: application/vnd.atl.plugins+json' --data-binary "@$STATE/license.json" \
+    "$BASE/rest/plugins/applications/1.0/installed/jira-software/license" | jq -r '.license.valid')
+  rm -f "$STATE/license.json"
+  [ "$valid" = true ] || { echo "jira-dc.sh: Jira did not take the licence" >&2 && return 1; }
   echo "jira-dc.sh: ready at $BASE (admin / the password in JIRA_ADMIN_PASSWORD)"
 }
 

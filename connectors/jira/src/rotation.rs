@@ -34,8 +34,13 @@ const SAVER_TICK: Duration = Duration::from_millis(200);
 /// What Jira says about the token in use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expiry {
-    At { id: u64, at: DateTime<Utc> },
-    Never { id: u64 },
+    At {
+        id: u64,
+        at: DateTime<Utc>,
+    },
+    Never {
+        id: u64,
+    },
     /// The list cannot be read, or the token in use cannot be told apart in it.
     Unreadable,
 }
@@ -264,11 +269,13 @@ async fn rotate_now(
         let unanswered = match answer {
             Err(e) => e,
             Ok(reply) => match reply.status {
-                200 | 201 => break serde_json::from_value(reply.body).unwrap_or(Made {
-                    id: None,
-                    raw_token: None,
-                    expiring_at: None,
-                }),
+                200 | 201 => {
+                    break serde_json::from_value(reply.body).unwrap_or(Made {
+                        id: None,
+                        raw_token: None,
+                        expiring_at: None,
+                    });
+                }
                 400 if !retried && most_days(&reply.body).is_some_and(|m| m > 0 && m < days) => {
                     retried = true;
                     days = most_days(&reply.body).unwrap_or(days);
@@ -382,7 +389,10 @@ async fn retire(integ: &Integ, account: &Account, connection: Uuid) {
             ledger.retired(connection, due.token_id);
             let version = account.version();
             ledger.block(connection, version, TokenRenewalReason::Failed);
-            tracing::error!(token_id = due.token_id, "an old token could not be deleted in Jira");
+            tracing::error!(
+                token_id = due.token_id,
+                "an old token could not be deleted in Jira"
+            );
             let s = integ.jira.session(&current, Some(&account.meter));
             let expires = expiry(&s, ledger.known_id(connection, version))
                 .await
@@ -459,11 +469,7 @@ async fn store(integ: &Integ, account: &Account, p: &Pending) -> Result<u64, Str
                 tracing::warn!("the core refused the new token: another account's");
                 let ledger = &integ.settings.host.ledger;
                 ledger.retire(p.connection, p.new_id, account.token());
-                ledger.block(
-                    p.connection,
-                    account.version(),
-                    TokenRenewalReason::Failed,
-                );
+                ledger.block(p.connection, account.version(), TokenRenewalReason::Failed);
                 report(
                     integ,
                     account,

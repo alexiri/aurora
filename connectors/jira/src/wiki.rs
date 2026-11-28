@@ -66,7 +66,9 @@ pub fn mentions(text: &str) -> Vec<Found> {
             continue;
         }
         if c == '['
-            && let Some(end) = rest.find([']', '\n']).filter(|e| rest[*e..].starts_with(']'))
+            && let Some(end) = rest
+                .find([']', '\n'])
+                .filter(|e| rest[*e..].starts_with(']'))
         {
             let inner = &rest[1..end];
             let target = inner.rsplit('|').next().unwrap_or(inner);

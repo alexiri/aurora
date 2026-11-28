@@ -107,7 +107,11 @@ impl Ledger {
     pub fn due(&self, connection: Uuid) -> Vec<Retire> {
         let now = Instant::now();
         self.with(connection, |e| {
-            e.retire.iter().filter(|r| r.after <= now).cloned().collect()
+            e.retire
+                .iter()
+                .filter(|r| r.after <= now)
+                .cloned()
+                .collect()
         })
     }
 

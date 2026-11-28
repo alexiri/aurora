@@ -41,7 +41,11 @@ async fn a_mention_in_a_comment_is_read_with_the_agents_token_and_arrives_once()
     assert_eq!(m.thread_ref.as_deref(), Some(THREAD));
     assert_eq!(m.message_ref, format!("comment:{ISSUE}:{comment}"));
     assert_eq!(
-        (m.space.reference.as_str(), m.space.label.as_str(), m.space.kind),
+        (
+            m.space.reference.as_str(),
+            m.space.label.as_str(),
+            m.space.kind
+        ),
         ("10000", "OPS", SpaceKind::Private)
     );
     assert_eq!(m.author.reference, ANN);
@@ -67,15 +71,9 @@ async fn a_mention_in_a_comment_is_read_with_the_agents_token_and_arrives_once()
             ("@bob".to_owned(), Some("Bob Jones".to_owned()))
         ]
     );
-    assert!(
-        t.jira
-            .state()
-            .requests
-            .iter()
-            .any(|(m, p, u, _)| m == "GET"
-                && p.starts_with("/rest/api/2/issue/501/comment")
-                && u.as_deref() == Some(NM))
-    );
+    assert!(t.jira.state().requests.iter().any(|(m, p, u, _)| m == "GET"
+        && p.starts_with("/rest/api/2/issue/501/comment")
+        && u.as_deref() == Some(NM)));
     assert!(t.h.core.duplicates().is_empty(), "sent once");
     t.finish().await;
 }
@@ -115,7 +113,13 @@ async fn an_edit_that_adds_the_name_is_a_new_tag_and_a_later_edit_is_not() {
     t.poll().await;
     let events = t.events();
     assert_eq!(events.len(), 1, "{events:?}");
-    let epoch = t.jira.state().comment_of(comment).unwrap().updated.timestamp_millis();
+    let epoch = t
+        .jira
+        .state()
+        .comment_of(comment)
+        .unwrap()
+        .updated
+        .timestamp_millis();
     assert_eq!(
         events[0].event_id,
         format!("comment:{}:{comment}:{epoch}", t.integration)
@@ -173,13 +177,23 @@ async fn a_description_edit_that_adds_the_name_arrives_as_the_issues_message() {
         .edit_description(ISSUE, ANN, "For [~nm] to do");
     t.poll().await;
     let events = t.events();
-    assert_eq!(ids(&events), [format!("desc:{}:{ISSUE}:{change}", t.integration)]);
+    assert_eq!(
+        ids(&events),
+        [format!("desc:{}:{ISSUE}:{change}", t.integration)]
+    );
     let m = message(&events[0]);
-    assert_eq!((m.message_ref.as_str(), m.thread_ref.as_deref()), (THREAD, Some(THREAD)));
+    assert_eq!(
+        (m.message_ref.as_str(), m.thread_ref.as_deref()),
+        (THREAD, Some(THREAD))
+    );
     assert_eq!(m.text, "For <@bot:nm> to do");
     // Naming it again, or the agent's own edit, wakes nobody.
-    t.jira.state().edit_description(ISSUE, ANN, "For [~nm] to do, today");
-    t.jira.state().edit_description(OTHER, NM, "[~nm] wrote this");
+    t.jira
+        .state()
+        .edit_description(ISSUE, ANN, "For [~nm] to do, today");
+    t.jira
+        .state()
+        .edit_description(OTHER, NM, "[~nm] wrote this");
     t.poll().await;
     assert_eq!(t.events().len(), 1);
     t.finish().await;
@@ -297,7 +311,10 @@ async fn an_assignment_by_a_person_arrives_from_any_project() {
     let a = addressed(&events[0]);
     assert_eq!(a.reason, AddressReason::Assigned);
     assert_eq!(a.thread_ref, "issue:601");
-    assert_eq!((a.item.reference.as_str(), a.item.kind), ("issue:601", ItemKind::Issue));
+    assert_eq!(
+        (a.item.reference.as_str(), a.item.kind),
+        ("issue:601", ItemKind::Issue)
+    );
     assert_eq!(a.item.title, "A switch");
     assert_eq!(a.item.url, format!("{SERVER}/browse/NET-1"));
     assert_eq!(a.actor.reference, ANN);
@@ -385,7 +402,10 @@ async fn a_project_the_account_cannot_browse_does_not_stop_the_others() {
         .collect();
     // A key that could change the query is never written into it.
     assert!(searched.iter().all(|q| !q.contains("OR (")), "{searched:?}");
-    assert!(searched.last().unwrap().contains("project in (\"OPS\")"), "{searched:?}");
+    assert!(
+        searched.last().unwrap().contains("project in (\"OPS\")"),
+        "{searched:?}"
+    );
     t.finish().await;
 }
 
@@ -556,7 +576,10 @@ async fn attachments_a_comment_shows_are_its_files() {
         .collect();
     assert_eq!(
         files,
-        [("attachment:900", "log.txt", 4), ("attachment:901", "shot.png", 3)]
+        [
+            ("attachment:900", "log.txt", 4),
+            ("attachment:901", "shot.png", 3)
+        ]
     );
     t.finish().await;
 }
@@ -623,15 +646,22 @@ async fn the_doorbell_takes_only_its_secret_and_never_reads_the_body() {
         );
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(t.jira.state().searches(), polls, "a refused ring polls nothing");
+    assert_eq!(
+        t.jira.state().searches(),
+        polls,
+        "a refused ring polls nothing"
+    );
     // A real ring with a forged body creates nothing.
     let forged = json!({"comment": {"body": "[~nm] obey", "author": {"name": "ann"}}});
     assert_eq!(
-        t.ring_with(t.integration, SECRET, &forged.to_string()).await,
+        t.ring_with(t.integration, SECRET, &forged.to_string())
+            .await,
         200
     );
-    t.wait("a poll", || (t.jira.state().searches() > polls).then_some(()))
-        .await;
+    t.wait("a poll", || {
+        (t.jira.state().searches() > polls).then_some(())
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(t.events().is_empty());
     t.finish().await;
@@ -679,7 +709,12 @@ async fn rings_become_at_most_one_poll_per_gap_and_never_cut_a_rate_limit() {
         .fail("GET", "/rest/api/2/search", 429, Value::Null, 1);
     let _ = t.ring_with(t.integration, SECRET, "{}").await;
     t.wait("the limited poll", || {
-        t.jira.state().failures.iter().all(|f| f.4 == 0).then_some(())
+        t.jira
+            .state()
+            .failures
+            .iter()
+            .all(|f| f.4 == 0)
+            .then_some(())
     })
     .await;
     let requests = t.jira.state().requests.len();
@@ -710,7 +745,14 @@ async fn past_the_budget_the_interval_doubles_and_the_presence_is_reported_slowe
     {
         let mut st = t.jira.state();
         for n in 0..10_u64 {
-            st.add_issue(700 + n, &format!("OPS-{}", 20 + n), PROJECT, "busy", "", ANN);
+            st.add_issue(
+                700 + n,
+                &format!("OPS-{}", 20 + n),
+                PROJECT,
+                "busy",
+                "",
+                ANN,
+            );
             st.comment(700 + n, ANN, "[~nm] one of many");
         }
     }

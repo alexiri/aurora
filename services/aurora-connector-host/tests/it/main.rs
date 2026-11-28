@@ -138,7 +138,7 @@ async fn registers_its_catalogue_and_names_itself_when_polling() {
         .collect();
     assert_eq!(
         types,
-        ["mattermost", "gitlab"],
+        ["mattermost", "gitlab", "jira"],
         "fake is announced only with test_types"
     );
     // C-456: the host passes its own instance id on every assignments call.
@@ -317,14 +317,14 @@ async fn only_compiled_types_run() {
             .iter()
             .map(|t| t.type_id.as_str())
             .collect::<Vec<_>>(),
-        ["mattermost", "gitlab"]
+        ["mattermost", "gitlab", "jira"]
     );
     assert_eq!(
         compiled(true)
             .iter()
             .map(|t| t.type_id.as_str())
             .collect::<Vec<_>>(),
-        ["mattermost", "gitlab", "fake"]
+        ["mattermost", "gitlab", "jira", "fake"]
     );
     let stub = Stub::start().await;
     let run = start(&stub, compiled(false));
@@ -369,12 +369,16 @@ fn connector_host_types_limit_what_is_announced() {
         let types: Option<Vec<String>> = types.map(|t| t.iter().map(|s| (*s).to_owned()).collect());
         select(test_types, types.as_deref()).map(|v| v.into_iter().map(|t| t.type_id).collect())
     };
-    let all = ["mattermost", "gitlab"];
+    let all = ["mattermost", "gitlab", "jira"];
     assert_eq!(names(false, None).unwrap(), all);
-    assert_eq!(names(true, None).unwrap(), ["mattermost", "gitlab", "fake"]);
+    assert_eq!(
+        names(true, None).unwrap(),
+        ["mattermost", "gitlab", "jira", "fake"]
+    );
     assert_eq!(names(false, Some(&["mattermost"])).unwrap(), ["mattermost"]);
     assert_eq!(names(false, Some(&["gitlab"])).unwrap(), ["gitlab"]);
-    // A type a later build adds is accepted now and announced once it exists.
+    assert_eq!(names(false, Some(&["jira"])).unwrap(), ["jira"]);
+    // The chart's default list.
     assert_eq!(
         names(false, Some(&["mattermost", "gitlab", "jira"])).unwrap(),
         all
@@ -444,6 +448,45 @@ async fn gitlab_runs_from_its_assignment_and_serves_its_doorbell() {
         axum::http::Request::builder()
             .method("POST")
             .uri("/connectors/gitlab/gl/doorbell/00000000-0000-0000-0000-000000000000")
+            .body(axum::body::Body::empty())
+            .expect("request"),
+    )
+    .await
+    .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    run.shutdown().await;
+}
+
+#[tokio::test]
+async fn jira_runs_from_its_assignment_and_serves_its_doorbell() {
+    let stub = Stub::start().await;
+    let run = start(&stub, compiled(false));
+    stub.set_assignments(vec![assignment("jira", "jira", json!({}), &[])]);
+    eventually("jira registers", || {
+        !stub.connector_registrations("jira").is_empty()
+    })
+    .await;
+    let m = &stub.connector_registrations("jira")[0].body["manifest"];
+    assert_eq!(m["package"]["id"], "jira");
+    assert_eq!(m["capabilities"]["open_spaces"], true);
+    assert_eq!(m["capabilities"]["threads"], false);
+    assert_eq!(m["capabilities"]["reactions"], false);
+    assert_eq!(
+        m["presence_setup"]["dedicated"]["connection"],
+        json!({"app_id": "jira-dc", "method_id": "token",
+               "credential_field": "access_token", "account_metadata": "account"})
+    );
+    // (C-1190) The secret is the path's last part: Data Center sends no custom header.
+    assert_eq!(
+        m["doorbell"],
+        json!({"path": "/jira/doorbell/{integration_id}/{secret}", "secret_in": "path"})
+    );
+    let router = run.host.callback_router();
+    let response = tower::ServiceExt::oneshot(
+        router,
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/connectors/jira/jira/doorbell/00000000-0000-0000-0000-000000000000/guess")
             .body(axum::body::Body::empty())
             .expect("request"),
     )
@@ -571,11 +614,12 @@ fn signed_manifests_verify_against_the_project_key_and_cover_production_types_on
     let done = signing::sign_all(&key, &dir).expect("sign");
     assert_eq!(
         done,
-        ["mattermost", "gitlab"],
+        ["mattermost", "gitlab", "jira"],
         "the fake test type is never signed"
     );
     assert!(!dir.join("fake.sig").exists());
     assert!(dir.join("gitlab.sig").exists());
+    assert!(dir.join("jira.sig").exists());
     let sig = std::fs::read_to_string(dir.join("mattermost.sig")).expect("sig file");
     let t = compiled(false).remove(0);
     let trust = TrustStore {

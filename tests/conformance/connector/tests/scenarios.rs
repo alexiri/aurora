@@ -1955,7 +1955,7 @@ async fn tags_reach_the_core_once(on: On) -> R {
     // Jira declares assignments only.
     let reasons: &[&str] = match on {
         On::Jira => &["assigned"],
-        On::Fake | On::Gitlab => &aurora_connector_fake::tracker::ADDRESSED,
+        On::Fake | On::Gitlab => aurora_connector_fake::tracker::ADDRESSED,
     };
     for (n, reason) in reasons.iter().enumerate() {
         t.done(
@@ -2126,7 +2126,11 @@ async fn replies_history_and_the_refusal_reaction(on: On) -> R {
             .await?,
         );
         let after = t.messages().await?;
-        assert_eq!(after.len(), before.len() + 1, "the answer is the placeholder");
+        assert_eq!(
+            after.len(),
+            before.len() + 1,
+            "the answer is the placeholder"
+        );
         let answer = after
             .iter()
             .find(|m| m["message_ref"] == placeholder)

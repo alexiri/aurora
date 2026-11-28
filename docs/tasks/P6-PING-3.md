@@ -94,8 +94,11 @@ Read first:
 - Update `27` with what the docs confirmed or contradicted (with the page), keep `27 §Risks` true to the code, and
   write the "what the first real use should watch for" list.
 
-## No real check: fixtures from the docs, fail-safes for the rest (D-519(i))
-There is no Jira to check against before release: Data Center needs a licence, and the owner provides no accounts.
+## One real check on a throwaway container, fail-safes for the rest (D-519(i))
+(Changed by the owner during the lane: first written as "no real check".) The lane checks once against a throwaway
+Jira Software Data Center container (`scripts/dev/jira-dc.sh`) with Atlassian's published 3-hour testing licence,
+passed at run time and committed nowhere, and removes the containers and volumes afterwards. The owner provides no
+accounts, so other servers are first seen in use.
 - **Write the fixtures from Atlassian's published Data Center REST docs** (the REST API reference for the version
   range the docs cover, the "Using personal access tokens" page, the comment and webhook pages). Each fixture file
   names the page it follows in a comment. Do not invent fields the docs don't show; where the docs are silent, the
@@ -167,6 +170,116 @@ An Opus reviewer reviews against SEC-176 and SEC-178 before the merge. The check
 - No migration.
 
 ## Completion report
-(lane: the Atlassian pages each fixture follows; each `27 §Risks` row and the test proving its fail-safe; what the
-owner's first real use should watch for; the conversion table as shipped; the helpers moved to the SDK; anything in
-`27` that changed.)
+(Lane `p6-ping-3`, Sonnet, 2026-11-28/29.)
+
+### What was built
+- `connectors/jira` (`aurora-connector-jira`) as `27` describes; `jira` in `connectors/builtin` (types, signature,
+  `build.rs`) and the host tests; the chart's default `connectorHost.types` already listed it (`PLANNED_TYPES` is
+  gone). A wiremock Jira Data Center (`tests/conformance/connector/src/jira_platform.rs`), a conformance driver
+  (`jira_driver.rs`) and s22–s24 for Jira; the shared vectors `tests/fixtures/md2jira/vectors.json` (the shell test
+  reads them now; one case added, task list items, which the unchanged helper passes). `scripts/dev/jira-dc.sh`
+  and the opt-in `connectors/jira/tests/live_dc.rs`.
+
+### Moved to `aurora-connector-sdk` (commit `37daaf83`, no behaviour change; every GitLab assertion unchanged)
+- `secret.rs`: `Token`, `lock`, `constant_time_eq` (GitLab's `Token`, `lock`, doorbell `same`).
+- `net.rs`: `Meter`, `NetPolicy` (`from_env` is now `from_env_var(name)`), `is_public`, the public-only resolver,
+  `check_host`, `normalize_server`, `server_label`, `guarded_client` (the body of `Gl::new`), `map_status` and
+  `map_transport` (the platform name a parameter), `retry_after`, the extra CA bundle (GitLab's `tls.rs`, deleted,
+  its test moved with it).
+- `cache.rs`: `Cache`, `CACHE_MAX`.
+- `unsaved.rs`: `UnsavedTokens<P: Unsaved>`, `Reservation`, `End` (GitLab keeps `Pending` and `pending()`, now a
+  type alias over the generic store).
+- GitLab's mention and Markdown code stayed where it is. The poll loop's pacing was not shared: Jira's loop differs.
+
+### Fixtures: the pages followed
+The REST reference 9.17 (docs.atlassian.com/software/jira/docs/api/REST/9.17.0/: serverInfo, myself, project,
+search, issue, comment and its `visibility` schema, comment properties, user, attachment) and "Using Personal Access
+Tokens" (confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html). Where they are silent
+(token list and delete, `rawToken`, `expiringAt`, refusal bodies, `expand=properties`), the shapes 10.3.28 answered.
+
+### What changed in `27` (found in the docs or on 10.3.28; no C- contract changed)
+- Token names are at most 40 characters: `aurora-<12 hex of the presence id>-<date>` (the old name failed every
+  create).
+- A token creates, lists and deletes tokens; `DELETE` is `204` even for an unknown id; an eternal token lists as
+  year **9999**; the list does not name the asking token (so the setup guide asks for one token only); a lifetime
+  over the maximum is refused with the maximum (asked once more); the 11th token is `403`.
+- Group restrictions exist in the documented schema but are **off by default**; a refused restriction is `400
+  commentLevel` (→ `forbidden`); a `PUT` without `visibility` keeps it, `"visibility": null` **removes** it.
+- A restricted comment's `message_ref` carries `#visibility:…`, so an edit after a restart still knows what the
+  comment must be.
+- Comment properties are at `/rest/api/2/comment/{id}/properties`; `expand=properties` on the list works.
+- Search is `GET` (the documented `expand`); one unbrowsable project fails the whole JQL; search `updated` is to
+  the second; the assignee changelog's `to` is the user **key**; webhooks register at
+  `/rest/jira-webhook/1.0/webhooks`.
+- Rendering: `[~x]` is live inside `{{monospace}}`; `{quote}` inside code inside a quote ends the quote; `\\` is a
+  line break that revives an escaped macro.
+- New (Orchestrator's answer): a new issue's description mention and creation-time assignment (`…:created`).
+- A poll or operation straddling the old token's delete retries with the new one (found by a test failing every
+  time once the suite ran alongside other crates; it would have sent `credential_dead` for a healthy account).
+- Answers' files are not attached (an attachment is shown to everyone who sees the issue); the comment says so.
+- D-519(i), this brief, `17` and `18` now say there was one real check.
+
+### `27 §Risks` rows and their tests
+The table in `27 §Risks` names each row's tests (all in `connectors/jira/tests/`).
+
+### The conversion table
+As shipped, in `27 §Rendering`.
+
+### The real check
+`27 §The real check`: Jira Software DC 10.3.28 (image pinned by digest, Postgres 15, Atlassian's 3-hour testing
+licence from their page, kept only in the lane's scratch directory and deleted; no file or commit contains it).
+Run twice, the second time on a server built from scratch by `scripts/dev/jira-dc.sh`; both passed all 18 steps
+(webhook included). Containers, volumes and network removed (images stay cached). **What the owner's first real use
+should watch for:** `27 §The real check`, last paragraph.
+
+### Verification (targeted; the full pipeline is left to CI)
+- `scripts/dev/test.sh p6-ping-3 rust -p aurora-connector-jira`: 93 passed, 1 skipped (the live check), three runs
+  in a row, and once more on the final tree.
+- Conformance `-E 'test(/s22|s23|s24|gitlab/)'`: 9 passed (fake, GitLab, Jira).
+- On the final tree, `--crates aurora-connector-gitlab,aurora-connector-sdk,aurora-connectors-builtin,aurora-connector-host`
+  (whole, since the helpers moved): GitLab 86 passed, 1 skipped; SDK 11 passed; builtin has no tests; host 15 passed.
+  (The move's own commit message and my note to the Orchestrator said "86 SDK and GitLab tests"; 86 was GitLab's.)
+- `bash scripts/plugins/atlassian_skills_test.sh`, shellcheck (podman) on both scripts, `cargo clippy
+  --all-targets -D warnings` on the six touched crates, `cargo fmt --all --check` (exit 0),
+  `extract-schema.py --check`, `scripts/guards/run-all.sh`: all passed. No web, route, DTO or protocol change, so
+  no vitest drift guards, OpenAPI or schema regeneration.
+
+### Fail-first evidence
+- Rendering: with a stub renderer 11 of 14 tests failed (the 3 others passed only because the stub's re-check
+  accepted everything).
+- Guards, each broken alone in one run, then restored (`git checkout`, nothing committed): restriction check after
+  posting, `reply_to` visibility, restricted history, `[` escaping in code spans, new-issue tags, the doorbell
+  secret, deleting the old token before the store → 14 tests failed, each guard's own among them.
+- The budget test failed on the first memo (it never got past the first issues), then passed with the `Date` rule.
+- The rotation race: `an_operation_in_flight_during_a_rotation_uses_the_new_token` and
+  `the_daily_check_runs_with_the_first_poll` failed before the fix.
+- Other behaviour tests were written after the code they cover.
+
+### Security notes (the checklist)
+- **Macros:** the output is built from a parse tree, every text escaped, code spans escape `{}[]!`, backslashes can't
+  pair, block macros can't be written inside blocks; an independent re-check; 22³ fragment sweep and 168 texts on
+  real Jira.
+- **Mentions:** `[~name]` only for the speaker or a user the lookup finds; names read from the parsed view and
+  refused when anything could join them.
+- **Restrictions:** one conversation per group or role; thread and message refs parsed strictly (round trip);
+  `reply_to` read back; every stored or returned comment compared and deleted on mismatch; edits refuse a comment
+  whose restriction changed; `visibility` never sent as `null`; history never crosses; unknown restrictions never
+  delivered.
+- **Events** are read with the agent's token (a token of another account reads nothing); the doorbell reads no body
+  and no path beyond id and secret, constant-time, secret ≥ 16, never shortens a backoff.
+- **Rotation:** create first; delete only after `200`; on `409` or mismatch only the connector's new token; refusals
+  never retried; deletes give up after three and stop rotation; state kept host-wide per connection.
+- **The token** goes to the configured server (attachment downloads take only the path of Jira's URL) and the
+  write-back; it is `Token`-redacted and never logged.
+- **Residuals:** a host restart forgets an owed delete or an unsaved new token (that token lives until its expiry;
+  the expiry then reads as unavailable, which is reported); an edit to a comment older than an issue's newest 100 is
+  missed; after a restart an edit to an older comment that already named the agent may wake it again unless it was
+  answered.
+
+### For the Orchestrator (not changed here)
+- **The Jira app's `md2jira` helper has two live holes** (seen on 10.3.28): `` `[~ann]` `` becomes `{{[~ann]}}`,
+  which notifies; a code span holding `\{color:red\}…` becomes `\\{…`, a line break and a live macro. The connector
+  blocks both; fixing the helper moves the atlassian package's version, so it needs its own task.
+- The core reads a manifest's presence fields strictly: GitLab's token field carries `help`, so GitLab's whole
+  presence-field list reads as empty today (harmless: its only field is the secret).
+- GitLab may have the same kind of rotation race for an operation in flight (not checked).

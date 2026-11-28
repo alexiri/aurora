@@ -49,7 +49,9 @@ impl T {
     }
 
     fn deletes(&self) -> usize {
-        self.jira.state().count("DELETE", "/rest/pat/latest/tokens/")
+        self.jira
+            .state()
+            .count("DELETE", "/rest/pat/latest/tokens/")
     }
 
     fn live(&self, id: u64) -> bool {
@@ -105,7 +107,11 @@ async fn a_token_that_never_expires_is_not_rotated() {
     t.check().await;
     assert_eq!(
         t.last_report(),
-        (None, TokenRenewal::Manual, Some(TokenRenewalReason::NoExpiry))
+        (
+            None,
+            TokenRenewal::Manual,
+            Some(TokenRenewalReason::NoExpiry)
+        )
     );
     assert_eq!(t.creates(), 0);
     t.finish().await;
@@ -132,7 +138,11 @@ async fn an_expiry_that_cannot_be_read_is_reported_and_nothing_is_created() {
         t.check().await;
         assert_eq!(
             t.last_report(),
-            (None, TokenRenewal::Manual, Some(TokenRenewalReason::NotSupported)),
+            (
+                None,
+                TokenRenewal::Manual,
+                Some(TokenRenewalReason::NotSupported)
+            ),
             "case {n}"
         );
         assert_eq!(t.creates(), 0, "case {n}");
@@ -146,7 +156,8 @@ async fn an_expiry_that_cannot_be_read_is_reported_and_nothing_is_created() {
 async fn the_old_token_is_deleted_only_after_the_new_one_is_stored() {
     let t = start(near(), |_| {}).await;
     // The core cannot store anything for a while.
-    t.h.core.fail_next_credential_writes(503, "credential_check_failed", 4);
+    t.h.core
+        .fail_next_credential_writes(503, "credential_check_failed", 4);
     t.check().await;
     t.wait("the write-back is retried", || {
         (t.h.core.credential_attempts().len() >= 3).then_some(())
@@ -155,14 +166,18 @@ async fn the_old_token_is_deleted_only_after_the_new_one_is_stored() {
     assert!(t.live(t.token_id), "the old token still works");
     assert_eq!(t.deletes(), 0, "nothing is deleted before the store");
     t.wait("stored", || (t.stored().0 == 2).then_some(())).await;
-    t.wait("the old token is gone", || (!t.live(t.token_id)).then_some(()))
-        .await;
+    t.wait("the old token is gone", || {
+        (!t.live(t.token_id)).then_some(())
+    })
+    .await;
     let made = t.made();
     assert_eq!(made.len(), 1);
     assert_eq!(t.stored().1, made[0].1);
     assert!(t.live(made[0].0));
     assert!(
-        made[0].2.starts_with("aurora-") && made[0].2.ends_with("-20261128") && made[0].2.len() <= 40,
+        made[0].2.starts_with("aurora-")
+            && made[0].2.ends_with("-20261128")
+            && made[0].2.len() <= 40,
         "{}",
         made[0].2
     );
@@ -171,23 +186,19 @@ async fn the_old_token_is_deleted_only_after_the_new_one_is_stored() {
     assert_eq!(write.expected_version, 1);
     assert_eq!(write.expires_at.as_deref(), Some("2027-11-28T00:00:00Z"));
     // Made with the old token, deleted with the new one.
-    let st = t.jira.state();
-    let by = |method: &str| {
-        st.requests
-            .iter()
-            .filter(|r| r.0 == method && r.1.starts_with("/rest/pat/latest/tokens"))
-            .map(|r| r.2.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(by("POST"), [Some(NM.to_owned())]);
-    let deleted: Vec<String> = st
-        .requests
+    let requests = t.jira.state().requests.clone();
+    let creators: Vec<Option<String>> = requests
+        .iter()
+        .filter(|r| r.0 == "POST" && r.1.starts_with("/rest/pat/latest/tokens"))
+        .map(|r| r.2.clone())
+        .collect();
+    assert_eq!(creators, [Some(NM.to_owned())]);
+    let deleted: Vec<String> = requests
         .iter()
         .filter(|r| r.0 == "DELETE")
         .map(|r| r.1.clone())
         .collect();
     assert_eq!(deleted, [format!("/rest/pat/latest/tokens/{}", t.token_id)]);
-    drop(st);
     // The connector goes on with the new one, and the next check finds nothing to do.
     t.check().await;
     assert_eq!(t.creates(), 1);
@@ -211,7 +222,10 @@ async fn a_lifetime_longer_than_jira_allows_is_asked_again_at_its_maximum_once()
 #[tokio::test]
 async fn a_refused_create_changes_nothing_and_is_not_repeated() {
     for status in [400, 401, 403, 404, 405] {
-        let t = start(near(), move |j| j.state().create_token = TokenRoute::Refused(status)).await;
+        let t = start(near(), move |j| {
+            j.state().create_token = TokenRoute::Refused(status)
+        })
+        .await;
         t.check().await;
         assert_eq!(
             t.last_report(),
@@ -241,7 +255,8 @@ async fn a_refused_create_changes_nothing_and_is_not_repeated() {
             }
             st.new_token(NM, "by hand", Some(NEAR)).value
         };
-        t.h.core.add_connection(t.connection, 2, json!({"token": theirs}));
+        t.h.core
+            .add_connection(t.connection, 2, json!({"token": theirs}));
         t.serve(&theirs, 2);
         t.wait("the person's token", || {
             (t.account()?.version() == 2).then_some(())
@@ -277,8 +292,10 @@ async fn an_unreadable_create_is_deleted_and_not_repeated() {
     assert_eq!(t.last_report().2, Some(TokenRenewalReason::Failed));
     let made = t.made();
     assert_eq!(made.len(), 1);
-    t.wait("the unusable token is gone", || (!t.live(made[0].0)).then_some(()))
-        .await;
+    t.wait("the unusable token is gone", || {
+        (!t.live(made[0].0)).then_some(())
+    })
+    .await;
     t.check().await;
     assert_eq!(t.creates(), 1);
     assert!(t.live(t.token_id));
@@ -306,7 +323,10 @@ async fn unanswered_creates_stop_after_three() {
 #[tokio::test]
 async fn a_delete_that_keeps_failing_is_reported_and_stops_rotation() {
     for status in [403, 405, 500] {
-        let t = start(near(), move |j| j.state().delete_token = TokenRoute::Refused(status)).await;
+        let t = start(near(), move |j| {
+            j.state().delete_token = TokenRoute::Refused(status)
+        })
+        .await;
         t.check().await;
         t.wait("stored", || (t.stored().0 == 2).then_some(())).await;
         t.wait("reported", || {
@@ -343,7 +363,10 @@ async fn a_delete_that_keeps_failing_is_reported_and_stops_rotation() {
 /// A Jira without the delete route answers 404: only a list without the id says it is gone.
 #[tokio::test]
 async fn a_404_on_delete_is_not_taken_for_done() {
-    let t = start(near(), |j| j.state().delete_token = TokenRoute::Refused(404)).await;
+    let t = start(near(), |j| {
+        j.state().delete_token = TokenRoute::Refused(404)
+    })
+    .await;
     t.check().await;
     t.wait("reported", || {
         t.token_reports()
@@ -364,13 +387,23 @@ async fn a_conflict_keeps_the_persons_token_and_deletes_the_new_one() {
     t.h.core.fail_next_credential_writes(503, "unavailable", 3);
     t.check().await;
     let theirs = t.jira.state().new_token(NM, "by hand", Some(300)).value;
-    t.h.core.add_connection(t.connection, 2, json!({"token": theirs}));
+    t.h.core
+        .add_connection(t.connection, 2, json!({"token": theirs}));
     t.serve(&theirs, 2);
-    let new = t.made().into_iter().find(|m| m.2.starts_with("aurora-")).unwrap();
-    t.wait("the new token is deleted", || (!t.live(new.0)).then_some(()))
-        .await;
+    let new = t
+        .made()
+        .into_iter()
+        .find(|m| m.2.starts_with("aurora-"))
+        .unwrap();
+    t.wait("the new token is deleted", || {
+        (!t.live(new.0)).then_some(())
+    })
+    .await;
     assert_eq!(t.stored(), (2, theirs));
-    assert!(t.live(t.token_id), "the old token is the person's to remove");
+    assert!(
+        t.live(t.token_id),
+        "the old token is the person's to remove"
+    );
     assert!(
         t.token_reports()
             .iter()
@@ -431,7 +464,8 @@ async fn a_renamed_account_is_not_rotated() {
 #[tokio::test]
 async fn a_lost_lease_keeps_the_unsaved_token() {
     let t = start(near(), |_| {}).await;
-    t.h.core.fail_next_credential_writes(503, "unavailable", 10_000);
+    t.h.core
+        .fail_next_credential_writes(503, "unavailable", 10_000);
     t.check().await;
     t.wait("the first try", || {
         (!t.h.core.credential_attempts().is_empty()).then_some(())
@@ -442,8 +476,10 @@ async fn a_lost_lease_keeps_the_unsaved_token() {
     t.h.core.fail_next_credential_writes(503, "unavailable", 0);
     t.reopen(&t.token, 1);
     t.wait("stored", || (t.stored().0 == 2).then_some(())).await;
-    t.wait("the old token is gone", || (!t.live(t.token_id)).then_some(()))
-        .await;
+    t.wait("the old token is gone", || {
+        (!t.live(t.token_id)).then_some(())
+    })
+    .await;
     assert_eq!(t.creates(), 1);
     t.finish().await;
 }
@@ -459,6 +495,32 @@ async fn the_daily_check_runs_with_the_first_poll() {
     )
     .await;
     t.wait("stored", || (t.stored().0 == 2).then_some(())).await;
+    t.finish().await;
+}
+
+/// An operation that took the old token just before a rotation deleted it gets a `401` from
+/// Jira. That is no dead token: it goes on with the new one, so the core never hears
+/// `credential_dead` for it.
+#[tokio::test]
+async fn an_operation_in_flight_during_a_rotation_uses_the_new_token() {
+    let t = start(near(), |_| {}).await;
+    t.jira.state().delays.push((
+        "GET".into(),
+        "/rest/api/2/issue/501?fields=project".into(),
+        Duration::from_millis(1500),
+    ));
+    let post = t.op("message.post", t.post(THREAD, json!({})));
+    let rotate = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.check().await;
+        t.wait("the old token is gone", || {
+            (!t.live(t.token_id)).then_some(())
+        })
+        .await;
+    };
+    let (r, ()) = tokio::join!(post, rotate);
+    data(&r);
+    assert_eq!(t.comments(ISSUE).len(), 1);
     t.finish().await;
 }
 

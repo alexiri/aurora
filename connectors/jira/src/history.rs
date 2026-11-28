@@ -47,7 +47,11 @@ async fn newest(s: &Session<'_>, issue: u64) -> R<Vec<Comment>> {
     let reply = s
         .get_q(
             &format!("/rest/api/2/issue/{issue}/comment"),
-            &[("orderBy", "-created"), ("maxResults", &max), ("startAt", "0")],
+            &[
+                ("orderBy", "-created"),
+                ("maxResults", &max),
+                ("startAt", "0"),
+            ],
         )
         .await?;
     if !reply.ok() {

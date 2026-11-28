@@ -375,7 +375,8 @@ impl PlatformDriver for JiraDriver {
             (PERSON, "JIRAUSER10101")
         };
         self.probe.set_alias(&u.reference, name);
-        self.jira.add_user(name, key, &format!("{} Tester", u.reference));
+        self.jira
+            .add_user(name, key, &format!("{} Tester", u.reference));
         Ok(())
     }
 

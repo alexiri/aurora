@@ -130,6 +130,9 @@ pub struct JiraState {
     pub lookup_broken: bool,
     /// `(method, path fragment, status, body, times)`.
     pub failures: Vec<(String, String, u16, Value, u32)>,
+    /// `(method, path fragment, how long)`: the next matching request is judged at once and
+    /// answered that much later.
+    pub delays: Vec<(String, String, std::time::Duration)>,
     /// `(method, path with query, the token's user, body)` of every request.
     pub requests: Vec<(String, String, Option<String>, String)>,
     next: u64,
@@ -166,7 +169,10 @@ impl JiraState {
         let expiring_at = Some(match days {
             Some(d) => (self.today() + Duration::days(d))
                 .and_hms_opt(0, 0, 0)
-                .map(|t| Utc.from_utc_datetime(&t).to_rfc3339_opts(SecondsFormat::Millis, false))
+                .map(|t| {
+                    Utc.from_utc_datetime(&t)
+                        .to_rfc3339_opts(SecondsFormat::Millis, false)
+                })
                 .unwrap_or_default(),
             None => "9999-12-31T00:00:00.000+00:00".to_owned(),
         });
@@ -362,7 +368,9 @@ impl JiraState {
     pub fn searches(&self) -> usize {
         self.requests
             .iter()
-            .filter(|(m, p, _, _)| m == "GET" && p.starts_with("/rest/api/2/search") && p.contains("currentUser"))
+            .filter(|(m, p, _, _)| {
+                m == "GET" && p.starts_with("/rest/api/2/search") && p.contains("currentUser")
+            })
             .count()
     }
 
@@ -559,41 +567,67 @@ impl Respond for Responder {
             user.clone(),
             String::from_utf8_lossy(&r.body).into_owned(),
         ));
-        if let Some(f) = st
-            .failures
-            .iter_mut()
-            .find(|f| f.4 > 0 && f.0 == method && shown.contains(&f.1))
-        {
-            f.4 -= 1;
-            let (status, answer) = (f.2, f.3.clone());
-            let mut t = ResponseTemplate::new(status).set_body_json(answer);
-            if status == 429 || status == 503 {
-                t = t.insert_header("Retry-After", "7");
-            }
-            return t;
+        let delay = st
+            .delays
+            .iter()
+            .position(|d| d.0 == method && shown.contains(&d.1))
+            .map(|i| st.delays.remove(i).2);
+        let reply = answer(&mut st, user, &method, &path, &shown, r);
+        match delay {
+            Some(d) => reply.set_delay(d),
+            None => reply,
         }
-        if path == "/rest/api/2/serverInfo" {
-            // A private server answers nothing to a stranger; a bad token is refused.
-            let Some(_) = user else {
-                return unauthorized();
-            };
-            let mut info = json!({"baseUrl": SERVER, "version": "10.3.28",
-                "versionNumbers": [10, 3, 28], "buildNumber": 10030028, "serverTitle": "Jira"});
-            info["deploymentType"] = json!(
-                st.deployment_type
-                    .clone()
-                    .unwrap_or_else(|| "Server".to_owned())
-            );
-            return ok(info);
-        }
-        let Some(user) = user else {
-            return unauthorized();
-        };
-        route(&mut st, &user, &method, &path, r)
     }
 }
 
-fn route(st: &mut JiraState, user: &str, method: &str, path: &str, r: &Request) -> ResponseTemplate {
+fn answer(
+    st: &mut JiraState,
+    user: Option<String>,
+    method: &str,
+    path: &str,
+    shown: &str,
+    r: &Request,
+) -> ResponseTemplate {
+    if let Some(f) = st
+        .failures
+        .iter_mut()
+        .find(|f| f.4 > 0 && f.0 == method && shown.contains(&f.1))
+    {
+        f.4 -= 1;
+        let (status, answer) = (f.2, f.3.clone());
+        let mut t = ResponseTemplate::new(status).set_body_json(answer);
+        if status == 429 || status == 503 {
+            t = t.insert_header("Retry-After", "7");
+        }
+        return t;
+    }
+    if path == "/rest/api/2/serverInfo" {
+        // A private server answers nothing to a stranger; a bad token is refused.
+        let Some(_) = user else {
+            return unauthorized();
+        };
+        let mut info = json!({"baseUrl": SERVER, "version": "10.3.28",
+                "versionNumbers": [10, 3, 28], "buildNumber": 10030028, "serverTitle": "Jira"});
+        info["deploymentType"] = json!(
+            st.deployment_type
+                .clone()
+                .unwrap_or_else(|| "Server".to_owned())
+        );
+        return ok(info);
+    }
+    let Some(user) = user else {
+        return unauthorized();
+    };
+    route(st, &user, method, path, r)
+}
+
+fn route(
+    st: &mut JiraState,
+    user: &str,
+    method: &str,
+    path: &str,
+    r: &Request,
+) -> ResponseTemplate {
     let q = query(r);
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
@@ -751,8 +785,9 @@ fn token_json(t: &JiraToken) -> Value {
 
 fn create_token(st: &mut JiraState, user: &str, b: &Value) -> ResponseTemplate {
     let failure = |status: u16, error: &str| {
-        ResponseTemplate::new(status)
-            .set_body_json(json!({"exception": "java.lang.IllegalArgumentException", "error": error}))
+        ResponseTemplate::new(status).set_body_json(
+            json!({"exception": "java.lang.IllegalArgumentException", "error": error}),
+        )
     };
     if let TokenRoute::Refused(status) = st.create_token {
         return failure(status, "no");
@@ -765,7 +800,10 @@ fn create_token(st: &mut JiraState, user: &str, b: &Value) -> ResponseTemplate {
     if let (Some(d), Some(max)) = (days, st.max_lifetime_days)
         && d > max
     {
-        return failure(400, &format!("Token expiry length cannot exceed {max} days"));
+        return failure(
+            400,
+            &format!("Token expiry length cannot exceed {max} days"),
+        );
     }
     if st.tokens_of(user).len() >= 10 {
         return failure(
@@ -775,7 +813,8 @@ fn create_token(st: &mut JiraState, user: &str, b: &Value) -> ResponseTemplate {
     }
     let token = st.new_token(user, name, days);
     if st.create_token == TokenRoute::Unreadable {
-        return ResponseTemplate::new(201).set_body_json(json!({"id": token.id, "name": token.name}));
+        return ResponseTemplate::new(201)
+            .set_body_json(json!({"id": token.id, "name": token.name}));
     }
     let mut v = token_json(&token);
     v["rawToken"] = json!(token.value);
@@ -784,18 +823,22 @@ fn create_token(st: &mut JiraState, user: &str, b: &Value) -> ResponseTemplate {
 
 /// The visibility a comment body asks for, checked as Jira checks it. `Ok(None)`: no key or
 /// `null`.
-fn visibility_of(st: &JiraState, user: &str, v: &Value) -> Result<Option<(String, String)>, ResponseTemplate> {
+fn visibility_of(
+    st: &JiraState,
+    user: &str,
+    v: &Value,
+) -> Result<Option<(String, String)>, Box<ResponseTemplate>> {
     let Some(v) = v.get("visibility").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
-    let level = |message: &str| refused(400, &[], json!({"commentLevel": message}));
+    let level = |message: &str| Box::new(refused(400, &[], json!({"commentLevel": message})));
     let kind = v["type"].as_str().unwrap_or_default();
     let value = v["value"].as_str().unwrap_or_default();
     let list = match kind {
         "role" => &st.roles,
         "group" if st.groups_enabled => &st.groups,
         "group" => return Err(level("Group level visibility has been disabled.")),
-        _ => return Err(ResponseTemplate::new(400)),
+        _ => return Err(Box::new(ResponseTemplate::new(400))),
     };
     match list.iter().find(|(n, _)| n == value) {
         None => Err(level(&format!("Role with id: {value} does not exist."))),
@@ -806,16 +849,15 @@ fn visibility_of(st: &JiraState, user: &str, v: &Value) -> Result<Option<(String
     }
 }
 
-fn check_body(b: &Value) -> Result<&str, ResponseTemplate> {
+fn check_body(b: &Value) -> Result<&str, Box<ResponseTemplate>> {
+    let refuse = |message: &str| Box::new(refused(400, &[], json!({"comment": message})));
     let text = b["body"].as_str().unwrap_or_default();
     if text.is_empty() {
-        return Err(refused(400, &[], json!({"comment": "Comment body can not be empty!"})));
+        return Err(refuse("Comment body can not be empty!"));
     }
     if text.chars().count() > TEXT_LIMIT {
-        return Err(refused(
-            400,
-            &[],
-            json!({"comment": "The entered text is too long. It exceeds the allowed limit of 32767 characters."}),
+        return Err(refuse(
+            "The entered text is too long. It exceeds the allowed limit of 32767 characters.",
         ));
     }
     Ok(text)
@@ -824,11 +866,11 @@ fn check_body(b: &Value) -> Result<&str, ResponseTemplate> {
 fn post_comment(st: &mut JiraState, user: &str, issue: u64, b: &Value) -> ResponseTemplate {
     let text = match check_body(b) {
         Ok(t) => t.to_owned(),
-        Err(e) => return e,
+        Err(e) => return *e,
     };
     let visibility = match visibility_of(st, user, b) {
         Ok(v) => v.filter(|_| !st.ignores_visibility),
-        Err(e) => return e,
+        Err(e) => return *e,
     };
     let id = st.comment_visible(
         issue,
@@ -845,17 +887,21 @@ fn post_comment(st: &mut JiraState, user: &str, issue: u64, b: &Value) -> Respon
 /// As the real server: no `visibility` key keeps the restriction; `null` removes it.
 fn put_comment(st: &mut JiraState, user: &str, c: &JiraComment, b: &Value) -> ResponseTemplate {
     if c.author != user {
-        return refused(403, &["You do not have the permission to edit this comment."], json!({}));
+        return refused(
+            403,
+            &["You do not have the permission to edit this comment."],
+            json!({}),
+        );
     }
     let text = match check_body(b) {
         Ok(t) => t.to_owned(),
-        Err(e) => return e,
+        Err(e) => return *e,
     };
     let visibility = match b.get("visibility") {
         None => c.visibility.clone(),
         Some(_) => match visibility_of(st, user, b) {
             Ok(v) => v.filter(|_| !st.ignores_visibility),
-            Err(e) => return e,
+            Err(e) => return *e,
         },
     };
     st.edit_comment(c.id, &text);
@@ -914,7 +960,9 @@ fn search(st: &mut JiraState, user: &str, q: &HashMap<String, String>) -> Respon
             if !st.projects.values().any(|p| p.visible && p.key == *key) {
                 return refused(
                     400,
-                    &[&format!("The value '{key}' does not exist for the field 'project'.")],
+                    &[&format!(
+                        "The value '{key}' does not exist for the field 'project'."
+                    )],
                     json!({}),
                 );
             }
@@ -931,8 +979,14 @@ fn search(st: &mut JiraState, user: &str, q: &HashMap<String, String>) -> Respon
     }
     found.sort_by_key(|i| (i.updated, i.id));
     let start: usize = q.get("startAt").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let max: usize = q.get("maxResults").and_then(|s| s.parse().ok()).unwrap_or(50);
-    let fields: Vec<&str> = q.get("fields").map(|f| f.split(',').collect()).unwrap_or_default();
+    let max: usize = q
+        .get("maxResults")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(50);
+    let fields: Vec<&str> = q
+        .get("fields")
+        .map(|f| f.split(',').collect())
+        .unwrap_or_default();
     let changelog = q.get("expand").is_some_and(|e| e.contains("changelog"));
     let page: Vec<Value> = found
         .iter()

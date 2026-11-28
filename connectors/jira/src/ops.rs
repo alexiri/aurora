@@ -12,7 +12,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{R, Reply, Session, lock, parse, unreadable};
+use crate::api::{R, Reply, Session, Token, lock, parse, unreadable};
 use crate::inbound::MAX_FILES;
 use crate::integ::{Account, Integ};
 use crate::model::{Attachment, Comment, CommentPage, ProjectRef, User, Visibility};
@@ -91,14 +91,45 @@ pub async fn execute(integ: &Integ, core: Option<Arc<CoreClient>>, op: &Operatio
     };
     let account = account_of(integ, op, sender)?;
     let token = account.token();
-    let s = integ.jira.session(&token, Some(&account.meter));
+    let first = run(integ, &account, &token, core.clone(), op, payload).await;
+    // A rotation deletes the old token once the new one is stored: an operation that began
+    // with it is no sign of a dead token. It goes on with the new one, a post first looking
+    // for what it may already have made.
+    if first
+        .as_ref()
+        .is_err_and(|e| e.code == ErrorCode::CredentialDead)
+    {
+        let now = account.token();
+        if now != token {
+            let payload = op
+                .parse()
+                .map_err(|_| invalid("unreadable operation payload"))?;
+            let again = Operation {
+                maybe_sent: true,
+                ..op.clone()
+            };
+            return run(integ, &account, &now, core, &again, payload).await;
+        }
+    }
+    first
+}
+
+async fn run(
+    integ: &Integ,
+    account: &Account,
+    token: &Token,
+    core: Option<Arc<CoreClient>>,
+    op: &Operation,
+    payload: OpPayload,
+) -> R<Value> {
+    let s = integ.jira.session(token, Some(&account.meter));
     match payload {
-        OpPayload::MessagePost(m) => post(integ, &s, &account, op, m).await,
-        OpPayload::MessageUpdate(m) => update(integ, &s, &account, m).await,
-        OpPayload::MessageDelete(m) => delete(integ, &s, &account, &m).await,
+        OpPayload::MessagePost(m) => post(integ, &s, account, op, m).await,
+        OpPayload::MessageUpdate(m) => update(integ, &s, account, m).await,
+        OpPayload::MessageDelete(m) => delete(integ, &s, account, &m).await,
         OpPayload::FileFetch(f) => fetch(integ, &s, core, op.op_id, &f).await,
         OpPayload::UserLookup(l) => lookup(integ, &s, &l).await,
-        OpPayload::HistoryRead(h) => crate::history::read(integ, &s, &account, &h).await,
+        OpPayload::HistoryRead(h) => crate::history::read(integ, &s, account, &h).await,
         _ => Err(unsupported()),
     }
 }
@@ -579,7 +610,10 @@ mod tests {
     fn a_download_stays_on_the_configured_server() {
         let server = "https://jira.example.org/jira";
         assert_eq!(
-            download_path(server, "http://elsewhere.example/jira/secure/attachment/1/a%20b.txt"),
+            download_path(
+                server,
+                "http://elsewhere.example/jira/secure/attachment/1/a%20b.txt"
+            ),
             Some("/secure/attachment/1/a%20b.txt".to_owned())
         );
         for bad in [

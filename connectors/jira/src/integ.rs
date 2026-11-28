@@ -215,10 +215,7 @@ impl Dynamic {
 
 /// A project key as JQL and the API take it: nothing that could change the query.
 pub fn is_project_key(key: &str) -> bool {
-    (1..=64).contains(&key.len())
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    (1..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 const MAX_PROJECTS: usize = 50;
@@ -365,10 +362,7 @@ impl Integ {
                 })
                 .unwrap_or_default();
             let projects = projects_of(p);
-            let attached_at = p
-                .attached_at
-                .as_deref()
-                .and_then(crate::model::time);
+            let attached_at = p.attached_at.as_deref().and_then(crate::model::time);
             if let Some(a) = accounts.get(&p.id) {
                 let mut st = lock(&a.state);
                 st.name = name;
@@ -459,9 +453,7 @@ impl Integ {
         if self.absent.get(&key).is_some() {
             return Ok(None);
         }
-        let reply = s
-            .get_q("/rest/api/2/user", &[("username", name)])
-            .await?;
+        let reply = s.get_q("/rest/api/2/user", &[("username", name)]).await?;
         if reply.status == 404 {
             self.absent.put(key, ());
             return Ok(None);
@@ -470,8 +462,8 @@ impl Integ {
             return Err(reply.error());
         }
         let found: User = parse(reply.body)?;
-        let found = (found.name.to_lowercase() == key && found.active != Some(false))
-            .then_some(found);
+        let found =
+            (found.name.to_lowercase() == key && found.active != Some(false)).then_some(found);
         match &found {
             Some(_) => self.users.put(key, found.clone()),
             None => self.absent.put(key, ()),

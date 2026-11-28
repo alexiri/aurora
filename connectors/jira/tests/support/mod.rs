@@ -35,6 +35,9 @@ pub const GROUP: &str = "ops team (restricted)";
 pub const THREAD: &str = "issue:501";
 pub const ROLE_THREAD: &str = "issue:501#visibility:role:Developers";
 
+/// A comment as Jira holds it: author, body, `(type, value)`.
+pub type Stored = (String, String, Option<(String, String)>);
+
 pub struct Options {
     pub config: Value,
     pub credentials: Value,
@@ -90,7 +93,14 @@ pub async fn start(options: Options, seed: impl FnOnce(&FakeJira)) -> T {
             ("Administrators".into(), vec![NM.into()]),
         ];
         st.groups = vec![(GROUP.into(), vec![NM.into(), ANN.into()])];
-        st.add_issue(ISSUE, "OPS-1", PROJECT, "Disk full on node 12", "plain description", ANN);
+        st.add_issue(
+            ISSUE,
+            "OPS-1",
+            PROJECT,
+            "Disk full on node 12",
+            "plain description",
+            ANN,
+        );
         st.add_issue(OTHER, "OPS-2", PROJECT, "Another", "other", ANN);
         st.add_issue(ELSEWHERE, "NET-1", OTHER_PROJECT, "A switch", "net", ANN);
         let token = st.new_token(NM, "attach", options.expires_in);
@@ -274,12 +284,10 @@ impl T {
     /// An operation the core queues and the runtime claims (what the file routes demand).
     pub async fn queued(&self, kind: &str, payload: Value) -> OpResult {
         // As the core does for reads: the operation names the presence.
-        let id = self.h.core.enqueue_for_presence(
-            kind,
-            Some(self.integration),
-            self.presence,
-            payload,
-        );
+        let id =
+            self.h
+                .core
+                .enqueue_for_presence(kind, Some(self.integration), self.presence, payload);
         self.h
             .core
             .wait_result(id, WAIT)
@@ -315,7 +323,7 @@ impl T {
     }
 
     /// The comments of an issue as Jira holds them: `(author, body, visibility)`.
-    pub fn comments(&self, issue: u64) -> Vec<(String, String, Option<(String, String)>)> {
+    pub fn comments(&self, issue: u64) -> Vec<Stored> {
         self.jira
             .state()
             .comments_on(issue)
@@ -330,7 +338,9 @@ impl T {
             .state()
             .requests
             .iter()
-            .filter(|(m, p, _, _)| m == method && p.contains("/comment") && !p.contains("/properties/"))
+            .filter(|(m, p, _, _)| {
+                m == method && p.contains("/comment") && !p.contains("/properties/")
+            })
             .map(|(_, _, _, b)| serde_json::from_str(b).unwrap_or(Value::Null))
             .collect()
     }

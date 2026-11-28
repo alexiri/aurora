@@ -76,9 +76,7 @@ fn tail(s: &str) -> Option<Option<Visibility>> {
 }
 
 fn split_number(s: &str) -> Option<(u64, &str)> {
-    let end = s
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(s.len());
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     Some((number(&s[..end])?, &s[end..]))
 }
 

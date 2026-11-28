@@ -341,9 +341,7 @@ impl JiraConnector {
 /// text format. A private server answers a stranger nothing, which is allowed when
 /// `anonymous`: the account's token is checked the same way later.
 async fn data_center(s: &Session<'_>, anonymous: bool) -> R<()> {
-    let reply = s
-        .raw(Method::GET, "/rest/api/2/serverInfo", None)
-        .await?;
+    let reply = s.raw(Method::GET, "/rest/api/2/serverInfo", None).await?;
     if anonymous && matches!(reply.status, 401 | 403) {
         return Ok(());
     }

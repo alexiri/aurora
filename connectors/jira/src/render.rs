@@ -322,7 +322,8 @@ fn restore(text: &str, kept: &[String]) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + KEPT_OPEN.len_utf8()..];
         let end = after.find(KEPT_CLOSE);
-        if let Some(markup) = end.and_then(|e| after[..e].parse::<usize>().ok().and_then(|i| kept.get(i)))
+        if let Some(markup) =
+            end.and_then(|e| after[..e].parse::<usize>().ok().and_then(|i| kept.get(i)))
         {
             out.push_str(markup);
         }
@@ -372,7 +373,9 @@ fn keep_urls(line: &mut Line) {
         };
         let rest = &text[start..];
         let end = rest
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '[' | ']') || is_private(c))
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '<' | '>' | '[' | ']') || is_private(c)
+            })
             .unwrap_or(rest.len());
         let url = rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '"']);
         if url.len() <= scheme {
@@ -505,15 +508,11 @@ fn escape_citations(text: &str) -> String {
     let mut rest = text;
     while let Some(open) = rest.find("??") {
         let inner = &rest[open + 2..];
-        let close = inner
-            .char_indices()
-            .skip(1)
-            .map(|(i, _)| i)
-            .find(|&i| {
-                inner[i..].starts_with("??")
-                    && !inner.starts_with(char::is_whitespace)
-                    && !inner[..i].ends_with(char::is_whitespace)
-            });
+        let close = inner.char_indices().skip(1).map(|(i, _)| i).find(|&i| {
+            inner[i..].starts_with("??")
+                && !inner.starts_with(char::is_whitespace)
+                && !inner[..i].ends_with(char::is_whitespace)
+        });
         let Some(close) = close else {
             out.push_str(&rest[..open + 2]);
             rest = inner;
@@ -535,9 +534,7 @@ fn escape_line_start(line: String) -> String {
     let lead = line.len() - trimmed.len();
     let head = ["h1.", "h2.", "h3.", "h4.", "h5.", "h6.", "bq."]
         .into_iter()
-        .find(|h| {
-            trimmed.starts_with(h) && trimmed[h.len()..].starts_with(char::is_whitespace)
-        });
+        .find(|h| trimmed.starts_with(h) && trimmed[h.len()..].starts_with(char::is_whitespace));
     match head {
         Some(h) => {
             let dot = lead + h.len() - 1;
@@ -641,7 +638,10 @@ impl Writer<'_> {
 
     fn code_span(&self, code: &str, around: Around) -> String {
         let words = fill_tokens(code, &self.tokens, Named::words);
-        let chars: Vec<char> = defuse_backslashes(&words).replace('\n', " ").chars().collect();
+        let chars: Vec<char> = defuse_backslashes(&words)
+            .replace('\n', " ")
+            .chars()
+            .collect();
         let mut body = String::from("{{");
         for (i, &c) in chars.iter().enumerate() {
             // The last character is followed by the closing braces.
@@ -655,14 +655,7 @@ impl Writer<'_> {
         body
     }
 
-    fn link(
-        &self,
-        node: &Node<'_>,
-        dest: &str,
-        kind: LinkType,
-        line: &mut Line,
-        around: Around,
-    ) {
+    fn link(&self, node: &Node<'_>, dest: &str, kind: LinkType, line: &mut Line, around: Around) {
         let dest = fill_tokens(dest, &self.tokens, Named::words);
         let dest = if kind == LinkType::Email {
             format!("mailto:{dest}")
@@ -717,7 +710,9 @@ impl Writer<'_> {
         while let Some(start) = rest.find(TOKEN_OPEN) {
             let (before, from) = rest.split_at(start);
             parts.text.push_str(before);
-            let end = from.find(TOKEN_CLOSE).map_or(from.len(), |e| e + TOKEN_CLOSE.len_utf8());
+            let end = from
+                .find(TOKEN_CLOSE)
+                .map_or(from.len(), |e| e + TOKEN_CLOSE.len_utf8());
             let markup = fill_tokens(&from[..end], &self.tokens, |t| match &t.text {
                 Ok(user) if !around.label => format!("[~{user}]"),
                 _ => escape_plain(&t.words()),
@@ -979,11 +974,7 @@ pub fn convert(neutral: &str, lk: &Lookups) -> String {
 pub fn render_text(neutral: &str, lk: &Lookups) -> String {
     let out = convert(neutral, lk);
     let mut allowed = lk.allowed.clone();
-    allowed.extend(
-        lk.users
-            .values()
-            .map(|u| (u.to_lowercase(), u.clone())),
-    );
+    allowed.extend(lk.users.values().map(|u| (u.to_lowercase(), u.clone())));
     if is_safe(&out, &allowed) {
         return out;
     }
@@ -1134,10 +1125,7 @@ fn safe_link(parts: &[String], allowed: &BTreeMap<String, String>) -> bool {
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '{' | '}' | '\\' | '!'));
     // A label holds text and monospace only.
-    url_ok
-        && label.is_none_or(|l| {
-            safe_line(&l.chars().collect::<Vec<_>>(), &BTreeMap::new())
-        })
+    url_ok && label.is_none_or(|l| safe_line(&l.chars().collect::<Vec<_>>(), &BTreeMap::new()))
 }
 
 // ------------------------------------------------------------ content

@@ -65,7 +65,13 @@ async fn long_answers_are_several_comments() {
     let t = start(Options::default(), |_| {}).await;
     let part = "a".repeat(29_000);
     for _ in 0..2 {
-        data(&t.op("message.post", t.post(THREAD, json!({"content": {"text": part}}))).await);
+        data(
+            &t.op(
+                "message.post",
+                t.post(THREAD, json!({"content": {"text": part}})),
+            )
+            .await,
+        );
     }
     assert_eq!(t.comments(ISSUE).len(), 2);
     t.finish().await;
@@ -99,7 +105,11 @@ async fn the_working_placeholder_becomes_the_answer_with_its_restriction() {
         assert_eq!(comment.2, role(), "the edit keeps the restriction");
     }
     for body in t.sent_bodies("PUT") {
-        assert_eq!(body["visibility"], json!({"type": "role", "value": ROLE}), "{body}");
+        assert_eq!(
+            body["visibility"],
+            json!({"type": "role", "value": ROLE}),
+            "{body}"
+        );
     }
     // The placeholder is deleted: the core posts anew, restricted again.
     data(
@@ -119,7 +129,11 @@ async fn the_working_placeholder_becomes_the_answer_with_its_restriction() {
         )
         .await;
     data(&again);
-    assert!(t.comments(ISSUE).iter().all(|c| c.2 == role()), "{:?}", t.comments(ISSUE));
+    assert!(
+        t.comments(ISSUE).iter().all(|c| c.2 == role()),
+        "{:?}",
+        t.comments(ISSUE)
+    );
     t.finish().await;
 }
 
@@ -128,10 +142,12 @@ async fn the_working_placeholder_becomes_the_answer_with_its_restriction() {
 #[tokio::test]
 async fn a_comment_whose_restriction_changed_takes_no_edit() {
     let t = start(Options::default(), |_| {}).await;
-    let placeholder = data(&t.op("message.post", t.post(ROLE_THREAD, json!({}))).await)["message_ref"]
-        .clone();
+    let placeholder =
+        data(&t.op("message.post", t.post(ROLE_THREAD, json!({}))).await)["message_ref"].clone();
     t.jira.state().comments[0].visibility = None;
-    let r = t.op("message.update", t.update(&placeholder, "the secret")).await;
+    let r = t
+        .op("message.update", t.update(&placeholder, "the secret"))
+        .await;
     assert_eq!(failed(&r), ErrorCode::Forbidden);
     assert_eq!(t.comments(ISSUE)[0].1, "the answer");
     assert!(t.sent_bodies("PUT").is_empty());
@@ -186,10 +202,12 @@ async fn a_comment_stored_without_its_restriction_is_deleted() {
     assert!(t.comments(ISSUE).is_empty());
     // An edit that comes back open is deleted.
     t.jira.state().ignores_visibility = false;
-    let made = data(&t.op("message.post", t.post(ROLE_THREAD, json!({}))).await)["message_ref"]
-        .clone();
+    let made =
+        data(&t.op("message.post", t.post(ROLE_THREAD, json!({}))).await)["message_ref"].clone();
     t.jira.state().ignores_visibility = true;
-    let r = t.op("message.update", t.update(&made, "more secrets")).await;
+    let r = t
+        .op("message.update", t.update(&made, "more secrets"))
+        .await;
     assert_eq!(failed(&r), ErrorCode::Forbidden);
     assert!(t.comments(ISSUE).is_empty(), "{:?}", t.comments(ISSUE));
     t.finish().await;
@@ -201,7 +219,13 @@ async fn a_comment_stored_without_its_restriction_is_deleted() {
 async fn a_400_on_a_comment_is_invalid_and_never_retried() {
     let t = start(Options::default(), |_| {}).await;
     for (body, thread) in [
-        (errors(&[], json!({"comment": "The entered text is too long. It exceeds the allowed limit of 32767 characters."})), THREAD),
+        (
+            errors(
+                &[],
+                json!({"comment": "The entered text is too long. It exceeds the allowed limit of 32767 characters."}),
+            ),
+            THREAD,
+        ),
         (json!("anything"), ROLE_THREAD),
     ] {
         t.jira.state().fail("POST", "/comment", 400, body, 5);
@@ -275,8 +299,11 @@ async fn reply_to_must_be_of_the_conversation_still_there_and_restricted_as_it_i
     }
     // A description tag is answered on the public thread.
     data(
-        &t.op("message.post", t.post(THREAD, json!({"reply_to": "issue:501"})))
-            .await,
+        &t.op(
+            "message.post",
+            t.post(THREAD, json!({"reply_to": "issue:501"})),
+        )
+        .await,
     );
     t.finish().await;
 }
@@ -299,7 +326,10 @@ async fn an_issue_of_another_project_is_refused_and_a_moved_one_is_found() {
 #[tokio::test]
 async fn a_reclaimed_post_is_not_posted_twice() {
     for no_properties in [false, true] {
-        let t = start(Options::default(), |j| j.state().no_properties = no_properties).await;
+        let t = start(Options::default(), |j| {
+            j.state().no_properties = no_properties
+        })
+        .await;
         let marker = Uuid::now_v7().to_string();
         let post = t.post(THREAD, json!({"op_marker": marker}));
         let first = data(&t.op("message.post", post.clone()).await);
@@ -352,7 +382,10 @@ async fn only_the_agents_own_comments_are_changed() {
         .op("message.update", t.update(&json!("issue:501"), "x"))
         .await;
     assert_eq!(failed(&r), ErrorCode::Invalid);
-    assert_eq!(t.comments(ISSUE), [(ANN.to_owned(), "mine".to_owned(), None)]);
+    assert_eq!(
+        t.comments(ISSUE),
+        [(ANN.to_owned(), "mine".to_owned(), None)]
+    );
     t.finish().await;
 }
 
@@ -367,7 +400,10 @@ async fn files_are_not_attached_and_the_answer_says_so() {
             .await,
     );
     let body = t.comments(ISSUE)[0].1.clone();
-    assert!(body.starts_with("the answer\n\n_A file is not attached here"), "{body}");
+    assert!(
+        body.starts_with("the answer\n\n_A file is not attached here"),
+        "{body}"
+    );
     assert_eq!(t.jira.state().count("POST", "/attachments"), 0);
     t.finish().await;
 }
@@ -387,12 +423,22 @@ async fn an_operation_acts_only_as_a_served_unpaused_presence() {
         .await;
     assert_eq!(failed(&r), ErrorCode::Invalid);
     for (kind, payload) in [
-        ("reaction.add", json!({"space_ref": "10000", "message_ref": "issue:501",
-            "sender": {"presence_id": t.presence}, "emoji": "eyes"})),
+        (
+            "reaction.add",
+            json!({"space_ref": "10000", "message_ref": "issue:501",
+            "sender": {"presence_id": t.presence}, "emoji": "eyes"}),
+        ),
         ("spaces.list", json!({"limit": 5})),
-        ("status.set", json!({"space_ref": "10000", "sender": {"presence_id": t.presence}})),
+        (
+            "status.set",
+            json!({"space_ref": "10000", "sender": {"presence_id": t.presence}}),
+        ),
     ] {
-        assert_eq!(failed(&t.op(kind, payload).await), ErrorCode::Unsupported, "{kind}");
+        assert_eq!(
+            failed(&t.op(kind, payload).await),
+            ErrorCode::Unsupported,
+            "{kind}"
+        );
     }
     // Paused: the core serves the presence without credentials.
     let mut paused = presence_of(t.presence, t.integration, t.connection, "x", 1);
@@ -437,7 +483,9 @@ async fn jira_errors_map_to_the_neutral_codes() {
         (500, ErrorCode::Unavailable, None),
         (400, ErrorCode::Invalid, None),
     ] {
-        t.jira.state().fail("POST", "/comment", status, Value::Null, 1);
+        t.jira
+            .state()
+            .fail("POST", "/comment", status, Value::Null, 1);
         let r = t.op("message.post", t.post(THREAD, json!({}))).await;
         assert_eq!(failed(&r), code, "{status}");
         assert_eq!(r.error.unwrap().retry_after_secs, retry, "{status}");
@@ -466,14 +514,25 @@ async fn history_is_the_description_then_the_comments_at_most_twenty() {
     }
     let got = texts(&t.op("history.read", t.history(THREAD, json!({}))).await);
     assert_eq!(got.len(), 20);
-    assert_eq!(got[0], ("issue:501".to_owned(), "plain description".to_owned()));
+    assert_eq!(
+        got[0],
+        ("issue:501".to_owned(), "plain description".to_owned())
+    );
     // Mentions read as names; typed neutral tokens are broken.
     assert_eq!(got[19].1, "c24 @ann <\u{200B}@user:x>");
     assert_eq!(got[1].1, "c6 @ann <\u{200B}@user:x>");
-    let r = t.op("history.read", t.history(THREAD, json!({"limit": 3}))).await;
+    let r = t
+        .op("history.read", t.history(THREAD, json!({"limit": 3})))
+        .await;
     assert_eq!(texts(&r).len(), 3);
     // Only what is between `after` and `before`; before a description tag there is nothing.
-    let all: Vec<u64> = t.jira.state().comments_on(ISSUE).iter().map(|c| c.id).collect();
+    let all: Vec<u64> = t
+        .jira
+        .state()
+        .comments_on(ISSUE)
+        .iter()
+        .map(|c| c.id)
+        .collect();
     let r = t
         .op(
             "history.read",
@@ -485,7 +544,10 @@ async fn history_is_the_description_then_the_comments_at_most_twenty() {
         .await;
     assert_eq!(texts(&r).len(), 2);
     let r = t
-        .op("history.read", t.history(THREAD, json!({"before": "issue:501"})))
+        .op(
+            "history.read",
+            t.history(THREAD, json!({"before": "issue:501"})),
+        )
         .await;
     assert_eq!(texts(&r).len(), 1);
     let mut elsewhere = t.history(THREAD, json!({}));
@@ -506,7 +568,12 @@ async fn restricted_context_never_leaves_its_own_conversation() {
         let mut st = t.jira.state();
         let open = st.comment(ISSUE, BOB, "open words");
         st.comment_visible(ISSUE, BOB, "role-only canary", Some(("role", ROLE)));
-        st.comment_visible(ISSUE, BOB, "admin-only canary", Some(("role", "Administrators")));
+        st.comment_visible(
+            ISSUE,
+            BOB,
+            "admin-only canary",
+            Some(("role", "Administrators")),
+        );
         let secret_tag =
             st.comment_visible(ISSUE, ANN, "[~nm] secret question", Some(("role", ROLE)));
         let ours = st.comment_visible(ISSUE, BOB, "group-only canary", Some(("group", GROUP)));
@@ -523,7 +590,10 @@ async fn restricted_context_never_leaves_its_own_conversation() {
         .await;
     let got = texts(&r);
     let bodies: Vec<&str> = got.iter().map(|g| g.1.as_str()).collect();
-    assert_eq!(bodies, ["plain description", "open words", "role-only canary"]);
+    assert_eq!(
+        bodies,
+        ["plain description", "open words", "role-only canary"]
+    );
     assert_eq!(got[0].0, ROLE_THREAD);
     assert_eq!(got[1].0, format!("comment:501:{open}"));
     // The public conversation, whatever its tag: no restricted comment at all.
@@ -534,7 +604,10 @@ async fn restricted_context_never_leaves_its_own_conversation() {
     ] {
         let r = t.op("history.read", t.history(THREAD, extra)).await;
         for (reference, text) in texts(&r) {
-            assert!(!text.contains("canary") && !text.contains("secret"), "{text}");
+            assert!(
+                !text.contains("canary") && !text.contains("secret"),
+                "{text}"
+            );
             assert!(!reference.contains("#visibility"), "{reference}");
         }
     }
@@ -546,7 +619,9 @@ async fn restricted_context_never_leaves_its_own_conversation() {
         json!({"before": format!("comment:501:{ours}")}),
         json!({"before": "comment:501:999999#visibility:role:Developers"}),
     ] {
-        let r = t.op("history.read", t.history(ROLE_THREAD, extra.clone())).await;
+        let r = t
+            .op("history.read", t.history(ROLE_THREAD, extra.clone()))
+            .await;
         for (_, text) in texts(&r) {
             assert!(!text.contains("canary"), "{extra}: {text}");
         }
@@ -562,7 +637,10 @@ async fn users_are_looked_up_by_name_or_searched() {
     let r = data(&t.op("user.lookup", json!({"user_ref": "ann"})).await);
     assert_eq!(r["users"][0]["handle"], "@ann");
     assert_eq!(r["users"][0]["display_name"], "Ann Smith");
-    let r = data(&t.op("user.lookup", json!({"query": "@b", "limit": 5})).await);
+    let r = data(
+        &t.op("user.lookup", json!({"query": "@b", "limit": 5}))
+            .await,
+    );
     assert_eq!(r["users"][0]["ref"], "bob");
     let r = t.op("user.lookup", json!({"user_ref": "nobody"})).await;
     assert_eq!(failed(&r), ErrorCode::NotFound);
@@ -580,7 +658,10 @@ async fn a_name_jira_cannot_resolve_stays_words() {
         )
         .await,
     );
-    assert_eq!(t.comments(ISSUE)[0].1, "[~ann]\n\n@bob \\[unknown user\\] look");
+    assert_eq!(
+        t.comments(ISSUE)[0].1,
+        "[~ann]\n\n@bob \\[unknown user\\] look"
+    );
     t.finish().await;
 }
 
@@ -592,13 +673,19 @@ async fn an_attachment_is_fetched_with_the_token_from_the_configured_server() {
     })
     .await;
     let r = data(
-        &t.queued("file.fetch", json!({"file_ref": "attachment:900", "max_bytes": 100}))
-            .await,
+        &t.queued(
+            "file.fetch",
+            json!({"file_ref": "attachment:900", "max_bytes": 100}),
+        )
+        .await,
     );
     assert_eq!(r["upload_url_used"], true);
     assert_eq!(&t.h.core.uploads()[0].bytes[..], b"hello log");
     let r = t
-        .queued("file.fetch", json!({"file_ref": "attachment:900", "max_bytes": 3}))
+        .queued(
+            "file.fetch",
+            json!({"file_ref": "attachment:900", "max_bytes": 3}),
+        )
         .await;
     assert_eq!(failed(&r), ErrorCode::TooLarge);
     for bad in ["attachment:../x", "upload:1:2:3", "attachment:"] {
@@ -627,7 +714,10 @@ async fn validation_names_the_account_and_offers_its_projects() {
         .validate(validate_op(config.clone(), None, false))
         .await
         .unwrap();
-    assert_eq!(r, json!({"tenant_ref": SERVER, "tenant_label": "tracker.test"}));
+    assert_eq!(
+        r,
+        json!({"tenant_ref": SERVER, "tenant_label": "tracker.test"})
+    );
     let r = t
         .connector
         .validate(validate_op(config.clone(), Some(&t.token), false))
@@ -636,7 +726,12 @@ async fn validation_names_the_account_and_offers_its_projects() {
     assert_eq!(r["presence"]["platform_user_ref"], NM);
     assert_eq!(r["presence"]["handle"], "@nm");
     assert_eq!(r["presence"]["display_name"], "Night Manager");
-    assert!(r["presence"]["token_expires_at"].as_str().unwrap().starts_with("2027-06-1"));
+    assert!(
+        r["presence"]["token_expires_at"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-06-1")
+    );
     assert!(r.get("choices").is_none());
     let r = t
         .connector
@@ -657,7 +752,10 @@ async fn validation_names_the_account_and_offers_its_projects() {
         .await;
     assert_eq!(r.unwrap_err().code, ErrorCode::CredentialDead);
     for (kind, message) in [
-        ("Cloud", "This is Jira Cloud. Only Jira Data Center is supported for now."),
+        (
+            "Cloud",
+            "This is Jira Cloud. Only Jira Data Center is supported for now.",
+        ),
         ("Other", "This address does not answer as Jira Data Center."),
     ] {
         t.jira.state().deployment_type = Some(kind.into());
@@ -707,7 +805,10 @@ async fn the_base_path_is_kept() {
     assert_eq!(r["tenant_label"], "tracker.test/jira");
     let paths = jira.paths().await;
     assert!(!paths.is_empty());
-    assert!(paths.iter().all(|p| p.starts_with("/jira/rest/")), "{paths:?}");
+    assert!(
+        paths.iter().all(|p| p.starts_with("/jira/rest/")),
+        "{paths:?}"
+    );
 }
 
 /// docs/27 §Manifest, as the core reads it.
@@ -735,7 +836,10 @@ fn the_manifest_declares_a_tracker_with_flat_comments() {
     // The core reads the presence fields strictly: one unknown key loses all of them, and
     // then `projects` could not be set.
     let fields: Vec<aurora_registry::manifest::FormField> = serde_json::from_value(
-        m.presence_setup.pointer("/dedicated/fields").unwrap().clone(),
+        m.presence_setup
+            .pointer("/dedicated/fields")
+            .unwrap()
+            .clone(),
     )
     .expect("the core reads the presence fields");
     assert!(fields.iter().any(|f| f.name == "projects"));

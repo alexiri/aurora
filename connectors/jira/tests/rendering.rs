@@ -58,7 +58,10 @@ fn every_macro_opener_is_escaped() {
         ("{html}<b>x</b>{html}", r"\{html\}<b>x</b>\{html\}"),
         ("{include:OPS}", r"\{include:OPS\}"),
         ("{jira:key=OPS-1}", r"\{jira:key=OPS-1\}"),
-        ("{panel:title=Pay here}x{panel}", r"\{panel:title=Pay here\}x\{panel\}"),
+        (
+            "{panel:title=Pay here}x{panel}",
+            r"\{panel:title=Pay here\}x\{panel\}",
+        ),
         ("{color:red}x{color}", r"\{color:red\}x\{color\}"),
         ("{anchor:top}", r"\{anchor:top\}"),
         ("{quote}", r"\{quote\}"),
@@ -99,7 +102,10 @@ fn a_backslash_never_unescapes_what_follows() {
 fn a_code_span_cannot_mention_or_show_an_image() {
     for (source, want) in [
         ("`[~bob]`", r"{{\[~bob\]}}"),
-        ("`!http://evil.example/p.png!`", r"{{\!http://evil.example/p.png\!}}"),
+        (
+            "`!http://evil.example/p.png!`",
+            r"{{\!http://evil.example/p.png\!}}",
+        ),
         ("`a}}[~bob]`", r"{{a\}\}\[~bob\]}}"),
         ("`@ann`", "{{@ann}}"),
     ] {
@@ -165,7 +171,10 @@ fn mentions_only_for_allowed_names() {
 fn neutral_tokens_become_mentions_only_when_known() {
     let mut lk = lk();
     lk.spaces.insert("10000".into(), "OPS".into());
-    let got = render::render_text("<@user:ann> and <@bot:ann>, <@user:zed> in <#space:10000> <@here>", &lk);
+    let got = render::render_text(
+        "<@user:ann> and <@bot:ann>, <@user:zed> in <#space:10000> <@here>",
+        &lk,
+    );
     assert_eq!(got, r"[~ann] and [~ann], \[unknown user\] in OPS @here");
     // Inside code a token is only words.
     let got = render::render_text("`<@user:ann>`", &lk);
@@ -289,7 +298,10 @@ fn the_plain_text_fallback_keeps_nothing_live() {
         "<@user:ann> <@here>",
     ] {
         let got = render::plain(source);
-        assert!(render::is_safe(&got, &BTreeMap::new()), "{source} → {got:?}");
+        assert!(
+            render::is_safe(&got, &BTreeMap::new()),
+            "{source} → {got:?}"
+        );
     }
 }
 
@@ -298,8 +310,28 @@ fn the_plain_text_fallback_keeps_nothing_live() {
 #[test]
 fn no_combination_of_dangerous_fragments_gets_through() {
     const PIECES: [&str; 22] = [
-        "{", "}", "[", "]", "~bob", "!", "|", "\\", "`", "```\n", "> ", "- ", "# ", "{quote}",
-        "{noformat}", "{code}", "{{", "}}", "@ann", "https://e.org/", "\n", " ",
+        "{",
+        "}",
+        "[",
+        "]",
+        "~bob",
+        "!",
+        "|",
+        "\\",
+        "`",
+        "```\n",
+        "> ",
+        "- ",
+        "# ",
+        "{quote}",
+        "{noformat}",
+        "{code}",
+        "{{",
+        "}}",
+        "@ann",
+        "https://e.org/",
+        "\n",
+        " ",
     ];
     let mut checked = 0;
     for a in PIECES {

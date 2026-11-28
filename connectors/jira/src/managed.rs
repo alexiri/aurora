@@ -18,9 +18,7 @@ pub const TYPE_ID: &str = "jira";
 
 /// The manifest this type announces to the core (with `instance_setup`).
 pub fn manifest() -> ConnectorManifest {
-    JiraConnector::new(Settings::default())
-        .managed()
-        .manifest()
+    JiraConnector::new(Settings::default()).managed().manifest()
 }
 
 /// Builds the [`Settings`] from an assignment. Errors name the setting, never a value.

@@ -166,10 +166,15 @@ async fn cycle(
             };
     }
     let slow_or = |slowed: &Option<Duration>| slowed.map_or(Next::after(base), Next::held);
+    let used = account.token();
     match poll_once(integ, account).await {
         Ok(over) => {
             pace(integ, account, slowed, over, base).await;
             slow_or(slowed)
+        }
+        // A rotation deleted the token this poll began with: poll again with the new one.
+        Err(e) if e.code == ErrorCode::CredentialDead && account.token() != used => {
+            Next::after(Duration::ZERO)
         }
         Err(e) if e.code == ErrorCode::CredentialDead => {
             dead(integ, account).await;
@@ -443,12 +448,7 @@ impl Poll<'_> {
 
     /// The issues of one search, oldest change first. A project the account cannot browse
     /// fails the whole query on Jira, so the query is retried without it.
-    async fn search(
-        &self,
-        jql: &str,
-        fields: &str,
-        start: usize,
-    ) -> R<(usize, Vec<Issue>)> {
+    async fn search(&self, jql: &str, fields: &str, start: usize) -> R<(usize, Vec<Issue>)> {
         let start = start.to_string();
         let reply = self
             .s
@@ -492,7 +492,11 @@ impl Poll<'_> {
     async fn mentions(&self, projects: &[String], since: DateTime<Utc>) -> R<Side> {
         let mut keys: Vec<String> = {
             let hidden = &lock(&self.account.memory).hidden;
-            projects.iter().filter(|k| !hidden.contains(k)).cloned().collect()
+            projects
+                .iter()
+                .filter(|k| !hidden.contains(k))
+                .cloned()
+                .collect()
         };
         let date = jql_date(since, self.me.time_zone.as_deref());
         let mut side = Side {
@@ -578,7 +582,12 @@ impl Poll<'_> {
                 }
             }
             Ok((false, _)) => done = false,
-            Err(e) if matches!(e.code, ErrorCode::CredentialDead | ErrorCode::RateLimited | ErrorCode::Unavailable) => {
+            Err(e)
+                if matches!(
+                    e.code,
+                    ErrorCode::CredentialDead | ErrorCode::RateLimited | ErrorCode::Unavailable
+                ) =>
+            {
                 return Err(e);
             }
             // The issue's comments cannot be read at all: it must not hold up the others.
@@ -681,7 +690,11 @@ impl Poll<'_> {
             .s
             .get_q(
                 &format!("/rest/api/2/issue/{id}/comment"),
-                &[("orderBy", "-created"), ("maxResults", &max), ("startAt", "0")],
+                &[
+                    ("orderBy", "-created"),
+                    ("maxResults", &max),
+                    ("startAt", "0"),
+                ],
             )
             .await?;
         if !reply.ok() {
@@ -842,7 +855,11 @@ impl Poll<'_> {
             .iter()
             .any(|h| h.items.iter().any(|i| i.field == "assignee"));
         if never_changed
-            && issue.fields.assignee.as_ref().is_some_and(|a| a.is(&self.me))
+            && issue
+                .fields
+                .assignee
+                .as_ref()
+                .is_some_and(|a| a.is(&self.me))
             && let Some(at) = self.recent(model::time(&issue.fields.created), since)
             && let Some(by) = issue.fields.creator.as_ref().filter(|c| !c.is(&self.me))
         {
