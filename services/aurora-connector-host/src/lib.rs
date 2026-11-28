@@ -8,5 +8,5 @@ pub mod host;
 
 /// The compiled-in types, their signing and the test-type key.
 pub use aurora_connectors_builtin as catalogue;
-pub use aurora_connectors_builtin::{Built, CompiledType, compiled, signing};
+pub use aurora_connectors_builtin::{Built, CompiledType, compiled, select, signing};
 pub use host::{Host, HostConfig};

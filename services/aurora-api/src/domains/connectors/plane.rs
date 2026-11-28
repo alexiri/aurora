@@ -373,7 +373,7 @@ async fn do_config(
         "p": presences.iter().map(|p| serde_json::json!([
             p.id, p.integration_id, p.mode, p.platform_user_ref, p.handle, p.credentials_ref,
             p.credentials_version, p.status, p.agent_id, p.agent_handle, p.agent_name,
-            p.agent_avatar_public_key]))
+            p.agent_avatar_public_key, p.attached_at]))
             .collect::<Vec<_>>(),
         "b": bindings.iter().map(|b| serde_json::json!([
             b.id, b.integration_id, b.space_ref, b.agent_id, b.listen, b.followups_need_mention]))
@@ -481,6 +481,10 @@ async fn do_config(
             status_reason,
             connection_id: p.connection_id,
             setup: p.setup.clone(),
+            attached_at: Some(
+                p.attached_at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            ),
         });
     }
     for b in bindings

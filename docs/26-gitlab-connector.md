@@ -13,15 +13,16 @@ same issue or merge request continues the same conversation. There is no shared 
 is the agent's own account, and its token is the agent's GitLab app connection (D-494).
 
 **Supported GitLab versions: those with the to-do and self-rotation APIs used below** (the version
-that added `POST /personal_access_tokens/self/rotate` is not stated in GitLab's API docs *(verify)*;
-an older server works without automatic renewal). **gitlab.cern.ch runs GitLab 19.5.9-ee** (revision
-`af63f84bf70`, as reported by the server's built-in MCP endpoint on 2026-11-28). The API facts below
-cite the public GitLab docs read on 2026-11-28. Items marked *(verify)* were not confirmed there.
-**P6-PING-2 checks them once against a throwaway GitLab CE container** (D-519(i): pinned by digest,
-run through `scripts/dev/heavy.sh` on the lane's own label, removed with its volumes afterwards) and
-records each answer here with the date and the CE version. What CE cannot answer (a paid-tier
-feature such as group webhooks) is recorded as such. The owner's first real use on gitlab.cern.ch is
-the live check of everything else.
+that added `POST /personal_access_tokens/self/rotate` is not stated in GitLab's API docs; an older
+server answers `404` and works without automatic renewal). **gitlab.cern.ch runs GitLab 19.5.9-ee**
+(revision `af63f84bf70`, as reported by the server's built-in MCP endpoint on 2026-11-28). The API
+facts below cite the public GitLab docs read on 2026-11-28. Those the docs did not settle were
+**checked on 2026-11-28 against a throwaway GitLab CE 19.5.9** (revision `8e69393a673`, image
+`docker.io/gitlab/gitlab-ce@sha256:401d34250d131ea41a424ea2642ace099936c74c08bfec146debac4b35ec8a6c`,
+tag `19.5.9-ce.0`; D-519(i): run through `scripts/dev/heavy.sh` on the lane's own name, label and
+volumes, removed with them afterwards). Each such answer is marked **(CE 19.5.9)**. The check is
+`connectors/gitlab/tests/live_ce.rs` (ignored; not a CI job). What CE could not show is listed under
+§Not checkable on CE; the owner's first real use on gitlab.cern.ch is the live check of it.
 
 ## Manifest
 
@@ -51,6 +52,9 @@ the live check of everything else.
 }
 ```
 
+The fields are form-field objects (`09 §3.4`): `presence_setup.dedicated.fields` is one `secret`
+field `token` (the core keeps it in the connection, never in the presence's `setup`).
+
 - `open_spaces`: anyone who can read an issue or merge request can comment on it, so the item is the
   thread, the description comes first in history, and no narration cards are posted (`13 §4.5`).
 - `doorbell` (`13 §3`, `§5.13`): the optional webhook's path below the connector's public address.
@@ -77,7 +81,11 @@ the live check of everything else.
 | `poll_seconds` | number, default 30, 15–3600 | how often each presence's to-do list is read |
 | `rotate_days_before` | number, default 30, 1–180, `advanced` | renew a token when its expiry is fewer than this many days away |
 | `token_lifetime_days` | number, default 365, 1–3650, `advanced` | the new token's lifetime, capped by the server (GitLab's default maximum is 365 days, docs.gitlab.com/user/profile/personal_access_tokens) |
-| `doorbell_secret` | `generated_secret`, `advanced` | the `X-Gitlab-Token` value of an optional webhook (below) |
+| `doorbell_secret` | `generated_secret`, `advanced` | the `X-Gitlab-Token` value of an optional webhook (below). The core generates it (FIX-300) and stores it sealed as an integration **credential**; the connector reads `credentials.doorbell_secret` only, never `config` |
+
+The platform address rules are `20 §Transport`'s: only public addresses unless the operator sets
+`AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` on the connector host; `AURORA_TLS_EXTRA_CA_BUNDLE` is
+trusted; what the server answers is never echoed into an error.
 
 `sso_username_autolink` (boolean, default `false`) and `identity_provider` (an OIDC provider id) are
 **not** connector fields: they are core-owned integration settings edited by org owners and admins
@@ -96,8 +104,9 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
   itself (docs.gitlab.com/api/personal_access_tokens: "rotate" accepts a token with `api` or
   `self_rotate`).
 - The account should be a regular user or a GitLab service account. Group and project access tokens
-  create bot users; whether a bot user or a service account gets to-dos when it is mentioned is not
-  in GitLab's docs *(verify)*, so they are not the documented path.
+  create bot users. **(CE 19.5.9)** Both a project access token's bot user and a service account get
+  to-dos when they are mentioned (CE has service accounts). A regular user or a service account stays
+  the documented path: a bot user's token belongs to the project and its name is generated.
 - `credentials.validate` for a presence (`credentials: { token }`):
   - `GET /api/v4/user` → `id` (`platform_user_ref`), `username` (the handle), `name`, `bot`;
   - `GET /api/v4/personal_access_tokens/self` → `scopes`, `expires_at`, `active`.
@@ -124,24 +133,49 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
   ```
 
   The answer carries the new token and its `expires_at`. GitLab makes the old token inactive at once
-  (docs.gitlab.com/api/personal_access_tokens). Without `expires_at` the new token gets one week when
-  the server requires an expiry, so the connector always sends it. A server that caps the lifetime
-  answers `400`; the connector then retries once with the server's maximum read from the error
-  *(verify the error shape)*, else reports `renewal: "manual"`, `reason: "refused"`.
+  **(CE 19.5.9: the old token answers `401 invalid_token`)**. Without `expires_at` the new token gets
+  one week **(CE 19.5.9)**, so the connector always sends it. A lifetime past the server's maximum
+  answers **(CE 19.5.9)** `400 {"message": "400 Bad request - Expiration date must be before
+  <date>"}`, and the old token stays active. That date is itself accepted (it is the latest allowed:
+  365 days from today by default), so the connector retries once with it, else reports
+  `renewal: "manual"`, `reason: "refused"`. A `read_api` token may read its own expiry but rotating
+  it answers `403 insufficient_scope` **(CE 19.5.9)**. The check runs with a presence's first poll
+  and then once a day.
+- **Before rotating** the connector reads `GET /api/v4/user`; when its username is no longer the
+  presence's handle (renamed since the attach) it does **not** rotate and reports `renewal:
+  "manual"`, `reason: "failed"` with the current `expires_at`.
 - The connector **keeps the new token in memory**, uses it at once, and writes it back
   (`POST /v1/connector/credentials`, target `{ connection_id }`, `expected_version` = the version it
-  holds, `credentials: { token }`, `expires_at`). It retries `unavailable` with backoff until the
-  write-back is stored.
-- **A compare-and-set conflict** (`409 stale_version`: a person replaced the token meanwhile): the
-  connector revokes the token it made (`DELETE /api/v4/personal_access_tokens/self`, authenticated
-  with that token) and takes the stored one from its next config.
+  holds, `credentials: { token }`, `expires_at`). It is never discarded before the write-back answers
+  `200` or `409`: every other answer is retried with backoff (`503 credential_check_failed`
+  included). A refused token (`422`, for example `presence_account_mismatch` after a rename in
+  between) is retried once a day, and at once reported `renewal: "manual"`, `reason:
+  "unsaved_rotation"` with the **stored** token's real `expires_at` (C-1187), once. Nothing is rotated
+  while a rotation is under way or unsaved.
+- The unsaved token is kept **for the whole connector host**, by connection, not in the open
+  integration: losing the lease, reopening the integration or restarting the connector (changed
+  settings) keeps it, and whoever serves the connection next uses it and goes on with the write-back,
+  until `200` or `409`. The rotate request runs as its own task, so an answer that arrives after the
+  integration closed is still kept. A `401` is not reported while the rotate answer is awaited.
+- **A connection dropped in the middle of the rotate request** loses the new token, by design:
+  GitLab may have rotated already, no answer arrives to keep, and the old token is inactive. It ends
+  as a lost token below.
+- **A compare-and-set conflict** (`409 stale_version`): the connector waits until its configuration
+  shows which token is stored. If it is the one it made (an earlier attempt was stored and its answer
+  lost), nothing happens. Otherwise a person's token wins: the connector revokes the token it made
+  (`DELETE /api/v4/personal_access_tokens/self`, authenticated with that token, `204` **(CE
+  19.5.9)**) and takes the stored one.
 - **No rotation**: a server without the rotate route (`404`), a `403`, or a token whose scopes lack `api`: the connector
   reports `renewal: "manual"` with `reason` `not_supported`, `refused` or `missing_scope`. A token with
   no expiry reports `no_expiry` and is never rotated.
-- **A lost token.** If the host dies between the rotate and the stored write-back, the new token is
+- **A lost token.** If the host **process** dies between the rotate and the stored write-back, the new token is
   gone and the old one is already inactive. The next poll answers `401`: the presence goes `disabled`
   (`credential_dead`) and the owners are told to replace the token (`13 §5.13`). The window is one
   request long, at most once a year per account.
+- **A dead token.** A `401` must persist for 40 seconds (longer than a config poll, so a person's
+  Replace arrives first) before the connector sends `presence.removed` (`token_revoked`, event id
+  `presence-removed:<integration id>:<presence id>:<credentials version>`) and stops polling that
+  presence until its credentials change.
 
 ## Receiving: the agent account's to-do list
 
@@ -162,46 +196,84 @@ To-do fields used (docs.gitlab.com/api/todos): `id`, `project`, `author`, `actio
 | `review_requested` | `item.addressed` `review_requested` | `author` |
 | `approval_required`, `added_approver` (D-519(h); both are documented action names) | `item.addressed` `approval_requested` | `author` |
 | `review_submitted` (documented; someone reviewed the agent's merge request) | `item.addressed` `review_submitted` | `author` |
-| `review_approved`, `review_changes_requested` (documented as added in 19.6 behind a flag *(verify)*) | `item.addressed` `review_submitted` | `author` |
+| `review_approved`, `review_changes_requested` (documented as added in 19.6 behind a flag) | `item.addressed` `review_submitted` | `author` |
 | `build_failed`, `unmergeable`, `merge_train_removed`, and every action without a person behind it | none in the first version (D-495(a)); marked done | — |
 | `marked` (the account added it itself), `member_access_requested`, the `ssh_key_*`, `duo_*` and access-granted kinds, and any action not listed | ignored; marked done | — |
 
+**(CE 19.5.9)** the actions seen: a mention in the middle of a comment or in a description
+`mentioned`; a comment that starts with `@account` `directly_addressed`; a **group** mention
+`mentioned` (the same name, so step 3 is what tells them apart); an edit that adds a mention a new
+`mentioned` to-do; an assignment `assigned`; a review request `review_requested`; a published review
+on the account's merge request `review_submitted`; a plain approval of it no to-do. A commit comment
+files `mentioned`/`directly_addressed` with `target_type: "Commit"` (the target's `id` is the sha).
+The to-do's `body` of a description mention is the item's **title**, so the description is read from
+`target.description`. Once in the check, GitLab filed a second `review_requested` to-do for one
+reviewer assignment; the connector sends one event per to-do.
+
 **Targets.** `Issue`, `MergeRequest`, `Commit`, and a project's `WorkItem` (handled through the
-issues API by its `iid`, *(verify)*). Group-level items (`Epic`, a group `WorkItem`) are not
+issues API by its `iid`). **(CE 19.5.9)** a project work item (a task) arrives as `target_type:
+"Issue"` with `target.type: "TASK"`, its `iid` works in the issues routes (the item, its notes and
+discussions), and issue pages are at `/-/work_items/<iid>`; a `target_type` of `WorkItem` is still
+accepted. Group-level items (`Epic`, a group `WorkItem`, anything without a project) are not
 delivered in the first version: the to-do is marked done and counted
 (`aurora_connector_gitlab_unsupported_target_total`), and the setup guide says so.
 
 For each to-do the connector:
 
 1. **Builds the event.**
-   - `event_id = "todo:<todo id>"`.
+   - `event_id = "todo:<integration id>:<todo id>"`: to-do ids are numbered per server, one managed
+     connector serves several GitLab servers, and the core removes duplicates per
+     `(connector, event_id)` (P6-PING-2).
    - `space`: `ref` the project id, `label` its `path_with_namespace`, `kind` `channel` for a public
      project and `private` otherwise (visibility from `GET /projects/:id`, cached 5 minutes).
    - `thread_ref`: `<target_type>:<global id>` (`Issue:<id>`, `MergeRequest:<id>`), so a moved item
-     keeps its thread; a commit is `Commit:<project id>:<sha>`. The connector resolves a global id to
+     keeps its thread; a commit is `Commit:<project id>:<sha>`. A tag in an **internal** note has
+     the item's ref plus `#internal` (`Issue:<id>#internal`): a thread, and so a conversation, of
+     its own (§History). The connector resolves a global id to
      its project and `iid` from the to-do, and on a cache miss through GraphQL
-     (`issue(id: "gid://gitlab/Issue/<id>") { iid projectId }`, likewise `mergeRequest`) *(verify)*.
+     (`issue(id: "gid://gitlab/Issue/<id>") { iid projectId }`, likewise `mergeRequest`;
+     `workItem(id: …) { iid project { id } }`) **(CE 19.5.9: all three answer; `iid` is a string,
+     `projectId` a number, `project.id` a global id, and an unknown id is `null`)**.
    - `item`: `ref` = the thread ref, `kind` (`issue`, `merge_request`, `commit`, `work_item`),
      `title` (≤ 300), `url` (the target's `web_url`).
    - `author` / `actor`: `ref` the author's `id`, `handle` `@<username>`, `display_name` `name`,
      `kind: "bot"` when GitLab says `bot`.
 2. **Reads the comment** for a mention. `target_url` names the note (`#note_<id>`); the connector reads
    it with `GET /projects/:id/<issues|merge_requests>/:iid/notes/:note_id` (commits: the commit's
-   discussions). A note does not carry its discussion id (docs.gitlab.com/api/notes), so the
-   connector lists the item's discussions (`GET …/discussions?per_page=100`, newest pages first) and
-   takes the one whose `notes` hold the note *(verify that this is the cheapest call)*. `message_ref`
-   = `<thread ref>:note:<note id>:<discussion id>`. A mention in a description has no note:
-   `message_ref` is the item's ref.
-3. **Keeps direct tags only.** A group mention gives every group member a to-do (docs.gitlab.com/user/
-   discussions). Which `action_name` it carries is not documented *(verify)*, so the connector keeps
-   a `mentioned` or `directly_addressed` to-do only when the note (or the description) mentions the
-   account's own `@username` (case-insensitive, at a word boundary, outside code); otherwise it marks
-   it done and sends nothing. An edit that adds a mention creates a new to-do (docs.gitlab.com/user/
-   discussions), so it arrives as a new event.
+   discussions). A note does not carry its discussion id **(CE 19.5.9: no such field)**, so the
+   connector lists the item's discussions (`GET …/discussions?per_page=100`, `X-Total-Pages`, newest
+   pages first, at most 20 pages) and takes the one whose `notes` hold the note; no route maps a note
+   to its discussion. When none holds it (the cap, or not listed yet), §History's internal-note rule
+   applies. `message_ref` = `<thread ref>:note:<note id>:<discussion id>`. A mention in a
+   description has no note: `message_ref` is the item's ref.
+3. **Keeps direct tags only.** A group mention gives every group member a to-do, with `action_name`
+   `mentioned` like a direct one **(CE 19.5.9)**, so the connector keeps a `mentioned` or
+   `directly_addressed` to-do only when the note (or the description) mentions the account's own
+   `@username` (case-insensitive, at a word boundary, outside code); otherwise it marks it done and
+   sends nothing. An edit that adds a mention creates a new to-do **(CE 19.5.9)**, so it arrives as a
+   new event.
 4. **Sends, then marks done.** Events go to `POST /events`; **only after** the core answers `accepted`
    or `duplicate` does the connector call `POST /todos/:id/mark_as_done`. A crash between the two
    resends and the core drops the duplicate (at-least-once). A `rejected` event is marked done too:
-   the core has decided.
+   the core has decided. An event the core never answered for is no decision: the to-do stays pending.
+   So does one whose GitLab reads failed (except a `404`: what it names is gone, so it is marked
+   done).
+   **One tag once.** GitLab sometimes files the same tag twice (seen on CE 19.5.9 with a review
+   request). Only true duplicates are one tag:
+   - for a mention (`mentioned` or `directly_addressed`, which count as the same here), the same
+     comment (the note id in `target_url`) by the same author, or the same description. Two comments
+     are always two tags, however close;
+   - for an action with no comment (`assigned`, `review_requested`, `approval_required`, …), the same
+     `action_name`, `target_url` and author.
+
+   Within a poll, and for 10 minutes after its event was decided, only the first is sent; the others
+   are marked done once it is accepted (counted, `aurora_connector_gitlab_collapsed_todo_total`), and
+   wait while it waits. A second re-assignment or review request by the same person on the same item
+   within those 10 minutes is therefore not sent.
+5. **Mentions in the text** are written as the neutral tokens, with `mentions[].handle` = `@username`
+   and `label` the display name (D-460); text a person typed cannot form a token. A note's
+   `/uploads/…` links are the event's `files` (`upload:<project>:<secret>:<name>`, size unknown, at
+   most 10).
 
 The echo guard is the core's (`13 §5.13`): to-dos authored by the presence's own account are sent
 like any other and ignored there; the connector also drops them before sending, as a saving.
@@ -210,28 +282,79 @@ like any other and ignored there; the connector also drops them before sending, 
 was down finds every tag it missed on its first poll; no cursor is needed. `catchup_window_secs`
 does not apply to GitLab.
 
+**Not before the attach** (C-1180). A newly attached account may hold years of pending to-dos. A
+to-do created before the presence's `attached_at` (the config's `Presence`: its creation, or its
+last re-attach; one minute of margin for GitLab's clock) is marked done and counted
+(`aurora_connector_gitlab_before_attach_todo_total`), and nothing is sent; so is one made while a
+presence was disabled, once it is re-attached. Without `attached_at` (an older core), to-dos older
+than 7 days are treated so. A to-do's time is the later of its `created_at` and `updated_at`:
+GitLab puts an old to-do back to pending when it is asked for again.
+
+**A to-do that keeps failing** (an error other than `404`) is tried again after a minute, doubling
+up to an hour, and costs no request until then, so it cannot use up the budget ahead of newer tags.
+
 **Doorbell (optional).** A project or group webhook on *Comments*, *Issues events* and *Merge request
 events*, address `<public_url>/gl/doorbell/<integration id>`, secret token = the integration's
 `doorbell_secret`. GitLab sends it as `X-Gitlab-Token` in plain text (docs.gitlab.com/user/project/
 integrations/webhooks). The connector compares it in constant time, then polls every presence of that
-integration at once, at most once per 5 s per presence; a missing or wrong token is `401` and nothing
+integration at once, at most once per 5 s per presence (a ring only brings the next poll forward: never
+before that gap, before the end of a `429`'s `Retry-After`, or before a slowed presence's interval); a missing or wrong token is `401` and nothing
 happens. The body is not parsed. Group webhooks need a paid tier (same doc); without a doorbell the
 delay is the poll interval.
 
 **Cost.** One request per presence per interval when nothing happened, plus one note read and one
-discussions read per mention. GitLab's authenticated rate limit is per user, and each presence is its
-own user. The per-presence budget of `13 §5.13` (60 requests a minute) applies.
+discussions read per mention (and cached project and user reads). GitLab's authenticated rate limit
+is per user, and each presence is its own user. The per-presence budget of `13 §5.13` (60 requests a
+minute, counted over every request with that token) applies: a cycle stops once it is spent (the
+rest stays pending), the interval doubles (at most 300 s) and the slowed poll is reported.
 
 ## History (`history.read`)
 
-- `thread_ref` → the item's notes: `GET …/notes?sort=asc&order_by=created_at&per_page=100`, without
-  system notes (`system: true`). With `after`, only the notes after that one (by `created_at`, then
-  `id`). Without `after`, the description comes first, as the item's own message (`message_ref` = the
-  item's ref, author = the item's author).
-- At most 20 entries (the core's cap): the newest 20 after `after`, returned oldest first. Notes of
-  every discussion of the item are included: the agent needs the whole picture of the item.
-- Confidential notes and items: the account reads them only if GitLab lets it. The answer goes into
-  the same item, where the same people can read it. The connector never moves text between items.
+- `thread_ref` → the item's notes, read through its **discussions** (the only list that names each
+  note's discussion, which the history's `message_ref`s need to equal the events'), without system
+  notes (`system: true`), ordered by `created_at`, then `id`. With `after`, only the notes after that
+  one; an `after` that is not found reads as if absent, without the description. With `before` (the
+  tag), only the notes before it; a tag that is the item has nothing before it. Without `after`, the
+  description comes first, as the item's own message (`message_ref` = the item's ref, author = the
+  item's author; a commit's message, by its author's name).
+- At most 20 entries (the core's cap): the description (without `after`) and the newest of the rest,
+  returned oldest first. Notes of every discussion of the item are included: the agent needs the whole
+  picture of the item. The connector's own markers are removed.
+- **Internal (confidential) notes** are read by fewer people than the item, so they never reach a
+  public turn or a public answer:
+  - **Two conversations.** The core keeps one conversation per `thread_ref`, so an item has two:
+    `<item>` and `<item>#internal`. A tag in an internal note belongs to the second, and so do its
+    `message_ref`s (`<item>#internal:note:<id>:<discussion>`). Public tags, description tags and
+    `item.addressed` belong to the first. What an internal turn read, and what the agent answered
+    in it, is no part of the public conversation. A commit has no internal notes, so
+    `Commit:…#internal` is not a reference. A `reply_to` of one of the two is `invalid` in the other.
+  - **Everything posted into `<item>#internal` is `internal: true`**: a reply, a post with no
+    `reply_to`, failure lines and cards. GitLab gives a reply its discussion's visibility, so when
+    `reply_to` there names a note of a discussion that is not internal, the post is a new internal
+    comment instead of a reply.
+  - **The connector checks that it stayed internal.** When a note was to be internal and GitLab's
+    answer does not say it is, the connector deletes it and the post is `forbidden` (so too for the
+    "working" placeholder, a failure line and the frozen line, which are posts like any other).
+    `message.update` and `message.delete` through an `<item>#internal` reference change only a note
+    that is internal (else `forbidden`).
+  - `history.read` leaves internal notes out unless it reads `<item>#internal` **and** the tag
+    (`before`) is itself an internal note. With no `before` (a read by the agent's tool) or one that
+    cannot be found, they are left out.
+  - Should a `reply_to` in the public thread name an internal note, that answer is posted with
+    `internal: true` too. **(CE 19.5.9)** GitLab also gives a reply the visibility of its
+    discussion, but the connector never counts on it.
+  - An internal tag whose discussion is not listed is delivered as
+    `<item>#internal:note:<id>:unknown`; its answer is a new internal comment. Any other `reply_to`
+    with an unknown discussion is refused (`invalid`). A public tag whose discussion is not listed
+    yet waits (its to-do stays pending): a reply to it would otherwise become a new public comment.
+- A confidential **item** (a confidential issue) is read by the same people throughout: its answer
+  goes into the same item. The connector never moves text between items.
+- **Outside the connector's control:** it keeps what GitLab holds apart, but the agent's own memory
+  or tools (a GitLab tool with its own token, for one) can still carry internal content into a public
+  conversation.
+- **A very large item:** a public tag on an item with more than 2000 discussions whose note is not in
+  the pages read (the first and the newest 19) is never delivered: its to-do stays pending. Searches
+  that miss on such an item are counted, `aurora_connector_gitlab_discussion_cap_total`.
 
 ## Posting
 
@@ -239,24 +362,37 @@ own user. The per-presence budget of `13 §5.13` (60 requests a minute) applies.
 |---|---|
 | `message.post` with `reply_to` a note | `POST /projects/:id/<issues\|merge_requests>/:iid/discussions/:discussion_id/notes` (commits: the commit discussion's notes) |
 | `message.post` without a discussion (a description tag, `item.addressed`, a doorless post) | `POST /projects/:id/<issues\|merge_requests>/:iid/notes`, the body starting with `@<speaker>` (`mention_speaker`) |
-| `message.update` / `message.delete` | `PUT …/notes/:note_id` / `DELETE …/notes/:note_id` |
-| `reaction.add` / `reaction.remove` | award emoji on the note (`POST …/notes/:note_id/award_emoji { name }`, `DELETE …/award_emoji/:award_id`) or on the item for an item ref (docs.gitlab.com/api/emoji_reactions). Neutral names map 1:1: `eyes` (receipt), `speak_no_evil` (🙊, the refusal) *(verify both names on the server's emoji list)* |
-| `file.fetch` | `GET` of a `/uploads/…` URL of the item's project with the token (size-capped) → `PUT /v1/connector/files/{op_id}` |
-| `user.lookup` | `GET /users/:id` or `GET /users?username=` |
+| `message.update` / `message.delete` | `PUT …/notes/:note_id` / `DELETE …/notes/:note_id`, only after reading the note and finding the presence's own account as its author (else `forbidden`; GitLab lets a maintainer change other people's notes) |
+| `reaction.add` / `reaction.remove` | award emoji on the note (`POST …/notes/:note_id/award_emoji { name }`, `DELETE …/award_emoji/:award_id`) or on the item for an item ref (docs.gitlab.com/api/emoji_reactions). Neutral names map 1:1: `eyes` (receipt), `speak_no_evil` (🙊, the refusal), `white_check_mark`, `x`, `hourglass_flowing_sand` **(CE 19.5.9: all five exist)**. Awarding twice answers `404 … has already been taken`, which is `ok`. Commits have no award emoji **(CE 19.5.9: `404`)**: `forbidden` |
+| `file.fetch` | `GET /projects/:id/uploads/:secret/:filename` with the token **(CE 19.5.9: a token downloads through this API route)**, size-capped → `PUT /v1/connector/files/{op_id}` |
+| `user.lookup` | `GET /users/:id` or `GET /users?username=` **(CE 19.5.9: a group's path and `all` find no user)** |
 | `history.read` | above |
 | `presence.deprovision` | nothing on GitLab: `ok` (the person revokes the token there) |
 | `credentials.validate` | above |
 | `presence.provision`, `spaces.list`, `space.members`, `status.*`, `user_token.verify` | `unsupported` |
 
+- Every operation runs with one presence's token: its sender's, else the operation's `presence_id`.
+  An operation that names neither is `invalid` and nothing is read; no other presence's account
+  stands in. A paused presence (no token served) runs none (`unavailable`). (So the core's presence-less `user.lookup` for a new user link's handle fails on GitLab;
+  the handle is cached once an agent's search finds the user.)
+- An upload name with an encoded slash or dot (`%2f`, `%2e`, any case) is not a file reference.
 - The receipt is the `eyes` award on the tagging note, or on the item for a description or an
   `item.addressed` event; it is removed when the answer posts (`13 §4.5`).
 - The refusal is one `speak_no_evil` award on the note (or the item), never removed.
 - Failure line, approval cards and the frozen line are notes under the shared-space rules: an approval
   card gives no details and has no buttons (D-192). No narration cards (D-495(d)).
-- A `reply_to` whose item is not `target.thread_ref` is `invalid` and nothing is posted.
+- A `reply_to` whose item is not `target.thread_ref` is `invalid` and nothing is posted. So is one
+  whose message is gone, or not in the discussion it names: the connector reads
+  `GET …/discussions/:discussion_id` on the target item and finds the note in it before posting
+  **(CE 19.5.9: a discussion of another item, or one whose only note was deleted, is `404`; a reply
+  to an individual comment turns it into a discussion)**. Every item an operation names must be in
+  its `space_ref`'s project.
+- On an issue or a merge request a new comment is a plain note (`POST …/notes`), not a new
+  discussion, which a merge request might require to be resolved; its discussion is then looked up
+  for the `message_ref`. A commit takes only discussions.
 - `maybe_sent`: every note the connector writes ends with an invisible marker
-  (`<!-- aurora-op:<op_marker> -->`); on a re-claim it reads the item's last 50 notes for it before
-  posting again.
+  (`<!-- aurora-op:<op_marker> -->`); on a re-claim it reads the item's last 50 notes for one of its
+  own account with it before posting again.
 
 Error mapping: `401` → `credential_dead`; `403` → `forbidden`; `404` → `not_found`; `429` →
 `rate_limited` (`retry_after` from `Retry-After` or `RateLimit-Reset`); `413` → `too_large`; `5xx` and
@@ -264,40 +400,89 @@ timeouts → `unavailable`.
 
 ## Rendering (`13 §4.6`, connector duty; SEC-177)
 
-GitLab Flavored Markdown is close to the neutral Markdown: headings, emphasis, lists, task lists,
-tables, fenced code, footnotes, math, Mermaid and alerts render natively and pass through byte for
-byte. The conversion table (one row per construct of `13 §4.3`, as `20 §Rendering`) is written by
-P6-PING-2 from its real check; allowlisted HTML is native in GitLab, so it passes through. What the
-connector must change:
+GitLab Flavored Markdown is close to the neutral Markdown, so what the agent wrote passes through
+byte for byte, and the connector changes only what would act or ping (`connectors/gitlab/src/render.rs`).
+
+**Conversion table** (one row per construct of `13 §4.3`). "Native" rows are stored byte for byte
+(fixtures in `tests/rendering.rs`); that they render is GitLab's Markdown documentation
+(docs.gitlab.com/user/markdown): the CE check read the stored text back, not the rendered page.
+
+| Construct | GitLab | Conversion |
+|---|---|---|
+| Headings, emphasis, strong, strikethrough, inline code, block quotes, rules | native | — |
+| Ordered, bulleted and nested lists, hard breaks | native | — |
+| Task lists | native | — |
+| Tables (alignment, inline formatting in cells) | native | — |
+| Fenced code with a language, indented code | native | — (never altered, except a fence GitLab might read differently: rule 1) |
+| Links, reference links, autolinks, extended autolinks | native | — (the core already labels bare URLs, D-270; the re-check, rule 4) |
+| Emoji shortcodes | native | — |
+| Footnotes | native | — |
+| Alerts (`> [!NOTE]` …) | native | — |
+| Math `$…$`, `$$…$$`, ```` ```math ```` | native | — (an `@name` inside is broken, rule 2) |
+| Mermaid | native | — |
+| Raw HTML from the allowlist, tag filter | native (GitLab sanitizes) | — (the re-check refuses `src=`, `<img` and other schemes) |
+| `<@user:ID>`, `<@bot:ID>` | — | `@username` (`GET /users/:id`), else `[unknown user]` |
+| `<#space:ID>` | — | the project's `path_with_namespace`, else `[unknown project]` |
+| `<@here>` | no broadcast | never emitted here by the core; shown as `` `@here` `` |
+| Cards | — | Markdown: header in bold, fields as a list, links; buttons, menus and inputs are never written (no action token reaches GitLab); narration cards are never posted |
+
+What the connector changes:
 
 1. **Quick actions.** GitLab runs a note line that starts with `/<command>` as a command with the
-   author's rights, and the notes API "runs and then removes any quick actions" in notes on issues,
-   merge requests, epics and commits (docs.gitlab.com/api/notes). Outside code blocks and code spans,
-   the connector prefixes every line whose first non-blank characters are `/` followed by an ASCII
-   letter with a zero-width space (U+200B). GitLab documents no escape *(verify on the CE container
-   that the escaped line is shown and not run; if the zero-width space is stripped, use a
-   backslash, then a non-breaking space, and record which one works)*.
+   author's rights, and the notes API "runs and then removes any quick actions"
+   (docs.gitlab.com/api/notes). **(CE 19.5.9)** GitLab reads them with its Markdown parser: a command
+   runs at the start of a line of plain paragraph text (any letter case, CRLF included, also right
+   after a quoted, listed or four-backtick fence), and not after leading spaces, inside block quotes,
+   lists, tables, code fences (even unclosed ones), multi-line code spans or HTML blocks. **The escape
+   is a zero-width space (U+200B) before the `/`: the note is stored with it, shown, and nothing
+   runs** (checked on an issue and, with merge rights, on a merge request: `/merge`, `/approve`,
+   `/close`; an unescaped `/close` on the same server did run).
+   - The connector escapes more than 19.5.9 needs, for versions that read looser: every line whose
+     first characters, past blanks, invisible characters and block markers (`>`, `|`, `#`, list and
+     task markers), are `/` and an ASCII letter. The slash counts however it is written: `\/`,
+     `&#47;`, `&#x2F;` or `&sol;`. The only lines left alone are inside a **backtick
+     fence that starts a line, is closed, and has no other fence line inside**. A code span that
+     starts a line begins with a backtick, so it is untouched.
    - One rule covers `/merge`, `/approve`, `/close`, `/assign`, `/label`, `/award`, `/confidential`,
-     … and any command GitLab adds later.
-   - Fixtures: every command in GitLab's quick-action list at the start of a line, after leading
-     spaces and tabs, after list markers (`- `, `1. `), inside block quotes (`> /merge`), in a table
-     cell, inside fenced code and code spans (unchanged), in mixed case (`/MERGE`), and after a
-     zero-width character the agent wrote.
+     … and any command GitLab adds later. A line starting `::include` (GitLab's include directive,
+     which can fetch a URL) is escaped the same way.
 2. **Mass mentions.** `@all` and `@here` notify every member, and a group mention (`@group`,
-   `@group/subgroup`) notifies its members. Outside code, every `@name` the agent writes that is not
-   the speaker, a person mentioned in the thread, or a user `user.lookup` finds (`GET /users?username=`,
-   cached a minute; a failed lookup counts as not found) is defused by wrapping it in a code span —
-   fail closed, as `20 §Rendering`. The core's `<@here>` is never emitted on these platforms.
+   `@group/subgroup`) notifies its members. Outside code, every `@name` that is not the speaker or a
+   user `user.lookup` finds (`GET /users?username=`, cached a minute; a failed lookup counts as not
+   found; at most 25 names per message are asked about) is wrapped in a code span, and `all`,
+   `here`, `channel`, `everyone` and any group path always are. In a link destination the `@` is
+   written `%40`; where a code span would not hold (after a backslash, next to stray backticks) a
+   zero-width space follows the `@`. **In raw HTML (blocks and inline tags) and math every `@` gets
+   the zero-width space,** an allowed name's and an address's too: GitLab decodes an entity with no
+   `;` there, so `&#32@all` or `&nbsp@all` is a live `@all` although a letter or digit is written
+   before it (a numeric `@` written that way is decoded first). **A name GitLab may read longer than
+   written is never allowed:** one followed by a backslash, an entity, a comment or an invisible
+   character (`@ann\-team`, `@ann&#45;team` render as the group `ann-team`), or whose start is
+   written that way (`@&#97;ll`), gets the zero-width space, whoever `ann` is. An `@` after `_` is
+   checked too (`_@acme_` is italic `@acme`); outside raw HTML and math, only a letter or digit
+   before it makes it an address. In the plain-text fallback every
+   `@` is checked, code included (escaping turns code into text), and names are broken **before**
+   the escaping (which would split `ann-team` into `@ann\-team`) and after invisible characters are
+   removed. An incoming comment's direct-tag check reads it as rendered (escapes and entities
+   decoded). The entity spellings of `@` are decoded first: **(CE 19.5.9) `&#64;group`, `&#x40;group` and `&commat;group` notify the group's members**,
+   as do `<b>@group</b>`, math, and `foo-@group`; a code span, `\@group`, `@`+U+200B+`group` and a
+   link label do not. The check posted every such spelling through the connector: no group member got
+   a to-do, and one user's name did.
 3. **Mentions the agent reads** (D-460): `mentions[].handle` is `@username`, `label` the display name.
    Issue and merge request references (`#12`, `!34`, `group/project#5`) stay as text: GitLab links them.
-4. **Links and images** under D-227 and D-270: no inline image from outside the server (the core's
-   rule 1 already turns images into links), the scheme allowlist applies, and the connector re-checks
-   its output (`13 §4.3`).
+4. **Links and images** under D-227 and D-270: no inline image (the core's rule 1 already turns
+   images into links), the scheme allowlist applies, and the connector re-checks its output (`13
+   §4.3`): an image or image opener, a link or HTML reference outside `http`/`https`/`mailto`, a
+   `src=`, or a link whose label names another host without the core's note, and the whole text is
+   posted as escaped plain text (rules 1 and 2 applied to it too). The connector's own upload links
+   (`/uploads/…`) are added after the check.
 
 ## Public callbacks (connector-owned)
 
 - `POST /gl/doorbell/<integration id>` (served at `<public_url>/gl/doorbell/…`): above. It never
-  emits an event; the only effect is an early poll, rate-limited per presence.
+  emits an event; the only effect is an early poll, rate-limited per presence (rings within 5 s
+  become one poll). An unknown integration, no secret or one shorter than 16 characters, and a wrong
+  or missing token all answer `401`.
 
 ## Managed (dashboard)
 
@@ -308,11 +493,22 @@ attaches the agent's own account with its token (`13 §5.13`). The host's bound 
 `gitlab` type (`15 §Upgrades`, D-519(j)). The manifest carries the GitLab icon (Simple Icons,
 `plugins/builtin/ICONS.md`).
 
+## Not checkable on CE (the first use on gitlab.cern.ch checks these)
+
+- **Approver to-dos** (`approval_required`, `added_approver`): approval rules are a paid tier (the CE
+  API answers `404`). Watch that an added approver wakes the agent as `approval_requested`.
+- `review_approved` / `review_changes_requested` (19.6, behind a flag): CE 19.5.9 files
+  `review_submitted` for a published review, and nothing for a plain approval.
+- **Group webhooks** (paid tier). The doorbell's `X-Gitlab-Token` header was not exercised from a
+  real webhook (the throwaway server could not reach the check's loopback port).
+- Group-level epics and work items (not delivered by design); a server with a lower token-lifetime
+  maximum or without the rotate route; how the notes render (only the stored text was read).
+
 ## Tests
 
-(`18 §GitLab connector`.) A fake GitLab (recorded fixtures, wiremock) for the to-do list, notes,
-discussions, award emoji, uploads, GraphQL resolution and token reads; the conformance suite
-(`13 §7`) with the GitLab capabilities; every rendering fixture above; and the lane's one real check
-against a throwaway GitLab CE container (D-519(i)), whose results replace the *(verify)* marks here
-(the fixtures are then re-recorded from the container where they differ). The owner's first use on
-gitlab.cern.ch is the live check.
+(`18 §GitLab connector`.) A stateful wiremock GitLab shaped like the answers recorded from CE 19.5.9
+(`tests/conformance/connector/src/gitlab_platform.rs`) for the to-do list, notes, discussions, award
+emoji, uploads, GraphQL resolution and token reads (`connectors/gitlab/tests`); the conformance suite
+(`13 §7`) s22–s24 against it; every rendering fixture above; and the lane's one real check against a
+throwaway GitLab CE container (D-519(i), `tests/live_ce.rs`). The owner's first use on gitlab.cern.ch
+is the live check.

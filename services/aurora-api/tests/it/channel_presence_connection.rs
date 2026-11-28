@@ -582,6 +582,41 @@ async fn the_host_gets_no_token_when_any_condition_fails() {
     }
 }
 
+/// (C-1180) The host learns when a presence was attached: its creation, then its last
+/// re-attach, and the config's ETag moves with it.
+#[tokio::test]
+async fn the_config_says_when_a_presence_was_attached() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let (presence, _) = w.attached(agent).await;
+    let at = |v: &Value| {
+        chrono::DateTime::parse_from_rfc3339(v["attached_at"].as_str().unwrap_or_default())
+            .unwrap_or_else(|_| panic!("{v}"))
+    };
+    // A presence attached a day ago.
+    sqlx::query("UPDATE channel_presences SET created_at = now() - interval '1 day' WHERE id=$1")
+        .bind(presence)
+        .execute(w.m.h.pool())
+        .await
+        .unwrap();
+    let before = at(&w.served_presence(presence).await);
+    let age = chrono::Utc::now().signed_duration_since(before);
+    assert!(age > chrono::Duration::hours(23), "{before}");
+    let etag = w.config().await["etag"].clone();
+    let path = format!("/v1/presences/{presence}/reattach");
+    let (reply, _) = tokio::join!(
+        w.call(&w.owner, Method::POST, &path, Some(json!({}))),
+        w.play(1, |_| account(ACCOUNT)),
+    );
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    let after = at(&w.served_presence(presence).await);
+    assert!(
+        after.signed_duration_since(before) > chrono::Duration::hours(23),
+        "{after}"
+    );
+    assert_ne!(w.config().await["etag"], etag, "the host reads it again");
+}
+
 #[tokio::test]
 async fn a_failed_attach_leaves_nothing_behind() {
     let w = world().await;

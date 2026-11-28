@@ -18,6 +18,7 @@ use aurora_channels::{
 };
 use aurora_conformance_connector::driver::*;
 use aurora_conformance_connector::fake_core::eventually;
+use aurora_conformance_connector::gitlab_driver;
 use aurora_conformance_connector::mattermost_driver;
 use aurora_conformance_connector::target::{BOT_REF, Harness, StartOptions};
 use aurora_protocol::connector::*;
@@ -1136,6 +1137,7 @@ async fn s13_dedicated_presence_lifecycle() -> R {
         status_reason: None,
         connection_id: None,
         setup: None,
+        attached_at: None,
     });
     let pop = |kind: &'static str, payload: Value| {
         let c = &c;
@@ -1738,12 +1740,18 @@ impl Tracker {
     async fn op(&self, kind: &str, payload: Value) -> anyhow::Result<OpResult> {
         let id = Uuid::now_v7();
         let mut payload = payload;
-        if kind == "message.post" {
+        let id = if kind == "message.post" {
             payload["op_marker"] = json!(id);
-        }
-        self.h
-            .core
-            .enqueue_with_id(id, kind, Some(self.integration), payload);
+            self.h
+                .core
+                .enqueue_with_id(id, kind, Some(self.integration), payload);
+            id
+        } else {
+            // As the core does for reads: the operation names the presence.
+            self.h
+                .core
+                .enqueue_for_presence(kind, Some(self.integration), self.presence, payload)
+        };
         self.h
             .core
             .wait_result(id, T)
@@ -1752,19 +1760,36 @@ impl Tracker {
     }
 }
 
+/// The trackers the `open_spaces` scenarios run against.
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    /// The fake connector (in-process, or the binary under test).
+    Fake,
+    /// The GitLab connector against a wiremock GitLab.
+    Gitlab,
+}
+
 /// A served tracker with one presence backed by an app connection, a project `p1` and one
 /// issue. `None` when the suite targets another platform.
-async fn tracker() -> anyhow::Result<Option<Tracker>> {
+async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
     if std::env::var(mattermost_driver::PLATFORM_ENV).as_deref() == Ok("mattermost") {
         return Ok(None);
     }
-    let mut h = Harness::start_fake(StartOptions {
-        open_spaces: true,
-        ..StartOptions::default()
-    })
-    .await?;
+    let mut h = match on {
+        On::Fake => {
+            Harness::start_fake(StartOptions {
+                open_spaces: true,
+                ..StartOptions::default()
+            })
+            .await?
+        }
+        On::Gitlab => gitlab_driver::start().await?,
+    };
     // A tracker has no shared bot: the integration the harness made is replaced.
-    let integration = Uuid::now_v7();
+    let integration = match on {
+        On::Fake => Uuid::now_v7(),
+        On::Gitlab => h.integration,
+    };
     h.core.remove_integration(h.integration);
     h.core.add_integration_with(Integration {
         id: integration,
@@ -1772,7 +1797,10 @@ async fn tracker() -> anyhow::Result<Option<Tracker>> {
         tenant_ref: SERVER.into(),
         tenant_label: "tracker.test".into(),
         config: json!({"server_url": SERVER}),
-        credentials: json!({}),
+        credentials: match on {
+            On::Fake => json!({}),
+            On::Gitlab => json!({"doorbell_secret": gitlab_driver::SECRET}),
+        },
         credentials_version: 1,
         shared_bot: None,
         status: "active".into(),
@@ -1819,7 +1847,10 @@ async fn tracker() -> anyhow::Result<Option<Tracker>> {
             name: "Rex".into(),
             avatar_url: None,
         },
-        platform_user_ref: Some("NM".into()),
+        platform_user_ref: Some(match on {
+            On::Fake => "NM".into(),
+            On::Gitlab => gitlab_driver::AGENT.to_string(),
+        }),
         handle: Some("@nm".into()),
         credentials: Some(json!({"token": t.token})),
         credentials_version: Some(1),
@@ -1827,6 +1858,7 @@ async fn tracker() -> anyhow::Result<Option<Tracker>> {
         status_reason: None,
         connection_id: Some(t.connection),
         setup: None,
+        attached_at: None,
     });
     for (item, title) in [(ITEM, "The build fails"), ("p1#2", "Another one")] {
         t.done(
@@ -1857,7 +1889,16 @@ async fn tracker() -> anyhow::Result<Option<Tracker>> {
 /// never events.
 #[tokio::test]
 async fn s22_open_spaces_tags_reach_the_core_once() -> R {
-    let Some(t) = tracker().await? else {
+    tags_reach_the_core_once(On::Fake).await
+}
+
+#[tokio::test]
+async fn s22_gitlab_tags_reach_the_core_once() -> R {
+    tags_reach_the_core_once(On::Gitlab).await
+}
+
+async fn tags_reach_the_core_once(on: On) -> R {
+    let Some(t) = tracker(on).await? else {
         return Ok(());
     };
     let said = t
@@ -1945,7 +1986,16 @@ async fn s22_open_spaces_tags_reach_the_core_once() -> R {
 /// with and without `after`, and a refusal is one reaction.
 #[tokio::test]
 async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
-    let Some(t) = tracker().await? else {
+    replies_history_and_the_refusal_reaction(On::Fake).await
+}
+
+#[tokio::test]
+async fn s23_gitlab_replies_history_and_the_refusal_reaction() -> R {
+    replies_history_and_the_refusal_reaction(On::Gitlab).await
+}
+
+async fn replies_history_and_the_refusal_reaction(on: On) -> R {
+    let Some(t) = tracker(on).await? else {
         return Ok(());
     };
     for (r, text) in [("n1", "<@bot:NM> first"), ("n2", "second"), ("n3", "third")] {
@@ -2047,7 +2097,16 @@ async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
 /// presence report reaches the core, and a doorbell only causes a poll.
 #[tokio::test]
 async fn s24_open_spaces_rotation_report_and_doorbell() -> R {
-    let Some(t) = tracker().await? else {
+    rotation_report_and_doorbell(On::Fake).await
+}
+
+#[tokio::test]
+async fn s24_gitlab_rotation_report_and_doorbell() -> R {
+    rotation_report_and_doorbell(On::Gitlab).await
+}
+
+async fn rotation_report_and_doorbell(on: On) -> R {
+    let Some(t) = tracker(on).await? else {
         return Ok(());
     };
     let rotate = json!({"presence_id": t.presence, "expires_at": "2027-11-28T00:00:00Z"});

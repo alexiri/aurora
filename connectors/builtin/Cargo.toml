@@ -17,6 +17,7 @@ path = "src/lib.rs"
 
 [dependencies]
 aurora-connector-fake = { path = "../fake" }
+aurora-connector-gitlab = { path = "../gitlab" }
 aurora-connector-mattermost = { path = "../mattermost" }
 aurora-connector-sdk = { workspace = true }
 aurora-crypto = { workspace = true }

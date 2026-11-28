@@ -412,6 +412,8 @@ pub struct ConnectorHostConfig {
     pub api_url: String,
     pub listen: String,
     pub ops_port: u16,
+    /// The built-in types to announce; `None`: every one.
+    pub types: Option<Vec<String>>,
     pub test_types: bool,
     pub tls: TlsSection,
     pub telemetry: TelemetrySection,
@@ -1140,6 +1142,22 @@ impl RawConfig {
         {
             c.err("connector_host.listen", "must be host:port");
         }
+        if let Some(types) = &h.types {
+            let id = |t: &String| {
+                (1..=64).contains(&t.len())
+                    && t.starts_with(|c: char| c.is_ascii_lowercase())
+                    && t.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                    })
+            };
+            let distinct: std::collections::BTreeSet<&String> = types.iter().collect();
+            if types.is_empty() || !types.iter().all(id) || distinct.len() != types.len() {
+                c.err(
+                    "connector_host.types",
+                    "must be a list of distinct connector type ids",
+                );
+            }
+        }
         check_common(&mut c, &self.tls, &self.telemetry);
         c.finish()?;
         Ok(ConnectorHostConfig {
@@ -1147,6 +1165,7 @@ impl RawConfig {
             api_url: h.api_url.trim_end_matches('/').to_owned(),
             listen: h.listen.clone(),
             ops_port: h.ops_port,
+            types: h.types.clone(),
             test_types: h.test_types,
             tls: self.tls.clone(),
             telemetry: self.telemetry.clone(),

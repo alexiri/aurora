@@ -288,6 +288,7 @@ dependencies = [
  "aurora-api",
  "aurora-channels",
  "aurora-config",
+ "aurora-connectors-builtin",
  "aurora-core",
  "aurora-counters",
  "aurora-crypto",
@@ -435,10 +436,12 @@ dependencies = [
  "async-trait",
  "aurora-channels",
  "aurora-connector-fake",
+ "aurora-connector-gitlab",
  "aurora-connector-sdk",
  "aurora-protocol",
  "axum",
  "bytes",
+ "chrono",
  "futures",
  "reqwest",
  "serde",
@@ -446,6 +449,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -464,6 +468,32 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "aurora-connector-gitlab"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "aurora-channels",
+ "aurora-conformance-connector",
+ "aurora-connector-sdk",
+ "aurora-core",
+ "aurora-protocol",
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "metrics",
+ "percent-encoding",
+ "pulldown-cmark",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
  "tracing",
  "uuid",
  "wiremock",
@@ -555,6 +585,7 @@ name = "aurora-connectors-builtin"
 version = "0.1.0"
 dependencies = [
  "aurora-connector-fake",
+ "aurora-connector-gitlab",
  "aurora-connector-mattermost",
  "aurora-connector-sdk",
  "aurora-crypto",

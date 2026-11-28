@@ -47,6 +47,15 @@ app.kubernetes.io/component: {{ .component }}
 {{/* The role the chart creates in the bundled Postgres (the name is fixed; its password is generated). */}}
 {{- define "aurora.gatewayAutoRole" -}}aurora_gateway{{- end -}}
 
+{{- /* (D-519(j)) `connectorHost.types` as a JSON array: the host's `connector_host.types` and
+       the types its bound token carries are this one list. */ -}}
+{{- define "aurora.connectorHostTypes" -}}
+{{- $types := .Values.connectorHost.types -}}
+{{- if not (and (kindIs "slice" $types) $types) }}{{ fail "connectorHost.types must list at least one connector type" }}{{ end -}}
+{{- range $types }}{{ if not (regexMatch "^[a-z][a-z0-9_-]{0,63}$" (toString .)) }}{{ fail (printf "connectorHost.types: %q is not a connector type id" (toString .)) }}{{ end }}{{ end -}}
+{{- toJson $types -}}
+{{- end -}}
+
 {{- define "aurora.caSecretName" -}}
 {{- default (printf "%s-gateway-ca" (include "aurora.fullname" .)) .Values.gateway.ca.existingSecret -}}
 {{- end -}}

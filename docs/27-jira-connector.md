@@ -52,8 +52,9 @@ use is the live check**; what it finds is recorded here with the date and the se
 - **`doorbell`** (`13 §3`, `§5.13`): the optional webhook's path; its address holds the
   `doorbell_secret` the core makes, so the whole address is secret. It is shown once.
 - **`threads: false`**: Jira comments are flat. The thread is the issue: `thread_ref = "issue:<id>"`
-  (the numeric id, so a moved issue keeps its thread; the key, such as `OPS-123`, is the label). The
-  answer is a new comment that starts with `[~<speaker>]` (`13 §4.5`).
+  (the numeric id, so a moved issue keeps its thread; the key, such as `OPS-123`, is the label; a
+  restricted comment's tag has a thread of its own, §Posting). The answer is a new comment that
+  starts with `[~<speaker>]` (`13 §4.5`).
 - **`reactions: false`**: Data Center has no reactions on comments. The seen-receipt is a "Working…"
   comment edited into the answer (`13 §4.5`), and the 🙊 refusal becomes plain silence.
 - **`addressed: ["assigned"]`**: Jira has no review or approver requests; assignment is the only tag
@@ -141,6 +142,13 @@ text search for the mention markup is unreliable, so mentions are read from the 
 minute precision, so the connector formats its cursor in the account's `timeZone` and subtracts a
 two-minute margin; the core's duplicate check makes the overlap harmless.
 
+**Event ids carry the integration.** The core removes duplicate events per `(connector, event_id)`,
+one managed connector serves several Jira servers, and issue, comment and changelog ids are numbered
+per server. So every `event_id` below, `presence.removed` included, has the integration id after its
+first part: `comment:<integration id>:<id>`, `comment:<integration id>:<id>:<updated epoch>`,
+`desc:<integration id>:<issue id>:<changelog id>`,
+`assign:<integration id>:<issue id>:<changelog id>` (as GitLab's, `26`).
+
 **Mentions: the presence's projects.** Every `poll_seconds`:
 
 ```
@@ -156,11 +164,13 @@ POST /rest/api/2/search
   exist on Jira; a user picker that adds many users is many single mentions, of which only the
   account's own counts.
 - An **edited** comment (`updated` after its `created`) that now mentions the account and did not
-  before is a tag too: `event_id = "comment:<id>:<updated epoch>"`.
+  before is a tag too: `event_id = "comment:<integration id>:<id>:<updated epoch>"`.
 - A description edited to add the mention is found in the issue's changelog
   (`expand=changelog`, the `description` item whose `toString` holds the mention and whose
-  `fromString` did not): `event_id = "desc:<issue id>:<changelog id>"`, `message_ref` = the item.
-- A new comment is `message.posted` with `bot_mentioned: true`, `event_id = "comment:<id>"`,
+  `fromString` did not): `event_id = "desc:<integration id>:<issue id>:<changelog id>"`,
+  `message_ref` = the item.
+- A new comment is `message.posted` with `bot_mentioned: true`,
+  `event_id = "comment:<integration id>:<id>"`,
   `message_ref = "comment:<issue id>:<comment id>"`, `space` the project (`ref` its id, `label` its key,
   `kind` `private`: Jira project permissions are not public by default, and the connector does not
   read permission schemes), `author` from the comment's `author` (`name`, `displayName`).
@@ -174,13 +184,19 @@ jql = assignee = currentUser() AND updated >= "<cursor − 2 min>"     (expand=c
 ```
 
 An `assignee` changelog item whose `to` is the account, made by a person (the history's `author`),
-becomes `item.addressed` `assigned` with `event_id = "assign:<issue id>:<changelog id>"`; a change
-made by the account itself is ignored.
+becomes `item.addressed` `assigned` with
+`event_id = "assign:<integration id>:<issue id>:<changelog id>"`; a change made by the account
+itself is ignored.
 
 **Cursors and catch-up** (D-519(c)). The search cursor and the per-issue comment cursors live in
 memory. When the connector opens an integration (start or takeover) every cursor starts at
 `now − catchup_window_secs` (default 600 s, at most 86 400). A tag older than the window, made while
 every replica was down for longer, is missed (`17` residual).
+
+**Not before the attach** (C-1180). No event is sent for a tag made before the presence's
+`attached_at` (the config's `Presence`: its creation, or last re-attach), less a minute for the
+server's clock; without it (an older core), none older than 7 days. This also bounds the catch-up of
+a newly attached account (as GitLab, `26`).
 
 **Budget** (D-519(d)). Per presence per interval: one search per side (projects, assignments), plus
 one comment read per updated issue. At most 60 requests per presence per minute; past it the
@@ -201,7 +217,11 @@ once per 5 s each. The body is never read.
 - Without `after`: the issue's description first (as the item's own message, author = the
   reporter), then its comments, oldest first; with `after`, only the comments after that one. At most
   20 (the newest 20, oldest first).
-- Comments with restricted visibility are returned only if the account may see them (Jira decides).
+- **Restricted comments** are returned only in the conversation of their own visibility (§Posting,
+  one conversation per visibility): `history.read` of `issue:<id>` leaves out every comment that has a
+  `visibility`; of `issue:<id>#visibility:…` it returns the unrestricted comments and those whose
+  `visibility` is exactly the thread's, and those only when the tag (`before`) is itself such a
+  comment. And in either case only what the account may see (Jira decides).
 
 ## Posting
 
@@ -224,6 +244,19 @@ once per 5 s each. The body is never read.
   again, read from the comment if it does not hold it). When that edit fails (the placeholder was deleted),
   the core posts the same content anew with the same `reply_to`: the connector reads the visibility from that
   comment again, and when the comment is gone it answers `invalid` and posts nothing.
+- **One conversation per visibility** (as GitLab's internal notes, `26 §History`; P6-PING-3). The core
+  keeps one conversation per `thread_ref`, so restricted context and the agent's restricted answer
+  must never share one with a public tag:
+  - a tag in a comment with a `visibility` has
+    `thread_ref = "issue:<id>#visibility:<type>:<value>"` (`type` is `group` or `role`; `value`
+    percent-encoded, every byte outside `A–Z a–z 0–9 - . _ ~`). Each group or role has its own
+    conversation. Unrestricted comments, description tags and `item.addressed` stay on `issue:<id>`;
+  - **every comment posted into such a thread carries exactly that `visibility`**, with or without a
+    `reply_to`: answers, further parts, the "Working…" placeholder, failure lines and cards. When
+    the `reply_to` comment's visibility is not the thread's (it was changed, or it is another
+    comment), the post is `invalid` and nothing is posted;
+  - a thread reference whose marker cannot be read back exactly is `invalid`, never treated as the
+    public thread.
 - **Restricted comments** (D-495(e)). When the tagging comment has a `visibility` (a group or a project
   role), the placeholder and the answer copy it **verbatim** (`{ "type", "value" }`), so an answer never
   shows more people than the question did. The REST docs show `type: "role"`; `type: "group"` is not

@@ -33,6 +33,7 @@ members = [
   "connectors/fake",
   "connectors/builtin",
   "connectors/mattermost",
+  "connectors/gitlab",
   "tests/e2e-gateway",
   "tests/e2e-hosted",
   "tests/conformance/connector",

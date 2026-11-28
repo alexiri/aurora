@@ -1,0 +1,113 @@
+//! Reading an item's notes through its discussions: the only list that names each note's
+//! discussion, which a reply and the core's message refs need (docs/26 §Receiving, §History).
+
+use serde::Deserialize;
+
+use crate::api::{R, Session};
+use crate::integ::{Location, parse};
+use crate::todos::User;
+
+/// Notes per page and the most pages one read goes through.
+const PER_PAGE: &str = "100";
+const MAX_PAGES: u32 = 20;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Note {
+    pub id: u64,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub author: User,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub system: bool,
+    /// An internal note (GitLab also calls it confidential): not everyone who reads the item
+    /// may read it.
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub confidential: bool,
+}
+
+impl Note {
+    pub fn is_internal(&self) -> bool {
+        self.internal || self.confidential
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Discussion {
+    pub id: String,
+    #[serde(default)]
+    pub notes: Vec<Note>,
+}
+
+/// A note with the discussion it is in.
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub discussion: String,
+    pub note: Note,
+}
+
+async fn page(s: &Session<'_>, at: &Location, page: u32) -> R<(Vec<Discussion>, Option<u32>)> {
+    let reply = s
+        .get_q(
+            &format!("{}/discussions", at.path()),
+            &[("per_page", PER_PAGE), ("page", &page.to_string())],
+        )
+        .await?;
+    let total = reply.total_pages;
+    Ok((parse(reply.body)?, total))
+}
+
+fn placed(list: Vec<Discussion>) -> impl Iterator<Item = Placed> {
+    list.into_iter().flat_map(|d| {
+        let id = d.id;
+        d.notes.into_iter().map(move |note| Placed {
+            discussion: id.clone(),
+            note,
+        })
+    })
+}
+
+/// The pages to read after the first, newest first, at most [`MAX_PAGES`] reads in all.
+fn later_pages(total: Option<u32>) -> impl Iterator<Item = u32> {
+    let total = total.unwrap_or(1);
+    (2..=total).rev().take(MAX_PAGES as usize - 1)
+}
+
+/// Searches for a note that did not find it on an item with more discussions than one read
+/// goes through.
+pub const BEYOND_CAP_METRIC: &str = "aurora_connector_gitlab_discussion_cap_total";
+
+/// The note `id` of the item, looked for in the newest discussions first.
+pub async fn find(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Placed>> {
+    let (first, total) = page(s, at, 1).await?;
+    for n in later_pages(total) {
+        let (list, _) = page(s, at, n).await?;
+        if let Some(p) = placed(list).find(|p| p.note.id == id) {
+            return Ok(Some(p));
+        }
+    }
+    let found = placed(first).find(|p| p.note.id == id);
+    if found.is_none() && total.is_some_and(|t| t > MAX_PAGES) {
+        metrics::counter!(BEYOND_CAP_METRIC).increment(1);
+    }
+    Ok(found)
+}
+
+/// Every note of the item that a person or the agent wrote, oldest first.
+pub async fn all(s: &Session<'_>, at: &Location) -> R<Vec<Placed>> {
+    let (first, total) = page(s, at, 1).await?;
+    let mut out: Vec<Placed> = placed(first).collect();
+    for n in later_pages(total) {
+        let (list, _) = page(s, at, n).await?;
+        out.extend(placed(list));
+    }
+    out.retain(|p| !p.note.system);
+    out.sort_by(|a, b| {
+        (a.note.created_at.as_str(), a.note.id).cmp(&(b.note.created_at.as_str(), b.note.id))
+    });
+    Ok(out)
+}

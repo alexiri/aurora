@@ -80,6 +80,11 @@ struct State_ {
     uploads: Vec<StoredFile>,
     outbound: BTreeMap<Uuid, StoredFile>,
     fail_events: u32,
+    reject_events: u32,
+    /// `(status, code, times)` of the next `POST /credentials` answers.
+    fail_credentials: (u16, String, u32),
+    /// Write-backs received, refused ones included.
+    credential_attempts: Vec<CredentialsRequest>,
     violations: Vec<String>,
     retired: bool,
     retire_calls: u32,
@@ -151,6 +156,9 @@ impl FakeCore {
                 uploads: vec![],
                 outbound: BTreeMap::new(),
                 fail_events: 0,
+                reject_events: 0,
+                fail_credentials: (0, String::new(), 0),
+                credential_attempts: vec![],
                 violations: vec![],
                 retired: false,
                 retire_calls: 0,
@@ -605,6 +613,21 @@ impl FakeCore {
         self.st().fail_events = n;
     }
 
+    /// The next `n` events are answered `rejected`: the core has decided against them.
+    pub fn reject_next_events(&self, n: u32) {
+        self.st().reject_events = n;
+    }
+
+    /// The next `n` `POST /credentials` requests answer `status` with `code` and store nothing.
+    pub fn fail_next_credential_writes(&self, status: u16, code: &str, n: u32) {
+        self.st().fail_credentials = (status, code.to_owned(), n);
+    }
+
+    /// Every write-back received, refused ones included.
+    pub fn credential_attempts(&self) -> Vec<CredentialsRequest> {
+        self.st().credential_attempts.clone()
+    }
+
     // ----------------------------------------------------------- files
 
     /// Stores an outbound attachment (what a `message.post` op will reference).
@@ -860,6 +883,14 @@ async fn events(State(i): S, h: HeaderMap, body: Bytes) -> Response {
             });
             continue;
         }
+        if st.reject_events > 0 {
+            st.reject_events -= 1;
+            resp.rejected.push(RejectedEvent {
+                event_id: ev.event_id,
+                code: ErrorCode::Invalid,
+            });
+            continue;
+        }
         if st.event_ids.contains(&ev.event_id) {
             st.duplicates.push(ev.event_id.clone());
             resp.duplicates.push(ev.event_id);
@@ -958,6 +989,13 @@ async fn credentials(State(i): S, h: HeaderMap, body: Bytes) -> Response {
         Ok(r) => r,
         Err(r) => return r,
     };
+    st.credential_attempts.push(req.clone());
+    if st.fail_credentials.2 > 0 {
+        st.fail_credentials.2 -= 1;
+        let status = StatusCode::from_u16(st.fail_credentials.0).unwrap_or(StatusCode::OK);
+        let code = st.fail_credentials.1.clone();
+        return err(status, &code, "injected");
+    }
     let t = &req.target;
     let key = match (t.integration_id, t.presence_id, t.connection_id) {
         (Some(id), _, _) => format!("integration:{id}"),

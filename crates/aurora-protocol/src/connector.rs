@@ -474,6 +474,10 @@ pub struct Presence {
     /// (phase 6, C-1185) The presence's non-secret setup fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<Value>,
+    /// (phase 6, C-1180) When the presence was attached: its creation, or its last re-attach
+    /// (RFC 3339). A tracker connector sends no tag made before it. Absent from an older core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

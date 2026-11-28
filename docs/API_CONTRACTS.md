@@ -3113,6 +3113,11 @@ body. No route here is ever an agent tool.
   platform-voice line, every field through `sanitize::label`: `@<handle> assigned you <kind words> "<title>"
   (<url>)` / `asked you to review` / `asked you to approve` / `reviewed your`. Kind words: `issue`, `merge request`,
   `commit`, `work item`.
+  (P6-PING-2 review, amended in place) The connector config's `Presence` gains `attached_at?` (RFC 3339): the
+  presence's creation, or its last re-attach (`POST /v1/presences/{id}/reattach`), set by the core for every presence
+  and part of the config's ETag. A tracker connector (GitLab `26`, Jira `27`) sends no event for a tag made before it
+  (with a minute's margin for the tracker's clock): a platform that keeps tags until they are handled would otherwise
+  deliver years of them to a newly attached account. Without it (an older core) it sends none older than 7 days.
 - C-1181 **Context and reply** (P6-PING-1). `history.read` gains `after?: message_ref` (only messages after it, oldest
   first; without it an `open_spaces` connector returns the item's description first, as a message whose
   `message_ref` is the item's ref). `message.post` gains `reply_to?: message_ref` and `mention_speaker?: { handle }`,

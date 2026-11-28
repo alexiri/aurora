@@ -1071,6 +1071,7 @@ impl PlatformDriver for MattermostDriver {
             status_reason: None,
             connection_id: None,
             setup: None,
+            attached_at: None,
         });
         // The connector opens the bot's socket at its next config poll.
         let end = tokio::time::Instant::now() + WAIT;
