@@ -199,6 +199,18 @@ see the manifest's `doorbell`, so a connector without one answers the sentence a
 Rerun after the merge: 56 vitest files, 735 passed; `tracker-pings` 12 and `fix-127-mattermost` 45 passed; tsc, lint
 (0 errors), schema check, guards and `cargo fmt --check` clean.
 
+**After the Opus review** (safe to merge; three changes, each test seen failing first).
+- An organization's shared account: Replace token is for organization admins (the reconnect needs one); anyone else
+  reads "An admin of the organization replaces this token." A workspace's own account stays with its owners.
+- Re-attach after a replaced token: only `presence_attach_owner_only` names the owner; other failures read "The new
+  token is saved, but <Agent> didn't start listening again: <the error's words>", one notice per agent.
+- `useAttachPresence` (the chat dedicated-bot form sends the bot's credentials) has `gcTime: 0`, and the form calls
+  `reset()` after success, without which the request stays cached while the form is open
+  (`tracker-bot-credentials.test.tsx`). After a refused attach it stays until the form goes.
+Rerun after merging master (docs only): 57 vitest files, 742 passed. The first run had one timeout, the 50-project
+case (a role query per click over 60 rows); it now reads the checkboxes once, with the same assertions. tsc, lint
+(0 errors), schema check, guards and `cargo fmt --check` clean. Playwright was not rerun in this round.
+
 **Strings that differ from `14 §14`** (`14` amended): the webhook moved after Connect; the refusal sentences,
 including the account-mismatch fallback (the 422 carries no account names); the done screen's picker. Strings `14`
 did not give: the states Setting up / Turned off / Needs attention; "The new token is saved, but <Agent> didn't start

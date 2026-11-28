@@ -219,7 +219,9 @@ describe("connecting an agent's GitLab account", () => {
     expect(within(step).getAllByRole("checkbox")).toHaveLength(1);
     fireEvent.click(within(step).getByRole("checkbox", { name: "Project 7" }));
     fireEvent.change(within(step).getByLabelText("Search projects"), { target: { value: "" } });
-    for (let i = 10; i < 59; i++) fireEvent.click(within(step).getByRole("checkbox", { name: `Project ${i}` }));
+    // The boxes are read once: a role query per click over 60 rows takes longer than the test's timeout on a busy machine.
+    const boxes = within(step).getAllByRole("checkbox");
+    for (let i = 10; i < 59; i++) fireEvent.click(boxes[i]!);
     expect(step.textContent).toContain("50 of 50 chosen");
     expect(within(step).getByRole("checkbox", { name: "Project 59" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
