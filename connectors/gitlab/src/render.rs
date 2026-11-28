@@ -166,56 +166,125 @@ pub fn quick_actions(text: &str) -> String {
 
 // ------------------------------------------------------------ mentions
 
-/// One `@name` outside code.
+/// One `@name` as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
     /// Without the `@`; a group path keeps its `/`.
     pub name: String,
+    /// What follows may be read as part of the name (a backslash escape, an entity or a
+    /// comment, in the name or at its start): GitLab may render a longer name than the one
+    /// written here, so nobody can say whom it would notify.
+    pub open: bool,
 }
 
-/// Every `@name` of `text` outside code that GitLab can read as a mention: not directly after a
-/// letter, a digit or `_` (an e-mail address).
-pub fn mention_spans(text: &str) -> Vec<Span> {
-    let code = code_ranges(text);
+/// Whether GitLab may join what follows to a name: `ann\-team` and `ann&#45;team` render as
+/// `ann-team`.
+fn continues(rest: &str) -> bool {
+    rest.starts_with(['\\', '&']) || rest.starts_with("<!")
+}
+
+/// Every `@name` that is not in one of the `skip` ranges and not directly after a letter or a
+/// digit (an e-mail address). A `_` before the `@` is no such letter: it may be emphasis, which
+/// GitLab renders away.
+fn spans_outside(text: &str, skip: &[Range<usize>]) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     for (i, _) in text.match_indices('@') {
-        if inside(&code, i)
+        if inside(skip, i)
             || text[..i]
                 .chars()
                 .next_back()
-                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                .is_some_and(|c| c.is_ascii_alphanumeric())
         {
             continue;
         }
         let rest = &text[i + 1..];
-        if !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+        let named = rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let len = if named {
+            rest.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/')))
+                .unwrap_or(rest.len())
+        } else {
+            0
+        };
+        let open = continues(&rest[len..]);
+        if !named && !open {
             continue;
         }
-        let len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/')))
-            .unwrap_or(rest.len());
         let name = rest[..len].trim_end_matches(['.', '-', '/']);
         out.push(Span {
             start: i,
             end: i + 1 + name.len(),
             name: name.to_owned(),
+            open,
         });
     }
     out
 }
 
-/// The lowercase names of `text` worth asking GitLab about (a group path and a broadcast word
-/// are never users).
+/// Every `@name` of `text` outside code that GitLab can read as a mention.
+pub fn mention_spans(text: &str) -> Vec<Span> {
+    spans_outside(text, &code_ranges(text))
+}
+
+/// The lowercase names of `text` worth asking GitLab about (a group path, a broadcast word and
+/// a name that may be longer than written are never allowed).
 pub fn mention_names(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in mention_spans(&decode_at_entities(text)) {
         let n = s.name.to_ascii_lowercase();
-        if !n.contains('/') && !BROADCAST.contains(&n.as_str()) && !out.contains(&n) {
+        if !s.open && !n.contains('/') && !BROADCAST.contains(&n.as_str()) && !out.contains(&n) {
             out.push(n);
         }
     }
+    out
+}
+
+/// `body` as a reader sees it, without its code: escapes and entities decoded and the pieces
+/// they split joined again; other markup separates.
+pub fn rendered_text(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut code = false;
+    for e in Parser::new_ext(body, options()) {
+        match e {
+            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::Text(t) if !code => out.push_str(&t),
+            Event::Html(t) | Event::InlineMath(t) | Event::DisplayMath(t) => out.push_str(&t),
+            _ => out.push(' '),
+        }
+    }
+    out
+}
+
+/// Every `@name` of an already rendered text, where nothing is code or markup any more.
+pub fn rendered_mentions(view: &str) -> Vec<Span> {
+    spans_outside(view, &[])
+}
+
+/// Whether the span may stay a live mention.
+fn is_allowed(span: &Span, allowed: &BTreeSet<String>) -> bool {
+    let name = span.name.to_ascii_lowercase();
+    !span.open
+        && !name.contains('/')
+        && !BROADCAST.contains(&name.as_str())
+        && allowed.contains(&name)
+}
+
+/// Puts `mark` after the `@` of every name that may not stay live, wherever it stands: for the
+/// plain-text fallback, whose escaping turns code back into text.
+fn break_every_mention(text: &str, allowed: &BTreeSet<String>, mark: char) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut at = 0;
+    for span in spans_outside(text, &[]) {
+        if is_allowed(&span, allowed) {
+            continue;
+        }
+        out.push_str(&text[at..=span.start]);
+        out.push(mark);
+        at = span.start + 1;
+    }
+    out.push_str(&text[at..]);
     out
 }
 
@@ -255,6 +324,28 @@ pub fn link_destinations(body: &str) -> Vec<String> {
         .collect()
 }
 
+/// The length of the reference to `wanted` that starts `text`: `&#N;`, `&#xN;` or `&name;`.
+/// With `bare`, a numeric one needs no `;` (an HTML parser reads it all the same).
+fn reference_to(text: &str, wanted: char, name: &str, bare: bool) -> Option<usize> {
+    let rest = text.strip_prefix('&')?;
+    let Some(number) = rest.strip_prefix('#') else {
+        let after = rest.strip_prefix(name)?;
+        return after.starts_with(';').then(|| name.len() + 2);
+    };
+    let (digits, radix, head) = match number.strip_prefix(['x', 'X']) {
+        Some(hex) => (hex, 16, 3),
+        None => (number, 10, 2),
+    };
+    let len = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    if u32::from_str_radix(&digits[..len], radix) != Ok(u32::from(wanted)) {
+        return None;
+    }
+    let closed = digits[len..].starts_with(';');
+    (closed || bare).then(|| head + len + usize::from(closed))
+}
+
 /// Writes the entity spellings of `@` (`&#64;`, `&#x40;`, `&commat;`) as `@` outside code:
 /// GitLab reads them as mentions, so they must meet the same rule.
 fn decode_at_entities(text: &str) -> String {
@@ -262,32 +353,21 @@ fn decode_at_entities(text: &str) -> String {
         return text.to_owned();
     }
     let code = code_ranges(text);
+    let html: Vec<Range<usize>> = Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter(|(e, _)| matches!(e, Event::Html(_)))
+        .map(|(_, r)| r)
+        .collect();
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
     for (i, _) in text.match_indices('&') {
         if i < done || inside(&code, i) {
             continue;
         }
-        let rest = &text[i + 1..];
-        let Some(end) = rest.find(';').filter(|e| *e <= 16) else {
-            continue;
-        };
-        let name = &rest[..end];
-        let number = |digits: &str, radix| {
-            (!digits.is_empty() && u32::from_str_radix(digits, radix) == Ok(64)).then_some(())
-        };
-        let is_at = name == "commat"
-            || name.strip_prefix('#').is_some_and(|n| {
-                match n.strip_prefix(['x', 'X']) {
-                    Some(hex) => number(hex, 16),
-                    None => number(n, 10),
-                }
-                .is_some()
-            });
-        if is_at {
+        if let Some(len) = reference_to(&text[i..], '@', "commat", inside(&html, i)) {
             out.push_str(&text[done..i]);
             out.push('@');
-            done = i + end + 2;
+            done = i + len;
         }
     }
     out.push_str(&text[done..]);
@@ -322,8 +402,7 @@ pub fn defuse(text: &str, allowed: &BTreeSet<String>) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let mut at = 0;
     for span in spans {
-        let name = span.name.to_ascii_lowercase();
-        if !name.contains('/') && !BROADCAST.contains(&name.as_str()) && allowed.contains(&name) {
+        if is_allowed(&span, allowed) {
             continue;
         }
         let word = &text[span.start..span.end];
@@ -336,7 +415,8 @@ pub fn defuse(text: &str, allowed: &BTreeSet<String>) -> String {
         if inside(&dests, span.start) {
             out.push_str("%40");
             out.push_str(&word[1..]);
-        } else if backslashes % 2 == 1
+        } else if span.open
+            || backslashes % 2 == 1
             || stray
             || inside(&literal, span.start)
             || text[..span.start].ends_with('`')
@@ -427,11 +507,21 @@ pub fn render_text(neutral: &str, lk: &Lookups) -> String {
         return out;
     }
     tracing::warn!("converted GitLab text failed the safety re-check; posting it as plain text");
-    let data = aurora_core::sanitize::markdown_as_data(&named, usize::MAX);
-    quick_actions(&defuse(
-        &aurora_core::sanitize::break_preview_urls(&data),
-        &allowed,
-    ))
+    quick_actions(&as_plain_text(&named, &allowed))
+}
+
+/// A character of the private use area: it stands for the zero-width space while the text is
+/// escaped, which would drop the space itself.
+const MARK: char = '\u{E000}';
+
+/// `text` escaped so that GitLab shows it as written. Names are broken **before** the escaping,
+/// which would otherwise split `ann-team` into a live `@ann` and `\-team`; and after the text
+/// is cleaned of invisible characters, which could otherwise put a broken name together again.
+fn as_plain_text(text: &str, allowed: &BTreeSet<String>) -> String {
+    let clean = aurora_core::sanitize::block(&text.replace(MARK, ""), usize::MAX);
+    let broken = break_every_mention(&clean, allowed, MARK);
+    let data = aurora_core::sanitize::markdown_as_data(&broken, usize::MAX);
+    aurora_core::sanitize::break_preview_urls(&data).replace(MARK, &ZWSP.to_string())
 }
 
 /// The last check (`13 §4.3`): no image, no image opener outside code, no link or HTML

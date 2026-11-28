@@ -418,3 +418,144 @@ fn a_card_is_markdown_without_buttons_or_tokens() {
     assert!(!out.contains("SECRET-ACTION-TOKEN"), "{out}");
     assert!(!out.contains("Approve\n") && !live_mention(&out), "{out}");
 }
+
+/// Every name `out` would notify, read as GitLab renders it: backslash escapes and entities
+/// decoded and the text pieces they split joined (in raw HTML too), code left out, emphasis and
+/// other markup separating.
+fn notified(out: &str) -> Vec<String> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut view = String::new();
+    let mut code = false;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_MATH
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_GFM;
+    for e in Parser::new_ext(out, options) {
+        match e {
+            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::End(TagEnd::CodeBlock) => code = false,
+            Event::Text(t) if !code => view.push_str(&t),
+            Event::InlineMath(t) | Event::DisplayMath(t) => view.push_str(&t),
+            // An HTML parser decodes numeric references, with or without the `;`.
+            Event::Html(t) | Event::InlineHtml(t) => {
+                let mut h = t.to_string();
+                for (from, to) in [
+                    ("&#64;", "@"),
+                    ("&#64", "@"),
+                    ("&#x40;", "@"),
+                    ("&commat;", "@"),
+                    ("&#45;", "-"),
+                    ("&hyphen;", "-"),
+                ] {
+                    h = h.replace(from, to);
+                }
+                view.push_str(&h);
+            }
+            _ => view.push(' '),
+        }
+    }
+    let chars: Vec<char> = view.chars().collect();
+    let mut found = Vec::new();
+    for i in 0..chars.len() {
+        if chars[i] != '@'
+            || (i > 0 && (chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '_'))
+        {
+            continue;
+        }
+        let name: String = chars[i + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | '/'))
+            .collect();
+        let name = name.trim_end_matches(['.', '-', '/']);
+        if !name.is_empty() {
+            found.push(name.to_ascii_lowercase());
+        }
+    }
+    found
+}
+
+/// `ann` is the only user; everything longer is a group (`ann-team`, `ann_team`, `ann.team`).
+fn only_ann() -> Lookups {
+    let mut l = lk();
+    l.allowed.insert("ann".into());
+    l
+}
+
+/// SEC-177: an escape or an entity inside a name must not leave the allowed user's name for the
+/// check while GitLab renders a group's.
+#[test]
+fn an_escape_or_entity_inside_a_name_cannot_reach_a_group() {
+    for input in [
+        r"@ann\-team",
+        r"@ann\_team",
+        r"@ann\.team",
+        "@ann&#45;team",
+        "@ann&#x2D;team",
+        "@ann&#95;team",
+        "@ann&lowbar;team",
+        "@ann&period;team",
+        r"hello **@ann\-team**",
+        r"| @ann\-team |
+|---|
+| x |",
+        r"[x](https://example.org/@ann\-team) @ann\-team",
+        r"$x @ann\-team$",
+        "<div>\n@ann&#45;team\n</div>",
+        "<div>\n&#64ann-team\n</div>",
+        "@ann<!-- -->-team",
+        // The name itself begins with an escape or an entity.
+        "@&#97;ll",
+        r"@\_acme",
+        "@&#97;cme",
+        // Emphasis written with `_` right before the `@`.
+        "_@acme_",
+        "__@all__",
+        "_@ann-team_",
+    ] {
+        let out = render_text(input, &only_ann());
+        let live: Vec<String> = notified(&out).into_iter().filter(|n| n != "ann").collect();
+        assert!(live.is_empty(), "{input:?} -> {out:?} notifies {live:?}");
+    }
+    // The allowed user, written plainly, stays live.
+    assert_eq!(render_text("thanks @ann!", &only_ann()), "thanks @ann!");
+    assert_eq!(notified(&render_text("*@ann*", &only_ann())), ["ann"]);
+}
+
+/// SEC-177: the plain-text fallback escapes the text, and escaping must not turn a defused or a
+/// group name into the allowed user's name followed by more.
+#[test]
+fn the_plain_text_fallback_cannot_reach_a_group() {
+    // The image makes the re-check refuse the whole text.
+    let tripped = "![x](https://example.org/p.png)";
+    for mention in [
+        "@ann-team",
+        "@ann_team",
+        "@ann.team",
+        "@acme",
+        "@all",
+        "@ann-team/sub",
+        "&#64;ann-team",
+        // The cleaning of the fallback drops invisible characters: it must not revive these.
+        "@\u{200B}all",
+        "@\u{2060}acme",
+        "@ann\u{00AD}-team",
+        "@ac\u{200D}me",
+        // Escaping takes the code apart: what was code is text in the fallback.
+        "`@all`",
+        "`x @ann-team`",
+        "\n```\n@acme\n```\n",
+        "$`@acme`$",
+        "@ann&#45;team",
+        r"@ann\-team",
+    ] {
+        let input = format!("{mention} {tripped}");
+        let out = render_text(&input, &only_ann());
+        assert!(!out.contains("!["), "the fallback ran: {out:?}");
+        let live: Vec<String> = notified(&out).into_iter().filter(|n| n != "ann").collect();
+        assert!(live.is_empty(), "{input:?} -> {out:?} notifies {live:?}");
+    }
+    // A user's whole name survives the fallback.
+    let out = render_text(&format!("@ann {tripped}"), &only_ann());
+    assert_eq!(notified(&out), ["ann"], "{out:?}");
+}

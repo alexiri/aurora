@@ -17,7 +17,7 @@ pub const MAX_TITLE_CHARS: usize = 300;
 /// boundary. A group the account belongs to is no direct tag.
 pub fn mentions_account(text: &str, username: &str) -> bool {
     !username.is_empty()
-        && render::mention_spans(text)
+        && render::rendered_mentions(&render::rendered_text(text))
             .iter()
             .any(|m| m.name.eq_ignore_ascii_case(username))
 }
@@ -41,7 +41,7 @@ pub async fn tokenize(
     let mut known: Vec<(String, Option<String>)> = Vec::new();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    for span in render::mention_spans(&text) {
+    for span in render::mention_spans(&text).into_iter().filter(|s| !s.open) {
         let lower = span.name.to_ascii_lowercase();
         let token = match known.iter().find(|(n, _)| *n == lower) {
             Some((_, t)) => t.clone(),
@@ -196,6 +196,8 @@ mod tests {
             "**@nm**",
             "> @nm",
             "ping @nm, thanks",
+            "_@nm_",
+            "@nm&nbsp;look",
         ] {
             assert!(mentions_account(yes, "nm"), "{yes}");
         }
@@ -207,6 +209,9 @@ mod tests {
             "`@nm`",
             "```\n@nm\n```",
             "@nm-bot",
+            // Groups whose names only begin like the account's.
+            r"@nm\_x",
+            "@nm&#45;team",
             "nm",
         ] {
             assert!(!mentions_account(no, "nm"), "{no}");

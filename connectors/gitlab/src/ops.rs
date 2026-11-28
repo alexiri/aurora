@@ -147,7 +147,7 @@ async fn body_of(
 fn speaker_mention(s: &MentionSpeaker) -> Option<String> {
     let name = s.handle.strip_prefix('@')?;
     let spans = render::mention_spans(&s.handle);
-    let one = spans.len() == 1 && spans[0].name == name && !name.contains('/');
+    let one = spans.len() == 1 && spans[0].name == name && !spans[0].open && !name.contains('/');
     let broadcast = ["all", "here", "channel", "everyone"]
         .iter()
         .any(|b| name.eq_ignore_ascii_case(b));

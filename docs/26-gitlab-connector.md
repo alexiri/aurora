@@ -380,8 +380,15 @@ What the connector changes:
    found; at most 25 names per message are asked about) is wrapped in a code span, and `all`,
    `here`, `channel`, `everyone` and any group path always are. In a link destination the `@` is
    written `%40`; where a code span would not hold (after a backslash, next to stray backticks, in
-   math or an HTML block) a zero-width space follows the `@`. The entity spellings of `@` are decoded
-   first: **(CE 19.5.9) `&#64;group`, `&#x40;group` and `&commat;group` notify the group's members**,
+   math or an HTML block) a zero-width space follows the `@`. **A name GitLab may read longer than
+   written is never allowed:** one followed by a backslash, an entity or a comment (`@ann\-team`,
+   `@ann&#45;team` render as the group `ann-team`), or whose start is written that way (`@&#97;ll`),
+   gets the zero-width space, whoever `ann` is. An `@` after `_` is checked too (`_@acme_` is italic
+   `@acme`); only a letter or digit before it makes it an address. In the plain-text fallback every
+   `@` is checked, code included (escaping turns code into text), and names are broken **before**
+   the escaping (which would split `ann-team` into `@ann\-team`) and after invisible characters are
+   removed. An incoming comment's direct-tag check reads it as rendered (escapes and entities
+   decoded). The entity spellings of `@` are decoded first: **(CE 19.5.9) `&#64;group`, `&#x40;group` and `&commat;group` notify the group's members**,
    as do `<b>@group</b>`, math, and `foo-@group`; a code span, `\@group`, `@`+U+200B+`group` and a
    link label do not. The check posted every such spelling through the connector: no group member got
    a to-do, and one user's name did.

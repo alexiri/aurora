@@ -835,9 +835,46 @@ async fn quick_actions(t: &Live, noteable: &str, thread: &str, mr_noteable: &str
 /// does.
 async fn mentions(t: &Live, thread: &str) {
     let group = &t.group;
-    let bob = &t.name.2;
+    let (ann, bob) = (&t.name.1, &t.name.2);
+    // A group whose name begins like the allowed user `ann`'s, with bob in it.
+    let team = format!("{ann}-team");
+    let made =
+        t.g.post(&t.g.admin, "/groups", json!({"name": team, "path": team}))
+            .await;
+    t.g.post(
+        &t.g.admin,
+        &format!("/groups/{}/members", made["id"]),
+        json!({"user_id": t.bob.0, "access_level": 30}),
+    )
+    .await;
+    t.g.post(
+        &t.g.admin,
+        &format!("{}/share", t.project_path()),
+        json!({"group_id": made["id"], "group_access": 30}),
+    )
+    .await;
     t.g.take_todos(&t.bob.1).await;
+    // Control: GitLab joins an escaped name and notifies the group.
+    let noteable = t.issue("Escapes", "x").await;
+    t.g.post(
+        &t.nm.1,
+        &format!("{}/issues/{}/notes", t.project_path(), noteable["iid"]),
+        json!({"body": format!("@{ann}\\-team")}),
+    )
+    .await;
+    let control = t.g.take_todos(&t.bob.1).await;
+    eprintln!(
+        "control: an escaped group name posted as written notified {}",
+        control.len()
+    );
+    let tripped = "![x](https://example.org/p.png)";
     for s in [
+        format!("@{ann}\\-team"),
+        format!("@{ann}&#45;team"),
+        format!("@{ann}-team {tripped}"),
+        format!("`@{group}` {tripped}"),
+        format!("_@{group}_"),
+        format!("__@all__ @{ann}\\_x"),
         format!("@{group} look"),
         "@all @here".to_owned(),
         format!("&#64;{group}"),
