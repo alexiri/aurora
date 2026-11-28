@@ -644,6 +644,21 @@ async fn history_is_the_description_then_the_comments_at_most_twenty() {
     t.finish().await;
 }
 
+/// Anyone who may edit the issue may set its reporter: the description is never attributed to
+/// them.
+#[tokio::test]
+async fn the_description_is_its_creators_never_the_reporters() {
+    let t = start(Options::default(), |_| {}).await;
+    t.jira.state().issue_mut(ISSUE).unwrap().reporter = Some(BOB.into());
+    let r = data(&t.op("history.read", t.history(THREAD, json!({}))).await);
+    assert_eq!(r["messages"][0]["author"]["ref"], ANN, "{r}");
+    // With no creator, nobody is named rather than the reporter.
+    t.jira.state().issue_mut(ISSUE).unwrap().creator = None;
+    let r = data(&t.op("history.read", t.history(THREAD, json!({}))).await);
+    assert_eq!(r["messages"][0]["author"]["ref"], "unknown", "{r}");
+    t.finish().await;
+}
+
 /// One conversation per restriction: a restricted tag, then an unrestricted one on the same
 /// issue; the second conversation's context holds nothing of the first.
 #[tokio::test]

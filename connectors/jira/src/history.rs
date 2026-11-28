@@ -124,7 +124,7 @@ pub async fn read(
     if after.is_none() {
         let issue: Issue = parse(
             s.get(&format!(
-                "/rest/api/2/issue/{}?fields=description,reporter,creator,created",
+                "/rest/api/2/issue/{}?fields=description,creator,created",
                 thread.issue
             ))
             .await?,
@@ -132,7 +132,8 @@ pub async fn read(
         let f = &issue.fields;
         messages.push(HistoryMessage {
             message_ref: MessageRef::Issue(thread.clone()).to_string(),
-            author: author(&me, f.reporter.as_ref().or(f.creator.as_ref())),
+            // The creator, never the reporter: anyone who may edit the issue sets that.
+            author: author(&me, f.creator.as_ref()),
             text: inbound::readable(f.description.as_deref().unwrap_or_default()),
             at: crate::model::time(&f.created).map_or_else(String::new, crate::model::rfc3339),
         });

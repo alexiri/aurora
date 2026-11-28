@@ -285,7 +285,8 @@ the budget asked for. The body is never read.
 ## History (`history.read`)
 
 - Without `after`: the issue's description first (as the item's own message, author = the
-  reporter), then its comments, oldest first; with `after`, only the comments after that one. At most
+  issue's **creator**, never the reporter, which anyone who may edit the issue can set;
+  `unknown` without one), then its comments, oldest first; with `after`, only the comments after that one. At most
   20 (the newest 20, oldest first).
 - **Restricted comments** are returned only in the conversation of their own visibility (§Posting,
   one conversation per visibility): `history.read` of `issue:<id>` leaves out every comment that has a
