@@ -147,12 +147,22 @@ fn speaker_name(s: &MentionSpeaker) -> Option<String> {
 
 /// What a text needs: who its tokens are, and which `@name`s are users. Whatever cannot be
 /// looked up is not mentioned.
-async fn lookups(integ: &Integ, s: &Session<'_>, neutral: &str, speaker: Option<&str>) -> Lookups {
+async fn lookups(
+    integ: &Integ,
+    s: &Session<'_>,
+    neutral: &str,
+    speaker: Option<&str>,
+    restricted: bool,
+) -> Lookups {
     let mut lk = Lookups::default();
     let (users, spaces) = render::token_refs(neutral);
     for r in users.iter().take(MAX_NAMES) {
         if let Ok(Some(u)) = integ.user_named(s, r).await {
-            lk.users.insert(r.clone(), u.name);
+            if restricted && !speaker.is_some_and(|sp| sp.eq_ignore_ascii_case(&u.name)) {
+                lk.words.insert(r.clone(), format!("@{}", u.name));
+            } else {
+                lk.users.insert(r.clone(), u.name);
+            }
         }
     }
     for r in spaces.iter().take(MAX_NAMES) {
@@ -165,7 +175,14 @@ async fn lookups(integ: &Integ, s: &Session<'_>, neutral: &str, speaker: Option<
             lk.spaces.insert(r.clone(), p.key);
         }
     }
-    for name in render::mention_names(neutral).into_iter().take(MAX_NAMES) {
+    // Jira may mail whoever is mentioned, with the comment's text: in a restricted
+    // conversation only the speaker, who wrote in it, is mentioned.
+    let names = if restricted {
+        Vec::new()
+    } else {
+        render::mention_names(neutral)
+    };
+    for name in names.into_iter().take(MAX_NAMES) {
         if let Ok(Some(u)) = integ.user_named(s, &name).await
             && render::is_user_name(&u.name)
         {
@@ -184,11 +201,12 @@ async fn body_of(
     s: &Session<'_>,
     content: &Value,
     speaker: Option<&str>,
+    restricted: bool,
 ) -> R<String> {
     let content: Content =
         serde_json::from_value(content.clone()).map_err(|_| invalid("unreadable content"))?;
     let neutral = render::compose(&content);
-    let lk = lookups(integ, s, &neutral, speaker).await;
+    let lk = lookups(integ, s, &neutral, speaker, restricted).await;
     Ok(render::render_text(&neutral, &lk))
 }
 
@@ -371,7 +389,8 @@ async fn post(
         check_reply(s, &thread, reply).await?;
     }
     let speaker = m.mention_speaker.as_ref().and_then(speaker_name);
-    let mut body = body_of(integ, s, &m.content, speaker.as_deref()).await?;
+    let restricted = thread.visibility.is_some();
+    let mut body = body_of(integ, s, &m.content, speaker.as_deref(), restricted).await?;
     if !m.files.is_empty() {
         // An attachment is shown to everyone who sees the issue, so no answer adds one.
         let note = format!(
@@ -469,7 +488,11 @@ async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpd
             "the comment's restriction has changed",
         ));
     }
-    let body = body_of(integ, s, &m.content, None).await?;
+    // The comment's opening names the speaker the post was for.
+    let speaker = opening(&found.body)
+        .and_then(|m| m.strip_prefix("[~")?.strip_suffix(']'))
+        .filter(|_| wanted.is_some());
+    let body = body_of(integ, s, &m.content, speaker, wanted.is_some()).await?;
     if body.trim().is_empty() {
         return Err(invalid("there is nothing to post"));
     }

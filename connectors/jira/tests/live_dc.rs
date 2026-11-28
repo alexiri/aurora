@@ -686,6 +686,24 @@ async fn the_connector_against_a_real_data_center() {
             "a stranger reads it: {status}"
         );
         println!("ok {kind}-restricted tag, placeholder and edit keep the restriction");
+        // A restricted answer mentions only the speaker: a stranger is never mailed it.
+        ok(&l
+            .op(
+                "message.update",
+                json!({"space_ref": l.project_id, "message_ref": placeholder,
+                    "sender": {"presence_id": l.presence},
+                    "content": {"text": format!("{kind} canary answer cc @{stranger} <@user:{stranger}>")}}),
+            )
+            .await);
+        let (html, stored) = l.jira.rendered(&key, comment_id(&placeholder)).await;
+        assert!(
+            !stored["body"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("[~{stranger}]"))
+        );
+        assert!(acts(&html, person).is_none(), "{html}");
+        println!("ok {kind}-restricted answer mentions only the speaker");
 
         let history = ok(&l
             .op(

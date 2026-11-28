@@ -391,6 +391,9 @@ helper's (FIX-228), and both pass the shared vectors in `tests/fixtures/md2jira/
 What Jira Data Center 10.3.28 does with wiki text (read from `renderedBody`) and what the connector
 does about it, beyond the helper:
 
+0. **Restricted conversations mention only the speaker.** Jira may mail whoever is mentioned, with
+   the comment's text, so in a group or role thread the only `[~name]` written is the speaker's
+   (tokens and `@name` of anyone else are words), in posts, edits and cards alike.
 1. **Mentions.** `[~name]` and `[words|~name]` notify, **in `{{monospace}}` and tables too**; only a
    backslash before `[`, or a `{code}`/`{noformat}` block, makes them words. So code spans escape
    `[` and `]`. An agent's `@name` becomes `[~name]` only for the speaker or a user

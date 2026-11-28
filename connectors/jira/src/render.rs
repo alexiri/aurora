@@ -78,6 +78,8 @@ pub struct Lookups {
     pub spaces: BTreeMap<String, String>,
     /// Lowercase user name → the name to mention: the speaker and the users Jira knows.
     pub allowed: BTreeMap<String, String>,
+    /// `<@user:REF>` → words shown instead of a mention (`@name`).
+    pub words: BTreeMap<String, String>,
 }
 
 /// The Markdown dialect read here. Footnotes, task lists and math stay text, as `md2jira`
@@ -188,7 +190,12 @@ fn mark_tokens(neutral: &str, lk: &Lookups) -> (String, Vec<Named>) {
                 .get(r)
                 .filter(|n| is_user_name(n))
                 .cloned()
-                .ok_or_else(|| "[unknown user]".to_owned()),
+                .ok_or_else(|| {
+                    lk.words
+                        .get(r)
+                        .cloned()
+                        .unwrap_or_else(|| "[unknown user]".to_owned())
+                }),
             MentionToken::Space(r) => Err(lk
                 .spaces
                 .get(r)

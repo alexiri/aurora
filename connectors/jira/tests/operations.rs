@@ -137,6 +137,42 @@ async fn the_working_placeholder_becomes_the_answer_with_its_restriction() {
     t.finish().await;
 }
 
+/// Jira may mail whoever is mentioned, with the comment's text: in a restricted conversation
+/// only the speaker is mentioned, so nobody outside the restriction is sent restricted words.
+#[tokio::test]
+async fn a_restricted_answer_mentions_only_the_speaker() {
+    let t = start(Options::default(), |_| {}).await;
+    let text = "cc @bob <@user:bob> and @ann <@user:ann>";
+    let said =
+        |speaker: &str| json!({"mention_speaker": {"handle": speaker}, "content": {"text": text}});
+    let placeholder = data(
+        &t.op("message.post", t.post(ROLE_THREAD, said("@ann")))
+            .await,
+    )["message_ref"]
+        .clone();
+    let wanted = "[~ann]\n\ncc @bob @bob and [~ann] [~ann]";
+    assert_eq!(t.comments(ISSUE)[0].1, wanted);
+    // The answer arrives as an edit, which knows the speaker from the placeholder.
+    data(&t.op("message.update", t.update(&placeholder, text)).await);
+    assert_eq!(t.comments(ISSUE)[0].1, wanted);
+    // With no speaker at all, nobody is mentioned.
+    data(
+        &t.op(
+            "message.post",
+            t.post(ROLE_THREAD, json!({"content": {"text": text}})),
+        )
+        .await,
+    );
+    assert_eq!(t.comments(ISSUE)[1].1, "cc @bob @bob and @ann @ann");
+    // A public answer mentions whom it names.
+    data(&t.op("message.post", t.post(THREAD, said("@ann"))).await);
+    assert_eq!(
+        t.comments(ISSUE)[2].1,
+        "[~ann]\n\ncc [~bob] [~bob] and [~ann] [~ann]"
+    );
+    t.finish().await;
+}
+
 /// Someone (an administrator) removed the placeholder's restriction: the restricted answer is
 /// not written into it.
 #[tokio::test]
