@@ -1977,6 +1977,25 @@ async fn s23_open_spaces_replies_history_and_the_refusal_reaction() -> R {
     assert_eq!(err_code(&refused), ErrorCode::Invalid);
     assert_eq!(t.messages().await?.len(), landed.len());
 
+    // A comment that is gone takes no reply: nothing can say who may see one, so nothing is
+    // posted. (The account's own comment here, which every platform lets it delete.)
+    let own = ok_data(&t.op("message.post", post("n1")).await?)["message_ref"].clone();
+    let own = own
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("no message_ref"))?
+        .to_owned();
+    ok_data(
+        &t.op(
+            "message.delete",
+            json!({"space_ref": "p1", "message_ref": own, "sender": t.sender()}),
+        )
+        .await?,
+    );
+    let shown = t.messages().await?;
+    let refused = t.op("message.post", post(&own)).await?;
+    assert_eq!(err_code(&refused), ErrorCode::Invalid);
+    assert_eq!(t.messages().await?, shown, "nothing was posted");
+
     let history = |after: Option<&str>| {
         let mut p = json!({"space_ref": "p1", "thread_ref": ITEM, "limit": 20});
         if let Some(a) = after {
