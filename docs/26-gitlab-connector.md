@@ -330,7 +330,7 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
 |---|---|
 | `message.post` with `reply_to` a note | `POST /projects/:id/<issues\|merge_requests>/:iid/discussions/:discussion_id/notes` (commits: the commit discussion's notes) |
 | `message.post` without a discussion (a description tag, `item.addressed`, a doorless post) | `POST /projects/:id/<issues\|merge_requests>/:iid/notes`, the body starting with `@<speaker>` (`mention_speaker`) |
-| `message.update` / `message.delete` | `PUT …/notes/:note_id` / `DELETE …/notes/:note_id` |
+| `message.update` / `message.delete` | `PUT …/notes/:note_id` / `DELETE …/notes/:note_id`, only after reading the note and finding the presence's own account as its author (else `forbidden`; GitLab lets a maintainer change other people's notes) |
 | `reaction.add` / `reaction.remove` | award emoji on the note (`POST …/notes/:note_id/award_emoji { name }`, `DELETE …/award_emoji/:award_id`) or on the item for an item ref (docs.gitlab.com/api/emoji_reactions). Neutral names map 1:1: `eyes` (receipt), `speak_no_evil` (🙊, the refusal), `white_check_mark`, `x`, `hourglass_flowing_sand` **(CE 19.5.9: all five exist)**. Awarding twice answers `404 … has already been taken`, which is `ok`. Commits have no award emoji **(CE 19.5.9: `404`)**: `forbidden` |
 | `file.fetch` | `GET /projects/:id/uploads/:secret/:filename` with the token **(CE 19.5.9: a token downloads through this API route)**, size-capped → `PUT /v1/connector/files/{op_id}` |
 | `user.lookup` | `GET /users/:id` or `GET /users?username=` **(CE 19.5.9: a group's path and `all` find no user)** |
@@ -339,6 +339,11 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
 | `credentials.validate` | above |
 | `presence.provision`, `spaces.list`, `space.members`, `status.*`, `user_token.verify` | `unsupported` |
 
+- Every operation runs with one presence's token: its sender's, else the operation's `presence_id`.
+  An operation that names neither is `invalid` and nothing is read; no other presence's account
+  stands in. (So the core's presence-less `user.lookup` for a new user link's handle fails on GitLab;
+  the handle is cached once an agent's search finds the user.)
+- An upload name with an encoded slash or dot (`%2f`, `%2e`, any case) is not a file reference.
 - The receipt is the `eyes` award on the tagging note, or on the item for a description or an
   `item.addressed` event; it is removed when the answer posts (`13 §4.5`).
 - The refusal is one `speak_no_evil` award on the note (or the item), never removed.
@@ -402,7 +407,8 @@ What the connector changes:
    `/close`; an unescaped `/close` on the same server did run).
    - The connector escapes more than 19.5.9 needs, for versions that read looser: every line whose
      first characters, past blanks, invisible characters and block markers (`>`, `|`, `#`, list and
-     task markers), are `/` and an ASCII letter. The only lines left alone are inside a **backtick
+     task markers), are `/` and an ASCII letter. The slash counts however it is written: `\/`,
+     `&#47;`, `&#x2F;` or `&sol;`. The only lines left alone are inside a **backtick
      fence that starts a line, is closed, and has no other fence line inside**. A code span that
      starts a line begins with a backtick, so it is untouched.
    - One rule covers `/merge`, `/approve`, `/close`, `/assign`, `/label`, `/award`, `/confidential`,

@@ -136,7 +136,11 @@ fn command_at(line: &str) -> Option<usize> {
     if rest.starts_with("::include") {
         return Some(at);
     }
-    let after = rest.strip_prefix('/')?;
+    // The slash, also as Markdown renders it from an escape or an entity.
+    let after = rest
+        .strip_prefix('/')
+        .or_else(|| rest.strip_prefix("\\/"))
+        .or_else(|| reference_to(rest, '/', "sol", false).map(|len| &rest[len..]))?;
     after
         .trim_start_matches(is_invisible)
         .starts_with(|c: char| c.is_ascii_alphabetic())

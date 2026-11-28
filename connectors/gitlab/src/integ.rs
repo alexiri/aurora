@@ -13,7 +13,7 @@ use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 use crate::api::{Gl, Meter, NetPolicy, R, Session, Token, lock, normalize_server, server_label};
-use crate::poll::Recent;
+use crate::poll::{Recent, Stuck};
 use crate::refs::{ItemType, ThreadRef};
 use crate::todos::{Project, User};
 use crate::unsaved::UnsavedTokens;
@@ -56,6 +56,8 @@ pub struct Settings {
     pub max_interval: Duration,
     /// The day "today" is (tests only).
     pub today: Option<chrono::NaiveDate>,
+    /// When a failing to-do is tried again: after the first, doubling up to the second.
+    pub stuck_backoff: (Duration, Duration),
     /// How long after a tag's event the same action, target and author is the same tag.
     pub collapse_window: Duration,
     /// Rotated tokens the core has not stored yet; one for the whole host process.
@@ -79,6 +81,7 @@ impl Default for Settings {
             budget_window: Duration::from_secs(60),
             max_interval: Duration::from_secs(300),
             today: None,
+            stuck_backoff: (Duration::from_secs(60), Duration::from_secs(3600)),
             collapse_window: Duration::from_secs(600),
             unsaved: Arc::default(),
         }
@@ -183,6 +186,7 @@ pub struct Account {
     pub changed: Notify,
     /// The tags lately sent, so their duplicates are not.
     pub recent: Recent,
+    pub stuck: Stuck,
     unsaved: Arc<UnsavedTokens>,
     stop: watch::Sender<bool>,
 }
@@ -413,6 +417,7 @@ impl Integ {
                 ring: Notify::new(),
                 changed: Notify::new(),
                 recent: Recent::default(),
+                stuck: Stuck::default(),
                 unsaved: self.settings.unsaved.clone(),
                 stop: watch::channel(false).0,
             });

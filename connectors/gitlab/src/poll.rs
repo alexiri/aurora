@@ -65,6 +65,35 @@ impl Recent {
     }
 }
 
+/// The to-dos that failed lately: how often, and when each is tried again.
+#[derive(Debug, Default)]
+pub struct Stuck(Mutex<HashMap<u64, (u32, Instant)>>);
+
+impl Stuck {
+    /// Whether `todo` is still backing off.
+    fn waits(&self, todo: u64) -> bool {
+        lock(&self.0)
+            .get(&todo)
+            .is_some_and(|(_, again)| *again > Instant::now())
+    }
+
+    fn failed(&self, todo: u64, (first, most): (Duration, Duration)) {
+        let mut stuck = lock(&self.0);
+        let entry = stuck.entry(todo).or_insert((0, Instant::now()));
+        let wait = first.saturating_mul(1 << entry.0.min(16)).min(most);
+        *entry = (entry.0.saturating_add(1), Instant::now() + wait);
+    }
+
+    fn clear(&self, todo: u64) {
+        lock(&self.0).remove(&todo);
+    }
+
+    /// Forgets the to-dos that are no longer pending.
+    fn keep_only(&self, pending: &[Todo]) {
+        lock(&self.0).retain(|id, _| pending.iter().any(|t| t.id == *id));
+    }
+}
+
 /// What happens to a to-do once it was looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Handled {
@@ -313,6 +342,7 @@ pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
         })
         .collect();
     list.sort_by_key(|t| t.id);
+    account.stuck.keep_only(&list);
     // Tags whose to-do waits in this poll: its duplicates wait with it.
     let mut waiting: HashSet<TagKey> = HashSet::new();
     for todo in list {
@@ -330,11 +360,19 @@ pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
                 continue;
             }
         }
+        // A failing to-do costs nothing while it backs off, so it cannot hold up newer tags.
+        if account.stuck.waits(todo.id) {
+            waiting.extend(tag);
+            continue;
+        }
         if account.meter.used() >= integ.settings.budget {
             return Ok(true);
         }
         let handled = match handle(integ, &s, account, &todo).await {
-            Ok(h) => h,
+            Ok(h) => {
+                account.stuck.clear(todo.id);
+                h
+            }
             Err(e) if matches!(e.code, ErrorCode::CredentialDead | ErrorCode::RateLimited) => {
                 return Err(e);
             }
@@ -342,6 +380,7 @@ pub async fn poll_once(integ: &Integ, account: &Account) -> R<bool> {
             Err(e) if e.code == ErrorCode::NotFound => Handled::Done,
             Err(e) => {
                 tracing::warn!(code = e.code.as_str(), "a to-do was left for later");
+                account.stuck.failed(todo.id, integ.settings.stuck_backoff);
                 Handled::Keep
             }
         };

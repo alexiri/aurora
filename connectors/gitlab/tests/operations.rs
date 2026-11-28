@@ -421,7 +421,6 @@ async fn files_go_up_to_the_project_and_come_down_from_it() {
     t.settle().await;
     let file = message(t.events().last().unwrap()).files[0].clone();
     assert_eq!(file.reference, format!("upload:7001:{secret}:{name}"));
-    // (The core's `file.fetch` names the presence, which the fake core's queue does not.)
     let r = t
         .queued(
             "file.fetch",
@@ -450,19 +449,69 @@ async fn files_go_up_to_the_project_and_come_down_from_it() {
     t.finish().await;
 }
 
+/// An operation that names no presence is no one's to answer: no other account reads for it.
+#[tokio::test]
+async fn a_read_without_a_presence_is_refused() {
+    let t = start(Options::default(), |_| {}).await;
+    let before = t.gl.state().requests.len();
+    for (kind, payload) in [
+        (
+            "history.read",
+            json!({"space_ref": PROJECT.to_string(), "thread_ref": THREAD, "limit": 5}),
+        ),
+        ("user.lookup", json!({"query": "@ci"})),
+        (
+            "file.fetch",
+            json!({"file_ref": "upload:7001:0123456789abcdef:a.txt", "max_bytes": 10}),
+        ),
+    ] {
+        let r = t.op_with(kind, payload, |o| o.presence_id = None).await;
+        assert_eq!(failed(&r), ErrorCode::Invalid, "{kind}");
+    }
+    assert_eq!(t.gl.state().requests.len(), before, "nothing was read");
+    t.finish().await;
+}
+
+/// The account may be allowed to change other people's notes; the connector changes only its
+/// own.
+#[tokio::test]
+async fn only_the_agents_own_note_is_edited_or_deleted() {
+    let t = start(Options::default(), |_| {}).await;
+    let (_, theirs) = comment(&t, ISSUE, "mine, says ann");
+    for (kind, payload) in [
+        (
+            "message.update",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": theirs,
+                   "sender": {"presence_id": t.presence}, "content": {"text": "changed"}}),
+        ),
+        (
+            "message.delete",
+            json!({"space_ref": PROJECT.to_string(), "message_ref": theirs,
+                   "sender": {"presence_id": t.presence}}),
+        ),
+    ] {
+        assert_eq!(
+            failed(&t.op(kind, payload).await),
+            ErrorCode::Forbidden,
+            "{kind}"
+        );
+    }
+    assert_eq!(t.notes(ISSUE)[0].2, "mine, says ann");
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn lookups_unsupported_operations_and_deprovision() {
     let t = start(Options::default(), |_| {}).await;
     for payload in [json!({"user_ref": CI.to_string()}), json!({"query": "@ci"})] {
-        let r = t
-            .op_with("user.lookup", payload, |o| o.presence_id = None)
-            .await;
+        let r = t.op("user.lookup", payload).await;
         let users: UsersResult = serde_json::from_value(data(&r)).unwrap();
         assert_eq!(users.users.len(), 1);
         assert_eq!(users.users[0].handle, "@ci");
         assert!(users.users[0].is_bot);
         assert!(users.users[0].email.is_none() && !users.users[0].email_verified);
     }
+    // A group is no user.
     let r = t.op("user.lookup", json!({"query": "acme"})).await;
     assert_eq!(data(&r)["users"], json!([]));
     for (kind, payload) in [

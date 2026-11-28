@@ -190,6 +190,35 @@ fn zero_width_and_future_commands_are_inert() {
     }
 }
 
+/// The slash written as an escape or an entity is a slash once rendered.
+#[test]
+fn a_slash_written_another_way_is_inert_too() {
+    for spelled in [
+        r"\/close",
+        "&#47;close",
+        "&#047;close",
+        "&#x2F;merge",
+        "&#x002f;merge",
+        "&sol;close",
+    ] {
+        for prefix in ["", "text\n\n", "text\n", "> ", "- "] {
+            let input = format!("{prefix}{spelled}");
+            let out = render_text(&input, &lk());
+            let expected = format!("{prefix}{Z}{spelled}");
+            assert_eq!(out, expected, "{input:?}");
+        }
+    }
+    for untouched in [
+        "a &#47;close",
+        "&amp;close",
+        "&#48;close",
+        r"\\ text",
+        "&sol; x",
+    ] {
+        assert_eq!(render_text(untouched, &lk()), untouched);
+    }
+}
+
 #[test]
 fn the_escape_is_a_zero_width_space_before_the_slash() {
     assert_eq!(render_text("/close", &lk()), format!("{Z}/close"));

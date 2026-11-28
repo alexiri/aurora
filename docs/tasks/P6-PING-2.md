@@ -292,3 +292,22 @@ token is stored before revoking, so a stored write-back whose answer was lost ne
 - **Token:** `Secret` in memory, `Token([redacted])` in `Debug`, only in the `private-token` header and the
   write-back; GitLab's answer text never reaches an error. A conflict revokes only the connector's new token.
 - **Network:** public addresses only unless `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS`; no redirects.
+
+### Security review fixes (Opus review of the branch; each test seen failing first)
+- **M1** (`ba5ecdf7`): a name GitLab may render longer than written (escape, entity, comment) is never allowed;
+  `_@group` and the plain-text fallback are checked too.
+- **M2** (`22fac36b`): internal notes never reach a public answer. Their replies ask to be internal; history keeps
+  them to internal tags; with an unknown discussion only an internal tag posts (internally), and a public tag waits.
+- **S1** (`805bafbc`): a rotated token is held by the connector host until the core stores it or answers `409`,
+  across a lost lease and a late rotation answer.
+- **S2, S4** (`8fcb1ede`): duplicate to-dos are one tag; a doorbell never beats `Retry-After` or a slowed interval.
+- **S3** (`bc898687`, C-1180 amended, migration 000298): to-dos from before the presence's `attached_at` are marked
+  done and not sent (7 days when there is none).
+- **Notes** (the last commit): a quick action's slash is escaped however it is written; an operation naming no
+  presence is refused (including the core's presence-less handle lookup for a new user link, which now fails on
+  GitLab); `%2e` in an upload name is refused; a failing to-do backs off (1 minute, doubling to 1 hour); edit and
+  delete first check the note is the agent's own.
+- The CE live check was last run before these fixes. `live_ce.rs` gained rows for M1 and M2 which have not been run
+  against CE.
+- Not covered by the connector: one conversation covers an item, so what an internal turn read stays in it for later
+  public turns (core).

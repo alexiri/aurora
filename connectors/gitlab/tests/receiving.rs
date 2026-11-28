@@ -448,6 +448,41 @@ async fn without_an_attach_time_nothing_older_than_a_week_is_sent() {
     t.finish().await;
 }
 
+/// A to-do that keeps failing is tried less and less often, so it costs the newer tags none of
+/// the budget.
+#[tokio::test]
+async fn a_failing_todo_backs_off_and_does_not_hold_up_the_newer_ones() {
+    let t = start(
+        Options {
+            tune: |s| s.stuck_backoff = (Duration::from_secs(30), Duration::from_secs(60)),
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    let (note, _) = t.gl.state().comment(ISSUE, ANN, "@nm stuck");
+    t.gl.state()
+        .failures
+        .push(("GET".into(), format!("/notes/{note}"), 502, 1_000));
+    t.poll().await;
+    let reads = || {
+        t.gl.state()
+            .requests
+            .iter()
+            .filter(|(_, p, _)| p.ends_with(&format!("/notes/{note}")))
+            .count()
+    };
+    assert_eq!(reads(), 1);
+    for n in 0..3 {
+        t.gl.state().comment(OTHER, ANN, &format!("@nm newer {n}"));
+        t.poll().await;
+    }
+    assert_eq!(reads(), 1, "not read again while it backs off");
+    assert_eq!(t.events().len(), 3);
+    assert_eq!(t.gl.state().pending(NM), 1);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn the_doorbell_needs_the_secret_and_its_body_is_nothing() {
     let t = start(Options::default(), |_| {}).await;

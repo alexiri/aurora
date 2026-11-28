@@ -55,6 +55,7 @@ pub fn settings(gitlab_uri: &str) -> Settings {
         dead_grace: Duration::from_secs(60),
         check_on_start: false,
         writeback_backoff: (Duration::from_millis(20), Duration::from_millis(100)),
+        stuck_backoff: (Duration::from_millis(40), Duration::from_millis(100)),
         today: Some(today()),
         ..Settings::default()
     }

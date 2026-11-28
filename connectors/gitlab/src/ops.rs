@@ -38,19 +38,16 @@ fn unsupported() -> OpError {
     OpError::new(ErrorCode::Unsupported, "GitLab has no such operation")
 }
 
-/// The account an operation acts as: its sender, else the operation's presence, else (for a
-/// lookup that names none) any account of the integration.
+/// The account an operation acts as: its sender, else the operation's presence. One that names
+/// neither is refused: another agent's account may see what this one must not.
 fn account_of(integ: &Integ, op: &Operation, sender: Option<&Sender>) -> R<Arc<Account>> {
     let id: Option<Uuid> = match sender {
         Some(Sender::Presence { presence_id }) => Some(*presence_id),
         Some(_) => return Err(invalid("GitLab posts only as the agent's own account")),
         None => op.presence_id,
     };
-    match id {
-        Some(id) => integ.account(id),
-        None => integ.accounts().into_iter().next(),
-    }
-    .ok_or_else(|| {
+    let id = id.ok_or_else(|| invalid("the operation names no agent account"))?;
+    integ.account(id).ok_or_else(|| {
         OpError::new(
             ErrorCode::Unavailable,
             "the account is not served by this replica",
@@ -84,8 +81,8 @@ pub async fn execute(integ: &Integ, core: Option<Arc<CoreClient>>, op: &Operatio
     let s = integ.gl.session(&token, Some(&account.meter));
     match payload {
         OpPayload::MessagePost(m) => post(integ, &s, &account, core, op, m).await,
-        OpPayload::MessageUpdate(m) => update(integ, &s, m).await,
-        OpPayload::MessageDelete(m) => delete(integ, &s, &m).await,
+        OpPayload::MessageUpdate(m) => update(integ, &s, &account, m).await,
+        OpPayload::MessageDelete(m) => delete(integ, &s, &account, &m).await,
         OpPayload::ReactionAdd(m) => react(integ, &s, &account, &m, true).await,
         OpPayload::ReactionRemove(m) => react(integ, &s, &account, &m, false).await,
         OpPayload::FileFetch(f) => fetch(&s, core, op.op_id, &f).await,
@@ -365,10 +362,12 @@ fn core_error(e: ClientError) -> OpError {
     }
 }
 
-/// A note of this project, and the API path that edits it.
-async fn note_path(
+/// The API path that changes a note of this project, which `account` itself must have written:
+/// GitLab lets a maintainer change other people's notes too.
+async fn own_note_path(
     integ: &Integ,
     s: &Session<'_>,
+    account: &Account,
     space_ref: &str,
     message_ref: &str,
 ) -> R<String> {
@@ -379,14 +378,34 @@ async fn note_path(
         ));
     };
     let at = place(integ, s, &reference.thread, space_ref).await?;
-    Ok(match at.route {
-        Route::Commit { .. } => format!("{}/discussions/{discussion}/notes/{note}", at.path()),
-        Route::Item { .. } => format!("{}/notes/{note}", at.path()),
-    })
+    // A commit's notes are read and changed through their discussion only.
+    let (path, found) = match at.route {
+        Route::Commit { .. } => {
+            let base = format!("{}/discussions/{discussion}", at.path());
+            let d: notes::Discussion = parse(s.get(&base).await?)?;
+            (
+                format!("{base}/notes/{note}"),
+                d.notes.into_iter().find(|n| n.id == note),
+            )
+        }
+        Route::Item { .. } => {
+            let path = format!("{}/notes/{note}", at.path());
+            let found: notes::Note = parse(s.get(&path).await?)?;
+            (path, Some(found))
+        }
+    };
+    let found = found.ok_or_else(|| OpError::new(ErrorCode::NotFound, "the note is gone"))?;
+    if found.author.id.to_string() != account.user_ref() {
+        return Err(OpError::new(
+            ErrorCode::Forbidden,
+            "only the agent's own comment can be changed",
+        ));
+    }
+    Ok(path)
 }
 
-async fn update(integ: &Integ, s: &Session<'_>, m: MessageUpdateOp) -> R<Value> {
-    let path = note_path(integ, s, &m.space_ref, &m.message_ref).await?;
+async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpdateOp) -> R<Value> {
+    let path = own_note_path(integ, s, account, &m.space_ref, &m.message_ref).await?;
     let body = body_of(integ, s, &m.content, None).await?;
     if body.trim().is_empty() {
         return Err(invalid("there is nothing to post"));
@@ -395,8 +414,13 @@ async fn update(integ: &Integ, s: &Session<'_>, m: MessageUpdateOp) -> R<Value> 
     Ok(json!({}))
 }
 
-async fn delete(integ: &Integ, s: &Session<'_>, m: &MessageDeleteOp) -> R<Value> {
-    let path = note_path(integ, s, &m.space_ref, &m.message_ref).await?;
+async fn delete(
+    integ: &Integ,
+    s: &Session<'_>,
+    account: &Account,
+    m: &MessageDeleteOp,
+) -> R<Value> {
+    let path = own_note_path(integ, s, account, &m.space_ref, &m.message_ref).await?;
     s.delete(&path).await?;
     Ok(json!({}))
 }

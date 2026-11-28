@@ -280,12 +280,17 @@ impl T {
     /// An operation the core queues and the runtime claims (what the file routes demand).
     pub async fn queued(&self, kind: &str, mut payload: Value) -> OpResult {
         let id = Uuid::now_v7();
-        if kind == "message.post" {
+        let id = if kind == "message.post" {
             payload["op_marker"] = json!(id.to_string());
-        }
-        self.h
-            .core
-            .enqueue_with_id(id, kind, Some(self.integration), payload);
+            self.h
+                .core
+                .enqueue_with_id(id, kind, Some(self.integration), payload)
+        } else {
+            // As the core does for reads: the operation names the presence.
+            self.h
+                .core
+                .enqueue_for_presence(kind, Some(self.integration), self.presence, payload)
+        };
         self.h
             .core
             .wait_result(id, WAIT)

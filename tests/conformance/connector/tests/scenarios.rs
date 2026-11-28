@@ -1740,12 +1740,18 @@ impl Tracker {
     async fn op(&self, kind: &str, payload: Value) -> anyhow::Result<OpResult> {
         let id = Uuid::now_v7();
         let mut payload = payload;
-        if kind == "message.post" {
+        let id = if kind == "message.post" {
             payload["op_marker"] = json!(id);
-        }
-        self.h
-            .core
-            .enqueue_with_id(id, kind, Some(self.integration), payload);
+            self.h
+                .core
+                .enqueue_with_id(id, kind, Some(self.integration), payload);
+            id
+        } else {
+            // As the core does for reads: the operation names the presence.
+            self.h
+                .core
+                .enqueue_for_presence(kind, Some(self.integration), self.presence, payload)
+        };
         self.h
             .core
             .wait_result(id, T)

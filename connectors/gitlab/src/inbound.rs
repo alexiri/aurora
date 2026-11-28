@@ -107,7 +107,8 @@ fn is_secret(s: &str) -> bool {
     (16..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// A single path segment, as a URL writes it.
+/// A single path segment, as a URL writes it. An encoded dot or slash could turn into a path
+/// step on the way, so neither is taken.
 fn is_file_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 500
@@ -115,7 +116,9 @@ fn is_file_name(n: &str) -> bool {
         && n != ".."
         && n.bytes()
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'?' | b'#'))
-        && !n.to_ascii_lowercase().contains("%2f")
+        && !["%2f", "%2e"]
+            .iter()
+            .any(|e| n.to_ascii_lowercase().contains(e))
 }
 
 fn content_type(name: &str) -> &'static str {
@@ -239,6 +242,9 @@ mod tests {
             "upload:x:0123456789abcdef:x",
             "upload:7:0123456789abcdef:../x",
             "upload:7:0123456789abcdef:a/b",
+            "upload:7:0123456789abcdef:%2e%2e",
+            "upload:7:0123456789abcdef:%2E%2E",
+            "upload:7:0123456789abcdef:a%2ebc",
             "7:0123456789abcdef:x",
         ] {
             assert!(parse_upload_ref(bad).is_none(), "{bad}");
