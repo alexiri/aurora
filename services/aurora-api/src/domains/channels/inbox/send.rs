@@ -178,7 +178,18 @@ fn post_payload(p: &Post) -> Result<Value, ApiError> {
 }
 
 /// Queue a `message.post` (the op engine stamps `op_marker` with the op id).
-pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, ApiError> {
+///
+/// (C-1182) What is for one person (a direct message, an ephemeral post) is not sent where the
+/// platform has no private channel: `None`, nothing queued. Every such post comes through here.
+pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Option<Uuid>, ApiError> {
+    let for_one_person = matches!(p.target, Target::User { .. }) || p.ephemeral_to.is_some();
+    if for_one_person && !ctx.has_dm() {
+        tracing::debug!(
+            integration_id = %ctx.id(),
+            "a message for one person is not sent: this platform has no private channel"
+        );
+        return Ok(None);
+    }
     let payload = post_payload(&p)?;
     ops::enqueue(
         conn,
@@ -192,6 +203,7 @@ pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Uuid, A
         },
     )
     .await
+    .map(Some)
 }
 
 /// Queue `p` as an edit of the message `message_ref` in `space_ref`. The op keeps the whole post
@@ -224,7 +236,7 @@ pub async fn say(
     thread_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     post(
         conn,
         ctx,
@@ -239,6 +251,7 @@ pub async fn say(
         },
     )
     .await
+    .map(|_| ())
 }
 
 /// What a private notice sent as a DM says about the space it concerns (docs/13 §4.5), or
@@ -270,7 +283,7 @@ pub async fn private(
     user_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     use aurora_channels::capability::PrivateNotice;
     let (target, ephemeral_to, text) = match ctx.caps.private_notice() {
         PrivateNotice::Ephemeral => (
@@ -303,9 +316,10 @@ pub async fn private(
         },
     )
     .await
+    .map(|_| ())
 }
 
-/// A DM to a person regardless of capabilities.
+/// A DM to a person (nothing where the platform has no private channel, see [`post`]).
 pub async fn direct(
     conn: &mut PgConnection,
     ctx: &Ctx,
@@ -313,7 +327,7 @@ pub async fn direct(
     user_ref: &str,
     text: &str,
     dedupe: String,
-) -> Result<Uuid, ApiError> {
+) -> Result<(), ApiError> {
     post(
         conn,
         ctx,
@@ -330,6 +344,7 @@ pub async fn direct(
         },
     )
     .await
+    .map(|_| ())
 }
 
 async fn enqueue_kind(

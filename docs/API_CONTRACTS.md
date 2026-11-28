@@ -3152,7 +3152,11 @@ body. No route here is ever an agent tool.
   - **Manifest capability `dm: boolean`** (absent = `true`). With `dm: false`: the sign-in link is never sent; an
     unlinked author creates nothing; a linked author without access gets the `pending` person reach grant with the
     owners told by dashboard, e-mail and push, and nothing on the platform except C-1184's reaction. With `dm` the
-    refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before.
+    refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before. **As built
+    (security review):** this holds for every route to a link, in one place: no link request is made for such an
+    integration (inbox, the `link` command, a click on a card), and `POST /v1/connector/link-start` answers 403
+    `sign_in_link_unavailable`; a message for one person (a direct message or an ephemeral post, command replies
+    included) is not queued, and the agent's message tool to a person is refused.
   - **Manifest capability `open_spaces: boolean`** (absent = false): no shared presence or space binding
     (`mode_unsupported`, 422 `space_not_bindable`); the item is the thread; no narration cards (`13 §4.5`).
   - **As built (P6-PING-1):** the owners' push for a reach request that has no card DM is the type `reach_request`.

@@ -5,17 +5,17 @@
 use super::auth::ConnectorCtx;
 use super::ops::{invalid, require_active};
 use crate::app::AppState;
+use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::http::json::Json;
 use aurora_core::ApiError;
-use aurora_core::token::{self, TokenPrefix};
+use aurora_db::DbError;
 use aurora_db::repo::channel_integrations as integrations;
-use aurora_db::repo::link_requests;
 use aurora_protocol::connector::{LinkStartRequest, LinkStartResponse};
 use axum::extract::State;
 use axum::routing::post;
+use http::StatusCode;
 use utoipa_axum::router::OpenApiRouter;
 
-const LINK_TTL_SECS: f64 = 30.0 * 60.0;
 const USER_REF_MAX_CHARS: usize = 512;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -36,22 +36,28 @@ async fn link_start(
     integrations::get_owned(&s.pool, &c.connector.id, c.replica, req.integration_id)
         .await?
         .ok_or_else(|| ApiError::not_found("Integration not found."))?;
-    let tok = token::generate(TokenPrefix::Invitation);
-    let (_, expires) = link_requests::insert(
-        &s.pool,
-        req.integration_id,
-        &req.platform_user_ref,
-        &token::hash(tok.expose()),
-        LINK_TTL_SECS,
-        None,
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let made = sign_in_link::make(
+        &mut conn,
+        &s.config.external_url,
+        sign_in_link::Request {
+            integration_id: req.integration_id,
+            platform_user_ref: &req.platform_user_ref,
+            email_hint: None,
+            display_name: None,
+            throttle_secs: None,
+        },
     )
     .await?;
+    let SignInLink::Made { url, expires } = made else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "sign_in_link_unavailable",
+            "This platform has no private channel, so it takes no sign-in links.",
+        ));
+    };
     Ok(Json(LinkStartResponse {
-        url: format!(
-            "{}/link/channel?token={}",
-            s.config.external_url.trim_end_matches('/'),
-            tok.expose()
-        ),
+        url,
         expires_at: expires.to_rfc3339(),
     }))
 }

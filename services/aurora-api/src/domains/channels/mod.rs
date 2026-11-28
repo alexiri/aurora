@@ -30,6 +30,7 @@ pub mod presences;
 mod reach;
 mod reach_notify;
 mod routes;
+pub(crate) mod sign_in_link;
 
 use aurora_core::{ApiError, sanitize};
 use serde_json::Value;

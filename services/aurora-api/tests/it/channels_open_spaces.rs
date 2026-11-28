@@ -614,6 +614,39 @@ async fn a_failed_placeholder_edit_is_posted_anew() {
     assert_eq!(answer_posts(&w).await.len(), 2, "each once");
 }
 
+/// Where nothing can be said to a person privately, no sign-in link exists: not from the `link`
+/// command or any other, not from the connector's own `link-start`, and nothing the core would
+/// say to one person is posted where everybody reads it.
+#[tokio::test]
+async fn without_a_private_channel_there_is_no_sign_in_link_by_any_route() {
+    let (w, _) = tracker(json!({}), json!({"commands": true, "ephemeral": true})).await;
+    for (n, name) in ["link", "help", "agents", "unlink"].iter().enumerate() {
+        w.send(
+            w.integ,
+            &format!("cmd{n}"),
+            "command.invoked",
+            cmd(name, "", "U9", "channel"),
+        )
+        .await;
+    }
+    w.run().await;
+    let (s, v) = w
+        .plane(
+            Method::POST,
+            "/link-start",
+            Some(json!({"integration_id": w.integ, "platform_user_ref": "U9"})),
+        )
+        .await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (403, Some("sign_in_link_unavailable")),
+        "{v}"
+    );
+    assert_eq!(w.count("SELECT count(*) FROM link_requests").await, 0);
+    let said = w.ops("message.post").await;
+    assert!(said.is_empty(), "{said:?}");
+}
+
 #[tokio::test]
 async fn the_frozen_line_replies_to_the_tag() {
     let (w, a) = tracker(json!({}), json!({})).await;

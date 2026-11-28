@@ -5,16 +5,14 @@ use super::send::{self, Ctx};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::inbox::InboxError;
+use crate::domains::channels::sign_in_link::{self, SignInLink};
 use aurora_core::sanitize;
-use aurora_core::token::{self, TokenPrefix};
 use aurora_db::authz;
-use aurora_db::repo::{identities, link_requests, user_links, users};
+use aurora_db::repo::{identities, user_links, users};
 use aurora_protocol::connector::{Sender, Space};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
-
-const LINK_TTL_SECS: f64 = 30.0 * 60.0;
 
 /// Who wrote a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,27 +250,22 @@ pub async fn send_link_prompt(
     let shown = platform_display_name
         .map(sanitize::label)
         .filter(|n| !n.is_empty());
-    let tok = token::generate(TokenPrefix::Invitation);
-    let created = link_requests::insert_throttled(
-        &mut *conn,
-        ctx.id(),
-        user_ref,
-        &token::hash(tok.expose()),
-        LINK_TTL_SECS,
-        LINK_PROMPT_INTERVAL_SECS,
-        hint,
-        shown.as_deref(),
+    let made = sign_in_link::make(
+        conn,
+        &state.config.external_url,
+        sign_in_link::Request {
+            integration_id: ctx.id(),
+            platform_user_ref: user_ref,
+            email_hint: hint,
+            display_name: shown.as_deref(),
+            throttle_secs: Some(LINK_PROMPT_INTERVAL_SECS),
+        },
     )
     .await
     .retry()?;
-    if created.is_none() {
+    let SignInLink::Made { url, .. } = made else {
         return Ok(());
-    }
-    let url = format!(
-        "{}/link/channel?token={}",
-        state.config.external_url.trim_end_matches('/'),
-        tok.expose()
-    );
+    };
     let text = format!(
         "To work with agents here, link your Aurora account: {url} (the link works once, for 30 minutes)."
     );

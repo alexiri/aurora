@@ -504,7 +504,7 @@ async fn post_message(
         None => matches!(r.kind, RKind::User),
     };
     let content = compose(agent, platform, &sender, text, direct);
-    Ok(send::post(
+    let queued = send::post(
         conn,
         &platform.ctx,
         Post {
@@ -517,7 +517,11 @@ async fn post_message(
             reply: None,
         },
     )
-    .await?)
+    .await?;
+    queued.map_or_else(
+        || invalid("This platform has no direct messages. Write in a space instead."),
+        Ok,
+    )
 }
 
 // --------------------------------------------------------------- tool back-ends
