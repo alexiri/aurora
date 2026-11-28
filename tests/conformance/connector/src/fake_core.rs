@@ -75,6 +75,7 @@ struct State_ {
     late_results: Vec<OpResult>,
     credentials: HashMap<String, (u64, Value)>,
     credential_writes: Vec<CredentialsRequest>,
+    presence_reports: Vec<PresenceReport>,
     link_starts: Vec<LinkStartRequest>,
     uploads: Vec<StoredFile>,
     outbound: BTreeMap<Uuid, StoredFile>,
@@ -145,6 +146,7 @@ impl FakeCore {
                 late_results: vec![],
                 credentials: HashMap::new(),
                 credential_writes: vec![],
+                presence_reports: vec![],
                 link_starts: vec![],
                 uploads: vec![],
                 outbound: BTreeMap::new(),
@@ -164,6 +166,7 @@ impl FakeCore {
             .route("/v1/connector/ops/claim", post(claim))
             .route("/v1/connector/ops/results", post(results))
             .route("/v1/connector/credentials", post(credentials))
+            .route("/v1/connector/presence-report", post(presence_report))
             .route("/v1/connector/link-start", post(link_start))
             .route(
                 "/v1/connector/files/{id}",
@@ -634,6 +637,25 @@ impl FakeCore {
     pub fn credential_writes(&self) -> Vec<CredentialsRequest> {
         self.st().credential_writes.clone()
     }
+
+    /// (phase 6, C-1186) The stored token of the app connection behind a presence.
+    pub fn add_connection(&self, id: Uuid, version: u64, credentials: Value) {
+        self.st()
+            .credentials
+            .insert(format!("connection:{id}"), (version, credentials));
+    }
+
+    pub fn connection_credentials(&self, id: Uuid) -> Option<(u64, Value)> {
+        self.st()
+            .credentials
+            .get(&format!("connection:{id}"))
+            .cloned()
+    }
+
+    /// Every `presence-report` received, oldest first.
+    pub fn presence_reports(&self) -> Vec<PresenceReport> {
+        self.st().presence_reports.clone()
+    }
 }
 
 // ------------------------------------------------------------------ http
@@ -936,9 +958,11 @@ async fn credentials(State(i): S, h: HeaderMap, body: Bytes) -> Response {
         Ok(r) => r,
         Err(r) => return r,
     };
-    let key = match (req.target.integration_id, req.target.presence_id) {
-        (Some(id), _) => format!("integration:{id}"),
-        (_, Some(id)) => format!("presence:{id}"),
+    let t = &req.target;
+    let key = match (t.integration_id, t.presence_id, t.connection_id) {
+        (Some(id), _, _) => format!("integration:{id}"),
+        (_, Some(id), _) => format!("presence:{id}"),
+        (_, _, Some(id)) => format!("connection:{id}"),
         _ => return err(StatusCode::BAD_REQUEST, "invalid", "no target"),
     };
     let Some(cur) = st.credentials.get(&key).map(|c| c.0) else {
@@ -952,6 +976,22 @@ async fn credentials(State(i): S, h: HeaderMap, body: Bytes) -> Response {
         .insert(key, (version, req.credentials.clone()));
     st.credential_writes.push(req);
     Json(CredentialsResponse { version }).into_response()
+}
+
+async fn presence_report(State(i): S, h: HeaderMap, body: Bytes) -> Response {
+    let mut st = lock(&i.st);
+    if let Err(r) = check_auth(&mut st, &h, true) {
+        return r;
+    }
+    let req: PresenceReport = match parse_valid(&mut st, &body, "presence-report") {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if !st.presences.iter().any(|p| p.id == req.presence_id) {
+        return err(StatusCode::NOT_FOUND, "not_found", "not your presence");
+    }
+    st.presence_reports.push(req);
+    Json(OkResponse { ok: true }).into_response()
 }
 
 async fn link_start(State(i): S, h: HeaderMap, body: Bytes) -> Response {
