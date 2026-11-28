@@ -834,13 +834,15 @@ pub async fn workspace_feed(
 }
 
 /// (FIX-251, D-488(a)) One template update notice: "<Template> <version> is available for N
-/// agents in <Workspace>", the Agents page filtered to the agents that are behind. Informational
+/// agents in <Workspace>", the Agents page filtered to the agents that are behind, with their
+/// review walkthrough started. Informational
 /// (never a decision), counted, shown to every active member — the people who can apply it.
 fn template_update_item(
     n: &aurora_db::repo::agent_templates::UpdateNoticeRow,
     sl: &Slugs,
 ) -> AttentionItem {
-    let href = format!("/o/{}/w/{}/agents?needs_update=1", sl.org, sl.ws);
+    // `review=1`: the page starts the walkthrough of the agents that are behind.
+    let href = format!("/o/{}/w/{}/agents?needs_update=1&review=1", sl.org, sl.ws);
     let agents = if n.behind == 1 {
         "1 agent".to_owned()
     } else {

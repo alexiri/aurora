@@ -224,6 +224,12 @@ describe("the Review changes dialog (C-1117)", () => {
     expect(screen.getByTestId("template-stale")).toHaveTextContent("This template was updated. Check the changes, then apply.");
   });
 
+  it("(D-520) is the widest dialog, 80 rem, so that a diff has room", async () => {
+    serve();
+    mountDialog();
+    expect(screen.getByRole("dialog", { name: "Review changes" }).className).toContain("w-[min(80rem,calc(100vw-2rem))]");
+  });
+
   it("says that memories are never changed by an update (D-488(c))", () => {
     serve();
     mountDialog();

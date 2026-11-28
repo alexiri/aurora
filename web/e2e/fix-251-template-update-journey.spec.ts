@@ -1,13 +1,15 @@
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 
 import { serious } from "./support/axe";
+import { MINE, mockChat } from "./support/chat-mock";
 import { id, mockApi, now, ws } from "./support/mock-api";
 import { overflow } from "./support/open";
 
 // FIX-251 (D-488): the whole update journey follows real links, with the API mocked. A new version
 // of an offered template is approved; the workspace's attention feed tells the people with agents
 // made from it ("available for N agents"), the action lands on the Agents page filtered
-// `?needs_update=1`, and **Review updates** walks the agents that are behind, one review at a time.
+// `?needs_update=1&review=1`, where the walkthrough of the agents that are behind starts at once, one review at a time.
+// (D-520) The agent's chat and header open one agent's review in place.
 // A skill the person edited merges cleanly and applies with the merge's hash; a part both sides
 // changed is a conflict that waits for a choice per hunk (Keep mine here) before it may apply; when
 // the last review closes the walkthrough ends on the unfiltered page and nothing is marked any more.
@@ -86,9 +88,9 @@ const notice = () => ({
   kind: "template_update", level: "workspace", topic: "agents", subject_id: `schedule-manager:${VERSION}`,
   title: `Schedule manager ${VERSION} is available for 2 agents in Main workspace`,
   detail: "Your changes are kept where they can be merged; memories are never changed.",
-  since: now, href: "/o/acme/w/main/agents?needs_update=1", decision: false,
+  since: now, href: "/o/acme/w/main/agents?needs_update=1&review=1", decision: false,
   actors: [], actors_total: 0, reason: null, own: false, can_decline: false,
-  action: { label: "Review updates", href: "/o/acme/w/main/agents?needs_update=1" },
+  action: { label: "Review updates", href: "/o/acme/w/main/agents?needs_update=1&review=1" },
   state: "open", closed_at: null, message: null, closed_by_role: null, closed_by: null,
 });
 
@@ -148,13 +150,14 @@ async function mockJourney(page: Page): Promise<Journey> {
   return journey;
 }
 
-async function open(page: Page, scheme: "light" | "dark", path: string) {
+async function open(page: Page, scheme: "light" | "dark", path: string, { chat = false } = {}) {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
     if (m.type() === "error" && !/^Failed to load resource/.test(m.text())) errors.push(m.text());
   });
   const journey = await mockJourney(page);
+  if (chat) await mockChat(page);
   await page.emulateMedia({ colorScheme: scheme });
   await page.goto(path);
   await page.locator("h1, h2").first().waitFor();
@@ -176,20 +179,19 @@ for (const scheme of ["light", "dark"] as const) {
         await expect(waiting.getByText(`Schedule manager ${VERSION} is available for 2 agents in Main workspace`)).toBeVisible();
         await expect(waiting.getByText("Your changes are kept where they can be merged; memories are never changed.")).toBeVisible();
         const review = waiting.getByRole("link", { name: "Review updates" });
-        await expect(review).toHaveAttribute("href", "/o/acme/w/main/agents?needs_update=1");
+        await expect(review).toHaveAttribute("href", "/o/acme/w/main/agents?needs_update=1&review=1");
         expect(await overflow(page), "Overview overflows horizontally").toBeLessThanOrEqual(0);
         expect(await serious(page)).toEqual([]);
 
+        // (D-520) The action lands in the walkthrough: nothing more to press, and `review=1` leaves the address.
         await review.click();
         await expect(page).toHaveURL(/\/o\/acme\/w\/main\/agents\?needs_update=1$/);
         const banner = page.getByTestId("needs-update");
         await expect(banner).toContainText("2 agents need an update.");
         await expect(page.getByTestId("agent-needs-update")).toHaveCount(2);
         expect(await overflow(page), "Agents overflows horizontally").toBeLessThanOrEqual(0);
-        expect(await serious(page)).toEqual([]);
 
         // The walkthrough reviews the agents that are behind, one at a time. Daneel first.
-        await banner.getByRole("button", { name: "Review updates" }).click();
         const dlg = page.getByRole("dialog", { name: "Review changes" });
         await expect(dlg).toContainText(`Version ${VERSION} of Schedule manager. Daneel keeps working as it is until you apply it.`);
         await expect(dlg.getByTestId("memories-note")).toHaveText("Memories are never changed by an update.");
@@ -255,19 +257,63 @@ for (const scheme of ["light", "dark"] as const) {
         expect(errors).toEqual([]);
       });
 
-      test("the agent page marks the update and the Manage tab offers the review", async ({ page }) => {
+      test("the chat's line opens the review, and applying removes the line and the header mark", async ({ page }) => {
+        const { errors, journey } = await open(page, scheme, `/o/acme/w/main/agents/daneel?c=${MINE.id}`, { chat: true });
+
+        const line = page.getByTestId("template-update-line");
+        await expect(line).toContainText(`Schedule manager ${VERSION} is available for Daneel. Daneel keeps working as it is until you apply it.`);
+        await expect(page.getByTestId("agent-header-needs-update")).toHaveText("Update available");
+        if (width === 390) {
+          // The two buttons wrap to a row of their own, under the sentence.
+          const sentence = (await line.locator("p").boundingBox())!;
+          const button = (await line.getByRole("button", { name: "Review changes" }).boundingBox())!;
+          expect(button.y).toBeGreaterThanOrEqual(sentence.y + sentence.height - 1);
+        }
+        expect(await overflow(page), "Chat overflows horizontally").toBeLessThanOrEqual(0);
+        expect(await serious(page)).toEqual([]);
+        await page.screenshot({ path: test.info().outputPath("chat-line.png") });
+
+        await line.getByRole("button", { name: "Review changes" }).click();
+        const dlg = page.getByRole("dialog", { name: "Review changes" });
+        await expect(dlg).toContainText("Daneel keeps working as it is until you apply it.");
+        await expect(dlg.getByTestId("offer-part-0")).toBeVisible();
+        await page.screenshot({ path: test.info().outputPath("chat-review.png") });
+        await dlg.getByRole("button", { name: "Apply" }).click();
+
+        await expect(dlg).toBeHidden();
+        await expect(line).toHaveCount(0);
+        await expect(page.getByTestId("agent-header-needs-update")).toHaveCount(0);
+        // The person stayed in the chat.
+        await expect(page).toHaveURL(new RegExp(`/o/acme/w/main/agents/daneel\\?c=${MINE.id}$`));
+        expect(journey.writes.map((w) => w.key)).toEqual([`POST /v1/agents/${id(11)}/template/apply`]);
+        expect(errors).toEqual([]);
+      });
+
+      test("the agent page's mark opens the review in place, and the Manage tab offers it too", async ({ page }) => {
         const { errors } = await open(page, scheme, "/o/acme/w/main/agents?needs_update=1");
         await expect(page.getByTestId("needs-update")).toContainText("2 agents need an update.");
 
         await page.getByRole("link", { name: "Daneel", exact: true }).click();
         await expect(page).toHaveURL(/\/o\/acme\/w\/main\/agents\/daneel$/);
-        const link = page.getByRole("link", { name: "Update available for Daneel" });
-        await expect(link).toHaveAttribute("href", "/o/acme/w/main/agents/daneel?tab=manage");
-        await expect(link.getByTestId("agent-header-needs-update")).toHaveText("Update available");
-        await link.click();
+        const mark = page.getByRole("button", { name: "Update available: review the update for Daneel" });
+        await expect(mark.getByTestId("agent-header-needs-update")).toHaveText("Update available");
+        await mark.click();
 
-        // The Manage tab's Template section is the review the mark points at.
-        await expect(page).toHaveURL(/\/o\/acme\/w\/main\/agents\/daneel\?tab=manage$/);
+        const dlg = page.getByRole("dialog", { name: "Review changes" });
+        await expect(dlg.getByTestId("offer-part-0")).toBeVisible();
+        await expect(page).toHaveURL(/\/o\/acme\/w\/main\/agents\/daneel$/);
+        // 80 rem, capped at the viewport minus the 1 rem gutter on each side.
+        const box = (await dlg.boundingBox())!;
+        expect(Math.round(box.width)).toBe(Math.min(1280, width - 32));
+        expect(await overflow(page), "Review changes overflows horizontally").toBeLessThanOrEqual(0);
+        expect(await dlg.getByTestId("review-changes").evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(0);
+        expect(await serious(page)).toEqual([]);
+        await page.screenshot({ path: test.info().outputPath("header-review.png") });
+        await page.keyboard.press("Escape");
+        await expect(dlg).toBeHidden();
+
+        // The Manage tab's Template section offers the same review.
+        await page.goto("/o/acme/w/main/agents/daneel?tab=manage");
         const section = page.getByTestId("agent-template-section");
         await expect(section.getByTestId("template-update")).toHaveText(
           `Version ${VERSION} is available. Daneel keeps working as it is until you apply it.`,

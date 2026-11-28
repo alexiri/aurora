@@ -39,6 +39,7 @@ import { useLeaveGate } from "./files/leave-gate";
 import { useSaveBar } from "@/components/ui/save-bar";
 import { InstructionsTab } from "./instructions-tab";
 import { PreviewsTab } from "./previews-tab";
+import { ReviewAgentUpdate } from "./review-updates";
 import { AGENT_PAGE_IDS, availableSections, hiddenPageCount, LEGACY_AUTOMATION_TAB, resolvePage, sectionLanding, SECTION_OF, type AgentPageId, type PageAllows, type PageAvailability, type SectionId } from "./sections";
 import { AgentState } from "./agent-state";
 import { ManagePage } from "./manage-page";
@@ -95,6 +96,8 @@ export function AgentPage() {
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  // (D-520) The agent whose template update is being reviewed from the header's mark.
+  const [reviewingUpdate, setReviewingUpdate] = useState<string | null>(null);
   // (behaviour-6) The Instructions form remounts when a save refreshes `updated_at`; its "Saved" flash lives here so it survives.
   const instructionsBar = useSaveBar();
   const [instructionsSig, setInstructionsSig] = useState<string | null>(null);
@@ -203,17 +206,19 @@ export function AgentPage() {
                   />
                 )}
                 {wsId && !emergency ? <AgentAttentionChip workspaceId={wsId} agentId={agent.id} accessHref={`${base}/agents/${agent.handle}?tab=access`} /> : null}
-                {/* (FIX-251, D-488(a)) The Update available mark, the mark to the review on Settings › Manage. */}
+                {/* (FIX-251, D-488(a); D-520) The Update available mark opens the review over the page. On touch the
+                    target is 44 px; the negative margin keeps the header's height. */}
                 {!byo && !emergency && agent.needs_update ? (
-                  <Link
-                    href={`${base}/agents/${agent.handle}?tab=manage`}
-                    className="inline-flex shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                    aria-label={`Update available for ${agent.name}`}
+                  <button
+                    type="button"
+                    onClick={() => setReviewingUpdate(agent.id)}
+                    className="inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:-my-3 pointer-coarse:min-h-11"
+                    aria-label={`Update available: review the update for ${agent.name}`}
                   >
                     <Badge tone="accent" data-testid="agent-header-needs-update">
                       Update available
                     </Badge>
-                  </Link>
+                  </button>
                 ) : null}
               </span>
             </div>
@@ -373,6 +378,10 @@ export function AgentPage() {
         </SettingsFrame>
       </div>
       {leave.dialog}
+      {/* Not under the mark's own condition: applying removes the mark while the review is still closing. */}
+      {reviewingUpdate === agent.id && !emergency ? (
+        <ReviewAgentUpdate agent={{ id: agent.id, name: agent.name }} agentBase={`${base}/agents/${agent.handle}`} onClose={() => setReviewingUpdate(null)} />
+      ) : null}
       {chatPage ? null : <MoreControlsLine className="pt-2" />}
     </div>
     </AltitudeScope>

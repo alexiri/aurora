@@ -176,9 +176,39 @@ describe("agent page frame (D-200, D-507)", () => {
     expect(settingsPages()).toEqual(["Instructions", "Memory", "Skills"]);
     expect(screen.queryByRole("button", { name: "Status" })).toBeNull();
     expect(screen.queryByRole("link", { name: /Update available/ })).toBeNull();
+    expect(screen.queryByTestId("agent-header-needs-update")).toBeNull();
+    expect(screen.queryByRole("button", { name: /review the update/i })).toBeNull();
     expect(screen.queryByTestId("agent-state")).toBeNull();
     // The header holds its two links and the tabs, nothing that acts.
     expect(within(screen.getByRole("banner", { hidden: true })).queryByRole("button")).toBeNull();
+  });
+
+  it("(D-520) the header's Update available is a button that opens the review over the page, not a link to Manage", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    mockFetch(
+      routes(
+        {
+          "GET /v1/agents/a1/template": () =>
+            json(200, {
+              template: { template_id: "schedule-manager", name: "Schedule manager", version: "1.0.0" },
+              available: true,
+              notes: [],
+              update: { version: "1.4.0", content_sha256: "c".repeat(64), readme: "", changelog: null, inputs_needed: [], apps_added: [], parts: [] },
+            }),
+        },
+        { ...agent, needs_update: true },
+      ),
+    );
+    renderPage();
+    // The name starts with the words on the mark (label in name) and says what pressing it does.
+    const mark = await screen.findByRole("button", { name: "Update available: review the update for Scout" });
+    expect(within(mark).getByTestId("agent-header-needs-update")).toHaveTextContent("Update available");
+    expect(mark.className).toContain("pointer-coarse:min-h-11");
+    expect(screen.queryByRole("link", { name: /Update available/ })).toBeNull();
+    fireEvent.click(mark);
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Review changes" })).toHaveTextContent("Version 1.4.0 of Schedule manager."));
+    expect(window.location.search).toBe("");
+    vi.unstubAllGlobals();
   });
 
   it("the Computer tab has the same quiet second row, one line that never collapses into a More menu", async () => {
@@ -207,8 +237,10 @@ describe("agent page frame (D-200, D-507)", () => {
     expect(sectionTabs()).toEqual(["Computer", "Settings"]);
     expect(agentTab("Settings")).toHaveAttribute("aria-selected", "true");
     expect(settingsPages()).toEqual(["Instructions", "Apps & access", "Manage"]);
-    // Without a rail one chip stays in the header, in a person's words: never the raw kind, never "Default".
-    expect(screen.getByText("Came with this workspace")).toBeInTheDocument();
+    // Without a rail one chip stays in the header, in a person's words: never the raw kind, never "Default", and nothing
+    // about having come with the workspace.
+    expect(screen.getByText("Bring your own")).toBeInTheDocument();
+    expect(screen.queryByText("Came with this workspace")).toBeNull();
     expect(screen.queryByText("byo")).toBeNull();
     expect(screen.queryByText("Default")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Computer" }));

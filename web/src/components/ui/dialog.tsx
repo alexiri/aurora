@@ -14,15 +14,16 @@ export const DialogClose = DialogPrimitive.Close;
 /**
  * Dialog widths (docs/14 §Visual design): the width is capped at the viewport minus a 1 rem gutter.
  * `sm` (28 rem) is the default for confirms and short forms, `md` for pickers, `lg` for editors,
- * `xl` and `2xl` for previews and diffs.
+ * `xl` and `2xl` for previews and diffs; `3xl` (80 rem) for a review of several diffs.
  */
-export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl";
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl" | "3xl";
 const SIZE: Record<DialogSize, string> = {
   sm: "w-[min(28rem,calc(100vw-2rem))]",
   md: "w-[min(34rem,calc(100vw-2rem))]",
   lg: "w-[min(40rem,calc(100vw-2rem))]",
   xl: "w-[min(48rem,calc(100vw-2rem))]",
   "2xl": "w-[min(56rem,calc(100vw-2rem))]",
+  "3xl": "w-[min(80rem,calc(100vw-2rem))]",
 };
 
 /** `sheet` is a full-screen panel below 640 px and the same as `centered` above it. */

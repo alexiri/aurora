@@ -8,10 +8,17 @@ import { wrap } from "./support/render";
 // (FIX-251, D-488(a)) The Agents page: the **Needs update** filter (`?needs_update=1`), the
 // **Review updates** affordance, and the **Update available** mark on each agent behind.
 
-const state = vi.hoisted(() => ({ search: "", pushed: [] as string[] }));
+const state = vi.hoisted(() => ({ search: "", pushed: [] as string[], replaced: [] as string[] }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: (href: string) => state.pushed.push(href), replace: vi.fn() }),
+  useRouter: () => ({
+    push: (href: string) => state.pushed.push(href),
+    // As the real router does: the address, and so the search the page reads, follows.
+    replace: (href: string) => {
+      state.replaced.push(href);
+      state.search = href.split("?")[1] ?? "";
+    },
+  }),
   useParams: () => ({ org: "acme", ws: "w1" }),
   useSearchParams: () => new URLSearchParams(state.search),
 }));
@@ -49,6 +56,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
   state.search = "";
   state.pushed = [];
+  state.replaced = [];
+});
+
+/** Every status read answers with an offer, for the walkthrough the page starts by itself. */
+function mountWithOffer(agents: unknown[], ws: Record<string, unknown> = {}) {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  const status = {
+    template: { template_id: "schedule-manager", name: "Schedule manager", version: "1.0.0" },
+    available: true,
+    notes: [],
+    update: { version: "1.2.0", content_sha256: "c".repeat(64), readme: "", changelog: null, inputs_needed: [], apps_added: [], parts: [] },
+  };
+  mockFetch({
+    "GET /v1/resolve": () => json(200, { org: ORG, workspace: workspace(ws) }),
+    "GET /v1/workspaces/w1": () => json(200, workspace(ws)),
+    "GET /v1/workspaces/w1/agents": () => json(200, { items: agents, next_cursor: null }),
+    "GET /v1/agents/a1/template": () => json(200, status),
+  });
+  return wrap(<AgentsView />, { moreControls: false });
+}
+
+describe("`review=1`: the Needs-you item and the e-mail land in the walkthrough (D-520)", () => {
+  it("starts the walkthrough once, as if the button had been pressed, and drops review=1 from the address", async () => {
+    state.search = "needs_update=1&review=1";
+    mountWithOffer([agentRow({ needs_update: true })]);
+    expect(await screen.findByRole("dialog", { name: "Review changes" })).toHaveTextContent("Daneel keeps working as it is");
+    expect(state.replaced).toEqual(["/o/acme/w/w1/agents?needs_update=1"]);
+    // Closing it does not start it again.
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 40));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(state.replaced).toHaveLength(1);
+  });
+
+  it("with no agent behind there is no walkthrough, only the banner's sentence", async () => {
+    state.search = "needs_update=1&review=1";
+    mountWithOffer([agentRow()]);
+    expect(await screen.findByTestId("needs-update")).toHaveTextContent("No agents need an update.");
+    await waitFor(() => expect(state.replaced).toEqual(["/o/acme/w/w1/agents?needs_update=1"]));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("an emergency reader never gets the walkthrough", async () => {
+    state.search = "needs_update=1&review=1";
+    mountWithOffer([agentRow({ needs_update: true })], { my_role: null, emergency_reader: true });
+    await screen.findByRole("heading", { name: "Agents" });
+    await screen.findByRole("link", { name: "Daneel" });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });
 
 describe("the Agents page's Needs update filter (FIX-251)", () => {

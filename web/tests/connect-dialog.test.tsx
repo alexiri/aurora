@@ -74,6 +74,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("dialog widths", () => {
+  it("(D-520) size 3xl is 80 rem, still capped at the viewport minus the gutter", () => {
+    render(
+      <Dialog open>
+        <DialogContent title="Wide" size="3xl">body</DialogContent>
+      </Dialog>,
+    );
+    expect(screen.getByRole("dialog").className).toContain("w-[min(80rem,calc(100vw-2rem))]");
+  });
+});
+
 describe("every dialog has a close icon", () => {
   it("DialogContent renders Close, which closes; Escape still closes", () => {
     const onOpenChange = vi.fn();
