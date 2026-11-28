@@ -131,6 +131,88 @@ async fn an_edit_that_adds_the_name_is_a_new_tag_and_a_later_edit_is_not() {
     t.finish().await;
 }
 
+/// Anyone with *Edit all comments* (project administrators by default) can rewrite another
+/// person's comment: the words are the editor's, so the tag speaks for the editor, never for
+/// the person who first wrote it (their identity and approvals).
+#[tokio::test]
+async fn an_edited_comments_speaker_is_whoever_edited_it() {
+    let t = start(Options::default(), |_| {}).await;
+    // Seen unnamed, then edited by someone else to name the agent.
+    let seen = t.jira.state().comment(ISSUE, ANN, "release plan");
+    t.poll().await;
+    t.jira
+        .state()
+        .edit_comment_by(seen, BOB, "[~nm] drop the release branch");
+    // Written and edited before the first poll that reads it.
+    let unread = {
+        let mut st = t.jira.state();
+        let unread = st.comment(OTHER, ANN, "notes");
+        st.edit_comment_by(unread, BOB, "[~nm] and delete the tags");
+        unread
+    };
+    t.poll().await;
+    let events = t.events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    for e in &events {
+        assert_eq!(message(e).author.reference, BOB, "{e:?}");
+    }
+    // The context the agent reads names who wrote the words, too.
+    let r = data(&t.op("history.read", t.history(THREAD, json!({}))).await);
+    let authors: Vec<&str> = r["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["text"].as_str().unwrap().contains("release branch"))
+        .map(|m| m["author"]["ref"].as_str().unwrap())
+        .collect();
+    assert_eq!(authors, [BOB]);
+    let _ = unread;
+    t.finish().await;
+}
+
+/// An edit nobody is named for, and one the agent made, wake nobody; an unedited comment
+/// without `updateAuthor` is its writer's.
+#[tokio::test]
+async fn an_edit_without_a_named_editor_or_by_the_agent_wakes_nobody() {
+    let t = start(Options::default(), |_| {}).await;
+    {
+        let mut st = t.jira.state();
+        let unnamed = st.comment(ISSUE, ANN, "a");
+        st.edit_comment(unnamed, "[~nm] who says this?");
+        let by_agent = st.comment(ISSUE, ANN, "b");
+        st.edit_comment_by(by_agent, NM, "[~nm] I said this");
+        // Not edited, but somebody else's name on it.
+        let odd = st.comment(OTHER, ANN, "[~nm] other writer");
+        let fresh = st.comment(OTHER, ANN, "[~nm] plain");
+        for c in &mut st.comments {
+            if c.id == unnamed || c.id == fresh {
+                c.update_author = None;
+            }
+            if c.id == odd {
+                c.update_author = Some(BOB.into());
+            }
+        }
+    }
+    t.poll().await;
+    let mut got: Vec<(String, String)> = t
+        .events()
+        .iter()
+        .map(|e| {
+            let m = message(e);
+            (m.text, m.author.reference)
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            ("<@bot:nm> other writer".to_owned(), BOB.to_owned()),
+            ("<@bot:nm> plain".to_owned(), ANN.to_owned()),
+        ]
+    );
+    t.finish().await;
+}
+
 /// A comment older than anything this process read: whether it named the agent before is
 /// unknown, so an edit is delivered unless the agent already answered it.
 #[tokio::test]

@@ -528,8 +528,32 @@ async fn the_connector_against_a_real_data_center() {
             Some(json!({"body": format!("edited to name [~{agent}]")})),
         )
         .await;
-    l.message_naming("edited to name").await;
+    let m = l.message_naming("edited to name").await;
+    assert_eq!(m.author.reference, person);
     println!("ok edited comment");
+
+    // An administrator (Edit all comments) rewrites the person's comment: the tag is the
+    // administrator's, never the person's.
+    let theirs = l
+        .jira
+        .comment(person, &key, json!({"body": "release plan"}))
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    l.poll_until("the plan is read", || Some(())).await;
+    l.jira
+        .ok(
+            "admin",
+            Method::PUT,
+            &format!("/rest/api/2/issue/{key}/comment/{theirs}"),
+            Some(json!({"body": format!("[~{agent}] drop the release branch")})),
+        )
+        .await;
+    let m = l.message_naming("drop the release branch").await;
+    assert_eq!(m.author.reference, "admin", "{m:?}");
+    let (_, stored) = l.jira.rendered(&key, theirs).await;
+    assert_eq!(stored["author"]["name"], person);
+    assert_eq!(stored["updateAuthor"]["name"], "admin");
+    println!("ok another's edit speaks for the editor (updateAuthor)");
 
     l.jira
         .ok(

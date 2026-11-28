@@ -205,6 +205,12 @@ can browse. Only keys of letters, digits and `_` are ever written into a query.
   counts (as Jira renders it, 10.3.28). Nothing after a block that never ends is read. Group
   mentions do not exist on Jira; a user picker that adds many users is many single mentions, of
   which only the account's own counts.
+- **The speaker is whoever wrote the words** (SEC-178): people with *Edit all comments* (project
+  administrators by default) can rewrite anyone's comment, so when `updated` differs from
+  `created`, or `updateAuthor` is not the `author`, the event's `author` is `updateAuthor`, never
+  the original writer (whose identity and approvals the turn would otherwise carry). With no
+  `updateAuthor` such a tag is dropped; an edit by the account itself wakes nobody. History
+  entries name the same writer (`unknown` when Jira names none).
 - An **edited** comment (`updated` after its `created`) that now mentions the account and did not
   before is a tag too: `event_id = "comment:<integration id>:<id>:<updated epoch>"`. What each
   comment said is remembered in memory; for an older comment this process never read, the edit is

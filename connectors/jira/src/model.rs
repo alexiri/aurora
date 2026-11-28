@@ -61,6 +61,9 @@ pub struct Comment {
     pub created: String,
     #[serde(default)]
     pub updated: String,
+    /// Who last wrote the body.
+    #[serde(default, rename = "updateAuthor")]
+    pub update_author: Option<User>,
     #[serde(default)]
     pub visibility: Option<Visibility>,
     #[serde(default)]
@@ -74,6 +77,26 @@ impl Comment {
 
     pub fn by(&self, own: &User) -> bool {
         self.author.as_ref().is_some_and(|a| a.is(own))
+    }
+
+    /// Who the words are: Jira lets people with *Edit all comments* rewrite anyone's, so a
+    /// comment that was edited (or that names another last writer) speaks for that writer,
+    /// never for whoever first wrote it. `None`: edited, and Jira does not say by whom.
+    pub fn speaker(&self) -> Option<&User> {
+        let edited = match (time(&self.created), time(&self.updated)) {
+            (Some(created), Some(updated)) => updated != created,
+            // Times that cannot be compared are no proof it was left as written.
+            _ => true,
+        };
+        let other = self
+            .update_author
+            .as_ref()
+            .is_some_and(|u| self.author.as_ref().is_none_or(|a| !u.is(a)));
+        if edited || other {
+            self.update_author.as_ref()
+        } else {
+            self.author.as_ref()
+        }
     }
 }
 

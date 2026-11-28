@@ -91,6 +91,8 @@ pub struct JiraComment {
     /// `(type, value)`.
     pub visibility: Option<(String, String)>,
     pub properties: BTreeMap<String, Value>,
+    /// Who last wrote the body (`updateAuthor`); `None` leaves it out.
+    pub update_author: Option<String>,
 }
 
 /// How a token route answers.
@@ -285,11 +287,20 @@ impl JiraState {
             updated: now,
             visibility: visibility.map(|(t, v)| (t.to_owned(), v.to_owned())),
             properties: BTreeMap::new(),
+            update_author: Some(author.to_owned()),
         });
         id
     }
 
     /// A person edits a comment.
+    /// `editor` (anyone with the permission, not only the writer) edits a comment.
+    pub fn edit_comment_by(&mut self, id: u64, editor: &str, body: &str) {
+        self.edit_comment(id, body);
+        if let Some(c) = self.comments.iter_mut().find(|c| c.id == id) {
+            c.update_author = Some(editor.to_owned());
+        }
+    }
+
     pub fn edit_comment(&mut self, id: u64, body: &str) {
         let Some(issue) = self.comments.iter().find(|c| c.id == id).map(|c| c.issue) else {
             return;
@@ -403,10 +414,12 @@ impl JiraState {
             "id": c.id.to_string(),
             "author": self.user_json(&c.author),
             "body": c.body,
-            "updateAuthor": self.user_json(&c.author),
             "created": jira_time(c.created),
             "updated": jira_time(c.updated),
         });
+        if let Some(editor) = &c.update_author {
+            out["updateAuthor"] = self.user_json(editor);
+        }
         if let Some((kind, value)) = &c.visibility {
             out["visibility"] = json!({"type": kind, "value": value});
         }
@@ -904,7 +917,7 @@ fn put_comment(st: &mut JiraState, user: &str, c: &JiraComment, b: &Value) -> Re
             Err(e) => return *e,
         },
     };
-    st.edit_comment(c.id, &text);
+    st.edit_comment_by(c.id, user, &text);
     if let Some(x) = st.comments.iter_mut().find(|x| x.id == c.id) {
         x.visibility = visibility;
     }

@@ -727,15 +727,17 @@ impl Poll<'_> {
                 continue;
             };
             let edit = before == Some(false) || fresh.is_none();
+            // The words, and so the tag, are the last writer's.
+            let Some(by) = c.speaker().filter(|s| !s.is(&self.me)) else {
+                remember(true);
+                continue;
+            };
             // An older comment this process never read: whether it named the account before
             // is unknown, so one the account already answered is left alone.
             if fresh.is_none() && before.is_none() && answered(c, &comments, &self.me) {
                 remember(true);
                 continue;
             }
-            let Some(by) = &c.author else {
-                continue;
-            };
             if c.visibility.as_ref().is_some_and(|v| !refs::supported(v)) {
                 metrics::counter!(UNSUPPORTED_VISIBILITY_METRIC).increment(1);
                 tracing::warn!("a tag in a comment with an unknown restriction was left alone");
@@ -909,16 +911,19 @@ fn description_edits(histories: &[History]) -> Vec<(&History, &model::ChangeItem
 /// Whether the account already replied to the person who wrote `c`, after it, to the same
 /// readers.
 fn answered(c: &Comment, all: &[Comment], me: &User) -> bool {
-    let Some(author) = &c.author else {
-        return false;
-    };
-    let opening = format!("[~{}]", author.name.to_lowercase());
+    // Its writer, or whoever edited it.
+    let openings: Vec<String> = [c.author.as_ref(), c.speaker()]
+        .into_iter()
+        .flatten()
+        .map(|u| format!("[~{}]", u.name.to_lowercase()))
+        .collect();
     let after = model::time(&c.created);
     all.iter().any(|a| {
+        let body = a.body.trim_start().to_lowercase();
         a.by(me)
             && model::time(&a.created) > after
             && a.visibility == c.visibility
-            && a.body.trim_start().to_lowercase().starts_with(&opening)
+            && openings.iter().any(|o| body.starts_with(o))
     })
 }
 

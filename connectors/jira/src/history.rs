@@ -147,7 +147,8 @@ pub async fn read(
                 visibility: c.visibility.clone(),
             }
             .to_string(),
-            author: author(&me, c.author.as_ref()),
+            // Who wrote these words: an editor's are never shown as the first writer's.
+            author: author(&me, c.speaker()),
             text: inbound::readable(&c.body),
             at: crate::model::time(&c.created).map_or_else(String::new, crate::model::rfc3339),
         })
