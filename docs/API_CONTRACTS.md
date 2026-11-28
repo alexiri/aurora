@@ -3130,7 +3130,10 @@ body. No route here is ever an agent tool.
   the tagging message after the turn is created. `message.posted.author` gains `handle?` (C-1183). On `open_spaces`
   (capability-bound): the item is the `thread_ref` the connector sends; no narration cards; the "where you talk"
   fragment line (for connectors that declare `addressed`) and the turn-context line of `13 §5.7` (agent-facing: no
-  internal ids).
+  internal ids). **As built (P6-PING-1):** when more than `limit` messages follow `after`, a connector answers the
+  **newest** `limit` of them, oldest first (`26`, `27`); the turn-context line is added to `item.addressed` turns;
+  the fragment sentence names only the declared reasons ("people mention you, assign you issues and ask you to review
+  merge requests", or "people mention you in comments and assign you issues" where only `assigned` is declared).
 - C-1182 **Capabilities and the attach role** (P6-PING-1; D-493(b), (e), D-495(c), D-519(e)).
   - **An attach that widens who can give the agent work needs `can_own`**, the same on every integration (Mattermost
     included). `POST /v1/agents/{agent}/presences` and `POST /v1/presences/{id}/reattach` for a **dedicated**
@@ -3147,6 +3150,8 @@ body. No route here is ever an agent tool.
     refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before.
   - **Manifest capability `open_spaces: boolean`** (absent = false): no shared presence or space binding
     (`mode_unsupported`, 422 `space_not_bindable`); the item is the thread; no narration cards (`13 §4.5`).
+  - **As built (P6-PING-1):** the owners' push for a reach request that has no card DM is the type `reach_request`.
+    The attach and reattach role is one function (`attach_role`).
 - C-1183 **SSO-username linking** (P6-PING-1; D-493(a), D-519(g)). OIDC provider setting `username_claim` (default
   `preferred_username`) → `user_identities.username` at every sign-in. Integration config keys
   `sso_username_autolink: boolean` (default false) and `identity_provider: string` (a configured provider id),
@@ -3192,6 +3197,11 @@ body. No route here is ever an agent tool.
   - `DELETE /v1/connections/{id}` while a presence points at it → 409 `connection_in_use` `details: { agent: { id,
     name }, integration_label }`. Detach leaves the connection and grants.
   - `presence.deprovision` for such a presence carries no credential copy; the connector answers `ok`.
+  - **As built (P6-PING-1):** `channel_presences.connection_id` is `ON DELETE NO ACTION DEFERRABLE INITIALLY
+    DEFERRED` (a workspace delete removes connections before presences within one cascade). The connector's
+    `Presence` also carries `status_reason`. The probe's role refusal is the generic 403 `forbidden` (the attach and
+    reattach answer `presence_attach_owner_only`). `PATCH` is audited `channel_presence.update`. A presence whose
+    poll is `slowed` counts as `active` for host access, the write-back, the report and the inbox.
 - C-1186 **Rotation write-back and the gateway's re-read** (P6-PING-1; D-494(c), (d)). `POST /v1/connector/credentials`
   accepts `target: { connection_id }`, `expected_version`, `credentials: { token }`, `expires_at?`; 403
   `credential_target_forbidden` unless an active presence on an integration this replica owns points at the
@@ -3200,7 +3210,13 @@ body. No route here is ever an agent tool.
   automatic`; critical audit `connection.credential_rotate` (actor kind `connector`; metadata ids, versions,
   `expires_at`); then `aurora_gateway_invalidate { scope: "connection", id }`. Gateway: an upstream `401` on a request
   injected from a `fields` connection whose `credentials_version` moved since it was cached → reload and retry once
-  (body held in full only); otherwise the `401` stands.
+  (body held in full only); otherwise the `401` stands. **As built (P6-PING-1):** `audit_log.actor_kind` gains
+  `connector`. The gateway holds a body in full when there is none, or when its **declared** size is at most the
+  gateway's condition-body limit (`CONDITION_BODY_BUFFER`, 256 KiB); a body of undeclared size, or a larger one,
+  streams and is not retried. The retry applies to a `fields` connect method without a refreshing token, with an
+  `active` connection, and never to a request that placed a credential in its URL (the response check's needles are
+  made from the first send), to a person-pinned server, to an upgrade, or to a request a transform or an
+  interception handles.
 - C-1187 **Token state, rotation settings and the expiry warning** (P6-PING-1, P6-PING-4; D-519(b), (f)).
   - `POST /v1/connector/presence-report { presence_id, token?: { expires_at: Timestamp | null, renewal: "automatic" |
     "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" }, poll?: { state:

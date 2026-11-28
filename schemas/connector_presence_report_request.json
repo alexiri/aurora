@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "PollReport": {
+      "properties": {
+        "interval_secs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PollState"
+        }
+      },
+      "required": [
+        "state",
+        "interval_secs"
+      ],
+      "type": "object"
+    },
+    "PollState": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "TokenRenewal": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "TokenRenewalReason": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "TokenReport": {
+      "properties": {
+        "expires_at": {
+          "description": "RFC 3339; `null` when the token never expires or the platform cannot say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenRenewalReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "renewal": {
+          "$ref": "#/$defs/TokenRenewal"
+        }
+      },
+      "required": [
+        "renewal"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "(phase 6, C-1187) `POST /v1/connector/presence-report`: what a connector learned about a\npresence's token and its polling.",
+  "properties": {
+    "poll": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PollReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "presence_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "token": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "presence_id"
+  ],
+  "title": "PresenceReport",
+  "type": "object"
+}
