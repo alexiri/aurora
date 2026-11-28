@@ -350,9 +350,10 @@ the budget asked for. The body is never read.
   approval card gives no details and has no buttons (D-192). No narration cards (D-495(d)).
 - `maybe_sent`: on a re-claim the connector reads the issue's last 50 comments
   (`orderBy=-created&expand=properties`). A comment of the account whose `aurora-op` property names
-  this operation is the post; else one of the account with exactly the body it would write and no
-  other operation's mark. The post's restriction is checked as above, so a copy stored open is
-  deleted. The mark is written after each post (`PUT /rest/api/2/comment/<id>/properties/aurora-op`:
+  this operation is the post; else one of the account with exactly the body it would write, no
+  other operation's mark and **exactly the post's restriction** (the same words in the other
+  conversation are never taken, so never deleted). A marked copy stored open is deleted, by the
+  restriction check above. The mark is written after each post, before that check (`PUT /rest/api/2/comment/<id>/properties/aurora-op`:
   10.3.28 serves comment properties at `/rest/api/2/comment/…`, not under the issue); when that call
   fails it is skipped silently.
 

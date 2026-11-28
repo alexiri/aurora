@@ -227,15 +227,28 @@ async fn a_comment_stored_without_its_restriction_is_deleted() {
     let r = t.op("message.post", t.post(ROLE_THREAD, json!({}))).await;
     assert_eq!(failed(&r), ErrorCode::Forbidden);
     assert!(t.comments(ISSUE).is_empty(), "{:?}", t.comments(ISSUE));
-    // A re-claim that finds the public copy of a lost try deletes it too.
-    t.jira.state().comment(ISSUE, NM, "the answer");
+    // A re-claim that finds the public copy of a lost try, marked as this operation's,
+    // deletes it too.
+    let marker = Uuid::now_v7().to_string();
+    {
+        let mut st = t.jira.state();
+        let lost = st.comment(ISSUE, NM, "the answer");
+        let c = st.comments.iter_mut().find(|c| c.id == lost).unwrap();
+        c.properties
+            .insert("aurora-op".into(), json!({"op": marker}));
+    }
     let r = t
-        .op_with("message.post", t.post(ROLE_THREAD, json!({})), |o| {
-            o.maybe_sent = true;
-        })
+        .op_with(
+            "message.post",
+            t.post(ROLE_THREAD, json!({"op_marker": marker})),
+            |o| o.maybe_sent = true,
+        )
         .await;
     assert_eq!(failed(&r), ErrorCode::Forbidden);
     assert!(t.comments(ISSUE).is_empty());
+    // The comment is marked before its restriction is checked, so a try that could not
+    // delete it can still find it.
+    assert_eq!(t.jira.state().count("PUT", "/properties/aurora-op"), 1);
     // An edit that comes back open is deleted.
     t.jira.state().ignores_visibility = false;
     let made =
@@ -381,6 +394,42 @@ async fn a_reclaimed_post_is_not_posted_twice() {
         assert_eq!(t.comments(ISSUE).len(), 1);
         t.finish().await;
     }
+}
+
+/// The same words in the other conversation are not this operation's: a re-claim never takes
+/// (and so never deletes) the agent's comment there.
+#[tokio::test]
+async fn a_reclaim_never_matches_the_other_conversations_comment_by_its_text() {
+    let t = start(Options::default(), |_| {}).await;
+    let public = data(&t.op("message.post", t.post(THREAD, json!({}))).await);
+    let secret = data(&t.op("message.post", t.post(ROLE_THREAD, json!({}))).await);
+    // No marks, as if comment properties did not work.
+    for c in &mut t.jira.state().comments {
+        c.properties.clear();
+    }
+    for (thread, own, other) in [(ROLE_THREAD, &secret, &public), (THREAD, &public, &secret)] {
+        let again = data(
+            &t.op_with("message.post", t.post(thread, json!({})), |o| {
+                o.maybe_sent = true;
+            })
+            .await,
+        );
+        assert_eq!(&again, own, "{thread}");
+        assert_ne!(&again, other);
+    }
+    assert_eq!(t.comments(ISSUE).len(), 2);
+    // With only the public one there, the restricted try is posted, and the public one stays.
+    t.jira.state().comments.retain(|c| c.visibility.is_none());
+    data(
+        &t.op_with("message.post", t.post(ROLE_THREAD, json!({})), |o| {
+            o.maybe_sent = true;
+        })
+        .await,
+    );
+    let comments = t.comments(ISSUE);
+    assert_eq!(comments.len(), 2, "{comments:?}");
+    assert_eq!((&comments[0].2, &comments[1].2), (&None, &role()));
+    t.finish().await;
 }
 
 /// Two turns may answer with the same words: a comment another operation marked is not this

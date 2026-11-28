@@ -298,13 +298,16 @@ async fn mark(s: &Session<'_>, comment: &str, op_marker: &str) {
 }
 
 /// The comment an earlier try of this operation made: by its marker, else by its text among
-/// the account's own latest comments that no other operation marked.
+/// the account's own latest comments that no other operation marked and that are restricted as
+/// the post is. The same words in another conversation are never taken for this one (and so
+/// never deleted).
 async fn already_made(
     s: &Session<'_>,
     me: &User,
     issue: u64,
     body: &str,
     op_marker: &str,
+    wanted: Option<&Visibility>,
 ) -> R<Option<Comment>> {
     let reply = s
         .get_q(
@@ -332,8 +335,11 @@ async fn already_made(
         .iter()
         .find(|c| marker_of(c) == Some(true))
         .or_else(|| {
-            own.iter()
-                .find(|c| marker_of(c).is_none() && c.body.trim_end() == body.trim_end())
+            own.iter().find(|c| {
+                marker_of(c).is_none()
+                    && c.visibility.as_ref() == wanted
+                    && c.body.trim_end() == body.trim_end()
+            })
         })
         .map(|c| (*c).clone()))
 }
@@ -427,7 +433,7 @@ async fn post(
     };
     if op.maybe_sent {
         let me = account.me(s).await?;
-        if let Some(made) = already_made(s, &me, thread.issue, &body, &m.op_marker).await? {
+        if let Some(made) = already_made(s, &me, thread.issue, &body, &m.op_marker, wanted).await? {
             keep_restriction(s, thread.issue, &made, wanted).await?;
             return answer(&made.id);
         }
@@ -440,8 +446,9 @@ async fn post(
         return Err(refused(&reply, wanted.is_some()));
     }
     let made: Comment = parse(reply.body)?;
-    keep_restriction(s, thread.issue, &made, wanted).await?;
+    // Marked first: a try that cannot delete a wrongly restricted comment still finds it.
     mark(s, &made.id, &m.op_marker).await;
+    keep_restriction(s, thread.issue, &made, wanted).await?;
     answer(&made.id)
 }
 
