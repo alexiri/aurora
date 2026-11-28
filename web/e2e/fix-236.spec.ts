@@ -154,6 +154,39 @@ test.describe("an emergency reader reaches the workspace's agents (FIX-277)", ()
     expect(new URL(page.url()).pathname).toBe("/o/acme/w/main");
   });
 
+  // The workspace answer takes the offer off the manage page. When it lands before the other refetched lists, going to
+  // the workspace must not depend on the offer still being drawn.
+  test("after opening, the new reader leaves even when the workspace answers before the page's other lists", async ({ page }) => {
+    await ownerMock(page);
+    let opened = false;
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/emergency-access")) opened = true;
+    });
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    await page.route("**/v1/workspaces/" + ws.id + "/agents", async (route: Route) => {
+      if (opened) {
+        held += 1;
+        await gate;
+      }
+      await route.fallback();
+    });
+    await openThemed(page, "/o/acme/workspaces/main", "light");
+    await page.getByTestId("open-emergency").click();
+    const form = page.getByRole("dialog", { name: "Open emergency read access" });
+    await form.getByLabel("Reason").fill(REASON);
+    await form.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Open emergency read access to Main workspace" }).click();
+    // The fresh workspace answer is on the page; the agents list is still out.
+    await expect(page.getByTestId("manage-notice")).toContainText("Emergency read access is open until");
+    await expect(page.getByTestId("open-emergency")).toHaveCount(0);
+    await expect.poll(() => held, { message: "the agents list is being refetched" }).toBeGreaterThan(0);
+    release();
+    await page.waitForURL("**/o/acme/w/main", { timeout: 15_000 });
+    await expect(page.getByTestId("emergency-reader-banner")).toBeVisible();
+  });
+
   test("a deep link to an agent's memory stays, read-only", async ({ page }) => {
     await readerMock(page);
     const target = `${AGENT_ROUTE}?tab=memory&memory=aurora-migration`;

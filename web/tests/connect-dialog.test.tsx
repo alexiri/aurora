@@ -297,6 +297,28 @@ describe("OAuth sign-in in the dialog (C-842)", () => {
     ).toBeInTheDocument();
   });
 
+  it("a result that arrives as soon as the dialog says it is waiting is not dropped", async () => {
+    openSpy.mockReturnValue(fakeWindow());
+    stub({ "POST /v1/apps/github/connect": () => json(200, { kind: "redirect", url: "https://provider.example/a" }) });
+    wrap(apps());
+    await openOauth();
+    // Delivered by the DOM change itself: after the commit that shows "Waiting", before React runs that commit's effects.
+    let delivered = false;
+    const observer = new MutationObserver(() => {
+      if (delivered || !screen.queryByText("Waiting for you to sign in to GitHub…")) return;
+      delivered = true;
+      new FakeChannel("aurora-connect").postMessage({ type: "aurora:connect-failed", error: "oauth_exchange_failed" });
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
+      expect(await screen.findByText(/did not complete \(oauth_exchange_failed\)/)).toBeInTheDocument();
+      expect(FakeChannel.sent).toContainEqual({ type: "aurora:connect-ack", error: "oauth_exchange_failed" });
+    } finally {
+      observer.disconnect();
+    }
+  });
+
   it("a sign-in window closed without a result returns to the form", async () => {
     const w = fakeWindow();
     openSpy.mockReturnValue(w);
