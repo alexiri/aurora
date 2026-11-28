@@ -678,7 +678,13 @@ impl Writer<'_> {
         };
         let mut label = Line::default();
         self.inline(&node.children, &mut label, inner);
-        let label = self.finish(label, inner).replace('\n', " ");
+        // Jira may split a link at an escaped `\|` too, so a label never holds a `|`: what
+        // followed it would be the link's target, a mention among them.
+        let label = self
+            .finish(label, inner)
+            .replace('\n', " ")
+            .replace("\\|", "¦")
+            .replace('|', "¦");
         let url = encode_url(&dest);
         line.keep(if label.trim().is_empty() {
             format!("[{url}]")
@@ -1124,8 +1130,11 @@ fn safe_link(parts: &[String], allowed: &BTreeMap<String, String>) -> bool {
         && !url
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '{' | '}' | '\\' | '!'));
-    // A label holds text and monospace only.
-    url_ok && label.is_none_or(|l| safe_line(&l.chars().collect::<Vec<_>>(), &BTreeMap::new()))
+    // A label holds text and monospace only, and no `|`, escaped or not.
+    url_ok
+        && label.is_none_or(|l| {
+            !l.contains('|') && safe_line(&l.chars().collect::<Vec<_>>(), &BTreeMap::new())
+        })
 }
 
 // ------------------------------------------------------------ content

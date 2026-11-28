@@ -380,7 +380,7 @@ helper's (FIX-228), and both pass the shared vectors in `tests/fixtures/md2jira/
 | tables | `\|\|head\|\|` and `\|cell\|` rows |
 | quotes | `bq.` for one line, else `{quote}`; an inner quote is part of the outer one |
 | rule | `----` |
-| links, autolinks, bare URLs | `[label\|url]`, `[url]`, or the URL as written; characters that could end a link, open a macro or an image are percent-encoded. Only `http`, `https`, `mailto`: any other is `label (url)` as text. A label naming another host than its address gets ` (→ host)` if the core did not add it |
+| links, autolinks, bare URLs | `[label\|url]`, `[url]`, or the URL as written; characters that could end a link, open a macro or an image are percent-encoded. A `\|` in a label is written `¦` (Jira may split a link at an escaped `\\\|` too, and what followed would be its target, a mention among them; the re-check refuses any `\|` in a label). Only `http`, `https`, `mailto`: any other is `label (url)` as text. A label naming another host than its address gets ` (→ host)` if the core did not add it |
 | images | `\!alt (url)`: never an image |
 | raw HTML, footnotes, math, alerts, emoji shortcodes | as text, escaped |
 | `<@user:REF>`, `<@bot:REF>` | `[~name]` when Jira knows the user, else `[unknown user]` |

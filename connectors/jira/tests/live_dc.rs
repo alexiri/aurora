@@ -804,7 +804,33 @@ async fn the_connector_against_a_real_data_center() {
     .map(|s| (*s).to_owned())
     .chain([mention.clone(), format!("@{stranger}")])
     .collect();
+    // What Jira does with the escaped separator the renderer no longer writes.
+    let escaped = l
+        .jira
+        .comment(
+            "admin",
+            &key,
+            json!({"body": format!("[a\\|~{stranger}|https://example.org]")}),
+        )
+        .await;
+    let (html, _) = l.jira.rendered(&key, escaped).await;
+    println!(
+        "seen: `[a\\|~x|url]` renders {}",
+        acts(&html, person).unwrap_or_else(|| format!("without a mention: {html}"))
+    );
+    l.jira
+        .ok(
+            "admin",
+            Method::DELETE,
+            &format!("/rest/api/2/issue/{key}/comment/{escaped}"),
+            None,
+        )
+        .await;
     let mut sources: Vec<String> = vec![
+        format!("[a|~{stranger}](https://example.org)"),
+        format!("[a\\|~{stranger}](https://example.org)"),
+        format!("[`a|~{stranger}`](https://example.org)"),
+        format!("| [a\\|~{stranger}](https://example.org) |\n|---|"),
         format!("`{mention}`"),
         format!("> ```\n> {{quote}}\n> {mention}\n> ```"),
         format!("a \\\\{{color:red}}x{{color}} \\\\{mention}"),

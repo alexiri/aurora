@@ -221,6 +221,45 @@ fn links_follow_the_rules() {
     assert!(safe(&got), "{got}");
 }
 
+/// Jira may split a link at an escaped `\|` too, and what follows would be its target: a
+/// label never holds a `|`, so `[a|~stranger](…)` cannot become a mention.
+#[test]
+fn a_link_label_never_holds_a_pipe() {
+    for (source, want) in [
+        (
+            "[a|~stranger](https://e.org)",
+            "[a¦~stranger|https://e.org]",
+        ),
+        (
+            r"[a\|~stranger](https://e.org)",
+            "[a¦~stranger|https://e.org]",
+        ),
+        (
+            "[a&#124;~stranger](https://e.org)",
+            "[a¦~stranger|https://e.org]",
+        ),
+        (
+            "[`a|~stranger`](https://e.org)",
+            "[{{a¦~stranger}}|https://e.org]",
+        ),
+        (
+            "| [x\\|y](https://e.org) |\n|---|",
+            "||[x¦y|https://e.org]||",
+        ),
+    ] {
+        let got = text(source);
+        assert_eq!(got, want, "{source}");
+        assert!(safe(&got), "{got}");
+    }
+    for live in [
+        r"[a\|~stranger|https://e.org]",
+        r"[a\|b|https://e.org]",
+        "[{{a|~stranger}}|https://e.org]",
+    ] {
+        assert!(!safe(live), "{live:?} passed the re-check");
+    }
+}
+
 #[test]
 fn no_image_is_ever_written() {
     for source in [
