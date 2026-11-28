@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const CANARY: &str = "CANARY-tracker-token-7c1e0d9a";
+/// A rotated token of the same account (the mock reads the account from it).
+const ROTATED_CANARY: &str = "account:me@acme.io#CANARY-rotated-token-5b2f8e41";
 const SERVER: &str = "https://git.test";
 const ACCOUNT: &str = "me@acme.io";
 
@@ -479,14 +481,29 @@ async fn a_pasted_token_makes_the_connection_grant_and_presence_at_once() {
     assert_eq!(served["connection_id"], json!(connection));
     assert_eq!(served["credentials_version"], 1);
     assert_eq!(served["setup"]["projects"], "OPS");
-    // Nothing logged along the way holds it either.
+    // The connector rotates it: the new token is as secret as the first.
+    let (s, v) = w
+        .write_token(w.replica, connection, 1, ROTATED_CANARY)
+        .await;
+    assert_eq!((s, v["version"].as_i64()), (200, Some(2)), "{v}");
+    assert!(!v.to_string().contains(ROTATED_CANARY), "{v}");
+    assert_eq!(
+        w.served_presence(id).await["credentials"],
+        json!({"token": ROTATED_CANARY})
+    );
+    let stored = w.stored_text().await;
+    assert!(!stored.contains(ROTATED_CANARY), "{stored}");
+    assert!(!stored.contains(CANARY), "{stored}");
+    // Nothing logged along the way holds either.
     let logged = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
     assert!(logged.len() > 1_000, "the log was captured");
-    assert!(
-        !logged.contains(CANARY),
-        "{}",
-        logged.lines().find(|l| l.contains(CANARY)).unwrap_or("")
-    );
+    for secret in [CANARY, ROTATED_CANARY] {
+        assert!(
+            !logged.contains(secret),
+            "{}",
+            logged.lines().find(|l| l.contains(secret)).unwrap_or("")
+        );
+    }
 }
 
 #[tokio::test]
