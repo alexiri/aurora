@@ -963,13 +963,72 @@ access-token expiry. The **gateway** refreshes (it is on the request path).
 `token: hook` (`token.mint`) follows the identical discipline with the hook
 host as the "provider" (`09 §Hooks`).
 
+### 8.1 Connector-written tokens (phase 6, P6-PINGS, D-494, D-519, C-1185..C-1187, SEC-176)
+
+An issue-tracker presence (`13 §5.13`) has no credential of its own: it points at an app connection
+made with a personal access token (a `fields` connect method), and that one sealed value
+(`app_connections.credentials_ref`, purpose `connection.credentials`, unchanged) has **two readers and
+one writer besides the person**:
+
+- **Readers.** The gateway injects it for the agent's own app calls, as for any connection. The
+  connector host receives it decrypted in `GET /v1/connector/config`, like a presence credential, only
+  under the conditions of `13 §5.13` *Host access* (an active presence of a managed, built-in type the
+  host's token is bound to points at it; the connection is an active `fields` connection of the method
+  the manifest names; same server). Nothing else opens it for a connector; the token is never put in a
+  channel op payload, a log, an audit row or anything an agent can read.
+- **No OAuth connection** can back a presence (the gateway refreshes those, and a credential has one
+  writer); the attach refuses it (422 `presence_connection_kind`).
+- **The writer is the connector** (`13 §1`: connectors rotate their own platform credentials). The
+  gateway never rotates such a token (it does not speak to the platform as the account outside agent
+  requests), and the connection's method declares no refresh.
+
+**The write-back** (`POST /v1/connector/credentials`, target `{ connection_id }`, C-1186):
+1. **Authorize**: the calling connector owns (lease) the integration of an `active` presence whose
+   `connection_id` is this connection, and the connector is managed and of a bound type; otherwise
+   403 `credential_target_forbidden` and nothing is read.
+2. **Lock**: the same per-connection lock OAuth refresh uses (in-process stripe, then the session-level
+   advisory lock `aurora:refresh:<id>`, step 2 of §8), so a gateway refresh path and a write-back never
+   interleave.
+3. **Re-read** the row; if `credentials_version ≠ expected_version` → 409 `stale_version` (a person
+   replaced the token, or another replica wrote first); nothing changes and nothing is audited.
+4. **Seal and swap** in one transaction: open the current credential JSON, replace only the manifest's
+   `credential_field` (`access_token`), seal it (before the transaction, as refresh does),
+   `UPDATE … SET credentials_ref=$new, credentials_version=credentials_version+1, token_expires_at=$exp,
+   token_renewal='automatic', token_renewal_reason=NULL WHERE id=$id AND credentials_version=$expected`,
+   and the critical audit row `connection.credential_rotate` (`04 §Audit`) through
+   `audit::commit_critical`. A failure discards the new ref and answers 503; the connector retries.
+5. **After commit**: `NOTIFY aurora_gateway_invalidate { scope: "connection", id }` (every gateway drops
+   the cached credential), discard the old ref (best effort; the sweep removes an orphan), and the
+   connector config `etag` changes, so every replica's next poll carries the new token.
+
+**The gateway's re-read and one retry** (C-1186). Requests already in flight when the platform revoked
+the old token (GitLab's rotate revokes it at once) come back `401`. For an upstream `401` on a request
+whose credential came from a `fields` connection, the gateway re-reads the row's `credentials_version`;
+when it moved since the value was cached, it reloads the credential and **retries the request once**,
+only when the request body is still held in full (within the gateway's buffered-body limit; a
+streamed body is not retried and the `401` is returned). A `401` means the platform did not act on the
+request, so the retry is safe. A second `401` is returned as is and recorded as account health
+(`last_error = rejected`). No retry happens when the version did not move.
+
+**Rotation and expiry settings** are integration settings of the connector (`rotate_days_before`,
+default 30; `token_lifetime_days`, default 365, capped by the server), not secrets. The connector
+reports what it learns (`POST /v1/connector/presence-report`): `token_expires_at`, `token_renewal`
+(`automatic` or `manual`) and `token_renewal_reason` on the connection (`03 §Planned changes`). The
+expiry warning (14 days before, `13 §5.13`) reads them.
+
+**A person's Replace** (the C-842 dialog on the account, `14 §7`) writes the connection as today
+(bumping `credentials_version`); the connector's next write-back with the old version gets 409 and
+yields. Deleting a connection a presence points at is refused (409 `connection_in_use`).
+
 ### OAuth clients
 
 Clients come from `app_oauth_clients` at three scopes, most specific first:
 workspace → organization → **instance** (rows with `org_id IS NULL`, managed by
 instance admins). A connection records the client that minted it
 (`oauth_client_id`) because refresh tokens are bound to their client; deleting a
-client that has connections is refused (409 `client_in_use`).
+client that has connections is refused (409 `client_in_use`). (phase 6, P6-PINGS, C-1185) Likewise
+deleting a connection that an issue-tracker presence points at is refused (409 `connection_in_use`,
+`details: { agent: { id, name }, integration_label }`; §8.1).
 
 ## 9. Credential stubs
 

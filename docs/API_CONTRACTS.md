@@ -3094,6 +3094,136 @@ and copy them into `14`.
     `false` for a suspended membership. It is the rule `POST /v1/orgs/{org}/workspaces` enforces, which still checks it
     on every create.
 
+### Phase 6 — P6-PINGS (issue trackers as channels: an agent's own GitLab and Jira accounts; D-493..D-495, D-519, SEC-175..SEC-178)
+
+Rule: `13 §4`, `§4.5`, `§5.1`, `§5.9`, `§5.13` (behaviour), `26` (GitLab), `27` (Jira Data Center), `08 §8.1` (the token's
+writer), `04` (matrix, audit), `03 §Planned changes` (until migrations `000296` and `000297` land), `14 §14` (screens),
+`17` SEC-175..SEC-178. Briefs P6-PING-1 (core), P6-PING-2 (GitLab), P6-PING-3 (Jira), P6-PING-4 (web). Connector plane
+wire shapes are `aurora-protocol::connector` (CON-001); the additions below are its new fields. Errors use the standard
+body. No route here is ever an agent tool.
+
+- C-1180 **`item.addressed` and the `addressed` capability** (P6-PING-1; D-493(d)). New `InboundEvent` kind
+  `item.addressed` with payload `{ space: { ref, kind: "channel" | "private", label }, thread_ref: string, item: { ref,
+  kind: "issue" | "merge_request" | "commit" | "work_item", title (≤ 300), url (https, on the integration's server) },
+  actor: { ref, kind: "person" | "bot", display_name, handle?, email?, email_verified? }, reason: "assigned" |
+  "review_requested" | "approval_requested" | "review_submitted", message_ref?: string, addressed_bot_ref: string }`.
+  Manifest capability `addressed: string[]` (absent = `[]`). Ingest rejects (`rejected[].code`) a reason the
+  connector does not declare (`unsupported_reason`) and a malformed item (`invalid`). The core processes it with
+  `13 §5.1` (the actor is the author and speaker; it counts as a mention) and composes the turn text as one
+  platform-voice line, every field through `sanitize::label`: `@<handle> assigned you <kind words> "<title>"
+  (<url>)` / `asked you to review` / `asked you to approve` / `reviewed your`. Kind words: `issue`, `merge request`,
+  `commit`, `work item`.
+- C-1181 **Context and reply** (P6-PING-1). `history.read` gains `after?: message_ref` (only messages after it, oldest
+  first; without it an `open_spaces` connector returns the item's description first, as a message whose
+  `message_ref` is the item's ref). `message.post` gains `reply_to?: message_ref` and `mention_speaker?: { handle }`,
+  set by the core only on an answer, failure line or frozen line of a thread-link turn, from the turn's source event
+  in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with `invalid`. On
+  `open_spaces`: the thread link is keyed by the item; every tag reads context (`after = thread_links.history_after`,
+  at most 20; the first turn of a link reads without `after`); `history_after` is set to the tagging message after
+  the turn is created; no narration cards; the "where you talk" fragment line and the turn-context line of
+  `13 §5.7` (agent-facing: no internal ids).
+- C-1182 **`open_spaces` and the attach role** (P6-PING-1; D-493(b), (e), D-495(c)). Manifest capability
+  `open_spaces: boolean` (absent = false). On such an integration: `POST /v1/agents/{agent}/presences` and
+  `POST /v1/presences/{id}/reattach` need `can_own` (own right) of the agent's workspace, else 403 `forbidden`;
+  `PresenceOption` (C-39) gains `requires_owner: boolean` and `connection: PresenceConnectionSpec | null`; no shared
+  presence or space binding (`mode_unsupported`, 422 `space_not_bindable`); the sign-in link is never sent; an
+  unlinked author creates nothing; a linked author without access gets the `pending` person reach grant with the
+  owners told by dashboard, e-mail and push, and nothing on the platform.
+- C-1183 **SSO-username linking** (P6-PING-1; D-493(a), D-519(g)). OIDC provider setting `username_claim` (default
+  `preferred_username`) → `user_identities.username` at every sign-in. Integration config keys
+  `sso_username_autolink: boolean` (default false) and `identity_provider: string` (a configured provider id),
+  org owner/admin only (the integration routes' existing rule); a non-boolean → 400 `invalid_request`
+  (`/config/sso_username_autolink`); `true` without `open_spaces` → 422 `autolink_unsupported`; an unknown or missing
+  provider with the switch on → 422 `identity_provider_unknown` (`/config/identity_provider`). Link rule: exactly one
+  active member of the integration's org whose identity at that provider has `lower(username) = lower(<platform
+  username>)` → `user_links` row with `method: "sso_username"`, critical audit `user_link.create` `{ via:
+  "sso_username", provider }`; otherwise no link. `UserLink.method` gains `"sso_username"`. Audit
+  `channel_integration.username_autolink_enable|disable` (critical).
+- C-1184 **The refusal reaction** (P6-PING-1; D-493(b)). Neutral reaction name `speak_no_evil` (🙊). On an
+  `open_spaces` integration with `reactions`, an unlinked author or a linked one without access gets one
+  `reaction.add` `{ emoji: "speak_no_evil" }` on the tagging message (or the item, for an `item.addressed` event
+  without `message_ref`), `dedupe_key = refuse:<event_id>`, never removed; without `reactions`, nothing.
+- C-1185 **A presence backed by an app connection** (P6-PING-1; D-494(a), (b), D-519(a)).
+  - Manifest: `presence_setup.dedicated.connection: { app_id, method_id, credential_field, account_metadata }`,
+    allowed only for a managed connector of a built-in type (a self-hosted `register` declaring it is refused as an
+    invalid manifest). `presence_setup.dedicated.fields` may name non-secret setup fields (Jira `projects`).
+  - Storage: `channel_presences.connection_id`, `channel_presences.setup` (`03 §Planned changes`).
+  - Attach body `PresenceAttach = { integration_id, mode: "dedicated", connection?: { token: string } | {
+    connection_id: Uuid }, grant?: { level: "read" | "ask" | "act" }, setup?: Record<string, unknown> }`
+    (`connection` required when the manifest names one, else 400 `invalid_request`). Checks before the transaction
+    (`credentials.validate` with `{ token }` answering `presence: { platform_user_ref, handle, display_name,
+    token_expires_at? }`; the app method's probe for a pasted token); then one transaction (connection create in the
+    agent's workspace through the app's token connect writer, optional grant through the one grant writer, presence
+    `active`, audits `connection.create`, `grant.create`, `channel_presence.attach { connection_id }`). Errors: 422
+    `presence_account_mismatch` (the probe and the connector read different accounts), `presence_server_mismatch`,
+    `presence_connection_kind` (not the named app and `fields` method, or OAuth), `connection_not_givable` (C-504),
+    `credentials_invalid` (C-38), `setup_invalid` (`details.fields`); 409 `conflict` (already attached); 503
+    `connector_unavailable`.
+  - `POST /v1/agents/{agent}/presences:probe { integration_id, connection }` (`can_own`, rate class `check`) → 200
+    `PresenceProbe`; nothing stored; the token is never echoed.
+  - `PATCH /v1/presences/{id} { setup }` (the attach rule) → 200 `Presence`.
+  - Host access (`GET /v1/connector/config`): the presence's `credentials = { token }` and the connection's
+    `credentials_version` and `connection_id`, only under `13 §5.13`'s conditions; otherwise no credentials and
+    `status: "needs_attention"`, `status_reason: "connection_unavailable"`. The config etag covers the connection's
+    version.
+  - `DELETE /v1/connections/{id}` while a presence points at it → 409 `connection_in_use` `details: { agent: { id,
+    name }, integration_label }`. Detach leaves the connection and grants.
+  - `presence.deprovision` for such a presence carries no credential copy; the connector answers `ok`.
+- C-1186 **Rotation write-back and the gateway's re-read** (P6-PING-1; D-494(c), (d)). `POST /v1/connector/credentials`
+  accepts `target: { connection_id }`, `expected_version`, `credentials: { token }`, `expires_at?`; 403
+  `credential_target_forbidden` unless an active presence on an integration this replica owns points at the
+  connection (managed, bound type); 409 `stale_version` on a version mismatch; 200 `{ version }`. Under the
+  connection's credential lock; replaces only `credential_field`; sets `token_expires_at`, `token_renewal:
+  automatic`; critical audit `connection.credential_rotate` (actor kind `connector`; metadata ids, versions,
+  `expires_at`); then `aurora_gateway_invalidate { scope: "connection", id }`. Gateway: an upstream `401` on a request
+  injected from a `fields` connection whose `credentials_version` moved since it was cached → reload and retry once
+  (body held in full only); otherwise the `401` stands.
+- C-1187 **Token state, rotation settings and the expiry warning** (P6-PING-1, P6-PING-4; D-519(b), (f)).
+  - `POST /v1/connector/presence-report { presence_id, token?: { expires_at: Timestamp | null, renewal: "automatic" |
+    "manual", reason?: "not_supported" | "refused" | "missing_scope" | "no_expiry" | "failed" }, poll?: { state:
+    "normal" | "slowed", interval_secs: integer } }` → 200 `{ ok: true }`; 403 unless the presence is active on an
+    integration this replica owns; writes only on a change.
+  - Integration settings (connector fields): `poll_seconds` (30, 15–3600), `rotate_days_before` (30, 1–180),
+    `token_lifetime_days` (365, 1–3650).
+  - `Connection` (and the accounts list row, C-917) gains `token: { expires_at: Timestamp | null, renewal:
+    "automatic" | "manual" | null, renewal_reason: string | null } | null` (null for a connection no presence ever
+    reported on) and `backs_presences: { id: Uuid, agent: { id: Uuid, name: string }, integration_label: string }[]`.
+  - `Presence` gains `connection: { id: Uuid, label: string, scope: "workspace" | "organization" } | null`,
+    `setup: Record<string, unknown> | null` and `poll: "normal" | "slowed"`.
+  - Attention (C-1080): workspace kind `account_expiring` and organization kind `org_account_expiring`, open only,
+    `decision: false`, for a connection whose `token_renewal` is not `automatic` and whose `token_expires_at` is within
+    14 days; `id` `<kind>:<connection id>`, `topic` `accounts` (workspace) / `apps` (organization); title "The
+    <Account> token expires on <date>", detail "<Agent> stops answering on <host> then. Paste a new token before it
+    expires." (several agents: "<n> agents stop …"); `action` "Replace token" for those who manage the account, else
+    null and "Ask a workspace owner." / "Ask an organization admin.". One e-mail per expiry date
+    (`token_expiry_notified_for`) to the same people, subject "The <Account> token expires on <date>".
+- C-1188 **GitLab connector manifest** (P6-PING-2): exactly as `26 §Manifest` (`package.id` `gitlab`, the capabilities,
+  `instance_setup` `public_url` and `catchup_window_secs`, `integration_setup`, `presence_setup` with `connection: {
+  app_id: "gitlab", method_id: "token", credential_field: "access_token", account_metadata: "username" }`, limits,
+  `public_callbacks: ["doorbell"]`), signed with the project key in the release build.
+- C-1189 **Jira Data Center connector manifest** (P6-PING-3): exactly as `27 §Manifest` (`package.id` `jira`,
+  `threads: false`, `reactions: false`, `addressed: ["assigned"]`, `presence_setup` fields `token` and `projects` with
+  `connection: { app_id: "jira-dc", method_id: "token", credential_field: "access_token", account_metadata: "account"
+  }`), signed likewise.
+
+```ts
+type PresenceConnectionSpec = { app_id: string; app_name: string; method_id: string;
+  /** existing connections the caller may give for this server: */ candidates: { id: Uuid; label: string; scope: "workspace" | "organization"; account: string | null }[] };
+interface PresenceProbe { account: { handle: string; display_name: string }; token_expires_at: Timestamp | null;
+  choices: { projects?: { value: string; label: string }[] }; warnings: string[] }
+// Presence (M6) gains: connection, setup, poll (C-1187). PresenceOption (C-39) gains: requires_owner, connection (C-1182).
+// UserLink.method gains "sso_username" (C-1183). Connection gains: token, backs_presences (C-1187).
+```
+
+| Method & path | Auth | Request | 2xx response | Errors |
+|---|---|---|---|---|
+| POST `/v1/agents/{agent}/presences` (open spaces) | S/K can_own | `PresenceAttach` (C-1185) | 201 `Presence` | 403; 404; 409 `conflict`; 422 `presence_account_mismatch`, `presence_server_mismatch`, `presence_connection_kind`, `connection_not_givable`, `credentials_invalid`, `setup_invalid`; 503 `connector_unavailable` |
+| POST `/v1/agents/{agent}/presences:probe` | S/K can_own | `{ integration_id, connection }` | 200 `PresenceProbe` | 403; 404; 422 `credentials_invalid`; 503 |
+| PATCH `/v1/presences/{id}` | S/K (attach rule) | `{ setup }` | 200 `Presence` | 403; 404; 422 `setup_invalid` |
+| DELETE `/v1/connections/{id}` | S/K (unchanged) | — | 204 | 409 `connection_in_use` (C-1185) |
+| POST `/v1/connector/credentials` (connection target) | connector | C-1186 | 200 `{ version }` | 403 `credential_target_forbidden`; 409 `stale_version`; 503 |
+| POST `/v1/connector/presence-report` | connector | C-1187 | 200 `{ ok: true }` | 403; 404 |
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

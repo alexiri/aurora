@@ -3909,6 +3909,68 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   who, reason, from–to, and a badge — "Until <time>" while active, or the ending ("Ended", "Expired", "Access
   lost"). The rows are metadata only; they never carry conversation content.
 
+### 14. An agent's own GitLab or Jira account (phase 6, P6-PING-4, D-493..D-495, D-519, C-1182..C-1187)
+
+Issue trackers are chat platforms whose spaces anyone can write in (`13 §5.13`): a person tags the agent's own account
+and the agent answers there. Every screen below follows §Visual design (tokens, shared primitives, both themes, 390 px)
+and this section's vocabulary: the agent's **account** on GitLab, the **token**, the **server**.
+
+- **Adding the server (organization owners and admins).** On **Chat platforms** (`/o/<org>/chat-platforms`), GitLab and
+  Jira Data Center are rows like Mattermost once an instance admin added their connectors. **Connect** opens the
+  existing stepper with these steps: (1) **Server**: "Your GitLab server" (`server_url`, with the base path, for
+  example `https://its.example.org/jira`) → **Check** (the probe; "Reached GitLab at gitlab.example.org."); (2)
+  **People**: the switch **Recognise people by their sign-in username** (`sso_username_autolink`) with the identity
+  provider select (shown only when the instance has more than one), and under it, always visible, the warning "Only
+  turn this on if every account on <server> comes from your sign-in service. Someone who creates a local account with
+  a colleague's username could then give that colleague's agents work in their name." With it off, the step says
+  "Without it, nobody's tags reach an agent until an admin links their account (Linked chat accounts)."; (3)
+  **Polling and renewal** (collapsed, `advanced`): how often to check (30 s), renew tokens this many days before they
+  expire (30), new tokens last (365 days), and the optional webhook ("Optional: a webhook makes agents answer at once
+  instead of within 30 s." with the address and secret to copy: GitLab **Settings › Webhooks** secret token; Jira the
+  address with the secret in it); (4) **Connect**. The done screen says "GitLab at gitlab.example.org is ready. People
+  who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**.
+- **The agent's chats** (agent › Automations › Chats, and the done screen's link). For an issue-tracker integration
+  the attach control reads **Connect <Agent>'s GitLab account** and is shown to people who own the workspace; others
+  read "Only workspace owners can connect <Agent> to GitLab, because anyone on GitLab could then give it work."
+  (`requires_owner`).
+- **The connect dialog** (one dialog, steps; C-1185):
+  1. **Account**: "Use a GitLab account that belongs to <Agent>, not your own: everything tagged to it reaches
+     <Agent>." Two choices: **Paste a token** ("Create a personal access token while signed in as the agent's account,
+     with the api scope and an expiry date." with the server's token page as a link; Jira: "Create a personal access
+     token in the agent account's Jira profile.") and, when `candidates` is not empty, **Use an existing account**
+     (a select of the candidates: label, account and scope). **Check** runs the presence probe and shows "This is
+     @nightmanager (Night Manager)." and, for Jira, the project list.
+  2. **Projects** (Jira only): "Which projects should <Agent> listen in for mentions? Assignments reach it from
+     anywhere." A searchable multi-select of the projects the token can browse, at most 50.
+  3. **What <Agent> may do with this account**: the usual access choice (`read` / `ask` / `act`, or **Only answer
+     tags**, the default, which gives no app access): "Answering tags doesn't need app access. App access lets <Agent>
+     also use GitLab itself: read other projects, comment on its own, push, merge." The choices and their permission
+     hints are the connect journey's (§3).
+  4. **Connect**: one request (`POST …/presences`). Errors in words: a different account ("The token belongs to
+     @someone, but the account you picked is @nightmanager."), another server, an OAuth account ("Accounts signed in
+     with GitLab can't be used here; use a token."), not yours to give, a refused token. On success the dialog closes
+     and the chats list shows the presence with "Tag @nightmanager on gitlab.example.org to talk to <Agent>."
+- **The presence row** shows the account and server, its state ("Listening", "Checking more slowly (too many
+  requests)" for `poll: slowed`, "The token no longer works" for `credential_dead` with **Replace token** then
+  **Re-attach**, "The account is turned off" for `connection_unavailable`), **Projects…** (Jira; the same picker,
+  `PATCH /v1/presences/{id}`), and **Disconnect** ("Disconnect <Agent> from GitLab? Tags stop reaching it. The account
+  and its access stay under Apps & accounts.").
+- **The renewal line** (the account's row in Apps & accounts, §1, and the presence row): from `Connection.token`:
+  "Renewed automatically, next on <date>" (`renewal: automatic`; the date is `expires_at` minus
+  `rotate_days_before`), "Expires on <date>; renew it by pasting a new token" (`manual` or unknown with an expiry),
+  "Never expires" (`no_expiry`), with the reason as a second line for `manual`: "This server doesn't let a token
+  renew itself." (`not_supported`, `refused`), "The token needs the api scope to renew itself." (`missing_scope`),
+  "The last renewal failed." (`failed`). An account that backs a presence says so: "Used by <Agent> to answer tags on
+  <host>", and its **Remove** is disabled with "Disconnect <Agent> from <host> first." (409 `connection_in_use`).
+- **The expiry warning** (C-1187): the attention items `account_expiring` / `org_account_expiring` appear in Needs you
+  and the level's feed with "The <Account> token expires on <date>" and **Replace token** (the C-842 dialog, then the
+  presence re-attaches by itself through `POST /v1/presences/{id}/reattach`); the agent's header counts it among
+  "accounts need attention" from 14 days before the date.
+- **Linked chat accounts** (Account › Chat platforms, and the organization's user-link list) show the method "Signed-in
+  username" for `sso_username` links.
+- Test ids: `tracker-connect-server`, `tracker-attach`, `tracker-attach-account`, `tracker-attach-projects`,
+  `tracker-attach-access`, `tracker-presence-row`, `account-renewal-line`.
+
 ### Rules for every screen in this section
 
 - §Visual design applies: tokens, shared primitives, both themes, no horizontal scroll at 390 px, axe-clean.

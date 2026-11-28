@@ -240,7 +240,13 @@ refused `email_linked_elsewhere`: its addresses are asserted by the operator, no
 proven by an `email_verified` claim, so linking would take that account over;
 accounts without any identity — `bootstrap-admin`, SCIM-provisioned — still bind by
 the e-mail), `jit`
-(optional: `{ org_slug, role: member|admin, workspace_slugs: [] }`; phase 2, RFE-012: optional `workspace_role: member|approver`, default `member`).
+(optional: `{ org_slug, role: member|admin, workspace_slugs: [] }`; phase 2, RFE-012: optional `workspace_role: member|approver`, default `member`),
+(phase 6, P6-PINGS, D-519(g), C-1183) `username_claim` (optional, default `preferred_username`: the
+ID-token claim, a string of 1–255 characters after trimming, that holds the person's SSO username;
+CERN's provider may name `cern_upn`). At **every** sign-in the value is written to
+`user_identities.username` (a missing or invalid claim writes null); it is never used to find, link
+or authenticate a user at sign-in. Its only reader is the SSO-username auto-link of an issue-tracker
+integration (`13 §5.9`), which matches it case-insensitively against a platform username.
 (phase 1, RFE-004) At least one provider MUST be configured, or startup fails
 (`no_oidc_provider`) unless the development IdP is enabled
 (*Development and end-to-end sign-in* below).
@@ -725,6 +731,8 @@ the frozen payload.
 | Read the **published** Internet access of the workspace (rules and defaults of the active generation; `GET /v1/workspaces/{ws}/internet-access`, FIX-164, D-365; read-only, an exception to the row above) | `can_use` |
 | Workspace LLM keys | `can_own`, **and** org governance permits `workspace`-scoped keys for that endpoint, **and** the key's origin complies (`08 §11`) |
 | Space bindings for an agent of the workspace | `can_own` |
+| Attach a chat presence to an agent, re-attach it (`POST /v1/agents/{agent}/presences`, `POST /v1/presences/{id}/reattach`); detach it (`DELETE /v1/presences/{id}`) | attach and re-attach: `can_use`, **except** on an integration whose connector declares `open_spaces` (an issue tracker, phase 6, P6-PINGS, D-493(e), C-1182): **`can_own`** of the agent's workspace in their own right (FIX-234), because it widens who can give the agent work; a connection-backed attach also passes the C-504 give check for an existing connection, and its grant goes through the one grant writer. Change a presence's `setup` (`PATCH /v1/presences/{id}`, the Jira projects): the attach rule. Detach: `can_use`. **Never an agent tool** |
+| Turn on the SSO-username auto-link of an issue-tracker integration and choose its identity provider (`config.sso_username_autolink`, `config.identity_provider`; phase 6, P6-PINGS, C-1183) | org `owner`/`admin` (critical audit `channel_integration.username_autolink_enable\|disable`) |
 | Create/edit/delete agents, brief, model, avatar; memory; agent-tier skills; helper files of an agent (list, read, remove — P6-TPL-6, C-1143); schedules; webhooks; restart sandbox | `can_use` |
 | Create an agent **from a template** (`POST /v1/workspaces/{ws}/agents/from-template`); read its template provenance (`GET /v1/agents/{agent}/template`), apply an offered update (`POST …/template/apply`), detach (`DELETE …/template`) (phase 6, P6-TPL-3, C-1111/C-1112) | `can_use` of the workspace; the create's account choices additionally pass the C-504 give check (only connections the caller may give, and `active`) |
 | Create/edit/delete **workspace-tier skills** (phase 3, RFE-020); read them | `can_own` to write (own right, FIX-234); read: `can_use` |
@@ -1591,7 +1599,8 @@ strings are the ones the API already used and are listed in `SECURITY_CRITICAL_A
 | SCIM (phase 4, P4-GRP-2) | `scim_token.create\|revoke`, `scim.update`; membership and group changes made by the IdP are the ordinary `member.add\|update\|remove` and `group*` rows with `metadata.via = "scim"` (`§SCIM`) |
 | Governance and tenant settings | `governance.update`, `app_availability.update`, `org.update`, `org.delete`, `workspace.delete`, `retention.update` (RFE-010/015); (phase 5, D-234) `admin.org.delete`, `admin.workspace.delete` |
 | Instance settings (phase 5, SET-1, D-236, C-777) | `instance_settings.update` (dashboard), `instance_settings.import`, `instance_settings.reset` (CLI, source `cli`); instance-level rows (`org_id` null), `metadata.change` = per key `{ key, entry_id?, before, after }` with secret fields as `"(secret changed)"` and each value truncated at `SETTINGS_AUDIT_VALUE_MAX`. The Helm mirroring row `instance_settings.helm_sync` is a best-effort system row (it never changes an effective value) |
-| Channels | `channel_integration.create\|update\|delete\|autolink_enable\|autolink_disable` (RFE-001), `user_link.create\|delete` |
+| Channels | `channel_integration.create\|update\|delete\|autolink_enable\|autolink_disable` (RFE-001), `user_link.create\|delete`; (phase 6, P6-PINGS, C-1183) `channel_integration.username_autolink_enable\|username_autolink_disable` (metadata: the identity provider id) and `user_link.create` with `via: "sso_username"` (metadata: the integration, the platform user reference and the provider; never a token) |
+| Connector-written credentials (phase 6, P6-PINGS, D-494, C-1186) | `connection.credential_rotate`: actor kind `connector` (the connector id), target the connection, metadata `{ presence_id, integration_id, from_version, to_version, expires_at }` (ids and dates only, never a value), written in the transaction of the compare-and-set write-back (`08 §8.1`). A write-back refused by the compare-and-set is not audited (nothing changed) |
 | Data erasure and reassignment | `conversation.delete`, `transcript_event.redact`, `memory.redact`, `automation.reassign` (RFE-021) |
 | Evals (phase 5, P4-EVAL, C-873) | `eval.question.create\|update\|delete`, `eval.settings.update` (the judge key by id only, never a value), `eval.run.start\|cancel\|delete`, `eval.schedule.create\|update\|delete`; metadata carries ids and counts only, never an expected answer, an answer, a rationale or a token; `eval.run.start` also records `trigger` and `fingerprint_hash`. Not security-critical (best-effort), except `eval.settings.update`, which is critical on every write (one action name has one class; `metadata.judge_changed` says whether the judge key changed, `metadata.change` carries the ids) |
 

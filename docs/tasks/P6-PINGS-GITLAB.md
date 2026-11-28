@@ -1,5 +1,8 @@
 # P6-PINGS-GITLAB: The GitLab connector — **proposal, spec batch (Opus) later — phase 6**
 
+> **Specified 2026-11-28:** `docs/26-gitlab-connector.md` and brief P6-PING-2 (C-1188, SEC-177). The spec is normative
+> where it differs from this proposal.
+>
 > **Status: proposal (2026-11-27), part of `P6-PINGS.md`** (read that first: the neutral model, linking,
 > refusal, threads, setup and the security invariants). D-493 records the owner's answers. No other
 > numbers are taken. This file is the GitLab-specific part. It becomes `docs/26-gitlab-connector.md`

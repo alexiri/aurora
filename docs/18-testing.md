@@ -1057,6 +1057,75 @@ personal access token, against the live server; the dashboard is `web/tests/user
 - **Audit**: one `user_token.send` row per send (no text, no token, no platform user id by value); the `user_token.revoke` row is critical; the cascade rows (deletion of owner, agent, integration) each appear once.
 - **e2e (live, gated)**: against the pinned Mattermost dev server: add a personal token, grant an agent, the owner's DM turn asks for a post in a channel, the owner approves in the dashboard, the post appears under the owner's account with the footer; a second person's turn in the same channel cannot trigger it; revoke, then the same request is refused.
 
+### Issue trackers as channels (phase 6, P6-PINGS, P6-PING-1, D-493..D-495, D-519, C-1180..C-1187, SEC-175, SEC-176)
+(Where it lives: `services/aurora-api/tests/it/channels_open_spaces.rs` (inbox, linking, refusal, context, reply) and
+`…/channel_presence_connection.rs` (attach, host access, write-back, expiry), both playing the connector over the real
+connector plane with the fake connector's new `open_spaces` mode; `crates/aurora-gateway/tests/it` for the re-read;
+the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira server runs in CI (D-519(i)).)
+- **Contract** (`aurora-protocol`): `item.addressed` round-trips; an undeclared reason, a title over 300 characters and
+  a URL on another host are `rejected`; `history.read` `after` and `message.post` `reply_to` serialize; a manifest with
+  `presence_setup.dedicated.connection` from a self-hosted `register` is refused, from the host catalogue accepted.
+- **Inbox** (SEC-175): the cases of `17` SEC-175's proof; plus one conversation per item across three tags by two
+  people; context on the first tag (description first) and on later tags (`after` = the previous tag, at most 20,
+  the tagging message left out); a failed `history.read` still runs the turn with the fixed line; the answer, the
+  failure line and the frozen line carry `reply_to`, a doorless post carries none; no narration card on `open_spaces`
+  with `narration_cards` on; the receipt and its removal; Mattermost's paths unchanged (the existing `channels.rs`
+  tests stay green untouched).
+- **Linking** (C-1183): `username_claim` written at sign-in (default and a custom claim; missing claim → null);
+  the opt-in's 422s, its critical audit rows, a link row with `method = sso_username`.
+- **Presence connection** (SEC-176): the cases of SEC-176's proof; plus attach with a pasted token creates the
+  connection, grant and presence in one transaction and nothing when any step fails (a forced failure after the
+  connection insert leaves no row and discards the seal); an existing connection: another app, another server, OAuth,
+  not givable, a different account — each its 422; detach leaves the connection; agent and workspace delete pass with
+  the "no action" FK.
+- **Expiry** (C-1187): `presence-report` writes on a change only; `account_expiring` appears 14 days before for a
+  `manual` token and never for `automatic`; one e-mail per expiry date across two sweeps and two replicas.
+- **Dashboard** (P6-PING-4): `web/tests/tracker-*.test.tsx` and `web/e2e/tracker-pings.spec.ts` (mocked): the server
+  stepper (probe, the warning text always visible, advanced collapsed), the attach dialog (paste and existing account,
+  Jira projects, the access step defaulting to "Only answer tags", every 422 in words), the owner-only message for a
+  member, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
+  themes; axe clean.
+
+### GitLab connector (phase 6, P6-PING-2, `26`, C-1188, SEC-177)
+(Where it lives: `connectors/gitlab/tests` with a wiremock GitLab built from recorded fixtures; the conformance suite
+with the GitLab capabilities.)
+- **To-dos**: each row of `26`'s action table (event or none, the speaker), unsupported targets marked done and
+  counted, group mentions without the account's own `@username` dropped, an edit-added mention as a new event;
+  mark-done only after `accepted`/`duplicate` and also after `rejected`; a crash between send and mark-done resends
+  and the core's duplicate check holds.
+- **Notes**: the note read and the discussion lookup; `reply_to` into the discussion; a description tag and an
+  `item.addressed` post a new note starting with `@speaker`; a `reply_to` of another item is `invalid`; the op marker
+  and `maybe_sent`.
+- **Rendering** (SEC-177): every quick-action and mass-mention fixture of `26 §Rendering`; native constructs byte for
+  byte; the output re-check.
+- **Token and rotation**: `credentials.validate` (scope `api` required, expiry read); rotation at the threshold with
+  `expires_at`; the write-back retried until stored; `409 stale_version` revokes the new token; `403`/`404` report
+  `manual` with the reason; a `401` after a lost write-back gives `credential_dead`.
+- **Doorbell**: right token → an immediate poll, at most once per 5 s per presence; wrong or missing token 401; the
+  body never parsed.
+- **Error mapping** and **budget** (60 requests a minute per presence; the slowed report).
+- **Real check** (the lane, once, recorded in `26`): against gitlab.cern.ch with a test account the owner provides,
+  every *(verify)* item, including that an escaped `/close` is shown and not run.
+
+### Jira connector (phase 6, P6-PING-3, `27`, C-1189, SEC-178)
+(Where it lives: `connectors/jira/tests` with a wiremock Jira Data Center from recorded fixtures; the conformance
+suite with the Jira capabilities.)
+- **Mentions**: in a new comment, in an edited comment (new event id), in a description edit (changelog), the
+  account's own name only (case-insensitive), the account's own comments dropped; JQL dates in the account's time
+  zone with the two-minute margin; the catch-up window after a start; overlap deduplicated.
+- **Assignments**: a person's changelog assignment → `item.addressed` `assigned`; the account's own change ignored.
+- **Posting**: the "Working…" placeholder edited into the answer; long answers in several comments; `[~speaker]`
+  first; restricted visibility copied to the placeholder, answer and failure line, and a refused visibility posts
+  nothing unrestricted (SEC-178).
+- **Rendering** (SEC-178): the shared `md2jira` vectors; every macro-escaping fixture of `27 §Rendering`; mentions of
+  strangers as text; the output re-check.
+- **Token and rotation**: `myself`; the token list's expiry; create-first rotation (old deleted only after the
+  write-back; the new one deleted on a conflict); token-authenticated creation refused → `manual`/`refused`; a token
+  without expiry not rotated.
+- **Doorbell**, **budget** and **error mapping** as GitLab.
+- **Real check** (the lane, once, recorded in `27`): against the Jira CERN runs with a test account, every
+  *(verify)* item (token self-management, the expiry field, group visibility, comment properties).
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on

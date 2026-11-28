@@ -1,5 +1,9 @@
 # P6-PINGS: An agent's own accounts on GitLab and Jira wake it when it is tagged — **proposal, spec batch (Opus) later — phase 6**
 
+> **Specified 2026-11-28** (spec batch): `13 §5.13`, `docs/26-gitlab-connector.md`, `docs/27-jira-connector.md`,
+> briefs P6-PING-1..4, D-519 (the choices this proposal left open), C-1180..C-1189, SEC-175..SEC-178, migrations
+> `20261201000296` and `20261201000297`. The spec is normative where it differs from this proposal.
+>
 > **Status: proposal (2026-11-27).** D-493..D-495 record the owner's answers. No C-, SEC- or migration
 > numbers are taken yet: the spec batch takes them from PROGRESS's next-free note.
 >

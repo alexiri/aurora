@@ -80,6 +80,8 @@ build from. It is not a description of an existing system.
 | 22 | [Addon repositories](22-addon-repos.md) | How third parties publish app-package repositories (the `aurora-addons.yaml` format) |
 | 24 | [Apps for agents: skills, the app folder and tools on demand](24-apps-for-agents.md) | Phase 5: per-app folders in the agent's home (accounts, access, recipes, reference), package format additions, an instruction file that lists apps and platform-tool families by one line each, `aurora-agent` (search, describe, call from the sandbox), OpenAPI import; why Code Mode proper is not adopted |
 | 25 | [Agent templates](25-agent-templates.md) | How publishers keep agent templates in a git repository: the `aurora-templates.yaml` manifest, the template directory format, the reference CI and the `aurora template` CLI |
+| 26 | [GitLab connector](26-gitlab-connector.md) | Phase 6: an agent's own GitLab account as a channel (to-dos polled, replies in the discussion, quick actions neutralised, the token rotated) |
+| 27 | [Jira Data Center connector](27-jira-connector.md) | Phase 6: an agent's own Jira Data Center account as a channel (mentions and assignments polled, wiki-markup rendering, restricted answers) |
 | 90 | [Decision log](90-decisions.md) | Every deliberate departure from OneCLI and the proposals, with rationale |
 
 ## Phases at a glance

@@ -1,5 +1,8 @@
 # P6-PINGS-JIRA: The Jira connector (Data Center) — **proposal, spec batch (Opus) later — phase 6**
 
+> **Specified 2026-11-28:** `docs/27-jira-connector.md` and brief P6-PING-3 (C-1189, SEC-178). The spec is normative
+> where it differs from this proposal (notably: no stored cursor, D-519(c)).
+>
 > **Status: proposal (2026-11-27), part of `P6-PINGS.md`** (read that first: the neutral model, linking,
 > refusal, threads, setup and the security invariants). D-493 records the owner's answers. No other
 > numbers are taken. This file is the Jira-specific part. It becomes `docs/27-jira-connector.md` and

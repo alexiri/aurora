@@ -231,6 +231,7 @@ NetworkPolicy and its key is a secret root.
 | `server.trusted_proxies` | `[]` | api | CIDRs whose `X-Forwarded-For` is trusted |
 | `connector_host.api_url` | `http://127.0.0.1:4101` | connector-host | (phase 4, P4-MCON) the API the host registers with; the token comes from `AURORA_CONNECTOR_HOST_TOKEN` (`auh_`) |
 | `connector_host.listen` / `connector_host.ops_port` | `0.0.0.0:4110` / `4192` | connector-host | (phase 4, P4-MCON) platform callbacks (`/connectors/<id>/…`) / health and metrics |
+| `connector_host.types` | `["mattermost", "gitlab", "jira"]` | connector-host | (phase 6, P6-PINGS, D-519(j)) the built-in types this host announces (`fake` stays under `test_types`); an unknown name fails startup; the chart renders it from `connectorHost.types` and binds the host token to the same list |
 | `connector_host.test_types` | `false` | connector-host | (phase 4, P4-MCON) also announce the `fake` type (development and e2e only; startup warns); **development-only key**: refused unless `server.external_url` is loopback (FIX-116) |
 | `skills.library.enabled` | `true` | api | (phase 4, P4-GSL) kill-switch of the git skill library; invisible until an org admin adds a repository; no new infrastructure (`§Git skill library`) |
 | `api.gateway_internal_url` | `http://aurora-gateway:4103` | api | (phase 4, P4-GSL, D-154) the gateway's internal listener as the API reaches it for `POST /internal/v1/account-test` (`06`; the library-fetch route it first served was removed, P5-SKLIB-1); the internal secret ring authenticates; must be an `http(s)` URL (startup refusal naming the key otherwise) |
@@ -629,6 +630,13 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   edge entities) on 4110, egress to api:4101, DNS and external egress (`externalEgress`, plus
   `networkPolicy.connectorHostExtraEgress` for platforms on private ranges). The `connectors`
   list (self-hosted connectors run by the chart) stays for types Aurora does not ship.
+  (phase 6, P6-PINGS, D-519(j)) **Built-in types**: `mattermost`, `gitlab` (`26`) and `jira`
+  (`27`). The host announces the types listed in `connector_host.types` (default all three; the
+  chart value `connectorHost.types`), and the chart's hook binds the host's token to the same
+  list, so a type is never announced without being bound. The GitLab and Jira connectors call the
+  tracker servers from the host with the agents' tokens: a tracker on a private range needs
+  `networkPolicy.connectorHostExtraEgress`. Their doorbell callbacks are served under
+  `/connectors/gitlab/gl/doorbell/…` and `/connectors/jira/jira/doorbell/…` by the existing edge rule.
 - **Sandboxes namespace**: ResourceQuota, LimitRange, PSA `restricted`, runner
   ServiceAccount + Role (`11 §kubernetes`).
 - **Postgres**: external database expected in production (values: URL secret,
@@ -712,6 +720,13 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   not stop. Revoking every bound token makes the shared token work again (rollback). Hosts
   announce their types as before; a token bound to type A that registers type B is refused (403
   `type_not_bound`, naming B).
+- (phase 6, P6-PINGS, D-519(j)) **New connector types `gitlab` and `jira`.** The host announces
+  only `connector_host.types`. With the chart's own hook nothing is to do: the hook renders the
+  same list into the bound token (`AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS` is upserted by name at
+  start, its `types` included). With a Secret you supply yourself, either add `gitlab` and `jira`
+  to the token's `types` or set `connectorHost.types: [mattermost]`; otherwise the upgraded host's
+  registration is refused (`type_not_bound`) and Mattermost stops until it is fixed. Nothing runs
+  until an instance admin adds the GitLab or Jira connector (Administration › Chat platforms).
 - (phase 4, P4-TERM, FIX-053) Turning the web terminal on in an existing
   deployment is a single-switch upgrade: `helm upgrade … --set
   terminal.enabled=true` (the chart value mirrors `config.terminal.enabled`

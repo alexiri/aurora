@@ -1924,6 +1924,31 @@ Landed: the four P6-TPL-2 tables are in §5 (migration `20261201000278`), P6-TPL
 
 The gateway role has no access to any of these tables.
 
+#### Issue trackers as channels (phase 6, P6-PINGS, D-493..D-495, D-519, C-1181, C-1183, C-1185, C-1187; P6-PING-1)
+Two migrations, both placed by P6-PING-1, which moves these rows into the tables above in the same
+commit: `20261201000296_channel_pings.sql` (identity, links, presences, thread links) and
+`20261201000297_connection_token_expiry.sql` (the token columns of `app_connections`).
+
+| Planned column | Type | Notes | Phase |
+|---|---|---|---|
+| `user_identities.username` | text null | the SSO username from the provider's `username_claim` (`04 §OIDC`, default `preferred_username`), written at every sign-in (null when the claim is missing or not 1–255 characters); CHECK `char_length(username) BETWEEN 1 AND 255`; index `(provider_id, lower(username))` (not unique: a provider may repeat a username, and the auto-link then links nobody, D-519(g)). Migration `000296` | 6 (P6-PING-1, C-1183) |
+| `user_links.method` | (existing CHECK) | gains `sso_username` (`13 §5.9`); the CHECK is replaced in migration `000296` | 6 (P6-PING-1, C-1183) |
+| `channel_presences.connection_id` | uuid null FK→app_connections | the app connection whose token this presence uses (`13 §5.13`, D-494); set only for a `dedicated` presence of a connector whose manifest names a backing connection, and then `credentials_ref` is null (CHECK `connection_id IS NULL OR credentials_ref IS NULL`). The FK is `ON DELETE NO ACTION` (checked at the end of the statement, so a workspace or agent delete that removes the presence and the connection together passes); a plain delete of the connection is refused first by the API, 409 `connection_in_use`. Index `(connection_id)`. Migration `000296` | 6 (P6-PING-1, C-1185) |
+| `channel_presences.setup` | jsonb null | the non-secret `presence_setup` fields of the presence (Jira: `{ "projects": ["OPS", …] }`, at most 50 keys); validated against the manifest's field list on write; null when the connector has none. Delivered to the connector in the config `Presence` as `setup`. Migration `000296` | 6 (P6-PING-1, C-1185) |
+| `thread_links.history_after` | text null | the `message_ref` of the last message the agent answered in this link (`13 §5.1` step 8); read as `history.read` `after` on an `open_spaces` integration; null until the first answer. Churn column. Migration `000296` | 6 (P6-PING-1, C-1181) |
+| `app_connections.token_expires_at` | timestamptz null | the expiry of a pasted token as the platform reports it: read by the connector of a presence the connection backs and reported (`POST /v1/connector/presence-report`), and set by every rotation write-back. Not the OAuth `credentials_expires_at` (which drives the gateway's refresh and stays untouched). Migration `000297` | 6 (P6-PING-1, C-1187) |
+| `app_connections.token_renewal` | text null CHECK in (`automatic`,`manual`) | whether the connector renews the token itself; null = not known (no presence has reported) | 6 (P6-PING-1, C-1187) |
+| `app_connections.token_renewal_reason` | text null CHECK in (`not_supported`,`refused`,`missing_scope`,`no_expiry`,`failed`) | why renewal is `manual`; null otherwise | 6 (P6-PING-1, C-1187) |
+| `app_connections.token_expiry_notified_for` | timestamptz null | the `token_expires_at` value the expiry e-mail was last sent for, so one e-mail goes per expiry date (D-519(f)); churn column | 6 (P6-PING-1, C-1187) |
+
+The gateway role gets no new grant: it never reads the token columns, and its existing table-level
+`SELECT` on `app_connections` and column `UPDATE` list are unchanged (a rotation is written by the API
+on the connector's write-back, not by the gateway). `channel_integrations.config` gains the core-owned
+keys `sso_username_autolink` (bool, default false) and `identity_provider` (text, an OIDC provider id),
+and the connector's `poll_seconds`, `rotate_days_before`, `token_lifetime_days`; no schema change. The
+attention kinds `account_expiring` and `org_account_expiring` are computed on read (C-1080), so no
+CHECK changes.
+
 #### `secrets` (additional LLM providers; phase 5, D-138)
 | Planned column | Type | Notes | Phase |
 |---|---|---|---|
