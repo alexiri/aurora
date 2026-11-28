@@ -26,6 +26,13 @@ is not a target (MM-001 findings were identical on 12.0.2).
   off); otherwise the connector's `author.email` only pre-fills the sign-in link
   flow, and the setup guide says so.
 - `public_callbacks: ["actions", "commands"]`.
+- (phase 6, P6-PINGS, D-519(e), P6-PING-1) **The standardized channel rules apply to Mattermost
+  unchanged in kind** (`13 §5.1`, `§5.7`, `§5.9`): attaching an agent needs `can_own` (existing
+  presences stay); the SSO-username link is available beside the verified-email one, so
+  `message.posted` carries `author.handle = "@<username>"`; a second mention in a thread brings the
+  posts since the agent's last answer (`history.read` `after`, below); answers carry `reply_to`,
+  which changes nothing here (the post's `root_id` is already the thread). Mattermost keeps the
+  defaults `dm` (true: sign-in links and refusals go privately) and no `open_spaces`.
 - `limits`: `message_max_chars` 16 383 (server `MaxPostSize` read at validate),
   `writes_per_space_per_minute` 30.
 
@@ -304,7 +311,7 @@ integration config.
 | `file.fetch` | `GET /api/v4/files/{id}` (streamed, size-capped) → `PUT /v1/connector/files/{op_id}` |
 | `user.lookup` | `GET /api/v4/users/{id}` or `POST /api/v4/users/search` (team-scoped) |
 | `spaces.list` / `space.members` | `GET /api/v4/users/{bot}/teams/{team}/channels`, `POST /api/v4/channels/search` / `GET /api/v4/channels/{id}/members` |
-| `history.read` | `GET /api/v4/posts/{root}/thread` or `GET /api/v4/channels/{id}/posts` |
+| `history.read` | `GET /api/v4/posts/{root}/thread` or `GET /api/v4/channels/{id}/posts`. (phase 6, P6-PINGS, D-519(e), C-1181; P6-PING-1) `after`: the thread's posts with `create_at` after that post's (ties broken by id), oldest first, at most `limit`; an `after` that is gone answers the newest `limit` |
 | `presence.provision` (admin) | `POST /api/v4/bots` (`username = <handle>` or `<handle>-agent` on collision), add to team, `POST /api/v4/users/{id}/tokens`, set image from `avatar_url` |
 | `presence.deprovision` | revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |
 | `presence.rename` / `set_icon` | `PUT /api/v4/bots/{id}`, `POST /api/v4/users/{id}/image` |

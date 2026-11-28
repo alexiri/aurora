@@ -87,15 +87,28 @@ Read first:
 - Update `26` with every *(verify)* you confirmed (date, how) or found different.
 - Add the GitLab icon to `plugins/builtin/ICONS.md` if the connector's icon is new there.
 
-## The real check (D-519(i))
-The owner provides a test account on gitlab.cern.ch with a token (`api`, short expiry) and a test project. Ask the
-Orchestrator for them; never commit the token, the account's name or the project's path.
+## The real check: a throwaway GitLab CE container (D-519(i))
+The owner does not provide accounts on a real GitLab. Check once against a **throwaway GitLab CE container**:
+- `podman run` the `gitlab/gitlab-ce` image **pinned by digest** (write the digest and version in `26`), on the lane's
+  own name and label (`--name <lane>-gitlab-ce --label aurora.lane=<lane>`), with anonymous or lane-named volumes only,
+  on a loopback port that no other service uses.
+- It is heavy (several GB of memory, minutes to boot): start it and every command that loads it through
+  `scripts/dev/heavy.sh <lane> …`, never beside another heavy job, and never on the `aurora-dev` stack or its ports.
+- Seed it with the admin token through the API: two people, a group, a project, the agent's account (a regular user),
+  a project access token's bot user and, if CE has them, a service account.
+- **Remove it afterwards**: `podman rm -f` the container and `podman volume rm` its own volumes (only the ones it
+  created, by name or label; never a prune). Say in the report that it is gone.
+- Never commit the container's tokens or passwords. The check is a script or an `#[ignore]` env-gated test kept in
+  `connectors/gitlab/tests/live_ce.rs`, not a CI job.
+- What CE cannot do (a paid-tier feature, such as group webhooks or service accounts if CE lacks them) is recorded
+  in `26` as "not checkable on CE", and its fixture stays as written from the docs.
 
-Run once, by hand or with an ignored test (`#[ignore]`, env-gated), and record each answer in `26`:
+Record each answer in `26`, with the date and the CE version:
 - the GitLab version (`GET /api/v4/version`);
 - the to-do `action_name` for a mention, a group mention, an edit that adds a mention, an assignment, a review
   request, being made an approver, and a review of the account's merge request;
-- whether a bot or service account gets to-dos;
+- whether a bot user (project access token) and a service account get to-dos;
+- work items through the issues API (a project work item's `iid` in the issues routes);
 - that a note starting with the escaped `/close` (and `/merge` on a test merge request) is shown and **not run**;
   pick another escape if the zero-width space is stripped;
 - the award emoji names `eyes` and `speak_no_evil`;
@@ -104,7 +117,9 @@ Run once, by hand or with an ignored test (`#[ignore]`, env-gated), and record e
 - `POST /personal_access_tokens/self/rotate` with `expires_at`: the old token is inactive, and the error when the
   lifetime exceeds the server's maximum.
 
-If a fact differs from `26`, fix `26` and the code. If it changes a contract, stop and ask the Orchestrator.
+If a fact differs from `26`, fix `26`, the code and the fixtures (re-record them from the container). If it changes a
+contract, stop and ask the Orchestrator. The owner's first real use on gitlab.cern.ch is the live check of everything
+CE cannot show; say in the report what that use should watch for.
 
 ## Not in this brief
 Any core change (P6-PING-1; if you need one, ask), Jira (P6-PING-3), web screens (P6-PING-4), group-level epics and
@@ -152,7 +167,8 @@ An Opus reviewer reviews against SEC-176 and SEC-177 before the merge. The check
   - the conformance run against the wiremock GitLab;
   - `cargo fmt --check` and crate clippy through `scripts/dev/heavy.sh`;
   - `helm lint` and the chart guards;
-  - `bash scripts/guards/run-all.sh`.
+  - `bash scripts/guards/run-all.sh`;
+  - the CE container check once, through `scripts/dev/heavy.sh`, then removed.
   - CI is the full gate.
 
 ## Numbers
@@ -162,6 +178,6 @@ An Opus reviewer reviews against SEC-176 and SEC-177 before the merge. The check
 - No migration.
 
 ## Completion report
-(lane: the GitLab version and every *(verify)* answer from the real check, with the date; the quick-action escape that
-works; the rendering table as shipped; the rotation as built; the chart change and the upgrade test; anything in `26`
+(lane: the CE image digest and version, every *(verify)* answer from the container check with the date, what CE could
+not show, and confirmation that the container and its volumes are removed; the quick-action escape that works; the rendering table as shipped; the rotation as built; the chart change and the upgrade test; anything in `26`
 that changed.)

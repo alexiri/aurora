@@ -553,11 +553,11 @@ Routes/auth: `05 §Channels (management)`, `§Instance administration` (connecto
 - C-31 Connector provisioning: `POST /v1/admin/connectors { id, display_name }` → 201 `{ connector: ConnectorAdmin, token }` (`aun_…`, shown once); `POST …/{id}/token` rotates → `{ token }`; `POST …/{id}/approve { manifest_digest }` approves exactly the pending manifest (409 `stale_manifest` if it changed); `DELETE …/{id}` → 409 `connector_in_use` while integrations exist.
 - C-32 `GET /v1/connectors` lists only `active` connectors for any signed-in caller; icons via `GET /v1/connectors/{id}/icon` (sanitized PNG, app-asset rules). Manifest `setup_guide_md` is returned raw and rendered client-side with the existing safe markdown renderer.
 - C-33 Integration create is synchronous: the row is inserted `validating`, a correlated `credentials.validate` runs (10 s); success → 201 `active`; connector `invalid`/`forbidden`/`credential_dead` → row removed, 422 `credentials_invalid` (sanitized connector message); timeout → row removed, 503 `connector_unavailable`; tenant owned by another org → row removed, 409 `tenant_already_bound`. Credentials are write-only (never returned); `PATCH` may replace `config`/`credentials` (re-validated the same way) or set `status: "active"|"disabled"`.
-- C-34 Presence attach `{ integration_id, mode, fields? }`: `shared` → 201 `active` (422 `no_shared_bot` without one); `dedicated` → 201 `pending_setup` + `presence.provision` op, or, when the manifest has `presence_setup.dedicated.fields`, the fields are validated synchronously like C-33. `POST /v1/presences/{id}/reattach` re-runs provisioning/validation.
+- C-34 Presence attach `{ integration_id, mode, fields? }`: `shared` → 201 `active` (422 `no_shared_bot` without one); `dedicated` → 201 `pending_setup` + `presence.provision` op, or, when the manifest has `presence_setup.dedicated.fields`, the fields are validated synchronously like C-33. `POST /v1/presences/{id}/reattach` re-runs provisioning/validation. (phase 6, P6-PINGS, D-519(e), C-1182) **Amended:** attach and re-attach need `can_own`, not `can_use`, on every integration (403 `presence_attach_owner_only`); existing presences stay; detach keeps `can_use`.
 - C-35 Reach decision `POST /v1/reach-grants/{id}/decision { decision: "approve"|"block", listen?: "mentions"|"all", revision, expires_in? }` (`can_own`); 409 `stale_revision`; (FIX-111) `expires_in` (seconds, 60 to 31 536 000, approve only, else 400 `invalid_request`) makes the approval lapse: the 60 s sweep turns it `expired` and the next message from the subject reopens it as `pending`; without it a grant does not expire.
 - C-36 `POST /v1/channel-links/confirm { token, platform_user_ref }` (session only, SO) consumes a `link_requests` token (`aui_…`, 30 min, single use) for the signed-in user → 200 `UserLink`; expired/used → 410 `link_expired`; the platform user already linked to another Aurora user → 409 `already_linked`; (FIX-112) a `platform_user_ref` that is not the token's → 422 `link_reference_mismatch` (nothing consumed). `GET /v1/channel-links/preview?token=` (session only) → 200 `{ integration_id, connector_id, tenant_label, platform_user_ref, platform_display_name?, platform_email_hint?, expires_at }` for an unused, unexpired token of an integration whose org the caller is an active member of (else the confirm errors: 410 / 404); the page shows it and confirm repeats `platform_user_ref`.
 - C-38 Correlated operations (BE-071, 13 §4.2): when the connector answers a correlated op with a neutral error, management routes that waited on it map `invalid`/`forbidden`/`credential_dead` → 422 `credentials_invalid` (C-33) and other codes → 502 `connector_error` (sanitized message); no answer within the wait → 503 `connector_unavailable`. Connector plane: results from a replica that did not claim the op → 403; unknown op → 404; a repeated result is an idempotent no-op; `file.fetch` payloads must name `conversation_id` (422 `op_context_missing`).
-- C-39 Presence options (FE-060 gap): `GET /v1/agents/{agent}/presence-options` (S/K `can_use`) → `{ items: PresenceOption[] }` listing the agent's org integrations with status `active`, **metadata only**: `{ integration_id, connector_id, connector_name, tenant_label, modes: ("shared"|"dedicated")[] /* per connector capabilities and integration `_capabilities`; shared only with a shared bot */, presence_setup: { dedicated?: { fields: FormField[] } }, attached: boolean }`. Never config or credentials. This is how `can_use` members attach presences (04: attach is `can_use`) without reading the owner/admin integration list (I-27).
+- C-39 Presence options (FE-060 gap): `GET /v1/agents/{agent}/presence-options` (S/K `can_use`) → `{ items: PresenceOption[] }` listing the agent's org integrations with status `active`, **metadata only**: `{ integration_id, connector_id, connector_name, tenant_label, modes: ("shared"|"dedicated")[] /* per connector capabilities and integration `_capabilities`; shared only with a shared bot */, presence_setup: { dedicated?: { fields: FormField[] } }, attached: boolean }`. Never config or credentials. This is how `can_use` members attach presences (04: attach is `can_use`) without reading the owner/admin integration list (I-27). (phase 6, D-519(e), C-1182) Attach now needs `can_own`; the list stays readable with `can_use` and says `can_attach` per item.
 - C-40 `ConnectorAdmin` gains `approved_manifest: Record<string, unknown> | null` (the last approved manifest, icon stripped, from BE-070's private `_approved` envelope) so the admin approval view can show a real capability/setup-field diff (14 §Instance administration).
 - C-41 Agent avatars (BE-067; 10 §agent fields, 05, 17 SEC-30): `PUT /v1/agents/{agent}/avatar` (S/K `can_use`) takes the **raw image bytes as the request body** (not multipart; the client's `Content-Type` is ignored: PNG/JPEG/WebP is sniffed from the bytes) → 200 `Agent`; body > `AVATAR_MAX` (512 KiB) → 413 `payload_too_large`; anything else, corrupt data, or an image over 4096×4096 / 64 MiB decoded → 422 `avatar_invalid`. The image is cover-cropped and re-encoded as a fresh 256×256 PNG (no input byte or metadata is kept), stored via the BlobStore (FIX-223, D-466: `agents.avatar_blob_key` is a reference the orphan-blob sweep honours, C-176), `avatar_public_key` rotated (32 random bytes, base64url, 43 chars) and the previous blob deleted. `DELETE /v1/agents/{agent}/avatar` → 204 (removes blob and key; added beyond 05). `GET /v1/agents/{agent}/avatar` → 200 `image/png` (404 `no_avatar` when unset, so "agent not visible" stays distinguishable). `GET /v1/public/avatars/{key}` is public (class P): 200 `image/png` + `X-Content-Type-Options: nosniff` + `Cache-Control: public, max-age=3600` only for the *current* key; old, unknown or malformed keys → identical 404. `Agent.avatar_url: string | null` is the **root-relative** path `/v1/public/avatars/{key}`; the connector config feed `Presence.agent.avatar_url` and the `presence.set_icon` payload `{ presence_id, avatar_url }` (null on removal) carry the **absolute** URL (`server.external_url` + path). `presence.set_icon` is queued for each *active dedicated* presence of the agent on set and remove.
 - C-42 `Connection` gains `missing_scopes: string[]` (scopes requested at authorize time and not granted; `[]` when none or for connections created before I-33). The OAuth callback page's `aurora:connected` message also carries `missing_scopes: string[]` (the window stays open with a warning when non-empty). `ConnectRequest.fields` is also accepted for `oauth2` methods that declare `fields` (S-14).
@@ -597,8 +597,8 @@ interface ReachGrant { id: Uuid; agent_id: Uuid; integration_id: Uuid; subject_k
 | GET/POST `/v1/orgs/{org}/channel-integrations` | S/K owner/admin | `{ connector_id, config, credentials }` | 200 `Page<ChannelIntegration>`; 201 (C-33) | 409 `tenant_already_bound`; 422 `credentials_invalid`, `autolink_unsupported` (C-43); 503 `connector_unavailable` |
 | GET/PATCH/DELETE `/v1/channel-integrations/{id}` | S/K owner/admin | `{ config?, credentials?, status? }` | 200 `ChannelIntegration`; 204 (deprovisions presences via ops) | 404; 422; 503 |
 | GET/POST `/v1/channel-integrations/{id}/user-links`; DELETE `/v1/user-links/{id}` | S/K owner/admin | `{ platform_user_ref, user_id }` | 200 `Page<UserLink>`; 201 `UserLink`; 204 | 404; 409 `already_linked` |
-| GET/POST `/v1/agents/{agent}/presences` | S/K can_use | `{ integration_id, mode, fields? }` | 200 `{ items: Presence[] }`; 201 (C-34) | 404; 409 `conflict`; 422 `no_shared_bot`, `mode_unsupported`, `credentials_invalid` |
-| DELETE `/v1/presences/{id}`; POST `/v1/presences/{id}/reattach` | S/K can_use | — | 204; 200 `Presence` | 404 |
+| GET/POST `/v1/agents/{agent}/presences` | S/K can_use (GET); can_own (POST, phase 6, C-1182) | `{ integration_id, mode, fields? }` | 200 `{ items: Presence[] }`; 201 (C-34) | 404; 409 `conflict`; 422 `no_shared_bot`, `mode_unsupported`, `credentials_invalid` |
+| DELETE `/v1/presences/{id}`; POST `/v1/presences/{id}/reattach` | S/K can_use (DELETE); can_own (reattach, phase 6, C-1182) | — | 204; 200 `Presence` | 404; 403 `presence_attach_owner_only` |
 | GET `/v1/agents/{agent}/space-bindings`; PATCH/DELETE `/v1/space-bindings/{id}` | S/K can_own | `{ listen?, followups_need_mention? }` | 200 `{ items: SpaceBinding[] }`; 200 `SpaceBinding`; 204 | 404 |
 | GET `/v1/me/channel-links`; DELETE `/v1/me/channel-links/{id}` | S | — | 200 `{ items: UserLink[] }`; 204 | 404 |
 | GET `/v1/channel-links/preview?token=` | S (SO) | — | 200 `LinkPreview` (C-36) | 404; 410 `link_expired` |
@@ -3117,30 +3117,42 @@ body. No route here is ever an agent tool.
   first; without it an `open_spaces` connector returns the item's description first, as a message whose
   `message_ref` is the item's ref). `message.post` gains `reply_to?: message_ref` and `mention_speaker?: { handle }`,
   set by the core only on an answer, failure line or frozen line of a thread-link turn, from the turn's source event
-  in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with `invalid`. On
-  `open_spaces`: the thread link is keyed by the item; every tag reads context (`after = thread_links.history_after`,
-  at most 20; the first turn of a link reads without `after`); `history_after` is set to the tagging message after
-  the turn is created; no narration cards; the "where you talk" fragment line and the turn-context line of
-  `13 §5.7` (agent-facing: no internal ids).
-- C-1182 **`open_spaces` and the attach role** (P6-PING-1; D-493(b), (e), D-495(c)). Manifest capability
-  `open_spaces: boolean` (absent = false). On such an integration: `POST /v1/agents/{agent}/presences` and
-  `POST /v1/presences/{id}/reattach` need `can_own` (own right) of the agent's workspace, else 403 `forbidden`;
-  `PresenceOption` (C-39) gains `requires_owner: boolean` and `connection: PresenceConnectionSpec | null`; no shared
-  presence or space binding (`mode_unsupported`, 422 `space_not_bindable`); the sign-in link is never sent; an
-  unlinked author creates nothing; a linked author without access gets the `pending` person reach grant with the
-  owners told by dashboard, e-mail and push, and nothing on the platform.
+  in the same thread link; a connector refuses a `reply_to` outside `target.thread_ref` with `invalid`. **On every
+  platform** (D-519(e)): `reply_to` on every such post; every connector with `history` supports `after`; every turn of a
+  `group` thread link reads context (the first without `after`, skipped when the tagging message starts the thread;
+  later ones with `after = thread_links.history_after`, at most 20); `direct` links read none; `history_after` is set to
+  the tagging message after the turn is created. `message.posted.author` gains `handle?` (C-1183). On `open_spaces`
+  (capability-bound): the item is the `thread_ref` the connector sends; no narration cards; the "where you talk"
+  fragment line (for connectors that declare `addressed`) and the turn-context line of `13 §5.7` (agent-facing: no
+  internal ids).
+- C-1182 **Capabilities and the attach role** (P6-PING-1; D-493(b), (e), D-495(c), D-519(e)).
+  - **Attach needs `can_own` on every integration** (Mattermost included): `POST /v1/agents/{agent}/presences` and
+    `POST /v1/presences/{id}/reattach` need `can_own` (own right) of the agent's workspace, else 403
+    `presence_attach_owner_only` (message "Only owners of <Workspace> can connect <Agent> to a chat platform."). The
+    implicit shared-bot attach of `PUT /v1/me/dm-defaults` and of `POST /v1/channel-links/confirm`'s `agent_id`
+    (C-1147) needs it too: a caller without `can_own` may choose only an agent already attached, else 422
+    `agent_not_reachable`. Presences that exist stay; detach keeps `can_use`. `PresenceOption` (C-39) gains
+    `can_attach: boolean` (the caller's `can_own`) and `connection: PresenceConnectionSpec | null`.
+  - **Manifest capability `dm: boolean`** (absent = `true`). With `dm: false`: the sign-in link is never sent; an
+    unlinked author creates nothing; a linked author without access gets the `pending` person reach grant with the
+    owners told by dashboard, e-mail and push, and nothing on the platform except C-1184's reaction. With `dm` the
+    refusal and the sign-in link go privately and owners get the `reach.decide` card DM, as before.
+  - **Manifest capability `open_spaces: boolean`** (absent = false): no shared presence or space binding
+    (`mode_unsupported`, 422 `space_not_bindable`); the item is the thread; no narration cards (`13 §4.5`).
 - C-1183 **SSO-username linking** (P6-PING-1; D-493(a), D-519(g)). OIDC provider setting `username_claim` (default
   `preferred_username`) → `user_identities.username` at every sign-in. Integration config keys
   `sso_username_autolink: boolean` (default false) and `identity_provider: string` (a configured provider id),
   org owner/admin only (the integration routes' existing rule); a non-boolean → 400 `invalid_request`
-  (`/config/sso_username_autolink`); `true` without `open_spaces` → 422 `autolink_unsupported`; an unknown or missing
+  (`/config/sso_username_autolink`); available on **every** integration (D-519(e)); the platform username is the
+  event's `author.handle` (`message.posted`, new optional field) or `actor.handle` (`item.addressed`) without its
+  sigil, and an event without one links nobody; an unknown or missing
   provider with the switch on → 422 `identity_provider_unknown` (`/config/identity_provider`). Link rule: exactly one
   active member of the integration's org whose identity at that provider has `lower(username) = lower(<platform
   username>)` → `user_links` row with `method: "sso_username"`, critical audit `user_link.create` `{ via:
   "sso_username", provider }`; otherwise no link. `UserLink.method` gains `"sso_username"`. Audit
   `channel_integration.username_autolink_enable|disable` (critical).
-- C-1184 **The refusal reaction** (P6-PING-1; D-493(b)). Neutral reaction name `speak_no_evil` (🙊). On an
-  `open_spaces` integration with `reactions`, an unlinked author or a linked one without access gets one
+- C-1184 **The refusal reaction** (P6-PING-1; D-493(b), D-519(e)). Neutral reaction name `speak_no_evil` (🙊). On an
+  integration whose connector declares `dm: false` and `reactions`, an unlinked author or a linked one without access gets one
   `reaction.add` `{ emoji: "speak_no_evil" }` on the tagging message (or the item, for an `item.addressed` event
   without `message_ref`), `dedupe_key = refuse:<event_id>`, never removed; without `reactions`, nothing.
 - C-1185 **A presence backed by an app connection** (P6-PING-1; D-494(a), (b), D-519(a)).
@@ -3211,13 +3223,13 @@ type PresenceConnectionSpec = { app_id: string; app_name: string; method_id: str
   /** existing connections the caller may give for this server: */ candidates: { id: Uuid; label: string; scope: "workspace" | "organization"; account: string | null }[] };
 interface PresenceProbe { account: { handle: string; display_name: string }; token_expires_at: Timestamp | null;
   choices: { projects?: { value: string; label: string }[] }; warnings: string[] }
-// Presence (M6) gains: connection, setup, poll (C-1187). PresenceOption (C-39) gains: requires_owner, connection (C-1182).
+// Presence (M6) gains: connection, setup, poll (C-1187). PresenceOption (C-39) gains: can_attach, connection (C-1182).
 // UserLink.method gains "sso_username" (C-1183). Connection gains: token, backs_presences (C-1187).
 ```
 
 | Method & path | Auth | Request | 2xx response | Errors |
 |---|---|---|---|---|
-| POST `/v1/agents/{agent}/presences` (open spaces) | S/K can_own | `PresenceAttach` (C-1185) | 201 `Presence` | 403; 404; 409 `conflict`; 422 `presence_account_mismatch`, `presence_server_mismatch`, `presence_connection_kind`, `connection_not_givable`, `credentials_invalid`, `setup_invalid`; 503 `connector_unavailable` |
+| POST `/v1/agents/{agent}/presences` (every integration, D-519(e)) | S/K can_own | `PresenceAttach` (C-1185; `connection` only where the manifest names one) | 201 `Presence` | 403 `presence_attach_owner_only`; 404; 409 `conflict`; 422 `presence_account_mismatch`, `presence_server_mismatch`, `presence_connection_kind`, `connection_not_givable`, `credentials_invalid`, `setup_invalid`; 503 `connector_unavailable` |
 | POST `/v1/agents/{agent}/presences:probe` | S/K can_own | `{ integration_id, connection }` | 200 `PresenceProbe` | 403; 404; 422 `credentials_invalid`; 503 |
 | PATCH `/v1/presences/{id}` | S/K (attach rule) | `{ setup }` | 200 `Presence` | 403; 404; 422 `setup_invalid` |
 | DELETE `/v1/connections/{id}` | S/K (unchanged) | — | 204 | 409 `connection_in_use` (C-1185) |

@@ -13,9 +13,12 @@ Center app connection (D-494).
 
 **Jira Data Center (and Server) only** (D-495(b)). Jira Cloud differs in sign-in, user ids
 (`accountId`, no usernames), e-mail privacy and text format (ADF); it would be a variant of this type
-later. The API facts below cite Atlassian's public Data Center docs read on 2026-11-28. Items marked
-*(verify)* were not confirmed there; P6-PING-3 confirms each one against the Jira CERN runs with a
-test account and records the answer here, with the date and the server version
+later. The API facts below cite Atlassian's public Data Center docs read on 2026-11-28. **No real
+check before release** (D-519(i)): Data Center needs a licence, so P6-PING-3 writes its fixtures from
+Atlassian's published Data Center REST docs. Each item still marked *(verify)* is a **documented
+risk with a fail-safe**, listed in §Risks below: when the server does not support a call, the
+connector reports a clear `presence-report` state and does nothing unsafe. **The owner's first real
+use is the live check**; what it finds is recorded here with the date and the server version
 (`GET /rest/api/2/serverInfo`).
 
 ## Manifest
@@ -29,7 +32,7 @@ test account and records the answer here, with the date and the server version
     "reactions": false, "ephemeral": false, "native_status": false,
     "presence_dedicated": true, "presence_shared": false, "user_tokens": false,
     "email_verified": false, "commands": false, "history": true,
-    "open_spaces": true,
+    "open_spaces": true, "dm": false,
     "addressed": ["assigned"],
     "files": { "max_bytes": 10485760, "max_count": 10 }
   },
@@ -52,10 +55,13 @@ test account and records the answer here, with the date and the server version
   comment edited into the answer (`13 §4.5`), and the 🙊 refusal becomes plain silence.
 - **`addressed: ["assigned"]`**: Jira has no review or approver requests; assignment is the only tag
   besides a mention.
+- **`dm: false`**: Jira has no direct messages, so no sign-in link is sent and strangers get silence
+  (`13 §5.1` steps 4–5). Every other rule (attach by `can_own`, linking, context on every tag,
+  `reply_to`) is the one every platform has (D-519(e)).
 - `message_max_chars` 30 000: below Jira's default text field limit of 32 767 characters
   (`jira.text.field.character.limit`, which also applies to comments; Atlassian KB "configuring
   advanced settings"). A server with a lower limit answers `400` on a long comment *(verify the error
-  shape)*, mapped to `too_large`.
+  shape)*; any `400` on a comment is `invalid` (§Risks).
 - `email_verified: false`: Data Center often shows addresses, but linking uses the SSO username,
   which on Data Center is the Jira `name` (`13 §5.9`).
 
@@ -216,13 +222,13 @@ once per 5 s each. The body is never read.
   restriction. An `item.addressed` or description tag has none.
 - Failure line, approval cards and the frozen line are comments under the shared-space rules: an
   approval card gives no details and has no buttons (D-192). No narration cards (D-495(d)).
-- `maybe_sent`: every comment the connector writes carries a property marker
-  (`PUT /rest/api/2/issue/<id>/comment/<cid>/properties/aurora-op`) *(verify comment properties on the
-  server; otherwise a trailing `{anchor:aurora-op-<marker>}`)*; on a re-claim it reads the issue's last
-  50 comments for it before posting again.
+- `maybe_sent`: on a re-claim the connector reads the issue's last 50 comments and treats the post as
+  sent when one written by the account has exactly the body it would write (no marker is needed in
+  the text). Where comment properties work (`PUT …/comment/<cid>/properties/aurora-op`, *(verify)*) it
+  also writes the op marker there and prefers it; when that call fails it is skipped silently.
 
 Error mapping: `401` → `credential_dead`; `403` → `forbidden`; `404` → `not_found`; `429` and `503`
-with `Retry-After` → `rate_limited`; `413` and a text-limit `400` → `too_large`; other `5xx` and
+with `Retry-After` → `rate_limited`; `413` → `too_large`; any other `400` → `invalid`; other `5xx` and
 timeouts → `unavailable`.
 
 ## Rendering (`13 §4.6`, connector duty; SEC-178)
@@ -263,5 +269,23 @@ are those of `26` (`14 §14`), plus the project picker.
 (`18 §Jira connector`.) A fake Jira Data Center (recorded fixtures) for search with changelog,
 comments with and without visibility, `myself`, `serverInfo`, the token list and creation; the
 conformance suite with the Jira capabilities; the wiki-markup conversion against the shared vectors
-and every macro-escaping fixture; and the lane's real check against the Jira CERN runs (D-519(i)),
-whose results replace the *(verify)* marks here.
+and every macro-escaping fixture; and one fixture per risk below proving its fail-safe. The fixtures
+are written from Atlassian's published Data Center REST docs, not recorded from a server (D-519(i));
+the owner's first real use is the live check, and what it finds replaces the *(verify)* marks.
+
+## Risks (no real check before release, D-519(i))
+
+Each unconfirmed behaviour, and what the connector does when the server does not behave as the docs
+suggest. None of them can post more than the question allowed, write an unrestricted answer, or
+leave the agent's token anywhere new.
+
+| Unconfirmed | Fail-safe |
+|---|---|
+| The token can list its own account's tokens, and the expiry field's name | no readable expiry → `presence-report { token: { expires_at: null, renewal: "manual", reason: "not_supported" } }`; the account row says a person renews the token; `credential_dead` after a real expiry |
+| The token can create its successor | any `401`/`403`/`404`/`405` on create → `renewal: "manual"`, `reason: "refused"`; nothing changed on Jira; never retried until a person replaces the token |
+| The token can delete a token by id | the new token is already stored; a refused delete leaves the old one valid until its own expiry; the connector retries the delete once a day, and after three failures reports `renewal: "manual"`, `reason: "failed"` and stops rotating, so tokens never pile up; the row says "An old token could not be removed in Jira" |
+| `visibility` with `type: "group"` | a refused visibility is `forbidden`: nothing is posted unrestricted, and the failure line is posted with the same visibility or not at all |
+| The text-limit error's shape | any `400` on a comment is `invalid` (the op fails, the failure line follows); the connector never retries it with less restriction or as plain text |
+| Comment properties | the body-equality check above is enough for `maybe_sent` |
+| Webhook signing | not used: the doorbell's secret is in its path |
+| `[~name]` resolution | an unresolved mention renders as plain text in Jira; nobody is notified who was not named |

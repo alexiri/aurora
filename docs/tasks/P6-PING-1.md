@@ -1,4 +1,4 @@
-# P6-PING-1: Issue trackers as channels — the core: `item.addressed`, linking by SSO username, silence and 🙊, context and replies, the `can_own` attach, the presence's app connection, the rotation write-back and the gateway's re-read, token expiry (phase 6, P6-PINGS, D-493..D-495, D-519, C-1180..C-1187, SEC-175, SEC-176)
+# P6-PING-1: Issue trackers as channels — the core: `item.addressed`, linking by SSO username, silence and 🙊, context and replies, the `can_own` attach, the presence's app connection, the rotation write-back and the gateway's re-read, token expiry; and the same rules on Mattermost (phase 6, P6-PINGS, D-493..D-495, D-519, C-1180..C-1187, SEC-175, SEC-176)
 
 ## Why
 The owner wants a tag of an agent's own GitLab or Jira account ("`@nightmanager` fix this please" in a comment, an
@@ -6,6 +6,11 @@ assignment, a review request) to wake the agent, and the answer to appear where 
 (`docs/tasks/P6-PINGS.md`). GitLab and Jira become built-in channel connectors (P6-PING-2 and P6-PING-3). This brief
 builds everything they share in the core, the gateway and the fake connector, so the two connector lanes only speak
 their platform. The core keeps no platform names (the `no-integration-names` guard).
+
+The owner also asked that every policy rule be the same on every platform (D-519(e)): only what a platform can or
+cannot do differs, through capabilities. So this brief also changes Mattermost in three places (item 11): attach needs
+`can_own`, the SSO-username link is offered there too, and a second mention in a thread brings the messages since the
+agent's last answer.
 
 Read first:
 - `docs/13-channels-connectors.md`: §4 (calls and shapes), §4.1 (`item.addressed`), §4.2 (`history.read`,
@@ -28,8 +33,8 @@ commit. Move the rows into the tables above in the same commit (`user_identities
 The gateway role gets no new grant.
 
 ### 2. Protocol (`aurora-protocol::connector`)
-- `InboundEvent` kind `item.addressed` (C-1180).
-- Capabilities `open_spaces` and `addressed`.
+- `InboundEvent` kind `item.addressed` (C-1180); `message.posted.author.handle?` (C-1183).
+- Capabilities `dm` (absent = true), `open_spaces` and `addressed`.
 - `PresenceSetup.dedicated.connection`, `setup` fields.
 - `HistoryReadOp.after`, `MessagePostOp.reply_to` and `mention_speaker`.
 - `Presence.connection_id` and `setup`, the `connection_id` credentials target with `expires_at`.
@@ -48,17 +53,21 @@ The gateway role gets no new grant.
 - Ingest validates `item.addressed` (declared reason, title ≤ 300, `https` URL on the integration's `tenant_ref`).
 - Processing follows §5.1 with the actor as the speaker. The platform-voice line is built with `sanitize::label`
   (C-1180).
-- **On `open_spaces` only:**
-  - no sign-in link;
-  - SSO-username auto-link (C-1183: exactly one active org member at the provider, else none);
-  - unlinked → one `speak_no_evil` reaction where `reactions` exists, nothing stored;
-  - linked without access → the same reaction, the `pending` person reach grant, owners told by dashboard, e-mail and
-    push, no platform post;
-  - the thread link keyed by the item;
-  - context on every tag through `history_after` (C-1181);
-  - no narration card;
-  - `reply_to` and `mention_speaker` on the answer, the failure line and the frozen line.
-- **Mattermost's behaviour is unchanged.** Every rule above checks the capability. It is never a platform test.
+- **One policy for every connector** (D-519(e)):
+  - SSO-username auto-link before the sign-in link (C-1183: exactly one active org member at the provider, else
+    none; an event without `author.handle` links nobody);
+  - context on every turn of a `group` thread link through `history_after` (C-1181; the first turn without `after`,
+    skipped when the tagging message starts the thread; `direct` links read none);
+  - `reply_to` (and `mention_speaker` in a `group` link) on the answer, the failure line and the frozen line;
+  - the thread link keyed by the `thread_ref` the connector sends (no rule of its own).
+- **Only through a capability:**
+  - `dm: false` → no sign-in link; unlinked → one `speak_no_evil` reaction where `reactions` exists, nothing stored;
+    linked without access → the same reaction, the `pending` person reach grant, owners told by dashboard, e-mail and
+    push, no platform post. With `dm` (the default) the sign-in link, the private refusal line and the owners' card
+    DM stay as they are;
+  - `open_spaces` → no narration card;
+  - `threads` → how a connector honours `reply_to` (the connector's side).
+- No rule tests a connector id or a platform name. A test greps the channels domain for connector ids.
 
 ### 5. Linking by SSO username
 - `username_claim` on the OIDC provider settings (static config and the `sign_in` instance-settings section, with the
@@ -69,7 +78,7 @@ The gateway role gets no new grant.
 - `user_link.create` with `via: "sso_username"` is critical.
 
 ### 6. Presences backed by an app connection (C-1182, C-1185)
-- **Attach rule:** `can_own` (own right) on an `open_spaces` integration, for attach, re-attach and the
+- **Attach rule:** `can_own` (own right) on **every** integration (item 11), for attach, re-attach and the
   `PATCH …/presences/{id}` `setup`. Detach stays `can_use`. Add the permission-matrix rows.
 - **`POST /v1/agents/{agent}/presences:probe`** (`can_own`, rate class `check`).
 - **Attach with `connection: { token } | { connection_id }`, `grant?`, `setup?`.**
@@ -133,6 +142,30 @@ The gateway role gets no new grant.
 - A control to tag, assign and edit.
 - The `presence-report` and write-back calls.
 - Conformance scenarios of `13 §7` for `open_spaces`, run against it.
+- The fake connector's default mode keeps `dm` and sends `author.handle`, so the standardized rules run on a
+  Mattermost-like platform too.
+
+### 11. Mattermost under the standardized rules (D-519(e))
+The owner standardized every policy rule across platforms. Mattermost's behaviour changes in three places; build
+them here (this lane owns the core) and in `connectors/mattermost` (two small changes):
+- **Attach needs `can_own`** on every integration (`04` matrix, `13 §5.7`, C-34 amended, C-1182):
+  - attach and re-attach answer 403 `presence_attach_owner_only` with "Only owners of <Workspace> can connect <Agent>
+    to a chat platform." for a caller with only `can_use`;
+  - the implicit shared-bot attach of `PUT /v1/me/dm-defaults` and of the link confirm's `agent_id` (FIX-220,
+    C-1147): a caller without `can_own` may choose only an agent already attached, else 422 `agent_not_reachable`
+    ("Ask a workspace owner to connect <Agent> to <platform>.");
+  - presences that exist are not touched; detach keeps `can_use`;
+  - `PresenceOption.can_attach` (C-1182);
+  - write the `15 §Upgrades` note's behaviour exactly; no migration.
+- **SSO-username linking** on any integration: `connectors/mattermost` sends `author.handle = "@<username>"` on
+  `message.posted` (it already reads the user for e-mail; no extra call). The core links before the sign-in link.
+- **Context since the last answer** on Mattermost threads: `connectors/mattermost` answers `history.read` with
+  `after` (`20 §Operations`: the thread's posts created after that post, oldest first, at most `limit`). The core's
+  step 8 is the same for every connector with `history`.
+- `reply_to` is set on every platform; the Mattermost connector ignores it beyond the thread it already posts in
+  (accept the field, post as before).
+- Nothing else of Mattermost changes: `dm` stays (sign-in link, private refusal line, owners' card DM), narration cards
+  stay on where the agent turned them on.
 
 ## Not in this brief
 The GitLab and Jira connectors themselves (P6-PING-2, P6-PING-3), any web screen (P6-PING-4), the chart's
@@ -142,14 +175,21 @@ The GitLab and Jira connectors themselves (P6-PING-2, P6-PING-3), any web screen
 Write each test before the code, and see it fail.
 - `18 §Issue trackers as channels`: Contract, Inbox, Linking, Presence connection, Expiry.
 - The proofs listed in `17` SEC-175 and SEC-176.
-- Permission-matrix rows: `can_use` attach to an `open_spaces` integration is 403, and `can_own` is 201; detach stays
-  `can_use`.
+- Permission-matrix rows: `can_use` attach is 403 `presence_attach_owner_only` on every integration, and `can_own` is
+  201; detach stays `can_use`.
+- **Mattermost (item 11), `18 §Issue trackers as channels` › The standardized rules on Mattermost:**
+  - an attach with only `can_use` on a Mattermost-like integration is refused with the clear error and message, and
+    an existing presence still works;
+  - context since the last answer works on a Mattermost-like thread (a second mention brings the posts in between);
+  - the SSO-username link works on a Mattermost-like integration;
+  - `connectors/mattermost` unit tests: `author.handle` on `message.posted`; `history.read` with `after` (wiremock).
 - `audit` coverage: `connection.credential_rotate`, `channel_integration.username_autolink_*` and
   `user_link.create` (`sso_username`) are critical.
 - Gateway: retried once after a version move; no retry without a move; no retry for a streamed body; a second `401`
   stands.
-- Run the existing `channels.rs`, `connectors_managed.rs` and `user_tokens.rs` tests **untouched**. They must stay
-  green: Mattermost is unchanged.
+- Run the existing `channels.rs`, `connectors_managed.rs` and `user_tokens.rs` tests. Only those that assumed a
+  `can_use` attach or the old first-turn-only context change, in the same commit and to the new rule (never loosened);
+  everything else stays green untouched.
 
 ## Tests move with the change
 - Every test, fixture or snapshot that sees a changed DTO, the OpenAPI document, `schema.d.ts`, the permission matrix,
@@ -161,7 +201,9 @@ Write each test before the code, and see it fail.
 An Opus reviewer reviews against SEC-175 and SEC-176 before the merge. The checklist:
 - No path reaches an agent for an unlinked or unauthorized author.
 - The auto-link cannot match a non-member or several users.
-- No sign-in link is ever sent on `open_spaces`.
+- No sign-in link is ever sent where `dm` is false.
+- No rule tests a platform name; Mattermost gets exactly the standardized rules (item 11).
+- No attach path is left at `can_use` (the routes, the DM-default PUT, the link confirm).
 - `reply_to` is never taken from text.
 - The token is delivered only under every host-access condition, and never to a self-hosted connector.
 - The write-back is a compare-and-set under the lock, with the critical audit in its transaction.
@@ -178,13 +220,15 @@ An Opus reviewer reviews against SEC-175 and SEC-176 before the merge. The check
     `domains/attention`, the OIDC sign-in's identity write;
   - `crates/aurora-gateway` (the re-read);
   - `connectors/fake`, `tests/conformance/connector`;
+  - `connectors/mattermost` (`author.handle`, `history.read` `after` only) and `docs/20`;
+  - the FIX-220 attach paths (`PUT /v1/me/dm-defaults`, the link confirm);
   - OpenAPI and `schema.d.ts` (regenerated);
   - the `04` matrix and audit rows if they need correcting as built;
   - `docs/tests/security-coverage.md` rows for SEC-175 and SEC-176.
 - P6-PING-2 and P6-PING-4 start after it merges.
 - **Lane gates** (D-491, owner 2026-11-27):
   - `scripts/dev/test.sh <lane> rust -p aurora-api` filtered to the new and touched tests, `-p aurora-gateway`
-    filtered, `-p aurora-protocol`, `-p aurora-connector-fake`;
+    filtered, `-p aurora-protocol`, `-p aurora-connector-fake`, `-p aurora-connector-mattermost` filtered;
   - `cargo fmt --check` and crate clippy through `scripts/dev/heavy.sh`;
   - `python3 scripts/extract-schema.py --check`, `bash scripts/guards/run-all.sh`, the OpenAPI check.
   - CI is the full gate. Each lane uses its own test Postgres through `test.sh`: never `:55432`, never the

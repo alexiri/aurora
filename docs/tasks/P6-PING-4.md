@@ -1,7 +1,10 @@
 # P6-PING-4: Issue trackers in the dashboard — the server stepper, connecting an agent's own GitLab or Jira account (a token or an existing account, with its app access), the renewal line and the expiry warning (phase 6, P6-PINGS, D-493..D-495, D-519, C-1182..C-1187)
 
 ## Why
-People set up what P6-PING-1..3 build (`docs/tasks/P6-PINGS.md`):
+People set up what P6-PING-1..3 build (`docs/tasks/P6-PINGS.md`). The owner made every policy rule the same on every
+chat platform (D-519(e)), so two of these screens change for Mattermost too: attaching an agent is for workspace
+owners, and the sign-in-username switch is on every integration.
+
 - An organization owner or admin adds a GitLab or Jira server once.
 - A person who owns an agent's workspace connects the agent's own account with its token, or picks an existing
   account. They also choose, separately, what the agent may do with that account as an app.
@@ -37,11 +40,18 @@ Read first:
 - The done screen as `14 §14`.
 - Editing the integration later shows the same switch and warning. Turning the switch on asks first, with the
   warning in the confirmation.
+- **Every chat platform, Mattermost included** (D-519(e)): the same switch, provider select and warning on the
+  integration's settings, with Mattermost's own "without it" line (`14 §14`).
 
 ### 2. Connecting an agent's account (`14 §14`, the agent's chats)
-- For an integration whose `PresenceOption.requires_owner` is true:
-  - the owner-only message for members;
-  - for owners, **Connect <Agent>'s GitLab account**.
+- **On every chat platform, Mattermost included** (D-519(e)), attach is owner-only, from
+  `PresenceOption.can_attach`:
+  - members read the owner-only message; Disconnect stays available to them; existing presences stay listed;
+  - owners get the existing attach (Mattermost) or **Connect <Agent>'s GitLab account** (trackers);
+  - a 403 `presence_attach_owner_only` from a stale page shows the same message;
+  - on the link page and in Account › Chat platforms, the agent choice for direct messages lists, for a member
+    without `can_own`, only agents already on the shared bot, with "Ask a workspace owner to connect the others."
+    (from `GET /v1/me/dm-default-options`'s `attached`); a 422 `agent_not_reachable` shows that sentence.
 - **The dialog** (one dialog, steps), as `14 §14`:
   - **Account:**
     - **Paste a token** (a password input, never echoed back, cleared on close) or **Use an existing account**
@@ -104,7 +114,10 @@ Write each test before the code, and see it fail.
   - every renewal-line wording;
   - Remove disabled with its reason;
   - the two attention items with their action;
-  - the member's owner-only message.
+  - the member's owner-only message, on a tracker **and on Mattermost** (the existing Mattermost attach tests change
+    to an owner, in the same commit);
+  - the SSO-username switch and warning on a Mattermost integration;
+  - the DM-agent choice limited to attached agents for a member, and the 422 sentence.
 - 390 px and both themes for each new screen. The axe run covers the new test ids of `14 §14`.
 
 ## Tests move with the UI (owner, 2026-11-20 — binding)
@@ -124,7 +137,8 @@ Write each test before the code, and see it fail.
 - **After P6-PING-1 merges, beside P6-PING-2**, size **M**. One Sonnet lane (`nextjs-developer`).
 - Screens for Jira can be built against the mocks before P6-PING-3 merges. The contract is C-1185..C-1189.
 - **Owns:**
-  - `web/src/components/channels/**` (the tracker parts);
+  - `web/src/components/channels/**` (the tracker parts, and the owner-only attach and the switch for every
+    platform);
   - the accounts list row's renewal line;
   - the attention renderers it touches;
   - `web/src/lib/channels*` and its tests;

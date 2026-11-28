@@ -1069,8 +1069,17 @@ the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira se
   people; context on the first tag (description first) and on later tags (`after` = the previous tag, at most 20,
   the tagging message left out); a failed `history.read` still runs the turn with the fixed line; the answer, the
   failure line and the frozen line carry `reply_to`, a doorless post carries none; no narration card on `open_spaces`
-  with `narration_cards` on; the receipt and its removal; Mattermost's paths unchanged (the existing `channels.rs`
-  tests stay green untouched).
+  with `narration_cards` on; the receipt and its removal.
+- **The standardized rules on Mattermost** (D-519(e); `api/it/channels.rs` with the fake connector's default `dm`
+  capabilities, plus the Mattermost connector's own tests): an attach with only `can_use` is refused 403
+  `presence_attach_owner_only` with its message, and with `can_own` it is 201; a presence attached before stays and
+  works; the DM-default PUT and the link confirm refuse an unattached agent for a member (422 `agent_not_reachable`)
+  and accept an attached one; context since the last answer on a Mattermost-like thread (a second mention brings the
+  posts written in between, at most 20, the tagging post left out; a direct conversation reads none); the
+  SSO-username link on a Mattermost-like integration (on, one match → linked before any sign-in link; off → the
+  sign-in link as before); the sign-in link and the refusal line still go privately with `dm`. Existing `channels.rs`
+  tests that assumed `can_use` attach are updated in the same commit, never loosened. Connector:
+  `connectors/mattermost` sends `author.handle` and answers `history.read` with `after`.
 - **Linking** (C-1183): `username_claim` written at sign-in (default and a custom claim; missing claim → null);
   the opt-in's 422s, its critical audit rows, a link row with `method = sso_username`.
 - **Presence connection** (SEC-176): the cases of SEC-176's proof; plus attach with a pasted token creates the
@@ -1083,7 +1092,8 @@ the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira se
 - **Dashboard** (P6-PING-4): `web/tests/tracker-*.test.tsx` and `web/e2e/tracker-pings.spec.ts` (mocked): the server
   stepper (probe, the warning text always visible, advanced collapsed), the attach dialog (paste and existing account,
   Jira projects, the access step defaulting to "Only answer tags", every 422 in words), the owner-only message for a
-  member, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
+  member on every platform including Mattermost, the SSO-username switch on a Mattermost integration, the DM-agent
+  choice limited to attached agents for a member, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
   themes; axe clean.
 
 ### GitLab connector (phase 6, P6-PING-2, `26`, C-1188, SEC-177)
@@ -1104,12 +1114,16 @@ with the GitLab capabilities.)
 - **Doorbell**: right token → an immediate poll, at most once per 5 s per presence; wrong or missing token 401; the
   body never parsed.
 - **Error mapping** and **budget** (60 requests a minute per presence; the slowed report).
-- **Real check** (the lane, once, recorded in `26`): against gitlab.cern.ch with a test account the owner provides,
-  every *(verify)* item, including that an escaped `/close` is shown and not run.
+- **Real check** (the lane, once, recorded in `26`; D-519(i)): against a throwaway **GitLab CE container** run with
+  podman, pinned by digest, through `scripts/dev/heavy.sh` on the lane's own label, removed with its volumes
+  afterwards. It answers the *(verify)* items CE can: to-dos for bot and service accounts, the group-mention action,
+  self-rotate and its errors, the quick-action escape (an escaped `/close` and `/merge` shown and not run), the emoji
+  names, the GraphQL global-id lookup and work items through the issues API. What CE cannot do (paid-tier features)
+  is recorded as such. Not a CI job. The owner's first real use on gitlab.cern.ch is the live check.
 
 ### Jira connector (phase 6, P6-PING-3, `27`, C-1189, SEC-178)
-(Where it lives: `connectors/jira/tests` with a wiremock Jira Data Center from recorded fixtures; the conformance
-suite with the Jira capabilities.)
+(Where it lives: `connectors/jira/tests` with a wiremock Jira Data Center whose fixtures are written from Atlassian's
+published REST docs; the conformance suite with the Jira capabilities.)
 - **Mentions**: in a new comment, in an edited comment (new event id), in a description edit (changelog), the
   account's own name only (case-insensitive), the account's own comments dropped; JQL dates in the account's time
   zone with the two-minute margin; the catch-up window after a start; overlap deduplicated.
@@ -1123,8 +1137,12 @@ suite with the Jira capabilities.)
   write-back; the new one deleted on a conflict); token-authenticated creation refused → `manual`/`refused`; a token
   without expiry not rotated.
 - **Doorbell**, **budget** and **error mapping** as GitLab.
-- **Real check** (the lane, once, recorded in `27`): against the Jira CERN runs with a test account, every
-  *(verify)* item (token self-management, the expiry field, group visibility, comment properties).
+- **No real check** (D-519(i): Data Center needs a licence). The fixtures are written from Atlassian's published Data
+  Center REST docs, and each row of `27 §Risks` has a fixture proving its fail-safe: no readable expiry →
+  `manual`/`not_supported`; creation refused → `manual`/`refused` and nothing changed; a refused delete retried, then
+  `manual`/`failed` and no further rotation; a refused `group` visibility posts nothing unrestricted; a `400` on a
+  comment is `invalid` and never retried unrestricted; no comment properties → `maybe_sent` by body equality. The
+  owner's first real use is the live check.
 
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
