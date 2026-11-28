@@ -1,5 +1,5 @@
 //! One served integration: its Jira server, its accounts (one per presence), their tokens and
-//! the lookups they share (docs/27).
+//! each account's own lookups (docs/27).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, RwLock};
@@ -133,6 +133,11 @@ pub struct Account {
     pub memory: Mutex<Memory>,
     /// `(the token version it was read with, the account)`.
     me: Mutex<Option<(u64, User)>>,
+    /// Lowercase name → the user this account looked up, or nobody.
+    users: Cache<String, Option<User>>,
+    absent: Cache<String, ()>,
+    /// Where the issues this account read are.
+    places: Mutex<HashMap<u64, Place>>,
     stop: watch::Sender<bool>,
 }
 
@@ -257,10 +262,6 @@ pub struct Integ {
     pub core: Arc<Mutex<Option<Arc<CoreClient>>>>,
     pub dynamic: RwLock<Dynamic>,
     accounts: RwLock<BTreeMap<Uuid, Arc<Account>>>,
-    /// Lowercase name → the user, or nobody.
-    pub users: Cache<String, Option<User>>,
-    pub absent: Cache<String, ()>,
-    places: Mutex<HashMap<u64, Place>>,
 }
 
 impl Integ {
@@ -291,9 +292,6 @@ impl Integ {
             handle,
             core,
             accounts: RwLock::new(BTreeMap::new()),
-            users: Cache::new(USER_TTL),
-            absent: Cache::new(NAME_TTL),
-            places: Mutex::new(HashMap::new()),
         })
     }
 
@@ -402,6 +400,9 @@ impl Integ {
                 changed: Notify::new(),
                 memory: Mutex::new(Memory::default()),
                 me: Mutex::new(None),
+                users: Cache::new(USER_TTL),
+                absent: Cache::new(NAME_TTL),
+                places: Mutex::new(HashMap::new()),
                 stop: watch::channel(false).0,
             });
             accounts.insert(p.id, a.clone());
@@ -415,9 +416,11 @@ impl Integ {
             a.stop();
         }
     }
+}
 
-    // -------------------------------------------------------------- lookups
-
+/// The lookups one account made. One account may see what another must not, so none of them
+/// answers another presence.
+impl Account {
     pub fn remember_place(&self, issue: u64, place: Place) {
         let mut m = lock(&self.places);
         if m.len() >= CACHE_MAX * 4 {

@@ -769,6 +769,66 @@ async fn restricted_context_never_leaves_its_own_conversation() {
 
 // ------------------------------------------------------------ users, files, validation
 
+/// One account may see what another must not: what one presence read never answers another's
+/// check (the project of an issue, who a name is).
+#[tokio::test]
+async fn one_presences_lookups_never_answer_anothers() {
+    let t = start(Options::default(), |_| {}).await;
+    let (other, connection) = (Uuid::now_v7(), Uuid::now_v7());
+    let token = t
+        .jira
+        .state()
+        .new_token(BOB, "second agent", Some(100))
+        .value;
+    t.h.core
+        .add_connection(connection, 1, json!({"token": token}));
+    let mut second = presence_of(other, t.integration, connection, &token, 1);
+    second.platform_user_ref = Some(BOB.into());
+    second.handle = Some("@bob".into());
+    second.setup = None;
+    t.h.core.add_presence(second);
+    t.wait("both are served", || {
+        t.connector
+            .shared
+            .integration(t.integration)?
+            .account(other)
+            .map(|_| ())
+    })
+    .await;
+    let content = json!({"content": {"text": "ask @ann"}});
+    data(&t.op("message.post", t.post(THREAD, content.clone())).await);
+    let by_bob = |what: &str| {
+        t.jira
+            .state()
+            .requests
+            .iter()
+            .filter(|r| r.2.as_deref() == Some(BOB) && r.1.contains(what))
+            .count()
+    };
+    assert_eq!(by_bob("fields=project"), 0);
+    let mut payload = t.post(THREAD, content);
+    payload["sender"] = json!({"presence_id": other});
+    data(
+        &t.op_with("message.post", payload, |o| o.presence_id = Some(other))
+            .await,
+    );
+    assert_eq!(by_bob("fields=project"), 1, "read with its own token");
+    assert_eq!(by_bob("/rest/api/2/user?username=ann"), 1);
+    // And an issue the second account cannot see stays unseen by it.
+    t.jira.state().fail(
+        "GET",
+        "/rest/api/2/issue/502?fields=project",
+        404,
+        Value::Null,
+        5,
+    );
+    let r = t
+        .op("history.read", t.history("issue:502", json!({})))
+        .await;
+    assert_eq!(failed(&r), ErrorCode::NotFound);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn users_are_looked_up_by_name_or_searched() {
     let t = start(Options::default(), |_| {}).await;

@@ -4,7 +4,7 @@
 use aurora_protocol::connector::{FileRef, MAX_EVENT_TEXT_CHARS, Mention, MentionKind};
 
 use crate::api::Session;
-use crate::integ::{Account, Integ};
+use crate::integ::Account;
 use crate::model::Attachment;
 use crate::wiki;
 
@@ -22,12 +22,7 @@ pub fn handle_of(name: &str) -> Option<String> {
 
 /// `[~name]` of a user Jira knows written as a neutral token, with who each one is. A name
 /// that cannot be looked up stays as typed.
-pub async fn tokenize(
-    integ: &Integ,
-    s: &Session<'_>,
-    account: &Account,
-    raw: &str,
-) -> (String, Vec<Mention>) {
+pub async fn tokenize(s: &Session<'_>, account: &Account, raw: &str) -> (String, Vec<Mention>) {
     let text = wiki::neutralize_tokens(raw);
     let own = account.name();
     let mut mentions: Vec<Mention> = Vec::new();
@@ -47,7 +42,7 @@ pub async fn tokenize(
             });
             Some(format!("<@bot:{own}>"))
         } else {
-            match integ.user_named(s, &found.name).await {
+            match account.user_named(s, &found.name).await {
                 Ok(Some(u)) if token_ref(&u.name) => {
                     mentions.push(Mention {
                         kind: MentionKind::User,

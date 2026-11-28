@@ -69,9 +69,9 @@ fn account_of(integ: &Integ, op: &Operation, sender: Option<&Sender>) -> R<Arc<A
 
 /// The issue `issue`, which must be in the project `space_ref` names; a moved issue is read
 /// again.
-pub async fn in_project(integ: &Integ, s: &Session<'_>, issue: u64, space_ref: &str) -> R<()> {
-    if integ.place(s, issue, false).await?.project == space_ref
-        || integ.place(s, issue, true).await?.project == space_ref
+pub async fn in_project(account: &Account, s: &Session<'_>, issue: u64, space_ref: &str) -> R<()> {
+    if account.place(s, issue, false).await?.project == space_ref
+        || account.place(s, issue, true).await?.project == space_ref
     {
         return Ok(());
     }
@@ -126,10 +126,10 @@ async fn run(
     match payload {
         OpPayload::MessagePost(m) => post(integ, &s, account, op, m).await,
         OpPayload::MessageUpdate(m) => update(integ, &s, account, m).await,
-        OpPayload::MessageDelete(m) => delete(integ, &s, account, &m).await,
+        OpPayload::MessageDelete(m) => delete(&s, account, &m).await,
         OpPayload::FileFetch(f) => fetch(integ, &s, core, op.op_id, &f).await,
-        OpPayload::UserLookup(l) => lookup(integ, &s, &l).await,
-        OpPayload::HistoryRead(h) => crate::history::read(integ, &s, account, &h).await,
+        OpPayload::UserLookup(l) => lookup(account, &s, &l).await,
+        OpPayload::HistoryRead(h) => crate::history::read(&s, account, &h).await,
         _ => Err(unsupported()),
     }
 }
@@ -148,7 +148,7 @@ fn speaker_name(s: &MentionSpeaker) -> Option<String> {
 /// What a text needs: who its tokens are, and which `@name`s are users. Whatever cannot be
 /// looked up is not mentioned.
 async fn lookups(
-    integ: &Integ,
+    account: &Account,
     s: &Session<'_>,
     neutral: &str,
     speaker: Option<&str>,
@@ -157,7 +157,7 @@ async fn lookups(
     let mut lk = Lookups::default();
     let (users, spaces) = render::token_refs(neutral);
     for r in users.iter().take(MAX_NAMES) {
-        if let Ok(Some(u)) = integ.user_named(s, r).await {
+        if let Ok(Some(u)) = account.user_named(s, r).await {
             if restricted && !speaker.is_some_and(|sp| sp.eq_ignore_ascii_case(&u.name)) {
                 lk.words.insert(r.clone(), format!("@{}", u.name));
             } else {
@@ -183,7 +183,7 @@ async fn lookups(
         render::mention_names(neutral)
     };
     for name in names.into_iter().take(MAX_NAMES) {
-        if let Ok(Some(u)) = integ.user_named(s, &name).await
+        if let Ok(Some(u)) = account.user_named(s, &name).await
             && render::is_user_name(&u.name)
         {
             lk.allowed.insert(name, u.name);
@@ -197,7 +197,7 @@ async fn lookups(
 }
 
 async fn body_of(
-    integ: &Integ,
+    account: &Account,
     s: &Session<'_>,
     content: &Value,
     speaker: Option<&str>,
@@ -206,7 +206,7 @@ async fn body_of(
     let content: Content =
         serde_json::from_value(content.clone()).map_err(|_| invalid("unreadable content"))?;
     let neutral = render::compose(&content);
-    let lk = lookups(integ, s, &neutral, speaker, restricted).await;
+    let lk = lookups(account, s, &neutral, speaker, restricted).await;
     Ok(render::render_text(&neutral, &lk))
 }
 
@@ -410,13 +410,13 @@ async fn post(
         return Err(invalid("a Jira post goes into an issue"));
     };
     let thread = Thread::parse(thread_ref).ok_or_else(|| invalid("unknown thread"))?;
-    in_project(integ, s, thread.issue, space_ref).await?;
+    in_project(account, s, thread.issue, space_ref).await?;
     if let Some(reply) = &m.reply_to {
         check_reply(s, &thread, reply).await?;
     }
     let speaker = m.mention_speaker.as_ref().and_then(speaker_name);
     let restricted = thread.visibility.is_some();
-    let mut body = body_of(integ, s, &m.content, speaker.as_deref(), restricted).await?;
+    let mut body = body_of(account, s, &m.content, speaker.as_deref(), restricted).await?;
     if !m.files.is_empty() {
         // An attachment is shown to everyone who sees the issue, so no answer adds one.
         let note = format!(
@@ -475,7 +475,6 @@ async fn post(
 /// The agent's own comment `message_ref` names, in the project `space_ref`, still restricted
 /// as when the reference was made.
 async fn own_comment(
-    integ: &Integ,
     s: &Session<'_>,
     account: &Account,
     space_ref: &str,
@@ -492,7 +491,7 @@ async fn own_comment(
             "an issue's description is not the agent's to change",
         ));
     };
-    in_project(integ, s, issue, space_ref).await?;
+    in_project(account, s, issue, space_ref).await?;
     let found = comment(s, issue, id)
         .await?
         .ok_or_else(|| OpError::new(ErrorCode::NotFound, "the comment is gone"))?;
@@ -506,8 +505,7 @@ async fn own_comment(
 }
 
 async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpdateOp) -> R<Value> {
-    let (issue, found, wanted) =
-        own_comment(integ, s, account, &m.space_ref, &m.message_ref).await?;
+    let (issue, found, wanted) = own_comment(s, account, &m.space_ref, &m.message_ref).await?;
     // What a conversation writes is never put where more people read it.
     if found.visibility != wanted {
         return Err(OpError::new(
@@ -519,7 +517,7 @@ async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpd
     let speaker = opening(&found.body)
         .and_then(|m| m.strip_prefix("[~")?.strip_suffix(']'))
         .filter(|_| wanted.is_some());
-    let body = body_of(integ, s, &m.content, speaker, wanted.is_some()).await?;
+    let body = body_of(account, s, &m.content, speaker, wanted.is_some()).await?;
     if body.trim().is_empty() {
         return Err(invalid("there is nothing to post"));
     }
@@ -536,13 +534,8 @@ async fn update(integ: &Integ, s: &Session<'_>, account: &Account, m: MessageUpd
     Ok(json!({}))
 }
 
-async fn delete(
-    integ: &Integ,
-    s: &Session<'_>,
-    account: &Account,
-    m: &MessageDeleteOp,
-) -> R<Value> {
-    let (issue, found, _) = own_comment(integ, s, account, &m.space_ref, &m.message_ref).await?;
+async fn delete(s: &Session<'_>, account: &Account, m: &MessageDeleteOp) -> R<Value> {
+    let (issue, found, _) = own_comment(s, account, &m.space_ref, &m.message_ref).await?;
     s.delete(&format!("/rest/api/2/issue/{issue}/comment/{}", found.id))
         .await?;
     Ok(json!({}))
@@ -608,15 +601,15 @@ async fn fetch(
     Ok(json!({"upload_url_used": true, "attachment_id": stored.attachment_id}))
 }
 
-async fn lookup(integ: &Integ, s: &Session<'_>, l: &UserLookupOp) -> R<Value> {
+async fn lookup(account: &Account, s: &Session<'_>, l: &UserLookupOp) -> R<Value> {
     let found: Vec<User> = match (&l.user_ref, &l.query) {
-        (Some(r), _) => match integ.user_named(s, r).await? {
+        (Some(r), _) => match account.user_named(s, r).await? {
             Some(u) => vec![u],
             None => return Err(OpError::new(ErrorCode::NotFound, "no such user")),
         },
         (None, Some(q)) => {
             let name = q.trim().trim_start_matches('@');
-            match integ.user_named(s, name).await? {
+            match account.user_named(s, name).await? {
                 Some(u) => vec![u],
                 None => {
                     let max = l.limit.unwrap_or(MAX_USERS).clamp(1, MAX_USERS).to_string();

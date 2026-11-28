@@ -561,7 +561,7 @@ impl Poll<'_> {
         let (Ok(id), Some(place)) = (issue.id.parse::<u64>(), place_of(issue)) else {
             return Ok(true);
         };
-        self.integ.remember_place(id, place.clone());
+        self.account.remember_place(id, place.clone());
         let mut done = self.description_tags(id, issue, &place, since).await?;
         let updated = &issue.fields.updated;
         if lock(&self.account.memory).read.get(&id) == Some(updated) {
@@ -660,7 +660,7 @@ impl Poll<'_> {
             return Ok(true);
         }
         let thread = Thread::public(id);
-        let (text, mentions) = inbound::tokenize(self.integ, &self.s, self.account, raw).await;
+        let (text, mentions) = inbound::tokenize(&self.s, self.account, raw).await;
         let payload = MessagePosted {
             space: space(place),
             thread_ref: Some(thread.to_string()),
@@ -762,8 +762,7 @@ impl Poll<'_> {
                 issue: id,
                 visibility: c.visibility.clone(),
             };
-            let (text, mentions) =
-                inbound::tokenize(self.integ, &self.s, self.account, &c.body).await;
+            let (text, mentions) = inbound::tokenize(&self.s, self.account, &c.body).await;
             let payload = MessagePosted {
                 space: space(place),
                 thread_ref: Some(thread.to_string()),
@@ -839,7 +838,7 @@ impl Poll<'_> {
         let (Ok(id), Some(place)) = (issue.id.parse::<u64>(), place_of(issue)) else {
             return Ok(true);
         };
-        self.integ.remember_place(id, place.clone());
+        self.account.remember_place(id, place.clone());
         let mut found: Vec<(String, User, DateTime<Utc>)> = Vec::new();
         for history in issue.changelog.histories.iter().filter(|h| self.to_me(h)) {
             let Some(at) = self.recent(model::time(&history.created), since) else {

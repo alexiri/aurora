@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::api::{R, Session, parse};
 use crate::inbound;
-use crate::integ::{Account, Integ};
+use crate::integ::Account;
 use crate::model::{Comment, CommentPage, Issue, User};
 use crate::ops::{in_project, invalid};
 use crate::poll::COMMENT_PAGE;
@@ -62,18 +62,13 @@ async fn newest(s: &Session<'_>, issue: u64) -> R<Vec<Comment>> {
     Ok(all)
 }
 
-pub async fn read(
-    integ: &Integ,
-    s: &Session<'_>,
-    account: &Account,
-    h: &HistoryReadOp,
-) -> R<Value> {
+pub async fn read(s: &Session<'_>, account: &Account, h: &HistoryReadOp) -> R<Value> {
     let thread = h
         .thread_ref
         .as_deref()
         .and_then(Thread::parse)
         .ok_or_else(|| invalid("history is read per issue"))?;
-    in_project(integ, s, thread.issue, &h.space_ref).await?;
+    in_project(account, s, thread.issue, &h.space_ref).await?;
     let me = account.me(s).await?;
     let limit = h.limit.clamp(1, MAX_ENTRIES) as usize;
     let all = newest(s, thread.issue).await?;
