@@ -3,6 +3,7 @@ mod agent_link_direction_migration;
 mod agent_template_ownership;
 mod agent_template_versions;
 mod app_setup_request_reason_migration;
+mod audit_actor_kind_migration;
 mod authz_groups;
 mod avatar_blob_refs_migration;
 mod conversations_threads_migration;

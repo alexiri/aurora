@@ -9,8 +9,11 @@ ALTER TABLE app_connections
     ADD COLUMN token_expiry_notified_for timestamptz NULL;
 
 -- A connector writing a rotated token back (`connection.credential_rotate`) is its own kind of
--- actor in the audit log.
+-- actor in the audit log. NOT VALID: adding a validated check reads the whole log under an
+-- exclusive lock, and there is nothing to find, since every row satisfies the narrower list this
+-- one replaces. New rows are checked all the same.
 ALTER TABLE audit_log DROP CONSTRAINT audit_log_actor_kind_check;
 ALTER TABLE audit_log
     ADD CONSTRAINT audit_log_actor_kind_check
-        CHECK (actor_kind IN ('user', 'service', 'agent', 'system', 'instance_admin', 'connector'));
+        CHECK (actor_kind IN ('user', 'service', 'agent', 'system', 'instance_admin', 'connector'))
+        NOT VALID;
