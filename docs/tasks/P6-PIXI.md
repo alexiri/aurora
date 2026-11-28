@@ -200,7 +200,7 @@ Lane `p6-pixi` (Sonnet), 2026-11-28. Built; the Opus security review before merg
 `repodata-config`**: sharding is already pixi's default (below).
 - `pixi config list` **exits 0 on a file it cannot parse and on an unknown key**, so the build step checks its
   output (no `WARN`/`ERROR`, each expected line present).
-- `SANDBOX_CONDA_MIRROR` is limited to `http(s)://` and `A-Za-z0-9._~:/%+-` (no quote that could add TOML, no
+- `SANDBOX_CONDA_MIRROR` is limited to `https://` and `A-Za-z0-9._~:/%+-` (no quote that could add TOML, no
   `@`, so no credentials baked into a file the agent reads; also no `?`).
 - Checked with a small build of the two Containerfile steps, copied verbatim, on AlmaLinux: no mirror passes; a
   mirror renders `[mirrors]`; a bad scheme, a quote, `user:pw@`, a broken file and a misspelt key each fail it.
@@ -226,10 +226,11 @@ were not measured. No image-size guard exists.
 
 ### The prune
 `main.rs` calls `tool_cache::prune_at_boot` right after the boot files, before the proxies, the channel, the
-PTY engine and the supervisor exist. `set_aside` (awaited): `nofollow::clear_link_chain(".cache/pixi")`, list
-`pixi.old-*` (at most 1000 a boot), `nofollow::tree_exceeds_beneath` (streamed, stops early), then
-`renameat` inside `.cache`. `delete` (a detached plain thread, so a stop never waits for it): owner-write on the
-old tree's folders (`set_tree_modes`, no-follow), then `remove_tree_beneath`.
+PTY engine and the supervisor exist. `set_aside` (awaited): `nofollow::remove_link_beneath(".cache/pixi")`, list
+`pixi.old-*` (at most 1000 a boot), `nofollow::tree_exceeds_beneath` (streamed, stops early, stays on the home's
+device), then `renameat` inside `.cache`. `delete` (a detached plain thread, so a stop never waits for it):
+`remove_tree_beneath`, which now reads and unlinks 1000 names of a folder at a time, gives each folder its owner
+permissions back as it goes and does not enter another device.
 - Choices inside the brief: a file with several names in the cache is **counted once** (pixi hard-links one-off
   environments to its package cache; counting each name would halve the budget). A tree **more than 64 folders
   deep** cannot be measured within the walk's descriptor bound and **counts as over budget**.
@@ -272,16 +273,49 @@ from bash and zsh, `uvx`, `uv tool install --help`; `npx`, `npm` and `gem` are o
 ### Security notes (SEC-174, for the review)
 - **No link followed:** measuring uses `statat(SYMLINK_NOFOLLOW)` and opens only folders
   (`O_DIRECTORY | O_NOFOLLOW`, from the parent's descriptor); rename is `renameat` on the `.cache` descriptor;
-  delete is FIX-297's `remove_tree_beneath`. Tests: `.cache` and `.cache/pixi` linked outside, a link inside
-  the cache, a leftover that is a link; `s13d` plants a link in the live cache.
+  delete is FIX-297's `remove_tree_beneath` (changed here, for every caller, by the review: batches, owner
+  permissions, device check). Tests: `.cache` and `.cache/pixi` linked outside, a link inside the cache, a
+  leftover that is a link; `s13d` plants a link in the live cache.
 - **No blocking read:** no file in the tree is opened. Test: FIFOs in the cache.
 - **Nothing outside the home** is renamed, deleted or `chmod`ded; a hard link to an outside name only loses the
   name in the cache.
 - `open_child_dir` (existing) gives the owner `rwx` back on an unreadable folder, through its own descriptor,
-  also while measuring; the delete sets 0700 on the old tree's folders only.
+  also while measuring; a removal adds owner `rwx` to the folders it is removing.
 - The boot waits for the walk, which reads at most 200,000 entries of the cache. Listing `.cache` for
   leftovers reads all its direct entries (keeping at most 1000 names), so an agent that fills `.cache` itself
   slows only its own boot.
-- A linked `.cache` is removed even if the agent made it on purpose (as the brief says), in every image.
+- A linked `.cache` stays (the review changed this from the brief's text): only a link at `.cache/pixi` is
+  removed, and every open refuses a linked `.cache`.
+- **Mounts:** a folder on another device than the home's is neither measured nor entered by a removal; a
+  removal of a mount point itself is refused. A device number does not show a bind mount of the same
+  filesystem. A btrfs subvolume has its own number, so one made in the cache stays there (the agent's own disk).
 - **Posture:** no root, no setuid, read-only root and gateway-only egress unchanged. The channel list, cutoff,
   post-link setting and mirror are described as **defaults, not controls** (`11`, `15`, `17`, the config).
+
+### After the security review (no MUST; two SHOULDs and the notes, one commit each)
+1. The `15` allow-list example opens `conda.anaconda.org` only at `/conda-forge/**`; `11` and the SEC-174 row say
+   the gateway path is the enforcement and the image config the default. **The gateway supports it:** the machine
+   proxy accepts a `CONNECT` and judges each intercepted request with its normalised path (dot segments are
+   refused) against `uncredentialed_allowlist` (`eval.rs` `allowlisted`); a path-scoped entry admits no browser
+   (open-lane) tunnel. Existing tests: `aurora-llm` `egress_union_and_matching`, corpus `09_allowlist_passes`, and
+   `connect_time.yaml` "allow-list entry with a path does not admit a tunnel". New, for this entry: corpus
+   `35_conda_forge_path_allowed` and `36_conda_other_channel_denied` (they pass on the unchanged evaluator). It
+   binds under `credentialed_only` (the example's minimum posture); under `open` every host passes anyway. All
+   requests pixi made in the proxy runs were below `/conda-forge/`.
+2. `SANDBOX_CONDA_MIRROR` takes `https://` only. The verbatim build step accepted an `http://` mirror before and
+   fails on it now (no mirror and `https` pass; `ftp` and credentials still fail).
+3. Bounded removal: fail-first `a_large_flat_folder_is_removed_in_bounded_batches` held 3501 names at once. The
+   prune's `set_tree_modes` pass, which collected whole listings too, is gone.
+4. Link clearing: fail-first `a_linked_dot_cache_stays_and_nothing_behind_it_is_touched`; the assert message is
+   fixed.
+5. The pin rule is a comment by `PIXI_VERSION`; the instructions say "if your network allows it" (golden test
+   seen failing first).
+6. Mount boundary: fail-first `the_measure_does_not_cross_a_mount` (the real `/proc` mount) and
+   `a_removal_does_not_enter_another_device` (a device number passed in; a test cannot mount, so a real mount
+   inside the cache was not tried).
+
+**Checks after the review:** `aurora-supervisor` filtered
+`tool_cache|nofollow|home::|instructions::|spawn::|pty_shell|spawn_env|render_installed|boot_read|adapters::|outbound|pg::|harness_env|inbox|harvest`:
+347 passed (the removal is shared by those); `aurora-policy` corpus: 2 passed; clippy on `aurora-supervisor` and
+`aurora-policy`; fmt, schema check, guards. **No image rebuild and no hosted rerun:** the only Containerfile
+behaviour change is the mirror check, run as above, so `s13d` has not run against the reviewed supervisor.
