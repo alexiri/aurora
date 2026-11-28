@@ -254,11 +254,17 @@ For each to-do the connector:
    So does one whose GitLab reads failed (except a `404`: what it names is gone, so it is marked
    done).
    **One tag once.** GitLab sometimes files the same tag twice (seen on CE 19.5.9 with a review
-   request). To-dos with the same `action_name`, `target_url` (so the same comment, for a mention)
-   and author are one tag: within a poll, and for 10 minutes after its event was decided, only the
-   first is sent; the others are marked done once it is accepted (counted,
-   `aurora_connector_gitlab_collapsed_todo_total`), and wait while it waits. A second re-assignment or
-   review by the same person on the same item within those 10 minutes is therefore not sent.
+   request). Only true duplicates are one tag:
+   - for a mention (`mentioned` or `directly_addressed`, which count as the same here), the same
+     comment (the note id in `target_url`) by the same author, or the same description. Two comments
+     are always two tags, however close;
+   - for an action with no comment (`assigned`, `review_requested`, `approval_required`, …), the same
+     `action_name`, `target_url` and author.
+
+   Within a poll, and for 10 minutes after its event was decided, only the first is sent; the others
+   are marked done once it is accepted (counted, `aurora_connector_gitlab_collapsed_todo_total`), and
+   wait while it waits. A second re-assignment or review request by the same person on the same item
+   within those 10 minutes is therefore not sent.
 5. **Mentions in the text** are written as the neutral tokens, with `mentions[].handle` = `@username`
    and `label` the display name (D-460); text a person typed cannot form a token. A note's
    `/uploads/…` links are the event's `files` (`upload:<project>:<secret>:<name>`, size unknown, at

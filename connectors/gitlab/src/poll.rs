@@ -27,8 +27,9 @@ pub const BEFORE_ATTACH_METRIC: &str = "aurora_connector_gitlab_before_attach_to
 /// To-dos collapsed into another of the same tag.
 pub const COLLAPSED_METRIC: &str = "aurora_connector_gitlab_collapsed_todo_total";
 
-/// What makes two to-dos one tag: the action, where it is (the comment, for a mention) and who
-/// made it.
+/// What makes two to-dos one tag: who made it, where it is (`target_url` names the comment when
+/// there is one, so two comments are always two tags) and what it asks. GitLab's two mention
+/// actions ask the same.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagKey {
     action: String,
@@ -39,8 +40,12 @@ pub struct TagKey {
 impl TagKey {
     fn of(todo: &Todo) -> Option<Self> {
         let author = todo.author.as_ref()?.id;
+        let action = match todos::action(&todo.action_name) {
+            Action::Mention => "mention".to_owned(),
+            _ => todo.action_name.clone(),
+        };
         (!todo.target_url.is_empty()).then(|| Self {
-            action: todo.action_name.clone(),
+            action,
             target: todo.target_url.clone(),
             author,
         })

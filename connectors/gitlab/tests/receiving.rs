@@ -364,6 +364,42 @@ async fn duplicate_todos_are_one_tag() {
     t.finish().await;
 }
 
+/// Two comments that both tag the agent are two requests, however close and whoever wrote them.
+#[tokio::test]
+async fn two_mention_comments_by_one_person_are_two_events() {
+    let t = start(Options::default(), |_| {}).await;
+    t.gl.state().comment(ISSUE, ANN, "@nm one");
+    t.gl.state().comment(ISSUE, ANN, "@nm two");
+    t.settle().await;
+    t.gl.state().comment(ISSUE, ANN, "@nm three");
+    t.settle().await;
+    assert_eq!(t.events().len(), 3, "{:?}", t.events());
+    t.finish().await;
+}
+
+/// One comment GitLab files both as `mentioned` and as `directly_addressed` is one tag.
+#[tokio::test]
+async fn one_comment_filed_under_both_mention_actions_is_one_tag() {
+    let t = start(Options::default(), |_| {}).await;
+    t.h.core.hold_events(true);
+    {
+        let mut st = t.gl.state();
+        let (note, _) = st.comment(ISSUE, ANN, "please @nm look");
+        st.push_todo(NM, "directly_addressed", ANN, ISSUE, Some(note));
+    }
+    assert_eq!(t.gl.state().pending(NM), 2);
+    let posts = t.h.core.event_posts();
+    t.poll().await;
+    t.wait("the post", || {
+        (t.h.core.event_posts() > posts).then_some(())
+    })
+    .await;
+    t.h.core.hold_events(false);
+    t.settle().await;
+    assert_eq!(t.events().len(), 1, "{:?}", t.events());
+    t.finish().await;
+}
+
 /// A ring only brings the next poll forward: never past what GitLab asked for with a `429`.
 #[tokio::test]
 async fn a_ring_does_not_override_a_rate_limit() {
