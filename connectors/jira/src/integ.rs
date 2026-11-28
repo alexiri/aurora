@@ -60,6 +60,9 @@ pub struct Settings {
     pub refused_retry: Duration,
     /// Between tries of a delete Jira refused.
     pub retire_retry: Duration,
+    /// How long a refused write-back (`409`) waits for the configuration to show which token
+    /// was stored.
+    pub conflict_wait: Duration,
     /// Platform requests per presence per window.
     pub budget: usize,
     pub budget_window: Duration,
@@ -84,6 +87,8 @@ impl Default for Settings {
             writeback_backoff: (Duration::from_secs(1), Duration::from_secs(60)),
             refused_retry: Duration::from_secs(86_400),
             retire_retry: Duration::from_secs(86_400),
+            // Many configuration polls.
+            conflict_wait: Duration::from_secs(600),
             budget: 60,
             budget_window: Duration::from_secs(60),
             max_interval: Duration::from_secs(300),

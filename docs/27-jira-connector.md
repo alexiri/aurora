@@ -140,7 +140,10 @@ Rotation has no lost-token window, because the old token stays valid until the n
    maximum.
 2. **Write back.** `POST /v1/connector/credentials`, target `{ connection_id }`, compare-and-set on
    the connection's `credentials_version`, with the new `expires_at`. The new token is kept in the
-   host process until the core answers, across lost leases; the old one stays in use.
+   host process until the core answers, across lost leases; the old one stays in use. After a `409`
+   the connector waits at most 10 minutes for its configuration to show which token was stored;
+   if it never does, it deletes neither (the new one may be the stored one), reports `manual`/
+   `failed` with the old token's `expires_at`, and creates nothing until the stored version moves.
 3. **Delete the old token**, only after the write-back answered `200`: `DELETE
    /rest/pat/latest/tokens/<old id>`, with the new token. On `409 stale_version` the connector
    deletes the **new** token instead and takes the stored one from its next config. On `422

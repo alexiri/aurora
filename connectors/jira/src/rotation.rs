@@ -582,7 +582,25 @@ fn already_stored(account: &Account, p: &Pending) -> Option<u64> {
 /// answer), so nothing is deleted before the configuration shows which; a person's token wins,
 /// and the one made here is deleted.
 async fn conflict(integ: &Integ, account: &Account, p: &Pending) -> Result<u64, String> {
+    let until = tokio::time::Instant::now() + integ.settings.conflict_wait;
     while account.version() == p.expected_version {
+        if tokio::time::Instant::now() >= until {
+            // Which token is stored is unknown, the new one perhaps: neither is deleted,
+            // nothing more is made, and a person is told.
+            integ.settings.host.ledger.block(
+                p.connection,
+                p.expected_version,
+                TokenRenewalReason::Failed,
+            );
+            report(
+                integ,
+                account,
+                Some(p.stored_expiry.clone()),
+                Some(TokenRenewalReason::Failed),
+            )
+            .await;
+            return Err("stale_version: the stored token never arrived".to_owned());
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     if let Some(version) = already_stored(account, p) {

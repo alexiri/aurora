@@ -412,6 +412,44 @@ async fn a_conflict_keeps_the_persons_token_and_deletes_the_new_one() {
     t.finish().await;
 }
 
+/// A `409` whose stored token never reaches this replica: the wait ends, a person is told,
+/// neither token is deleted (the new one may be the stored one), and nothing more is made.
+#[tokio::test]
+async fn a_conflict_that_never_resolves_ends_and_is_reported() {
+    let t = start(
+        Options {
+            tune: |s| s.conflict_wait = Duration::from_millis(400),
+            ..near()
+        },
+        |_| {},
+    )
+    .await;
+    t.h.core
+        .fail_next_credential_writes(409, "stale_version", 10);
+    t.check().await;
+    t.wait("reported", || {
+        t.token_reports()
+            .iter()
+            .any(|r| report(r).2 == Some(TokenRenewalReason::Failed))
+            .then_some(())
+    })
+    .await;
+    assert_eq!(
+        t.last_report(),
+        (
+            Some("2026-12-08T00:00:00Z".into()),
+            TokenRenewal::Manual,
+            Some(TokenRenewalReason::Failed)
+        )
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(t.deletes(), 0);
+    assert!(t.live(t.token_id));
+    t.check().await;
+    assert_eq!(t.creates(), 1);
+    t.finish().await;
+}
+
 /// `422 presence_account_mismatch` (renamed after the attach): the new token is deleted, the
 /// old one kept, and a person is warned with the old token's expiry.
 #[tokio::test]
