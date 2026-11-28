@@ -274,6 +274,85 @@ async fn a_refused_write_back_keeps_the_token_and_asks_for_a_new_one_once() {
     t.finish().await;
 }
 
+/// The rotated token is the only working one: losing the integration's lease while it is not yet
+/// stored keeps it, and the write-back goes on after the integration is open again.
+#[tokio::test]
+async fn a_lost_lease_during_the_write_back_keeps_the_new_token() {
+    let t = start_failing(503, "credential_check_failed", 1_000).await;
+    t.wait("retries", || {
+        (t.h.core.credential_attempts().len() >= 2).then_some(())
+    })
+    .await;
+    let made = current(&t);
+    assert_ne!(made, t.token);
+    t.lose_lease().await;
+    t.h.core.fail_next_credential_writes(503, "", 0);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The core still serves the old token, which GitLab no longer takes.
+    t.reopen(&t.token, 1);
+    t.wait("stored after the reopen", || {
+        (!t.h.core.credential_writes().is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(
+        t.h.core.credential_writes()[0].credentials["token"],
+        json!(made)
+    );
+    assert!(works(&t, &made));
+    t.wait("the new token in use", || {
+        t.account()
+            .map(|a| a.token().expose() == made)?
+            .then_some(())
+    })
+    .await;
+    t.gl.state().comment(ISSUE, ANN, "@nm after the move");
+    t.settle().await;
+    let events = t.events();
+    assert_eq!(events.len(), 1, "no dead token: {events:?}");
+    assert_eq!(rotations(&t), 1);
+    t.finish().await;
+}
+
+/// The same while GitLab has not answered the rotation yet: it has already made the old token
+/// inactive, so the answer must still be taken.
+#[tokio::test]
+async fn a_lost_lease_during_the_rotation_still_takes_its_answer() {
+    let t = start(
+        Options {
+            tune: |s| {
+                checking(s);
+                s.check_on_start = false;
+                s.rotation_every = Duration::from_millis(500);
+                s.poll_override = Some(Duration::from_millis(100));
+            },
+            ..due()
+        },
+        |_| {},
+    )
+    .await;
+    t.gl.state().rotate_delay = Some(Duration::from_millis(900));
+    t.wait("the rotation under way", || {
+        (rotations(&t) == 1).then_some(())
+    })
+    .await;
+    t.lose_lease().await;
+    // Open again before GitLab answers.
+    t.reopen(&t.token, 1);
+    t.wait("stored", || {
+        (!t.h.core.credential_writes().is_empty()).then_some(())
+    })
+    .await;
+    let made = t.h.core.credential_writes()[0].credentials["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(works(&t, &made));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(t.events().is_empty(), "no dead token: {:?}", t.events());
+    assert_eq!(rotations(&t), 1);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn a_renamed_account_is_not_rotated() {
     let t = start(due(), |gl| {

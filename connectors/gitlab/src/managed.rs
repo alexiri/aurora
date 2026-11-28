@@ -2,6 +2,7 @@
 //! connector's assignment.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 use aurora_connector_sdk::Connector;
 use aurora_protocol::connector::ConnectorManifest;
@@ -10,6 +11,7 @@ use serde_json::Value;
 use crate::api::NetPolicy;
 use crate::connector::GitlabConnector;
 use crate::integ::Settings;
+use crate::unsaved::UnsavedTokens;
 
 /// The type id of this connector (`package.id`).
 pub const TYPE_ID: &str = "gitlab";
@@ -31,9 +33,13 @@ pub fn settings_from_assignment(settings: &Value) -> Result<Settings, String> {
         }
         Some(_) => return Err("setting `public_url` must be a string".into()),
     };
+    // One for the host process: a connector the host restarts goes on storing what the last
+    // one rotated.
+    static UNSAVED: LazyLock<Arc<UnsavedTokens>> = LazyLock::new(Arc::default);
     Ok(Settings {
         public_url,
         net: NetPolicy::from_env(),
+        unsaved: UNSAVED.clone(),
         ..Settings::default()
     })
 }

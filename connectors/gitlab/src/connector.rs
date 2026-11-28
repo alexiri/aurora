@@ -243,12 +243,17 @@ impl GitlabConnector {
             .map_err(|e| e.message)?
             .ok_or("the token has no expiry")?;
         let lifetime = integ.dynamic().token_lifetime_days;
-        let end =
-            crate::rotation::rotate(&integ, &account, &s, &current, lifetime, expected_version)
+        let mut end =
+            crate::rotation::rotate(&integ, &account, &current, lifetime, expected_version)
                 .await
                 .map_err(|e| e.message)?
                 .ok_or("the token was not renewed")?;
-        end.await.map_err(|_| "the write-back ended".to_owned())?
+        let ended = end
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "the write-back ended".to_owned())?
+            .clone();
+        ended.ok_or_else(|| "the write-back ended".to_owned())?
     }
 
     /// Sends one presence report now (the conformance suite's hook).
@@ -285,6 +290,7 @@ impl GitlabConnector {
 
     fn open(&self, integ: Arc<Integ>, presences: &[Presence], integration: &Integration) {
         for account in integ.apply(integration, presences) {
+            tokio::spawn(crate::rotation::saver(integ.clone(), account.clone()));
             tokio::spawn(poll::run(integ.clone(), account));
         }
     }

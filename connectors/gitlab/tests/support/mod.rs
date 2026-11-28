@@ -96,17 +96,11 @@ pub async fn start(options: Options, seed: impl FnOnce(&FakeGitlab)) -> T {
     let connector = Arc::new(GitlabConnector::new(settings).managed());
     let integration = Uuid::now_v7();
     let (presence, connection) = (Uuid::now_v7(), Uuid::now_v7());
-    core.add_integration_with(Integration {
-        id: integration,
-        org_id: Uuid::now_v7(),
-        tenant_ref: SERVER.into(),
-        tenant_label: "tracker.test".into(),
-        config: options.config,
-        credentials: options.credentials,
-        credentials_version: 1,
-        shared_bot: None,
-        status: "active".into(),
-    });
+    core.add_integration_with(integration_of(
+        integration,
+        options.config,
+        options.credentials,
+    ));
     core.add_connection(connection, 1, json!({"token": token}));
     core.add_presence(presence_of(presence, integration, connection, &token, 1));
     let driver = Arc::new(GitlabDriver::new(
@@ -141,6 +135,20 @@ pub async fn start(options: Options, seed: impl FnOnce(&FakeGitlab)) -> T {
     })
     .await;
     t
+}
+
+pub fn integration_of(id: Uuid, config: Value, credentials: Value) -> Integration {
+    Integration {
+        id,
+        org_id: Uuid::nil(),
+        tenant_ref: SERVER.into(),
+        tenant_label: "tracker.test".into(),
+        config,
+        credentials,
+        credentials_version: 1,
+        shared_bot: None,
+        status: "active".into(),
+    }
 }
 
 pub fn presence_of(
@@ -305,6 +313,35 @@ impl T {
             .into_iter()
             .map(|(d, n)| (d, n.author, n.body))
             .collect()
+    }
+
+    /// The replica loses the integration (its lease lapses elsewhere) and gets it back, the
+    /// core still serving `token` at `version`.
+    pub async fn lose_lease(&self) {
+        self.h.core.remove_integration(self.integration);
+        self.wait("the integration closed", || {
+            self.connector
+                .shared
+                .integration(self.integration)
+                .is_none()
+                .then_some(())
+        })
+        .await;
+    }
+
+    pub fn reopen(&self, token: &str, version: u64) {
+        self.h.core.add_integration_with(integration_of(
+            self.integration,
+            json!({"server_url": SERVER}),
+            json!({"doorbell_secret": SECRET}),
+        ));
+        self.h.core.add_presence(presence_of(
+            self.presence,
+            self.integration,
+            self.connection,
+            token,
+            version,
+        ));
     }
 
     pub async fn finish(self) {

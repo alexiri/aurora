@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::api::{Gl, Meter, NetPolicy, R, Session, Token, lock, normalize_server, server_label};
 use crate::refs::{ItemType, ThreadRef};
 use crate::todos::{Project, User};
+use crate::unsaved::UnsavedTokens;
 
 /// A user's account data (`bot`), a project's visibility.
 const USER_TTL: Duration = Duration::from_secs(300);
@@ -54,6 +55,8 @@ pub struct Settings {
     pub max_interval: Duration,
     /// The day "today" is (tests only).
     pub today: Option<chrono::NaiveDate>,
+    /// Rotated tokens the core has not stored yet; one for the whole host process.
+    pub unsaved: Arc<UnsavedTokens>,
 }
 
 impl Default for Settings {
@@ -73,6 +76,7 @@ impl Default for Settings {
             budget_window: Duration::from_secs(60),
             max_interval: Duration::from_secs(300),
             today: None,
+            unsaved: Arc::default(),
         }
     }
 }
@@ -146,19 +150,9 @@ impl Location {
     }
 }
 
-/// A rotated token the core has not stored yet.
-#[derive(Debug, Clone)]
-pub struct Unsaved {
-    /// The version the rotation replaced.
-    pub expected_version: u64,
-    pub expires_at: Option<String>,
-}
-
 /// The parts of an account that change.
 #[derive(Debug)]
 pub struct AccountState {
-    /// The token in use: the served one, or the newer one this connector made.
-    pub token: Token,
     /// The token the core last served and its version.
     pub served: Token,
     pub served_version: u64,
@@ -167,7 +161,6 @@ pub struct AccountState {
     pub paused: bool,
     /// The served version that was reported dead: nothing is polled until it changes.
     pub dead: Option<u64>,
-    pub unsaved: Option<Unsaved>,
     pub user_ref: String,
     pub username: String,
 }
@@ -182,12 +175,22 @@ pub struct Account {
     pub ring: Notify,
     /// The configuration changed.
     pub changed: Notify,
+    unsaved: Arc<UnsavedTokens>,
     stop: watch::Sender<bool>,
 }
 
 impl Account {
+    /// The token in use: the one rotated from the served version and not stored yet, else the
+    /// served one.
     pub fn token(&self) -> Token {
-        lock(&self.state).token.clone()
+        let (connection, version, served) = {
+            let st = lock(&self.state);
+            (st.connection, st.served_version, st.served.clone())
+        };
+        connection
+            .and_then(|c| self.unsaved.pending(c))
+            .filter(|p| p.expected_version == version)
+            .map_or(served, |p| p.token.clone())
     }
 
     pub fn user_ref(&self) -> String {
@@ -365,12 +368,11 @@ impl Integ {
                     None => st.paused = true,
                     Some(t) => {
                         // A new version is a new stored token (a person's, or this
-                        // connector's own write-back): it replaces what is in memory. The same
+                        // connector's own write-back): it replaces what is in use. The same
                         // version leaves a newer, not yet stored token in use.
                         if version != st.served_version {
                             st.served = Token::new(t);
                             st.served_version = version;
-                            st.token = Token::new(t);
                             st.dead = None;
                         }
                         st.paused = false;
@@ -384,19 +386,18 @@ impl Integ {
             let a = Arc::new(Account {
                 presence_id: p.id,
                 state: Mutex::new(AccountState {
-                    token: Token::new(t),
                     served: Token::new(t),
                     served_version: version,
                     connection: p.connection_id,
                     paused: false,
                     dead: None,
-                    unsaved: None,
                     user_ref,
                     username,
                 }),
                 meter: Meter::new(self.settings.budget_window),
                 ring: Notify::new(),
                 changed: Notify::new(),
+                unsaved: self.settings.unsaved.clone(),
                 stop: watch::channel(false).0,
             });
             accounts.insert(p.id, a.clone());

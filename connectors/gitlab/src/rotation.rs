@@ -1,10 +1,11 @@
 //! The account token's expiry and renewal (docs/26 §Rotation, `13 §5.13`).
 //!
 //! GitLab makes the old token inactive when it rotates, so from that moment the new token is the
-//! only working one. It is kept in memory and in use, and the write-back is retried, until the
-//! core answers `200` (stored) or `409` (another token is stored).
+//! only working one. It is kept for the whole host and used, and the write-back is retried, until
+//! the core answers `200` (stored) or `409` (another token is stored).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use aurora_connector_sdk::ClientError;
@@ -13,11 +14,12 @@ use chrono::NaiveDate;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 
 use crate::api::{R, Session, Token, lock, map_status};
-use crate::integ::{Account, Integ, Unsaved, parse};
+use crate::integ::{Account, Integ, parse};
 use crate::todos::User;
+use crate::unsaved::{self, End, Pending};
 
 #[derive(Debug, Deserialize)]
 struct TokenInfo {
@@ -89,8 +91,11 @@ pub async fn expiry(s: &Session<'_>) -> R<Option<String>> {
 
 /// The daily check: reads the expiry, reports it, and renews the token when it is near.
 pub async fn check(integ: &Arc<Integ>, account: &Arc<Account>) -> R<()> {
-    // Nothing is rotated while a rotation is not yet stored.
-    if lock(&account.state).unsaved.is_some() {
+    // Nothing is rotated while a rotation is under way or not yet stored.
+    if lock(&account.state)
+        .connection
+        .is_some_and(|c| integ.settings.unsaved.busy(c))
+    {
         return Ok(());
     }
     let token = account.token();
@@ -120,29 +125,45 @@ pub async fn check(integ: &Arc<Integ>, account: &Arc<Account>) -> R<()> {
         report(integ, account, Some(expires), None).await;
         return Ok(());
     }
-    rotate(
-        integ,
-        account,
-        &s,
-        expires,
-        settings.token_lifetime_days,
-        None,
-    )
-    .await
-    .map(|_| ())
+    rotate(integ, account, expires, settings.token_lifetime_days, None)
+        .await
+        .map(|_| ())
 }
 
 /// Renews the account's token. `current` is the expiry of the stored token, read just before.
-/// `Some` receives the write-back's end: the stored version, or why nothing was stored.
+/// `Some` follows the write-back to its end: the stored version, or why nothing was stored.
 /// `expected_version` replaces the served version (tests).
+///
+/// The work runs as a task of its own: once GitLab is asked, its answer must be taken even if
+/// whoever asked is gone (a lost lease ends the poll loop), or the new token is lost.
 pub async fn rotate(
     integ: &Arc<Integ>,
     account: &Arc<Account>,
-    s: &Session<'_>,
     current: &str,
     lifetime_days: i64,
     expected_version: Option<u64>,
-) -> R<Option<oneshot::Receiver<Result<u64, String>>>> {
+) -> R<Option<watch::Receiver<End>>> {
+    let task = tokio::spawn(rotate_now(
+        integ.clone(),
+        account.clone(),
+        current.to_owned(),
+        lifetime_days,
+        expected_version,
+    ));
+    task.await
+        .map_err(|_| OpError::new(ErrorCode::Unavailable, "the rotation did not finish"))?
+}
+
+async fn rotate_now(
+    integ: Arc<Integ>,
+    account: Arc<Account>,
+    current: String,
+    lifetime_days: i64,
+    expected_version: Option<u64>,
+) -> R<Option<watch::Receiver<End>>> {
+    let (integ, account, current) = (&integ, &account, current.as_str());
+    let token = account.token();
+    let s = integ.gl.session(&token, Some(&account.meter));
     let manual = |reason| report(integ, account, Some(current), Some(reason));
     let (connection, served, username) = {
         let st = lock(&account.state);
@@ -151,6 +172,10 @@ pub async fn rotate(
     let expected = expected_version.unwrap_or(served);
     let Some(connection) = connection else {
         manual(TokenRenewalReason::Failed).await;
+        return Ok(None);
+    };
+    // One rotation of a connection at a time, across every opening of its integration.
+    let Some(reservation) = integ.settings.unsaved.reserve(connection) else {
         return Ok(None);
     };
     // A renamed account: the core would refuse its new token, and rotating would leave the
@@ -200,80 +225,72 @@ pub async fn rotate(
     }
     let new = Token::new(rotated.token);
     let expires_at = rotated.expires_at.as_deref().map(timestamp);
-    {
-        let mut st = lock(&account.state);
-        st.token = new.clone();
-        st.unsaved = Some(Unsaved {
-            expected_version: expected,
-            expires_at: expires_at.clone(),
-        });
-    }
+    let (pending, end) =
+        unsaved::pending(connection, new, expected, expires_at, current.to_owned());
+    // Kept for the whole host before anything else can happen to it.
+    reservation.fill(pending);
     tracing::info!(presence = %account.presence_id, "the account token was renewed; storing it");
-    let (done, end) = oneshot::channel();
-    tokio::spawn(write_back(
-        integ.clone(),
-        account.clone(),
-        WriteBack {
-            connection,
-            expected,
-            new,
-            expires_at,
-            stored_expiry: current.to_owned(),
-        },
-        done,
-    ));
     Ok(Some(end))
 }
 
-struct WriteBack {
-    connection: uuid::Uuid,
-    expected: u64,
-    new: Token,
-    expires_at: Option<String>,
-    /// The expiry of the token that is stored (and, since the rotation, dead).
-    stored_expiry: String,
-}
-
-/// Stores the new token, however long it takes: until `200` or `409`, or until the integration
-/// is closed on this replica.
-async fn write_back(
-    integ: Arc<Integ>,
-    account: Arc<Account>,
-    w: WriteBack,
-    done: oneshot::Sender<Result<u64, String>>,
-) {
-    let end = tokio::select! {
-        end = store(&integ, &account, &w) => end,
-        () = integ.handle.closed() => Err("the integration was closed".to_owned()),
+/// Stores the account's unsaved token, whenever there is one, while the presence is served
+/// here. It stops with the presence or the integration; the token stays, and whoever serves the
+/// connection next goes on.
+pub async fn saver(integ: Arc<Integ>, account: Arc<Account>) {
+    let mut stopped = account.stopped();
+    let mut added = integ.settings.unsaved.subscribe();
+    let work = async {
+        loop {
+            let connection = lock(&account.state).connection;
+            match connection.and_then(|c| integ.settings.unsaved.pending(c)) {
+                Some(pending) => {
+                    let end = store(&integ, &account, &pending).await;
+                    integ.settings.unsaved.finish(&pending, end);
+                }
+                None => {
+                    if added.changed().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
     };
-    let _ = done.send(end);
+    tokio::select! {
+        () = work => {}
+        _ = stopped.wait_for(|s| *s) => {}
+        () = integ.handle.closed() => {}
+    }
 }
 
-async fn store(integ: &Integ, account: &Account, w: &WriteBack) -> Result<u64, String> {
+/// Stores the token, however long it takes: ends only with `200` or `409`.
+async fn store(integ: &Integ, account: &Account, p: &Pending) -> Result<u64, String> {
     let request = CredentialsRequest {
         target: CredentialTarget {
             integration_id: None,
             presence_id: None,
-            connection_id: Some(w.connection),
+            connection_id: Some(p.connection),
         },
-        expected_version: w.expected,
-        credentials: json!({"token": w.new.expose()}),
-        expires_at: w.expires_at.clone(),
+        expected_version: p.expected_version,
+        credentials: json!({"token": p.token.expose()}),
+        expires_at: p.expires_at.clone(),
     };
     let (first, most) = integ.settings.writeback_backoff;
     let mut delay = first;
-    let mut told = false;
     loop {
+        if let Some(version) = already_stored(account, p) {
+            return Ok(version);
+        }
         let Some(core) = integ.core_client() else {
-            return Err("not connected to a core".to_owned());
+            tokio::time::sleep(first).await;
+            continue;
         };
         let wait = match core.write_credentials(&request).await {
             Ok(r) => {
-                stored(account, w, r.version);
+                stored(account, p, r.version);
                 return Ok(r.version);
             }
             Err(ClientError::Status { status: 409, .. }) => {
-                return conflict(integ, account, w).await;
+                return conflict(integ, account, p).await;
             }
             // The core will not take this token (the account was renamed in between): the
             // stored one is dead, so a person is asked for a new one now, with the stored
@@ -284,12 +301,11 @@ async fn store(integ: &Integ, account: &Account, w: &WriteBack) -> Result<u64, S
                 ..
             }) => {
                 tracing::error!(code, "the core refused the renewed token");
-                if !told {
-                    told = true;
+                if !p.told.swap(true, Ordering::SeqCst) {
                     report(
                         integ,
                         account,
-                        Some(&w.stored_expiry),
+                        Some(&p.stored_expiry),
                         Some(TokenRenewalReason::UnsavedRotation),
                     )
                     .await;
@@ -303,17 +319,14 @@ async fn store(integ: &Integ, account: &Account, w: &WriteBack) -> Result<u64, S
                 now
             }
         };
-        sleep_while_unsaved(account, w, wait).await;
-        if let Some(version) = already_stored(account, w) {
-            return Ok(version);
-        }
+        sleep_while_unchanged(account, p, wait).await;
     }
 }
 
 /// Waits, but not past a configuration change (a person's new token ends the wait early).
-async fn sleep_while_unsaved(account: &Account, w: &WriteBack, wait: Duration) {
+async fn sleep_while_unchanged(account: &Account, p: &Pending, wait: Duration) {
     let until = tokio::time::Instant::now() + wait;
-    while lock(&account.state).served_version == w.expected {
+    while lock(&account.state).served_version == p.expected_version {
         tokio::select! {
             () = tokio::time::sleep_until(until) => return,
             () = tokio::time::sleep(Duration::from_millis(200)) => {}
@@ -323,50 +336,35 @@ async fn sleep_while_unsaved(account: &Account, w: &WriteBack, wait: Duration) {
 
 /// The configuration already serves the new token: an earlier attempt was stored although its
 /// answer was lost.
-fn already_stored(account: &Account, w: &WriteBack) -> Option<u64> {
-    let mut st = lock(&account.state);
-    (st.served == w.new).then(|| {
-        st.unsaved = None;
-        st.served_version
-    })
+fn already_stored(account: &Account, p: &Pending) -> Option<u64> {
+    let st = lock(&account.state);
+    (st.served == p.token).then_some(st.served_version)
 }
 
-fn stored(account: &Account, w: &WriteBack, version: u64) {
+fn stored(account: &Account, p: &Pending, version: u64) {
     let mut st = lock(&account.state);
-    if st.served_version == w.expected {
-        st.served = w.new.clone();
+    if st.served_version == p.expected_version {
+        st.served = p.token.clone();
         st.served_version = version;
     }
-    st.unsaved = None;
 }
 
 /// `409 stale_version`: another token was stored. It may be this one (a retry after a lost
 /// answer), so nothing is revoked before the configuration shows which; a person's token wins,
 /// and the one made here is revoked.
-async fn conflict(integ: &Integ, account: &Account, w: &WriteBack) -> Result<u64, String> {
-    loop {
-        {
-            let st = lock(&account.state);
-            if st.served_version != w.expected {
-                break;
-            }
-        }
+async fn conflict(integ: &Integ, account: &Account, p: &Pending) -> Result<u64, String> {
+    while lock(&account.state).served_version == p.expected_version {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if let Some(version) = already_stored(account, w) {
+    if let Some(version) = already_stored(account, p) {
         return Ok(version);
     }
-    let own = integ.gl.session(&w.new, Some(&account.meter));
+    let own = integ.gl.session(&p.token, Some(&account.meter));
     if let Err(e) = own.delete("/api/v4/personal_access_tokens/self").await {
         tracing::warn!(
             code = e.code.as_str(),
             "the unused renewed token could not be revoked"
         );
-    }
-    let mut st = lock(&account.state);
-    st.unsaved = None;
-    if st.token == w.new {
-        st.token = st.served.clone();
     }
     Err("stale_version: another token was stored".to_owned())
 }

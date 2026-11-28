@@ -89,7 +89,7 @@ async fn cycle(
         return base;
     }
     *last = Some(Instant::now());
-    if Instant::now() >= *next_check && lock(&account.state).unsaved.is_none() {
+    if Instant::now() >= *next_check {
         // A failed read is tried again an hour later (at once in tests with a short day).
         let retry = integ.settings.rotation_every.min(Duration::from_secs(3600));
         *next_check = Instant::now()
@@ -170,19 +170,22 @@ async fn report_poll(integ: &Integ, account: &Account, state: PollState, interva
 /// The token was refused. A person may just have replaced it, so it has to stay refused past
 /// the grace before the core hears of it.
 async fn dead(integ: &Integ, account: &Account) {
-    let (version, token) = {
-        let st = lock(&account.state);
-        (st.served_version, st.token.clone())
-    };
+    let version = lock(&account.state).served_version;
+    let token = account.token();
     tokio::select! {
         () = tokio::time::sleep(integ.settings.dead_grace) => {}
         () = account.changed.notified() => {}
     }
-    {
+    // A rotation under way has made the old token inactive: its answer is still to come.
+    let (served, connection) = {
         let st = lock(&account.state);
-        if st.served_version != version || st.token != token {
-            return;
-        }
+        (st.served_version, st.connection)
+    };
+    if served != version
+        || account.token() != token
+        || connection.is_some_and(|c| integ.settings.unsaved.rotating(c))
+    {
+        return;
     }
     let probe = integ.gl.session(&token, Some(&account.meter));
     match probe.get("/api/v4/user").await {

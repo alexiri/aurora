@@ -151,7 +151,12 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
   included). A refused token (`422`, for example `presence_account_mismatch` after a rename in
   between) is retried once a day, and at once reported `renewal: "manual"`, `reason:
   "unsaved_rotation"` with the **stored** token's real `expires_at` (C-1187), once. Nothing is rotated
-  while a rotation is unsaved.
+  while a rotation is under way or unsaved.
+- The unsaved token is kept **for the whole connector host**, by connection, not in the open
+  integration: losing the lease, reopening the integration or restarting the connector (changed
+  settings) keeps it, and whoever serves the connection next uses it and goes on with the write-back,
+  until `200` or `409`. The rotate request runs as its own task, so an answer that arrives after the
+  integration closed is still kept. A `401` is not reported while the rotate answer is awaited.
 - **A compare-and-set conflict** (`409 stale_version`): the connector waits until its configuration
   shows which token is stored. If it is the one it made (an earlier attempt was stored and its answer
   lost), nothing happens. Otherwise a person's token wins: the connector revokes the token it made
@@ -160,7 +165,7 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
 - **No rotation**: a server without the rotate route (`404`), a `403`, or a token whose scopes lack `api`: the connector
   reports `renewal: "manual"` with `reason` `not_supported`, `refused` or `missing_scope`. A token with
   no expiry reports `no_expiry` and is never rotated.
-- **A lost token.** If the host dies between the rotate and the stored write-back, the new token is
+- **A lost token.** If the host **process** dies between the rotate and the stored write-back, the new token is
   gone and the old one is already inactive. The next poll answers `401`: the presence goes `disabled`
   (`credential_dead`) and the owners are told to replace the token (`13 §5.13`). The window is one
   request long, at most once a year per account.
