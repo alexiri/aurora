@@ -190,6 +190,49 @@ fn zero_width_and_future_commands_are_inert() {
     }
 }
 
+/// GitLab's HTML parser reads `&#32`, `&nbsp` or `&amp` without a `;`, so in raw HTML and math
+/// what stands before an `@` may be a space or a sign once rendered: every `@` there is broken.
+#[test]
+fn every_at_in_raw_html_and_math_is_broken() {
+    let mut allowed = lk();
+    allowed.allowed.insert("ann".to_owned());
+    for input in [
+        "<div>\n&#32@all\n</div>",
+        "<div>&nbsp@all</div>",
+        "<p>&amp@group</p>",
+        "<div>x&#32@ann</div>",
+        "a <span title=\"&#32@all\">b</span>",
+        "<div>&#32&#64all</div>",
+        "a <i title=\"&nbsp&#64group\">b</i>",
+        "$&#32@all$",
+        "$$\n&amp@group\n$$",
+        "$x&#32@ann$",
+    ] {
+        let out = render_text(input, &allowed);
+        assert!(!out.contains("&#64"), "{input:?} -> {out:?}");
+        for (i, _) in out.match_indices('@') {
+            assert!(out[i + 1..].starts_with(Z), "{input:?} -> {out:?}");
+        }
+    }
+    // An address in ordinary text stays as it is.
+    assert_eq!(
+        render_text("mail a@example.org", &allowed),
+        "mail a@example.org"
+    );
+}
+
+/// An invisible character after a name may be dropped on the way, joining what follows to it.
+#[test]
+fn an_invisible_character_after_a_name_keeps_it_from_being_allowed() {
+    let mut allowed = lk();
+    allowed.allowed.insert("ann".to_owned());
+    for hidden in ['\u{200B}', '\u{2060}', '\u{00AD}', '\u{200D}', '\u{FEFF}'] {
+        let out = render_text(&format!("hi @ann{hidden}team"), &allowed);
+        assert_eq!(out, format!("hi @{Z}ann{hidden}team"), "{:?}", hidden);
+    }
+    assert_eq!(render_text("hi @ann team", &allowed), "hi @ann team");
+}
+
 /// The slash written as an escape or an entity is a slash once rendered.
 #[test]
 fn a_slash_written_another_way_is_inert_too() {

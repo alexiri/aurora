@@ -211,7 +211,8 @@ fn spans_outside(text: &str, skip: &[Range<usize>]) -> Vec<Span> {
         } else {
             0
         };
-        let open = continues(&rest[len..]);
+        // An invisible character after a name may be dropped, joining what follows to it.
+        let open = continues(&rest[len..]) || (named && rest[len..].starts_with(is_invisible));
         if !named && !open {
             continue;
         }
@@ -357,18 +358,14 @@ fn decode_at_entities(text: &str) -> String {
         return text.to_owned();
     }
     let code = code_ranges(text);
-    let html: Vec<Range<usize>> = Parser::new_ext(text, options())
-        .into_offset_iter()
-        .filter(|(e, _)| matches!(e, Event::Html(_)))
-        .map(|(_, r)| r)
-        .collect();
+    let literal = literal_ranges(text);
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
     for (i, _) in text.match_indices('&') {
         if i < done || inside(&code, i) {
             continue;
         }
-        if let Some(len) = reference_to(&text[i..], '@', "commat", inside(&html, i)) {
+        if let Some(len) = reference_to(&text[i..], '@', "commat", inside(&literal, i)) {
             out.push_str(&text[done..i]);
             out.push('@');
             done = i + len;
@@ -378,27 +375,56 @@ fn decode_at_entities(text: &str) -> String {
     out
 }
 
+/// Raw HTML (blocks and inline tags) and math: what GitLab's HTML parser reads as it is written.
+fn literal_ranges(text: &str) -> Vec<Range<usize>> {
+    Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter(|(e, _)| {
+            matches!(
+                e,
+                Event::InlineMath(_)
+                    | Event::DisplayMath(_)
+                    | Event::Html(_)
+                    | Event::InlineHtml(_)
+            )
+        })
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// Breaks **every** `@` in raw HTML and math, whatever stands around it: GitLab decodes an
+/// entity with no `;` there (`&#32@all`, `&nbsp@all`), so a letter or digit before the `@` does
+/// not make it an address, and no name there is surely read as written.
+fn break_literal(text: &str) -> String {
+    if !text.contains('@') {
+        return text.to_owned();
+    }
+    let literal = literal_ranges(text);
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut at = 0;
+    for (i, _) in text.match_indices('@') {
+        if inside(&literal, i) && !text[i + 1..].starts_with(ZWSP) {
+            out.push_str(&text[at..=i]);
+            out.push(ZWSP);
+            at = i + 1;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// Wraps in a code span every `@name` that is not an allowed user: `@all`, `@here`, a group, an
 /// unknown name. Where a backtick cannot be written (a link destination, after a backslash,
-/// next to stray backticks) the `@` is encoded or broken instead.
+/// next to stray backticks) the `@` is encoded or broken instead; in raw HTML and math every
+/// `@` is broken.
 pub fn defuse(text: &str, allowed: &BTreeSet<String>) -> String {
+    let text = &break_literal(text);
     let spans = mention_spans(text);
     if spans.is_empty() {
         return text.to_owned();
     }
     let code = code_ranges(text);
     let dests = destination_ranges(text);
-    // Math and raw HTML blocks read a backtick as a character, not as code.
-    let literal: Vec<Range<usize>> = Parser::new_ext(text, options())
-        .into_offset_iter()
-        .filter(|(e, _)| {
-            matches!(
-                e,
-                Event::InlineMath(_) | Event::DisplayMath(_) | Event::Html(_)
-            )
-        })
-        .map(|(_, r)| r)
-        .collect();
     // A backtick that is not part of code is literal: one we add could pair with it.
     let stray = text
         .char_indices()
@@ -422,7 +448,6 @@ pub fn defuse(text: &str, allowed: &BTreeSet<String>) -> String {
         } else if span.open
             || backslashes % 2 == 1
             || stray
-            || inside(&literal, span.start)
             || text[..span.start].ends_with('`')
             || text[span.end..].starts_with('`')
         {

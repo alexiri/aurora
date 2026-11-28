@@ -436,12 +436,16 @@ What the connector changes:
    user `user.lookup` finds (`GET /users?username=`, cached a minute; a failed lookup counts as not
    found; at most 25 names per message are asked about) is wrapped in a code span, and `all`,
    `here`, `channel`, `everyone` and any group path always are. In a link destination the `@` is
-   written `%40`; where a code span would not hold (after a backslash, next to stray backticks, in
-   math or an HTML block) a zero-width space follows the `@`. **A name GitLab may read longer than
-   written is never allowed:** one followed by a backslash, an entity or a comment (`@ann\-team`,
-   `@ann&#45;team` render as the group `ann-team`), or whose start is written that way (`@&#97;ll`),
-   gets the zero-width space, whoever `ann` is. An `@` after `_` is checked too (`_@acme_` is italic
-   `@acme`); only a letter or digit before it makes it an address. In the plain-text fallback every
+   written `%40`; where a code span would not hold (after a backslash, next to stray backticks) a
+   zero-width space follows the `@`. **In raw HTML (blocks and inline tags) and math every `@` gets
+   the zero-width space,** an allowed name's and an address's too: GitLab decodes an entity with no
+   `;` there, so `&#32@all` or `&nbsp@all` is a live `@all` although a letter or digit is written
+   before it (a numeric `@` written that way is decoded first). **A name GitLab may read longer than
+   written is never allowed:** one followed by a backslash, an entity, a comment or an invisible
+   character (`@ann\-team`, `@ann&#45;team` render as the group `ann-team`), or whose start is
+   written that way (`@&#97;ll`), gets the zero-width space, whoever `ann` is. An `@` after `_` is
+   checked too (`_@acme_` is italic `@acme`); outside raw HTML and math, only a letter or digit
+   before it makes it an address. In the plain-text fallback every
    `@` is checked, code included (escaping turns code into text), and names are broken **before**
    the escaping (which would split `ann-team` into `@ann\-team`) and after invisible characters are
    removed. An incoming comment's direct-tag check reads it as rendered (escapes and entities
