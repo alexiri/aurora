@@ -265,6 +265,7 @@ describe("AgentChannelsTab", () => {
           items: [
             { integration_id: "i1", connector_id: "slack", connector_name: "Slack", tenant_label: "Acme Slack",
               modes: [...(caps.presence_dedicated ? ["dedicated"] : []), ...(caps.presence_shared ? ["shared"] : [])],
+              can_attach: [...(caps.presence_dedicated ? ["dedicated"] : []), ...(caps.presence_shared ? ["shared"] : [])],
               presence_setup: {}, attached: false },
           ],
         }),

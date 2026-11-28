@@ -16,8 +16,10 @@ import {
   useIntegrations,
   useIntegrationUserLinks,
   usePatchIntegration,
+  useRegenerateDoorbell,
   type ChannelIntegration,
 } from "@/lib/api/channels";
+import { hasDoorbell, isTrackerConnector, linkMethodLabel, type Doorbell } from "@/lib/channels";
 import {
   formFields,
   hasCapability,
@@ -32,8 +34,11 @@ import { useOrgSetupRequests, type AppSetupRequest } from "@/lib/api/app-setup-r
 import { useOrg, useSession } from "@/lib/api/queries";
 
 import { ConnectorBlocked, NoConnectorsYet } from "./connector-blocked";
+import { DoorbellDialog } from "./doorbell-dialog";
 import { IntegrationDialog } from "./integration-dialog";
 import { IntegrationStepper } from "./integration-stepper";
+import { SsoSettings, ssoConfig, ssoOf } from "./sso-settings";
+import { TrackerStepper } from "./tracker-stepper";
 import { firstNameOf, personName } from "@/lib/workspace-name";
 import { MutationError, StatusChip } from "./shared";
 
@@ -57,7 +62,7 @@ function UserLinks({ integration }: { integration: ChannelIntegration }) {
           >
             <span className="text-sm font-medium text-ink">{personName(l.user.display_name)}</span>
             <code className="font-mono text-xs text-ink-2">{l.platform_user_ref}</code>
-            <span className="text-xs text-muted">{l.method.replace(/_/g, " ")}</span>
+            <span className="text-xs text-muted">{linkMethodLabel(l.method)}</span>
           </ListRow>
         ))}
       </ItemList>
@@ -129,8 +134,19 @@ function IntegrationRow({
 }) {
   const patch = usePatchIntegration(orgId);
   const del = useDeleteIntegration(orgId);
+  const org = useOrg(orgId);
+  const regenerate = useRegenerateDoorbell();
+  const [doorbell, setDoorbell] = useState<Doorbell | null>(null);
   const [links, setLinks] = useState(false);
   const disabled = integration.status === "disabled";
+  const tracker = isTrackerConnector(connector);
+  const platform = connector?.display_name ?? integration.connector_id;
+  /** A config change sends the whole config back, without the capabilities the connector narrowed. */
+  const patchConfig = (change: Record<string, unknown>) => {
+    const { _capabilities: _drop, ...rest } = integration.config as Record<string, unknown>;
+    void _drop;
+    patch.mutate({ id: integration.id, body: { config: { ...rest, ...change } as never } });
+  };
   return (
     <li className="space-y-3 rounded-card border border-line bg-surface p-4 shadow-card sm:p-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -140,36 +156,60 @@ function IntegrationRow({
         <span className="text-xs text-muted sm:ml-auto">Added {fmtDate(integration.created_at)}</span>
       </div>
       {integration.status_reason ? <Notice tone="pending">{integration.status_reason}</Notice> : null}
-      <p className="text-sm text-ink-2">
-        Shared bot:{" "}
-        {integration.shared_bot ? (
-          <span>
-            {integration.shared_bot.display_name} <code className="font-mono text-xs">{integration.shared_bot.handle}</code>
-          </span>
-        ) : (
-          "none"
-        )}
-      </p>
-      <p className="text-xs text-muted">Access details: stored</p>
+      {tracker ? null : (
+        <>
+          <p className="text-sm text-ink-2">
+            Shared bot:{" "}
+            {integration.shared_bot ? (
+              <span>
+                {integration.shared_bot.display_name} <code className="font-mono text-xs">{integration.shared_bot.handle}</code>
+              </span>
+            ) : (
+              "none"
+            )}
+          </p>
+          <p className="text-xs text-muted">Access details: stored</p>
+        </>
+      )}
       {connector && hasCapability(connector, "email_verified") ? (
-        <AutolinkSwitch
-          integration={integration}
-          pending={patch.isPending}
-          onChange={(on) => {
-            const { _capabilities: _drop, ...rest } = integration.config as Record<string, unknown>;
-            void _drop;
-            patch.mutate({
-              id: integration.id,
-              body: { config: { ...rest, verified_email_autolink: on } as never },
-            });
-          }}
-        />
+        <AutolinkSwitch integration={integration} pending={patch.isPending} onChange={(on) => patchConfig({ verified_email_autolink: on })} />
       ) : null}
+      <SsoSettings
+        id={integration.id}
+        platform={platform}
+        server={integration.tenant_label}
+        tracker={tracker}
+        orgName={org.data?.name}
+        value={ssoOf(integration.config as Record<string, unknown>)}
+        seen={integration.sso_username_seen}
+        disabled={patch.isPending}
+        onChange={(v) => patchConfig(ssoConfig(v))}
+      />
       <div className="flex flex-wrap gap-2">
-        {connector ? (
+        {connector && !tracker ? (
           <Button variant="outline" size="sm" onClick={onUpdate}>
             Update credentials
           </Button>
+        ) : null}
+        {connector && hasDoorbell(connector) ? (
+          <ConfirmAction
+            label="Generate a new secret"
+            size="sm"
+            variant="outline"
+            danger={false}
+            title="Generate a new webhook secret?"
+            description="The old secret stops working at once. Put the new one into the webhook on the server."
+            confirmLabel="Generate"
+            pending={regenerate.isPending}
+            onConfirm={() =>
+              regenerate.mutate(integration.id, {
+                onSuccess: (d) => {
+                  setDoorbell(d);
+                  regenerate.reset();
+                },
+              })
+            }
+          />
         ) : null}
         <Button
           variant="outline"
@@ -192,7 +232,8 @@ function IntegrationRow({
           onConfirm={() => del.mutate(integration.id)}
         />
       </div>
-      <MutationError error={patch.error ?? del.error} />
+      <MutationError error={patch.error ?? del.error ?? regenerate.error} />
+      <DoorbellDialog doorbell={doorbell} platform={platform} host={integration.tenant_label} onClose={() => setDoorbell(null)} />
       {links ? <UserLinks integration={integration} /> : null}
     </li>
   );
@@ -314,7 +355,9 @@ export function ChannelsView({ orgId }: { orgId: string }) {
       </Section>
 
       {adding ? (
-        needsProbe(formFields(adding.integration_setup)) ? (
+        isTrackerConnector(adding) ? (
+          <TrackerStepper key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />
+        ) : needsProbe(formFields(adding.integration_setup)) ? (
           <IntegrationStepper key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />
         ) : (
           <IntegrationDialog key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />

@@ -7,6 +7,8 @@ import { WhoCan } from "@/components/ui/who-can";
 import { useAccounts, type Account } from "@/lib/api/accounts";
 import { useWhoCan } from "@/lib/api/who-can";
 import { attentionCount, healthClause, healthLine, needsAttention } from "@/lib/account-health";
+import { expiringSoon } from "@/lib/channels";
+
 /**
  * The accounts one agent can use that have stopped working (`14 §7`, C-945): given to the agent, and the app refuses
  * them, their sign-in expired, or their host cannot be reached. Read from the accounts list the Access tab reads.
@@ -16,9 +18,15 @@ export function useAgentAttention(workspaceId: string | undefined, agentId: stri
   return (q.data?.items ?? []).filter((a) => a.given === true && needsAttention(a));
 }
 
-/** "1 account needs attention" on the agent's header, linking to the Access tab. Nothing when all is well. */
+/**
+ * "1 account needs attention" on the agent's header, linking to the Access tab. Nothing when all is well. A token that
+ * a person must paste within 14 days counts too (C-1187); the banner above the message box doesn't, as the agent still
+ * works.
+ */
 export function AgentAttentionChip({ workspaceId, agentId, accessHref }: { workspaceId: string; agentId: string; accessHref: string }) {
-  const text = attentionCount(useAgentAttention(workspaceId, agentId).length);
+  const q = useAccounts({ kind: "workspace", id: workspaceId, agentId }, !!workspaceId);
+  const count = (q.data?.items ?? []).filter((a) => a.given === true && (needsAttention(a) || expiringSoon(a.token))).length;
+  const text = attentionCount(count);
   if (!text) return null;
   return (
     <Link href={accessHref} className="min-w-0 truncate whitespace-nowrap text-sm font-medium text-danger-ink underline">

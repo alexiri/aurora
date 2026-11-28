@@ -25,6 +25,7 @@ import { type AutomationFilter } from "@/components/agents/sections";
 import { useDetachPresence, usePresenceOptions, usePresences, type Presence } from "@/lib/api/channels";
 import { useConnectors } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
+import { isTrackerPresence, trackerStateText } from "@/lib/channels";
 import { useSchedules } from "@/lib/api/schedules";
 import { useWebhooks } from "@/lib/api/webhooks";
 import { useWhoCan } from "@/lib/api/who-can";
@@ -39,36 +40,43 @@ function ChatRow({ agentId, agentName, p, platform }: { agentId: string; agentNa
   const detach = useDetachPresence(agentId);
   const [removing, setRemoving] = useState(false);
   const openChannel = () => document.getElementById("chats")?.scrollIntoView({ block: "start" });
+  // (P6-PING-4) An agent's own tracker account has no channel: its words are the account's.
+  const tracker = isTrackerPresence(p);
+  const openLabel = tracker ? "Open settings" : "Open channel";
   return (
     <RowShell
       kind="chat"
       name={`${platform} · ${p.tenant_label}`}
       on={on}
-      when={on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
+      when={tracker ? trackerStateText(p) : on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
       notices={
         <>
-          {p.status_reason ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
+          {p.status_reason && !tracker ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
           <ErrorNotice error={detach.error} />
         </>
       }
       actions={
         <>
           <Button size="sm" variant="outline" onClick={openChannel}>
-            Open channel
+            {openLabel}
           </Button>
           <RowMenu name={`${platform} · ${p.tenant_label}`}>
-            <MenuItem onSelect={openChannel}>Open channel</MenuItem>
+            <MenuItem onSelect={openChannel}>{openLabel}</MenuItem>
             <MenuSeparator />
             <MenuItem className="text-danger-ink" onSelect={() => setRemoving(true)}>
-              Remove from channel…
+              {tracker ? "Disconnect…" : "Remove from channel…"}
             </MenuItem>
           </RowMenu>
           <ConfirmDialog
             open={removing}
             onOpenChange={setRemoving}
-            title="Remove from channel?"
-            description={`${agentName} stops answering in ${p.tenant_label} (${p.mode} identity). Conversations stay; you can add it again later.`}
-            confirmLabel="Remove from channel"
+            title={tracker ? `Disconnect ${agentName} from ${platform}?` : "Remove from channel?"}
+            description={
+              tracker
+                ? "Tags stop reaching it. The account and its access stay under Apps & accounts."
+                : `${agentName} stops answering in ${p.tenant_label} (${p.mode} identity). Conversations stay; you can add it again later.`
+            }
+            confirmLabel={tracker ? "Disconnect" : "Remove from channel"}
             danger
             busy={detach.isPending}
             onConfirm={() => detach.mutate(p.id, { onSettled: () => setRemoving(false) })}
@@ -242,7 +250,7 @@ export function AutomationsTab({
           <h3 className="font-display text-base font-semibold text-ink">Chats</h3>
           {hasPlatform ? (
             <Altitude id="chat.setup" level="setup">
-              <ChannelsBody agentId={agentId} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
+              <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
             </Altitude>
           ) : (
             <NoChatYet agentName={agentName} wsId={wsId} />

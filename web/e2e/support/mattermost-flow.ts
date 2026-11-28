@@ -111,7 +111,7 @@ export async function mockMattermostFlow(page: Page, opts: FlowOptions = {}): Pr
         items: opts.noIntegration
           ? []
           : [{ integration_id: integration.id, connector_id: "mattermost", connector_name: "Mattermost", tenant_label: integration.tenant_label,
-              modes: ["shared"], presence_setup: {}, attached: attached || opts.attached === true }],
+              modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: attached || opts.attached === true }],
       });
     }
     if (p === `/v1/integrations/${integration.id}/spaces`) {

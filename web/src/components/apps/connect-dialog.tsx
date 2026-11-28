@@ -132,11 +132,14 @@ function ConnectForm({
   keepLabel,
   reconnect,
   orgScope,
+  onReconnected,
   onClose,
 }: {
   app: AppDetail;
   workspaceId: string;
   orgId: string;
+  /** Called once the new sign-in or token is stored. */
+  onReconnected?: () => void;
   /** (P5-UX-11, C-842, C-937) Reconnecting an organization's account: the request is organization-scoped. */
   orgScope?: boolean;
   /** A reconnect keeps the connection's method unless the person picks another (D-214). */
@@ -174,8 +177,9 @@ function ConnectForm({
       (m) => {
         refreshLists();
         setDone({ missing: m.missingScopes, connectionId: m.connectionId });
+        onReconnected?.();
       },
-      [refreshLists],
+      [refreshLists, onReconnected],
     ),
   );
   const { phase, blocked, notice: flowNotice } = signIn;
@@ -242,6 +246,7 @@ function ConnectForm({
       refreshLists();
       // The dialog stays open for the "Give agents access" step (D-137).
       setDone({ missing: res.missing_scopes, connectionId: res.connection.id, scopes: res.connection.scopes ?? [] });
+      onReconnected?.();
     } catch (err) {
       closeSignIn();
       setSubmitError(err);
@@ -416,11 +421,11 @@ function ConnectedStep({
 }
 
 /** A reconnect opens on the method the connection was made with; wait for it (a failed load falls back). */
-function ReconnectForm({ app, workspaceId, orgId, orgScope, reconnect, onClose }: { app: AppDetail; workspaceId: string; orgId: string; orgScope?: boolean; reconnect: string; onClose: () => void }) {
+function ReconnectForm({ app, workspaceId, orgId, orgScope, reconnect, onReconnected, onClose }: { app: AppDetail; workspaceId: string; orgId: string; orgScope?: boolean; reconnect: string; onReconnected?: () => void; onClose: () => void }) {
   const conns = useConnections(orgScope ? { kind: "organization", id: orgId } : { kind: "workspace", id: workspaceId });
   if (conns.isPending) return <Loading />;
   const conn = conns.data?.items.find((c) => c.id === reconnect);
-  return <ConnectForm app={app} workspaceId={workspaceId} orgId={orgId} orgScope={orgScope} keepMethod={conn?.connect_method ?? null} keepLabel={conn?.label ?? null} reconnect={reconnect} onClose={onClose} />;
+  return <ConnectForm app={app} workspaceId={workspaceId} orgId={orgId} orgScope={orgScope} keepMethod={conn?.connect_method ?? null} keepLabel={conn?.label ?? null} reconnect={reconnect} onReconnected={onReconnected} onClose={onClose} />;
 }
 
 /**
@@ -435,6 +440,7 @@ export function ConnectDialog({
   orgId,
   orgScope,
   reconnect,
+  onReconnected,
   onClose,
 }: {
   appId: string;
@@ -446,6 +452,8 @@ export function ConnectDialog({
   orgScope?: boolean;
   /** The id of the connection to reconnect. */
   reconnect: string;
+  /** Called once the new sign-in or token is stored. */
+  onReconnected?: () => void;
   onClose: () => void;
 }) {
   const detail = useApp(appId, orgScope ? undefined : workspaceId);
@@ -457,7 +465,7 @@ export function ConnectDialog({
   else if (!d) body = <Loading />;
   else if (!d.available) body = <ErrorState error={{ code: "app_unavailable" }} />;
   // Always waits for the connection: its method (several methods) and its name (the field that names it, FIX-194).
-  else body = <ReconnectForm app={d} workspaceId={workspaceId} orgId={orgId} orgScope={orgScope} reconnect={reconnect} onClose={onClose} />;
+  else body = <ReconnectForm app={d} workspaceId={workspaceId} orgId={orgId} orgScope={orgScope} reconnect={reconnect} onReconnected={onReconnected} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(o) => (o ? null : onClose())}>
       <DialogContent size="lg" title={title} description={d ? `${d.package_id} ${d.package_version}` : undefined}>
