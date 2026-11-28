@@ -485,7 +485,12 @@ const MAX_AGE: chrono::Duration = chrono::Duration::days(7);
 /// Whether the tag was made before the account was the agent's: GitLab keeps every pending
 /// to-do, so a newly attached account may hold years of them.
 fn before_attach(account: &Account, todo: &Todo) -> bool {
-    let Ok(made) = chrono::DateTime::parse_from_rfc3339(&todo.created_at) else {
+    // The later of the two: GitLab puts an old to-do back to pending for a new request.
+    let Some(made) = [&todo.created_at, &todo.updated_at]
+        .into_iter()
+        .filter_map(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .max()
+    else {
         return false;
     };
     let from = match lock(&account.state).attached_at {

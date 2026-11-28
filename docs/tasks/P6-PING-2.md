@@ -319,3 +319,11 @@ After that review's side effects (each test seen failing first, except as said):
   one that failed first is the same comment filed under both actions.
 - Accepted: the core's presence-less handle lookup fails on GitLab, so a new user link's handle is cached only after
   an agent's search finds the user.
+
+Opus re-check (no MUST), each test seen failing first:
+- Every `@` in raw HTML and math is broken (an entity without `;` is decoded there); an invisible character after a
+  name keeps it from being allowed.
+- A note that was to be internal and is not is deleted and the post fails; a public note is not changed through an
+  `#internal` reference.
+- A to-do counts from the later of `created_at` and `updated_at`; a paused account runs no operation; a counter for a
+  tag not found beyond the discussion cap (no test); doc `26` names three limits.

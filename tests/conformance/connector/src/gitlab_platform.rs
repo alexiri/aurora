@@ -86,6 +86,8 @@ pub struct GlTodo {
     /// A target of a kind or place the connector does not handle (an epic).
     pub target_type: Option<String>,
     pub created_at: String,
+    /// When it last changed, if after it was made (a to-do put back to pending).
+    pub updated_at: Option<String>,
 }
 
 /// How the rotate route answers.
@@ -223,6 +225,7 @@ impl GlState {
             done: false,
             target_type: None,
             created_at,
+            updated_at: None,
         });
     }
 
@@ -401,7 +404,8 @@ impl GlState {
                "project": project.map(|p| json!({"id": p.id, "path_with_namespace": p.path})),
                "target_type": kind, "target": target, "target_url": url,
                "body": item.map(|i| i.title.clone()), "state": "pending",
-               "created_at": t.created_at})
+               "created_at": t.created_at,
+               "updated_at": t.updated_at.as_ref().unwrap_or(&t.created_at)})
     }
 }
 

@@ -157,6 +157,9 @@ Instance settings (managed connector, `13 §3.1`): `public_url` (url, optional, 
   settings) keeps it, and whoever serves the connection next uses it and goes on with the write-back,
   until `200` or `409`. The rotate request runs as its own task, so an answer that arrives after the
   integration closed is still kept. A `401` is not reported while the rotate answer is awaited.
+- **A connection dropped in the middle of the rotate request** loses the new token, by design:
+  GitLab may have rotated already, no answer arrives to keep, and the old token is inactive. It ends
+  as a lost token below.
 - **A compare-and-set conflict** (`409 stale_version`): the connector waits until its configuration
   shows which token is stored. If it is the one it made (an earlier attempt was stored and its answer
   lost), nothing happens. Otherwise a person's token wins: the connector revokes the token it made
@@ -284,7 +287,8 @@ to-do created before the presence's `attached_at` (the config's `Presence`: its 
 last re-attach; one minute of margin for GitLab's clock) is marked done and counted
 (`aurora_connector_gitlab_before_attach_todo_total`), and nothing is sent; so is one made while a
 presence was disabled, once it is re-attached. Without `attached_at` (an older core), to-dos older
-than 7 days are treated so.
+than 7 days are treated so. A to-do's time is the later of its `created_at` and `updated_at`:
+GitLab puts an old to-do back to pending when it is asked for again.
 
 **A to-do that keeps failing** (an error other than `404`) is tried again after a minute, doubling
 up to an hour, and costs no request until then, so it cannot use up the budget ahead of newer tags.
@@ -345,6 +349,12 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
     yet waits (its to-do stays pending): a reply to it would otherwise become a new public comment.
 - A confidential **item** (a confidential issue) is read by the same people throughout: its answer
   goes into the same item. The connector never moves text between items.
+- **Outside the connector's control:** it keeps what GitLab holds apart, but the agent's own memory
+  or tools (a GitLab tool with its own token, for one) can still carry internal content into a public
+  conversation.
+- **A very large item:** a public tag on an item with more than 2000 discussions whose note is not in
+  the pages read (the first and the newest 19) is never delivered: its to-do stays pending. Searches
+  that miss on such an item are counted, `aurora_connector_gitlab_discussion_cap_total`.
 
 ## Posting
 
@@ -363,7 +373,7 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
 
 - Every operation runs with one presence's token: its sender's, else the operation's `presence_id`.
   An operation that names neither is `invalid` and nothing is read; no other presence's account
-  stands in. (So the core's presence-less `user.lookup` for a new user link's handle fails on GitLab;
+  stands in. A paused presence (no token served) runs none (`unavailable`). (So the core's presence-less `user.lookup` for a new user link's handle fails on GitLab;
   the handle is cached once an agent's search finds the user.)
 - An upload name with an encoded slash or dot (`%2f`, `%2e`, any case) is not a file reference.
 - The receipt is the `eyes` award on the tagging note, or on the item for a description or an

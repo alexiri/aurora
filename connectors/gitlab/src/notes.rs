@@ -77,6 +77,10 @@ fn later_pages(total: Option<u32>) -> impl Iterator<Item = u32> {
     (2..=total).rev().take(MAX_PAGES as usize - 1)
 }
 
+/// Searches for a note that did not find it on an item with more discussions than one read
+/// goes through.
+pub const BEYOND_CAP_METRIC: &str = "aurora_connector_gitlab_discussion_cap_total";
+
 /// The note `id` of the item, looked for in the newest discussions first.
 pub async fn find(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Placed>> {
     let (first, total) = page(s, at, 1).await?;
@@ -86,7 +90,11 @@ pub async fn find(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Placed>> 
             return Ok(Some(p));
         }
     }
-    Ok(placed(first).find(|p| p.note.id == id))
+    let found = placed(first).find(|p| p.note.id == id);
+    if found.is_none() && total.is_some_and(|t| t > MAX_PAGES) {
+        metrics::counter!(BEYOND_CAP_METRIC).increment(1);
+    }
+    Ok(found)
 }
 
 /// Every note of the item that a person or the agent wrote, oldest first.

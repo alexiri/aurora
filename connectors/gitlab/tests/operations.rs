@@ -472,6 +472,27 @@ async fn a_read_without_a_presence_is_refused() {
     t.finish().await;
 }
 
+/// A paused account (the core serves it no token: a disabled presence) does nothing.
+#[tokio::test]
+async fn a_paused_account_runs_no_operation() {
+    let t = start(Options::default(), |_| {}).await;
+    t.account().unwrap().state.lock().unwrap().paused = true;
+    let before = t.gl.state().requests.len();
+    for (kind, payload) in [
+        ("message.post", t.post(THREAD, json!({}))),
+        ("user.lookup", json!({"query": "@ci"})),
+        (
+            "history.read",
+            json!({"space_ref": PROJECT.to_string(), "thread_ref": THREAD, "limit": 5}),
+        ),
+    ] {
+        let r = t.op(kind, payload).await;
+        assert_eq!(failed(&r), ErrorCode::Unavailable, "{kind}");
+    }
+    assert_eq!(t.gl.state().requests.len(), before, "nothing was asked");
+    t.finish().await;
+}
+
 /// The account may be allowed to change other people's notes; the connector changes only its
 /// own.
 #[tokio::test]

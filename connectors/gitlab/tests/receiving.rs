@@ -571,6 +571,24 @@ async fn without_an_attach_time_nothing_older_than_a_week_is_sent() {
     t.finish().await;
 }
 
+/// GitLab puts an old to-do back to pending when it is asked for again: it counts from when it
+/// last changed.
+#[tokio::test]
+async fn an_old_todo_that_is_pending_again_is_sent() {
+    let t = start(Options::default(), |_| {}).await;
+    {
+        let mut st = t.gl.state();
+        st.push_todo(NM, "assigned", ANN, ISSUE, None);
+        let old = chrono::Utc::now() - chrono::Duration::days(30);
+        let todo = st.todos.last_mut().unwrap();
+        todo.created_at = old.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+        todo.updated_at = Some(chrono::Utc::now().to_rfc3339());
+    }
+    t.settle().await;
+    assert_eq!(t.events().len(), 1, "{:?}", t.events());
+    t.finish().await;
+}
+
 /// A to-do that keeps failing is tried less and less often, so it costs the newer tags none of
 /// the budget.
 #[tokio::test]

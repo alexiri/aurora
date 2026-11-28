@@ -64,6 +64,9 @@ pub struct Todo {
     pub body: Option<String>,
     #[serde(default)]
     pub created_at: String,
+    /// Later than `created_at` when GitLab put the to-do back to pending.
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 /// What a to-do becomes.

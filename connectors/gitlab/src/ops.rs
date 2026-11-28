@@ -10,7 +10,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{R, Session, map_status};
+use crate::api::{R, Session, lock, map_status};
 use crate::inbound::{self, MAX_FILES};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
@@ -47,12 +47,19 @@ fn account_of(integ: &Integ, op: &Operation, sender: Option<&Sender>) -> R<Arc<A
         None => op.presence_id,
     };
     let id = id.ok_or_else(|| invalid("the operation names no agent account"))?;
-    integ.account(id).ok_or_else(|| {
+    let account = integ.account(id).ok_or_else(|| {
         OpError::new(
             ErrorCode::Unavailable,
             "the account is not served by this replica",
         )
-    })
+    })?;
+    if lock(&account.state).paused {
+        return Err(OpError::new(
+            ErrorCode::Unavailable,
+            "the account is paused",
+        ));
+    }
+    Ok(account)
 }
 
 /// Where `thread` is, which must be in the project `space_ref` names.
