@@ -114,7 +114,8 @@ describe("the agent header", () => {
 });
 
 describe("replacing a token from the account's list", () => {
-  it("re-attaches the agent that answers with it, after the new token is stored", async () => {
+  /** Replaces the token in the dialog; the re-attach then answers as `reattach` says. */
+  async function replaceToken(reattach: () => Response) {
     search = "reconnect=c1";
     const app = {
       app_id: "gitlab",
@@ -151,7 +152,7 @@ describe("replacing a token from the account's list", () => {
       "GET /v1/apps/gitlab": () => json(200, app),
       "GET /v1/workspaces/w1/connections": () => json(200, { items: [conn], next_cursor: null }),
       "POST /v1/apps/gitlab/connect": () => json(200, { kind: "connected", missing_scopes: [], connection: conn }),
-      "POST /v1/presences/p1/reattach": () => json(403, { error: { code: "presence_attach_owner_only", message: "x" } }),
+      "POST /v1/presences/p1/reattach": reattach,
     });
     wrap(<AccountsList scope={{ kind: "workspace", id: "w1" }} orgId="o1" canOwn />);
     const dialog = await screen.findByRole("dialog", { name: /Reconnect GitLab/ });
@@ -159,8 +160,35 @@ describe("replacing a token from the account's list", () => {
     expect(calls.some((c) => c.key.endsWith("/reattach"))).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Reconnect" }));
     await waitFor(() => expect(calls.some((c) => c.key === "POST /v1/presences/p1/reattach")).toBe(true));
-    // An agent that could not start again is named, not silently left off.
-    expect(await screen.findByText(/The new token is saved, but Daneel didn't start listening again\./, { selector: "div" })).toBeInTheDocument();
     search = "";
+  }
+
+  // An agent that could not start again is named, not silently left off.
+  const notice = () => screen.findByText(/The new token is saved, but Daneel didn't start listening again/, { selector: "div" });
+  const OWNER = "An owner of the agent's workspace can replace the token from the agent's chats.";
+
+  it("re-attaches the agent that answers with it, after the new token is stored, and says when only an owner may", async () => {
+    await replaceToken(() => json(403, { error: { code: "presence_attach_owner_only", message: "x" } }));
+    expect((await notice()).textContent).toBe(`The new token is saved, but Daneel didn't start listening again. ${OWNER}`);
+  });
+
+  it.each([
+    [
+      "a 503",
+      () => json(503, { error: { code: "connector_unavailable", message: "x" } }),
+      "The chat platform host did not answer in time. Try again in a moment.",
+    ],
+    [
+      "a lost connection",
+      (): Response => {
+        throw new TypeError("Failed to fetch");
+      },
+      "Could not reach the server. Check your connection and try again.",
+    ],
+  ])("shows %s as it is, without blaming permissions", async (_what, reattach, said) => {
+    await replaceToken(reattach);
+    const text = (await notice()).textContent ?? "";
+    expect(text).toContain(said);
+    expect(text).not.toContain("owner");
   });
 });
