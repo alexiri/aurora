@@ -938,7 +938,7 @@ async fn refuse(
         .retry()?;
     }
     if notify && let Some(grant) = grant {
-        notify_owners(state, ctx, r, grant, &label).await?;
+        notify_owners(state, ctx, r, grant, &label, &m.author.reference).await?;
     }
     Ok(outcome("refused"))
 }
@@ -953,6 +953,7 @@ async fn notify_owners(
     r: &Routed,
     grant: Uuid,
     label: &str,
+    author_ref: &str,
 ) -> Result<(), InboxError> {
     let pool = &state.pool;
     audit::record(
@@ -968,7 +969,11 @@ async fn notify_owners(
         .metadata(json!({"agent_id": r.agent.id, "integration_id": ctx.id()})),
     );
     if !ctx.has_dm() {
-        crate::domains::channels::reach_notify::tell_owners(state, &r.agent, label)
+        let person = user_links::user_link_for(pool, ctx.id(), author_ref)
+            .await
+            .retry()?
+            .map(|l| l.user_id);
+        crate::domains::channels::reach_notify::tell_owners(state, &r.agent, person)
             .await
             .retry()?;
         return Ok(());

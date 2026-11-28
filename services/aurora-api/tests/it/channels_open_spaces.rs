@@ -825,6 +825,12 @@ async fn a_member_without_access_asks_its_owners_by_mail_and_nothing_is_posted()
     let (w, a) = tracker(json!({}), json!({})).await;
     // `outsider` is an org member without access to the agent's workspace.
     w.link(w.integ, "U2", w.outsider).await;
+    sqlx::query("UPDATE users SET display_name='Olive Outsider' WHERE id=$1")
+        .bind(w.outsider)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    // Their platform display name is theirs to choose ("Ann" here).
     tag(
         &w,
         "c1",
@@ -848,6 +854,10 @@ async fn a_member_without_access_asks_its_owners_by_mail_and_nothing_is_posted()
     assert_eq!(mail.len(), 1, "{mail:?}");
     assert_eq!(mail[0].to, "owner@x.io");
     assert!(mail[0].subject.contains("rex"), "{}", mail[0].subject);
+    // The owners are told who Aurora knows them to be.
+    let said = format!("{mail:?}");
+    assert!(mail[0].subject.starts_with("Olive Outsider asks"), "{said}");
+    assert!(!said.contains("Ann"), "{said}");
     assert_eq!(w.ops("message.post").await.len(), 0);
     // The same person again: no second e-mail (the request is already waiting).
     tag(
