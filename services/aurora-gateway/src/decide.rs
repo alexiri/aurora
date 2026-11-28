@@ -1978,13 +1978,28 @@ impl PolicyHandler {
             }
             // 11-12. inject, route, transform, finalize.
             let vars = exec.vars();
-            let pre = (self.stale_retry_eligible(
+            let refreshing = self.stale_retry_eligible(
                 m,
                 conn.connect_method.as_deref(),
                 bodyless,
                 upgrade.is_some(),
-            ))
-            .then(|| (headers.clone(), query.clone()));
+            );
+            // (C-1186) A pasted token has another writer (a person, or a channel connector that
+            // rotates it): a 401 may only mean that the cached one was replaced. The request can
+            // be sent again when its body is held whole.
+            let mut held: Option<Bytes> = None;
+            let rereading = !own_server
+                && upgrade.is_none()
+                && m.entry.transform.is_none()
+                && m.entry.intercept.is_none()
+                && self.touch_pool.is_some()
+                && !self.db_down()
+                && from_fields_method(m.app, conn.connect_method.as_deref());
+            if rereading {
+                let limit = self.condition_body_limit.load(Ordering::Relaxed);
+                (held, body) = hold_whole(body, bodyless, limit).await;
+            }
+            let pre = (refreshing || held.is_some()).then(|| (headers.clone(), query.clone()));
             let mut new_path = path.clone();
             let mut up_host = host.clone();
             let mut ok =
@@ -2063,6 +2078,9 @@ impl PolicyHandler {
                     query.as_deref(),
                 )
             };
+            // The needles of the response check are made from the first send's values, so a
+            // request that placed one in the URL is never sent again with other values.
+            let placed_in_url = !echo.is_empty();
             let hook = self.hook(
                 &rv,
                 ctx,
@@ -2073,18 +2091,32 @@ impl PolicyHandler {
                 echo,
                 project,
             );
-            let retry = match (pre, &self.tokens, &registry) {
-                (Some((h0, q0)), Some(t), Some(l)) => Some(Box::new(StaleRetry {
-                    tokens: t.clone(),
+            let renew = match (&self.tokens, &self.touch_pool) {
+                (Some(t), _) if refreshing => Some((
+                    Renew::Refresh(t.clone()),
+                    m.app
+                        .token_for(conn.connect_method.as_deref())
+                        .map(|t| t.stale_codes.clone())
+                        .unwrap_or_default(),
+                )),
+                (_, Some(pool)) if held.is_some() && !placed_in_url => Some((
+                    Renew::Reread(pool.clone()),
+                    vec![aurora_registry::manifest::StaleCode {
+                        status: 401,
+                        body_contains: None,
+                    }],
+                )),
+                _ => None,
+            };
+            let retry = match (pre, renew, &registry) {
+                (Some((h0, q0)), Some((renew, codes)), Some(l)) => Some(Box::new(StaleRetry {
+                    renew,
+                    body: held,
                     plaintext: self.plaintext.clone(),
                     loaded: l.clone(),
                     conn: (**conn).clone(),
                     entry: m.entry.clone(),
-                    codes: m
-                        .app
-                        .token_for(conn.connect_method.as_deref())
-                        .map(|t| t.stale_codes.clone())
-                        .unwrap_or_default(),
+                    codes,
                     pkg_ctx: pkg_ctx.to_vec(),
                     context: cmap,
                     scheme,
@@ -3236,9 +3268,46 @@ pub fn finalize_request(
     .map_err(|_| ())
 }
 
-/// Resend of a body-less request with freshly refreshed credentials (step 14).
+/// Whether the connection was made with a `fields` connect method: a pasted token.
+fn from_fields_method(app: &aurora_registry::snapshot::AppEntry, method: Option<&str>) -> bool {
+    method.is_some_and(|id| {
+        app.connect.iter().any(|c| {
+            matches!(c, aurora_registry::manifest::Connect::Fields(_)) && c.id() == id
+        })
+    })
+}
+
+/// (C-1186) The request body, when it can be held whole: there is none, or its declared size is
+/// within `limit`. A body of undeclared size, or a larger one, streams and is not held. The
+/// returned body is the one to send first.
+async fn hold_whole(body: Body, bodyless: bool, limit: usize) -> (Option<Bytes>, Body) {
+    if bodyless {
+        return (Some(Bytes::new()), body);
+    }
+    let fits = hyper::body::Body::size_hint(&body)
+        .exact()
+        .is_some_and(|n| usize::try_from(n).is_ok_and(|n| n <= limit));
+    if !fits {
+        return (None, body);
+    }
+    // One byte past the limit, so that a body of exactly the limit is seen to end.
+    let (prefix, truncated, replay) = buffer_prefix(body, limit.saturating_add(1)).await;
+    ((!truncated).then_some(prefix), replay)
+}
+
+/// How a [`StaleRetry`] gets the credential it sends again with.
+enum Renew {
+    /// A refreshing token: refresh or mint it under the lock.
+    Refresh(Arc<TokenManager>),
+    /// A pasted token (C-1186): read the connection again; only a moved version is retried.
+    Reread(aurora_db::PgPool),
+}
+
+/// Resend of a request with renewed credentials (step 14).
 struct StaleRetry {
-    tokens: Arc<TokenManager>,
+    renew: Renew,
+    /// The body held whole; `None` is a request without one.
+    body: Option<Bytes>,
     plaintext: Arc<PlaintextCache>,
     loaded: Arc<crate::snapshot::Loaded>,
     conn: apps::ConnCand,
@@ -3267,26 +3336,42 @@ impl Retry for StaleRetry {
 
     async fn rebuild(self: Box<Self>) -> Option<PreparedRequest> {
         let s = *self;
-        let conn = match s
-            .tokens
-            .ensure_fresh(&s.loaded, &s.conn, &s.context, true)
-            .await
-        {
-            Ok(c) => c,
-            Err(e) => {
-                // (FIX-295) The token endpoint is refused: signing in again would not help, so
-                // the app's answer that stands must not read as a refused sign-in.
-                if matches!(e, RefreshError::Refused(_))
-                    && let Some((h, pool)) = &s.account_health
+        let conn = match &s.renew {
+            Renew::Refresh(tokens) => {
+                match tokens
+                    .ensure_fresh(&s.loaded, &s.conn, &s.context, true)
+                    .await
                 {
-                    s.health_told.store(true, Ordering::Relaxed);
-                    h.record(
-                        pool,
-                        AccountId::Connection(s.conn.id),
-                        Observed::Unreachable,
-                    );
+                    Ok(c) => c,
+                    Err(e) => {
+                        // (FIX-295) The token endpoint is refused: signing in again would not
+                        // help, so the app's answer that stands must not read as a refused
+                        // sign-in.
+                        if matches!(e, RefreshError::Refused(_))
+                            && let Some((h, pool)) = &s.account_health
+                        {
+                            s.health_told.store(true, Ordering::Relaxed);
+                            h.record(
+                                pool,
+                                AccountId::Connection(s.conn.id),
+                                Observed::Unreachable,
+                            );
+                        }
+                        return None;
+                    }
                 }
-                return None;
+            }
+            Renew::Reread(pool) => {
+                let now = repo::connection_state(pool, s.conn.id).await.ok()??;
+                if now.status != "active" || now.credentials_version == s.conn.version {
+                    return None;
+                }
+                apps::ConnCand {
+                    vref: now.credentials_ref.parse().ok()?,
+                    version: now.credentials_version,
+                    expires_at: now.credentials_expires_at,
+                    ..s.conn.clone()
+                }
             }
         };
         let app = s.loaded.snapshot.app(&conn.app_id)?;
@@ -3318,7 +3403,10 @@ impl Retry for StaleRetry {
             query,
             headers,
             upgrade: None,
-            body: crate::empty_body(),
+            body: s
+                .body
+                .filter(|b| !b.is_empty())
+                .map_or_else(crate::empty_body, crate::full_body),
             hook: None,
             response_headers: HeaderMap::new(),
             retry: None,

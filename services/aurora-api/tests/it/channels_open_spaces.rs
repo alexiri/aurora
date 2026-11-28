@@ -5,6 +5,49 @@
 
 use super::*;
 
+/// No channel rule tests a connector id or a platform name: a platform differs only by the
+/// capabilities its manifest declares. The ids are the connector packages in the repository, and
+/// the trackers this phase adds.
+#[test]
+fn the_channels_domain_names_no_connector() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut ids: Vec<String> = std::fs::read_dir(root.join("../../connectors"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n != "builtin")
+        .collect();
+    ids.extend(["gitlab".to_owned(), "jira".to_owned()]);
+    assert!(ids.len() >= 4, "{ids:?}");
+    let mut files = vec![root.join("src/domains/channels")];
+    let mut read = 0;
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|e| e.unwrap().path()),
+            );
+            continue;
+        }
+        read += 1;
+        let text = std::fs::read_to_string(&path).unwrap().to_lowercase();
+        for id in &ids {
+            // A quoted id is a comparison; a product name anywhere is a platform rule.
+            let needle = if id == "fake" {
+                format!("\"{id}\"")
+            } else {
+                id.clone()
+            };
+            assert!(
+                !text.contains(&needle),
+                "{} names the connector {id}",
+                path.display()
+            );
+        }
+    }
+    assert!(read > 10, "the channels domain was read");
+}
+
 const SERVER: &str = "https://git.test";
 
 fn caps(extra: Value) -> Value {
