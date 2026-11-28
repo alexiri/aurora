@@ -90,6 +90,30 @@ describe("the tracker row", () => {
     await waitFor(() => expect(calls.some((c) => c.key === "POST /v1/presences/p1/reattach")).toBe(true));
   });
 
+  // The organization's shared account: only an organization admin can reconnect it, whoever owns the workspace.
+  const shared = trackerPresence({
+    status: "disabled",
+    status_reason: "credential_dead",
+    connection: { id: "c1", label: "Night Manager", scope: "organization" },
+  });
+  const asRole = (my_role: string) => ({
+    "GET /v1/orgs/o1": () => json(200, { id: "o1", slug: "acme", name: "Acme", my_role, app_posture: "open", settings: {}, created_at: "2026-11-28T10:00:00Z" }),
+  });
+
+  it.each(["owner", "admin"])("offers Replace token for the organization's account to an organization %s", async (role) => {
+    setup(shared, asRole(role));
+    view();
+    expect(await screen.findByRole("button", { name: "Replace token" })).toBeInTheDocument();
+    expect(screen.queryByText("An admin of the organization replaces this token.")).toBeNull();
+  });
+
+  it("tells a workspace owner who is not an organization admin who replaces the organization's token", async () => {
+    setup(shared, asRole("member"));
+    view();
+    expect(await screen.findByText("An admin of the organization replaces this token.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Replace token" })).toBeNull();
+  });
+
   it("has no Replace token while it listens", async () => {
     setup(trackerPresence());
     view();

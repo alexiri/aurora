@@ -13,6 +13,7 @@ import { StatusLine } from "@/components/ui/status-line";
 import { accountKeys } from "@/lib/api/accounts";
 import { probePresence, useConnection, useDetachPresence, usePatchPresence, useReattachPresence, type Presence } from "@/lib/api/channels";
 import type { ConnectorInfo } from "@/lib/api/connectors";
+import { useOrg } from "@/lib/api/queries";
 import { attachErrorText, tagLine, trackerStateText } from "@/lib/channels";
 
 import { ProjectPicker } from "./project-picker";
@@ -88,6 +89,11 @@ export function TrackerPresenceRow({
   const [replacing, setReplacing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const dead = presence.status_reason === "credential_dead";
+  // The organization's shared account is reconnected by an organization admin; a workspace's own by its owners.
+  const shared = presence.connection?.scope === "organization";
+  const org = useOrg(shared && dead ? orgId : undefined);
+  const orgAdmin = org.data?.my_role === "owner" || org.data?.my_role === "admin";
+  const canReplace = dead && (shared ? orgAdmin : canOwn);
   const state = trackerStateText(presence);
   const listening = state === "Listening";
   const handle = presence.handle ?? presence.connection?.label ?? "";
@@ -103,9 +109,12 @@ export function TrackerPresenceRow({
         <StatusLine tone={listening ? "ok" : dead || presence.status_reason === "connection_unavailable" ? "fail" : "idle"}>{state}</StatusLine>
         <RenewalLine token={account.data?.token} />
         {presence.status === "active" ? <p className="text-sm text-ink-2">{tagLine(handle, presence.tenant_label, agentName)}</p> : null}
+        {dead && shared && org.data && !orgAdmin ? (
+          <p className="text-sm text-ink-2">An admin of the organization replaces this token.</p>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
-        {canOwn && dead ? (
+        {canReplace ? (
           <Button size="sm" disabled={!account.data || reattach.isPending} onClick={() => setReplacing(true)}>
             Replace token
           </Button>
