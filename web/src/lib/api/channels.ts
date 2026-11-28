@@ -134,9 +134,20 @@ export function usePresenceOptions(agent: string, enabled = true) {
   });
 }
 
+/** The chat attach. A dedicated bot's form sends its credentials in `fields`, so nothing is kept in the cache. */
 export function useAttachPresence(agent: string) {
-  return useInvalidatingMutation((body: S["AttachPresenceRequest"]) =>
-    unwrap(api.POST("/v1/agents/{agent}/presences", { params: { path: { agent } }, body })), channelKeys.presences(agent), channelKeys.presenceOptions(agent));
+  const qc = useQueryClient();
+  return useMutation({
+    // With the caller's `reset()` after success, the request (and its credentials) leaves the mutation cache at once.
+    gcTime: 0,
+    mutationFn: (body: S["AttachPresenceRequest"]) =>
+      unwrap(api.POST("/v1/agents/{agent}/presences", { params: { path: { agent } }, body })),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }),
+        qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
+      ]),
+  });
 }
 
 export function useReattachPresence(agent: string) {

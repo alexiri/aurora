@@ -163,6 +163,8 @@ function AttachForm({ agentId, usable, agentName, workspaceName }: { agentId: st
           setIntegrationId("");
           setMode("");
           setValues({});
+          // The request held the bot's credentials: drop it.
+          attach.reset();
         },
       },
     );
