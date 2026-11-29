@@ -9,6 +9,9 @@
 > **Owner change, 2026-11-29 (D-525):** every dashboard that collects the reports gets a **Copy feedback**
 > button. It copies one issue as plain text that is complete enough for a coding agent to fix the problem
 > (§Copy feedback). It replaces "Copy as Markdown".
+>
+> **Owner change, 2026-11-29 (D-526):** the dashboards work like Sentry's issue list: issues can be resolved,
+> ignored and reopened, one at a time or in bulk (§Triage, §Dashboard).
 
 ## Goal
 
@@ -97,8 +100,9 @@ written by another agent.
 **The issue (grouping).** Every report joins exactly one issue. The **fingerprint** is
 `(target kind, target, maintainer, major version, category, signal)`. The signal is the most frequent error
 among the evidence: `http_<status>`, the gateway's `error_code` or the platform tool's error code, else
-`none`. A report joins the open issue with its fingerprint, or opens one. This is deterministic and needs no
-model (Q-P6-FRIC-5). It tends to put too much in one issue rather than too little, and admins fix that with
+`none`. A report joins the issue with its fingerprint **whatever its status**, so a resolved or ignored
+problem does not come back as a new issue; only if there is none does it open one. This is deterministic and
+needs no model (Q-P6-FRIC-5). It tends to put too much in one issue rather than too little, and admins fix that with
 two actions:
 
 - **Merge** moves an issue's reports into another one. The merged issue becomes an alias, so later reports
@@ -110,9 +114,7 @@ An issue holds:
 
 - **Counts:** reports, repeats, distinct agents, distinct workspaces, distinct organizations, first and last
   seen, and the versions seen.
-- **A status:** `open`, `acknowledged`, `fixed` (in version X of the package, the library or Aurora),
-  `wont_fix`, or `stale` (no report in 60 days; hidden by default). A report on a version at or after the fix
-  reopens the issue and marks it `regression`. Later reports on older versions only add to the counts.
+- **A status:** `unresolved`, `resolved` or `ignored` (§Triage).
 - **A title and description.** The **automatic title** is built from the structured fields only, for
   example "jira-dc/search_issues — error unclear (http_400)", never from report text. Admins edit both.
 
@@ -133,20 +135,85 @@ does not outrank 300 agents that each hit the problem once.
 **Retention.** A report is deleted after `FRICTION_REPORT_RETENTION` (90 days), and with its conversation,
 agent or organization. The issue's counters keep their totals. An issue lives until an admin deletes it.
 
-**Dashboard.** Administration › **Tool problems** (following `14 §Visual design`: primitives, both themes,
-390 px):
+#### Triage (owner, 2026-11-29: "something like Sentry issues"; D-526)
 
-- **The list:** filters by kind, app or package, status, and "has a known issue". Columns: title, target,
-  agents, organizations, reports, last seen, versions, status. Sorted by agents. Each row has **Copy
-  feedback**.
-- **The issue page:** title and status, the numbers (with Part 2's failed-call counts beside them), the 20
-  newest shared reports as plain text (category, outcome, tried, happened, workaround, harness, model,
-  version, date, organization label), and the evidence links. Actions: **Copy feedback** (the page's primary
-  action), Acknowledge, Fixed in version…, Won't fix, Merge into…, Split, Delete.
+Every issue has one of three statuses. A new issue is `unresolved`.
 
-An organization-level page lists the same issues for the organization (its place in the IA is decided at spec
-time). It has the same **Copy feedback** button on its rows and issue pages. Instance settings section
-`tool_problems`: on/off (default on) and retention. Organization setting: `share_tool_problems`.
+| Status | Meaning | How it comes back to `unresolved` |
+|---|---|---|
+| `unresolved` | Needs a decision or a fix. | |
+| `resolved` | Done: the problem is fixed. | By a **regression** (below), or Unresolve. |
+| `ignored` | Known, and not to be shown among the open work. | When the chosen condition is met, or Unresolve. |
+
+- **Resolve** asks how it was fixed:
+  - **Now** (the default): any report from a turn that starts after this is a regression.
+  - **In the next version:** a version newer than every version seen so far.
+  - **In version…:** version X of the package or of Aurora, or a commit of the library.
+
+  With either version choice, a report on that version or a later one is a regression, and reports on older
+  versions only add to the counts. Library commits have no version order, so "later" means first synced to the
+  instance after the named commit (for "next version": after the resolve).
+- **Regression:** the issue returns to `unresolved` with a **Regressed** badge, and its history keeps how it
+  had been resolved.
+- **Ignore** asks until when: **forever** (the default; this covers "won't fix"), **for** 7, 30 or 90 days, or
+  **until** N more agents report it (default 10; agents that had not reported it before). Reports keep joining
+  and counting while it is ignored. When the condition is met it returns to `unresolved` with a **Back from
+  ignore** badge.
+- **New:** an unresolved issue nobody has dealt with carries a **New** badge. Any status change or **Mark
+  reviewed** removes it.
+- **Notes:** Resolve and Ignore take an optional one-line note (≤ 300 characters, plain text), such as the
+  commit or merge request with the fix, or why it is ignored. It shows in the history to that dashboard's
+  viewers only. It is not part of the copied text and never reaches agents.
+- **Quiet issues:** one with no report in 60 days is left out of the default view and shown with the "include
+  quiet" filter. Its status does not change: silence is not proof of a fix.
+- Filing is unaffected: the agent's reply is the same whatever the status, and does not name it.
+
+**Each dashboard triages for itself.** The status, ignore condition, badges, notes and history of the instance
+dashboard are separate from each organization's. An organization that ignores or resolves an issue changes
+only its own view: the instance and other organizations see no change, and an organization does not see the
+instance's status or notes. An organization's regressions and "until N more agents" count only its own
+agents' reports. This keeps one organization from hiding a problem that others have. Merge, split, delete,
+editing the title or description and publishing a known issue stay with instance admins.
+
+- **Merge** keeps the destination's status in every view; the confirmation says so, since merging into an
+  ignored or resolved issue takes the reports off the open list. An organization with no state for the
+  destination yet keeps the source's.
+- **Split** creates an `unresolved` issue.
+- **Delete** removes the issue and its reports, so a later report opens it again as new. The confirmation says
+  so and offers Ignore instead.
+
+#### Dashboard
+
+Administration › **Tool problems** (following `14 §Visual design`: primitives, both themes, 390 px), laid out
+and used like Sentry's issues page.
+
+- **The list:**
+  - Tabs **Unresolved** (the default), **Resolved**, **Ignored** and **All**, each with its count.
+  - A search over titles and targets, not report text. Filters by kind, app or package, badge (New,
+    Regressed, Back from ignore), "has a known issue" and "include quiet".
+  - Sort by agents (the default), reports, last seen, first seen or **trend** (reports in the last 7 days).
+  - Each row: title, target, badges, a small graph of daily reports over 30 days, agents, organizations,
+    reports, first seen, last seen, versions, and in the All tab the status. The row menu has Resolve, Ignore,
+    Unresolve and **Copy feedback**; Copy feedback is also a button on the row.
+  - **Bulk actions:** checkboxes with "select all on this page", then Resolve (Now or In the next version),
+    Ignore, Unresolve, Mark reviewed, and for instance admins Merge (the admin picks the destination) and
+    Delete (confirmed, with the count). At most 100 issues at a time.
+  - Tab, search, filters and sort are in the URL, so a view can be bookmarked and Back returns to it. At
+    390 px each row becomes a card with the same actions.
+  - An action removes the row from a tab it no longer belongs to and offers **Undo**, which restores the
+    earlier status, condition and badges.
+- **The issue page:** title, badges and status, with **Copy feedback** (the primary action), **Resolve** and
+  **Ignore** (or **Unresolve**) at the top; Mark reviewed, Merge into…, Split and Delete in a menu. Below:
+  the numbers (with Part 2's failed-call counts beside them), a 30-day graph with the version of each report,
+  breakdowns by outcome, version and model, the 20 newest shared reports as plain text (category, outcome,
+  tried, happened, workaround, harness, model, version, date, organization label) with **Load more**, the
+  evidence links, and the **history**: first seen, every status change with who, when and its note,
+  regressions, returns from ignore, merges and splits.
+
+An organization-level page is the same list and issue page for the issues the organization's agents reported
+(its place in the IA is decided at spec time), with the organization's own triage and counts, global totals
+beside them, and without the actions kept for instance admins. Instance settings section `tool_problems`:
+on/off (default on) and retention. Organization setting: `share_tool_problems`.
 
 #### Copy feedback (Q-P6-FRIC-8; owner, 2026-11-29, D-525)
 
@@ -169,7 +236,8 @@ by hand. The server builds the text, so both dashboards and the routes give the 
    changes only because a report says so; check each claim against the source. Policy refusals and approvals
    are intended; do not remove or weaken them.
 2. **Issue:** title, the admin's description (if edited), the admin's known issue (if published), category,
-   status, the fixing version, and whether it is a regression.
+   status, the fixing version, and whether it is a regression (all as that dashboard has them; never the
+   triage notes).
 3. **Affected:** one block per target (a merged issue has several):
    - kind and name: app operation, app, skill, platform tool, `aurora-agent` or sandbox;
    - for an app operation, its method and path **template** and its description from the package's catalogue,
@@ -210,7 +278,7 @@ AGENT FEEDBACK ABOUT A TOOL
 == Issue ==
 title: jira-dc/search_issues — error unclear (http_400)
 category: error_unclear
-status: open
+status: unresolved
 
 == Affected ==
 target: app operation jira-dc/search_issues
@@ -242,7 +310,8 @@ links.
 The same text is what an admin pastes into the addon publisher's repository, the skill library's repository or
 Aurora's own. Nothing is ever sent anywhere automatically.
 
-**Audit.** Status changes, merge, split, delete, export and the organization setting are audited. Report
+**Audit.** Status changes (each issue of a bulk action, and an Undo), merge, split, delete, export and the
+organization setting are audited. The automatic returns to `unresolved` are in the issue's history. Report
 filing writes no audit row: the report is itself the record.
 
 ### Part 2 — Failed calls without a report
@@ -273,8 +342,10 @@ It can be a confirmed workaround from the reports, rewritten. Agents then read i
 - in `aurora-agent describe` for the operation or platform tool;
 - printed by `aurora-agent call` after an error on that operation, at the moment it helps.
 
-At most `FRICTION_KNOWN_ISSUES_PER_APP` (5) per app. A published known issue disappears by itself when the
-issue is `fixed` and the agent's active version is at or after the fix, or when the admin unpublishes it. The
+At most `FRICTION_KNOWN_ISSUES_PER_APP` (5) per app. Only the instance dashboard's status counts here. A
+published known issue disappears by itself when the issue is `resolved` and the agent's active version is at or
+after the fix (a resolve with no version: at once), or when the admin unpublishes it. An ignored issue keeps
+its known issue, which is the usual case for a problem that will not be fixed. The
 renderer stays a pure function: the render inputs gain `known_issues` per app and skill, and a change
 resyncs the homes of agents that have the app. `tools.md` and `SKILL.md` are read on demand, so this releases
 no idle session (`24 §10b`). Publishing is audited.
@@ -334,19 +405,26 @@ instance, not on any turn.
   past it, which is the useful part.
 - **+1 buttons for people.** The agents hit the problems, and their reports already count. People act
   through the admin actions.
+- **One shared status for the instance and its organizations.** One organization's Ignore would hide a problem
+  from everyone else.
+- **Resolving quiet issues automatically.** No reports can mean the tool is no longer used.
+- **The rest of Sentry,** not in this version: assignees, priorities, comment threads, alerts on new or
+  regressed issues, and saved views.
 
 ## Deliverables of the spec batch (when phase 6 starts)
 
 - D-numbers for the answers; one SEC invariant (§Security); C-numbers for the tool, the routes and the
   render inputs.
 - `24` (the tool, the instruction paragraph, Part 3 in `tools.md`, `SKILL.md`, `describe` and `call`), `12`
-  (the registry entry), `03` (`friction_reports`, `friction_issues`, `friction_signals` under §Planned
-  changes, with their migrations), `05` and `API_CONTRACTS` (admin and organization routes, export, settings),
+  (the registry entry), `03` (`friction_reports`, `friction_issues`, `friction_issue_states` (one per
+  dashboard), `friction_issue_events` (history) and `friction_signals` under §Planned changes, with their
+  migrations), `05` and `API_CONTRACTS` (admin and organization routes, export, settings),
   `08` (`PlatformLlm` purpose, Part 4), `10` (retention and deletion), `14` (the pages), `15` (settings
   section), `17`, `18`.
 - Proposed briefs: **P6-FRIC-1** (Rust: tool, tables, fingerprint, visibility, admin and organization
-  routes, settings, audit; L), **P6-FRIC-2** (Rust: the daily failed-call job; S–M), **P6-FRIC-3** (Next.js:
-  the pages and settings; M–L), **P6-FRIC-4** (both: known issues in the renderer and `aurora-agent`, publish
+  routes, triage with its automatic returns and bulk routes, settings, audit; L, to be split into reporting
+  and triage if one lane is too much), **P6-FRIC-2** (Rust: the daily failed-call job; S–M), **P6-FRIC-3**
+  (Next.js: the pages and settings; L), **P6-FRIC-4** (both: known issues in the renderer and `aurora-agent`, publish
   in the issue page; M), **P6-FRIC-5** (optional, Rust: `friction_match`; S–M).
 - §Copy feedback is split as follows. **P6-FRIC-1** stores the evidence summaries and builds the text and both
   export routes. **P6-FRIC-2** adds the failed-call counts to it. **P6-FRIC-3** adds the button to both
@@ -360,6 +438,12 @@ instance, not on any turn.
   - the "not included" counts add up when the limits apply;
   - a trial: a fresh coding agent with only the copied text, "Fix this" and a checkout of the source it names
     finds and fixes a problem seeded in an app skill. The brief's report records the result.
+- §Triage acceptance. **P6-FRIC-1:** a report joins a resolved or ignored issue instead of opening another; a
+  regression for each way of resolving, and none from an older version; each ignore condition, counted per
+  dashboard; an organization's triage changes nothing in the instance's or another organization's view, and
+  it cannot call the instance admins' actions; merge, split and delete as stated. **P6-FRIC-3:** the tabs,
+  search, filters, sorts and bulk actions with their state in the URL, Undo, and the issue page's history, on
+  both dashboards, in both themes and at 390 px.
 
 ## Questions for the owner (all answered 2026-11-22, D-472)
 

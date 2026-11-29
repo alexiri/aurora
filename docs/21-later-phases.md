@@ -397,8 +397,9 @@ by the owner 2026-11-15, D-318), see *S3-compatible blob store* under §Other la
   lodging complaints").** After a task, an agent that struggled with a platform tool, an app operation, a skill,
   `aurora-agent` or its computer reports what it tried, what happened and how it got around it (on-demand tool
   `friction_report`; evidence linked from the turn's failed requests). Reports are grouped into one issue per
-  problem by a deterministic fingerprint and ranked by distinct agents. Admins merge, split, mark an issue fixed in
-  a version, and use **Copy feedback** to take an issue, as plain text that is enough to fix it from, to the
+  problem by a deterministic fingerprint and ranked by distinct agents. The dashboards triage them like Sentry's
+  issues: resolve (reopened by a regression), ignore (with a condition) and bulk actions, each organization
+  separately from the instance (D-526). Instance admins merge and split. People use **Copy feedback** to take an issue, as plain text that is enough to fix it from, to the
   maintainer or a coding agent (D-525). Failed calls are counted without reports. Admin-written
   known issues go back to agents in `tools.md`, the skill and `aurora-agent`. Report text stays in the organization
   unless it shares with instance admins, and never reaches another agent. **Owner answers (D-472):** every
