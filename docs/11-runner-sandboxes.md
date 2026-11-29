@@ -223,14 +223,23 @@ be `ReadWriteMany`, so the start enforces it:
 - A start can arrive late, after its runner lost the sandbox. A Pod or boot Secret
   with **another `aurora.runner` and a newer boot id** (UUIDv7: made later by the
   control plane) shows that: the start fails and deletes nothing of that boot.
-- The check runs again immediately before every create attempt (also after a wait
-  for capacity), where it removes any Pod that appeared meanwhile, and once more
-  after the create, where a runner that now sees a newer boot removes its own Pod.
-  Each start writes its boot Secret before these checks, so of two concurrent
-  creators one sees the other.
-
-Kubernetes has no atomic "create if no other Pod of this sandbox", so both Pods can
-exist for the moment between the second create and the removal that follows it.
+- The check also runs immediately before every create attempt (also after a wait
+  for capacity), where it removes any older Pod that appeared meanwhile.
+- **The fence is a scheduling gate** (`aurora.cern.ch/fence`, `spec.schedulingGates`,
+  Kubernetes ≥ 1.30 as the chart requires). Every sandbox Pod is created with it, so
+  it is bound to no node and mounts nothing. After the create the runner lists again:
+  with a newer boot there it deletes its own Pod and fails; with an older Pod there
+  it deletes that one, waits until it is gone and lists again. Only a listing that
+  shows no other Pod of the sandbox lets it remove the gate (a merge patch; the
+  Role's `patch` on Pods, without which the start fails as `pod_refused`). Of two
+  Pods, the one created later has the other in its listing, so two are never
+  schedulable at once, whatever a late or cut-off runner does: a start that never
+  finishes its check leaves a Pod that never runs. A repeated start of the same boot
+  that finds its Pod still gated runs the same check before opening it. Kubernetes
+  has no atomic "create if no other Pod", so two Pod *objects* can exist briefly; at
+  most one of them is ungated.
+- A start the runner gives up at its deadline removes **its own boot's Pod, by name**
+  (`sbx-<handle>-<boot short id>`), never whichever Pod of the sandbox looks newest.
 
 ## The boot document
 

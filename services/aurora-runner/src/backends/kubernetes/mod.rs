@@ -633,16 +633,87 @@ impl KubernetesBackend {
         }
     }
 
-    /// Fails when another runner has taken the sandbox over since the control plane made `req`.
-    async fn ensure_not_taken_over(&self, req: &StartRequest) -> Result<(), BackendError> {
+    /// The fence: lets the Pod `own`, which exists and may still be gated, be scheduled, once a
+    /// listing made after its creation shows no other Pod of the sandbox. An older one is removed
+    /// and waited for first; a newer boot fails the start. Of two Pods of a sandbox, whichever was
+    /// created later has the other in its own listing, so both are never schedulable at once.
+    async fn open_gate(&self, req: &StartRequest, own: &str) -> Result<(), BackendError> {
         let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
-        let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
-        refuse_taken_over(&pods, &secrets, req)
+        let began = tokio::time::Instant::now();
+        loop {
+            let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
+            refuse_taken_over(&pods, &secrets, req)?;
+            let mut mine = None;
+            let mut others = Vec::new();
+            for p in pods {
+                if p.name_any() == own {
+                    mine = Some(p);
+                } else {
+                    others.push(p.name_any());
+                }
+            }
+            let Some(mine) = mine else {
+                return Err(other(format!("pod `{own}` disappeared while starting")));
+            };
+            if others.is_empty() {
+                let gated = mine
+                    .spec
+                    .and_then(|s| s.scheduling_gates)
+                    .is_some_and(|g| !g.is_empty());
+                if !gated {
+                    return Ok(());
+                }
+                // Removing gates is the one change the API allows to them.
+                let open = Patch::Merge(serde_json::json!({ "spec": { "schedulingGates": null } }));
+                match self.pods().patch(own, &PatchParams::default(), &open).await {
+                    Ok(_) => return Ok(()),
+                    Err(e) if code(&e) == Some(403) => {
+                        return Err(BackendError::Refused(format!(
+                            "the runner may not open the sandbox pod's scheduling gate: its Role \
+                             needs the `patch` verb on `pods` in namespace `{}` (upgrade the Helm \
+                             chart): {e}",
+                            self.s.namespace
+                        )));
+                    }
+                    Err(e) if began.elapsed() < self.s.start_timeout => {
+                        tracing::warn!(pod = own, error = %e, "cannot open the scheduling gate; retrying");
+                    }
+                    Err(e) => return Err(other(e)),
+                }
+                tokio::time::sleep(self.s.poll).await;
+                continue;
+            }
+            if began.elapsed() >= self.s.start_timeout {
+                return Err(other("other pods of this sandbox keep appearing"));
+            }
+            for name in others {
+                self.remove_boot(&name, CLEANUP_GRACE_SECS, STALE_WAIT)
+                    .await?;
+            }
+        }
     }
 
-    /// The last look before the Pod is created: no other Pod of the sandbox may exist. An older
-    /// one that appeared since the start began is removed, and one that does not go fails the
-    /// start.
+    /// [`Self::open_gate`]; when it fails, the boot's own Pod and Secret go.
+    async fn open_gate_or_discard(
+        &self,
+        req: &StartRequest,
+        own: &str,
+    ) -> Result<(), BackendError> {
+        let Err(e) = self.open_gate(req, own).await else {
+            return Ok(());
+        };
+        if let Err(cleanup) = self
+            .remove_boot(own, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+            .await
+        {
+            tracing::warn!(pod = own, error = %cleanup, "the failed start's Pod is not gone yet");
+        }
+        Err(e)
+    }
+
+    /// The look before the Pod is created: no other Pod of the sandbox may exist (it would also
+    /// count against the namespace quota). An older one that appeared since the start began is
+    /// removed, and one that does not go fails the start. [`Self::open_gate`] is the fence.
     async fn fence_before_create(&self, req: &StartRequest) -> Result<(), BackendError> {
         let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
         let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
@@ -929,6 +1000,8 @@ impl Backend for KubernetesBackend {
         let mut cap = CapacityWait::new(self.s.capacity_wait);
         let home = req.spec.home_ref.as_str();
         if let Some(name) = existing {
+            // An earlier attempt at this boot may have stopped before opening the gate.
+            self.open_gate_or_discard(req, &name).await?;
             return self.await_running(&name, home, hold, &mut cap).await;
         }
 
@@ -947,18 +1020,7 @@ impl Backend for KubernetesBackend {
                 .await;
             return Err(e);
         }
-        // Two runners can both pass the check before creating. Each writes its boot Secret before
-        // that check and looks again after creating, so either the newer one's check sees the
-        // older Pod and removes it, or the older one now sees the newer boot and removes its own.
-        if let Err(e) = self.ensure_not_taken_over(req).await {
-            if let Err(cleanup) = self
-                .remove_boot(&name, CLEANUP_GRACE_SECS, STALE_WAIT)
-                .await
-            {
-                tracing::error!(pod = %name, error = %cleanup, "cannot remove this runner's late Pod");
-            }
-            return Err(e);
-        }
+        self.open_gate_or_discard(req, &name).await?;
         self.await_running(&name, home, hold, &mut cap).await
     }
 
@@ -984,6 +1046,13 @@ impl Backend for KubernetesBackend {
             self.s.core_namespace,
             objects::SUPERVISOR_PORT
         ))
+    }
+
+    /// By this boot's Pod name: another Pod of the sandbox may be the newer one.
+    async fn discard_boot(&self, req: &StartRequest) -> Result<(), BackendError> {
+        let name = pod_name(&objects::handle_for(req), req.boot_id);
+        self.remove_boot(&name, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+            .await
     }
 
     async fn stop(&self, container: &ContainerRef, grace: Duration) -> Result<(), BackendError> {

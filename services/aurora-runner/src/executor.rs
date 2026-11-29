@@ -508,10 +508,7 @@ impl Executor {
                 self.lock().running.remove(&sandbox);
                 if matches!(e, BackendError::StartTimeout(_)) {
                     // The abandoned start may have left its container: remove this boot's.
-                    if let Ok(Some(o)) = b.inspect(sandbox).await
-                        && o.boot_id.is_none_or(|ob| ob == boot)
-                        && let Err(err) = b.stop(&o.container, Duration::ZERO).await
-                    {
+                    if let Err(err) = b.discard_boot(&req).await {
                         tracing::warn!(%sandbox, %boot, error = %err, "cleanup after start timeout failed");
                     }
                 }

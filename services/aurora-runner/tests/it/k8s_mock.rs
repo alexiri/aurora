@@ -14,7 +14,8 @@ use std::time::Duration;
 use aurora_config::OrphanReap;
 use aurora_protocol::common::SecretString;
 use aurora_protocol::runner::{
-    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxesResponse,
+    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxStart,
+    SandboxesResponse, WorkItem, WorkItemBody,
 };
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::backend::{
@@ -81,6 +82,10 @@ struct State {
     namespace_uid: Option<String>,
     /// Pods deleted with grace 0.
     forced: Vec<String>,
+    /// Every Pod as it was created.
+    pod_bodies: Vec<Value>,
+    /// Every Pod list fails (503) from the moment the next Pod is created.
+    lists_fail_after_next_pod: bool,
 }
 
 #[derive(Clone, Default)]
@@ -338,8 +343,13 @@ impl Fake {
                 st.log.push(("create", kind.to_string(), name));
                 st.objects.insert(key, o.clone());
                 if *kind == "pods" {
+                    st.pod_bodies.push(o.clone());
                     for (k, n, v) in std::mem::take(&mut st.beside_next_pod) {
                         st.objects.insert((k, n), v);
+                    }
+                    if std::mem::take(&mut st.lists_fail_after_next_pod) {
+                        st.faults
+                            .insert(("pods".into(), "GET".into(), false), (usize::MAX, 503));
                     }
                 }
                 json_body(201, &o)
@@ -372,10 +382,15 @@ impl Fake {
                 let patch: Value = serde_json::from_slice(&body).unwrap();
                 st.patches
                     .push((kind.to_string(), name.to_string(), patch.clone()));
-                match st.objects.get_mut(&(kind.to_string(), name.to_string())) {
+                let key = (kind.to_string(), name.to_string());
+                let was_gated = st.objects.get(&key).is_some_and(is_gated);
+                match st.objects.get_mut(&key) {
                     Some(o) => {
                         merge(o, &patch);
                         let o = o.clone();
+                        if was_gated && !is_gated(&o) {
+                            st.log.push(("ungate", kind.to_string(), name.to_string()));
+                        }
                         json_body(200, &o)
                     }
                     None => status_body(404, "NotFound", "not found"),
@@ -414,10 +429,23 @@ fn core_service(ip: &str) -> Value {
     json!({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "svc"}, "spec": {"clusterIP": ip}})
 }
 
+fn is_gated(pod: &Value) -> bool {
+    pod["spec"]["schedulingGates"]
+        .as_array()
+        .is_some_and(|g| !g.is_empty())
+}
+
 /// Pods get their scripted status when read.
 fn pod_view(st: &mut State, kind: &str, name: &str) -> Value {
     let mut o = st.objects[&(kind.to_string(), name.to_string())].clone();
     if kind != "pods" {
+        return o;
+    }
+    // A Pod with a scheduling gate is never bound to a node, whatever the cluster would do next.
+    if is_gated(&o) {
+        o["status"] = json!({"phase": "Pending", "conditions": [{"type": "PodScheduled",
+            "status": "False", "reason": "SchedulingGated",
+            "message": "Scheduling is blocked due to non-empty scheduling gates"}]});
         return o;
     }
     let reads = st.reads.entry(name.to_owned()).or_insert(0);
@@ -1290,6 +1318,8 @@ async fn after_a_token_change_home_and_pod_are_adopted_and_later_removed() {
     let pod_before = labels_of("pods", &pod);
     let home_before = labels_of("persistentvolumeclaims", &home);
     let secret_before = labels_of("secrets", &format!("boot-{boot}"));
+    // The start's own patch (it opens the scheduling gate) is not what this test counts.
+    fake.0.lock().unwrap().patches.clear();
     let b = rotated_backend(&fake, 1);
 
     let out = rotated_pass(&b, &[(sbx, Some(boot))]).await;
@@ -1730,6 +1760,156 @@ async fn an_older_pod_that_appears_during_the_start_is_removed_before_the_new_on
     assert!(at("delete", "sbx-other").unwrap() < at("create", &new_pod).unwrap());
 }
 
+/// Where `(op, name)` is in the fake's log of creates, gate openings and deletes.
+fn logged(fake: &Fake, op: &str, name: &str) -> Option<usize> {
+    let st = fake.0.lock().unwrap();
+    st.log.iter().position(|(o, _, n)| *o == op && n == name)
+}
+
+/// Every Pod is created with a scheduling gate, so that it is bound to no node and mounts
+/// nothing, and the gate is opened only afterwards.
+#[tokio::test]
+async fn a_pod_is_created_gated_and_the_gate_is_opened_afterwards() {
+    let fake = Fake::with(Behaviour::Run);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let created = fake.0.lock().unwrap().pod_bodies[0].clone();
+    assert_eq!(
+        created["spec"]["schedulingGates"],
+        json!([{"name": "aurora.cern.ch/fence"}])
+    );
+    assert!(!is_gated(&fake.get("pods", &pod).unwrap()));
+    assert!(logged(&fake, "create", &pod).unwrap() < logged(&fake, "ungate", &pod).unwrap());
+}
+
+/// An older runner's Pod made at the same moment as the new one: the new runner removes it and
+/// waits until it is gone before its own Pod may be scheduled.
+#[tokio::test]
+async fn an_older_pod_made_at_the_same_moment_is_gone_before_the_gate_opens() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    fake.0.lock().unwrap().beside_next_pod.push((
+        "pods".into(),
+        "sbx-other".into(),
+        foreign_pod(a, sbx, old_boot),
+    ));
+
+    let new_pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&new_pod));
+    assert!(
+        logged(&fake, "delete", "sbx-other").unwrap() < logged(&fake, "ungate", &new_pod).unwrap()
+    );
+}
+
+/// A late start whose check after the create never completes: its Pod keeps the gate, and when
+/// the runner gives the start up it removes that Pod by name. Asking which Pod of the sandbox is
+/// the newest would have named the other runner's.
+#[tokio::test(start_paused = true)]
+async fn a_start_that_times_out_removes_its_own_pod_by_name() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut newer = foreign_pod(b_id, sbx, new_boot);
+    newer["metadata"]["creationTimestamp"] = json!("2027-01-01T00:00:00Z");
+    {
+        let mut st = fake.0.lock().unwrap();
+        st.beside_next_pod
+            .push(("pods".into(), "sbx-other".into(), newer));
+        st.lists_fail_after_next_pod = true;
+    }
+    let retry = RetryPolicy {
+        attempts: 1,
+        initial: Duration::from_millis(1),
+        max: Duration::from_millis(1),
+    };
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let (sink, _) = reporter::spawn(
+        Arc::new(ApiClient::new("http://127.0.0.1:9", "aur_t", retry).unwrap()),
+        rx,
+    );
+    let exec = Executor::new(
+        Arc::new(backend(&fake, 4, Duration::ZERO)),
+        Arc::new(StubHub::default()),
+        sink,
+        ExecutorSettings::default(),
+    );
+    let spec = request_on(a, sbx, old_boot).spec;
+    exec.submit(WorkItem {
+        item_id: Uuid::now_v7(),
+        sandbox_id: sbx,
+        boot_id: old_boot,
+        trace_context: None,
+        // The executor gives up before the backend's own list retries do (5 s).
+        body: WorkItemBody::SandboxStart(SandboxStart {
+            spec,
+            start_timeout_secs: Some(1),
+        }),
+    });
+    for _ in 0..10_000 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if exec.is_idle() {
+            break;
+        }
+    }
+
+    assert!(exec.is_idle(), "the start was given up");
+    let own = fake.0.lock().unwrap().pod_bodies[0].clone();
+    let own = own["metadata"]["name"].as_str().unwrap().to_owned();
+    assert!(logged(&fake, "ungate", &own).is_none(), "never schedulable");
+    assert!(logged(&fake, "delete", &own).is_some(), "its own Pod goes");
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+}
+
+/// A start that stopped between creating its Pod and opening the gate (the runner restarted) is
+/// taken up again by the same boot: the gate is opened once nothing else is there.
+#[tokio::test]
+async fn a_gated_pod_of_the_same_boot_is_opened_when_the_start_is_repeated() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let pod = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let mut left = fake.get("pods", &pod).unwrap();
+    left["spec"]["schedulingGates"] = json!([{"name": "aurora.cern.ch/fence"}]);
+    fake.put("pods", &pod, left);
+
+    let again = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap();
+
+    assert_eq!(again.0, pod);
+    assert!(!is_gated(&fake.get("pods", &pod).unwrap()));
+}
+
+/// A Role without `patch` on Pods (a chart from before) cannot open the gate: the start says so
+/// at once and leaves no Pod behind.
+#[tokio::test]
+async fn a_gate_that_cannot_be_opened_fails_the_start_and_names_the_permission() {
+    let fake = Fake::with(Behaviour::Run);
+    fake.fail_next("pods", "PATCH", true, usize::MAX, 403);
+    let err = backend(&fake, 4, Duration::ZERO)
+        .start(&request(Uuid::now_v7(), Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason_code(), "pod_refused", "{err}");
+    assert!(err.to_string().contains("`patch`"), "{err}");
+    assert!(fake.names("pods").is_empty() && fake.names("secrets").is_empty());
+}
+
 /// Both create at the same moment: the one with the older boot sees the other's Pod right after
 /// creating its own, and removes only its own.
 #[tokio::test]
@@ -1766,6 +1946,8 @@ async fn a_returning_runner_removes_only_its_own_stale_pod() {
     fake.put("pods", "sbx-other", b_pod);
     let home = format!("home-{sbx}");
     let home_before = fake.get("persistentvolumeclaims", &home).unwrap();
+    // The setup start's own patch (the scheduling gate) is not the reconcile's.
+    fake.0.lock().unwrap().patches.clear();
 
     let out = pass(
         &backend(&fake, 4, Duration::ZERO),

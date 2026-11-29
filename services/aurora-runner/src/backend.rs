@@ -182,6 +182,17 @@ pub trait Backend: Send + Sync {
         req: &StartRequest,
         hold: &dyn HoldCallback,
     ) -> Result<ContainerRef, BackendError>;
+    /// Removes what an abandoned start of `req`'s boot may have left: that boot's container and
+    /// nothing of another boot. This default asks `inspect` and suits a backend with at most one
+    /// container per sandbox; one that can hold several names its own boot's.
+    async fn discard_boot(&self, req: &StartRequest) -> Result<(), BackendError> {
+        match self.inspect(req.sandbox_id).await? {
+            Some(o) if o.boot_id.is_none_or(|b| b == req.boot_id) => {
+                self.stop(&o.container, Duration::ZERO).await
+            }
+            _ => Ok(()),
+        }
+    }
     /// (FIX-025, C-580) The substrate's latest warning events for this boot, newest first
     /// (Kubernetes: the pod's `Warning` events). Unbounded here; the executor bounds them.
     async fn start_events(&self, _req: &StartRequest) -> Vec<String> {
