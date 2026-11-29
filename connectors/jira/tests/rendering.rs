@@ -101,12 +101,12 @@ fn a_backslash_never_unescapes_what_follows() {
 #[test]
 fn a_code_span_cannot_mention_or_show_an_image() {
     for (source, want) in [
-        ("`[~bob]`", r"{{\[~bob\]}}"),
+        ("`[~bob]`", r"{{\[\~bob\]}}"),
         (
             "`!http://evil.example/p.png!`",
             r"{{\!http://evil.example/p.png\!}}",
         ),
-        ("`a}}[~bob]`", r"{{a\}\}\[~bob\]}}"),
+        ("`a}}[~bob]`", r"{{a\}\}\[\~bob\]}}"),
         ("`@ann`", "{{@ann}}"),
     ] {
         let got = text(source);
@@ -240,7 +240,7 @@ fn a_link_label_never_holds_a_pipe() {
         ),
         (
             "[`a|~stranger`](https://e.org)",
-            "[{{a¦~stranger}}|https://e.org]",
+            r"[{{a¦\~stranger}}|https://e.org]",
         ),
         (
             "| [x\\|y](https://e.org) |\n|---|",

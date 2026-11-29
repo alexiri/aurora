@@ -388,7 +388,7 @@ helper's (FIX-228), and both pass the shared vectors in `tests/fixtures/md2jira/
 |---|---|
 | heading | `h1.` … `h6.` |
 | bold, italic, strikethrough | `*b*`, `_i_`, `-s-` |
-| inline code | `{{code}}`, with `{ } [ ]` and `!` escaped (and `\|` in a table) |
+| inline code | `{{code}}`, with `{ } [ ] ~` and `!` escaped (and `\|` in a table) |
 | fenced code | `{code:<language>}` for a language Jira knows, else `{noformat}`; indented code `{noformat}` |
 | lists, nested, mixed | `*` / `#` markers per level |
 | task list items | their text, `[x]` escaped |
@@ -413,7 +413,7 @@ does about it, beyond the helper:
    public one was mailed; other versions, schemes or apps may differ, so the rule stays.)
 1. **Mentions.** `[~name]` and `[words|~name]` notify, **in `{{monospace}}` and tables too**; only a
    backslash before `[`, or a `{code}`/`{noformat}` block, makes them words. So code spans escape
-   `[` and `]`. An agent's `@name` becomes `[~name]` only for the speaker or a user
+   `[` and `]`, and `~` too (`{{a ~b~ c}}` renders a subscript; `\~` shows a plain `~`). An agent's `@name` becomes `[~name]` only for the speaker or a user
    `GET /rest/api/2/user` finds (a person already mentioned in the issue is such a user); a name that
    cannot be read surely (a backslash, entity, `<`, invisible character or other formatting joined to
    it, or a place inside a link label) stays words. A stray `[~x]` the agent typed is escaped.

@@ -7,7 +7,8 @@
 //!
 //! - `\\` is a line break, so a backslash the agent wrote gets a zero-width space after it and
 //!   never joins one written here (`\\{color:red}` runs the macro);
-//! - `{{monospace}}` still resolves `[~name]` and `!image!`, so those are escaped in code spans;
+//! - `{{monospace}}` still resolves `[~name]`, `!image!` and `~subscript~`, so those are escaped
+//!   in code spans;
 //! - a `{code}` or `{noformat}` block ends at the first of either, and a `{quote}` ends at the
 //!   first `{quote}`, even inside code, so none of them can be written inside a block.
 //!
@@ -653,7 +654,7 @@ impl Writer<'_> {
         for (i, &c) in chars.iter().enumerate() {
             // The last character is followed by the closing braces.
             let image = c == '!' && chars.get(i + 1).is_none_or(|n| !n.is_whitespace());
-            if matches!(c, '{' | '}' | '[' | ']') || image || (c == '|' && around.table) {
+            if matches!(c, '{' | '}' | '[' | ']' | '~') || image || (c == '|' && around.table) {
                 body.push('\\');
             }
             body.push(c);
