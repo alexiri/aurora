@@ -1213,17 +1213,21 @@ existing `model_roles.rs`; `crates/aurora-db/tests/` the v2 migration; `services
 and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipeline.rs` for the LLM connection header;
 `web/tests/model-levels.test.tsx` and the mocked Playwright journey.)
 - **Save** (C-1207): every 422 of C-1207 with its `field`; a level on the default key and one on another key in one PATCH;
-  `custom` with and without a `subagent` level, in one PATCH and in two; null clears and turns `custom` into `inherit`; a
-  v1 body is `model_roles_invalid`; the harness's lack of roles does not refuse a save.
+  null clears; a v1 body and a `subagent` member are `model_roles_invalid`; `subagent_model` keeps its four values and
+  follows its size's key; the harness's lack of roles does not refuse a save.
 - **Selection** (C-1208): resolution order (agent level, endpoint role on the default key, none); prefixes (slug, the
   32-character cut, `key` for an empty slug, `-2` for a repeat, a collision with a default-key id); each drop reason with
-  one notice and the stored value rewritten; a level on a Bedrock or Vertex default refused and dropped; routes absent for
-  `codex` and `pi`, and for a boot without `model_router` (the levels left out with the restart notice, nothing dropped);
-  `harness.env` carries only default-key levels; readiness (C-1209) equals the dispatcher's choice; the eval
-  fingerprint and the Models line show harness ids.
+  one notice and the stored value rewritten; a level on a Bedrock or Vertex default refused and dropped;
+  `default_secret_id` on every turn to a boot with `model_router` (a single-key agent, `codex` and `pi` included) and on
+  none to a boot without it (the other-key levels left out with the restart notice, nothing dropped); no routes for
+  `codex` and `pi`; `harness.env` carries only default-key levels; readiness (C-1209) equals the dispatcher's choice;
+  the Models line (agent-facing) shows harness ids, the eval fingerprint `{ model, key }` with real ids.
+- **Transparent** (D-528(p)): no response text, notice, error message or audit summary of these routes contains
+  "router" (a grep test over the API's user-facing strings and the web's copy); turn views, usage and the request log
+  carry real ids only; a notice names the size, the model and the key.
 - **Migration** (`20261201000303`): a v1 row with a workspace and an organization key on its endpoint takes the workspace
-  key; one with two organization keys takes the oldest; one with none becomes null; the new CHECKs refuse each malformed
-  v2 shape and a `custom` without a `subagent` level.
+  key; one with two organization keys takes the oldest; one with none becomes null; `subagent_model` untouched; the new
+  CHECK refuses each malformed v2 shape and a `subagent` member.
 - **Listing** (C-1210): the default key first, only keys that serve the turn dialect, allowed models only, the harness ids,
   a failed listing as `error` beside working groups, `dialect: null` with no default.
 - **Usage** (C-1211, SEC-182 (3)): a prefixed entry stored with the real id and its key's provider and endpoint in
@@ -1234,9 +1238,19 @@ and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipel
   contact, the connection header set and a client one removed, the response's model field restored only on routed
   requests (JSON and each dialect's SSE event), a long SSE line untouched, keep-alive across two requests, a cancelled
   client cancelling the upstream, the table swapped at `turn.deliver`, no body or header value in a TRACE capture.
-- **Adapters** (C-1213): golden configs for `claude-code`, `goose` and `opencode` with a router (the base URL, harness ids,
-  `CLAUDE_CODE_SUBAGENT_MODEL` with a harness id, an `anthropic` default with a router), and unchanged goldens without one.
-- **Conformance** (`12 §Harness interface`, router cases): each adapter that maps roles against two mock upstreams.
+- **Single key through the router** (D-528(d), as fully as the mixed case): for every adapter, a single-key turn with a
+  table holding only the default: ids unchanged, the default key's connection header on every request, streaming byte
+  for byte, tool calls, usage equal to the direct path's, an upstream 401/429/529 and a mid-stream error reaching the
+  harness unchanged and classified as before, the harness's own retries each routed again and nothing retried by the
+  router, `GET /v1/models` and `count_tokens` forwarded.
+- **Router failure** (C-1212, SEC-182 (6)): a bind failure, a client build failure and a router task that dies mid-turn
+  each end the turn `model_connection_unavailable`; in each, a capture proves no request left the sandbox by any other
+  path and the harness was never started with the endpoint's own base URL; the next turn starts a new router.
+- **Adapters** (C-1213): golden configs for every adapter with a router (the base URL, harness ids, an `anthropic` default
+  with a router; `CLAUDE_CODE_SUBAGENT_MODEL` still the alias), and today's goldens for a turn without
+  `default_secret_id`.
+- **Conformance** (`12 §Harness interface`, router cases): every adapter's existing cases through the router, the
+  router-failure case, and each adapter that maps roles against two mock upstreams.
   **Live** (env-gated `AURORA_LIVE_MODELMIX=1`, a LiteLLM key and an Anthropic key): Large from one key, Medium and Small
   from the other, a subagent and background requests; `request_log.llm_model` holds real ids and each request's
   connection is its level's key.
@@ -1247,8 +1261,9 @@ and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipel
   `count_tokens` answered 404 and Claude Code going on; `GET /v1/models` reshaped; the setting off makes the key
   `no_shared_dialect` and drops its levels; translated keys after native ones; readiness and the listing say
   `translated`; conformance per (harness, target) pair, live where a key exists.
-- **Dashboard** (P6-MIX-3): the grouped selects, "<key name> · <model>", the default key marked, a failed group, the
-  fourth select for "A model of its own…", each 422 at its size, the readiness lines and reasons, both themes, 390 px,
+- **Dashboard** (P6-MIX-3): the grouped selects, "<key name> · <model>", the default key marked, a failed group, **Subagents
+  use** unchanged, each 422 at its size in size-key-model words, the readiness lines and reasons, the
+  `model_connection_unavailable` copy, no page text containing "router" and no prefixed id shown, both themes, 390 px,
   axe clean.
 
 ### Architecture guards (CI scripts)

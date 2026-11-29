@@ -50,16 +50,18 @@ Read first:
 
 ### 1. API (`services/aurora-api`)
 - `hosted.model_translation` (default true): config key, Helm `config.hosted.model_translation` (`23`), the instance
-  setting in the `agents` section with label and help ("Translate between AI formats" / "Lets an agent use a key whose
-  AI service speaks another format than its program. Some features, such as prompt caching, are lost."), the settings
-  guards (`scripts/guards/settings-chart.sh`, `helm-values-docs.sh`).
+  setting in the `agents` section with label and help ("Use keys that speak another API format" / "Lets an agent use a
+  key whose AI service speaks another format than its program. Some features, such as prompt caching, are lost."), the
+  settings guards (`scripts/guards/settings-chart.sh`, `helm-values-docs.sh`). Like every text of this feature it names
+  the key and its models, never the component that translates (D-528(p)).
 - Selection (C-1214): translated usability in `key_reason`; translated keys after native ones in the dispatcher's order;
   the upstream dialect order; Bedrock/Vertex excluded; levels on translated keys allowed; a translated default with
   `ModelChoice.upstream_dialect`; route `dialect` the endpoint's.
 - Readiness and listing: `KeyReadiness.translated`, `default.translated`, `warnings` `translated`, `RoleView.warning`
   `translated`, C-1210 groups with `translated: true` after the native ones.
-- Routes are sent for a translated default to any harness (not only harnesses with roles), still only to a boot that
-  reported `model_router`.
+- A translated default works for any harness (`codex` and `pi` included), since every turn on a computer that reports
+  `model_router` already goes through the router (D-528(d)); a computer without it gets no translated key: such a key
+  stays `no_shared_dialect` for that turn, with the restart notice of C-1208.
 - OpenAPI and `schema.d.ts` regenerated (P6-MIX-3 already renders the flag).
 
 ### 2. The router (`services/aurora-supervisor/src/router/`)
@@ -80,7 +82,6 @@ Read first:
 - The response model rewrite of P6-MIX-2 also applies to translated responses.
 - `aurora-llm::classify` accepts every provider family's error types whatever the provider argument (a translated
   `insufficient_quota` stays `provider_quota`); extend its table and tests, do not special-case the router.
-- Every adapter reports `model_router` (a translated default can reach `codex` and `pi`).
 
 ### 3. The crate
 `switchyard-translation = "=0.4.0"` (or the newest release when you start, after re-checking the stream API above and
@@ -124,7 +125,7 @@ Security review with an Opus reviewer before merge, against SEC-182 (5) and (2).
 ## Placement
 - **Fourth**, size **M–L**. One Sonnet lane (`rust-developer`).
 - **Depends on**: P6-MIX-1, P6-MIX-2 and P6-MIX-3 merged (Part 2 after Part 1, D-468(g)).
-- **Owns**: `services/aurora-supervisor/src/router/translate.rs` (new), `router/sse.rs`, the adapters' ready capabilities;
+- **Owns**: `services/aurora-supervisor/src/router/translate.rs` (new), `router/sse.rs`;
   `services/aurora-supervisor/Cargo.toml` and `Cargo.lock` (the crate); `crates/aurora-llm` (`classify` table);
   `services/aurora-api/src/domains/hosted/{model.rs, dto.rs}` (translated usability, readiness, listing); the
   `hosted.model_translation` setting (config, settings registry, Helm values and `23`); OpenAPI and `schema.d.ts`;

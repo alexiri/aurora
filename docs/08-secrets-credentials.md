@@ -697,9 +697,11 @@ one. Like all credentials, LLM secrets are used only when granted.
   (§Model roles) name the other models on the same endpoint. The dashboard calls this field "Default
   model". The API field names do not change.
   (phase 6, P6-MODELMIX, D-468, D-528, C-1208) The key this selection chose is the turn's **default key**. A
-  model level may name another granted key (§Model roles); its requests then go through the conversation's
-  model router (`12 §Model router`), whose route table the API computes for each turn. The keys are still
-  chosen only by the API and added only by the gateway.
+  model level may name another granted key (§Model roles). Every turn on a computer that reports `model_router`
+  goes through the conversation's model router (`12 §Model router`, D-528(d)), single-key agents included; the
+  router names the key of each request (the default key unless a level routes elsewhere) from the table the API
+  computes for each turn. A computer on an older image keeps the direct path until its image is new. The keys are
+  still chosen only by the API and added only by the gateway.
 - Only **usable** keys count: granted, `active`, admitted by governance, and
   (where the endpoint has a key-origin rule) with a verified origin that still
   matches the effective rule (§11).
@@ -807,11 +809,16 @@ harness's own aliases (`12 §Harness interface`). Roles never name another endpo
 process has one base URL.
 
 (phase 6, P6-MODELMIX, D-468, D-528, C-1207..C-1211; amends D-303) **A level names a key and a model; one
-router per conversation.** The agent's levels (`large`, `medium`, `small`, and `subagent` when
-`subagent_model = custom`) are `agents.model_roles` v2 = `{ <level>?: { secret_id, model } }`: a granted LLM key
-of the agent and one of that key's models, on any endpoint whose dialect is the turn dialect. This replaces the
-stamped `{ endpoint_id, … }` of source 1 below; sources 2 and 3 are unchanged, and the operator's endpoint roles
-stay single-endpoint (D-468(e2)).
+router per conversation.** The agent's levels (`large`, `medium`, `small`) are `agents.model_roles` v2 =
+`{ <level>?: { secret_id, model } }`: a granted LLM key of the agent and one of that key's models, on any endpoint
+whose dialect is the turn dialect. This replaces the stamped `{ endpoint_id, … }` of source 1 below; sources 2 and 3
+are unchanged, and the operator's endpoint roles stay single-endpoint (D-468(e2)). A key and a model come only
+through the three sizes: the subagent default still points at a size (D-528(c), narrowing D-468(b)).
+
+- **One path.** Every turn on a computer that reports `model_router` goes through the router, whether or not the
+  agent mixes keys (D-528(d)); a router that cannot start fails the turn (`model_connection_unavailable`) and never
+  falls back to the direct path, which would leave the key to the gateway's precedence. Computers on older images
+  keep the direct path until their image is new.
 
 - **Ids.** A model of the default key keeps its real id. A model of another key is `<prefix>:<real id>` for the
   harness, where `<prefix>` is a slug of the key's name, unique among the turn's routes (C-1208). The router looks
@@ -849,8 +856,7 @@ stay single-endpoint (D-468(e2)).
   `small`. It becomes `ModelChoice.subagent_role` when it names a role that resolved, or any role on an
   `anthropic` endpoint. Otherwise it is omitted, with `subagent_warning`. The harness uses it for
   subagents whose definition names no model (`12 §Adapter claude-code`). (phase 6, P6-MODELMIX, D-528(c))
-  `custom` uses the agent's `subagent` level, a key and a model of its own, sent as `ModelChoice.subagent_model`
-  (a harness id); when that level is dropped the value becomes `inherit`.
+  Unchanged: subagents use a size, and so that size's key; they have no key of their own.
 - **Model metadata.** `llm.endpoints[].model_info` = `{ "<model id>": { context_window?, capabilities? }
   }`, at most `MODEL_INFO_MAX` entries. It describes models the harness cannot recognise by id, such as a
   GLM model behind LiteLLM. `capabilities` ⊆ `effort`, `thinking`, `adaptive_thinking`,

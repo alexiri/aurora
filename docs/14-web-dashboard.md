@@ -2085,15 +2085,21 @@ structure for every level". Members don't see Manage, D-508(e).)
     as the label, the default key first and marked "(default key)"), plus "Use the endpoint's setting
     (<model> | none)" as before. An option of another key reads "<key name> · <model>"; the value saved
     is `{ secret_id, model }`. A group whose listing failed shows one disabled option "Couldn't list this
-    key's models". **Subagents use** gains "A model of its own…", which shows a fourth select of the same
-    grouped list (the `subagent` level, `subagent_model = custom`). The default model select is unchanged.
-    Under a size whose key is not the default key, a quiet line says "Sent through this agent's computer
-    to <key name>." (P6-MIX-4) A key reached only through translation is listed after the others, its
-    options marked "(translated)", with the inline `Notice` "Translated between AI formats. Some features,
-    such as prompt caching, are lost, which can cost more." The 422s of C-1207 show at the size they
-    name. Access › Model readiness names each size's key ("Strongest model: claude-opus-4-5 from the
-    key personal"), the default key, a dropped size's reason in words and the `translated` warning. No
-    new primitive; both themes; no horizontal scroll at 390 px (the select may wrap its label).
+    key's models". **Subagents use** is unchanged ("Same as the default", or one of the three sizes, and so
+    that size's key, D-528(c)). The default model select is unchanged.
+    **Transparent (owner, D-528(p)):** the person picks a key and a model per size and sees nothing else.
+    No text on any page, readiness line, error, notice or audit summary names the component that carries
+    the requests, and the person never sees an internal prefixed id: every model is shown by its real
+    name with its key's name. Errors and readiness speak of sizes, keys and models, for example "Everyday
+    model's key (Team LiteLLM) was refused by its AI service: <reason>" or "Everyday model needs a key that
+    can serve claude-sonnet-4-5". (P6-MIX-4) A key whose models are reached through another API format is
+    listed after the others, its options marked "(other format)", with the inline `Notice` "This key's models
+    are reached through a different API format. Some features, such as prompt caching, are lost, so long
+    conversations can cost more." The 422s of C-1207 show at the size they name. Access › Model readiness
+    names each size's key ("Strongest model: claude-opus-4-5, from the key personal"), the default key, a
+    dropped size's reason in words and the other-format note. The turn error `model_connection_unavailable`
+    reads "<Agent>'s computer couldn't reach its AI models. Restart the computer." with the Restart action.
+    No new primitive; both themes; no horizontal scroll at 390 px (the select may wrap its label).
   - **Access** — (phase 4, P4-GRANTS) for an app whose manifest is `custom_only` the grant
     form has no "Full access" option, shows "This app only supports custom access: choose
     the tools the agent may use" and starts with every tool on *block*; an app with

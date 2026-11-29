@@ -251,6 +251,23 @@ rules it loosens by exactly that slash variant (the request `/v1/users/` is now 
 (rare); the policy simulator shows the new answers. Rollback of a policy now needs the draft
 revision (`expect_revision`): custom API clients that call `…/policy/rollback` must send it.
 
+**(phase 6, P6-MODELMIX) Model router.** From this release every hosted agent's model traffic goes through a small
+router inside its sandbox (the supervisor's), which sends each request to the key the agent's settings chose for that
+model size, single-key agents included. Your users see no difference: they pick a key and a model for each size, and
+nothing on the dashboard names the router.
+- **Rollout.** A sandbox uses the router only once it runs the new image (its supervisor reports the capability). A
+  sandbox still on the old image keeps the direct path; model sizes set on a second key wait for its restart (the
+  agent's next turn says so). Restart agents after the image roll to put everyone on one path; nothing else is needed.
+- **What to watch.** `aurora_supervisor_model_router_requests_total` (in the sandbox's metrics) and the turn error
+  `model_connection_unavailable`, which means the router could not start or stopped; the turn fails rather than
+  sending the request another way. A restart of the agent's computer starts a new router. A rise across many agents
+  after an upgrade is a release defect: roll the sandbox image back (docs/15) and the agents return to the direct path
+  at their next boot.
+- **Rollback.** Rolling the API back below this release sends no router fields; sandboxes on the new image then run
+  as before. The `agents.model_roles` migration (`20261201000303`) rewrites the old shape and is not reversed by a
+  rollback: an older API reads the new shape as no sizes set, and its writes of sizes are refused by the new
+  constraint, until you roll forward (the default model still works).
+
 ## After the upgrade
 
 - `GET /v1/instance` returns the new `version`.

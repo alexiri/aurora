@@ -88,25 +88,34 @@ environment — to that conversation and turn.
 
 ### Model router (phase 6, P6-MODELMIX, P6-MIX-2, D-468, D-528, C-1212, C-1213, SEC-182)
 
-When a turn's `ModelChoice.routes` is non-empty (an agent level names a model of a key other than the default key,
-`08 §Model roles`), the supervisor runs a **model router** for that conversation: a loopback HTTP/1.1 listener on an
-ephemeral `127.0.0.1` port, beside the session's proxy port and dropped with it. The harness's base URL points at the
-router; every other conversation, and every agent whose levels all use its default key, keeps today's direct path. The
-sessions already have `NO_PROXY=localhost,127.0.0.1`, so the harness dials the router directly.
+**One path for every agent** (owner, 2026-11-29, D-528(d)). Every conversation session whose turn carries
+`ModelChoice.default_secret_id` runs a **model router**: a loopback HTTP/1.1 listener on an ephemeral `127.0.0.1` port,
+beside the session's proxy port and dropped with it. The API sends `default_secret_id` on every turn to a computer that
+reported `model_router`, whatever the harness and however many keys the agent uses, so a single-key agent goes through
+the router too (its table holds only the default). The harness's base URL points at the router. A computer on an older
+image reports no `model_router` and keeps today's direct path until its image is new. The sessions already have
+`NO_PROXY=localhost,127.0.0.1`, so the harness dials the router directly. The web terminal has no router and stays on
+the direct path with the default key's levels only.
 
 | Step | What the router does |
 |---|---|
 | 1 | Reads the body whole, up to `MODEL_ROUTER_BODY_MAX` (32 MiB, the Messages API's own limit); larger → 413. |
 | 2 | Reads the top-level `model` of a JSON object body and looks the **whole** id up in the turn's table (`<prefix>:<id>` for every id of each route's `models`). A hit → that route, `model` rewritten to the real id, every other top-level member byte for byte. A miss, no `model`, no body or a non-JSON body → the default key, unchanged (`GET /v1/models`, background requests, a full id an agent wrote). Two `model` members → 400. |
 | 3 | Forwards to the route's base URL (as the adapter renders it for that route) plus the request's path and query, **through the conversation's own proxy port** with the boot CA, so the request carries the turn credential, is attributed as today and meets every gateway check on the real model id. Removes hop-by-hop, `proxy-*` and every client `x-aurora-*` header, and sets `x-aurora-connection-id` to the route's key (the default's for the default), which the gateway's step 6 already honours for LLM keys. No redirects, no retries. |
-| 4 | Streams the response back with its status and headers. On a routed request only, puts the harness id back where the response names the real id it sent (a JSON body's `model`; per SSE `data:` line, the dialect's model field), so the harness's own per-model usage report keys by the id it asked for. Every other byte passes unchanged. |
+| 4 | Streams the response back with its status and headers; an upstream or gateway error reaches the harness as it came. On a request routed to another key only, puts the harness id back where the response names the real id it sent (a JSON body's `model`; per SSE `data:` line, the dialect's model field), so the harness's own per-model usage report keys by the id it asked for. Every other byte passes unchanged. |
 
 The router holds no credential (the harness sends placeholders and the gateway injects), logs no body, header value or
 model id, and is reachable only from inside the sandbox, like the proxy port it forwards through. A bug in it can break
 a turn; it cannot reveal a key or get around policy (SEC-182). The table is replaced at every `turn.deliver` before the
-session gets the turn. Its own refusals (413, 400, 502 `router_upstream_failed`) use the error shape of the harness's
-dialect so the adapters classify them. Each adapter that maps roles reports the capability `model_router` in
-`supervisor.ready`; the API sends routes only to such a boot (C-1208).
+session gets the turn. Its own refusals (413, 400, 502 `upstream_unreachable`) use the error shape of the harness's
+dialect so the adapters classify them. It retries nothing; the harness's own retries come back through it and are routed
+the same way. **Every adapter** reports the capability `model_router` in `supervisor.ready` (C-1208).
+
+**When the router fails.** A router that cannot start (bind, client or table error), or that stops during a turn, fails
+that turn with the terminal error `model_connection_unavailable` (the person reads "<Agent>'s computer couldn't reach
+its AI models. Restart the computer."), and is started again for the next turn. The supervisor **never** falls back to
+rendering the endpoint's own base URL for a turn that asked for the router: that path would leave the key to the
+gateway's precedence instead of the API's choice (SEC-182).
 
 **Translation** (Part 2, P6-MIX-4, C-1214). When a route's dialect is not the harness's, the router translates the
 request, the response and the stream between `anthropic_messages`, `openai_chat` and `openai_responses` with the pinned
@@ -302,8 +311,12 @@ terminal-event guarantee, abort, resume, steer refusal between turns, missed
 steer, answer rule, MCP tool round-trip, correction handling. It runs in CI
 against `fake`, and against `claude-code` when an LLM endpoint is configured
 (env-gated, through a real gateway).
-(phase 6, P6-MODELMIX, P6-MIX-2, P6-MIX-4) **Router cases.** Every adapter that maps roles runs a case with two
-mock upstreams of `aurora-testkit` standing for two keys: each level's request reaches its own upstream with the real
+(phase 6, P6-MODELMIX, P6-MIX-2, P6-MIX-4) **Router cases.** Since every turn on a new image goes through the router,
+**every adapter's existing conformance cases run through it** (the single-key case: real ids, the default key's
+connection header, streaming, tool calls, usage, upstream errors and the harness's own retries exactly as before), plus
+one case where the router cannot start (the turn ends `model_connection_unavailable`, and no request reaches the upstream
+by another path). Every adapter that maps roles also runs a case with two mock upstreams of `aurora-testkit` standing
+for two keys: each level's request reaches its own upstream with the real
 id and its `x-aurora-connection-id`; the default, an unknown id and `GET /v1/models` reach the default; a subagent
 definition naming a prefixed id reaches its key; the stream arrives byte for byte apart from the model field; the
 harness's usage report keys by the harness id. With Part 2, one case per (harness, target dialect) pair: streamed text,
@@ -401,11 +414,11 @@ adapters to it (the scripted `fake` harness declares both, as a test double).
   reach `roles.small` (seen in `request_log.llm_model`). Every value is re-checked against
   `MODEL_ID_PATTERN` (or as an integer, or the capability vocabulary) before it enters the environment
   (SEC-122). The adapter never writes `.claude/agents/`: subagent definitions are the agent's (D-302(d)).
-  (phase 6, P6-MODELMIX, C-1213) With routes, `ANTHROPIC_BASE_URL` is the router's address, also for an
-  `anthropic` default (which sets no base URL without one); the alias variables carry harness ids
-  (`<prefix>:<id>` for another key's model); `CLAUDE_CODE_SUBAGENT_MODEL` carries `ModelChoice.subagent_model`
-  (a harness id) when it is set. goose and opencode render the router the same way in their host and
-  `baseURL` settings. One function per adapter gives the base URL it renders for an endpoint in a dialect,
+  (phase 6, P6-MODELMIX, C-1213) With a router (every turn on a computer that reports `model_router`),
+  `ANTHROPIC_BASE_URL` is the router's address, also for an `anthropic` default (which sets no base URL
+  today); the alias variables carry harness ids (`<prefix>:<id>` for another key's model);
+  `CLAUDE_CODE_SUBAGENT_MODEL` stays the alias of `subagent_role`. goose, opencode, codex and pi render the
+  router the same way in their host, `baseURL` and `base_url` settings. One function per adapter gives the base URL it renders for an endpoint in a dialect,
   and the router builds each route's URL with that same function.
   *Verified against the pinned 2.1.319 binary (2026-11-17, strings of the native `claude`):* every variable
   above exists (`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`, their `_SUPPORTED_CAPABILITIES`,
