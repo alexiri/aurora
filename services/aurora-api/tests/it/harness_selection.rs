@@ -10,8 +10,14 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 async fn rig(enabled: &[&str]) -> Rig {
+    rig_of(enabled, true).await
+}
+
+/// The rig with `hosted.model_translation` set (P6-MIX-4).
+async fn rig_of(enabled: &[&str], translation: bool) -> Rig {
     let enabled: Vec<String> = enabled.iter().map(|s| (*s).to_owned()).collect();
     rig_with(move |c| {
+        c.hosted.model_translation = translation;
         c.governance.allowed_key_scopes = vec!["organization".into()];
         c.hosted.enabled_harnesses = enabled;
         c.hosted.allow_fake_harness = true;
@@ -487,7 +493,8 @@ async fn switch_is_refused_during_a_turn_with_409_and_changes_nothing() {
 
 #[tokio::test]
 async fn model_readiness_follows_the_harness_dialects_and_a_switch_drops_incompatible_overrides() {
-    let r = rig(&["claude-code", "codex"]).await;
+    // With translation off: what the harness's own formats reach.
+    let r = rig_of(&["claude-code", "codex"], false).await;
     let ck = owner(&r).await;
     let agent = hosted_agent(&r, "dial", "codex").await;
     grant_llm(&r, agent, "oai-chat", "k-chat").await;

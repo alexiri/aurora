@@ -513,6 +513,58 @@ async fn every_harness_reports_the_model_router_capability() {
     );
 }
 
+/// (P6-MIX-4, C-1214) The API sends a key in another format only to a computer that says it can
+/// translate.
+#[tokio::test]
+async fn every_harness_reports_the_model_translation_capability() {
+    let (_c, _log, _seen, ready) = start(Arc::default()).await;
+    assert!(
+        ready["harness"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(
+                aurora_protocol::runner::MODEL_TRANSLATION_CAPABILITY
+            )),
+        "{ready}"
+    );
+}
+
+/// (P6-MIX-4, C-1214, SEC-182 (5)) A translated default key: the gateway is sent an ordinary
+/// request of the endpoint's format, and the endpoint's own placeholders stay out of the harness,
+/// which is set up for its own format.
+#[tokio::test]
+async fn a_translated_default_reaches_the_gateway_in_the_endpoints_format() {
+    let (mut c, log, seen, _) = start(Arc::default()).await;
+    let mut m = single_key();
+    m["upstream_dialect"] = json!("openai_chat");
+    m["client_env"] = json!([
+        ["OPENAI_BASE_URL", "http://default.invalid/api/v1"],
+        ["OPENAI_API_KEY", "aurora-placeholder"]
+    ]);
+    // The stand-in's answer is no Chat answer, so the turn itself fails: what is asked is checked.
+    c.turn(&m, "m").await;
+    let starts = log.starts.lock().unwrap().clone();
+    assert_eq!(starts[0].model.client_env, [], "{:?}", starts[0].model);
+    assert_eq!(starts[0].model.dialect, "anthropic_messages");
+    assert!(
+        !starts[0].env.iter().any(|(k, _)| k.starts_with("OPENAI_")),
+        "{:?}",
+        starts[0].env
+    );
+    let got = seen.lock().unwrap().clone();
+    let (head, body) = &got[0];
+    let first = head.lines().next().unwrap_or_default();
+    assert!(
+        first.starts_with("POST ") && first.contains("/api/v1/chat/completions "),
+        "{head}"
+    );
+    assert_eq!(header(head, "authorization"), ["Bearer aurora-placeholder"]);
+    assert_eq!(header(head, "x-aurora-connection-id"), [DEFAULT_KEY]);
+    assert!(header(head, "anthropic-version").is_empty(), "{head}");
+    let body: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["model"], "m", "{body}");
+}
+
 #[tokio::test]
 async fn a_single_key_turn_reaches_the_gateway_through_the_router_with_the_turns_credential() {
     let (mut c, log, seen, _) = start(Arc::default()).await;
@@ -672,6 +724,17 @@ async fn a_value_that_is_not_inert_fails_the_turn_before_anything_is_started() {
     bad.push(m);
     let mut m = two_keys();
     m.as_object_mut().unwrap().remove("default_secret_id");
+    bad.push(m);
+    // (P6-MIX-4) The other format of the default key's endpoint: one of the three that can be
+    // translated, and only with the key it is the format of.
+    for dialect in ["anthropic_bedrock", "openai_chat\n", "x", ""] {
+        let mut m = single_key();
+        m["upstream_dialect"] = json!(dialect);
+        bad.push(m);
+    }
+    let mut m = single_key();
+    m.as_object_mut().unwrap().remove("default_secret_id");
+    m["upstream_dialect"] = json!("openai_chat");
     bad.push(m);
     for m in bad {
         let result = c.turn(&m, "m").await;

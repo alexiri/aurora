@@ -30,7 +30,17 @@ fn strs(v: &[&str]) -> Vec<String> {
 /// Endpoints: the rig's `anthropic`, a second anthropic one with an allow-list, and LiteLLM ones for
 /// each case. `aigw` (when given) is a wiremock LiteLLM that answers key listings.
 async fn rig_at(aigw: Option<String>) -> Rig {
+    rig_of(aigw, true).await
+}
+
+/// (P6-MIX-4) The rig with `hosted.model_translation` off: a key in another format is of no use.
+async fn rig_without_translation() -> Rig {
+    rig_of(None, false).await
+}
+
+async fn rig_of(aigw: Option<String>, translation: bool) -> Rig {
     let r = rig_with(move |c| {
+        c.hosted.model_translation = translation;
         c.governance.allowed_key_scopes = vec!["organization".into(), "workspace".into()];
         c.hosted.enabled_harnesses = strs(&["claude-code", "codex", "pi"]);
         c.hosted.allow_fake_harness = true;
@@ -274,7 +284,8 @@ async fn started(r: &Rig, lv: &Live, turn: &str) {
 
 #[tokio::test]
 async fn a_level_can_name_only_a_granted_usable_key() {
-    let r = rig().await;
+    // With translation off a key in another format is unusable; see the translation cases below.
+    let r = rig_without_translation().await;
     let ck = owner(&r).await;
     let a = agent(&r, "grants", "claude-code").await;
     key(&r, a, "Team", "team").await;
@@ -328,7 +339,8 @@ async fn a_level_can_name_only_a_granted_usable_key() {
 
 #[tokio::test]
 async fn the_dialect_the_model_and_the_id_collision_are_checked() {
-    let r = rig().await;
+    // With translation off a size needs a key in the turn's format.
+    let r = rig_without_translation().await;
     let ck = owner(&r).await;
     // `pi` speaks chat too, so the chat-only key is usable; it does not serve the turn dialect.
     let a = agent(&r, "dialect", "pi").await;
@@ -835,33 +847,28 @@ async fn the_fingerprint_names_the_real_model_and_the_key() {
 }
 
 /// The web terminal has no router: only the default key's sizes, and neither new field.
-#[tokio::test]
-async fn the_terminal_carries_only_default_key_sizes() {
-    let r = rig().await;
-    let (a, sb, boot) = crate::terminal::sandbox_on(&r, "term", "running").await;
+/// A `claude-code` agent with a running computer that reports the router and translation.
+async fn terminal_agent(r: &Rig, handle: &str) -> (Uuid, Uuid, Uuid) {
+    let (a, sb, boot) = crate::terminal::sandbox_on(r, handle, "running").await;
     sqlx::query("UPDATE agents SET harness = 'claude-code' WHERE id = $1")
         .bind(a)
         .execute(r.h.pool())
         .await
         .unwrap();
     sqlx::query(
-        "UPDATE sandboxes SET resource_profile =
-             '{\"harness\": {\"id\": \"claude-code\", \"capabilities\": [\"model_router\"]}}'
+        "UPDATE sandboxes SET resource_profile = '{\"harness\": {\"id\": \"claude-code\",
+             \"capabilities\": [\"model_router\", \"model_translation\"]}}'
          WHERE id = $1",
     )
     .bind(sb)
     .execute(r.h.pool())
     .await
     .unwrap();
-    let team = key(&r, a, "Team", "team").await;
-    let own = key(&r, a, "Personal Claude", "anthropic").await;
-    store(
-        &r,
-        a,
-        json!({"large": level(own, "claude-big"), "small": level(team, "m-small")}),
-        "large",
-    )
-    .await;
+    (a, sb, boot)
+}
+
+/// Opens a terminal of the agent's computer, and returns what the runner is told.
+async fn redeem_terminal(r: &Rig, a: Uuid, sb: Uuid, boot: Uuid) -> Value {
     let replica: Uuid = sqlx::query_scalar("SELECT id FROM runner_replicas LIMIT 1")
         .fetch_one(r.h.pool())
         .await
@@ -887,6 +894,23 @@ async fn the_terminal_carries_only_default_key_sizes() {
     .unwrap();
     let (s, v) = r.redeem(grant.expose(), replica).await;
     assert_eq!(s, 200, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn the_terminal_carries_only_default_key_sizes() {
+    let r = rig().await;
+    let (a, sb, boot) = terminal_agent(&r, "term").await;
+    let team = key(&r, a, "Team", "team").await;
+    let own = key(&r, a, "Personal Claude", "anthropic").await;
+    store(
+        &r,
+        a,
+        json!({"large": level(own, "claude-big"), "small": level(team, "m-small")}),
+        "large",
+    )
+    .await;
+    let v = redeem_terminal(&r, a, sb, boot).await;
     let choice = &v["models"]["claude_code"]["choice"];
     assert_eq!(choice["roles"], json!({"small": "m-small"}), "{v}");
     assert!(choice.get("routes").is_none(), "{v}");
@@ -953,6 +977,375 @@ async fn an_llm_key_granted_removed_or_changing_status_renders_the_home_again() 
         .await
         .unwrap();
     assert_eq!(generation().await, at, "a website secret");
+}
+
+// ---- Translation (P6-MIX-4, C-1214) ----
+
+/// A computer whose router also translates.
+const TRANSLATES: &[&str] = &["steer", "resume", "model_router", "model_translation"];
+
+/// A reply, notice or reason names neither the router nor what it does (D-528(p)). The field
+/// names `translated` and `model_translation` are the contract's own.
+fn unmentioned(v: &impl ToString) {
+    transparent(v);
+    let t = v.to_string().to_lowercase();
+    assert!(!t.contains("translat"), "{t}");
+}
+
+/// What the next queued turn of `a` came to after one pass of the dispatcher.
+async fn failed_with(r: &Rig, turn: &str) -> Option<String> {
+    let items = r.work().await;
+    assert!(
+        items.iter().all(|i| i["kind"] != "turn.deliver"),
+        "{items:?}"
+    );
+    let (status, error) = r.turn_status(turn).await;
+    assert_eq!(status, "failed");
+    error
+}
+
+fn env_names(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p[0].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn keys_in_another_format_come_after_every_key_in_the_agents_own() {
+    let r = rig().await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "order", "claude-code").await;
+    // LiteLLM is preferred and this key is the older one: a native key still comes first.
+    let chat = key(&r, a, "Chat only", "oai").await;
+    let own = key(&r, a, "Personal Claude", "anthropic").await;
+
+    let v = readiness(&r, &ck, a).await;
+    let keys: Vec<(String, bool, bool, Value)> = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            (
+                k["secret_id"].as_str().unwrap().to_owned(),
+                k["usable"].as_bool().unwrap(),
+                k["translated"].as_bool().unwrap(),
+                k["reason"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            (own.to_string(), true, false, Value::Null),
+            (chat.to_string(), true, true, Value::Null),
+        ],
+        "{v}"
+    );
+    assert_eq!(v["default"]["secret_id"], own.to_string(), "{v}");
+    assert_eq!(v["default"]["translated"], false, "{v}");
+    assert_eq!(v["warnings"], json!([]), "{v}");
+
+    let (s, v) = call(
+        &r,
+        &ck,
+        Method::GET,
+        &format!("/v1/agents/{a}/models/by-key"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    let groups: Vec<(String, bool)> = v["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["secret_id"].as_str().unwrap().to_owned(),
+                g["translated"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [(own.to_string(), false), (chat.to_string(), true)],
+        "{v}"
+    );
+    assert_eq!(v["dialect"], "anthropic_messages");
+}
+
+/// The turn dialect decides for a size: `pi` speaks chat, so a chat key can be its default as it
+/// is, but beside a Messages default a size on it is translated.
+#[tokio::test]
+async fn a_size_on_a_key_without_the_turns_format_is_saved_and_listed_as_translated() {
+    let r = rig().await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "turnfmt", "pi").await;
+    let own = key(&r, a, "Claude", "anthropic").await;
+    let chat = key(&r, a, "Chat only", "oai").await;
+    let (s, v) = patch(
+        &r,
+        &ck,
+        a,
+        json!({"model_endpoint_id": "anthropic", "model_id": "claude-test",
+               "model_roles": {"medium": level(chat, "m-oai")}}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    let v = readiness(&r, &ck, a).await;
+    assert_eq!(v["default"]["secret_id"], own.to_string(), "{v}");
+    assert_eq!(
+        v["default"]["roles"]["medium"]["warning"], "translated",
+        "{v}"
+    );
+    // The key itself is one `pi` can use as it is.
+    let k = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["secret_id"] == chat.to_string())
+        .unwrap();
+    assert_eq!(k["translated"], false, "{v}");
+    let (s, v) = call(
+        &r,
+        &ck,
+        Method::GET,
+        &format!("/v1/agents/{a}/models/by-key"),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["groups"][1]["secret_id"], chat.to_string(), "{v}");
+    assert_eq!(v["groups"][1]["translated"], true, "{v}");
+}
+
+#[tokio::test]
+async fn a_translated_default_goes_only_to_a_computer_that_translates() {
+    for (harness, endpoint, own, other, env) in [
+        (
+            "claude-code",
+            "oai",
+            "anthropic_messages",
+            "openai_chat",
+            "OPENAI_BASE_URL",
+        ),
+        (
+            "codex",
+            "anthropic",
+            "openai_responses",
+            "anthropic_messages",
+            "ANTHROPIC_BASE_URL",
+        ),
+    ] {
+        let r = rig().await;
+        let ck = owner(&r).await;
+        let a = agent(&r, "translated", harness).await;
+        let k = key(&r, a, "Other format", endpoint).await;
+        let v = readiness(&r, &ck, a).await;
+        assert_eq!(v["default"]["secret_id"], k.to_string(), "{v}");
+        assert_eq!(v["default"]["translated"], true, "{v}");
+        assert_eq!(v["warnings"], json!(["translated"]), "{v}");
+        assert_eq!(v["keys"][0]["translated"], true, "{v}");
+
+        // (The dispatcher's pass before any computer is started must not fail the turn.)
+        let (_lv, _) = r.boot_agent_with(a, TRANSLATES).await;
+        let turn = r.deliver().await;
+        let m = &turn["model"];
+        assert_eq!(m["dialect"], own, "{m}");
+        assert_eq!(m["upstream_dialect"], other, "{m}");
+        assert_eq!(m["default_secret_id"], k.to_string(), "{m}");
+        assert!(env_names(&m["client_env"]).contains(&env.to_owned()), "{m}");
+        assert!(
+            m["client_env"].to_string().contains("aurora-placeholder"),
+            "{m}"
+        );
+        let b = basis(&r, turn["turn_id"].as_str().unwrap()).await;
+        assert_eq!(b["routed"], true, "{b}");
+
+        // A router that cannot translate, and no router: as for any key in another format.
+        for caps in [ROUTER, OLD] {
+            let r = rig().await;
+            let a = agent(&r, "cannot", harness).await;
+            key(&r, a, "Other format", endpoint).await;
+            let (lv, _) = r.boot_agent_with(a, caps).await;
+            let turn: String = sqlx::query_scalar(
+                "SELECT id::text FROM turns WHERE conversation_id = $1 AND status <> 'done'
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(lv.conv)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+            assert_eq!(
+                failed_with(&r, &turn).await.as_deref(),
+                Some("no_model_key"),
+                "{harness} {caps:?}"
+            );
+            let said = format!("{:?}", r.events(lv.conv).await);
+            assert!(said.contains("no_shared_dialect"), "{said}");
+            unmentioned(&said.replace("no_shared_dialect", ""));
+        }
+    }
+}
+
+/// A computer that routes but cannot translate keeps the native default, and a size on a key in
+/// another format waits for the restart.
+#[tokio::test]
+async fn a_translated_size_gets_a_route_only_on_a_computer_that_translates() {
+    for caps in [TRANSLATES, ROUTER] {
+        let r = rig().await;
+        let ck = owner(&r).await;
+        let a = agent(&r, "sizes", "claude-code").await;
+        let team = key(&r, a, "Team", "team").await;
+        let chat = key(&r, a, "Chat only", "oai").await;
+        let roles = json!({"small": level(chat, "m-oai")});
+        store(&r, a, roles.clone(), "small").await;
+        let view = readiness(&r, &ck, a).await;
+        let small = &view["default"]["roles"]["small"];
+        assert_eq!(small["warning"], "translated", "{view}");
+        assert_eq!(small["harness_model_id"], "chat-only:m-oai", "{view}");
+        assert_eq!(view["default"]["translated"], false, "{view}");
+        assert_eq!(view["warnings"], json!([]), "{view}");
+        assert_eq!(view["default"]["roles_dropped"], json!([]), "{view}");
+
+        let (lv, home) = r.boot_agent_with(a, caps).await;
+        let turn = r.deliver().await;
+        let m = &turn["model"];
+        assert_eq!(m["default_secret_id"], team.to_string(), "{m}");
+        assert!(m.get("upstream_dialect").is_none(), "{m}");
+        if caps == TRANSLATES {
+            assert!(instructions(&home).contains("chat-only:m-oai"));
+            assert_eq!(m["roles"], json!({"small": "chat-only:m-oai"}), "{m}");
+            assert_eq!(m["subagent_role"], "small", "{m}");
+            let route = &m["routes"][0];
+            assert_eq!(route["secret_id"], chat.to_string(), "{m}");
+            assert_eq!(route["dialect"], "openai_chat", "{m}");
+            assert!(
+                env_names(&route["client_env"]).contains(&"OPENAI_BASE_URL".to_owned()),
+                "{m}"
+            );
+            assert!(notices(&r, &lv).await.is_empty());
+        } else {
+            assert!(!instructions(&home).contains("chat-only:"));
+            assert!(m.get("routes").is_none(), "{m}");
+            assert!(m.get("roles").is_none(), "{m}");
+            assert!(m.get("subagent_role").is_none(), "{m}");
+            let said = notices(&r, &lv).await;
+            assert_eq!(
+                said,
+                vec![
+                    "Fastest model (m-oai from Chat only) is used once sizes's computer restarts."
+                        .to_owned()
+                ]
+            );
+            unmentioned(&turn["input"]["notices"]);
+        }
+        assert_eq!(stored(&r, a).await, Some(roles), "nothing is dropped");
+    }
+}
+
+#[tokio::test]
+async fn with_translation_off_such_a_key_is_unusable_again_and_its_sizes_are_dropped() {
+    let r = rig_without_translation().await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "off", "claude-code").await;
+    key(&r, a, "Team", "team").await;
+    let chat = key(&r, a, "Chat only", "oai").await;
+    store(&r, a, json!({"small": level(chat, "m-oai")}), "inherit").await;
+    let v = readiness(&r, &ck, a).await;
+    let k = v["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["secret_id"] == chat.to_string())
+        .unwrap();
+    assert_eq!(
+        (&k["usable"], &k["reason"], &k["translated"]),
+        (&json!(false), &json!("no_shared_dialect"), &json!(false)),
+        "{v}"
+    );
+    assert_eq!(
+        v["default"]["roles_dropped_reasons"],
+        json!({"small": "no_shared_dialect"}),
+        "{v}"
+    );
+    let (lv, _) = r.boot_agent_with(a, TRANSLATES).await;
+    let turn = r.deliver().await;
+    assert!(turn["model"].get("routes").is_none(), "{turn}");
+    assert_eq!(stored(&r, a).await, None);
+    assert_eq!(notices(&r, &lv).await.len(), 1);
+
+    // As a default it is no key at all, whatever the computer can do.
+    let b = agent(&r, "offonly", "claude-code").await;
+    key(&r, b, "Chat only default", "oai").await;
+    assert_eq!(readiness(&r, &ck, b).await["default"], Value::Null);
+}
+
+#[tokio::test]
+async fn an_override_on_a_translated_key_is_used_where_it_can_be_reached() {
+    let r = rig().await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "override", "claude-code").await;
+    key(&r, a, "Personal Claude", "anthropic").await;
+    let chat = key(&r, a, "Chat only", "oai").await;
+    let (s, v) = patch(
+        &r,
+        &ck,
+        a,
+        json!({"model_endpoint_id": "oai", "model_id": "m-chosen"}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    let v = readiness(&r, &ck, a).await;
+    assert_eq!(v["default"]["secret_id"], chat.to_string(), "{v}");
+    assert_eq!(v["default"]["source"], "override", "{v}");
+    assert_eq!(v["default"]["translated"], true, "{v}");
+    r.boot_agent_with(a, TRANSLATES).await;
+    let turn = r.deliver().await;
+    assert_eq!(turn["model"]["model"], "m-chosen", "{turn}");
+    assert_eq!(turn["model"]["upstream_dialect"], "openai_chat", "{turn}");
+}
+
+/// Bedrock and Vertex name the model in the address: neither side of a translation.
+#[tokio::test]
+async fn the_cloud_formats_are_never_translated() {
+    let r = rig().await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "cloudkey", "codex").await;
+    key(&r, a, "Bedrock gateway", "bed").await;
+    let v = readiness(&r, &ck, a).await;
+    assert_eq!(v["keys"][0]["reason"], "no_shared_dialect", "{v}");
+    assert_eq!(v["keys"][0]["translated"], false, "{v}");
+    assert_eq!(v["default"], Value::Null, "{v}");
+
+    let b = agent(&r, "cloudturn", "claude-code").await;
+    key(&r, b, "Bedrock default", "bed").await;
+    let chat = key(&r, b, "Chat only", "oai").await;
+    let (s, v) = patch(
+        &r,
+        &ck,
+        b,
+        json!({"model_roles": {"small": level(chat, "m-oai")}}),
+    )
+    .await;
+    assert_eq!(
+        (s, code(&v)),
+        (422, Some("model_level_dialect_mismatch")),
+        "{v}"
+    );
+}
+
+/// The terminal's harness talks to the gateway itself, so a key in another format is none to it.
+#[tokio::test]
+async fn the_terminal_is_given_no_translated_key() {
+    let r = rig().await;
+    let (a, sb, boot) = terminal_agent(&r, "termtr").await;
+    key(&r, a, "Chat only", "oai").await;
+    let v = redeem_terminal(&r, a, sb, boot).await;
+    let claude = &v["models"]["claude_code"];
+    assert_eq!(claude["unavailable"], "no_key", "{v}");
+    assert!(claude.get("choice").is_none_or(Value::is_null), "{v}");
 }
 
 // ---- Usage (C-1211) ----
@@ -1364,15 +1757,19 @@ async fn the_listing_groups_each_usable_keys_models_default_first() {
     let a = agent(&r, "listing", "claude-code").await;
     let first = real_key(&r, &ck, a, "Alpha", "sk-a").await;
     let second = real_key(&r, &ck, a, "Beta", "sk-b").await;
-    // Not in the listing: a key that serves another format, and one that cannot be used.
-    key(&r, a, "Chat only", "oai").await;
+    // A key in another format comes after every other, marked; one whose listing cannot be read
+    // is listed with its error.
+    let chat = key(&r, a, "Chat only", "oai").await;
     let broken = key(&r, a, "Broken", "anthropic").await;
 
     let (s, v) = by_key(&r, &ck, a).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["dialect"], "anthropic_messages");
     let groups = v["groups"].as_array().unwrap();
-    assert_eq!(groups.len(), 3, "{v}");
+    assert_eq!(groups.len(), 4, "{v}");
+    assert_eq!(groups[3]["secret_id"], chat.to_string(), "{v}");
+    assert_eq!(groups[3]["translated"], true, "{v}");
+    assert!(groups[..3].iter().all(|g| g["translated"] == false), "{v}");
     assert_eq!(
         groups[0],
         json!({"secret_id": first, "key_name": "Alpha", "scope": "workspace", "endpoint_id": "aigw",

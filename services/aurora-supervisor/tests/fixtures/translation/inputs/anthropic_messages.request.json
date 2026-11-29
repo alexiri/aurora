@@ -1,0 +1,24 @@
+{
+  "model": "the-model",
+  "max_tokens": 4096,
+  "stream": true,
+  "system": [
+    {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.319; cc_entrypoint=sdk-cli; cch=CANARY-cch;"},
+    {"type": "text", "text": "You are a helpful agent.", "cache_control": {"type": "ephemeral", "scope": "global"}}
+  ],
+  "metadata": {"user_id": "{\"device_id\":\"CANARY-device\",\"account_uuid\":\"CANARY-account\",\"session_id\":\"CANARY-session\"}"},
+  "diagnostics": {"previous_message_id": "CANARY-diagnostics"},
+  "context_management": {"edits": [{"type": "clear_thinking_20251015"}]},
+  "service_tier": "auto",
+  "messages": [
+    {"role": "user", "content": [{"type": "text", "text": "List the files.", "cache_control": {"type": "ephemeral"}}]},
+    {"role": "assistant", "content": [
+      {"type": "text", "text": "I will look."},
+      {"type": "tool_use", "id": "toolu_01", "name": "Bash", "input": {"command": "ls"}}
+    ]},
+    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "README.md"}]}
+  ],
+  "tools": [
+    {"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}
+  ]
+}

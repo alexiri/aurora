@@ -1,0 +1,35 @@
+{
+  "id": "msg_01",
+  "object": "chat.completion",
+  "created": 0,
+  "model": "the-model",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Reading it.",
+        "tool_calls": [
+          {
+            "id": "toolu_02",
+            "type": "function",
+            "function": {
+              "name": "Bash",
+              "arguments": "{\"command\":\"cat README.md\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 160,
+    "completion_tokens": 30,
+    "total_tokens": 190,
+    "prompt_tokens_details": {
+      "cached_tokens": 40,
+      "cache_write_tokens": 0
+    }
+  }
+}

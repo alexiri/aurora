@@ -48,6 +48,10 @@ updates:
       # P4-SSH-1: a hand-pinned pre-release (`=0.7.0-rc.12`) that russh pins as well; both move together
       # to the final 0.7.0 by hand (docs/ops/dependencies.md).
       - dependency-name: ssh-key
+      # P6-MIX-4: the model router's translation crate (`=0.4.0`) and its protocol crate. Pre-1.0 with
+      # an API that moves between minors: upgraded only by a brief (docs/ops/dependencies.md).
+      - dependency-name: switchyard-translation
+      - dependency-name: switchyard-protocol
 
   # --- Rust: standalone hook guests of the built-in plugins (own Cargo.lock and [workspace]) ----
   # Each ships inside a signed built-in package (D-77); one PR per hook crate keeps the review small.

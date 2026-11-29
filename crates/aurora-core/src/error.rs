@@ -46,7 +46,9 @@ pub struct ApiError {
     status: StatusCode,
     code: String,
     message: String,
-    details: Option<Value>,
+    /// Boxed: a `Value` is large (an order-preserving map, D-530), and this error is returned
+    /// everywhere.
+    details: Option<Box<Value>>,
     retry_after_secs: Option<u64>,
 }
 
@@ -69,7 +71,7 @@ impl Serialize for ApiError {
             error: Body {
                 code: &self.code,
                 message: &self.message,
-                details: self.details.as_ref(),
+                details: self.details(),
             },
         }
         .serialize(s)
@@ -116,7 +118,7 @@ impl ApiError {
 
     #[must_use]
     pub fn with_details(mut self, details: Value) -> Self {
-        self.details = Some(details);
+        self.details = Some(Box::new(details));
         self
     }
 
@@ -137,7 +139,7 @@ impl ApiError {
         &self.message
     }
     pub fn details(&self) -> Option<&Value> {
-        self.details.as_ref()
+        self.details.as_deref()
     }
     pub fn retry_after_secs(&self) -> Option<u64> {
         self.retry_after_secs

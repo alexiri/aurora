@@ -1,89 +1,88 @@
 ---
 source: crates/aurora-registry/tests/it/agent_api_json.rs
-assertion_line: 121
 expression: "api(None, &a)"
 ---
 {
-  "accounts": [
-    {
-      "base_path": null,
-      "base_url": "https://api.example.test",
-      "connection_id": "c_1",
-      "grant": "full",
-      "label": "Label c_1",
-      "letter": "A"
-    }
-  ],
+  "format": "aurora.app-api/1",
   "app": {
     "id": "demo-app",
     "name": "Demo app",
     "version": "1.2.3"
   },
-  "format": "aurora.app-api/1",
-  "operations": [
+  "accounts": [
     {
-      "access": {
-        "A": "allowed"
-      },
-      "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "list_things",
-      "items": null,
-      "method": "GET",
-      "notes": null,
-      "pagination": null,
-      "params": [],
-      "path": "/v1/things",
-      "project": null,
-      "source": "catalogue",
-      "summary": "List things",
-      "tags": [],
-      "tool": "list_things"
-    },
-    {
-      "access": {
-        "A": "allowed"
-      },
-      "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "get_thing",
-      "items": null,
-      "method": "GET",
-      "notes": null,
-      "pagination": null,
-      "params": [],
-      "path": "/v1/things/*",
-      "project": null,
-      "source": "catalogue",
-      "summary": "Get a thing",
-      "tags": [],
-      "tool": "get_thing"
-    },
-    {
-      "access": {
-        "A": "allowed"
-      },
-      "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "make_thing",
-      "items": null,
-      "method": "POST",
-      "notes": null,
-      "pagination": null,
-      "params": [],
-      "path": "/v1/things",
-      "project": null,
-      "source": "catalogue",
-      "summary": "Make a thing",
-      "tags": [],
-      "tool": "make_thing"
+      "letter": "A",
+      "connection_id": "c_1",
+      "label": "Label c_1",
+      "base_url": "https://api.example.test",
+      "base_path": null,
+      "grant": "full"
     }
   ],
-  "recipes": [],
+  "operations": [
+    {
+      "id": "list_things",
+      "method": "GET",
+      "path": "/v1/things",
+      "host": "api.example.test",
+      "summary": "List things",
+      "tags": [],
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "list_things",
+      "access": {
+        "A": "allowed"
+      },
+      "account": null,
+      "notes": null,
+      "source": "catalogue"
+    },
+    {
+      "id": "get_thing",
+      "method": "GET",
+      "path": "/v1/things/*",
+      "host": "api.example.test",
+      "summary": "Get a thing",
+      "tags": [],
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "get_thing",
+      "access": {
+        "A": "allowed"
+      },
+      "account": null,
+      "notes": null,
+      "source": "catalogue"
+    },
+    {
+      "id": "make_thing",
+      "method": "POST",
+      "path": "/v1/things",
+      "host": "api.example.test",
+      "summary": "Make a thing",
+      "tags": [],
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "make_thing",
+      "access": {
+        "A": "allowed"
+      },
+      "account": null,
+      "notes": null,
+      "source": "catalogue"
+    }
+  ],
   "skills": [],
+  "recipes": [],
   "untooled": {
     "A": "allowed"
   }

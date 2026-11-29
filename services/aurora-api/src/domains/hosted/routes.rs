@@ -750,6 +750,7 @@ async fn model_readiness(
             source: d.source.as_str().to_owned(),
             secret_id: key.secret.id,
             key_name: key.secret.name.clone(),
+            translated: key.upstream.is_some(),
             roles: super::dto::RolesView {
                 large: RoleView::of(&rr.roles[0], &r),
                 medium: RoleView::of(&rr.roles[1], &r),
@@ -793,18 +794,21 @@ async fn model_readiness(
                 provider: k.secret.llm_provider.clone(),
                 usable: k.reason.is_none(),
                 reason: k.reason.map(|r| r.as_str().to_owned()),
+                translated: k.upstream.is_some(),
             })
             .collect(),
-        default,
-        override_dropped: r.override_dropped.is_some(),
+        // (C-1214) Said when the model the next turn uses is reached through translation.
         warnings: [
             (r.default_not_served, "default_model_not_served"),
             (r.override_not_served, "override_not_served"),
+            (default.as_ref().is_some_and(|d| d.translated), "translated"),
         ]
         .into_iter()
         .filter(|(on, _)| *on)
         .map(|(_, w)| w.to_owned())
         .collect(),
+        default,
+        override_dropped: r.override_dropped.is_some(),
     }))
 }
 
@@ -908,7 +912,7 @@ async fn list_models_by_key(
                 provider: ep.provider.clone(),
                 default_key: g.default_key,
                 prefix: g.prefix,
-                translated: false,
+                translated: g.translated,
                 items,
                 error,
             })

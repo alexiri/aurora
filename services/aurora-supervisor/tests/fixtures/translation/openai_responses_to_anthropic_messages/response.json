@@ -1,0 +1,44 @@
+{
+  "id": "msg_01",
+  "object": "response",
+  "created_at": 0,
+  "model": "the-model",
+  "status": "completed",
+  "incomplete_details": null,
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_switchyard",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Reading it.",
+          "annotations": []
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "toolu_02",
+      "name": "Bash",
+      "arguments": "{\"command\": \"cat README.md\"}"
+    }
+  ],
+  "usage": {
+    "input_tokens": 160,
+    "output_tokens": 30,
+    "total_tokens": 190,
+    "input_tokens_details": {
+      "cached_tokens": 40,
+      "cache_write_tokens": 0
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  },
+  "parallel_tool_calls": true,
+  "tool_choice": "auto",
+  "tools": []
+}

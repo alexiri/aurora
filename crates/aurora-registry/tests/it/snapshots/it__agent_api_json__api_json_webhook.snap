@@ -1,47 +1,61 @@
 ---
 source: crates/aurora-registry/tests/it/agent_api_json.rs
-assertion_line: 242
 expression: "api(None, &a)"
 ---
 {
-  "accounts": [
-    {
-      "base_path": null,
-      "base_url": "https://c_1.link.aurora.internal",
-      "connection_id": "c_1",
-      "grant": "full",
-      "label": "Label c_1",
-      "letter": "A"
-    }
-  ],
+  "format": "aurora.app-api/1",
   "app": {
     "id": "demo-app",
     "name": "Demo app",
     "version": "1.2.3"
   },
-  "format": "aurora.app-api/1",
+  "accounts": [
+    {
+      "letter": "A",
+      "connection_id": "c_1",
+      "label": "Label c_1",
+      "base_url": "https://c_1.link.aurora.internal",
+      "base_path": null,
+      "grant": "full"
+    }
+  ],
   "operations": [
     {
-      "access": {
-        "A": "allowed"
-      },
-      "account": "A",
+      "id": "send_ops_alerts",
+      "method": "POST",
+      "path": "/",
+      "host": "c_1.link.aurora.internal",
+      "summary": "Ops alerts — Deploy results.",
+      "tags": [
+        "webhook"
+      ],
+      "params": [
+        {
+          "name": "X-Aurora-Dry-Run",
+          "in": "header",
+          "type": "string",
+          "description": "Check and show the body without sending",
+          "enum": [
+            "1"
+          ]
+        }
+      ],
       "body": {
         "content_type": "application/json",
         "fields": [
           {
-            "description": "The message; at most 200 characters",
             "name": "text",
             "required": true,
-            "type": "string"
+            "type": "string",
+            "description": "The message; at most 200 characters"
           },
           {
+            "name": "level",
+            "type": "string",
             "enum": [
               "info",
               "warn"
-            ],
-            "name": "level",
-            "type": "string"
+            ]
           },
           {
             "name": "count",
@@ -56,9 +70,9 @@ expression: "api(None, &a)"
             "type": "boolean"
           },
           {
-            "description": "at most 20 characters; at most 5 items",
             "name": "tags",
-            "type": "array"
+            "type": "array",
+            "description": "at most 20 characters; at most 5 items"
           },
           {
             "name": "card",
@@ -66,95 +80,80 @@ expression: "api(None, &a)"
           }
         ]
       },
-      "host": "c_1.link.aurora.internal",
-      "id": "send_ops_alerts",
-      "items": null,
-      "method": "POST",
-      "notes": "Deploy results. Second line.",
       "pagination": null,
-      "params": [
-        {
-          "description": "Check and show the body without sending",
-          "enum": [
-            "1"
-          ],
-          "in": "header",
-          "name": "X-Aurora-Dry-Run",
-          "type": "string"
-        }
-      ],
-      "path": "/",
+      "items": null,
       "project": null,
-      "source": "connection",
-      "summary": "Ops alerts — Deploy results.",
-      "tags": [
-        "webhook"
-      ],
-      "tool": "send"
-    },
-    {
+      "tool": "send",
       "access": {
         "A": "allowed"
       },
-      "account": null,
-      "body": null,
-      "host": "api.example.test",
+      "account": "A",
+      "notes": "Deploy results. Second line.",
+      "source": "connection"
+    },
+    {
       "id": "list_things",
-      "items": null,
       "method": "GET",
-      "notes": null,
-      "pagination": null,
-      "params": [],
       "path": "/v1/things",
-      "project": null,
-      "source": "catalogue",
+      "host": "api.example.test",
       "summary": "List things",
       "tags": [],
-      "tool": "list_things"
-    },
-    {
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "list_things",
       "access": {
         "A": "allowed"
       },
       "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "get_thing",
-      "items": null,
-      "method": "GET",
       "notes": null,
-      "pagination": null,
-      "params": [],
+      "source": "catalogue"
+    },
+    {
+      "id": "get_thing",
+      "method": "GET",
       "path": "/v1/things/*",
-      "project": null,
-      "source": "catalogue",
+      "host": "api.example.test",
       "summary": "Get a thing",
       "tags": [],
-      "tool": "get_thing"
-    },
-    {
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "get_thing",
       "access": {
         "A": "allowed"
       },
       "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "make_thing",
-      "items": null,
-      "method": "POST",
       "notes": null,
-      "pagination": null,
-      "params": [],
+      "source": "catalogue"
+    },
+    {
+      "id": "make_thing",
+      "method": "POST",
       "path": "/v1/things",
-      "project": null,
-      "source": "catalogue",
+      "host": "api.example.test",
       "summary": "Make a thing",
       "tags": [],
-      "tool": "make_thing"
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "make_thing",
+      "access": {
+        "A": "allowed"
+      },
+      "account": null,
+      "notes": null,
+      "source": "catalogue"
     }
   ],
-  "recipes": [],
   "skills": [],
+  "recipes": [],
   "untooled": {
     "A": "allowed"
   }

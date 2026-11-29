@@ -134,8 +134,10 @@ pub async fn sweep_no_model_key(
                 ),
             ))
         } else {
-            // Only the failure is read here: the turn's path changes neither.
-            let path = model::TurnPath::Direct;
+            // Only the failure is read here, before the turn's computer is known: the path that
+            // reaches the most keys, so an agent whose key needs translation is not failed before its
+            // computer starts (C-1214). The turn's own selection judges the computer it gets.
+            let path = model::TurnPath::Router { translates: true };
             model::select(s, tx, agent, a.org_id, a.workspace_id, &harness, path)
                 .await?
                 .failure()

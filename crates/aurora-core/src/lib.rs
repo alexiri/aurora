@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod canonical_json;
 pub mod cidr;
 pub mod dash_paths;
 pub mod error;

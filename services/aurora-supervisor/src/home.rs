@@ -938,7 +938,9 @@ impl HomeProjector {
             .filter(|t| !core_only || t.get("exposure").and_then(Value::as_str) == Some("core"))
             .collect();
         let mut h = Sha256::new();
-        h.update(serde_json::to_vec(&listed).ok()?);
+        // Sorted (D-530): the same tools in another member order are the same catalogue.
+        let listed_value = Value::Array(listed.iter().map(|t| (*t).clone()).collect());
+        h.update(aurora_core::canonical_json::to_bytes(&listed_value));
         let mut any = !listed.is_empty();
         if let Some(text) = &self.installed.instructions {
             for name in &self.cfg.instruction_files {
@@ -2209,6 +2211,32 @@ mod tests {
             assert!(!home.join("AGENTS.md").exists(), "whole_dir {whole_dir}");
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    /// A changed catalogue digest releases idle sessions: the same tools written with their
+    /// members in another order are the same catalogue.
+    #[test]
+    fn the_catalogue_digest_does_not_move_with_the_order_of_a_tools_members() {
+        let (dir, home, _) = scratch();
+        let mut p = projector(&home);
+        apply(&mut p, &sync_parts(1, "one"));
+        p.commit(1).unwrap();
+        let digest = |p: &mut HomeProjector, tools: &str| {
+            p.installed.tools = Some(tools.as_bytes().to_vec());
+            p.catalogue_digest().unwrap()
+        };
+        let one = digest(
+            &mut p,
+            r#"[{"name":"t","inputSchema":{"type":"object","properties":{"z":{},"a":{}}}}]"#,
+        );
+        let two = digest(
+            &mut p,
+            r#"[{"inputSchema":{"properties":{"a":{},"z":{}},"type":"object"},"name":"t"}]"#,
+        );
+        assert_eq!(one, two);
+        let other = digest(&mut p, r#"[{"name":"u"}]"#);
+        assert_ne!(one, other);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// (FIX-297) What the supervisor decides from the installed documents comes from the bytes

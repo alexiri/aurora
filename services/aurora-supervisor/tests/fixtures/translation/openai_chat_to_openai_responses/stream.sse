@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"content":"Reading "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"content":"it."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"Bash"},"id":"call_02"}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"arguments":"{\"command\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"arguments":"\"cat README.md\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl_01","object":"chat.completion.chunk","created":0,"model":"the-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":160,"completion_tokens":30,"total_tokens":190,"prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+

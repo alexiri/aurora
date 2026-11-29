@@ -19,6 +19,8 @@ use super::body::{Found, find_model, replace};
 use super::sse::{Lines, Restore, json_body};
 use super::*;
 
+mod translate_tests;
+
 const DEFAULT_KEY: Uuid = Uuid::from_u128(0xd);
 const TEAM_KEY: Uuid = Uuid::from_u128(0x7);
 const OWN_KEY: Uuid = Uuid::from_u128(0x9);
@@ -59,6 +61,7 @@ fn choice(dialect: &str, routes: Vec<ModelRoute>) -> ModelChoice {
         model_meta: None,
         routes: (!routes.is_empty()).then_some(routes),
         default_secret_id: Some(DEFAULT_KEY),
+        upstream_dialect: None,
     }
 }
 

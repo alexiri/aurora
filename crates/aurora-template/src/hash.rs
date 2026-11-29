@@ -1,7 +1,7 @@
 //! The canonical hashes (C-1104, C-1112): `content_sha256` over a canonical serialization of the
 //! whole parsed content, and the part hashes an update offer diffs against. All of them are
-//! SHA-256 over compact JSON built from `BTreeMap`s (sorted keys), with file bytes in base64 —
-//! stable across releases and pinned by golden tests.
+//! SHA-256 over compact JSON with sorted keys (`aurora_core::canonical_json`), with file bytes in
+//! base64 — stable across releases and pinned by golden tests.
 
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -20,8 +20,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// Canonical JSON: compact serialization (map keys sorted, array order kept), then SHA-256 as
 /// lowercase hex.
 fn json_sha256(value: &Value) -> String {
-    let bytes = serde_json::to_vec(value).unwrap_or_default();
-    sha256_hex(&bytes)
+    sha256_hex(&aurora_core::canonical_json::to_bytes(value))
 }
 
 fn bytes_json(bytes: &[u8]) -> Value {
@@ -259,6 +258,20 @@ mod tests {
     use super::*;
     use crate::model::{Automation, SkillRef, TreeFile, Verification};
     use crate::test_fixtures::hash_content as content;
+
+    /// The stored hashes are of the writing with sorted keys: the order an object's members were
+    /// written in never moves one.
+    #[test]
+    fn the_same_object_in_two_key_orders_has_one_hash() {
+        let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let one = json_sha256(&parse(r#"{"b":{"d":1,"c":[{"f":2,"e":3}]},"a":"x"}"#));
+        let two = json_sha256(&parse(r#"{"a":"x","b":{"c":[{"e":3,"f":2}],"d":1}}"#));
+        assert_eq!(one, two);
+        assert_eq!(
+            one,
+            sha256_hex(br#"{"a":"x","b":{"c":[{"e":3,"f":2}],"d":1}}"#)
+        );
+    }
 
     #[test]
     fn golden_content_hash() {

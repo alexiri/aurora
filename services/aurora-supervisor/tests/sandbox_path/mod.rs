@@ -277,6 +277,7 @@ impl SandboxPath {
 
     /// `options` as the supervisor hands them to the adapter of a turn that goes this way.
     pub fn apply(&self, mut options: SessionOptions) -> SessionOptions {
+        options.model = aurora_supervisor::router::harness_choice(&options.model);
         options.model.default_secret_id = Some(DEFAULT_KEY);
         options.router_url = Some(self.router.url());
         options

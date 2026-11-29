@@ -175,16 +175,18 @@ pub fn app_boot(handle: &str, apps: &[&AppEntry]) -> AppBoot {
     // (phase 1, RFE-002) The gateway transport is a boot input: a sandbox booted before the proxy
     // listener became TLS-only (its supervisor forwards plaintext) differs here, so the API flags
     // it `restart_to_update`. Bump the marker when the boot-time gateway contract changes again.
-    let digest = Sha256::digest(
-        json!({"env": env, "files": files, "gateway": {"tls": true}})
-            .to_string()
-            .as_bytes(),
-    );
-    AppBoot {
-        env,
-        files,
-        hash: digest.iter().map(|b| format!("{b:02x}")).collect(),
-    }
+    let hash = boot_hash(&env, &files);
+    AppBoot { env, files, hash }
+}
+
+/// The digest of what a boot is built from: stored with the sandbox, and a different one marks it
+/// `restart_to_update`.
+fn boot_hash(env: &Pairs, files: &[Value]) -> String {
+    // Sorted, whatever order the objects were built in (D-530): the value is stored.
+    let digest = Sha256::digest(aurora_core::canonical_json::to_bytes(&json!({
+        "env": env, "files": files, "gateway": {"tls": true}
+    })));
+    digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The boot env/files for `agent`: apps with an effective (selected) connection grant, in the same
@@ -328,6 +330,24 @@ pub async fn read_ca(state: &AppState) -> Result<String, ApiError> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// The boot digest is stored with the sandbox: it must not move with the order the keys of the
+    /// same object happen to be in (it would mark every running computer `restart_to_update`), and
+    /// it is that of the sorted writing, as it always was.
+    #[test]
+    fn the_boot_hash_is_of_the_sorted_writing_whatever_order_the_keys_are_in() {
+        let env: Pairs = vec![("A".into(), "1".into())];
+        let file = |s: &str| vec![serde_json::from_str::<Value>(s).unwrap()];
+        let one = boot_hash(&env, &file(r#"{"path":"/workspace/a","mode":"0644"}"#));
+        let two = boot_hash(&env, &file(r#"{"mode":"0644","path":"/workspace/a"}"#));
+        assert_eq!(one, two);
+        let sorted = r#"{"env":[["A","1"]],"files":[{"mode":"0644","path":"/workspace/a"}],"gateway":{"tls":true}}"#;
+        let want: String = Sha256::digest(sorted.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(one, want);
+    }
 
     // FIX-010 (C-300): the boot document's gateway object is built from the sandbox proxy address
     // (config tests pin the per-backend defaults and that the advertised URL is untouched).

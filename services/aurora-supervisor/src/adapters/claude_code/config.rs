@@ -158,13 +158,22 @@ fn check_routing(m: &aurora_protocol::runner::ModelChoice) -> Result<(), &'stati
     use aurora_core::limits::{MODEL_LEVEL_PREFIX_MAX, MODEL_ROUTE_MODELS_MAX, MODEL_ROUTES_MAX};
     use aurora_core::model_id::validate_model_id;
     if m.default_secret_id.is_none() {
-        return if m.routes.is_none() {
-            Ok(())
-        } else {
+        return if m.routes.is_some() {
             Err("an extra key without a default one")
+        } else if m.upstream_dialect.is_some() {
+            Err("another format without a default key")
+        } else {
+            Ok(())
         };
     }
     check_endpoint(&m.dialect, &m.base_url, &m.client_env)?;
+    // (P6-MIX-4) The default key's endpoint, when it speaks another of the formats.
+    if m.upstream_dialect
+        .as_deref()
+        .is_some_and(|d| !ROUTER_DIALECTS.contains(&d))
+    {
+        return Err("a dialect");
+    }
     let routes = m.routes.as_deref().unwrap_or_default();
     if routes.len() > MODEL_ROUTES_MAX {
         return Err("the number of extra keys");
@@ -533,6 +542,7 @@ mod tests {
                 model_meta: None,
                 routes: None,
                 default_secret_id: None,
+                upstream_dialect: None,
             },
             proxy_url: "http://127.0.0.1:4100".into(),
             router_url: None,

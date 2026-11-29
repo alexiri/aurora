@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use aurora_protocol::runner::{
     Code, Gate, GateOutcome, HarnessId, HarnessInfo, HomeSynced, MODEL_ROUTER_CAPABILITY,
-    ModelChoice, ModelRoute, NumberedEvent, PortsState, SendNowOutcome, SendNowResult,
-    SessionPurged, SessionReleased, SessionReport, SteerOutcome, SteerResult, SupervisorReady,
-    TurnDeliver, TurnEvent, TurnEvents, TurnMessage, TurnRef, TurnResult, TurnStatus,
+    MODEL_TRANSLATION_CAPABILITY, ModelChoice, ModelRoute, NumberedEvent, PortsState,
+    SendNowOutcome, SendNowResult, SessionPurged, SessionReleased, SessionReport, SteerOutcome,
+    SteerResult, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents, TurnMessage, TurnRef,
+    TurnResult, TurnStatus,
 };
 use aurora_protocol::supervisor::{RunnerToSupervisor, SupervisorToRunner};
 use serde_json::{Map, Value, json};
@@ -30,7 +31,7 @@ use crate::home::{HomeConfig, HomeProjector, PartOutcome};
 use crate::inbox::Inbox;
 use crate::process::{ProcessConfig, ProcessManager};
 use crate::proxy::{Credential, GatewayUpstream, ProxyHandle, ProxyMode, spawn_proxy};
-use crate::router::{ModelRouter, Shown, Table};
+use crate::router::{ModelRouter, Shown, Table, harness_choice};
 use crate::tools::{ToolHub, ToolsConfig};
 
 const ABORT_GRACE: Duration = Duration::from_secs(5);
@@ -144,6 +145,7 @@ fn told(choice: &ModelChoice) -> ModelChoice {
                 .collect()
         }),
         default_secret_id: None,
+        upstream_dialect: None,
         ..choice.clone()
     }
 }
@@ -437,12 +439,13 @@ impl Supervisor {
             version: self.cfg.version.clone(),
             harness: HarnessInfo {
                 id: HarnessId::from_wire(self.adapter.id()).unwrap_or(HarnessId::Fake),
-                // (C-1208, C-1212) The router is the supervisor's: every harness has it.
+                // (C-1208, C-1212, C-1214) The router, and its translation between formats, are
+                // the supervisor's: every harness has them.
                 capabilities: self
                     .caps
                     .names()
                     .into_iter()
-                    .chain([MODEL_ROUTER_CAPABILITY])
+                    .chain([MODEL_ROUTER_CAPABILITY, MODEL_TRANSLATION_CAPABILITY])
                     .map(code)
                     .collect(),
             },
@@ -1194,7 +1197,9 @@ impl Supervisor {
         }
         // (P6-MIX-2, SEC-122) A choice that asks for the router is checked before any of it reaches
         // a table, an environment or a file, whether or not a session is started for it.
-        if (d.model.default_secret_id.is_some() || d.model.routes.is_some())
+        if (d.model.default_secret_id.is_some()
+            || d.model.routes.is_some()
+            || d.model.upstream_dialect.is_some())
             && let Err(e) = crate::adapters::claude_code::config::check_model(&d.model)
         {
             return self.fail_start(d.turn_id, &e).await;
@@ -1329,7 +1334,9 @@ impl Supervisor {
         if self.cfg.pg.is_some() {
             env.extend(crate::pg::env(&self.cfg.working_dir));
         }
-        env.extend(d.model.client_env.iter().cloned());
+        // (C-1214) A translated default's placeholders are the endpoint's, not the harness's.
+        let model = harness_choice(&d.model);
+        env.extend(model.client_env.iter().cloned());
         // (P5-GUIDE-7, C-655) The conversation the harness serves: `aurora-agent … aurora` names
         // it on the tools socket (the socket still decides by the caller's process, FIX-151).
         // Set only for harness processes: the terminal, SSH and `process_start` environments are
@@ -1361,7 +1368,7 @@ impl Supervisor {
                 conversation_id: d.conversation_id,
                 working_dir: self.cfg.working_dir.clone(),
                 resume_ref: d.session.resume_ref.clone(),
-                model: d.model.clone(),
+                model,
                 proxy_url: url,
                 router_url: router.as_ref().map(ModelRouter::url),
                 mcp_bridge: McpBridgeSpec {

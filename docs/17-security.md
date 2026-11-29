@@ -208,6 +208,27 @@ runs), configured external secret stores.
   tools); losing caching alone can multiply the tokens a long conversation bills. Readiness and the pickers say
   `translated`, a native dialect is always preferred, and an instance admin can switch translation off
   (`hosted.model_translation`). A translation error can break a turn; it cannot widen what the turn may reach.
+  (P6-MIX-4, as built) The translating library (`switchyard-translation`, pinned) runs only in the sandbox, in the
+  model router, over bodies the sandbox itself or its AI service wrote: its calls run with logging off, a panic in one
+  is caught and its message printed nowhere (a panic hook that is silent only inside those calls), and none of its
+  error texts is logged or passed on. A request without an output limit gets 64,000 tokens on a Messages endpoint,
+  which a model with a lower limit refuses.
+  **Memory, what is bounded and what is not** (per conversation's router; the sandbox's own memory limit is the
+  backstop):
+  - **Requests, every key:** at most 16 at once from before the body is read until the answer's head arrives, each
+    body at most 32 MiB. Translating one also holds its parsed JSON tree (several times the body), the library's own
+    form of it and the translated body.
+  - **Successful translated answers, whole, streamed and model lists:** at most 16 at once, a limit of their own (the
+    next waits with nothing of it read; keys in the harness's format are not held back). A whole one is read up to
+    32 MiB, parsed and translated; its place is given back when the connection has taken the translated bytes, so
+    bytes still waiting to be written to a harness that does not read are no longer counted. A stream keeps its place
+    until it ends or the harness goes away, and holds one unfinished line of at most 32 MiB and one unfinished event
+    (cut off past 32 MiB, checked line by line, so briefly up to one line more).
+  - **Not bounded by a byte count:** what the library keeps of a translated stream so far (text, tool arguments and
+    reasoning, which it repeats in the closing events) grows with the length of the AI service's answer.
+  - **Outside the 16:** a translated error answer, read up to 64 KiB. A routed answer in the harness's own format is
+    as P6-MIX-2 built it: a stream passes as it arrives, and a whole JSON one is held up to 32 MiB to restore the
+    model id, with no limit on how many.
 
 - (phase 6, P6-MODELMIX, D-528(d), SEC-182 (6)) **One path for model traffic.** Every hosted agent's LLM requests on a
   current sandbox image pass through the supervisor's model router, single-key agents included. A router defect or

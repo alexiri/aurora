@@ -245,9 +245,14 @@ impl SettingDef {
                 matches!((pos(before), pos(after)), (Some(b), Some(a)) if a > b)
             }
             Loosening::List { superset_loosens } => {
-                let items = |v: &Value| -> BTreeSet<String> {
+                // (D-530) By what an entry says, not by the order its members were written in.
+                let items = |v: &Value| -> BTreeSet<Vec<u8>> {
                     v.as_array()
-                        .map(|a| a.iter().map(Value::to_string).collect())
+                        .map(|a| {
+                            a.iter()
+                                .map(aurora_core::canonical_json::to_bytes)
+                                .collect()
+                        })
                         .unwrap_or_default()
                 };
                 let (b, a) = (items(before), items(after));
@@ -698,6 +703,13 @@ fn agents_defs() -> Vec<SettingDef> {
             json!("on_demand"),
         )
         .loosening(Loosening::Order(vec!["on_demand", "all"])),
+        // (P6-MIX-4, C-1214, D-528(n)) Read at each selection.
+        SettingDef::new(
+            S,
+            "hosted.model_translation",
+            SettingType::Bool,
+            json!(true),
+        ),
     ]
 }
 
@@ -1836,6 +1848,20 @@ mod tests {
         assert!(!names.is_loosening(&json!(["a", "b"]), &json!(["a"])));
         let limit = r.get("settings_test.limit").unwrap();
         assert!(limit.is_loosening(&json!(1), &json!(2)));
+    }
+
+    /// (D-530) A list's entries are compared by what they say: the stored entry comes back from
+    /// the database with its members in the database's order.
+    #[test]
+    fn a_list_entry_written_in_another_order_is_not_a_new_entry() {
+        let names = registry().get("settings_test.names").unwrap();
+        let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let before = parse(r#"[{"id":"a","hosts":{"x":1,"y":2}},{"id":"gone"}]"#);
+        // One entry taken away, the other only written the other way round: nothing is added.
+        let fewer = parse(r#"[{"hosts":{"y":2,"x":1},"id":"a"}]"#);
+        assert!(!names.is_loosening(&before, &fewer));
+        let more = parse(r#"[{"id":"a","hosts":{"x":1,"y":2}},{"id":"gone"},{"id":"b"}]"#);
+        assert!(names.is_loosening(&before, &more));
     }
 
     #[test]

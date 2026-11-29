@@ -106,7 +106,11 @@ small? }` (resolved model ids on the same endpoint), `subagent_role?: "large" | 
 provider, base_url, dialect, client_env, models }]`, `default_secret_id?` and (Part 2) `upstream_dialect?`; `roles`
 then hold harness ids. The API sends `default_secret_id` on every turn to a supervisor that reported `model_router` in
 `supervisor.ready`, and that supervisor then runs the conversation's model router for the turn (`12 §Model router`),
-single-key agents included; it sends neither field to any other.
+single-key agents included; it sends neither field to any other. (P6-MIX-4) `upstream_dialect`, and a route
+whose `dialect` is not the choice's, are sent only to a supervisor whose `supervisor.ready` also reports the
+capability `model_translation`; `base_url` and `client_env` are then the endpoint's in that format, and a supervisor
+accepts only `anthropic_messages`, `openai_chat` and `openai_responses`, and `upstream_dialect` only beside
+`default_secret_id`.
 A supervisor re-checks every id against `MODEL_ID_PATTERN` and refuses the turn with `harness_failed` on a
 mismatch (SEC-122). `model` is the harness's default, not its only model (`08 §Model selection`). (phase 5 (D-138, moved from phase 4), P4-LLM) `provider` and `dialect` are open
 vocabularies: `provider` gains `openai`, `azure_openai`, `bedrock`, `vertex`,

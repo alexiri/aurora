@@ -4,6 +4,8 @@
 use aurora_protocol::runner::{ModelChoice, ModelRoleIds};
 use uuid::Uuid;
 
+use super::translate::{self, Format, Translation};
+
 /// Where a request goes: the key the gateway is told to use, and the base URL the request's path is
 /// appended to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +16,8 @@ pub struct Target {
     /// (D-528(r)) Another provider's key in a turn whose harness sends Anthropic's own parts to
     /// every key: they are taken out of what goes to this one.
     pub not_anthropic: bool,
+    /// (P6-MIX-4, C-1214) Set when the endpoint speaks another format than the harness.
+    pub translation: Option<Translation>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,41 +43,73 @@ pub struct TableError;
 /// An adapter's `rendered_base`: `(provider, dialect, base_url, client_env)`.
 pub type Render<'a> = dyn Fn(&str, &str, &str, &[(String, String)]) -> String + 'a;
 
-fn target(secret_id: Uuid, rendered: String, not_anthropic: bool) -> Result<Target, TableError> {
-    let base = rendered.trim_end_matches('/').to_owned();
-    if !crate::adapters::claude_code::config::is_base_url(&base) {
-        return Err(TableError);
-    }
-    Ok(Target {
-        secret_id,
-        base,
-        not_anthropic,
-    })
+/// One key's endpoint as the choice names it.
+struct Endpoint<'a> {
+    provider: &'a str,
+    dialect: &'a str,
+    base_url: &'a str,
+    client_env: &'a [(String, String)],
 }
 
 impl Table {
     /// The default route from the choice's own fields and `default_secret_id`, and one route per
-    /// extra key; each base URL as `render` (the session's adapter) gives it. `first_party` is the
+    /// extra key; each base URL as `render` (the session's adapter) gives it. A key whose endpoint
+    /// speaks another format than the harness (`upstream_dialect`, or the route's `dialect`) is
+    /// translated, and its address is that format's ([`translate::api_root`]). `first_party` is the
     /// adapter's `sends_first_party`.
     pub fn build(
         m: &ModelChoice,
         render: &Render<'_>,
         first_party: bool,
     ) -> Result<Self, TableError> {
-        let clean = |provider: &str| first_party && provider != "anthropic";
+        let target = |secret_id: Uuid, e: Endpoint<'_>| -> Result<Target, TableError> {
+            let translation = if e.dialect == m.dialect {
+                None
+            } else {
+                Some(Translation {
+                    harness: Format::of(&m.dialect).ok_or(TableError)?,
+                    upstream: Format::of(e.dialect).ok_or(TableError)?,
+                })
+            };
+            let rendered = match translation {
+                Some(t) => translate::api_root(e.provider, t.upstream, e.base_url, e.client_env),
+                None => render(e.provider, e.dialect, e.base_url, e.client_env),
+            };
+            let base = rendered.trim_end_matches('/').to_owned();
+            if !crate::adapters::claude_code::config::is_base_url(&base) {
+                return Err(TableError);
+            }
+            // A Messages request that is translated goes to another provider's API, whatever the
+            // harness was told: it loses what only Anthropic's takes.
+            let leaves_anthropic = translation.is_some_and(|t| t.harness == Format::Messages);
+            Ok(Target {
+                secret_id,
+                base,
+                not_anthropic: leaves_anthropic || (first_party && e.provider != "anthropic"),
+                translation,
+            })
+        };
         let default = target(
             m.default_secret_id.ok_or(TableError)?,
-            render(&m.provider, &m.dialect, &m.base_url, &m.client_env),
-            clean(&m.provider),
+            Endpoint {
+                provider: &m.provider,
+                dialect: m.upstream_dialect.as_deref().unwrap_or(&m.dialect),
+                base_url: &m.base_url,
+                client_env: &m.client_env,
+            },
         )?;
         let routes = m
             .routes
             .iter()
             .flatten()
             .map(|r| {
-                let base = render(&r.provider, &r.dialect, &r.base_url, &r.client_env);
-                let target = target(r.secret_id, base, clean(&r.provider))?;
-                Ok((format!("{}:", r.prefix), target))
+                let endpoint = Endpoint {
+                    provider: &r.provider,
+                    dialect: &r.dialect,
+                    base_url: &r.base_url,
+                    client_env: &r.client_env,
+                };
+                Ok((format!("{}:", r.prefix), target(r.secret_id, endpoint)?))
             })
             .collect::<Result<_, TableError>>()?;
         Ok(Self {
@@ -106,6 +142,21 @@ impl Table {
                 rewrite: None,
             })
     }
+}
+
+/// (P6-MIX-4, C-1214) Whether the default key's endpoint speaks another format than the harness.
+pub fn translated_default(m: &ModelChoice) -> bool {
+    m.upstream_dialect.as_ref().is_some_and(|d| *d != m.dialect)
+}
+
+/// The choice as the harness is set up with it. A translated default's `client_env` is the
+/// endpoint's, in a format the harness does not speak: it is the router's alone.
+pub fn harness_choice(m: &ModelChoice) -> ModelChoice {
+    let mut c = m.clone();
+    if translated_default(&c) {
+        c.client_env.clear();
+    }
+    c
 }
 
 /// The choice as a caller without a router uses it (the web terminal, D-528(i)): the default key's

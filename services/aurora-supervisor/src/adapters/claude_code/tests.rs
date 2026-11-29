@@ -187,6 +187,7 @@ fn opts(resume: Option<&str>) -> SessionOptions {
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         },
         proxy_url: "http://127.0.0.1:1".into(),
         router_url: None,

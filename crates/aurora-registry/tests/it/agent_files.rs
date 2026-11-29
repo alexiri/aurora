@@ -149,7 +149,9 @@ fn snapshot_carries_summary_and_skills_with_digests_and_omits_them_when_absent()
     let plain = yaml(TOOLS, "    agent:\n      instructions: hi\n", "");
     let snap = snapshot_of(&plain, &[]);
     let v = serde_json::to_value(&snap.apps[0]).unwrap();
-    let keys: Vec<_> = v["agent"].as_object().unwrap().keys().cloned().collect();
+    let mut keys: Vec<_> = v["agent"].as_object().unwrap().keys().cloned().collect();
+    // Which members there are: their order in a `Value` is the one they were written in.
+    keys.sort();
     assert_eq!(
         keys,
         ["default_blocklist", "env", "instructions", "stubs"],
