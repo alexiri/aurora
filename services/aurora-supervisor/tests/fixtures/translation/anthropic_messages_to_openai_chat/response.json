@@ -1,0 +1,28 @@
+{
+  "id": "chatcmpl-01",
+  "type": "message",
+  "role": "assistant",
+  "model": "the-model",
+  "content": [
+    {
+      "type": "text",
+      "text": "Reading it."
+    },
+    {
+      "type": "tool_use",
+      "id": "call_02",
+      "name": "Bash",
+      "input": {
+        "command": "cat README.md"
+      }
+    }
+  ],
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 30,
+    "cache_read_input_tokens": 40
+  }
+}

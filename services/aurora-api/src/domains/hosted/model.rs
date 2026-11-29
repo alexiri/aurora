@@ -7,7 +7,8 @@ use aurora_db::repo::hosted::{self, LlmCandidate};
 use aurora_llm::governance::{EffectiveGovernance, OriginStatus, StoredOrigin};
 use aurora_llm::{AuthMode, Dialect, Endpoint, ModelRef, ProviderRegistry};
 use aurora_protocol::runner::{
-    MODEL_ROUTER_CAPABILITY, ModelChoice, ModelMeta, ModelRoleIds, ModelRoute,
+    MODEL_ROUTER_CAPABILITY, MODEL_TRANSLATION_CAPABILITY, ModelChoice, ModelMeta, ModelRoleIds,
+    ModelRoute,
 };
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -42,12 +43,26 @@ pub fn harness_dialects(harness: &str) -> &'static [Dialect] {
 }
 
 /// The dialect used: the **first of the harness's own list** that the endpoint also serves
-/// (`12 §Harness selection`, `08 §Model selection`); `None` = the key is `no_shared_dialect`.
+/// (`12 §Harness selection`, `08 §Model selection`); `None` = no format in common (the key is then
+/// `no_shared_dialect`, unless it can be translated, [`upstream_format`]).
 pub fn first_shared(harness: &str, endpoint: &[Dialect]) -> Option<Dialect> {
     harness_dialects(harness)
         .iter()
         .copied()
         .find(|d| endpoint.contains(d))
+}
+
+/// (P6-MIX-4, C-1214) The formats a computer can translate between, in the order an endpoint's is
+/// chosen. Bedrock and Vertex name the model in the address: they are neither side.
+const TRANSLATABLE: [Dialect; 3] = [
+    Dialect::AnthropicMessages,
+    Dialect::OpenaiResponses,
+    Dialect::OpenaiChat,
+];
+
+/// (C-1214) The format of `endpoint` a computer translates to and from.
+fn upstream_format(endpoint: &[Dialect]) -> Option<Dialect> {
+    TRANSLATABLE.into_iter().find(|d| endpoint.contains(d))
 }
 
 #[cfg(test)]
@@ -65,6 +80,21 @@ mod dialect_tests {
         assert_eq!(first_shared("codex", &[A]), None);
         assert_eq!(first_shared("claude-code", &[C, R]), None);
         assert_eq!(first_shared("codex", &[]), None);
+    }
+
+    /// (P6-MIX-4, C-1214) A harness's first format can be translated from, so a translated key
+    /// always has a format on the harness's side.
+    #[test]
+    fn the_translated_format_order_and_every_harness_first_format() {
+        use Dialect::{AnthropicBedrock as B, AnthropicMessages as A, OpenaiChat as C};
+        use Dialect::{AnthropicVertex as V, OpenaiResponses as R};
+        assert_eq!(upstream_format(&[C, R, A]), Some(A));
+        assert_eq!(upstream_format(&[C, R]), Some(R));
+        assert_eq!(upstream_format(&[B, C]), Some(C));
+        assert_eq!(upstream_format(&[B, V]), None);
+        for (id, _) in HARNESSES {
+            assert!(TRANSLATABLE.contains(&harness_dialects(id)[0]), "{id}");
+        }
     }
 
     #[test]
@@ -299,6 +329,8 @@ mod listing_tests {
             ep: Some(ep),
             reason: None,
             dialect: None,
+            upstream: None,
+            translatable: None,
             listing: None,
         }
     }
@@ -575,8 +607,16 @@ pub struct KeyState<'a> {
     pub secret: LlmCandidate,
     pub ep: Option<&'a Endpoint>,
     pub reason: Option<Reason>,
-    /// First dialect both the harness and the endpoint speak (set when usable).
+    /// The format the harness speaks with this key (set when usable): the first both it and the
+    /// endpoint speak, or, for a translated key, the harness's own first.
     pub dialect: Option<Dialect>,
+    /// (P6-MIX-4, C-1214) Set for a usable key reached only through translation: the endpoint's
+    /// format.
+    pub upstream: Option<Dialect>,
+    /// (C-1214) The endpoint's format a computer could translate to, set while
+    /// `hosted.model_translation` is on: a size may use the key beside a default in another format,
+    /// whether or not the harness could use it natively.
+    pub translatable: Option<Dialect>,
     /// (D-372) What the key serves, for the key the gateway injects on a `litellm` endpoint (the first
     /// usable key of the endpoint); `None` = not read (other providers, other keys, or the read failed).
     pub listing: Option<Arc<KeyListing>>,
@@ -643,6 +683,9 @@ pub struct Readiness<'a> {
     /// In `provider_preference` order, oldest first within a provider.
     pub keys: Vec<KeyState<'a>>,
     pub default: Option<Resolved>,
+    /// (C-1214) Some usable key could not be the default because this turn's computer cannot
+    /// translate; such keys count as `no_shared_dialect` when nothing else is left.
+    pub cannot_translate: bool,
     /// The agent has a model override that is not usable (dropped, with a notice, next turn).
     pub override_dropped: Option<String>,
     pub effort: String,
@@ -671,7 +714,8 @@ pub struct RoleView {
     pub key: Option<usize>,
     /// `agent` | `endpoint` | `none`.
     pub source: &'static str,
-    /// `role_unset` | `role_not_allowed` | `role_not_served` (D-372: the key's known listing lacks it; still sent).
+    /// `role_unset` | `role_not_allowed` | `role_not_served` (D-372: the key's known listing lacks it; still sent)
+    /// | `translated` (C-1214: its key is reached through another format; only when there is nothing else to say).
     pub warning: Option<&'static str>,
 }
 
@@ -753,6 +797,29 @@ fn path_model_dialect(d: Dialect) -> bool {
     matches!(d, Dialect::AnthropicBedrock | Dialect::AnthropicVertex)
 }
 
+/// Whether key `k`'s endpoint speaks `turn` itself.
+fn speaks(llm: &ProviderRegistry, k: &KeyState<'_>, turn: Dialect) -> bool {
+    k.ep.is_some_and(|ep| {
+        llm.provider_for(ep)
+            .is_some_and(|p| p.dialects(ep).contains(&turn))
+    })
+}
+
+/// (C-1214) The format a turn in `turn` is sent to key `k` in: the turn's own when the endpoint
+/// speaks it, else the one it is translated to. `None`: the key cannot serve the turn.
+fn route_format(llm: &ProviderRegistry, k: &KeyState<'_>, turn: Dialect) -> Option<Dialect> {
+    if speaks(llm, k, turn) {
+        Some(turn)
+    } else {
+        k.translatable.filter(|_| TRANSLATABLE.contains(&turn))
+    }
+}
+
+/// Whether a size on key `k` is reached only through translation on a turn in `turn`.
+fn translated_for(llm: &ProviderRegistry, k: &KeyState<'_>, turn: Dialect) -> bool {
+    route_format(llm, k, turn).is_some_and(|d| d != turn)
+}
+
 /// Whether key `i` can serve a turn whose default is key `default` in `turn`.
 fn serves_turn(
     llm: &ProviderRegistry,
@@ -764,13 +831,10 @@ fn serves_turn(
     if i == default {
         return true;
     }
-    let Some(ep) = keys.get(i).and_then(|k| k.ep) else {
-        return false;
-    };
     !path_model_dialect(turn)
-        && llm
-            .provider_for(ep)
-            .is_some_and(|p| p.dialects(ep).contains(&turn))
+        && keys
+            .get(i)
+            .is_some_and(|k| route_format(llm, k, turn).is_some())
 }
 
 /// Why a size cannot use a key.
@@ -972,7 +1036,7 @@ pub async fn check_levels(
     new(new_default.model_id, &mut prefs.model_id);
     prefs.roles = Some(stored_after.clone());
     let r = readiness_with(
-        state, &llm, conn, agent, org, workspace, harness, prefs, false,
+        state, &llm, conn, agent, org, workspace, harness, prefs, false, true,
     )
     .await?;
     let eff = gov::effective_for(state, org).await?;
@@ -1258,6 +1322,18 @@ fn resolve_roles(i: &ResolveInput<'_, '_>) -> Option<RoleResolution> {
             source: "agent",
         };
     }
+    // (C-1214) A key reached only through translation is said so, on every size that uses it.
+    let mut unset = unset;
+    for view in views.iter_mut().chain(unset.iter_mut()) {
+        if view.warning.is_none()
+            && view
+                .key
+                .and_then(|k| i.keys.get(k))
+                .is_some_and(|k| translated_for(i.llm, k, dialect))
+        {
+            view.warning = Some("translated");
+        }
+    }
     let routes = (0..i.keys.len())
         .filter(|k| routed.contains(k))
         .filter_map(|k| {
@@ -1294,7 +1370,8 @@ fn resolve_roles(i: &ResolveInput<'_, '_>) -> Option<RoleResolution> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnPath {
     /// A computer that reports `model_router`: every request is routed, the default key's included.
-    Router,
+    /// With `translates` (`model_translation`, C-1214) a key in another format can serve it too.
+    Router { translates: bool },
     /// A computer on an older image: the endpoint's own base URL.
     Direct,
     /// The web terminal, which always takes the endpoint's own base URL.
@@ -1304,13 +1381,16 @@ pub enum TurnPath {
 impl TurnPath {
     /// The path of the agent's current boot (`SupervisorReady.harness.capabilities`).
     pub async fn of_boot(conn: &mut PgConnection, agent: Uuid) -> Result<Self, ApiError> {
-        Ok(
-            if hosted::boot_reports(conn, agent, MODEL_ROUTER_CAPABILITY).await? {
-                Self::Router
-            } else {
-                Self::Direct
-            },
-        )
+        if !hosted::boot_reports(conn, agent, MODEL_ROUTER_CAPABILITY).await? {
+            return Ok(Self::Direct);
+        }
+        let translates = hosted::boot_reports(conn, agent, MODEL_TRANSLATION_CAPABILITY).await?;
+        Ok(Self::Router { translates })
+    }
+
+    /// Whether a key reached only through translation can serve a turn on this path.
+    pub fn translates(self) -> bool {
+        self == Self::Router { translates: true }
     }
 }
 
@@ -1385,16 +1465,18 @@ pub fn turn_roles(
     let (Some(ep), Some(dialect)) = (default.ep, default.dialect) else {
         return out;
     };
-    out.routed = path == TurnPath::Router && !path_model_dialect(dialect);
+    out.routed = matches!(path, TurnPath::Router { .. }) && !path_model_dialect(dialect);
     let maps_roles = !aurora_protocol::runner::harness_model_roles(harness).is_empty();
     if !maps_roles {
         return out;
     }
     let mut sent: [RoleView; 3] = rr.roles.clone();
     for (s, view) in sent.iter_mut().enumerate() {
+        // A size on another key waits for a computer that routes and, when its key is in another
+        // format (C-1214), one that translates.
         if let (Some(k), Some(model)) = (view.key, view.model_id.as_deref())
             && k != d.key
-            && !out.routed
+            && (!out.routed || (!path.translates() && translated_for(llm, &r.keys[k], dialect)))
         {
             out.waiting.push(Waiting {
                 size: s,
@@ -1435,6 +1517,13 @@ pub fn turn_roles(
         }
         let key = &r.keys[route.key];
         let Some(key_ep) = key.ep else { continue };
+        let Some(sent_in) = route_format(llm, key, dialect) else {
+            continue;
+        };
+        // No size sent this turn uses the key: it waits.
+        if !sent.iter().any(|v| v.key == Some(route.key)) {
+            continue;
+        }
         // The key's sizes first, then what its listing says it serves.
         let mut models: Vec<String> = Vec::new();
         for view in &sent {
@@ -1456,14 +1545,15 @@ pub fn turn_roles(
                 models.push(m);
             }
         }
-        let (base_url, client_env) = endpoint_access(llm, key_ep, dialect, &auth_mode(&key.secret));
+        // (C-1214) The route's format, and its placeholders, are the endpoint's.
+        let (base_url, client_env) = endpoint_access(llm, key_ep, sent_in, &auth_mode(&key.secret));
         out.routes.push(ModelRoute {
             prefix: route.prefix.clone(),
             secret_id: key.secret.id,
             endpoint_id: key_ep.id.clone(),
             provider: key_ep.provider.clone(),
             base_url,
-            dialect: dialect.as_str().to_owned(),
+            dialect: sent_in.as_str().to_owned(),
             client_env,
             models,
         });
@@ -1478,11 +1568,13 @@ pub struct KeyGroup {
     pub default_key: bool,
     /// The prefix the next turn would write this key's models with; `None` for the default key.
     pub prefix: Option<String>,
+    /// (C-1214) Reached only through translation on the turn's format.
+    pub translated: bool,
 }
 
 /// (C-1210) The default key, then every other usable key that serves the turn dialect, in the
-/// dispatcher's order, with the prefix each would have on the next turn if a size used it. Empty without
-/// a default.
+/// dispatcher's order, then the keys reached through translation (C-1214), with the prefix each would
+/// have on the next turn if a size used it. Empty without a default.
 pub fn key_groups(llm: &ProviderRegistry, r: &Readiness<'_>) -> Vec<KeyGroup> {
     let (Some(d), Some(rr)) = (&r.default, &r.roles) else {
         return Vec::new();
@@ -1512,6 +1604,7 @@ pub fn key_groups(llm: &ProviderRegistry, r: &Readiness<'_>) -> Vec<KeyGroup> {
         key: d.key,
         default_key: true,
         prefix: None,
+        translated: translated_for(llm, default, dialect),
     }];
     for i in 0..r.keys.len() {
         if i == d.key || r.keys[i].reason.is_some() || !serves_turn(llm, &r.keys, d.key, i, dialect)
@@ -1524,8 +1617,11 @@ pub fn key_groups(llm: &ProviderRegistry, r: &Readiness<'_>) -> Vec<KeyGroup> {
             key: i,
             default_key: false,
             prefix: route_prefixes(&r.keys, &with, &known).remove(&i),
+            translated: translated_for(llm, &r.keys[i], dialect),
         });
     }
+    // Stable, the default's first whatever it is: the translated ones go last.
+    out[1..].sort_by_key(|g| g.translated);
     out.truncate(aurora_core::limits::MODEL_KEY_GROUPS_MAX);
     out
 }
@@ -1538,6 +1634,12 @@ impl Readiness<'_> {
     /// `No LLM key is granted…` or `No usable LLM key: 1 granted key not usable (reason)`.
     /// Reason counts only; never key names (participants who are not owners read it).
     pub fn no_key_message(&self) -> String {
+        // (C-1214) A key this turn's computer cannot translate to is one with no format in common.
+        let reason = |k: &KeyState<'_>| {
+            let unreachable = self.cannot_translate && k.upstream.is_some();
+            k.reason
+                .or_else(|| unreachable.then_some(Reason::NoSharedDialect))
+        };
         if self.keys.is_empty() {
             return "No LLM key is granted to this agent.".to_owned();
         }
@@ -1554,7 +1656,7 @@ impl Readiness<'_> {
         let parts: Vec<String> = order
             .iter()
             .filter_map(|r| {
-                let c = self.keys.iter().filter(|k| k.reason == Some(*r)).count();
+                let c = self.keys.iter().filter(|k| reason(k) == Some(*r)).count();
                 match c {
                     0 => None,
                     1 => Some(r.as_str().to_owned()),
@@ -1570,6 +1672,27 @@ impl Readiness<'_> {
     }
 }
 
+/// What [`key_reason`] found of one granted key.
+struct Checked<'a> {
+    ep: Option<&'a Endpoint>,
+    reason: Option<Reason>,
+    dialect: Option<Dialect>,
+    upstream: Option<Dialect>,
+    translatable: Option<Dialect>,
+}
+
+impl<'a> Checked<'a> {
+    fn refused(ep: Option<&'a Endpoint>, reason: Reason) -> Self {
+        Self {
+            ep,
+            reason: Some(reason),
+            dialect: None,
+            upstream: None,
+            translatable: None,
+        }
+    }
+}
+
 /// Readiness of one granted key, first failing check in the `08` order.
 fn key_reason<'a>(
     state: &AppState,
@@ -1577,13 +1700,13 @@ fn key_reason<'a>(
     eff: &EffectiveGovernance,
     harness: &str,
     c: &LlmCandidate,
-) -> (Option<&'a Endpoint>, Option<Reason>, Option<Dialect>) {
+) -> Checked<'a> {
     let ep = llm.endpoint(&c.llm_endpoint_id);
     if c.status != "active" {
-        return (ep, Some(Reason::NotActive), None);
+        return Checked::refused(ep, Reason::NotActive);
     }
     let Some(ep) = ep else {
-        return (None, Some(Reason::EndpointUnknown), None);
+        return Checked::refused(None, Reason::EndpointUnknown);
     };
     // The key's provider is no longer the one this endpoint serves, or is not enabled.
     let enabled = state
@@ -1599,7 +1722,7 @@ fn key_reason<'a>(
         .filter(|_| ep.provider == c.llm_provider)
         .filter(|_| enabled.contains(&c.llm_provider));
     let Some(provider) = provider else {
-        return (Some(ep), Some(Reason::ProviderDisabled), None);
+        return Checked::refused(Some(ep), Reason::ProviderDisabled);
     };
     let scope = if c.workspace_id.is_some() {
         "workspace"
@@ -1607,7 +1730,7 @@ fn key_reason<'a>(
         "organization"
     };
     if !eff.key_permitted(&ep.id, scope) {
-        return (Some(ep), Some(Reason::ScopeNotPermitted), None);
+        return Checked::refused(Some(ep), Reason::ScopeNotPermitted);
     }
     if eff
         .endpoints
@@ -1623,17 +1746,31 @@ fn key_reason<'a>(
                 && matches!(o.status, OriginStatus::Verified | OriginStatus::Mismatch)
         });
         if !judged {
-            return (Some(ep), Some(Reason::OriginUnverified), None);
+            return Checked::refused(Some(ep), Reason::OriginUnverified);
         }
         if !eff.origin_complies(&ep.id, &origin, i64::from(c.value_version)) {
-            return (Some(ep), Some(Reason::OriginNotCompliant), None);
+            return Checked::refused(Some(ep), Reason::OriginNotCompliant);
         }
     }
     let eps = provider.dialects(ep);
-    let Some(dialect) = first_shared(harness, &eps) else {
-        return (Some(ep), Some(Reason::NoSharedDialect), None);
+    // (P6-MIX-4, C-1214) With translation on, an endpoint that shares no format with the harness
+    // serves it translated, from the harness's own first format.
+    let translatable = upstream_format(&eps).filter(|_| state.ops().hosted.model_translation);
+    let (dialect, upstream) = match (first_shared(harness, &eps), translatable) {
+        (Some(shared), _) => (shared, None),
+        (None, Some(upstream)) => match harness_dialects(harness).first() {
+            Some(own) if TRANSLATABLE.contains(own) => (*own, Some(upstream)),
+            _ => return Checked::refused(Some(ep), Reason::NoSharedDialect),
+        },
+        (None, None) => return Checked::refused(Some(ep), Reason::NoSharedDialect),
     };
-    (Some(ep), None, Some(dialect))
+    Checked {
+        ep: Some(ep),
+        reason: None,
+        dialect: Some(dialect),
+        upstream,
+        translatable,
+    }
 }
 
 /// Usable keys in `provider_preference` order, for the model pickers.
@@ -1689,23 +1826,27 @@ fn keys_of<'a>(
     let mut out: Vec<(usize, KeyState<'a>)> = cands
         .into_iter()
         .map(|c| {
-            let (ep, reason, dialect) = key_reason(state, llm, eff, harness, &c);
-            let rank = ep
-                .and_then(|e| pref.iter().position(|p| *p == e.provider))
-                .unwrap_or(usize::MAX);
+            let k = key_reason(state, llm, eff, harness, &c);
+            let rank =
+                k.ep.and_then(|e| pref.iter().position(|p| *p == e.provider))
+                    .unwrap_or(usize::MAX);
             (
                 rank,
                 KeyState {
                     secret: c,
-                    ep,
-                    reason,
-                    dialect,
+                    ep: k.ep,
+                    reason: k.reason,
+                    dialect: k.dialect,
+                    upstream: k.upstream,
+                    translatable: k.translatable,
                     listing: None,
                 },
             )
         })
         .collect();
-    out.sort_by_key(|(r, _)| *r); // stable: oldest key first within a provider
+    // Stable: oldest key first within a provider. (C-1214) Every key the harness can use as it is
+    // comes before every translated one, so a working agent keeps its path.
+    out.sort_by_key(|(r, k)| (k.upstream.is_some(), *r));
     prefer_workspace_keys(out.into_iter().map(|(_, k)| k).collect())
 }
 
@@ -2058,7 +2199,7 @@ pub async fn readiness<'a>(
 ) -> Result<Readiness<'a>, ApiError> {
     let prefs = Prefs::load(conn, agent).await?;
     readiness_with(
-        state, llm, conn, agent, org, workspace, harness, prefs, true,
+        state, llm, conn, agent, org, workspace, harness, prefs, true, true,
     )
     .await
 }
@@ -2076,7 +2217,29 @@ pub async fn readiness_cached<'a>(
 ) -> Result<Readiness<'a>, ApiError> {
     let prefs = Prefs::load(conn, agent).await?;
     readiness_with(
-        state, llm, conn, agent, org, workspace, harness, prefs, false,
+        state, llm, conn, agent, org, workspace, harness, prefs, false, true,
+    )
+    .await
+}
+
+/// [`readiness_cached`] for one turn on `path`: a key reached only through translation can be its
+/// default only where the turn can be translated (C-1214). The sizes are resolved as ever;
+/// [`turn_roles`] leaves out what the path cannot reach.
+#[allow(clippy::too_many_arguments)]
+pub async fn readiness_for_turn<'a>(
+    state: &AppState,
+    llm: &'a ProviderRegistry,
+    conn: &mut PgConnection,
+    agent: Uuid,
+    org: Uuid,
+    workspace: Uuid,
+    harness: &str,
+    path: TurnPath,
+) -> Result<Readiness<'a>, ApiError> {
+    let prefs = Prefs::load(conn, agent).await?;
+    let translates = path.translates();
+    readiness_with(
+        state, llm, conn, agent, org, workspace, harness, prefs, false, translates,
     )
     .await
 }
@@ -2092,6 +2255,7 @@ async fn readiness_with<'a>(
     harness: &str,
     prefs: Prefs,
     fetch: bool,
+    translate_default: bool,
 ) -> Result<Readiness<'a>, ApiError> {
     let eff = gov::effective_for(state, org).await?;
     let cands = hosted::granted_llm_secrets(conn, agent, org, workspace).await?;
@@ -2125,11 +2289,15 @@ async fn readiness_with<'a>(
     let mut override_not_served = false;
     let mut default = None;
     let mut default_not_served = false;
+    // (C-1214) Whether a key can be this selection's default.
+    let can_default =
+        |k: &KeyState<'_>| k.reason.is_none() && (translate_default || k.upstream.is_none());
+    let cannot_translate = !translate_default && keys.iter().any(|k| k.upstream.is_some());
     if let (Some(p), Some(e), Some(m)) = (prov, epid, mid) {
         // An explicit model is stamped with provider + endpoint; never re-pointed.
-        let hit = keys.iter().position(|k| {
-            k.reason.is_none() && k.ep.is_some_and(|ep| ep.provider == p && ep.id == e)
-        });
+        let hit = keys
+            .iter()
+            .position(|k| can_default(k) && k.ep.is_some_and(|ep| ep.provider == p && ep.id == e));
         match hit {
             Some(i) if model_ok(&eff, &e, &m) => {
                 // (D-372) Warned when the key's known listing lacks it; the override is still used.
@@ -2148,7 +2316,7 @@ async fn readiness_with<'a>(
             let (None, Some(ep)) = (k.reason, k.ep) else {
                 continue;
             };
-            if !first_of_endpoint[i] {
+            if !first_of_endpoint[i] || !can_default(k) {
                 continue;
             }
             let found = default_model(llm, &eff, ep, k.listing.as_deref());
@@ -2201,6 +2369,7 @@ async fn readiness_with<'a>(
     Ok(Readiness {
         keys,
         default,
+        cannot_translate,
         override_dropped,
         effort,
         roles,
@@ -2322,13 +2491,16 @@ pub async fn prewarm_queued(state: &AppState, pages: usize, page: i64) -> Result
 fn choice(
     llm: &ProviderRegistry,
     ep: &Endpoint,
-    dialect: Dialect,
+    // The harness's format, and the endpoint's when it is another one (C-1214).
+    (dialect, upstream): (Dialect, Option<Dialect>),
     key: &LlmCandidate,
     model: String,
     effort: &str,
     turn: TurnRoles,
 ) -> ModelChoice {
-    let (base_url, client_env) = endpoint_access(llm, ep, dialect, &auth_mode(key));
+    // The address and the placeholders are the endpoint's, in the format it is sent.
+    let sent_in = upstream.unwrap_or(dialect);
+    let (base_url, client_env) = endpoint_access(llm, ep, sent_in, &auth_mode(key));
     ModelChoice {
         // (C-877) Roles travel only to a harness that maps them (`turn_roles`), and only the resolved ones.
         roles: (!turn.ids.is_empty()).then_some(turn.ids),
@@ -2343,6 +2515,7 @@ fn choice(
         client_env,
         routes: (!turn.routes.is_empty()).then_some(turn.routes),
         default_secret_id: turn.routed.then_some(key.id),
+        upstream_dialect: upstream.map(|d| d.as_str().to_owned()),
     }
 }
 
@@ -2393,6 +2566,7 @@ pub async fn select(
                 model_meta: None,
                 routes: None,
                 default_secret_id: None,
+                upstream_dialect: None,
             },
             notices: vec![],
             stored_roles: None,
@@ -2401,8 +2575,12 @@ pub async fn select(
     }
     let llm = state.llm();
     // (D-372) `conn` may be the poll's transaction: the listings come from the cache the poll warmed first.
-    let r = readiness_cached(state, &llm, conn, agent, org, workspace, harness).await?;
-    if !r.any_usable() {
+    let r = readiness_for_turn(state, &llm, conn, agent, org, workspace, harness, path).await?;
+    let any_for_turn = r
+        .keys
+        .iter()
+        .any(|k| k.reason.is_none() && (path.translates() || k.upstream.is_none()));
+    if !any_for_turn {
         return Ok(Selection::NoKey {
             message: r.no_key_message(),
         });
@@ -2430,8 +2608,9 @@ pub async fn select(
     }
     let eff = gov::effective_for(state, org).await?;
     let turn = turn_roles(&llm, &eff, &r, harness, path);
-    // (C-1208) A computer on an older image: the sizes on other keys wait for a restart, and stay set.
-    if path == TurnPath::Direct && !turn.waiting.is_empty() {
+    // (C-1208, C-1214) A computer on an older image: the sizes it cannot reach wait for a restart, and
+    // stay set. (The terminal says nothing.)
+    if path != TurnPath::Terminal && !turn.waiting.is_empty() {
         let name = aurora_db::repo::agents::get(&mut *conn, agent)
             .await?
             .map_or_else(|| "the agent".to_owned(), |a| a.name);
@@ -2446,7 +2625,7 @@ pub async fn select(
         choice: choice(
             &llm,
             ep,
-            dialect,
+            (dialect, k.upstream),
             &k.secret,
             d.model.clone(),
             &r.effort,

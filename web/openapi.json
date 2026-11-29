@@ -57317,6 +57317,7 @@
           "source",
           "secret_id",
           "key_name",
+          "translated",
           "roles",
           "roles_dropped",
           "roles_dropped_reasons",
@@ -57386,6 +57387,10 @@
               "null"
             ],
             "description": "`subagent_role_unset` when the named role resolves to nothing on a non-`anthropic` endpoint."
+          },
+          "translated": {
+            "type": "boolean",
+            "description": "(P6-MIX-4, C-1214) The default model's key uses another API format than the agent's program."
           }
         }
       },
@@ -61904,7 +61909,8 @@
           "scope",
           "endpoint_id",
           "provider",
-          "usable"
+          "usable",
+          "translated"
         ],
         "properties": {
           "endpoint_id": {
@@ -61931,6 +61937,10 @@
           "secret_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "translated": {
+            "type": "boolean",
+            "description": "(P6-MIX-4, C-1214) Usable only because the key's other API format is converted to the one the\nagent's program uses; such keys come after all the others."
           },
           "usable": {
             "type": "boolean"
@@ -63983,7 +63993,7 @@
           },
           "translated": {
             "type": "boolean",
-            "description": "Reached through another API format. Always false for now."
+            "description": "Reached through another API format than the default model's; listed after the others."
           }
         }
       },
@@ -64138,7 +64148,7 @@
             "items": {
               "type": "string"
             },
-            "description": "(C-1026, D-372) Readiness warnings, empty when none: `default_model_not_served` (the endpoint's\ndefault is not served by the key and was skipped), `override_not_served` (the agent's model is not\nin the key's list; it is still used). Additive: clients ignore unknown values."
+            "description": "(C-1026, D-372) Readiness warnings, empty when none: `default_model_not_served` (the endpoint's\ndefault is not served by the key and was skipped), `override_not_served` (the agent's model is not\nin the key's list; it is still used), `translated` (C-1214: the default model's key uses another\nAPI format than the agent's program). Additive: clients ignore unknown values."
           }
         }
       },
@@ -65145,8 +65155,8 @@
             "$ref": "#/components/schemas/OrgOrigin",
             "default": {
               "allowed_organization_ids": [],
-              "allowed_team_ids": [],
-              "allowed_workspace_ids": []
+              "allowed_workspace_ids": [],
+              "allowed_team_ids": []
             }
           }
         }
@@ -65177,16 +65187,16 @@
           "egress": {
             "$ref": "#/components/schemas/OrgEgress",
             "default": {
+              "posture": "open",
               "allowlist": [],
-              "open_lane": "enabled",
-              "posture": "open"
+              "open_lane": "enabled"
             }
           },
           "llm": {
             "$ref": "#/components/schemas/OrgLlm",
             "default": {
-              "endpoints": {},
-              "posture": "open"
+              "posture": "open",
+              "endpoints": {}
             }
           }
         }
@@ -75534,7 +75544,7 @@
               "string",
               "null"
             ],
-            "description": "`role_unset` | `role_not_allowed` | `role_not_served` (C-1026); null when none."
+            "description": "`role_unset` | `role_not_allowed` | `role_not_served` (C-1026) | `translated` (C-1214: the\nsize's key uses another API format; only when there is nothing else to say); null when none."
           }
         }
       },

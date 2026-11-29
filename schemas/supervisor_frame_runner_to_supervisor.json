@@ -402,6 +402,13 @@
             "string",
             "null"
           ]
+        },
+        "upstream_dialect": {
+          "description": "(P6-MIX-4, C-1214) The format the default key's endpoint speaks, when it is not `dialect` (the\nharness's): the model router translates. `base_url` and `client_env` are then the endpoint's in\nthis format. Sent only to a boot that reported `model_translation`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

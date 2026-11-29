@@ -642,6 +642,9 @@ pub struct HostedSection {
     /// (P5-GUIDE-7, C-657, D-297) How the MCP bridge lists platform tools: `on_demand` (default,
     /// only the core tools; the rest through `aurora-agent`) or `all` (every tool, as before).
     pub platform_tools: String,
+    /// (P6-MIX-4, C-1214) Whether a key whose AI service speaks another API format than an agent's
+    /// program may serve it: the agent's computer translates. Default on.
+    pub model_translation: bool,
 }
 impl Default for HostedSection {
     fn default() -> Self {
@@ -657,6 +660,7 @@ impl Default for HostedSection {
             turn_stall_secs: 10 * 60,
             sandbox_ready_timeout_secs: 300,
             platform_tools: "on_demand".into(),
+            model_translation: true,
         }
     }
 }

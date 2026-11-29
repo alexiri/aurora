@@ -32,9 +32,16 @@ agents**, then choose the default. Programs are shown by name, and only those a 
 
 None of the added harnesses declares Bedrock or Vertex: their SDKs sign with cloud credentials
 that never enter a sandbox, so those providers reach Pi, goose and OpenCode only through a LiteLLM
-endpoint. A model is only ever used through an endpoint whose dialect the harness speaks; the API
-enforces this, never the harness, and an endpoint that none of the enabled harnesses speaks is
-flagged on **Administration › LLM** ("No enabled harness speaks this API"). Sizes are measured
+endpoint. A harness uses an endpoint whose dialect it speaks whenever it has a key for one. With
+`config.hosted.model_translation` (on by default), a key on an endpoint that speaks only another of
+`anthropic_messages`, `openai_chat` and `openai_responses` can serve it too: the agent's computer
+converts the requests and the answers, and the gateway checks an ordinary request in the endpoint's
+format. Prompt caching and other format-specific features are lost, and token counting
+(`count_tokens`) is not available on an OpenAI endpoint. Such keys come after all the others;
+Bedrock and Vertex dialects are never converted. The API makes these choices, never the harness.
+**Administration › LLM** still flags an endpoint whose dialects no enabled harness speaks ("No
+enabled harness speaks this API"), whether or not the setting is on. A computer started from an
+older sandbox image cannot convert: it gets such a key after it restarts. Sizes are measured
 with podman: the default image is 3.07 GB with all five, 2.49 GB with `claude-code,codex`, and
 2.16 GB with `SANDBOX_HARNESSES=claude-code`.
 
@@ -53,8 +60,8 @@ window at every start); that one path is on by default for LiteLLM endpoints onl
 ([llm-endpoints.md](llm-endpoints.md#inference-paths-only), D-367).
 
 The pinned Codex CLI no longer speaks the OpenAI chat-completions wire API, so an endpoint that
-only serves `openai_chat` is shown as "no shared dialect" for Codex agents but works with Pi,
-goose and OpenCode.
+only serves `openai_chat` works natively with Pi, goose and OpenCode only; Codex agents reach it
+converted, or, with `config.hosted.model_translation` off, it is shown as "no shared dialect".
 
 ## Enable them
 

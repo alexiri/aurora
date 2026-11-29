@@ -1,0 +1,48 @@
+{
+  "model": "the-model",
+  "instructions": "You are a helpful agent.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": "List the files."
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": "I will look."
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_01",
+      "name": "Bash",
+      "arguments": "{\"command\":\"ls\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "call_01",
+      "output": "README.md"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "name": "Bash",
+      "description": "Run a command.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      }
+    }
+  ],
+  "max_output_tokens": 4096,
+  "stream": true,
+  "store": false
+}

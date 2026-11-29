@@ -11,9 +11,11 @@
 //! | `mcp`          | a call of the platform tool named by [`HarnessUpstream::start_with_mcp_tool`]     |
 //! | `delegate`     | a call of the harness's `delegate` tool (a subagent); after its result, `done`    |
 //! | `long`         | the first half of the text, then the stream stalls (abort tests)                  |
+//! | `read`         | a `Read` call of the file the prompt names ([`READ_FILE`]); then the text `done`  |
 //! | `fail-401`     | `401` authentication error                                                        |
 //! | `fail-429`     | `429` rate limit                                                                  |
 //! | `fail-quota`   | `429` with `insufficient_quota` (OpenAI) / a billing-style rate limit (Anthropic) |
+//! | `fail-openai-quota` | the same, with OpenAI's own words for a spent quota                          |
 //! | `fail-500`     | `500` server error                                                                |
 //! | `fail-529`     | `529` overloaded                                                                  |
 //! | `fail-midstream` | the stream begins, then an overloaded error event ends it                       |
@@ -37,6 +39,20 @@ use serde_json::{Value, json};
 
 /// A prompt that holds this makes a `Messages` model of any id call the subagent tool once.
 pub const DELEGATE_NOW: &str = "DELEGATE-NOW";
+
+/// In a prompt for the `read` model: the path, up to the next space, that the `Read` tool is asked
+/// for.
+pub const READ_FILE: &str = "READ-FILE:";
+
+fn file_to_read(body: &Value) -> String {
+    let text = body.to_string();
+    let after = text.split_once(READ_FILE).map_or("", |(_, rest)| rest);
+    after
+        .split([' ', '"', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
 
 /// One request the upstream saw.
 #[derive(Debug, Clone)]
@@ -125,6 +141,12 @@ fn plan(model: &str, body: &Value, tools: [&str; 3]) -> Step {
                 "subagent_type": if delegate_tool == "Agent" { "general-purpose" } else { "general" },
             }),
         },
+        // Claude Code's `Read` of the file the prompt names after [`READ_FILE`].
+        "read" if !done => Step::Tool {
+            name: "Read".to_owned(),
+            input: json!({"file_path": file_to_read(body)}),
+        },
+        "read" => Step::Text("done"),
         // The same, for a request whose model is a real id: the prompt asks for it.
         _ if !done && body["messages"].to_string().contains(DELEGATE_NOW) => Step::Tool {
             name: delegate_tool.to_owned(),
@@ -136,20 +158,29 @@ fn plan(model: &str, body: &Value, tools: [&str; 3]) -> Step {
     }
 }
 
+/// What OpenAI says with `insufficient_quota`.
+const OPENAI_QUOTA_MESSAGE: &str = "You exceeded your current quota, please check your plan and \
+                                    billing details.";
+
 fn failure(model: &str, dialect: Dialect) -> Option<Response> {
     let (status, kind) = match model {
         "fail-401" => (401, "authentication_error"),
         "fail-429" => (429, "rate_limit_error"),
-        "fail-quota" => (429, "insufficient_quota"),
+        "fail-quota" | "fail-openai-quota" => (429, "insufficient_quota"),
         "fail-500" => (500, "api_error"),
         "fail-529" => (529, "overloaded_error"),
         "fail-402" => (402, "billing_error"),
         _ => return None,
     };
-    let body = if dialect == Dialect::Messages {
-        json!({"type": "error", "error": {"type": kind, "message": format!("mock {model}")}})
+    let message = if model == "fail-openai-quota" {
+        OPENAI_QUOTA_MESSAGE.to_owned()
     } else {
-        json!({"error": {"message": format!("mock {model}"), "type": kind, "code": kind}})
+        format!("mock {model}")
+    };
+    let body = if dialect == Dialect::Messages {
+        json!({"type": "error", "error": {"type": kind, "message": message}})
+    } else {
+        json!({"error": {"message": message, "type": kind, "code": kind}})
     };
     Some(
         Response::builder()

@@ -669,6 +669,15 @@ pub static FIELDS: &[FieldMeta] = &[
         ),
         PLATFORM_TOOLS,
     ),
+    f(
+        "hosted.model_translation",
+        "Use keys that speak another API format",
+        "Lets an agent use a key whose AI service speaks another format than its program. Some features, such as prompt caching, are lost.",
+        K::Bool,
+        "On",
+        None,
+        HARNESSES,
+    ),
     // ---------------------------------------------------------------- approvals
     f(
         "approvals.timeout_secs",

@@ -10874,6 +10874,8 @@ export interface components {
             subagent_model: string;
             /** @description `subagent_role_unset` when the named role resolves to nothing on a non-`anthropic` endpoint. */
             subagent_warning?: string | null;
+            /** @description (P6-MIX-4, C-1214) The default model's key uses another API format than the agent's program. */
+            translated: boolean;
         };
         /** @enum {string} */
         DefaultOrgRole: "member" | "admin";
@@ -12293,6 +12295,11 @@ export interface components {
             scope: string;
             /** Format: uuid */
             secret_id: string;
+            /**
+             * @description (P6-MIX-4, C-1214) Usable only because the key's other API format is converted to the one the
+             *     agent's program uses; such keys come after all the others.
+             */
+            translated: boolean;
             usable: boolean;
         };
         /**
@@ -12925,7 +12932,7 @@ export interface components {
             scope: string;
             /** Format: uuid */
             secret_id: string;
-            /** @description Reached through another API format. Always false for now. */
+            /** @description Reached through another API format than the default model's; listed after the others. */
             translated: boolean;
         };
         /** @description (P6-MIX-1, C-1210) The models of an agent's keys, for its model sizes. */
@@ -12970,7 +12977,8 @@ export interface components {
             /**
              * @description (C-1026, D-372) Readiness warnings, empty when none: `default_model_not_served` (the endpoint's
              *     default is not served by the key and was skipped), `override_not_served` (the agent's model is not
-             *     in the key's list; it is still used). Additive: clients ignore unknown values.
+             *     in the key's list; it is still used), `translated` (C-1214: the default model's key uses another
+             *     API format than the agent's program). Additive: clients ignore unknown values.
              */
             warnings: string[];
         };
@@ -13344,8 +13352,8 @@ export interface components {
             /**
              * @default {
              *       "allowed_organization_ids": [],
-             *       "allowed_team_ids": [],
-             *       "allowed_workspace_ids": []
+             *       "allowed_workspace_ids": [],
+             *       "allowed_team_ids": []
              *     }
              */
             origin: components["schemas"]["OrgOrigin"];
@@ -13369,16 +13377,16 @@ export interface components {
             byo: components["schemas"]["OrgByo"];
             /**
              * @default {
+             *       "posture": "open",
              *       "allowlist": [],
-             *       "open_lane": "enabled",
-             *       "posture": "open"
+             *       "open_lane": "enabled"
              *     }
              */
             egress: components["schemas"]["OrgEgress"];
             /**
              * @default {
-             *       "endpoints": {},
-             *       "posture": "open"
+             *       "posture": "open",
+             *       "endpoints": {}
              *     }
              */
             llm: components["schemas"]["OrgLlm"];
@@ -16637,7 +16645,10 @@ export interface components {
             secret_id?: string | null;
             /** @description `agent` | `endpoint` | `none`. */
             source: string;
-            /** @description `role_unset` | `role_not_allowed` | `role_not_served` (C-1026); null when none. */
+            /**
+             * @description `role_unset` | `role_not_allowed` | `role_not_served` (C-1026) | `translated` (C-1214: the
+             *     size's key uses another API format; only when there is nothing else to say); null when none.
+             */
             warning?: string | null;
         };
         RolesView: {

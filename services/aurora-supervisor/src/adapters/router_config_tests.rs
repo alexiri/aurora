@@ -87,6 +87,7 @@ fn choice(provider: &str, dialect: &str) -> ModelChoice {
         model_meta: None,
         routes: None,
         default_secret_id: Some(Uuid::from_u128(1)),
+        upstream_dialect: None,
     }
 }
 

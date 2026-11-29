@@ -322,6 +322,9 @@ pub struct KeyReadiness {
     /// `provider_disabled` | `scope_not_permitted` | `origin_unverified` |
     /// `origin_not_compliant` | `no_shared_dialect`; null when usable.
     pub reason: Option<String>,
+    /// (P6-MIX-4, C-1214) Usable only because the key's other API format is converted to the one the
+    /// agent's program uses; such keys come after all the others.
+    pub translated: bool,
 }
 
 /// The model the next turn would use without further input (C-500).
@@ -335,6 +338,8 @@ pub struct DefaultModel {
     /// (P6-MIX-1, C-1209) The default model's key.
     pub secret_id: Uuid,
     pub key_name: String,
+    /// (P6-MIX-4, C-1214) The default model's key uses another API format than the agent's program.
+    pub translated: bool,
     /// (P5-MODELS-1, C-878) The role resolution of this selection, from the dispatcher's function.
     pub roles: RolesView,
     /// Agent roles dropped for the next turn (`large` | `medium` | `small`).
@@ -371,7 +376,8 @@ pub struct RoleView {
     pub model_id: Option<String>,
     /// `agent` | `endpoint` | `none`.
     pub source: String,
-    /// `role_unset` | `role_not_allowed` | `role_not_served` (C-1026); null when none.
+    /// `role_unset` | `role_not_allowed` | `role_not_served` (C-1026) | `translated` (C-1214: the
+    /// size's key uses another API format; only when there is nothing else to say); null when none.
     pub warning: Option<String>,
     /// (P6-MIX-1, C-1209) The id the agent's computer asks for this model by. This and the key's fields
     /// are null (`default_key` false) when the size has no model.
@@ -428,7 +434,7 @@ pub struct ModelKeyGroup {
     pub default_key: bool,
     /// What the key's model ids are written with on the agent's computer; null for the default key.
     pub prefix: Option<String>,
-    /// Reached through another API format. Always false for now.
+    /// Reached through another API format than the default model's; listed after the others.
     pub translated: bool,
     /// Allowed models only.
     pub items: Vec<ModelKeyItem>,
@@ -456,7 +462,8 @@ pub struct ModelReadiness {
     pub override_dropped: bool,
     /// (C-1026, D-372) Readiness warnings, empty when none: `default_model_not_served` (the endpoint's
     /// default is not served by the key and was skipped), `override_not_served` (the agent's model is not
-    /// in the key's list; it is still used). Additive: clients ignore unknown values.
+    /// in the key's list; it is still used), `translated` (C-1214: the default model's key uses another
+    /// API format than the agent's program). Additive: clients ignore unknown values.
     pub warnings: Vec<String>,
 }
 

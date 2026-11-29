@@ -52,7 +52,7 @@ export const AGENTS_PAGE: OperationalPage = {
       title: "Hosted agents",
       description:
         "Hosted agents run in sandboxes on the runners. Only programs a registered runner offers can be ticked.",
-      keys: ["hosted.enabled", "hosted.default_harness", "hosted.enabled_harnesses"],
+      keys: ["hosted.enabled", "hosted.default_harness", "hosted.enabled_harnesses", "hosted.model_translation"],
     },
     {
       title: "Deadlines",

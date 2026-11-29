@@ -379,7 +379,10 @@ impl Condition {
             None => false,
             Some(Value::String(s)) => compare(s),
             Some(v) => {
-                let hit = compare(&v.to_string());
+                // (D-530) An object or array reads with its keys sorted: the sender's order of
+                // members must decide nothing.
+                let hit = String::from_utf8(aurora_core::canonical_json::to_bytes(v))
+                    .is_ok_and(|text| compare(&text));
                 // A miss that only the case of a member name makes is not a miss.
                 if !hit && name_case::matches(v, &self.value, whole) {
                     return Tri::Unknown;
