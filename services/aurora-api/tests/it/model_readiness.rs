@@ -475,3 +475,70 @@ async fn no_model_key_message_has_reason_counts_and_no_key_names() {
         "{said}"
     );
 }
+
+/// FIX-310: the harnesses of an endpoint count translation while it is on, in
+/// `GET /v1/llm/providers` and in the admin LLM settings alike.
+#[tokio::test]
+async fn an_endpoint_lists_the_harnesses_that_reach_it_through_translation() {
+    for translation in [true, false] {
+        let r = rig_with(move |c| {
+            c.hosted.model_translation = translation;
+            c.hosted.enabled_harnesses = vec!["claude-code".into()];
+            for (id, dialect) in [("chat", "openai_chat"), ("messages", "anthropic_messages")] {
+                c.llm.endpoints.push(LlmEndpoint {
+                    dialects: vec![dialect.into()],
+                    ..lite(id)
+                });
+            }
+        })
+        .await;
+        let admin = r.h.user("root@x.io", true).await;
+        let (_, s) = r.h.good_session(admin).await;
+        let ck = cookie(&s);
+
+        let (status, providers) = get(&r, &ck, "/v1/llm/providers").await;
+        assert_eq!(status, 200, "{providers}");
+        let (status, section) = get(&r, &ck, "/v1/admin/settings/llm").await;
+        assert_eq!(status, 200, "{section}");
+        let extra = &section["extra"];
+        let endpoint = |id: &str| {
+            providers["endpoints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == id)
+                .unwrap_or_else(|| panic!("no endpoint {id} in {providers}"))
+                .clone()
+        };
+        let helps = |id: &str| {
+            extra["endpoints_translation_would_help"]
+                .as_array()
+                .unwrap_or_else(|| panic!("no endpoints_translation_would_help in {extra}"))
+                .iter()
+                .any(|v| v == id)
+        };
+        let through = if translation {
+            json!(["claude-code"])
+        } else {
+            json!([])
+        };
+
+        // (id, natively, through translation, turning translation on would help)
+        for (id, native, translated, would_help) in [
+            ("chat", json!([]), through.clone(), !translation),
+            ("messages", json!(["claude-code"]), json!([]), false),
+        ] {
+            let e = endpoint(id);
+            let at = format!("{id}, translation {translation}");
+            assert_eq!(e["harnesses"], native, "{at}: {e}");
+            assert_eq!(e["translated_harnesses"], translated, "{at}: {e}");
+            assert_eq!(e["translation_would_help"], would_help, "{at}: {e}");
+            assert_eq!(extra["endpoint_harnesses"][id], native, "{at}: {extra}");
+            assert_eq!(
+                extra["endpoint_translated_harnesses"][id], translated,
+                "{at}: {extra}"
+            );
+            assert_eq!(helps(id), would_help, "{at}: {extra}");
+        }
+    }
+}

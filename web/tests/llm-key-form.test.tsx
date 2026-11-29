@@ -13,6 +13,7 @@ import {
   valueComplete,
 } from "@/components/credentials/llm-key-modes";
 import { ApiError } from "@/lib/api/client";
+import { adminRoutes } from "@/lib/routes";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
 import { chooseService } from "./support/llm";
@@ -194,7 +195,7 @@ describe("LLM key form per auth mode (C-811)", () => {
   it("shows the Entra fields for Azure, the harness hint and the no-harness notice", async () => {
     open();
     await pick("az");
-    expect(screen.getByText(/No enabled harness speaks this endpoint's API/)).toBeTruthy();
+    expect(screen.getByText(/No enabled harness can use this endpoint's API/)).toBeTruthy();
     expect(screen.getByText("Models are configured by your administrator.")).toBeTruthy();
     const group = screen.getByRole("radiogroup", { name: "How Aurora signs in to the provider" });
     expect(within(group).getAllByRole("radio").map((r) => (r.closest("label") as HTMLElement).textContent)[0]).toContain(
@@ -206,6 +207,47 @@ describe("LLM key form per auth mode (C-811)", () => {
     // The other mode is the plain resource key.
     fireEvent.click(within(group).getByLabelText(/Resource key/));
     expect(screen.getByLabelText("API key")).toBeTruthy();
+  });
+
+  // (FIX-310) The Azure endpoint, as the API reports it with translation on and off.
+  const withAzure = (az: Record<string, unknown>) => ({
+    ...providers,
+    endpoints: providers.endpoints.map((e) => (e.id === "az" ? { ...e, ...az } : e)),
+  });
+  const me = (admin: boolean) => json(200, { user: { display_name: "U", email: "u@x.io", is_instance_admin: admin } });
+
+  it("says nothing about translation when a harness reaches the endpoint through it (FIX-310)", async () => {
+    open({
+      "GET /v1/llm/providers": () => json(200, withAzure({ translated_harnesses: ["claude_code"], translation_would_help: false })),
+      "GET /v1/me": () => me(true),
+    });
+    await chooseService("Azure");
+    expect(screen.getByText("Works with Claude Code.")).toBeTruthy();
+    expect(screen.queryByText(/No enabled harness/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/translat/i);
+  });
+
+  it("with translation off, an Aurora administrator gets the link to the setting (FIX-310)", async () => {
+    open({
+      "GET /v1/llm/providers": () => json(200, withAzure({ translated_harnesses: [], translation_would_help: true })),
+      "GET /v1/me": () => me(true),
+    });
+    await pick("az");
+    expect(screen.getByText(/No enabled harness can use this endpoint's API/)).toBeTruthy();
+    const link = await screen.findByRole("link", { name: "Turn translation back on" });
+    expect(link.getAttribute("href")).toBe(adminRoutes.sectionPage("agents", "hosted.model_translation"));
+    expect(document.body.textContent).not.toMatch(/Ask an administrator/);
+  });
+
+  it("with translation off, anyone else is told to ask an administrator (FIX-310)", async () => {
+    open({
+      "GET /v1/llm/providers": () => json(200, withAzure({ translated_harnesses: [], translation_would_help: true })),
+      "GET /v1/me": () => me(false),
+    });
+    await pick("az");
+    expect(await screen.findByText("No enabled harness can use this endpoint's API. Ask an administrator.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Turn translation back on" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/translat/i);
   });
 
   it("takes a GCP service account key file or pasted JSON, and sends it as the value", async () => {

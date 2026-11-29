@@ -101,9 +101,11 @@ attach `bedrock:InvokeModel*`. A refused assume shows "AWS refused to let this k
 trust policy first. Access keys should be limited to `bedrock:InvokeModel*` as well.
 
 **Harnesses.** An endpoint's API format decides which agent harnesses can use it: Claude Code speaks the Anthropic,
-Bedrock and Vertex formats, Codex the OpenAI Responses format. The endpoint list shows the enabled harnesses an
-endpoint serves; one that serves none says so. To use a model across formats (a Claude agent on an OpenAI-only
-endpoint, say), put a **LiteLLM** endpoint in front: it translates, and the agent talks to LiteLLM.
+Bedrock and Vertex formats, Codex the OpenAI Responses format. With `config.hosted.model_translation` (on by
+default) the agent's computer also converts between the Anthropic Messages, OpenAI Chat Completions and OpenAI
+Responses formats, so a Claude agent can use an OpenAI-only endpoint ([harnesses.md](harnesses.md) says what is
+lost; Bedrock and Vertex are never converted). The endpoint list shows the enabled harnesses that can use an
+endpoint, and which of them through translation; one that none can use says so.
 
 ## Where an endpoint may point (D-262)
 

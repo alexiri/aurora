@@ -39,8 +39,10 @@ converts the requests and the answers, and the gateway checks an ordinary reques
 format. Prompt caching and other format-specific features are lost, and token counting
 (`count_tokens`) is not available on an OpenAI endpoint. Such keys come after all the others;
 Bedrock and Vertex dialects are never converted. The API makes these choices, never the harness.
-**Administration › LLM** still flags an endpoint whose dialects no enabled harness speaks ("No
-enabled harness speaks this API"), whether or not the setting is on. A computer started from an
+**Administration › LLM** lists, for each endpoint, the enabled harnesses that can use it, and
+says which of them get there "through translation". It flags an endpoint ("No enabled harness can
+use this API") only when none can: with the setting off, the line links to the setting; otherwise
+(a Bedrock or Vertex endpoint, say) to the enabled harnesses. A computer started from an
 older sandbox image cannot convert: it gets such a key after it restarts. Sizes are measured
 with podman: the default image is 3.07 GB with all five, 2.49 GB with `claude-code,codex`, and
 2.16 GB with `SANDBOX_HARNESSES=claude-code`.

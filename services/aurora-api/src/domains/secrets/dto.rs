@@ -324,6 +324,11 @@ pub struct LlmEndpointInfo {
     pub recommended_auth_mode: Option<String>,
     /// (C-802, D-260(a)) Enabled harnesses whose dialects intersect this endpoint's.
     pub harnesses: Vec<String>,
+    /// (C-802) Enabled harnesses that reach this endpoint only through translation: none of them
+    /// is in `harnesses`. Empty while `hosted.model_translation` is off.
+    pub translated_harnesses: Vec<String>,
+    /// (C-802) No enabled harness can use this endpoint, and one could with translation on.
+    pub translation_would_help: bool,
 }
 
 #[derive(Serialize, ToSchema)]

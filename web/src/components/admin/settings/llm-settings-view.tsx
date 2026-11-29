@@ -30,7 +30,9 @@ export const LLM_GROUPS: SettingsGroup[] = [
   },
 ];
 
-/** `extra.endpoint_harnesses`: endpoint id → harness ids; anything else is "not known". */
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** `extra.endpoint_harnesses` and its translated twin: endpoint id → harness ids; anything else is "not known". */
 function harnessMap(v: unknown): Record<string, string[]> | undefined {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
   const out: Record<string, string[]> = {};
@@ -46,9 +48,18 @@ export function LlmSettingsView() {
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const section = q.data;
-  const extra = (section.extra ?? {}) as { providers?: unknown; endpoint_harnesses?: unknown };
-  const available = Array.isArray(extra.providers) ? extra.providers.filter((p): p is string => typeof p === "string") : [];
-  const harnesses = harnessMap(extra.endpoint_harnesses);
+  const extra = (section.extra ?? {}) as {
+    providers?: unknown;
+    endpoint_harnesses?: unknown;
+    endpoint_translated_harnesses?: unknown;
+    endpoints_translation_would_help?: unknown;
+  };
+  const available = strings(extra.providers);
+  const reach = {
+    harnesses: harnessMap(extra.endpoint_harnesses),
+    translated: harnessMap(extra.endpoint_translated_harnesses),
+    translationWouldHelp: strings(extra.endpoints_translation_would_help),
+  };
   const byKey = (k: string) => section.settings.find((s) => s.key === k);
   const enabledEffective = byKey(ENABLED)?.value;
   const pref = byKey(PREFERENCE);
@@ -74,7 +85,7 @@ export function LlmSettingsView() {
           ),
           [PREFERENCE]: (ctx) => <PreferenceControl ctx={ctx} enabledEffective={enabledEffective} />,
           [ENDPOINTS]: (ctx) => (
-            <EndpointsControl ctx={ctx} available={available} enabledEffective={enabledEffective} harnesses={harnesses} />
+            <EndpointsControl ctx={ctx} available={available} enabledEffective={enabledEffective} reach={reach} />
           ),
         }}
       />

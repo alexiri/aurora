@@ -110,7 +110,7 @@ for (const scheme of ["light", "dark"] as const) {
         await open(page, "/o/acme/w/main/apps?tab=accounts&kind=ai-key", scheme);
         await openKeyForm(page);
         await chooseService(page, "Azure");
-        await expect(page.getByText("No enabled harness speaks this endpoint's API", { exact: false })).toBeVisible();
+        await expect(page.getByText("No enabled harness can use this endpoint's API.", { exact: false })).toBeVisible();
         await expect(page.getByLabel("Tenant id")).toBeVisible();
         await expect(page.getByLabel("Client secret", { exact: true })).toBeVisible();
         await clean(page);
