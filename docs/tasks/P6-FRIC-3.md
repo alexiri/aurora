@@ -148,14 +148,14 @@ was extended rather than built twice: `alwaysOn`, `onSelectAll`, `sticky`, `bulk
   organization, each through its own route and checks. The request-log link is the workspace's Activity page filtered
   to the agent (there is no per-request page).
 
-### Open with the Orchestrator
-1. **Graph coloured by version: not built.** C-1196 gives `daily: int[30]` (totals only) and totals by version; there
-   is no count per day and version. The graph is one colour, with the Version breakdown beside it. No field was invented.
-2. **"Policy decision" badge.** `14 §Tool problems` asks for these words; `14 §Vocabulary` retires "Policy" and
-   `tests/ui-text.test.ts` refuses it as a label. The badge reads **"A policy decision"**; the guard is unchanged.
-3. `failed_calls` and the failed-operations route are typed by hand from C-1204 (one cast in
-   `lib/api/tool-problems.ts`) until P6-FRIC-2's `schema.d.ts` is on master; tested with a mocked route only. Check the
-   names against P6-FRIC-2's DTOs when it merges.
+### Settled with the Orchestrator (2026-11-29, "1a 2a")
+1. **Graph in one colour**, with the Version breakdown beside it; `14` amended. C-1196 gives `daily: int[30]` (totals
+   only) and totals by version, with no count per day and version, and no field was invented.
+   **Follow-up: colour the graph by version.** It needs a contract field first (`daily_by_version`: the 30 daily counts
+   for each version, per dashboard, in the API and C-1196), then the chart.
+2. **The badge reads "A policy decision"**; `14` amended. `§Vocabulary` retires "Policy" and `tests/ui-text.test.ts`
+   refuses it as a label; the guard is unchanged.
+3. `failed_calls` and the failed-operations item use P6-FRIC-2's generated types (see the gate after the merge).
 
 ### Tests, by acceptance item
 Fail first: the six `web/tests/tool-problems-*.test.tsx` files were run before any component existed and all six failed

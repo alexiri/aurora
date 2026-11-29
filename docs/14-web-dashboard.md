@@ -2581,10 +2581,13 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   - **Numbers**: reports, repeats, agents, workspaces, organizations, first and last seen; on an organization's page
     its own figures with "All organizations: …" beside them; on Administration the failed, recovered and unrecovered
     calls of 7 days (C-1204).
-  - A 30-day graph of daily reports, coloured by version.
+  - A 30-day graph of daily reports, in one colour; the version breakdown is beside it (below). Colouring the bars by
+    version is a follow-up: it needs a contract field with the daily counts per version (`daily_by_version`), which
+    C-1196 does not have.
   - Breakdowns by outcome (worked around, worked after a retry, gave up), version, and harness and model.
   - **Affected**: each target, who maintains it and where its source is, as the copied text says it.
-  - **Error signals** from the stored summaries, policy ones marked "Policy decision".
+  - **Error signals** from the stored summaries, policy ones marked "A policy decision" (§Vocabulary retires "Policy"
+    as a label).
   - **Reports**: the 20 newest readable reports (`…/reports`) with **Load more**: category, outcome, tried, happened,
     workaround, harness, model, version, date and, on Administration, the organization's name. A flagged report carries
     `Notice` `pending` "This turn also met a policy refusal. The workaround may describe a way around a refusal; check
