@@ -4,17 +4,25 @@
 //! * [`target`]: the one resolver of what a report is about (only what the agent can use).
 //! * [`evidence`], [`fingerprint`], [`issue`], [`text`]: filing.
 //! * [`visibility`]: every read; who sees what is decided there and nowhere else.
+//! * [`triage`] (each dashboard's states, the automatic returns, bulk and Undo), [`manage`] (the
+//!   instance's edit, merge, split and delete), [`history`].
+//! * [`export`] (the pure Copy feedback text) and [`export_load`] (what it is made of).
 //!
 //! No report text ever reaches an agent: the filing answers with its own status, the issue's ref
 //! and a count.
 
 pub mod dto;
 pub mod evidence;
+pub mod export;
+pub mod export_load;
 pub mod fingerprint;
+pub mod history;
 pub mod issue;
+pub mod manage;
 mod routes;
 pub mod target;
 pub mod text;
+pub mod triage;
 pub mod visibility;
 
 pub use routes::router;

@@ -171,6 +171,85 @@ Security review with an Opus reviewer before merge, against SEC-181 (4) and (5) 
 - No migration (the tables are P6-FRIC-1A's).
 
 ## Completion report
-(lane: the transaction and lock order of merge; how the library version order is read; the golden files' names; the
-trial's result — what the coding agent was given, what it changed, whether it was right; the test names proving
-SEC-181 (4) and (5); anything in C-1199..C-1203 that differs as built, amended in place.)
+Lane `p6-fric-1b`.
+
+**Item 0, what an organization is shown.** An organization's title and automatic title are built from the oldest of its
+own stored reports, and the row's target kind, category and signal come from that report. With none left, the issue's
+are used only if every reporter named the same target (the routes name one target and nothing was merged in); else the
+title is "A problem your agents reported (TP-n)". **An organization never sees the administrators' title or
+description** (`description` is null), because either may quote another organization's target. The same rule covers the
+list, page, `q`, `kind`, `app`, history and copy (`repo::friction::{one_target, view_targets, matching_sql}`). Targets
+now come from the routes **and** the reports, because a split issue has no route. No wire shape changed; the rule is
+under "As built (P6-FRIC-1B)" in `API_CONTRACTS`.
+
+**Lock order.** Whoever changes an issue (filing, a repeat included, triage, Undo, expiry, merge, split, delete) locks
+its `friction_issues` row first, and several rows in id order; state, report and reporter rows come after. A filing
+takes its agent's advisory lock before that, and no admin action takes one. Merge is one transaction: lock all, copy the
+organization states `into` lacks, move reports, reporters (summed), routes and aliases, empty each source, recompute the
+counters, move the "N more agents" marks, write the events. A filing that locks a row and finds it merged or deleted
+rolls back and routes again (up to 5 times).
+
+**Library version order.** `next_version`: the report's pin (`version_at`) is later than the resolve. `version`: the
+report's commit is the named one, or its first record is at or after the named commit's first record. A first record
+is the earliest `skill_library_heads.created_at` or report of the commit. It is not `seen_at`, which moves when a head
+is seen again (C-1199 amended under "As built"). The heads table keeps 20 per library, so an older commit with no report
+left has no record.
+
+**Files.** New: `crates/aurora-db/src/repo/friction_triage.rs`;
+`services/aurora-api/src/domains/friction/{triage,manage,history,export,export_load}.rs`;
+`tests/it/tool_problems_{triage,export}.rs`; golden files
+`services/aurora-api/tests/fixtures/tool_problems/{instance_merged,organization_merged}.txt`. Changed:
+`repo/friction.rs`; `friction/{dto,issue,routes,visibility,mod}.rs`; `jobs.rs` (`friction_ignore_expiry`, every
+10 minutes, singleton); `http/apilimit.rs` (class `export`); `aurora-core/audit.rs` (`tool_problem.delete` critical);
+workspace and API `Cargo.toml` (`repository`; `AURORA_SOURCE_URL` overrides it at build time); `limits-gaps.allow`; the
+OpenAPI document and `schema.d.ts`; the web audit labels and action list; the permission matrix; `05`,
+`API_CONTRACTS`, `tests/security-coverage.md`. No migration.
+
+**Trial (Copy feedback).** In a scratch export of HEAD I seeded `indico-category-events/SKILL.md` to give
+`list_category_events` the date arguments `start`/`end` instead of `from`/`to`. A temporary, uncommitted test installed
+that package (marked built-in) in a test instance. Three agents filed through `friction_report` (two on the skill, one
+on the operation), the two issues were merged, and the export route gave 2.5 KB of text. A new Sonnet subagent got only
+that text, "Fix this" and the scratch checkout, told to stay inside it. **It was right**: it changed only that file,
+back to `from`/`to` in the example and the bullet. It used the target names, the package directory and `documented in:`
+to find the file, report 2's pointer to the operation's own parameter list to find the cause, and checked the names in
+`operations.json` itself. It did not use the `jq` workaround. It said that the version was not bumped, and that without
+a bump installed copies may not pick up the fix. One gap in the text: an app skill's block has no `documented in:` line
+for its own file (C-1203 gives it to operations only). Here the operation's block covered it.
+
+**Fail first.** All 17 tests of the two new files failed on the unchanged code (the triage, edit, merge and export
+routes answered 404; the expiry job was a stub added so the tests would compile). Later,
+`a_target_with_two_maintainers_has_two_blocks_with_their_own_versions` failed against my own loader (both blocks showed
+the first one's versions) and passes with the fix. The pure unit tests in `export.rs`, `triage.rs` and `export_load.rs`
+were written with their code and were not run failing.
+
+**Changed existing tests.** `tool_problems_read`: `history` is now the first sighting and `can` is true where the action
+exists. `library_skill` moved to `tool_problems_common` (it now takes a `pin` helper), and the test package's skill
+names `search_things`.
+
+**Tests run** (through `scripts/dev/test.sh`): `aurora-api` filtered to
+`tool_problems|friction|permission_matrix|route_inventory|audit_atomic|openapi|apilimit|jobs`, 90/90 (the new tests,
+every 1A tool-problem test and the new pure unit tests among them); `aurora-core` and `aurora-db` filtered to
+`audit|friction|migrat|schema|limits|sql`, 3/3 and 26/26; web vitest (audit-actions, arbitrary-values, ui-text, labels,
+routes) 32/32; `tsc --noEmit`; clippy `-D warnings` on `aurora-api`, `aurora-db` and `aurora-core`;
+`cargo fmt --all --check`; `extract-schema.py --check`; `guards/run-all.sh` (with one new, justified
+`integration-names.allow` entry for the manifest-URL to repository mapping of D-527(g)). No shell script changed. No
+Playwright (no page). The full pipeline is left to CI.
+
+**Security notes** (SEC-181 (4), (5), the checklist):
+- Own state only, no instance action for organizations:
+  `an_organizations_triage_changes_no_other_dashboard_and_has_none_of_the_instances_actions` (also checks that no state
+  row has another `org_id`), and the permission matrix. The organization router has only triage, Undo and export.
+- Automatic returns in the dashboard's scope: `each_ignore_condition_returns_counted_per_dashboard`. An organization's
+  `next_version` compares with its own reports' versions only. A library's commit order is instance-wide.
+- The export reads through `visibility::{issue, export_reports}` (`READABLE`); its structured loads bind `IN_VIEW`:
+  `each_copy_holds_only_the_text_its_dashboard_may_read` and both golden files (no id or name).
+- Text stays in its field; flagged workarounds: `report_text_stays_in_its_field_and_a_flagged_workaround_is_withheld`
+  and `export::tests`. A flagged report's workaround is also withheld from other groups that gave the same words. Only
+  readable reports are compared, so a flagged report an instance admin may not read withholds nothing.
+- Notes: never in the export, an audit row or another dashboard
+  (`each_dashboards_history_holds_its_own_status_events_and_notes`, the Undo test).
+- Undo: `undo_restores_what_the_action_found_only_where_nothing_changed_since` (version check under the issue's lock;
+  `changed`, 409, 404 for another dashboard).
+- Residuals to judge: an organization sees the **name** of the instance admin who merged or split an issue (`by`; null
+  means automatic in C-1202), and the other issue's `TP-n` number. An organization with no report left on a merged issue
+  still sees the issue's category and target kind (both fixed enums).

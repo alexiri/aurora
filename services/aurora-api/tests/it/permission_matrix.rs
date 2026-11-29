@@ -700,6 +700,38 @@ const ROWS: &[Row] = &[
         G::Admin,
         false,
     ),
+    // (P6-FRIC-1B, C-1200..C-1203) triage, Undo, Copy feedback, and the instance's actions.
+    r("GET", "/v1/admin/tool-problems/{id}/export", G::Inst, true),
+    r("POST", "/v1/admin/tool-problems/triage", G::Inst, true),
+    r(
+        "POST",
+        "/v1/admin/tool-problems/actions/{action_id}/undo",
+        G::Inst,
+        true,
+    ),
+    r("PATCH", "/v1/admin/tool-problems/{id}", G::Inst, true),
+    r("DELETE", "/v1/admin/tool-problems/{id}", G::Inst, true),
+    r("POST", "/v1/admin/tool-problems/merge", G::Inst, true),
+    r("POST", "/v1/admin/tool-problems/{id}/split", G::Inst, true),
+    r("POST", "/v1/admin/tool-problems/delete", G::Inst, true),
+    r(
+        "GET",
+        "/v1/orgs/{org}/tool-problems/{id}/export",
+        G::Admin,
+        false,
+    ),
+    r(
+        "POST",
+        "/v1/orgs/{org}/tool-problems/triage",
+        G::Admin,
+        false,
+    ),
+    r(
+        "POST",
+        "/v1/orgs/{org}/tool-problems/actions/{action_id}/undo",
+        G::Admin,
+        false,
+    ),
     r("GET", "/v1/admin/agent-templates", G::Inst, true),
     r(
         "GET",
@@ -2049,6 +2081,22 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
             | "/v1/admin/orgs/{org}/freeze",
         ) => json!({"reason": "matrix"}),
         ("PATCH", "/v1/followups/{id}") => json!({"text": "matrix"}),
+        ("POST", "/v1/admin/tool-problems/triage" | "/v1/orgs/{org}/tool-problems/triage") => {
+            json!({"ids": [Uuid::now_v7()], "action": "review"})
+        }
+        // These two name no issue in their path, so a 404 would read as a refusal: an authorized
+        // caller gets a validation error instead (merging an issue into itself; a count that
+        // doesn't match), and nothing changes.
+        ("POST", "/v1/admin/tool-problems/merge") => {
+            let id = Uuid::now_v7();
+            json!({"ids": [id], "into": id})
+        }
+        ("POST", "/v1/admin/tool-problems/{id}/split") => {
+            json!({"report_ids": [Uuid::now_v7()]})
+        }
+        ("POST", "/v1/admin/tool-problems/delete") => {
+            json!({"ids": [Uuid::now_v7()], "confirm_count": 2})
+        }
         ("POST", "/v1/orgs") => json!({"name": "Matrix second org"}),
         ("POST", "/v1/orgs/{org}/scim/tokens") => json!({"name": "matrix"}),
         ("POST", "/v1/orgs/{org}/groups") => json!({"name": "matrix group"}),

@@ -247,6 +247,40 @@ pub struct ToolProblemPrune {
     pub tool_calls: u64,
 }
 
+/// How often tool-problem ignores that were set for a time are looked at.
+pub const FRICTION_IGNORE_EXPIRY_EVERY: Duration = Duration::from_secs(600);
+const FRICTION_IGNORE_EXPIRY_JOB: &str = "friction_ignore_expiry";
+
+/// (P6-FRIC-1B, C-1199) Tool-problem states ignored until a time that has passed go back to
+/// unresolved. Singleton: `Ok(None)` when another replica holds the lock, otherwise how many.
+pub async fn sweep_friction_ignore_expiry(
+    pool: &PgPool,
+) -> Result<Option<usize>, aurora_core::ApiError> {
+    let ran = aurora_db::jobs::try_singleton(pool, FRICTION_IGNORE_EXPIRY_JOB, || {
+        crate::domains::friction::triage::expire_ignores(pool)
+    })
+    .await?;
+    ran.transpose()
+}
+
+/// Runs [`sweep_friction_ignore_expiry`] on its own timer.
+fn spawn_friction_ignore_expiry(pool: PgPool) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(FRICTION_IGNORE_EXPIRY_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            match sweep_friction_ignore_expiry(&pool).await {
+                Ok(Some(n)) if n > 0 => tracing::info!(returned = n, "tool problem ignore expiry"),
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e.message(), "tool problem ignore expiry failed")
+                }
+            }
+        }
+    });
+}
+
 const TOOL_PROBLEM_PRUNE_JOB: &str = "tool_problem_retention";
 
 /// Rows one statement of the tool-problem retention removes.
@@ -671,6 +705,7 @@ pub fn spawn(
     ops: std::sync::Arc<arc_swap::ArcSwap<aurora_config::ApiConfig>>,
     quota_mail: crate::domains::attachments::sweep::QuotaMail,
 ) {
+    spawn_friction_ignore_expiry(pool.clone());
     let rp = pool.clone();
     let sweep_ops = ops.clone();
     tokio::spawn(async move {

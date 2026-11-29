@@ -3,16 +3,20 @@
 //! are `repo::friction::{IN_VIEW, READABLE}`. The instance reads every issue, its counters and
 //! structured fields, and the text only of reports whose organization shares **now**. An
 //! organization reads the issues its own agents reported, with its own figures and its own
-//! reports. Nothing of another organization's name, label or text is in an organization's view.
+//! reports. Nothing of another organization's name, label or text is in an organization's view,
+//! nor a target only another organization reported, nor an administrator's title or
+//! description: its title is built from its own reports (`repo::friction::matching_sql`). The
+//! history (`history`) and Copy feedback (`export_load`) read through this module too.
 
 use super::dto::*;
 use super::public_url;
 use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_db::repo::friction::{self as repo, IssueFilter, IssueRow, IssueSort};
+use aurora_db::repo::friction_triage::{self as triage_repo, ExportReport};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
@@ -28,7 +32,8 @@ pub enum Viewer {
 }
 
 impl Viewer {
-    fn org(self) -> Option<Uuid> {
+    /// The view the read rules bind: `None` for the instance.
+    pub(super) fn org(self) -> Option<Uuid> {
         match self {
             Self::Instance => None,
             Self::Organization(o) => Some(o),
@@ -109,18 +114,6 @@ fn offset_of(cursor: Option<&str>) -> Result<usize, ApiError> {
         .ok_or_else(|| bad("/cursor", "malformed cursor"))
 }
 
-fn badges(r: &IssueRow) -> Vec<String> {
-    [
-        (r.badge_new, "new"),
-        (r.badge_regressed, "regressed"),
-        (r.badge_back_from_ignore, "back_from_ignore"),
-    ]
-    .into_iter()
-    .filter(|(on, _)| *on)
-    .map(|(_, b)| b.to_owned())
-    .collect()
-}
-
 /// The most reported first, ties by version.
 fn top_versions(counts: impl IntoIterator<Item = (String, i64)>) -> Vec<ToolProblemVersionCount> {
     let mut v: Vec<ToolProblemVersionCount> = counts
@@ -188,7 +181,11 @@ async fn rows_of(
             ToolProblemIssueRow {
                 id: r.id,
                 reference: format!("TP-{}", r.number),
-                badges: badges(&r),
+                badges: super::triage::badges(
+                    r.badge_new,
+                    r.badge_regressed,
+                    r.badge_back_from_ignore,
+                ),
                 title: r.title,
                 target_kind: r.target_kind,
                 targets: shown,
@@ -316,15 +313,38 @@ pub async fn list(
 
 /// The one access rule of a single issue: 404 unless the viewer's dashboard has it.
 pub async fn find(pool: &PgPool, viewer: Viewer, id: Uuid) -> Result<IssueRow, ApiError> {
+    let mut conn = pool.acquire().await.map_err(DbError::from)?;
+    find_on(&mut conn, viewer, id).await?.ok_or_else(not_found)
+}
+
+/// [`find`] on a connection the caller holds (triage asks under the issue's lock).
+pub async fn find_on(
+    conn: &mut PgConnection,
+    viewer: Viewer,
+    id: Uuid,
+) -> Result<Option<IssueRow>, DbError> {
     let filter = IssueFilter {
         id: Some(id),
         ..IssueFilter::default()
     };
-    repo::issues(pool, viewer.org(), &filter)
+    Ok(repo::issues(conn, viewer.org(), &filter)
         .await?
         .into_iter()
-        .next()
-        .ok_or_else(not_found)
+        .next())
+}
+
+/// The newest `limit` reports of an issue whose text the viewer may read (the caller has asked
+/// [`find`]), and how many older readable ones were left out.
+pub async fn export_reports(
+    pool: &PgPool,
+    viewer: Viewer,
+    id: Uuid,
+    limit: i64,
+) -> Result<(Vec<ExportReport>, i64), ApiError> {
+    let reports = triage_repo::export_reports(pool, viewer.org(), id, limit).await?;
+    let (stored, unreadable) = repo::report_counts(pool, viewer.org(), id).await?;
+    let loaded = i64::try_from(reports.len()).unwrap_or(i64::MAX);
+    Ok((reports, (stored - unreadable - loaded).max(0)))
 }
 
 async fn hidden(
@@ -468,6 +488,8 @@ pub async fn issue(pool: &PgPool, viewer: Viewer, id: Uuid) -> Result<ToolProble
         .await?
         .pop()
         .ok_or_else(not_found)?;
+    let (history, history_more) = super::history::of(pool, viewer, id, row.first_seen_at).await?;
+    let instance = view.is_none();
     Ok(ToolProblemIssue {
         row,
         description,
@@ -481,16 +503,17 @@ pub async fn issue(pool: &PgPool, viewer: Viewer, id: Uuid) -> Result<ToolProble
         },
         signals,
         reports_hidden,
-        history: Vec::new(),
-        // No action on an issue exists yet.
+        history,
+        history_more,
+        // Each dashboard triages and copies; the rest is the instance's.
         can: ToolProblemCan {
-            triage: false,
-            edit: false,
-            merge: false,
-            split: false,
-            delete: false,
+            triage: true,
+            edit: instance,
+            merge: instance,
+            split: instance,
+            delete: instance,
             publish: false,
-            export: false,
+            export: true,
         },
     })
 }

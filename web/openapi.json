@@ -8622,6 +8622,339 @@
         ]
       }
     },
+    "/v1/admin/tool-problems/actions/{action_id}/undo": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Undoes an instance dashboard action within 10 minutes, issue by issue, where nothing changed.",
+        "operationId": "adminUndoToolProblemAction",
+        "parameters": [
+          {
+            "name": "action_id",
+            "in": "path",
+            "description": "The triage's action id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemUndoResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "undo_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/delete": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Deletes several issues, confirmed by their number (instance admins). No Undo.",
+        "operationId": "adminDeleteToolProblems",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/merge": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Merges issues into one (instance admins). No Undo.",
+        "operationId": "adminMergeToolProblems",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemMergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemIssue"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "merge_into_self",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/triage": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Resolve, ignore, unresolve or mark reviewed, one issue or up to 100, on the instance's\ndashboard.",
+        "operationId": "adminTriageToolProblems",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemTriageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemTriageResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/tool-problems/{id}": {
       "get": {
         "tags": [
@@ -8695,6 +9028,238 @@
             "session": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Deletes an issue with everything it holds (instance admins). A later report opens it anew.",
+        "operationId": "adminDeleteToolProblem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Sets an issue's title and description (instance admins).",
+        "operationId": "adminEditToolProblem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemIssue"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/{id}/export": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Copy feedback: the issue as text a coding agent can fix the tool from (instance admins).",
+        "operationId": "adminExportToolProblem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/plain; X-Aurora-Reports-Included, X-Aurora-Reports-Omitted",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/admin/tool-problems/{id}/reports": {
@@ -8741,6 +9306,101 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ToolProblemReportPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/{id}/split": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Moves selected reports into a new issue (instance admins). No Undo.",
+        "operationId": "adminSplitToolProblem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemSplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemIssue"
                 }
               }
             }
@@ -34947,6 +35607,201 @@
         ]
       }
     },
+    "/v1/orgs/{org}/tool-problems/actions/{action_id}/undo": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Undoes an action of the organization's dashboard (owner/admin).",
+        "operationId": "undoOrgToolProblemAction",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "action_id",
+            "in": "path",
+            "description": "The triage's action id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemUndoResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "undo_expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/tool-problems/triage": {
+      "post": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The same on the organization's own state, which no other dashboard sees (owner/admin).",
+        "operationId": "triageOrgToolProblems",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolProblemTriageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemTriageResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/tool-problems/{id}": {
       "get": {
         "tags": [
@@ -35016,6 +35871,94 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/tool-problems/{id}/export": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "Copy feedback with the organization's own reports (owner/admin).",
+        "operationId": "exportOrgToolProblem",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/plain; X-Aurora-Reports-Included, X-Aurora-Reports-Omitted",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
@@ -80450,6 +81393,41 @@
           }
         }
       },
+      "ToolProblemActionResult": {
+        "type": "object",
+        "description": "What a bulk action or an Undo did to one issue.",
+        "required": [
+          "id",
+          "ok"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Otherwise: `not_found`, `no_change` or `version_invalid`; for an Undo, `changed`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemState",
+                "description": "The new state, when `ok`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ToolProblemActor": {
         "type": "object",
         "required": [
@@ -80555,6 +81533,41 @@
           "workspaces": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ToolProblemDeleteRequest": {
+        "type": "object",
+        "required": [
+          "ids",
+          "confirm_count"
+        ],
+        "properties": {
+          "confirm_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Must equal the number of `ids`.",
+            "minimum": 0
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolProblemDeleteResult": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -80725,6 +81738,35 @@
           }
         }
       },
+      "ToolProblemIgnoreRequest": {
+        "type": "object",
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "agents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "With `agents`: how many more agents, 1..1000 (default 10)."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "With `date`: 7, 30 or 90."
+          },
+          "until": {
+            "type": "string",
+            "description": "`forever` (default) | `date` | `agents`."
+          }
+        },
+        "additionalProperties": false
+      },
       "ToolProblemIssue": {
         "allOf": [
           {
@@ -80740,6 +81782,7 @@
               "signals",
               "reports_hidden",
               "history",
+              "history_more",
               "can"
             ],
             "properties": {
@@ -80762,7 +81805,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ToolProblemHistoryEntry"
-                }
+                },
+                "description": "Newest first, at most 100: this dashboard's status changes with their notes, the\ninstance's merges and splits, and the first sighting."
+              },
+              "history_more": {
+                "type": "boolean",
+                "description": "Older entries were left out."
               },
               "merged_from": {
                 "type": "array",
@@ -80963,6 +82011,29 @@
           }
         }
       },
+      "ToolProblemMergeRequest": {
+        "type": "object",
+        "required": [
+          "ids",
+          "into"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The issues to merge, 1..100."
+          },
+          "into": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The issue they become part of."
+          }
+        },
+        "additionalProperties": false
+      },
       "ToolProblemModelCount": {
         "type": "object",
         "required": [
@@ -81008,6 +82079,27 @@
             "format": "int64"
           }
         }
+      },
+      "ToolProblemPatch": {
+        "type": "object",
+        "description": "An omitted field stays; a null title restores the automatic one, a null description clears it.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1..2000 characters, or null."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1..200 characters, or null."
+          }
+        },
+        "additionalProperties": false
       },
       "ToolProblemReport": {
         "type": "object",
@@ -81144,6 +82236,26 @@
           }
         }
       },
+      "ToolProblemResolveRequest": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "`now` (default) | `next_version` | `version`."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `version` only: 1..100 characters; a semver, or a 40-hex commit for a library skill."
+          }
+        },
+        "additionalProperties": false
+      },
       "ToolProblemSignal": {
         "type": "object",
         "required": [
@@ -81160,6 +82272,62 @@
             "type": "boolean"
           },
           "signal": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolProblemSplitRequest": {
+        "type": "object",
+        "required": [
+          "report_ids"
+        ],
+        "properties": {
+          "report_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Reports of the issue, 1..100."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolProblemState": {
+        "type": "object",
+        "description": "An issue's state in this dashboard.",
+        "required": [
+          "status",
+          "badges"
+        ],
+        "properties": {
+          "badges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ignore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemIgnoreCondition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolved": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemResolveChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
             "type": "string"
           }
         }
@@ -81213,6 +82381,89 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ToolProblemVersionCount"
+            }
+          }
+        }
+      },
+      "ToolProblemTriageRequest": {
+        "type": "object",
+        "required": [
+          "ids",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`resolve` | `ignore` | `unresolve` | `review`."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1..100 issues."
+          },
+          "ignore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemIgnoreRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With resolve and ignore only: one line of plain text, at most 300 characters."
+          },
+          "resolve": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemResolveRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolProblemTriageResult": {
+        "type": "object",
+        "required": [
+          "action_id",
+          "results"
+        ],
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "What `…/actions/{action_id}/undo` takes, for 10 minutes."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemActionResult"
+            }
+          }
+        }
+      },
+      "ToolProblemUndoResult": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemActionResult"
             }
           }
         }

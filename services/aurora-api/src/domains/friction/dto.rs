@@ -182,8 +182,131 @@ pub struct ToolProblemIssue {
     pub breakdown: ToolProblemBreakdown,
     pub signals: Vec<ToolProblemSignal>,
     pub reports_hidden: ToolProblemHidden,
+    /// Newest first, at most 100: this dashboard's status changes with their notes, the
+    /// instance's merges and splits, and the first sighting.
     pub history: Vec<ToolProblemHistoryEntry>,
+    /// Older entries were left out.
+    pub history_more: bool,
     pub can: ToolProblemCan,
+}
+
+// ---- triage and the instance's actions (P6-FRIC-1B, C-1199..C-1201) ----
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemResolveRequest {
+    /// `now` (default) | `next_version` | `version`.
+    pub how: String,
+    /// With `version` only: 1..100 characters; a semver, or a 40-hex commit for a library skill.
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemIgnoreRequest {
+    /// `forever` (default) | `date` | `agents`.
+    pub until: String,
+    /// With `date`: 7, 30 or 90.
+    pub days: Option<i64>,
+    /// With `agents`: how many more agents, 1..1000 (default 10).
+    pub agents: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemTriageRequest {
+    /// 1..100 issues.
+    pub ids: Vec<Uuid>,
+    /// `resolve` | `ignore` | `unresolve` | `review`.
+    pub action: String,
+    pub resolve: Option<ToolProblemResolveRequest>,
+    pub ignore: Option<ToolProblemIgnoreRequest>,
+    /// With resolve and ignore only: one line of plain text, at most 300 characters.
+    pub note: Option<String>,
+}
+
+/// An issue's state in this dashboard.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemState {
+    pub status: String,
+    pub badges: Vec<String>,
+    pub ignore: Option<ToolProblemIgnoreCondition>,
+    pub resolved: Option<ToolProblemResolveChoice>,
+}
+
+/// What a bulk action or an Undo did to one issue.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemActionResult {
+    pub id: Uuid,
+    pub ok: bool,
+    /// The new state, when `ok`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<ToolProblemState>,
+    /// Otherwise: `not_found`, `no_change` or `version_invalid`; for an Undo, `changed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemTriageResult {
+    /// What `…/actions/{action_id}/undo` takes, for 10 minutes.
+    pub action_id: Uuid,
+    pub results: Vec<ToolProblemActionResult>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemUndoResult {
+    pub results: Vec<ToolProblemActionResult>,
+}
+
+fn double_option<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(d).map(Some)
+}
+
+/// An omitted field stays; a null title restores the automatic one, a null description clears it.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemPatch {
+    /// 1..200 characters, or null.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub title: Option<Option<String>>,
+    /// 1..2000 characters, or null.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub description: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemMergeRequest {
+    /// The issues to merge, 1..100.
+    pub ids: Vec<Uuid>,
+    /// The issue they become part of.
+    pub into: Uuid,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemSplitRequest {
+    /// Reports of the issue, 1..100.
+    pub report_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProblemDeleteRequest {
+    pub ids: Vec<Uuid>,
+    /// Must equal the number of `ids`.
+    pub confirm_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemDeleteResult {
+    pub deleted: usize,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]

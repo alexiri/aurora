@@ -4,6 +4,7 @@
 //! **Who sees what** is decided by two SQL fragments only, [`IN_VIEW`] and [`READABLE`] (C-1196,
 //! D-527(f)): a view is `$1` = `NULL` (the instance's dashboard) or an organization's id. Every
 //! read below binds it as `$1`; the domain's `visibility` module is their one caller.
+//! Triage, the instance's actions and Copy feedback are in `friction_triage`.
 
 use crate::DbError;
 use chrono::{DateTime, Utc};
@@ -25,15 +26,33 @@ pub const READABLE: &str = "(CASE WHEN $1::uuid IS NULL THEN EXISTS (SELECT 1 FR
  AND coalesce(so.settings -> 'tool_problems' -> 'share', 'true'::jsonb) = 'true'::jsonb))) \
  ELSE r.org_id = $1 END)";
 
-/// A fingerprint `f` whose target the view `$1` may be shown: any for the instance. An
-/// organization sees the targets its own reports name, and the only target of an issue that has
-/// just one (what its reporters named). A merged issue never shows it a target only another
+/// Whether every reporter of the issue `iid` named the same target: its routes name one, and
+/// nothing was ever merged into it. (A split issue has no route, so it is never one.)
+fn one_target(iid: &str) -> String {
+    format!(
+        "((SELECT count(DISTINCT (g.target_kind, g.target, g.maintainer))
+              FROM friction_fingerprints g WHERE g.issue_id = {iid}) = 1
+          AND NOT EXISTS (SELECT 1 FROM friction_issue_events me
+              WHERE me.issue_id = {iid} AND me.kind = 'merged_from'))"
+    )
+}
+
+/// The targets of the issue `iid` that the view `$1` may be shown, as rows of `(target_kind,
+/// target, maintainer, at)`: the targets of its own reports (every report for the instance, which
+/// also sees every route), and for an organization the target of an issue all of whose reporters
+/// named one. A merged, split or edited issue never shows an organization a target only another
 /// organization reported.
-const FP_VISIBLE: &str = "($1::uuid IS NULL
-  OR EXISTS (SELECT 1 FROM friction_reports vr WHERE vr.issue_id = f.issue_id AND vr.org_id = $1
-        AND vr.target_kind = f.target_kind AND vr.target = f.target AND vr.maintainer = f.maintainer)
-  OR (SELECT count(DISTINCT (g.target_kind, g.target, g.maintainer)) FROM friction_fingerprints g
-        WHERE g.issue_id = f.issue_id) = 1)";
+fn view_targets(iid: &str) -> String {
+    let one = one_target(iid);
+    format!(
+        "(SELECT f.target_kind, f.target, f.maintainer, f.created_at AS at
+            FROM friction_fingerprints f
+           WHERE f.issue_id = {iid} AND ($1::uuid IS NULL OR {one})
+          UNION ALL
+          SELECT r.target_kind, r.target, r.maintainer, r.created_at
+            FROM friction_reports r WHERE r.issue_id = {iid} AND {IN_VIEW})"
+    )
+}
 
 // ---- what a filing reads ----
 
@@ -182,14 +201,14 @@ pub async fn report_today(
 
 /// A repeat of today's report: counted on the report, the issue and the reporter, up to `max`
 /// repeats of the report. Past that nothing changes, `last_seen_at` included. Returns the
-/// issue's `(number, distinct_agents)`.
+/// issue's `(number, distinct_agents)` and whether the repeat was counted.
 pub async fn add_repeat(
     conn: &mut PgConnection,
     report: Uuid,
     issue: Uuid,
     agent: Uuid,
     max: i32,
-) -> Result<(i64, i32), DbError> {
+) -> Result<(i64, i32, bool), DbError> {
     let counted = sqlx::query(
         "UPDATE friction_reports SET repeats = repeats + 1 WHERE id = $1 AND repeats < $2",
     )
@@ -200,12 +219,12 @@ pub async fn add_repeat(
     .rows_affected()
         == 1;
     if !counted {
-        return Ok(sqlx::query_as(
-            "SELECT number, distinct_agents FROM friction_issues WHERE id = $1",
-        )
-        .bind(issue)
-        .fetch_one(conn)
-        .await?);
+        let (number, agents): (i64, i32) =
+            sqlx::query_as("SELECT number, distinct_agents FROM friction_issues WHERE id = $1")
+                .bind(issue)
+                .fetch_one(conn)
+                .await?;
+        return Ok((number, agents, false));
     }
     let out: (i64, i32) = sqlx::query_as(
         "UPDATE friction_issues SET repeats = repeats + 1, last_seen_at = now()
@@ -222,7 +241,7 @@ pub async fn add_repeat(
     .bind(agent)
     .execute(conn)
     .await?;
-    Ok(out)
+    Ok((out.0, out.1, true))
 }
 
 pub async fn new_reports_today(conn: &mut PgConnection, agent: Uuid) -> Result<i64, DbError> {
@@ -307,13 +326,19 @@ pub async fn route_or_open(
         .ok_or_else(|| DbError::from(sqlx::Error::RowNotFound))
 }
 
-/// Locks the issue row and returns its `versions` map.
-pub async fn lock_issue_versions(conn: &mut PgConnection, issue: Uuid) -> Result<Value, DbError> {
+/// Locks the issue row and returns its `versions` map and the issue it was merged into. `None`:
+/// the issue was deleted. A filing that sees either change after routing must route again.
+pub async fn lock_issue_versions(
+    conn: &mut PgConnection,
+    issue: Uuid,
+) -> Result<Option<(Value, Option<Uuid>)>, DbError> {
     Ok(
-        sqlx::query_scalar("SELECT versions FROM friction_issues WHERE id = $1 FOR UPDATE")
-            .bind(issue)
-            .fetch_one(conn)
-            .await?,
+        sqlx::query_as(
+            "SELECT versions, merged_into FROM friction_issues WHERE id = $1 FOR UPDATE",
+        )
+        .bind(issue)
+        .fetch_optional(conn)
+        .await?,
     )
 }
 
@@ -402,7 +427,8 @@ pub async fn insert_report(conn: &mut PgConnection, r: &NewReport<'_>) -> Result
 }
 
 /// Counts a new report on the reporter row and the issue (which the caller holds locked), with
-/// the issue's new `versions`. Returns the issue's `(number, distinct_agents)`.
+/// the issue's new `versions`. Returns the issue's `(number, distinct_agents)` and whether the
+/// agent had not reported it before.
 pub async fn count_report(
     conn: &mut PgConnection,
     issue: Uuid,
@@ -410,7 +436,7 @@ pub async fn count_report(
     org: Uuid,
     workspace: Uuid,
     versions: &Value,
-) -> Result<(i64, i32), DbError> {
+) -> Result<(i64, i32, bool), DbError> {
     let new_reporter: bool = sqlx::query_scalar(
         "INSERT INTO friction_issue_reporters (issue_id, agent_id, org_id, workspace_id,
             reports, repeats, first_report_at, last_report_at)
@@ -426,7 +452,7 @@ pub async fn count_report(
     .fetch_one(&mut *conn)
     .await?;
     // A distinct count only ever goes up, whatever has been deleted since (D-472(j)).
-    Ok(sqlx::query_as(
+    let (number, agents): (i64, i32) = sqlx::query_as(
         "UPDATE friction_issues i SET reports = reports + 1, last_seen_at = now(),
             versions = $5,
             distinct_agents = distinct_agents + $4::int,
@@ -445,7 +471,8 @@ pub async fn count_report(
     .bind(versions)
     .bind(org)
     .fetch_one(conn)
-    .await?)
+    .await?;
+    Ok((number, agents, new_reporter))
 }
 
 // ---- reading ----
@@ -605,11 +632,31 @@ pub async fn issue_page<'e, E: PgExecutor<'e>>(
 }
 
 /// The issues of the view `$1` that match `$2..$9`, each with the view's figures.
+///
+/// **What an organization is shown of the issue itself** (SEC-181 (2)): never what an
+/// administrator wrote, and never an issue-wide title, target kind, category or signal that
+/// another organization's report may have given it (a merged or split issue's are another
+/// route's). They come from the oldest report of its own; with none left, from the issue only
+/// when all its reporters named the same target.
 fn matching_sql() -> String {
+    let one = one_target("i.id");
+    let targets = view_targets("x.id");
     format!(
         "SELECT * FROM (
-          SELECT i.id, i.number, coalesce(i.title, i.automatic_title) AS title, i.automatic_title,
-            i.description, i.target_kind, i.category, i.signal, i.versions,
+          SELECT i.id, i.number,
+            CASE WHEN $1::uuid IS NULL THEN coalesce(i.title, i.automatic_title)
+                 ELSE v.org_title END AS title,
+            CASE WHEN $1::uuid IS NULL THEN i.automatic_title ELSE v.org_title END
+              AS automatic_title,
+            CASE WHEN $1::uuid IS NULL THEN i.description END AS description,
+            CASE WHEN $1::uuid IS NULL THEN i.target_kind
+                 ELSE coalesce(own.target_kind, i.target_kind) END AS target_kind,
+            CASE WHEN $1::uuid IS NULL THEN i.category
+                 ELSE coalesce(own.category, i.category) END AS category,
+            CASE WHEN $1::uuid IS NULL THEN i.signal
+                 ELSE coalesce(own.signal, CASE WHEN {one} THEN i.signal ELSE 'none' END) END
+              AS signal,
+            i.versions,
             (CASE WHEN $1::uuid IS NULL THEN i.reports ELSE m.reports END)::bigint AS reports,
             (CASE WHEN $1::uuid IS NULL THEN i.repeats ELSE m.repeats END)::bigint AS repeats,
             (CASE WHEN $1::uuid IS NULL THEN i.distinct_agents ELSE m.agents END)::bigint AS agents,
@@ -636,23 +683,32 @@ fn matching_sql() -> String {
           ) m ON true
           LEFT JOIN friction_issue_states s
             ON s.issue_id = i.id AND s.org_id IS NOT DISTINCT FROM $1
+          LEFT JOIN LATERAL (
+            SELECT r.target_kind, r.target, r.category, r.signal FROM friction_reports r
+             WHERE r.issue_id = i.id AND r.org_id = $1
+             ORDER BY r.created_at, r.id LIMIT 1
+          ) own ON true
+          CROSS JOIN LATERAL (
+            SELECT left(coalesce(
+                own.target || ' \u{2014} ' || replace(own.category, '_', ' ')
+                  || CASE WHEN own.signal = 'none' THEN '' ELSE ' (' || own.signal || ')' END,
+                CASE WHEN {one} THEN i.automatic_title END,
+                'A problem your agents reported (TP-' || i.number || ')'), 200) AS org_title
+          ) v
           WHERE i.merged_into IS NULL AND ($1::uuid IS NULL OR m.agents > 0)
             AND ($9::uuid IS NULL OR i.id = $9)
-            AND ($2::text IS NULL OR coalesce(i.title, i.automatic_title) ILIKE $2
-                 OR EXISTS (SELECT 1 FROM friction_fingerprints f WHERE f.issue_id = i.id
-                              AND f.target ILIKE $2 AND {FP_VISIBLE}))
-            AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM friction_fingerprints f
-                  WHERE f.issue_id = i.id AND f.target_kind = $3 AND {FP_VISIBLE}))
-            AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM friction_fingerprints f
-                  WHERE f.issue_id = i.id AND {FP_VISIBLE} AND (
-                    (f.target_kind IN ('app', 'app_operation')
-                       AND (f.target = $4 OR starts_with(f.target, $4 || '/')))
-                    OR (f.target_kind = 'app_skill'
-                       AND (f.target = 'skill/' || $4 OR starts_with(f.target, 'skill/' || $4 || '-'))))))
             AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM friction_reports r
                   WHERE r.issue_id = i.id AND r.package_id = $5 AND {IN_VIEW}))
         ) x
-        WHERE ($6::text IS NULL
+        WHERE ($2::text IS NULL OR x.title ILIKE $2
+               OR EXISTS (SELECT 1 FROM {targets} t WHERE t.target ILIKE $2))
+          AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM {targets} t WHERE t.target_kind = $3))
+          AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM {targets} t WHERE
+                (t.target_kind IN ('app', 'app_operation')
+                   AND (t.target = $4 OR starts_with(t.target, $4 || '/')))
+                OR (t.target_kind = 'app_skill'
+                   AND (t.target = 'skill/' || $4 OR starts_with(t.target, 'skill/' || $4 || '-')))))
+          AND ($6::text IS NULL
                OR ($6 = 'new' AND x.badge_new)
                OR ($6 = 'regressed' AND x.badge_regressed)
                OR ($6 = 'back_from_ignore' AND x.badge_back_from_ignore))
@@ -670,15 +726,18 @@ pub struct TargetRow {
     pub maintainer: String,
 }
 
-/// The targets of `issues` the view may be shown, oldest route first.
+/// The targets of `issues` the view may be shown ([`view_targets`]), the first reported first.
+/// A target may appear more than once.
 pub async fn targets<'e, E: PgExecutor<'e>>(
     exec: E,
     view: Option<Uuid>,
     issues: &[Uuid],
 ) -> Result<Vec<TargetRow>, DbError> {
+    let targets = view_targets("u.id");
     let sql = format!(
-        "SELECT issue_id, target_kind, target, maintainer FROM friction_fingerprints f
-          WHERE f.issue_id = ANY($2) AND {FP_VISIBLE} ORDER BY f.created_at, f.fingerprint"
+        "SELECT u.id AS issue_id, t.target_kind, t.target, t.maintainer
+           FROM unnest($2::uuid[]) AS u(id) CROSS JOIN LATERAL {targets} t
+          ORDER BY t.at, t.target, t.maintainer"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(view)

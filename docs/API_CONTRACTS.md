@@ -3621,6 +3621,44 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   sanitized again at render, fenced where the renderer fences third-party text, and always carries its fixed label. No
   instruction file changes, so no idle session is released (`24 §10b`).
 
+- **As built (P6-FRIC-1B; C-1196, C-1199..C-1203).**
+  - **What an organization is shown of an issue** (SEC-181 (2); amends C-1196). A merged, split or edited issue's own
+    title, target kind, category and signal can come from another organization's report, and an administrator's title or
+    description can quote one. So an organization's `title` and `automatic_title` are the automatic title built from the
+    oldest of its own stored reports (target, category, signal), whose `target_kind`, `category` and `signal` the row
+    then shows. With no report of its own left, the issue's are used only when every reporter named the same target (the
+    issue's routes name one target and nothing was merged into it); otherwise the title is "A problem your agents
+    reported (TP-<n>)" and the signal `none` (the category and kind stay the issue's). **`description` is always null
+    for an organization, and it never sees the administrators' title.** Its list, issue page, `q` (titles and targets),
+    `kind`, `app` filters, history and copy all follow this.
+  - **Targets** come from the issue's routes and its reports (a split issue has no route). The instance sees all; an
+    organization sees those of its own reports, plus the one target of an issue whose every reporter named it.
+  - Triage: `ids` are de-duplicated. `resolve` without an object is `now`; `ignore` without one is `forever`. A field
+    that doesn't go with the action, condition or way is 400. `no_change`: Unresolve of an unresolved issue, Mark
+    reviewed with no badge, or a resolve or ignore equal to the current one (same way and version; same condition, days
+    and agents). The note is cleaned like report text (one line, credentials masked), 1..300. `version_invalid` goes by
+    the dashboard's row's target kind: 40 hex for a library skill, else a semver.
+  - Undo: an unknown action, or one of another dashboard, is 404. `changed` also when the issue was merged or the
+    dashboard no longer has it.
+  - Regression: a repeat that is counted also ends a state (a repeat past the ceiling changes nothing). `next_version`
+    for a package or Aurora compares with the newest semver the dashboard had seen when it was resolved (the instance:
+    the issue's kept versions; an organization: its stored reports). A library's `version` order: the commit's first
+    record is the earliest `skill_library_heads.created_at` or report of it (`seen_at` moves when a head is seen again,
+    so it is not the first record); a commit with no record of either only matches itself.
+  - Merge: a merged `into`'s "until N more agents" marks move with the reporters it gained, and a copied one counts from
+    what its organization has afterwards, so only agents that report later count. Distinct counts are recomputed from
+    the reporter rows and never lowered. A source keeps no counters. Split likewise moves the source's marks, and the
+    new issue's title comes from its oldest moved report. Split's 404 covers a report that isn't on the issue.
+    `POST …/delete` checks `confirm_count` against the ids as sent.
+  - `ToolProblemIssue` gains `history_more`. `can`: both dashboards `triage` and `export`; the instance also `edit`,
+    `merge`, `split` and `delete`; `publish` false until P6-FRIC-4. An instance-level event's `by` is shown to
+    organizations too; its note never.
+  - Copy feedback: a line with nothing to say is left out (`documented in`, `other operations in the evidence`,
+    `versions`, `error signals`). Groups are separated by an empty line. A workaround whose words (compared as groups
+    are) any flagged report gave is withheld in every group. At most 20 000 readable reports are read, newest first;
+    older ones count as over the limit. `documented in:` names the files that hold the operation id as a whole name.
+    `release` is the API's. `X-Aurora-Reports-Included` and `-Omitted` count reports.
+
 | Method & path | Auth | Contract | Response | Errors |
 |---|---|---|---|---|
 | GET `/v1/admin/tool-problems` | IA | C-1197 | 200 `{ items, counts, next_cursor }` | 400; 403 |

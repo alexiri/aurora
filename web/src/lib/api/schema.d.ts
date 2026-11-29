@@ -1591,6 +1591,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/tool-problems/actions/{action_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undoes an instance dashboard action within 10 minutes, issue by issue, where nothing changed. */
+        post: operations["adminUndoToolProblemAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes several issues, confirmed by their number (instance admins). No Undo. */
+        post: operations["adminDeleteToolProblems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Merges issues into one (instance admins). No Undo. */
+        post: operations["adminMergeToolProblems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve, ignore, unresolve or mark reviewed, one issue or up to 100, on the instance's
+         *     dashboard.
+         */
+        post: operations["adminTriageToolProblems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/tool-problems/{id}": {
         parameters: {
             query?: never;
@@ -1600,6 +1671,25 @@ export interface paths {
         };
         /** One issue on the instance's dashboard. */
         get: operations["adminGetToolProblem"];
+        put?: never;
+        post?: never;
+        /** Deletes an issue with everything it holds (instance admins). A later report opens it anew. */
+        delete: operations["adminDeleteToolProblem"];
+        options?: never;
+        head?: never;
+        /** Sets an issue's title and description (instance admins). */
+        patch: operations["adminEditToolProblem"];
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Copy feedback: the issue as text a coding agent can fix the tool from (instance admins). */
+        get: operations["adminExportToolProblem"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1619,6 +1709,23 @@ export interface paths {
         get: operations["adminListToolProblemReports"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/{id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves selected reports into a new issue (instance admins). No Undo. */
+        post: operations["adminSplitToolProblem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5819,6 +5926,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/tool-problems/actions/{action_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undoes an action of the organization's dashboard (owner/admin). */
+        post: operations["undoOrgToolProblemAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/tool-problems/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The same on the organization's own state, which no other dashboard sees (owner/admin). */
+        post: operations["triageOrgToolProblems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/tool-problems/{id}": {
         parameters: {
             query?: never;
@@ -5828,6 +5969,23 @@ export interface paths {
         };
         /** One issue on an organization's dashboard. */
         get: operations["getOrgToolProblem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/tool-problems/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Copy feedback with the organization's own reports (owner/admin). */
+        get: operations["exportOrgToolProblem"];
         put?: never;
         post?: never;
         delete?: never;
@@ -18309,6 +18467,15 @@ export interface components {
             scopes: string[];
             wildcard: boolean;
         };
+        /** @description What a bulk action or an Undo did to one issue. */
+        ToolProblemActionResult: {
+            /** @description Otherwise: `not_found`, `no_change` or `version_invalid`; for an Undo, `changed`. */
+            code?: string | null;
+            /** Format: uuid */
+            id: string;
+            ok: boolean;
+            state?: components["schemas"]["ToolProblemState"] | null;
+        };
         ToolProblemActor: {
             display_name: string;
             /** Format: uuid */
@@ -18339,6 +18506,17 @@ export interface components {
             reports: number;
             /** Format: int64 */
             workspaces: number;
+        };
+        ToolProblemDeleteRequest: {
+            /**
+             * Format: int64
+             * @description Must equal the number of `ids`.
+             */
+            confirm_count: number;
+            ids: string[];
+        };
+        ToolProblemDeleteResult: {
+            deleted: number;
         };
         ToolProblemEvidence: {
             /** Format: uuid */
@@ -18385,12 +18563,32 @@ export interface components {
             /** @description `forever` | `date` | `agents`. */
             until: string;
         };
+        ToolProblemIgnoreRequest: {
+            /**
+             * Format: int64
+             * @description With `agents`: how many more agents, 1..1000 (default 10).
+             */
+            agents?: number | null;
+            /**
+             * Format: int64
+             * @description With `date`: 7, 30 or 90.
+             */
+            days?: number | null;
+            /** @description `forever` (default) | `date` | `agents`. */
+            until: string;
+        };
         ToolProblemIssue: components["schemas"]["ToolProblemIssueRow"] & {
             automatic_title: string;
             breakdown: components["schemas"]["ToolProblemBreakdown"];
             can: components["schemas"]["ToolProblemCan"];
             description?: string | null;
+            /**
+             * @description Newest first, at most 100: this dashboard's status changes with their notes, the
+             *     instance's merges and splits, and the first sighting.
+             */
             history: components["schemas"]["ToolProblemHistoryEntry"][];
+            /** @description Older entries were left out. */
+            history_more: boolean;
             /** @description Refs of the issues merged into this one. */
             merged_from: string[];
             reports_hidden: components["schemas"]["ToolProblemHidden"];
@@ -18446,6 +18644,15 @@ export interface components {
             label: string;
             url?: string | null;
         };
+        ToolProblemMergeRequest: {
+            /** @description The issues to merge, 1..100. */
+            ids: string[];
+            /**
+             * Format: uuid
+             * @description The issue they become part of.
+             */
+            into: string;
+        };
         ToolProblemModelCount: {
             harness?: string | null;
             model?: string | null;
@@ -18459,6 +18666,13 @@ export interface components {
             retried_ok: number;
             /** Format: int64 */
             worked_around: number;
+        };
+        /** @description An omitted field stays; a null title restores the automatic one, a null description clears it. */
+        ToolProblemPatch: {
+            /** @description 1..2000 characters, or null. */
+            description?: string | null;
+            /** @description 1..200 characters, or null. */
+            title?: string | null;
         };
         ToolProblemReport: {
             category: string;
@@ -18493,11 +18707,28 @@ export interface components {
             how: string;
             version?: string | null;
         };
+        ToolProblemResolveRequest: {
+            /** @description `now` (default) | `next_version` | `version`. */
+            how: string;
+            /** @description With `version` only: 1..100 characters; a semver, or a 40-hex commit for a library skill. */
+            version?: string | null;
+        };
         ToolProblemSignal: {
             /** Format: int64 */
             count: number;
             policy: boolean;
             signal: string;
+        };
+        ToolProblemSplitRequest: {
+            /** @description Reports of the issue, 1..100. */
+            report_ids: string[];
+        };
+        /** @description An issue's state in this dashboard. */
+        ToolProblemState: {
+            badges: string[];
+            ignore?: components["schemas"]["ToolProblemIgnoreCondition"] | null;
+            resolved?: components["schemas"]["ToolProblemResolveChoice"] | null;
+            status: string;
         };
         ToolProblemTabCounts: {
             /** Format: int64 */
@@ -18514,6 +18745,27 @@ export interface components {
             maintainer: components["schemas"]["ToolProblemMaintainer"];
             target: string;
             versions: components["schemas"]["ToolProblemVersionCount"][];
+        };
+        ToolProblemTriageRequest: {
+            /** @description `resolve` | `ignore` | `unresolve` | `review`. */
+            action: string;
+            /** @description 1..100 issues. */
+            ids: string[];
+            ignore?: components["schemas"]["ToolProblemIgnoreRequest"] | null;
+            /** @description With resolve and ignore only: one line of plain text, at most 300 characters. */
+            note?: string | null;
+            resolve?: components["schemas"]["ToolProblemResolveRequest"] | null;
+        };
+        ToolProblemTriageResult: {
+            /**
+             * Format: uuid
+             * @description What `…/actions/{action_id}/undo` takes, for 10 minutes.
+             */
+            action_id: string;
+            results: components["schemas"]["ToolProblemActionResult"][];
+        };
+        ToolProblemUndoResult: {
+            results: components["schemas"]["ToolProblemActionResult"][];
         };
         ToolProblemVersionCount: {
             /** Format: int64 */
@@ -25671,6 +25923,268 @@ export interface operations {
             };
         };
     };
+    adminUndoToolProblemAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The triage's action id */
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemUndoResult"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description undo_expired */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDeleteToolProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemDeleteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemDeleteResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminMergeToolProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description The destination */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemIssue"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description merge_into_self */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminTriageToolProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemTriageRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemTriageResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminGetToolProblem: {
         parameters: {
             query?: never;
@@ -25727,6 +26241,184 @@ export interface operations {
             };
         };
     };
+    adminDeleteToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminEditToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemIssue"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminExportToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description text/plain; X-Aurora-Reports-Included, X-Aurora-Reports-Omitted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     adminListToolProblemReports: {
         parameters: {
             query?: {
@@ -25749,6 +26441,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolProblemReportPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSplitToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemSplitRequest"];
+            };
+        };
+        responses: {
+            /** @description The new issue */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemIssue"];
                 };
             };
             400: {
@@ -44364,6 +45125,141 @@ export interface operations {
             };
         };
     };
+    undoOrgToolProblemAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description The triage's action id */
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemUndoResult"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description undo_expired */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    triageOrgToolProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolProblemTriageRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemTriageResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getOrgToolProblem: {
         parameters: {
             query?: never;
@@ -44412,6 +45308,64 @@ export interface operations {
                 };
             };
             /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportOrgToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description text/plain; X-Aurora-Reports-Included, X-Aurora-Reports-Omitted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             429: {
                 headers: {
                     [name: string]: unknown;
