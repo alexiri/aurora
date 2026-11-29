@@ -136,8 +136,9 @@ was extended rather than built twice: `alwaysOn`, `onSelectAll`, `sticky`, `bulk
 ### Choices within the spec
 - The list is six columns: versions, and in **All** the status, sit in the row's first cell, because as columns of their
   own the table scrolled inside its card at 1280 px and hid the row's actions (the Playwright spec now checks this).
-- Failed operations: `agents` and `organizations` are the **largest single day** in the window (P6-FRIC-2's note during
-  the lane; C-1204 is being amended), so they are one column **Peak per day**; the version sits under the operation.
+- Failed operations: `agents` and `organizations` are the **peak of any one day** in the window (C-1204, as P6-FRIC-2
+  amended it), so they are one column **Peak per day**; the version sits under the operation. `14` still lists them as
+  "agents, organizations".
 - The settings' labels and help are the API's field words (C-972): "Agents may report tool problems", "Keep tool
   problem reports for". `14` quotes slightly different sentences.
 - "n were deleted after 90 days": the contracts give an organization no retention value, so Administration names the
@@ -155,7 +156,9 @@ was extended rather than built twice: `alwaysOn`, `onSelectAll`, `sticky`, `bulk
    for each version, per dashboard, in the API and C-1196), then the chart.
 2. **The badge reads "A policy decision"**; `14` amended. `§Vocabulary` retires "Policy" and `tests/ui-text.test.ts`
    refuses it as a label; the guard is unchanged.
-3. `failed_calls` and the failed-operations item use P6-FRIC-2's generated types (see the gate after the merge).
+3. P6-FRIC-2 (master `cb3ad4b0`) is merged into this branch: `failed_calls` and the failed-operations route and item use
+   the generated types of `schema.d.ts`; the hand-written ones and the cast are gone. The names matched. The browser
+   tests still answer the route with a mock.
 
 ### Tests, by acceptance item
 Fail first: the six `web/tests/tool-problems-*.test.tsx` files were run before any component existed and all six failed
@@ -179,13 +182,14 @@ has its own test, seen failing on the written code.
 - **Both dashboards, both themes, 1280 and 390 px, no horizontal scroll, axe**: `web/e2e/tool-problems.spec.ts`
   (mocked), 24 passed; `stage4-routes` and `stage4-axe` filtered to the two new routes, 4 and 4 passed.
 - Updated for the new rail entry: `context-switcher`, `places`, `roles`, `visible-topics`; `e2e/ia-navigation` and
-  `e2e/places` (edited, not run here); `e2e/support/mock-api.ts` (both routes, `share_tool_problems`).
+  `e2e/places`; `e2e/support/mock-api.ts` (both routes, `share_tool_problems`).
 
 ### Gate (minimal; the full pipeline, the production build included, is left to CI)
-Vitest on 22 new and affected files: 259 passed (the drift guards `audit-actions`, `arbitrary-values`, `ui-text`,
-`labels` among them); an earlier run of 30 files had only the rail and vocabulary failures fixed above. Playwright as
-above. `pnpm typecheck` clean; `pnpm lint` 0 errors (7 warnings, none in files of this lane);
-`extract-schema.py --check` up to date; `guards/run-all.sh` passed. No Rust changed.
+All of this ran **after master with P6-FRIC-2 was merged in**: vitest on 22 new and affected files, 259 passed (the drift
+guards `audit-actions`, `arbitrary-values`, `ui-text`, `labels` among them); mocked Playwright `tool-problems` 24,
+`ia-navigation` 60, `places` 22, and `stage4-routes` and `stage4-axe` filtered to the new routes 4 and 4, all passed.
+`pnpm typecheck` clean; `pnpm lint` 0 errors (7 warnings, none in files of this lane); `extract-schema.py --check` up to
+date; `guards/run-all.sh` passed. This lane changed no Rust.
 
 Screenshots (both dashboards: list, bulk bar, folds, issue page, refused clipboard; light and dark; 1280 and 390 px):
 `/tmp/claude-1000/-home-alex-orca-workspaces-aurora-p6-fric-3/fd132e2a-479c-4faa-92e7-a92efe74bb2a/scratchpad/shots/`

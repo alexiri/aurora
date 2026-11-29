@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { ItemList, ListRow, Section } from "@/components/ui/section";
 import { StatTile } from "@/components/ui/stat-tile";
 import { When } from "@/components/ui/when";
-import type { FailedCallsField, HistoryEntry, Issue, ProblemScope } from "@/lib/api/tool-problems";
+import type { HistoryEntry, Issue, ProblemScope } from "@/lib/api/tool-problems";
 import { formatDay, formatExact } from "@/lib/format-date";
 import { label, TOOL_PROBLEM_OUTCOME, TOOL_TARGET_KIND } from "@/lib/labels";
 import { shortDay } from "@/lib/usage-format";
@@ -18,7 +18,7 @@ import { harnessWords, historyWords, plural, shortVersion, signalWords } from ".
 
 const n = (v: number) => v.toLocaleString("en-US");
 
-export function Numbers({ scope, issue }: { scope: ProblemScope; issue: Issue & FailedCallsField }) {
+export function Numbers({ scope, issue }: { scope: ProblemScope; issue: Issue }) {
   const c = issue.counts;
   const tiles: [string, number][] = [
     ["Reports", c.reports],

@@ -65,6 +65,7 @@ const issue = (org: boolean) => ({
     { at: "2026-11-01T10:00:00Z", kind: "first_seen", by: null },
   ],
   history_more: false,
+  failed_calls: null,
   can: { triage: true, edit: !org, merge: !org, split: !org, delete: !org, publish: false, export: true },
 });
 

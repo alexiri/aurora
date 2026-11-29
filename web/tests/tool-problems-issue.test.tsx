@@ -124,7 +124,7 @@ describe("Tool problems, the issue page (P6-FRIC-3)", () => {
   });
 
   it("has the numbers, with Administration's failed calls", async () => {
-    api({ failed_calls: { days: 7, failed: 40, recovered: 31, unrecovered: 9 } } as never);
+    api({ failed_calls: { days: 7, failed: 40, recovered: 31, unrecovered: 9 } });
     show();
     await ready();
     const n = region("Numbers");

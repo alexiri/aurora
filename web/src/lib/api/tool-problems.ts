@@ -17,6 +17,7 @@ export type TriageResult = components["schemas"]["ToolProblemTriageResult"];
 export type UndoResult = components["schemas"]["ToolProblemUndoResult"];
 export type ActionResult = components["schemas"]["ToolProblemActionResult"];
 export type HistoryEntry = components["schemas"]["ToolProblemHistoryEntry"];
+export type FailedOperation = components["schemas"]["ToolProblemFailedOperation"];
 
 /** Which dashboard: Administration's, or one organization's. It picks the routes and what the page can do. */
 export type ProblemScope = { kind: "instance" } | { kind: "org"; orgId: string; slug: string; name: string };
@@ -65,7 +66,7 @@ export function useProblemList(scope: ProblemScope, query: ListQuery) {
 export function useProblem(scope: ProblemScope, id: string) {
   return useQuery({
     queryKey: problemKeys.one(scope, id),
-    queryFn: async (): Promise<Issue & FailedCallsField> =>
+    queryFn: (): Promise<Issue> =>
       scope.kind === "instance"
         ? unwrap(api.GET("/v1/admin/tool-problems/{id}", { params: { path: { id } } }))
         : unwrap(api.GET("/v1/orgs/{org}/tool-problems/{id}", { params: { path: { org: scope.orgId, id } } })),
@@ -199,46 +200,11 @@ function safeJson(s: string): unknown {
   }
 }
 
-// (C-1204, P6-FRIC-2) The failed-call counts. The route and `failed_calls` are not in the generated types until
-// P6-FRIC-2 is merged, so their shapes are written here from the contract; the cast ends when `gen:api` has them.
-
-export interface FailedCalls {
-  days: number;
-  failed: number;
-  recovered: number;
-  unrecovered: number;
-}
-
-export interface FailedCallsField {
-  failed_calls?: FailedCalls | null;
-}
-
-export interface FailedOperation {
-  target_kind: string;
-  target: string;
-  version?: string | null;
-  signal: string;
-  failed: number;
-  recovered: number;
-  unrecovered: number;
-  agents: number;
-  organizations: number;
-  issue: { id: string; ref: string; title: string } | null;
-}
-
-const FAILED_PATH = "/v1/admin/tool-problems/failed-operations";
-
+/** (C-1204) Administration only. `agents` and `organizations` are the peak of any one day, not a count over the window. */
 export function useFailedOperations(days: number, enabled: boolean) {
   return useQuery({
     queryKey: problemKeys.failed(days),
-    queryFn: () =>
-      unwrap(
-        (api.GET as unknown as (path: string, init: { params: { query: { days: number } } }) => Promise<{
-          data?: { items: FailedOperation[] };
-          error?: unknown;
-          response: Response;
-        }>)(FAILED_PATH, { params: { query: { days } } }),
-      ),
+    queryFn: () => unwrap(api.GET("/v1/admin/tool-problems/failed-operations", { params: { query: { days } } })),
     enabled,
     retry: retryUnlessClientError,
   });

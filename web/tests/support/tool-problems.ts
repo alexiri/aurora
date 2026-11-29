@@ -1,5 +1,5 @@
 // Fixtures and a stubbed API for the Tool problems tests (P6-FRIC-3), shaped by `schema.d.ts` (C-1196, C-1197) and, for
-// the failed calls P6-FRIC-2 adds, by C-1204.
+// the failed calls, by C-1204.
 import { vi } from "vitest";
 import { useSyncExternalStore } from "react";
 
@@ -74,6 +74,7 @@ export function issue(n: number, over: Partial<Issue> = {}): Issue {
       { at: "2026-11-01T10:00:00Z", kind: "first_seen", by: null },
     ],
     history_more: false,
+    failed_calls: null,
     ...over,
   };
 }
