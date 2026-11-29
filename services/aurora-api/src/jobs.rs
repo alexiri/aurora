@@ -319,6 +319,65 @@ pub async fn sweep_tool_problem_retention(
     .transpose()
 }
 
+/// How often a replica looks whether a day of failed-call counts is due.
+pub const FRICTION_SIGNALS_EVERY: Duration = Duration::from_secs(600);
+const FRICTION_SIGNALS_JOB: &str = "friction_signals";
+
+/// (P6-FRIC-2, C-1204) Counts the failed calls of one UTC day, replacing its rows. Returns how
+/// many rows the day has. [`sweep_friction_signals`] is the job.
+pub async fn compute_friction_signals_day(
+    pool: &PgPool,
+    day: chrono::NaiveDate,
+) -> Result<usize, aurora_db::DbError> {
+    crate::domains::friction::signals::compute_day(pool, day).await
+}
+
+/// (P6-FRIC-2, C-1204) The `friction_signals` job at `now`: the due days of the last 7 that have
+/// no rows (yesterday is due from 00:30 UTC), then the rows older than `retention_days` go.
+/// Singleton: `Ok(None)` when another replica holds the lock.
+pub async fn sweep_friction_signals(
+    pool: &PgPool,
+    now: chrono::DateTime<Utc>,
+    retention_days: u32,
+) -> Result<Option<crate::domains::friction::signals::SweepReport>, aurora_db::DbError> {
+    aurora_db::jobs::try_singleton(pool, FRICTION_SIGNALS_JOB, || {
+        crate::domains::friction::signals::sweep(pool, now, retention_days)
+    })
+    .await?
+    .transpose()
+}
+
+/// Runs [`sweep_friction_signals`] at start-up and then once for each day that falls due.
+fn spawn_friction_signals(
+    pool: PgPool,
+    ops: std::sync::Arc<arc_swap::ArcSwap<aurora_config::ApiConfig>>,
+) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(FRICTION_SIGNALS_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The newest due day this replica has swept.
+        let mut swept = None;
+        loop {
+            tick.tick().await;
+            let now = Utc::now();
+            let due = crate::domains::friction::signals::last_due_day(now);
+            if swept == Some(due) {
+                continue;
+            }
+            let retention = ops.load().tool_problems.report_retention_days;
+            match sweep_friction_signals(&pool, now, retention).await {
+                Ok(Some(r)) => {
+                    swept = Some(due);
+                    tracing::info!(report = ?r, "tool problem failed-call counts");
+                }
+                // Another replica is at it: look again at the next tick.
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "tool problem failed-call counts failed"),
+            }
+        }
+    });
+}
+
 /// (FIX-111) Approved reach grants past `expires_at` become `expired` (every 60 s,
 /// idempotent). Returns how many expired.
 pub async fn expire_reach_grants(pool: &PgPool) -> Result<u64, aurora_db::DbError> {
@@ -706,6 +765,7 @@ pub fn spawn(
     quota_mail: crate::domains::attachments::sweep::QuotaMail,
 ) {
     spawn_friction_ignore_expiry(pool.clone());
+    spawn_friction_signals(pool.clone(), ops.clone());
     let rp = pool.clone();
     let sweep_ops = ops.clone();
     tokio::spawn(async move {

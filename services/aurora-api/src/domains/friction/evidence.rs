@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// The decisions and error codes that are policy's, not the tool's.
-const POLICY: [&str; 10] = [
+/// The decisions and error codes that are policy's, not the tool's. The failed-call counts
+/// (`signals`) leave out by this list what a report's evidence flags by it.
+pub(super) const POLICY: [&str; 10] = [
     "blocked",
     "default_denied",
     "egress_denied",
@@ -29,6 +30,17 @@ const POLICY: [&str; 10] = [
 pub fn is_policy(code: &str) -> bool {
     POLICY.contains(&code)
 }
+
+/// The error codes that make a logged request policy's whatever its decision says.
+pub(super) const POLICY_REQUEST_CODES: [&str; 1] = ["read_only_connection"];
+
+/// Whether policy, not the tool, decided a logged request.
+fn is_policy_request(decision: &str, error_code: Option<&str>) -> bool {
+    is_policy(decision) || error_code.is_some_and(|c| POLICY_REQUEST_CODES.contains(&c))
+}
+
+/// The signal of a failed platform tool call without an error code.
+pub(super) const TOOL_FAILED: &str = "tool_failed";
 
 /// One line of a report's evidence summary: no path, host, body or id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,8 +126,7 @@ pub async fn collect(
             .await?
             {
                 out.request_log_ids.push(r.id);
-                let policy = is_policy(&r.decision)
-                    || r.error_code.as_deref() == Some("read_only_connection");
+                let policy = is_policy_request(&r.decision, r.error_code.as_deref());
                 rows.push(Row {
                     signal: r.error_code.unwrap_or_else(|| format!("http_{}", r.status)),
                     operation: r.tool_id,
@@ -135,7 +146,7 @@ pub async fn collect(
             .await?
             {
                 out.tool_call_ids.push(c.id);
-                let signal = c.error_code.unwrap_or_else(|| "tool_failed".into());
+                let signal = c.error_code.unwrap_or_else(|| TOOL_FAILED.into());
                 rows.push(Row {
                     policy: is_policy(&signal),
                     signal,

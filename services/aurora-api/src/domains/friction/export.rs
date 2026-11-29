@@ -54,7 +54,7 @@ pub struct Occurrences {
     pub versions: Vec<ToolProblemVersionCount>,
     pub models: Vec<ToolProblemModelCount>,
     pub signals: Vec<ToolProblemSignal>,
-    /// `(failed, recovered, unrecovered)` calls of the last 7 days: P6-FRIC-2 fills it.
+    /// `(failed, recovered, unrecovered)` calls of the last 7 days: the instance's copy only.
     pub failed_calls: Option<(i64, i64, i64)>,
 }
 
@@ -260,7 +260,7 @@ fn occurrences_section(out: &mut String, o: &Occurrences) {
     if let Some((failed, recovered, unrecovered)) = o.failed_calls {
         let _ = writeln!(
             out,
-            "calls in the last 7 days: failed {failed}, recovered {recovered}, unrecovered {unrecovered}"
+            "failed calls (7 days): {failed}, recovered {recovered}, unrecovered {unrecovered}"
         );
     }
 }

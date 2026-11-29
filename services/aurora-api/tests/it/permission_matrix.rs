@@ -714,6 +714,13 @@ const ROWS: &[Row] = &[
     r("POST", "/v1/admin/tool-problems/merge", G::Inst, true),
     r("POST", "/v1/admin/tool-problems/{id}/split", G::Inst, true),
     r("POST", "/v1/admin/tool-problems/delete", G::Inst, true),
+    // (P6-FRIC-2, C-1204) the failed-call counts.
+    r(
+        "GET",
+        "/v1/admin/tool-problems/failed-operations",
+        G::Inst,
+        true,
+    ),
     r(
         "GET",
         "/v1/orgs/{org}/tool-problems/{id}/export",

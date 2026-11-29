@@ -920,6 +920,8 @@ pub const FRICTION_EXPORT_MAX_CHARS: usize = 60_000;
 pub const FRICTION_KNOWN_ISSUE_MAX: usize = 400;
 /// (C-1205, P6-FRIC-4) known issues one app may have.
 pub const FRICTION_KNOWN_ISSUES_PER_APP: usize = 5;
+/// (C-1204, P6-FRIC-2) rows "Most failed operations" lists.
+pub const FRICTION_FAILED_OPERATIONS_MAX: i64 = 50;
 
 #[cfg(test)]
 mod tests {

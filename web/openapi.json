@@ -8789,6 +8789,82 @@
         ]
       }
     },
+    "/v1/admin/tool-problems/failed-operations": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The operations and platform tools whose calls failed most in the last days, reported or not:\ncounts only, each with the issue about it (instance admins).",
+        "operationId": "adminListToolProblemFailedOperations",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "The window in days, 1..=30 (default 7).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemFailedOperations"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/tool-problems/merge": {
       "post": {
         "tags": [
@@ -81911,6 +81987,140 @@
           }
         }
       },
+      "ToolProblemFailedCalls": {
+        "type": "object",
+        "description": "Calls that failed, and of those how many their turn got past.",
+        "required": [
+          "days",
+          "failed",
+          "recovered",
+          "unrecovered"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "recovered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A later call to the same operation in the same turn succeeded."
+          },
+          "unrecovered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "None did."
+          }
+        }
+      },
+      "ToolProblemFailedIssue": {
+        "type": "object",
+        "description": "The issue a row of failed calls leads to.",
+        "required": [
+          "id",
+          "ref",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolProblemFailedOperation": {
+        "type": "object",
+        "description": "One row of \"Most failed operations\".",
+        "required": [
+          "target_kind",
+          "target",
+          "signal",
+          "failed",
+          "recovered",
+          "unrecovered",
+          "agents",
+          "organizations",
+          "issue"
+        ],
+        "properties": {
+          "agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Peak in one day: the largest number of distinct agents on any single day of the window."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "issue": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemFailedIssue",
+                "description": "Of the issues about this target and signal, the one most agents reported."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organizations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Peak in one day: the largest number of distinct organizations on any single day."
+          },
+          "recovered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "signal": {
+            "type": "string",
+            "description": "The gateway's or the tool's error code, else `http_<status>`."
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_kind": {
+            "type": "string",
+            "description": "`app_operation` | `platform_tool`."
+          },
+          "unrecovered": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out when unknown."
+          }
+        }
+      },
+      "ToolProblemFailedOperations": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemFailedOperation"
+            },
+            "description": "At most 50, the most failed first."
+          }
+        }
+      },
       "ToolProblemGlobalCounts": {
         "type": "object",
         "description": "The instance-wide figures, shown beside an organization's own.",
@@ -82088,6 +82298,7 @@
               "breakdown",
               "signals",
               "reports_hidden",
+              "failed_calls",
               "history",
               "history_more",
               "can"
@@ -82106,6 +82317,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "failed_calls": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolProblemFailedCalls",
+                    "description": "The failed calls of the last 7 days to the issue's targets with its signals, whether or\nnot they were reported. Null on an organization's dashboard, and when none was counted."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "history": {

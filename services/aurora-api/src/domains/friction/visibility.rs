@@ -493,7 +493,13 @@ pub async fn issue(pool: &PgPool, viewer: Viewer, id: Uuid) -> Result<ToolProble
         .ok_or_else(not_found)?;
     let (history, history_more) = super::history::of(pool, viewer, id, row.first_seen_at).await?;
     let instance = view.is_none();
+    // Counts over every organization's calls: the instance's only.
+    let failed_calls = match instance {
+        true => super::signals::of_issue(pool, id).await?,
+        false => None,
+    };
     Ok(ToolProblemIssue {
+        failed_calls,
         row,
         description,
         automatic_title,

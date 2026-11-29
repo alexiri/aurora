@@ -161,6 +161,55 @@ pub struct ToolProblemHistoryEntry {
     pub other_issue: Option<String>,
 }
 
+/// Calls that failed, and of those how many their turn got past.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemFailedCalls {
+    pub days: i64,
+    pub failed: i64,
+    /// A later call to the same operation in the same turn succeeded.
+    pub recovered: i64,
+    /// None did.
+    pub unrecovered: i64,
+}
+
+/// The issue a row of failed calls leads to.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemFailedIssue {
+    pub id: Uuid,
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+}
+
+/// One row of "Most failed operations".
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemFailedOperation {
+    /// `app_operation` | `platform_tool`.
+    pub target_kind: String,
+    pub target: String,
+    /// Left out when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The gateway's or the tool's error code, else `http_<status>`.
+    pub signal: String,
+    pub failed: i64,
+    pub recovered: i64,
+    pub unrecovered: i64,
+    /// Peak in one day: the largest number of distinct agents on any single day of the window.
+    pub agents: i64,
+    /// Peak in one day: the largest number of distinct organizations on any single day.
+    pub organizations: i64,
+    /// Of the issues about this target and signal, the one most agents reported.
+    #[schema(required)]
+    pub issue: Option<ToolProblemFailedIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ToolProblemFailedOperations {
+    /// At most 50, the most failed first.
+    pub items: Vec<ToolProblemFailedOperation>,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ToolProblemCan {
     pub triage: bool,
@@ -184,6 +233,10 @@ pub struct ToolProblemIssue {
     pub breakdown: ToolProblemBreakdown,
     pub signals: Vec<ToolProblemSignal>,
     pub reports_hidden: ToolProblemHidden,
+    /// The failed calls of the last 7 days to the issue's targets with its signals, whether or
+    /// not they were reported. Null on an organization's dashboard, and when none was counted.
+    #[schema(required)]
+    pub failed_calls: Option<ToolProblemFailedCalls>,
     /// Newest first, at most 100: this dashboard's status changes with their notes, the
     /// instance's merges and splits, and the first sighting.
     pub history: Vec<ToolProblemHistoryEntry>,

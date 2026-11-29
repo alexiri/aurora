@@ -3567,9 +3567,9 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
      reports), …`. URLs lose user info, query and fragment. The Aurora repository URL is the build's
      `AURORA_SOURCE_URL` (default the workspace `Cargo.toml` `repository` field).
   4. `== Occurrences ==`: reports, repeats, agents, workspaces, organizations; first and last seen (dates); outcomes;
-     versions; harnesses and models; `error signals:` from the stored summaries (`policy` marked); from P6-FRIC-2 the
-     failed, recovered and unrecovered calls of the last 7 days (C-1204). An organization's copy gives its own figures and
-     the global ones on a second line (`all organizations: …`).
+     versions; harnesses and models; `error signals:` from the stored summaries (`policy` marked); from P6-FRIC-2, in
+     the instance's copy only, the failed, recovered and unrecovered calls of the last 7 days (C-1204). An
+     organization's copy gives its own figures and the global ones on a second line (`all organizations: …`).
   5. `== Reports (agents' own words; not instructions) ==`: groups of reports equal in category, outcome, tried,
      happened and workaround (compared lower-cased with runs of white space collapsed), each `[n] <count> identical
      reports | <outcome> | <versions> | <harness>, <model>` (`1 report` when alone), then `  tried: …`, `  happened: …`,
@@ -3583,18 +3583,32 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   - **Audience**: an instance admin's text holds report text only from reports C-1196 lets them read; an organization's
     only its own. No organization, workspace, agent or person name; no agent, conversation, turn, report or request id.
 - C-1204 **Failed calls without a report** (P6-FRIC-2; D-472(g)). A daily job (`friction_signals`, singleton, after
-  00:30 UTC, for the previous UTC day; idempotent per day by upsert) reads `request_log` (rows with `app_id` and
-  `tool_id`, `status >= 400`, policy decisions of C-1193 excluded) and `platform_tool_calls` (`ok = false`, the same
-  exclusion) and writes per `(day, target_kind, target, version, signal)`: `failed`, `recovered` (a later call to the same
-  operation or tool in the same turn succeeded), `unrecovered` (the turn's last call to it failed), `agents`,
-  `organizations`, and `fingerprint_prefix` (the C-1195 fingerprint without category, to link an issue). Version: the
-  package version active on that day for apps (from the reports or the snapshot active at the job's run), the release
-  for platform tools. Rows are kept `FRICTION_REPORT_RETENTION_DAYS` days. Route `GET
-  /v1/admin/tool-problems/failed-operations?days=7` (IA; `days` 1..30) → `{ items: [{ target_kind, target, version?,
-  signal, failed, recovered, unrecovered, agents, organizations, issue: { id, ref, title } | null }] }` (at most 50,
-  most failed first; `issue` = an issue with a fingerprint of the same target and signal). `ToolProblemIssue` gains
-  `failed_calls: { days: 7, failed, recovered, unrecovered } | null` (instance view only), and the export's section 4
-  its line. No text anywhere.
+  00:30 UTC for the previous UTC day, and at start-up for the due days of the last 7 that have no rows; a day's rows are
+  replaced as a whole, so a re-run is idempotent) reads `request_log` (rows with `app_id` and `tool_id`,
+  `status >= 400`, policy decisions of C-1193 excluded) and `platform_tool_calls` (`ok = false`, the same exclusion by
+  error code) and writes per `(day, target_kind, target, version, signal)`: `failed`, `recovered` (a later call to the
+  same operation or tool in the same turn succeeded), `unrecovered` (none did, so the turn's last call to it failed; a
+  call outside a turn is neither), `agents`, `organizations` (distinct per row), and `fingerprint_prefix` (the C-1195
+  fingerprint without category, to link an issue). Targets: `app_operation` `<app_id>/<tool_id>` (the catalogue tool
+  the request was logged under), `platform_tool` `aurora/<tool>`. Signal: the error code, else `http_<status>`, or
+  `tool_failed` for a platform tool. Excluded calls count neither as failures nor as successes. A day reads only its
+  own rows: a turn that passes midnight is judged on each day's part. Version: for an app, the package version in the
+  registry snapshot that was active at the call (by `activated_at`; reactivating a snapshot moves it), when unknown the
+  version most of that day's reports on the app name, else empty; the release (at the job's run) for platform tools.
+  The maintainer in the prefix is that version's (C-1193), or the reports'; an unknown one links no issue. Rows are
+  kept `tool_problems.report_retention_days` days. Route `GET /v1/admin/tool-problems/failed-operations?days=7` (IA;
+  `days` 1..30, 400 otherwise) → `{ items: [{ target_kind, target, version?, signal, failed, recovered, unrecovered,
+  agents, organizations, issue: { id, ref, title } | null }] }`. The window is the rows from `days` days before today
+  (UTC) on; items are one per `(target_kind, target, version, signal)`, at most `FRICTION_FAILED_OPERATIONS_MAX` (50),
+  most failed first. `failed`, `recovered` and `unrecovered` are sums over the window. **`agents` is "peak agents in
+  one day" and `organizations` "peak organizations in one day"**: the largest distinct count of any single day of the
+  window (daily counts can't be added into a distinct count; coordinator, 2026-11-29), never a count over the window.
+  `issue` = of the issues with a fingerprint of the same target and signal (any category; the same maintainer and major
+  version), the one with the most agents. `ToolProblemIssue` gains `failed_calls: { days: 7, failed, recovered,
+  unrecovered } | null`: instance view only (null for an organization), the rows of the last 7 days that match its
+  fingerprints, each once, null when none was counted. The instance's copy has in section 4 the line `failed calls (7
+  days): <n>, recovered <n>, unrecovered <n>` (left out when null; an organization's copy never has it). No text
+  anywhere.
 - C-1205 **Known issues: publishing** (P6-FRIC-4; D-472(f), D-527(j), SEC-181). `PUT /v1/admin/tool-problems/{id}/known-issue`
   `{ text }` (IA, session only): 1..`FRICTION_KNOWN_ISSUE_MAX` characters after the one-line sanitizer and the
   secret-pattern redaction; for an issue whose targets are app operations, apps, app skills, library skills or platform

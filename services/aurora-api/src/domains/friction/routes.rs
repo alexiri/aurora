@@ -31,6 +31,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(merge_admin))
         .routes(routes!(split_admin))
         .routes(routes!(delete_many_admin))
+        .routes(routes!(failed_operations))
         .routes(routes!(list_org))
         .routes(routes!(get_org))
         .routes(routes!(list_org_reports))
@@ -319,6 +320,29 @@ pub struct ToolProblemReportParams {
     /// 1..=100 (default 20).
     pub limit: Option<u32>,
     pub cursor: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ToolProblemFailedParams {
+    /// The window in days, 1..=30 (default 7).
+    pub days: Option<u32>,
+}
+
+/// The operations and platform tools whose calls failed most in the last days, reported or not:
+/// counts only, each with the issue about it (instance admins).
+#[utoipa::path(get, path = "/admin/tool-problems/failed-operations",
+    operation_id = "adminListToolProblemFailedOperations", tag = "tool-problems",
+    params(ToolProblemFailedParams),
+    responses((status = 200, body = ToolProblemFailedOperations),
+        (status = 400, body = ErrorEnvelope), (status = 403, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn failed_operations(
+    _c: InstanceAdmin,
+    State(s): State<AppState>,
+    Query(q): Query<ToolProblemFailedParams>,
+) -> Result<Json<ToolProblemFailedOperations>, ApiError> {
+    Ok(Json(super::signals::most_failed(&s.pool, q.days).await?))
 }
 
 /// The organization's dashboard: an owner or admin of the organization in their own right (an

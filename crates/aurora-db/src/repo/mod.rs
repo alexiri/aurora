@@ -40,6 +40,7 @@ pub mod evals;
 pub mod file_grants;
 pub mod freeze;
 pub mod friction;
+pub mod friction_signals;
 pub mod friction_triage;
 pub mod gateway;
 pub mod governance;
