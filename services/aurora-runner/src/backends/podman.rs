@@ -782,6 +782,7 @@ impl Backend for PodmanBackend {
                     .and_then(|t| DateTime::from_timestamp(t, 0))
                     .unwrap_or_else(Utc::now),
                 running,
+                gated: false,
             });
         }
         let opts = ListVolumesOptionsBuilder::new()
@@ -799,6 +800,7 @@ impl Backend for PodmanBackend {
                 installation: l.get(LABEL_INSTALLATION).cloned(),
                 created_at: parse_time(v.created_at.as_deref()),
                 running: false,
+                gated: false,
             });
         }
         Ok(out)
@@ -973,6 +975,7 @@ mod tests {
                 installation: Some("old".into()),
                 created_at: Utc::now(),
                 running: false,
+                gated: false,
             };
             assert!(!b.set_installation(&obj, "new").await.unwrap());
             assert!(!b.set_installation(&obj, "new").await.unwrap());

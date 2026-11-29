@@ -285,6 +285,11 @@ impl Executor {
         self.lock().running.len() as u32
     }
 
+    /// `ExecutorSettings::start_timeout`.
+    pub fn start_timeout(&self) -> Duration {
+        self.0.settings.start_timeout
+    }
+
     pub fn seed_running(&self, ids: impl IntoIterator<Item = Uuid>) {
         self.lock().running.extend(ids);
     }

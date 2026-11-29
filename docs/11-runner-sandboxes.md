@@ -826,7 +826,12 @@ is relabelled there: the runner warns once per process about each such home volu
 and the operator removes it by hand.
 
 2. Destroy managed containers and Secrets of **this runner** whose sandbox the
- control plane no longer assigns to it, and containers of stale boots.
+ control plane no longer assigns to it, containers of stale boots, and Pods of
+ this runner that are **still behind their scheduling gate** (`§Homes`) after the
+ runner's start timeout, counted from the API server's creation time: a runner that
+ stopped before opening the gate left them. They never run but take a
+ `max_sandboxes` slot and a namespace quota Pod. A sandbox the executor is working
+ on is skipped, and `ORPHAN_GRACE` and `log_only` apply as to every removal here.
 3. **Installation sweep**: containers and Secrets bearing this installation's
  fingerprint but another (or no) runner label, whose sandbox id the control plane
  does not know for this runner (`known` of `POST /v1/runner/sandboxes/check`) and

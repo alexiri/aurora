@@ -142,6 +142,9 @@ pub struct ManagedObject {
     pub installation: Option<String>,
     pub created_at: DateTime<Utc>,
     pub running: bool,
+    /// A container still held back by the scheduling gate it was created with: it has never
+    /// run (Kubernetes only). Its `created_at` is when the substrate created it.
+    pub gated: bool,
 }
 
 #[async_trait]

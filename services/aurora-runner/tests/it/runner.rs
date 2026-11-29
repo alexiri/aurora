@@ -818,6 +818,7 @@ fn obj(
         installation: Some(inst.into()),
         created_at: Utc::now() - chrono::Duration::seconds(age_secs),
         running,
+        gated: false,
     }
 }
 

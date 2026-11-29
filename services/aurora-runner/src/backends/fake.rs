@@ -334,6 +334,7 @@ impl Backend for FakeBackend {
                     installation: c.labels.get(LABEL_INSTALLATION).cloned(),
                     created_at: c.created,
                     running: c.running,
+                    gated: false,
                 })
                 .collect();
             v.extend(s.extra.iter().cloned());

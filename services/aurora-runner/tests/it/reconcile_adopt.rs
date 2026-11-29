@@ -2,11 +2,16 @@
 //! reaping`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use aurora_config::OrphanReap;
-use aurora_protocol::runner::{DesiredState, SandboxAssignment, SandboxesResponse};
+use aurora_protocol::common::SecretString;
+use aurora_protocol::runner::{
+    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxStart,
+    SandboxesResponse, WorkItem, WorkItemBody,
+};
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::backend::{Backend, ManagedObject, ObjectKind};
 use aurora_runner::backends::fake::FakeBackend;
@@ -133,7 +138,119 @@ fn object(
         installation: inst.map(str::to_owned),
         created_at: Utc::now() - chrono::Duration::seconds(7200),
         running: false,
+        gated: false,
     }
+}
+
+/// This runner's own Pod of the sandbox's current boot, `age_secs` old and not running.
+fn waiting_pod(r: &Rig, name: &str, sandbox: Uuid, boot: Uuid, age_secs: i64) -> ManagedObject {
+    ManagedObject {
+        boot_id: Some(boot),
+        runner: Some(r.runner_id.to_string()),
+        created_at: Utc::now() - chrono::Duration::seconds(age_secs),
+        ..object(ObjectKind::Container, name, Some(sandbox), Some(&r.fp))
+    }
+}
+
+/// A pass with no orphan grace, so that only the start timeout (270 s) decides about age.
+async fn reconcile_without_grace(r: &Rig, exec: &Executor, mode: OrphanReap) -> ReconcileOutcome {
+    let ctx = ReconcileCtx {
+        runner_id: r.runner_id,
+        installation: &r.fp,
+        mode,
+        grace: Duration::ZERO,
+        now: Utc::now(),
+    };
+    reconcile_once(&r.api, &r.backend, exec, &ctx)
+        .await
+        .unwrap()
+}
+
+/// A Pod whose runner stopped before opening its scheduling gate never runs, is neither a stale
+/// boot nor a stray, and holds a Pod slot until the sandbox's next start. Once it is older than
+/// any start, reconcile removes it.
+#[tokio::test]
+async fn a_pod_left_behind_its_scheduling_gate_is_removed() {
+    let r = rig().await;
+    let mut assigned = Vec::new();
+    // Gated and old; gated but young (its start may be another replica's, still under way);
+    // old and not running but not gated (a real Pod waiting for its image or a node); and
+    // gated and old but another runner's.
+    for (name, age, gated, own) in [
+        ("left-behind", 600, true, true),
+        ("young", 100, true, true),
+        ("pending", 600, false, true),
+        ("other-runners", 600, true, false),
+    ] {
+        let (sbx, boot) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut pod = waiting_pod(&r, name, sbx, boot, age);
+        pod.gated = gated;
+        if !own {
+            pod.runner = Some(Uuid::new_v4().to_string());
+        }
+        r.backend.insert_object(pod);
+        assigned.push(assignment(sbx, Some(boot), "home-x"));
+    }
+    r.assigned(assigned).await;
+
+    let logged = reconcile_without_grace(&r, &r.exec, OrphanReap::LogOnly).await;
+    assert_eq!(logged.would_destroy, ["left-behind"]);
+    assert!(r.backend.destroyed().is_empty());
+
+    reconcile_without_grace(&r, &r.exec, OrphanReap::Reap).await;
+    assert_eq!(r.backend.destroyed(), ["left-behind"]);
+}
+
+/// While the executor works on the sandbox, its gated Pod is that work's.
+#[tokio::test]
+async fn a_gated_pod_of_a_busy_sandbox_is_left_alone() {
+    let r = rig().await;
+    let (sbx, boot) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut pod = waiting_pod(&r, "in-progress", sbx, boot, 600);
+    pod.gated = true;
+    r.backend.insert_object(pod);
+    r.assigned(vec![assignment(sbx, Some(boot), "home-x")])
+        .await;
+    let slow = Arc::new(FakeBackend::new(1));
+    slow.set_delays(Duration::from_secs(600), Duration::ZERO);
+    let (_tx, rx) = watch::channel(false);
+    let (sink, _) = reporter::spawn(
+        Arc::new(ApiClient::new(&r.server.uri(), TOKEN, retry()).unwrap()),
+        rx,
+    );
+    let exec = Executor::new(
+        slow,
+        Arc::new(StubHub::default()),
+        sink,
+        ExecutorSettings::default(),
+    );
+    exec.submit(WorkItem {
+        item_id: Uuid::new_v4(),
+        sandbox_id: sbx,
+        boot_id: boot,
+        trace_context: None,
+        body: WorkItemBody::SandboxStart(SandboxStart {
+            spec: SandboxSpec {
+                image: "i".into(),
+                env: vec![],
+                boot_secret: SecretString::new("s"),
+                home_ref: "home-x".into(),
+                home_gib: 1,
+                resources: SandboxResources {
+                    cpu_millis: 500,
+                    memory_mib: 512,
+                    pids: 256,
+                },
+                labels: BTreeMap::new(),
+            },
+            start_timeout_secs: None,
+        }),
+    });
+    assert!(exec.is_busy(sbx));
+
+    reconcile_without_grace(&r, &exec, OrphanReap::Reap).await;
+
+    assert!(r.backend.destroyed().is_empty());
 }
 
 /// The reported leak: a home labelled with the previous token's hash must still go when its

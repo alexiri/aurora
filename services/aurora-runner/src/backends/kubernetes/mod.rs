@@ -1122,10 +1122,26 @@ impl Backend for KubernetesBackend {
             installation: meta.get(LABEL_INSTALLATION),
             created_at: meta.created(),
             running,
+            gated: false,
         };
         for p in self.pods().list(&params).await.map_err(other)? {
             let running = matches!(classify(&p), PodState::Running);
-            out.push(managed(&p, ObjectKind::Container, p.name_any(), running));
+            let mut object = managed(&p, ObjectKind::Container, p.name_any(), running);
+            object.gated = p
+                .spec
+                .as_ref()
+                .and_then(|s| s.scheduling_gates.as_ref())
+                .is_some_and(|g| !g.is_empty());
+            // Reconcile removes a Pod left gated by its age. The `aurora.created` label is
+            // stamped before the wait for capacity; the API server's stamp is the creation.
+            if object.gated
+                && let Some(created) = p
+                    .creation_timestamp()
+                    .and_then(|t| DateTime::from_timestamp(t.0.as_second(), 0))
+            {
+                object.created_at = created;
+            }
+            out.push(object);
         }
         for v in self.pvcs().list(&params).await.map_err(other)? {
             out.push(managed(&v, ObjectKind::Home, v.name_any(), false));

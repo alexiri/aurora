@@ -135,6 +135,8 @@ pub async fn reconcile_once(
         .filter(|o| o.installation.as_deref() == Some(ctx.installation))
         .collect();
 
+    let start_timeout =
+        chrono::Duration::from_std(exec.start_timeout()).unwrap_or(chrono::Duration::MAX);
     let mut doomed: Vec<(ManagedObject, &'static str)> = Vec::new();
     let mut strays: Vec<StrayObject> = Vec::new();
     let mut foreign: Vec<ManagedObject> = Vec::new();
@@ -159,6 +161,12 @@ pub async fn reconcile_once(
             Some(a) if a.desired == DesiredState::Deleted => doomed.push((o, "sandbox deleted")),
             Some(a) if o.kind == ObjectKind::Container => match (a.boot_id, o.boot_id) {
                 (Some(want), Some(have)) if want != have => doomed.push((o, "stale boot")),
+                // A start that stopped between creating the container and opening its gate
+                // leaves one that never runs and still takes a slot. Older than a start may
+                // take, it is nobody's work (this replica's own is skipped above as busy).
+                _ if o.gated && ctx.now.signed_duration_since(o.created_at) >= start_timeout => {
+                    doomed.push((o, "left behind its scheduling gate"))
+                }
                 (None, _) if o.running => strays.push(StrayObject {
                     sandbox_id: o.sandbox_id,
                     boot_id: o.boot_id,

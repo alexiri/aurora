@@ -1436,6 +1436,7 @@ async fn relabelling_a_missing_object_is_not_an_error_and_a_secret_is_never_patc
         installation: Some(OLD_INSTALLATION.into()),
         created_at: chrono::Utc::now(),
         running: false,
+        gated: false,
     };
     for kind in [ObjectKind::Home, ObjectKind::Container] {
         obj.kind = kind;
@@ -1967,6 +1968,32 @@ async fn a_gated_pod_of_the_same_boot_is_opened_when_the_start_is_repeated() {
 
     assert_eq!(again.0, pod);
     assert!(!is_gated(&fake.get("pods", &pod).unwrap()));
+}
+
+/// The Kubernetes listing says which Pods are still gated, and dates such a Pod by when the API
+/// server created it. Its `aurora.created` label is stamped before the wait for capacity, which
+/// would make a Pod created after a long wait look old at once.
+#[tokio::test]
+async fn a_gated_pod_is_listed_as_gated_and_dated_by_its_creation() {
+    let fake = Fake::with(Behaviour::Run);
+    let created = chrono::Utc::now() - chrono::Duration::seconds(30);
+    let created = created.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let mut pod = foreign_pod(Uuid::new_v4(), Uuid::now_v7(), Uuid::now_v7());
+    pod["metadata"]["creationTimestamp"] = json!(created);
+    pod["metadata"]["labels"]["aurora.created"] = json!("1000000000");
+    pod["spec"]["schedulingGates"] = json!([{"name": "aurora.cern.ch/fence"}]);
+    fake.put("pods", "sbx-other", pod);
+    let b = backend(&fake, 4, Duration::ZERO);
+
+    let listed = b.list_managed().await.unwrap();
+
+    assert!(listed[0].gated, "{listed:?}");
+    assert_eq!(
+        listed[0]
+            .created_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created
+    );
 }
 
 /// A Role without `patch` on Pods (a chart from before) cannot open the gate: the start says so
