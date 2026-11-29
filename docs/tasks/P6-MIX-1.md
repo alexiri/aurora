@@ -192,9 +192,10 @@ types; anything in C-1207..C-1211 that differs as built, amended in place under 
 
 **Lane `p6-mix-1`, 2026-11-29. Built; Opus security review before merge is the coordinator's.**
 
-- **Migration** `20261201000303_agents_model_roles_v2.sql` (the number was free). It also adds the trigger
-  `secrets_llm_name_home_bump`: a rename of a granted LLM key changes its prefix, so the instructions' Models line must
-  be rendered again. The `subagent_model` CHECK is **not** widened and there is no `agents_subagent_level_check`: scope
+- **Migration** `20261201000303_agents_model_roles_v2.sql` (the number was free). It also adds the triggers
+  `secrets_llm_key_home_bump` and `grants_llm_key_home_bump`: an LLM key renamed, changing status, granted or removed
+  can change the prefixes, so the instructions' Models line must be rendered again (the grant and status part: pre-merge
+  review). The rewrite takes an active key first (pre-merge review). The `subagent_model` CHECK is **not** widened and there is no `agents_subagent_level_check`: scope
   item 1's sentence about them predates D-528(c); `03` ("unchanged") and this brief's item 3 were followed.
 - **One usability function.** `key_reason` (unchanged, through `keys_of`) decides each key, and
   `hosted::model::level_check` (private) is the one check of a size: granted, `key_reason`, `serves_turn`,

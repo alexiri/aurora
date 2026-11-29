@@ -71,15 +71,39 @@ ALTER TABLE agents
         END
     );
 
--- A key's name gives its models their prefix in the instructions' Models line (C-1208, C-884), a
--- home-sync render input: renaming an LLM key bumps the agents it is granted to.
-CREATE FUNCTION trg_llm_key_name_home_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+-- The instructions' Models line (C-884) is a home-sync render input, and the ids in it depend on the
+-- agent's LLM keys: which ones it holds, which of them work, and their names, which give the prefixes
+-- (C-1208; two keys of one name swap suffixes when one comes or goes). A stale line would have the agent
+-- ask for an id that now means another key. So a rename or a status change of an LLM key bumps the
+-- agents it is granted to, and a grant of one that comes or goes bumps its agent.
+CREATE FUNCTION trg_llm_key_home_bump() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.kind = 'llm' AND NEW.name IS DISTINCT FROM OLD.name THEN
+    IF NEW.kind = 'llm'
+       AND (NEW.name IS DISTINCT FROM OLD.name OR NEW.status IS DISTINCT FROM OLD.status) THEN
         UPDATE agents SET home_sync_generation = home_sync_generation + 1
          WHERE id IN (SELECT agent_id FROM grants WHERE secret_id = NEW.id);
     END IF;
     RETURN NULL;
 END $$;
-CREATE TRIGGER secrets_llm_name_home_bump AFTER UPDATE OF name ON secrets
-    FOR EACH ROW EXECUTE FUNCTION trg_llm_key_name_home_bump();
+CREATE TRIGGER secrets_llm_key_home_bump AFTER UPDATE OF name, status ON secrets
+    FOR EACH ROW EXECUTE FUNCTION trg_llm_key_home_bump();
+
+-- When a deleted key takes its grants with it, its row can no longer be read: only a secret that is
+-- still there and is not an LLM key is left out.
+CREATE FUNCTION trg_llm_key_grants_home_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        IF OLD.secret_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM secrets WHERE id = OLD.secret_id AND kind <> 'llm') THEN
+            PERFORM home_bump_agent(OLD.agent_id);
+        END IF;
+    END IF;
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        IF EXISTS (SELECT 1 FROM secrets WHERE id = NEW.secret_id AND kind = 'llm') THEN
+            PERFORM home_bump_agent(NEW.agent_id);
+        END IF;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER grants_llm_key_home_bump AFTER INSERT OR DELETE OR UPDATE OF agent_id, secret_id ON grants
+    FOR EACH ROW EXECUTE FUNCTION trg_llm_key_grants_home_bump();

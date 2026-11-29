@@ -3756,8 +3756,8 @@ listing).
       save (dropped `not_allowed` at selection). The subagent column and its CHECK are unchanged (`03`; D-528(c)).
     - (C-1208) A size left out on a computer without
       `model_router` is unset for that turn, so the default endpoint's role applies to it. Each dropped size has its own
-      notice. The restart notice is sent with each turn it applies to. A rename of a granted LLM key bumps its agents'
-      home sync, so the Models line follows the new prefix.
+      notice. The restart notice is sent with each turn it applies to. An LLM key granted, removed, renamed or changing
+      status renders its agents' home again, so the Models line follows the prefixes.
     - (C-1211) The default model's own id is the default's before any prefix is tried.
 - C-1212 **The model router** (P6-MIX-2; `12 §Model router`; D-468(a), (f), D-528(d)–(g), (j)).
   - **Lifetime.** The supervisor starts one router per conversation session whenever the turn's `ModelChoice` carries

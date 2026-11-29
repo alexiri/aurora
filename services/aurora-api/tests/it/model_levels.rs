@@ -886,6 +886,67 @@ async fn the_terminal_carries_only_default_key_sizes() {
     assert!(choice.get("subagent_role").is_none(), "{v}");
 }
 
+/// The Models line's prefixes depend on which keys the agent holds and which of them work, so a key
+/// granted, removed or changing status renders the agent's home again.
+#[tokio::test]
+async fn an_llm_key_granted_removed_or_changing_status_renders_the_home_again() {
+    let r = rig().await;
+    let a = agent(&r, "bumps", "claude-code").await;
+    let generation = || async {
+        sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
+            .bind(a)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap()
+    };
+    let moved = async |what: &str, from: i64| {
+        let now = generation().await;
+        assert!(now > from, "{what}: {from} -> {now}");
+        now
+    };
+    let start = generation().await;
+    let own = key(&r, a, "Own", "team").await;
+    let at = moved("granted", start).await;
+    sqlx::query("UPDATE secrets SET status = 'rejected' WHERE id = $1")
+        .bind(own)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let at = moved("status changed", at).await;
+    sqlx::query("DELETE FROM grants WHERE secret_id = $1")
+        .bind(own)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let at = moved("grant removed", at).await;
+    let gone = key(&r, a, "Gone", "team").await;
+    let at = moved("granted again", at).await;
+    sqlx::query("DELETE FROM secrets WHERE id = $1")
+        .bind(gone)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let at = moved("key deleted", at).await;
+    // Another kind of secret is not a model key: nothing of the model line depends on it.
+    let other = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO secrets (id, org_id, name, kind, host_pattern, injection, value_source, value_ref)
+         VALUES ($1,$2,'web','generic','example.org','{}','managed','x')",
+    )
+    .bind(other)
+    .bind(r.org)
+    .execute(r.h.pool())
+    .await
+    .unwrap();
+    grant(&r, a, other).await;
+    sqlx::query("DELETE FROM grants WHERE secret_id = $1")
+        .bind(other)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(generation().await, at, "a website secret");
+}
+
 // ---- Usage (C-1211) ----
 
 fn entry(model: &str, input: i64) -> Value {
