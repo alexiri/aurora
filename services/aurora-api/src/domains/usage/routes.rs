@@ -71,9 +71,10 @@ async fn workspace_usage(
     let (from, to) =
         service::parse_range(q.from.as_deref(), q.to.as_deref(), Utc::now().date_naive())?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    Ok(Json(
-        service::workspace(&mut conn, ws, q.agent_id, from, to).await?,
-    ))
+    let mut out = service::workspace(&mut conn, ws, q.agent_id, from, to).await?;
+    drop(conn);
+    service::name_keys(&s, &c, &mut out.by_model).await?;
+    Ok(Json(out))
 }
 
 /// Usage of the whole instance: per day, organization, top workspaces and model (instance
@@ -84,16 +85,18 @@ async fn workspace_usage(
         (status = 403, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope)),
     security(("session" = [])))]
 async fn instance_usage(
-    _c: InstanceAdmin,
+    c: InstanceAdmin,
     State(s): State<AppState>,
     Query(q): Query<InstanceUsageQuery>,
 ) -> Result<Json<InstanceUsage>, ApiError> {
     let (from, to) =
         service::parse_range(q.from.as_deref(), q.to.as_deref(), Utc::now().date_naive())?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    Ok(Json(
-        service::instance(&mut conn, q.org_id, from, to).await?,
-    ))
+    let mut out = service::instance(&mut conn, q.org_id, from, to).await?;
+    drop(conn);
+    // Being an instance admin shows no key's name: only the caller's own roles do.
+    service::name_keys(&s, &c, &mut out.by_model).await?;
+    Ok(Json(out))
 }
 
 /// Usage of an organization: per day, top workspaces and model (organization owners and admins). No
@@ -114,7 +117,8 @@ async fn org_usage(
     let (from, to) =
         service::parse_range(q.from.as_deref(), q.to.as_deref(), Utc::now().date_naive())?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    Ok(Json(
-        service::org(&mut conn, org, q.workspace_id, from, to).await?,
-    ))
+    let mut out = service::org(&mut conn, org, q.workspace_id, from, to).await?;
+    drop(conn);
+    service::name_keys(&s, &c, &mut out.by_model).await?;
+    Ok(Json(out))
 }

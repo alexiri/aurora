@@ -156,7 +156,12 @@ function CountersTable({ caption, first, rows }: { caption: string; first: strin
   );
 }
 
+/** Which key a line's tokens went to: its name where the viewer can see the key, which the API decides. */
+const keyLabel = (m: UsageModel) => (m.secret_id ? (m.key_name ?? "Another key") : "Key not recorded");
+
 function ModelsTable({ models }: { models: UsageModel[] }) {
+  // The key is said only where the lines are of more than one (lines with no key count as one more).
+  const severalKeys = new Set(models.map((m) => m.secret_id ?? null)).size > 1;
   return (
     <div className="space-y-2">
       <DataTable caption="Usage by model">
@@ -173,7 +178,7 @@ function ModelsTable({ models }: { models: UsageModel[] }) {
         </thead>
         <tbody>
           {models.map((m) => (
-            <tr key={`${m.provider}/${m.endpoint_id}/${m.model}`}>
+            <tr key={`${m.provider}/${m.endpoint_id}/${m.model}/${m.secret_id}`}>
               <Td className="max-w-64 break-words">
                 {m.model ? (
                   <span className="font-mono text-xs">{m.model}</span>
@@ -181,6 +186,7 @@ function ModelsTable({ models }: { models: UsageModel[] }) {
                   <span className="text-muted">Unknown model</span>
                 )}
                 {m.provider ? <span className="ml-2 text-xs text-muted">{m.provider}</span> : null}
+                {severalKeys ? <span className="ml-2 text-xs text-ink-2">{keyLabel(m)}</span> : null}
               </Td>
               <Td className="text-right tabular-nums">{exact(m.input_tokens)}</Td>
               <Td className="text-right tabular-nums">{exact(m.output_tokens)}</Td>
