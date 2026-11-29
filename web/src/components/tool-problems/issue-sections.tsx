@@ -10,6 +10,7 @@ import type { HistoryEntry, Issue, ProblemScope } from "@/lib/api/tool-problems"
 import { formatDay, formatExact } from "@/lib/format-date";
 import { label, TOOL_PROBLEM_OUTCOME, TOOL_TARGET_KIND } from "@/lib/labels";
 import { shortDay } from "@/lib/usage-format";
+import { personName } from "@/lib/workspace-name";
 
 import { harnessWords, historyWords, plural, shortVersion, signalWords } from "./words";
 
@@ -169,7 +170,7 @@ export function History({ entries, more }: { entries: readonly HistoryEntry[]; m
             <div className="min-w-0 space-y-0.5 text-sm [overflow-wrap:anywhere]">
               <p className="font-medium text-ink">{historyWords(e, whenWords)}</p>
               <p className="text-xs text-muted">
-                {e.by ? e.by.display_name : "Automatically"} · <span title={formatExact(e.at)}>{formatDay(e.at)}</span>
+                {e.by ? personName(e.by.display_name) : "Automatically"} · <span title={formatExact(e.at)}>{formatDay(e.at)}</span>
               </p>
               {e.note ? <p className="whitespace-pre-wrap text-ink-2">{e.note}</p> : null}
             </div>
