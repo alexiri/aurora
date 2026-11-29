@@ -3381,7 +3381,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     newest first; and up to `FRICTION_EVIDENCE_MAX` `platform_tool_calls` ids of this turn with `ok = false` (a platform
     tool target: that tool; `aurora-agent`: any). A row is **flagged** when its decision is a policy one: `blocked`,
     `default_denied`, `egress_denied`, `governance_refused`, `approval_denied`, `approval_expired`, `approval_parked`,
-    `eval_read_only`, `guard_refused`, a `read_only_connection` error code, or a platform tool error code of the same set.
+    `eval_read_only`, `guard_refused`, (FIX-308) `read_only_connection` and `app_untooled_blocked` (the two refusals
+    decided before any rule), a `read_only_connection` error code, or a platform tool error code of the same set.
     **Evidence summary**, stored on the report and kept as long as it: `[{ signal, count, operation, policy }]`, where a
     row's signal is the gateway's `error_code` when set, else `http_<status>`, and a tool call's is its error code;
     `operation` is the row's catalogue tool id (or the platform tool); no request path, host, body or id.

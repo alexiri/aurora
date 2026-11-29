@@ -785,7 +785,7 @@ One row per (request, recipient, kind): the claims that keep the e-mail and the 
 | bytes_up, bytes_down | bigint not null default 0 | |
 | context_label | text null | (phase 2, RFE-025) label of the BYO context credential (a labelled `aurora run`), ≤128, sanitized (`08 §11.9`) |
 | speaker_user_id | uuid null | (phase 2, RFE-005) the request identity's speaker (no FK, ledger table); lets operators see which person's turn caused a request |
-| llm_model | text null | (phase 5, P5-MODELS-2, D-304, C-880) `model_from_request` of a request with an injected key on a governed LLM endpoint (`08 §11.5`); null otherwise or when `Unknown`. Audit only: no decision reads it. Added on the partitioned parent, so every partition inherits it |
+| llm_model | text null | (phase 5, P5-MODELS-2, D-304, C-880) `model_from_request` of a request with an injected key on a governed LLM endpoint (`08 §11.5`); null otherwise or when `Unknown`. Audit only: no decision reads it. Added on the partitioned parent, so every partition inherits it. (FIX-308) At most 200 bytes, cut between two characters; the gateway also bounds `host` (255) and `method` (16) (`06 §Telemetry`) |
 
 Partitions are created ahead by the API (next 2 months); rows are deleted when older than
 `retention.request_log_days` (default 30), checked daily: whole partitions past the period are

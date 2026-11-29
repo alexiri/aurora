@@ -23,6 +23,13 @@ async fn insert(pool: &sqlx::PgPool, decision: &str) -> Result<(), sqlx::Error> 
 #[tokio::test]
 async fn the_check_allows_exactly_the_one_decision_list() {
     let (_db, pool) = TestDb::with_pool().await;
+    // Monthly maintenance makes a table like the parent and attaches it.
+    let made = aurora_db::repo::request_log::ensure_partitions(&pool, chrono::Utc::now(), 1)
+        .await
+        .unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(insert(&pool, "app_untooled_blocked").await.is_ok());
+    assert!(insert(&pool, "made_up").await.is_err());
     let checks: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.relid::regclass::text, pg_get_constraintdef(c.oid)
            FROM pg_partition_tree('request_log') t
@@ -37,7 +44,7 @@ async fn the_check_allows_exactly_the_one_decision_list() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(relations >= 2, "the parent and its default partition");
+    assert_eq!(relations, 4, "the parent, its default and two months");
     assert_eq!(checks.len() as i64, relations, "{checks:?}");
     let want: BTreeSet<&str> = RequestDecision::ALL.iter().map(|d| d.as_str()).collect();
     assert_eq!(want.len(), RequestDecision::ALL.len(), "no text twice");

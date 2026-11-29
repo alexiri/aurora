@@ -110,12 +110,42 @@ pub fn redact_path(path: &str) -> String {
         } else {
             out.push_str(seg);
         }
-        if out.len() >= 2048 {
-            out.truncate(2048);
+        if out.len() >= PATH_MAX {
+            cut(&mut out, PATH_MAX);
             break;
         }
     }
     out
+}
+
+/// What a row keeps of the values a request chooses, in bytes.
+const PATH_MAX: usize = 2048;
+const HOST_MAX: usize = 255;
+const METHOD_MAX: usize = 16;
+const MODEL_MAX: usize = 200;
+
+/// Cuts `s` to at most `max` bytes between two characters, and gives up the rest of the
+/// allocation: a buffered row holds no more than it logs.
+fn cut(s: &mut String, max: usize) {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+        s.shrink_to_fit();
+    }
+}
+
+/// Bounds the values the agent chooses. The model is the request body's, as long as the
+/// gateway buffers it: rows too big for one insert lose the connection, which is retried.
+fn bound_values(row: &mut RequestLogRow) {
+    cut(&mut row.path, PATH_MAX);
+    cut(&mut row.host, HOST_MAX);
+    cut(&mut row.method, METHOD_MAX);
+    if let Some(m) = &mut row.llm_model {
+        cut(m, MODEL_MAX);
+    }
 }
 
 /// Postgres stores no NUL in `text` and would refuse the row, and with it the record of the
@@ -173,6 +203,8 @@ impl RequestLog {
     pub fn record(&self, mut row: RequestLogRow) {
         row.path = redact_path(&row.path);
         replace_nuls(&mut row);
+        // After the replacement, which grows a value.
+        bound_values(&mut row);
         // (FIX-146, D-232 (8)) The row is the one place the outcome of a proxied request is known:
         // put the allowlisted facts on the request's `gateway` span (a no-op outside one).
         let span = tracing::Span::current();
@@ -474,6 +506,71 @@ mod tests {
         let kept = format!("{:?}", writer.0.lock().unwrap()[0]);
         assert!(!kept.contains("\\0"), "{kept}");
         assert_eq!(kept.matches("a\u{fffd}b").count(), 9, "{kept}");
+    }
+
+    /// (FIX-308) The 2048-byte cut of a path can fall inside a character: the proxy accepts
+    /// UTF-8 bytes in a path, and a panic here would leave a forwarded request unlogged.
+    #[tokio::test]
+    async fn a_long_path_is_cut_between_characters() {
+        let path = format!("/{}", "é".repeat(1024));
+        assert!(!path.is_char_boundary(2048));
+        let writer = Arc::new(Keep::default());
+        let log = RequestLog::new(writer.clone());
+        let mut r = row(Uuid::nil(), 0);
+        r.path = path;
+        log.record(r);
+        log.flush().await;
+        assert_eq!(
+            writer.0.lock().unwrap()[0].path,
+            format!("/{}", "é".repeat(1023))
+        );
+    }
+
+    /// (FIX-308) A buffered row is small whatever the agent sent: the model is the request
+    /// body's, and rows too big for one insert would wait for a retry for ever.
+    #[tokio::test]
+    async fn the_agents_values_are_bounded_and_keep_no_large_allocation() {
+        let writer = Arc::new(Keep::default());
+        let log = RequestLog::new(writer.clone());
+        let mut r = row(Uuid::nil(), 0);
+        let big = 1 << 18;
+        // Each limit falls inside a character.
+        r.llm_model = Some(format!("a{}", "é".repeat(big)));
+        r.host = "é".repeat(big);
+        r.method = format!("a{}", "é".repeat(big));
+        r.path = format!("/{}", "x".repeat(big));
+        log.record(r);
+        log.flush().await;
+        let rows = writer.0.lock().unwrap();
+        let r = &rows[0];
+        let model = r.llm_model.as_ref().unwrap();
+        assert_eq!(*model, format!("a{}", "é".repeat(99)));
+        assert_eq!(r.host, "é".repeat(127));
+        assert_eq!(r.method, format!("a{}", "é".repeat(7)));
+        assert_eq!(r.path.len(), 2048);
+        // The recorded row itself, not a copy of it, gives up the large buffers.
+        drop(rows);
+        let mut rows = writer.0.lock().unwrap();
+        let r = rows.pop().unwrap();
+        drop(rows);
+        let log = RequestLog::new(Arc::new(Keep::default()));
+        let mut big_row = r.clone();
+        big_row.llm_model = Some("m".repeat(big));
+        big_row.host = "h".repeat(big);
+        big_row.method = "M".repeat(big);
+        big_row.path = format!("/{}", "x".repeat(big));
+        log.record(big_row);
+        let buffered = log.buf.lock().unwrap();
+        let r = &buffered[0];
+        for (what, s, max) in [
+            ("llm_model", r.llm_model.as_ref().unwrap(), 200),
+            ("host", &r.host, 255),
+            ("method", &r.method, 16),
+            ("path", &r.path, 2048),
+        ] {
+            assert_eq!(s.len(), max, "{what}");
+            assert!(s.capacity() < 2 * max, "{what}: {}", s.capacity());
+        }
     }
 
     #[derive(Default)]

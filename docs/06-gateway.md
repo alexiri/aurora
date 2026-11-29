@@ -1319,6 +1319,13 @@ apply only to what the trait changes:
     permission, schema, server) puts the rows not yet written back, in order, for
     the next flush. A NUL, which Postgres stores in no `text`, is replaced by
     U+FFFD when a row is recorded: some values are the agent's.
+  - (FIX-308) **Bounds.** When a row is recorded, the values a request chooses are
+    cut between two characters and the rest of their memory is released: `path` to
+    2048 bytes, `host` to 255, `method` to 16, `llm_model` to 200. The model is the
+    body's `model`, which can be as long as the body the gateway buffers: unbounded,
+    buffered rows can hold gigabytes, and an insert past Postgres's message limit
+    loses the connection, which is retried for ever. The cuts apply to the log only,
+    never to the decision.
   - (FIX-308) **Decisions.** `request_log.decision` takes only the values of the
     one list, `RequestDecision` in `aurora-db`; the gateway cannot record another.
     A new one needs a variant there and a migration that adds it to the CHECK
