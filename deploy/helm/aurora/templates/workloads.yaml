@@ -67,7 +67,9 @@ metadata:
   name: {{ $full }}-runner
   labels: {{- include "aurora.labels" . | nindent 4 }}
 ---
-{{ include "aurora.workload" (dict "root" . "name" "runner" "probePort" 4106 "spec" .Values.runner "serviceAccount" (printf "%s-runner" $full) "image" (include "aurora.image" (dict "root" . "name" "aurora-runner")) "args" (list "serve") "env" (include "aurora.env" (dict "root" . "keys" (list "AURORA_RUNNER_SESSION_KEY" "AURORA_RUNNER_TOKEN"))) "ports" (list (dict "name" "http" "port" 4105) (dict "name" "streams" "port" 4108) (dict "name" "ops" "port" 4106 "skipService" true))) }}
+{{- /* Recreate: two releases of the runner never run side by side. An older one would not fence a
+sandbox's Pods the way the newer one relies on. Sandbox Pods are not the Deployment's and keep running. */}}
+{{ include "aurora.workload" (dict "root" . "name" "runner" "recreate" true "probePort" 4106 "spec" .Values.runner "serviceAccount" (printf "%s-runner" $full) "image" (include "aurora.image" (dict "root" . "name" "aurora-runner")) "args" (list "serve") "env" (include "aurora.env" (dict "root" . "keys" (list "AURORA_RUNNER_SESSION_KEY" "AURORA_RUNNER_TOKEN"))) "ports" (list (dict "name" "http" "port" 4105) (dict "name" "streams" "port" 4108) (dict "name" "ops" "port" 4106 "skipService" true))) }}
 {{- end }}
 {{- if .Values.relay.enabled }}
 ---

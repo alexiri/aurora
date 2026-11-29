@@ -116,6 +116,13 @@ metadata:
     app.kubernetes.io/component: {{ .name }}
 spec:
   replicas: {{ .spec.replicas }}
+  {{- if .recreate }}
+  # No surge: the old Pods are gone before a new one starts. `rollingUpdate: null` removes the block
+  # the API server defaulted into a live Deployment, so that an upgrade can change the type.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  {{- end }}
   selector:
     matchLabels: {{- include "aurora.selector" (dict "root" $r "component" .name) | nindent 6 }}
   template:
