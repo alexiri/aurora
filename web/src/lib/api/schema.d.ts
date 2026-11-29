@@ -10852,6 +10852,10 @@ export interface components {
             roles: components["schemas"]["RolesView"];
             /** @description Agent roles dropped for the next turn (`large` | `medium` | `small`). */
             roles_dropped: string[];
+            /** @description The key each dropped size used. */
+            roles_dropped_keys: {
+                [key: string]: components["schemas"]["DroppedRoleKey"];
+            };
             /**
              * @description (P6-MIX-1, C-1209) Why each dropped size went: `not_granted`, `dialect`, `not_allowed` or
              *     the key's readiness reason.
@@ -10945,6 +10949,13 @@ export interface components {
             rules: components["schemas"]["RuleInput"][];
             uncredentialed_allowlist?: components["schemas"]["AllowlistEntry"][] | null;
             uncredentialed_default?: components["schemas"]["UncredentialedDefault"] | null;
+        };
+        /** @description The key a size that is left out of the next turn used. */
+        DroppedRoleKey: {
+            /** @description Null when the key is gone, or is not one of the agent's organization or workspace. */
+            key_name?: string | null;
+            /** Format: uuid */
+            secret_id: string;
         };
         /** @description (FIX-225, C-1155) `PATCH /v1/followups/{id}`. */
         EditFollowup: {
@@ -19179,8 +19190,8 @@ export interface components {
             workspace_name?: string | null;
         };
         /**
-         * @description Tokens and turns per model; no awake time. `turns` and `turn_seconds` count under the turn's default
-         *     model, so a model used only by subagents shows tokens and zero turns.
+         * @description Tokens and turns per model and LLM key; no awake time. `turns` and `turn_seconds` count under the turn's
+         *     default model, so a model used only by subagents shows tokens and zero turns.
          */
         UsageModel: {
             /** Format: int64 */
@@ -19190,10 +19201,21 @@ export interface components {
             endpoint_id?: string | null;
             /** Format: int64 */
             input_tokens: number;
+            /**
+             * @description The key's name, only when the caller can see the key; null otherwise, and when the key is gone or
+             *     there is none.
+             */
+            key_name?: string | null;
+            /** @description The model's own id. */
             model?: string | null;
             /** Format: int64 */
             output_tokens: number;
             provider?: string | null;
+            /**
+             * Format: uuid
+             * @description The LLM key the tokens went to; null where no key was recorded.
+             */
+            secret_id?: string | null;
             /** Format: int64 */
             turn_seconds: number;
             /** Format: int64 */

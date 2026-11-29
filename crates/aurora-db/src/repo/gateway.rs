@@ -453,6 +453,62 @@ pub async fn record_account_use<'e, E: PgExecutor<'e>>(
     Ok(q.execute(exec).await?.rows_affected() == 1)
 }
 
+macro_rules! request_decisions {
+    ($($(#[$doc:meta])* $variant:ident => $text:literal,)+) => {
+        /// What the gateway decided about a logged request (`request_log.decision`). This is
+        /// the one list: a new decision needs a variant here and a migration that adds it to
+        /// the column's CHECK (a test compares the two). A row the CHECK refuses is lost.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum RequestDecision {
+            $($(#[$doc])* $variant,)+
+        }
+
+        impl RequestDecision {
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+        }
+    };
+}
+
+request_decisions! {
+    Allow => "allow",
+    Blocked => "blocked",
+    DefaultDenied => "default_denied",
+    EgressDenied => "egress_denied",
+    GovernanceRefused => "governance_refused",
+    RateLimited => "rate_limited",
+    ApprovalDenied => "approval_denied",
+    ApprovalExpired => "approval_expired",
+    Approved => "approved",
+    GuardRefused => "guard_refused",
+    Error => "error",
+    ApprovalParked => "approval_parked",
+    EvalReadOnly => "eval_read_only",
+    ToolBodyRefused => "tool_body_refused",
+    ToolQueryRefused => "tool_query_refused",
+    ToolScopeMissing => "tool_scope_missing",
+    AppUntooledBlocked => "app_untooled_blocked",
+    ReadOnlyConnection => "read_only_connection",
+}
+
+impl std::fmt::Display for RequestDecision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Comparing with the stored text (tests).
+impl PartialEq<&str> for RequestDecision {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RequestLogRow {
     pub id: Uuid,
@@ -471,7 +527,7 @@ pub struct RequestLogRow {
     pub tool_id: Option<String>,
     pub connection_id: Option<Uuid>,
     pub secret_id: Option<Uuid>,
-    pub decision: &'static str,
+    pub decision: RequestDecision,
     pub rule_logical_id: Option<Uuid>,
     pub rule_name: Option<String>,
     pub upstream_status: Option<i32>,
@@ -525,7 +581,7 @@ pub async fn insert_request_log(
             .push_bind(&r.tool_id)
             .push_bind(r.connection_id)
             .push_bind(r.secret_id)
-            .push_bind(r.decision)
+            .push_bind(r.decision.as_str())
             .push_bind(r.rule_logical_id)
             .push_bind(&r.rule_name)
             .push_bind(r.upstream_status)

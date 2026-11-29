@@ -73,6 +73,11 @@ export function sizeProblemText(role: Role, reason: string | undefined, what: { 
   return `${ROLE_LABEL[role]} can't be used: ${why}. Pick another key or model.`;
 }
 
+/** (D-385) The line for a size whose key no longer lists the model it names. The size is still used. */
+export function unlistedSizeText(role: Role, what: { keyName?: string; model: string }): string {
+  return `${ROLE_LABEL[role]}: ${what.keyName ?? "its key"} doesn't list ${what.model} any more. Pick another model.`;
+}
+
 /** (C-1214) Only what the API flags: the field, or the warning of the same name. */
 const isTranslated = (v: object, warning?: string | null) => warning === "translated" || (v as { translated?: boolean }).translated === true;
 

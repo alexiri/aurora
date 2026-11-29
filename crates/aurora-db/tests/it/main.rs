@@ -18,6 +18,7 @@ mod membership_queries;
 mod memory_provenance_migration;
 mod migration_order;
 mod own_workspace_access;
+mod request_log_decisions;
 mod schema_6_11;
 mod schema_matches_spec;
 mod skill_library_git_url_migration;

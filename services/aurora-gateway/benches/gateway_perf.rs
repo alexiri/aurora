@@ -125,7 +125,10 @@ struct Null;
 
 #[async_trait]
 impl LogWriter for Null {
-    async fn write(&self, _rows: &[aurora_db::repo::gateway::RequestLogRow]) -> Result<(), String> {
+    async fn write(
+        &self,
+        _rows: &[aurora_db::repo::gateway::RequestLogRow],
+    ) -> Result<(), aurora_gateway::reqlog::WriteError> {
         Ok(())
     }
 }

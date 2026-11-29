@@ -205,6 +205,31 @@ describe("UsageView in a workspace", () => {
   });
 });
 
+// FIX-307: two keys on one endpoint are two lines; a key is named only where there is more than one.
+describe("UsageView By model with several keys", () => {
+  const keyed = (secret_id: string | null, key_name: string | null, input_tokens: number, model = "glm-4.6") => ({
+    provider: "litellm", endpoint_id: "ep", model, secret_id, key_name, turns: 1, turn_seconds: 60, input_tokens, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+  });
+  const rowsFor = async (by_model: unknown[]) => {
+    mock((u) => (u.pathname === "/v1/workspaces/w1/usage" ? json(200, workspaceBody(u.searchParams.get("from")!, u.searchParams.get("to")!, { by_model })) : null));
+    renderLevel(WS);
+    const table = await screen.findByRole("table", { name: "Usage by model" });
+    return within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0]!.textContent);
+  };
+
+  it("shows one line per model and key, with the key's name, 'Another key' or 'Key not recorded'", async () => {
+    const cells = await rowsFor([keyed("k1", "Team LiteLLM", 300), keyed("k2", "Team B", 200), keyed("k3", null, 100), keyed(null, null, 50)]);
+    expect(cells).toEqual(["glm-4.6litellmTeam LiteLLM", "glm-4.6litellmTeam B", "glm-4.6litellmAnother key", "glm-4.6litellmKey not recorded"]);
+    expect(document.body.textContent ?? "").not.toMatch(/router|:glm-4\.6/i);
+  });
+
+  it("names no key when every line is of the same one", async () => {
+    const cells = await rowsFor([keyed("k1", "Team LiteLLM", 300), keyed("k1", "Team LiteLLM", 100, "other-model")]);
+    expect(cells).toEqual(["glm-4.6litellm", "other-modellitellm"]);
+    expect(screen.queryByText("Team LiteLLM")).toBeNull();
+  });
+});
+
 describe("UsageView in an organization and in Administration", () => {
   it("the organization view has a workspace filter, Top workspaces with Other workspaces, By model and no cost", async () => {
     const calls = mock((u) =>

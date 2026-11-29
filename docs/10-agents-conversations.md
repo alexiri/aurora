@@ -1579,8 +1579,11 @@ counts no tokens; spend limits stay out of scope.
   allow-list), and an entry outside it is folded into the default model with `unverified_models`, as before.
   An entry of another key always carries its `secret_id` (two keys of one endpoint stay two entries), and
   `provider?` and `endpoint_id?` when they differ from the turn's; the `usage_daily` ledger has no key and adds
-  each entry under its own `(provider, endpoint_id, model)`, so every usage route splits by endpoint without a
-  change. Idle-run usage follows the same rule.
+  each entry under its own `(provider, endpoint_id, model)`, so its sums split by endpoint. Idle-run usage follows
+  the same rule. (FIX-307, C-1000) `usage_daily_keys` (`03`) holds beside it the part whose key is known, the
+  default's key included, and the usage routes' `by_model` is one line per model **and key**, so two keys of one
+  endpoint are two lines. What was counted before keys were recorded (or by a turn that recorded none) is a line
+  with no key, never credited to the default key. A key's name is given only to a caller who can see that key.
 - (phase 5, P5-USAGE-1, D-359, C-1000..C-1002) **What the usage route counts**: per workspace, agent,
   UTC day and model, the four token counters, the number of turns and their time (`finished_at −
   started_at`, control-plane clock), and sandbox awake time. Tokens and turn time are added to the
