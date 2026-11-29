@@ -67,7 +67,8 @@ fn bump_version(kept: &Value, version: &str, oldest_first: &[String]) -> Value {
 }
 
 /// Files a report. A second one today about the same target and category is a repeat: counted
-/// (on the report, the issue and the reporter), and nothing else of the report changes.
+/// (on the report, the issue and the reporter, up to a ceiling a day), and nothing else of the
+/// report changes.
 pub async fn file(
     ctx: &ToolCallContext,
     target: &ResolvedTarget,
@@ -86,8 +87,14 @@ pub async fn file(
     )
     .await?
     {
-        let (number, agents) =
-            friction::add_repeat(&mut tx, report, issue, ctx.agent.agent_id).await?;
+        let (number, agents) = friction::add_repeat(
+            &mut tx,
+            report,
+            issue,
+            ctx.agent.agent_id,
+            limits::FRICTION_REPEATS_PER_REPORT_MAX,
+        )
+        .await?;
         tx.commit().await?;
         return Ok(Filed::AlreadyReported { number, agents });
     }

@@ -405,6 +405,43 @@ async fn one_report_a_day_and_at_most_twenty_new_ones() {
     );
 }
 
+/// A looping agent cannot raise `repeats` or keep an issue looking fresh without limit.
+#[tokio::test]
+async fn repeats_stop_counting_at_the_daily_ceiling() {
+    let w = world().await;
+    let (r, b) = (&w.r, &w.b);
+    ok_value(&file(r, b, args("sandbox")).await);
+    for _ in 0..20 {
+        ok_value(&file(r, b, args("sandbox")).await);
+    }
+    let counted = "SELECT (SELECT repeats FROM friction_reports)::bigint * 10000
+        + (SELECT repeats FROM friction_issues)::bigint * 100
+        + (SELECT repeats FROM friction_issue_reporters)::bigint";
+    assert_eq!(scalar_i64(r, counted).await, 202_020);
+    sqlx::query("UPDATE friction_issues SET last_seen_at = '2026-01-01T00:00:00Z'")
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE friction_issue_reporters SET last_report_at = '2026-01-01T00:00:00Z'")
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    // The answer is the same; nothing more is counted or moved.
+    let v = ok_value(&file(r, b, args("sandbox")).await);
+    assert_eq!(v["status"], "already_reported", "{v}");
+    assert_eq!(v["agents"], 1);
+    assert_eq!(scalar_i64(r, counted).await, 202_020);
+    assert_eq!(
+        scalar_i64(
+            r,
+            "SELECT count(*) FROM friction_issues i JOIN friction_issue_reporters p ON p.issue_id = i.id
+              WHERE i.last_seen_at = '2026-01-01T00:00:00Z' AND p.last_report_at = '2026-01-01T00:00:00Z'"
+        )
+        .await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn an_eval_turn_may_report() {
     let w = world().await;

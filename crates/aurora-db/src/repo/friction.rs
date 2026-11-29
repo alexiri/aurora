@@ -15,10 +15,14 @@ use uuid::Uuid;
 pub const IN_VIEW: &str = "($1::uuid IS NULL OR r.org_id = $1)";
 
 /// A report `r` whose **text** (and evidence links) the view `$1` may read: an organization its
-/// own; the instance only while the report's organization shares **now** (D-527(f)). Anything
-/// but the boolean `true` (or no value at all) counts as not shared.
+/// own; the instance only while the report's organization shares **now** (D-527(f)). It shares
+/// when `settings` has no `tool_problems` key, or that key is an object whose `share` is absent
+/// or the boolean `true`; anything else, malformed values included, is not shared.
 pub const READABLE: &str = "(CASE WHEN $1::uuid IS NULL THEN EXISTS (SELECT 1 FROM organizations so \
- WHERE so.id = r.org_id AND coalesce(so.settings #> '{tool_problems,share}', 'true'::jsonb) = 'true'::jsonb) \
+ WHERE so.id = r.org_id AND jsonb_typeof(so.settings) = 'object' \
+ AND (NOT so.settings ? 'tool_problems' \
+ OR (jsonb_typeof(so.settings -> 'tool_problems') = 'object' \
+ AND coalesce(so.settings -> 'tool_problems' -> 'share', 'true'::jsonb) = 'true'::jsonb))) \
  ELSE r.org_id = $1 END)";
 
 /// A fingerprint `f` whose target the view `$1` may be shown: any for the instance. An
@@ -176,13 +180,33 @@ pub async fn report_today(
     .await?)
 }
 
-/// A repeat of today's report: counted on the report, the issue and the reporter.
+/// A repeat of today's report: counted on the report, the issue and the reporter, up to `max`
+/// repeats of the report. Past that nothing changes, `last_seen_at` included. Returns the
+/// issue's `(number, distinct_agents)`.
 pub async fn add_repeat(
     conn: &mut PgConnection,
     report: Uuid,
     issue: Uuid,
     agent: Uuid,
+    max: i32,
 ) -> Result<(i64, i32), DbError> {
+    let counted = sqlx::query(
+        "UPDATE friction_reports SET repeats = repeats + 1 WHERE id = $1 AND repeats < $2",
+    )
+    .bind(report)
+    .bind(max)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    if !counted {
+        return Ok(sqlx::query_as(
+            "SELECT number, distinct_agents FROM friction_issues WHERE id = $1",
+        )
+        .bind(issue)
+        .fetch_one(conn)
+        .await?);
+    }
     let out: (i64, i32) = sqlx::query_as(
         "UPDATE friction_issues SET repeats = repeats + 1, last_seen_at = now()
           WHERE id = $1 RETURNING number, distinct_agents",
@@ -190,10 +214,6 @@ pub async fn add_repeat(
     .bind(issue)
     .fetch_one(&mut *conn)
     .await?;
-    sqlx::query("UPDATE friction_reports SET repeats = repeats + 1 WHERE id = $1")
-        .bind(report)
-        .execute(&mut *conn)
-        .await?;
     sqlx::query(
         "UPDATE friction_issue_reporters SET repeats = repeats + 1, last_report_at = now()
           WHERE issue_id = $1 AND agent_id = $2",
@@ -479,6 +499,54 @@ pub struct IssueFilter {
     pub id: Option<Uuid>,
 }
 
+/// What a list is ordered by, descending; ties by the last report, then the newest number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueSort {
+    Agents,
+    Reports,
+    LastSeen,
+    FirstSeen,
+    /// Reports in the last 7 days.
+    Trend,
+}
+
+impl IssueSort {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::Reports => "reports",
+            Self::LastSeen => "last_seen_at",
+            Self::FirstSeen => "first_seen_at",
+            Self::Trend => "trend",
+        }
+    }
+}
+
+/// The text of `q` as an `ILIKE` pattern that matches it literally.
+fn like_pattern(q: &str) -> String {
+    let escaped = q
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// Binds `$1..$9` of [`matching_sql`].
+macro_rules! bind_filter {
+    ($query:expr, $view:expr, $f:expr) => {
+        $query
+            .bind($view)
+            .bind($f.q.as_deref().map(like_pattern))
+            .bind($f.kind.as_deref())
+            .bind($f.app.as_deref())
+            .bind($f.package.as_deref())
+            .bind($f.badge.as_deref())
+            .bind($f.known_issue)
+            .bind($f.quiet_after_days)
+            .bind($f.id)
+    };
+}
+
 /// Every issue the view `view` may see that matches the filter. An organization sees an issue
 /// only through a reporter row of its own.
 pub async fn issues<'e, E: PgExecutor<'e>>(
@@ -486,14 +554,59 @@ pub async fn issues<'e, E: PgExecutor<'e>>(
     view: Option<Uuid>,
     f: &IssueFilter,
 ) -> Result<Vec<IssueRow>, DbError> {
-    let like = f.q.as_deref().map(|q| {
-        let escaped = q
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        format!("%{escaped}%")
-    });
+    let sql = sqlx::AssertSqlSafe(matching_sql());
+    Ok(bind_filter!(sqlx::query_as(sql), view, f)
+        .fetch_all(exec)
+        .await?)
+}
+
+/// `(status, issues)` over every match, whatever page or tab is shown.
+pub async fn status_counts<'e, E: PgExecutor<'e>>(
+    exec: E,
+    view: Option<Uuid>,
+    f: &IssueFilter,
+) -> Result<Vec<(String, i64)>, DbError> {
     let sql = format!(
+        "SELECT y.status, count(*) FROM ({}) y GROUP BY y.status",
+        matching_sql()
+    );
+    Ok(
+        bind_filter!(sqlx::query_as(sqlx::AssertSqlSafe(sql)), view, f)
+            .fetch_all(exec)
+            .await?,
+    )
+}
+
+/// One page of the matches of one status (`None`: all), in `sort` order.
+pub async fn issue_page<'e, E: PgExecutor<'e>>(
+    exec: E,
+    view: Option<Uuid>,
+    f: &IssueFilter,
+    status: Option<&str>,
+    sort: IssueSort,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<IssueRow>, DbError> {
+    // `column()` is one of five constants: nothing of the caller's enters the text.
+    let sql = format!(
+        "SELECT * FROM ({}) y WHERE ($10::text IS NULL OR y.status = $10)
+          ORDER BY y.{} DESC, y.last_seen_at DESC, y.number DESC LIMIT $11 OFFSET $12",
+        matching_sql(),
+        sort.column()
+    );
+    Ok(
+        bind_filter!(sqlx::query_as(sqlx::AssertSqlSafe(sql)), view, f)
+            .bind(status)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(exec)
+            .await?,
+    )
+}
+
+/// The issues of the view `$1` that match `$2..$9`, each with the view's figures.
+fn matching_sql() -> String {
+    format!(
         "SELECT * FROM (
           SELECT i.id, i.number, coalesce(i.title, i.automatic_title) AS title, i.automatic_title,
             i.description, i.target_kind, i.category, i.signal, i.versions,
@@ -545,19 +658,7 @@ pub async fn issues<'e, E: PgExecutor<'e>>(
                OR ($6 = 'back_from_ignore' AND x.badge_back_from_ignore))
           AND NOT $7::bool
           AND ($8::int IS NULL OR x.last_seen_at >= now() - make_interval(days => $8))"
-    );
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(view)
-        .bind(like)
-        .bind(f.kind.as_deref())
-        .bind(f.app.as_deref())
-        .bind(f.package.as_deref())
-        .bind(f.badge.as_deref())
-        .bind(f.known_issue)
-        .bind(f.quiet_after_days)
-        .bind(f.id)
-        .fetch_all(exec)
-        .await?)
+    )
 }
 
 /// A target of an issue.

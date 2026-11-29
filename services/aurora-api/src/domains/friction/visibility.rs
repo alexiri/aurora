@@ -9,7 +9,7 @@ use super::dto::*;
 use super::public_url;
 use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
-use aurora_db::repo::friction::{self as repo, IssueFilter, IssueRow};
+use aurora_db::repo::friction::{self as repo, IssueFilter, IssueRow, IssueSort};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -66,15 +66,6 @@ pub struct ListQuery {
     pub sort: Option<String>,
     pub limit: Option<u32>,
     pub cursor: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Sort {
-    Agents,
-    Reports,
-    LastSeen,
-    FirstSeen,
-    Trend,
 }
 
 fn flag(path: &str, v: Option<&str>) -> Result<bool, ApiError> {
@@ -260,11 +251,11 @@ pub async fn list(
         q.sort.as_deref(),
         &["agents", "reports", "last_seen", "first_seen", "trend"],
     )? {
-        Some("reports") => Sort::Reports,
-        Some("last_seen") => Sort::LastSeen,
-        Some("first_seen") => Sort::FirstSeen,
-        Some("trend") => Sort::Trend,
-        _ => Sort::Agents,
+        Some("reports") => IssueSort::Reports,
+        Some("last_seen") => IssueSort::LastSeen,
+        Some("first_seen") => IssueSort::FirstSeen,
+        Some("trend") => IssueSort::Trend,
+        _ => IssueSort::Agents,
     };
     if q.q
         .as_deref()
@@ -287,30 +278,35 @@ pub async fn list(
         quiet_after_days: (!include_quiet).then_some(limits::FRICTION_QUIET_DAYS),
         id: None,
     };
-    let mut all = repo::issues(pool, viewer.org(), &filter).await?;
-    let count = |status: &str| all.iter().filter(|r| r.status == status).count() as i64;
+    let by_status = repo::status_counts(pool, viewer.org(), &filter).await?;
+    let count = |status: &str| {
+        by_status
+            .iter()
+            .filter(|(s, _)| s == status)
+            .map(|(_, n)| n)
+            .sum()
+    };
     let counts = ToolProblemTabCounts {
         unresolved: count("unresolved"),
         resolved: count("resolved"),
         ignored: count("ignored"),
-        all: all.len() as i64,
+        all: by_status.iter().map(|(_, n)| n).sum(),
     };
-    all.retain(|r| tab == "all" || r.status == tab);
-    all.sort_by(|a, b| {
-        let by = match sort {
-            Sort::Agents => b.agents.cmp(&a.agents),
-            Sort::Reports => b.reports.cmp(&a.reports),
-            Sort::LastSeen => b.last_seen_at.cmp(&a.last_seen_at),
-            Sort::FirstSeen => b.first_seen_at.cmp(&a.first_seen_at),
-            Sort::Trend => b.trend.cmp(&a.trend),
-        };
-        by.then_with(|| b.last_seen_at.cmp(&a.last_seen_at))
-            .then_with(|| b.number.cmp(&a.number))
-    });
-    let total = all.len();
-    let page: Vec<IssueRow> = all.into_iter().skip(offset).take(limit).collect();
+    // One row more than the page tells whether another page follows.
+    let mut page = repo::issue_page(
+        pool,
+        viewer.org(),
+        &filter,
+        (tab != "all").then_some(tab.as_str()),
+        sort,
+        i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1),
+        i64::try_from(offset).unwrap_or(i64::MAX),
+    )
+    .await?;
+    let more = page.len() > limit;
+    page.truncate(limit);
     let end = offset.saturating_add(page.len());
-    let next_cursor = (end < total).then(|| URL_SAFE_NO_PAD.encode(format!("o:{end}")));
+    let next_cursor = more.then(|| URL_SAFE_NO_PAD.encode(format!("o:{end}")));
     Ok(ToolProblemList {
         items: rows_of(pool, viewer, page).await?,
         counts,

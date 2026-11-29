@@ -3489,6 +3489,10 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     so concurrent calls can't pass the limit. With none left, every target is answered `rate_limited` ("Too many of your
     reports named something you can't report on. Try again later.") without being looked at.
   - (Security review) A filing never holds one pool connection while it takes a second, the app-skill lookup included.
+  - (Security review) At most `FRICTION_REPEATS_PER_REPORT_MAX` (20) repeats of a report are counted; a later one is
+    answered the same and changes nothing, `last_seen_at` included. A malformed `settings.tool_problems` (not an object,
+    or a `share` other than `true`) shares nothing and reads as `share_tool_problems: false`. The list sorts, pages and
+    counts in the database.
 - C-1199 **Triage state, per dashboard** (P6-FRIC-1A creates the table, P6-FRIC-1B everything else; D-526). One state per
   issue and dashboard: `org_id` null = the instance's, otherwise that organization's. No row = `unresolved` with the New
   badge. `status: "unresolved" | "resolved" | "ignored"`.

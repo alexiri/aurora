@@ -190,6 +190,21 @@ bound, `agent_id`, `NOT ok`, newest 10. Turn start = `coalesce(started_at, dispa
 
 **As built**: see `API_CONTRACTS` › P6-FRICTION, "As built (P6-FRIC-1A)".
 
+**Security review** (Opus: no MUST). Both SHOULDs are fixed, each with a test seen failing first:
+- A SCIM settings save wrote `organizations.settings` back without a lock and could turn sharing back on. It now locks
+  the row first (`scim_settings_put::a_scim_save_never_undoes_a_settings_change_made_beside_it`; the barrier is
+  Postgres reporting the lock wait).
+- `app_skills::effective_of` held one pool connection while it took a second, and refused targets were not counted.
+  It now holds none, and unknown targets are limited per agent
+  (`filing_needs_no_second_connection_whatever_the_target`, `refused_targets_are_limited_per_agent`,
+  `concurrent_probes_stay_within_the_allowance`). The limit is per API replica.
+
+The notes: repeats stop counting at 20 per report (`repeats_stop_counting_at_the_daily_ceiling`); a malformed
+`settings.tool_problems` shares nothing, in the SQL and the DTO (`a_malformed_sharing_setting_does_not_share`);
+`visibility::list` now sorts, pages and counts **in SQL** (`repo::friction::{issue_page, status_counts}`;
+`each_sort_orders_by_its_own_figure_and_pages_follow_it`, which passed before the move too and pins the order); the
+organization view's title note is below and at the top of P6-FRIC-1B's brief.
+
 **Found while testing, fixed here**:
 - `app.rs` did not reload `tool_problems.*` live, so switching the setting off would have done nothing until a restart.
 - The first resolver held a pool connection while `granted_connections` took another: six concurrent filings timed out.
@@ -221,7 +236,9 @@ bound, `agent_id`, `NOT ok`, newest 10. Turn start = `coalesce(started_at, dispa
   `READABLE` fails closed on a non-boolean share value, as `Org.settings.share_tool_problems` does.
 - Redaction is pattern-based: a secret with no recognizable shape or name stays. A long identifier with a digit
   (24+ characters) is redacted too.
-- For P6-FRIC-1B: after a merge, `automatic_title` (and an admin's title) is the destination's, so it may name a target
-  that an organization viewing the merged issue never reported. The target lists already hide such targets.
+- For P6-FRIC-1B (also the first item of its brief): the organization view returns the issue-wide `title`,
+  `automatic_title` and `description`, and its `q` searches the title. That holds only while an issue has one
+  fingerprint. Once 1B adds merges and edits, they may name a target the viewing organization never reported, which
+  an organization's view must not show. The target lists already hide such targets.
 - The instance routes are session-only (the `InstanceAdmin` extractor, `05`'s definition of IA). C-1197 said "session
   or key"; the coordinator decided on session only (2026-11-29), and C-1197, `05` and this brief now say IA (session).

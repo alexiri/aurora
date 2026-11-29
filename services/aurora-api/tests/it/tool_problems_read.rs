@@ -454,6 +454,134 @@ async fn the_list_query_filters_sorts_counts_and_pages() {
     assert_eq!(v["counts"]["all"], 3);
 }
 
+/// A sharing setting nobody can read is not a yes: only an absent key or the boolean `true` in
+/// an object shares.
+#[tokio::test]
+async fn a_malformed_sharing_setting_does_not_share() {
+    let s = two_orgs().await;
+    let r = &s.w.r;
+    let o2 = s.o.org;
+    let id = issue_id(r, &s.admin, "/v1/admin/tool-problems").await;
+    for (stored, shares) in [
+        (json!({}), true),
+        (json!({"share": true}), true),
+        (json!({"share": false}), false),
+        (json!({"share": "true"}), false),
+        (json!({"share": null}), false),
+        (json!("off"), false),
+        (json!(false), false),
+        (json!(null), false),
+        (json!([]), false),
+        (json!([{"share": true}]), false),
+    ] {
+        sqlx::query(
+            "UPDATE organizations SET settings = jsonb_set(settings, '{tool_problems}', $2) WHERE id = $1",
+        )
+        .bind(o2)
+        .bind(&stored)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+        let reports = ok_get(
+            r,
+            &s.admin,
+            &format!("/v1/admin/tool-problems/{id}/reports"),
+        )
+        .await;
+        assert_eq!(
+            reports.to_string().contains("TRIED-TWO"),
+            shares,
+            "the reading, {stored}: {reports}"
+        );
+        assert_eq!(
+            reports["hidden"]["not_shared"],
+            i64::from(!shares),
+            "{stored}"
+        );
+        let org = ok_get(r, &s.owner2, &format!("/v1/orgs/{o2}")).await;
+        assert_eq!(
+            org["settings"]["share_tool_problems"], shares,
+            "the switch, {stored}"
+        );
+    }
+}
+
+/// Every sort orders by its own figure, descending, ties by the last report, and pages follow
+/// the same order.
+#[tokio::test]
+async fn each_sort_orders_by_its_own_figure_and_pages_follow_it() {
+    let w = world().await;
+    let r = &w.r;
+    let admin = instance_admin(&r.h, "ia@x.io").await;
+    for target in ["sandbox", "aurora-agent", "fr-app"] {
+        ok_value(&file(r, &w.b, args(target)).await);
+    }
+    // (kind, agents, reports, first seen days ago, last seen days ago, report age in days)
+    for (kind, agents, reports, first, last, age) in [
+        ("sandbox", 3, 1, 3, 3, 20),
+        ("aurora_agent", 2, 3, 1, 2, 1),
+        ("app", 1, 2, 2, 1, 20),
+    ] {
+        sqlx::query(
+            "UPDATE friction_issues SET distinct_agents = $2, reports = $3,
+                first_seen_at = now() - make_interval(days => $4),
+                last_seen_at = now() - make_interval(days => $5) WHERE target_kind = $1",
+        )
+        .bind(kind)
+        .bind(agents)
+        .bind(reports)
+        .bind(first)
+        .bind(last)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE friction_reports SET day = (now() AT TIME ZONE 'UTC')::date - $2 WHERE target_kind = $1",
+        )
+        .bind(kind)
+        .bind(age)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    }
+    for (sort, want) in [
+        ("agents", ["sandbox", "aurora_agent", "app"]),
+        ("reports", ["aurora_agent", "app", "sandbox"]),
+        ("last_seen", ["app", "aurora_agent", "sandbox"]),
+        ("first_seen", ["aurora_agent", "app", "sandbox"]),
+        // One report this week; the other two tie at none, the later seen first.
+        ("trend", ["aurora_agent", "app", "sandbox"]),
+    ] {
+        let mut got = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let v = ok_get(
+                r,
+                &admin,
+                &format!("/v1/admin/tool-problems?sort={sort}&limit=1{cursor}"),
+            )
+            .await;
+            assert_eq!(v["counts"]["all"], 3, "{sort}: counts are of every page");
+            got.push(v["items"][0]["target_kind"].as_str().unwrap().to_owned());
+            match v["next_cursor"].as_str() {
+                Some(c) => cursor = format!("&cursor={c}"),
+                None => break,
+            }
+        }
+        assert_eq!(got, want, "{sort}");
+    }
+    // Past the end: an empty page that still counts.
+    let past = base64_cursor(99);
+    let v = ok_get(r, &admin, &format!("/v1/admin/tool-problems?cursor={past}")).await;
+    assert_eq!(v["items"], json!([]));
+    assert_eq!(v["counts"]["all"], 3);
+}
+
+fn base64_cursor(offset: usize) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!("o:{offset}"))
+}
+
 // ---- settings and sharing ----
 
 #[tokio::test]

@@ -870,6 +870,9 @@ pub const FRICTION_WORKAROUND_MAX: usize = 600;
 pub const FRICTION_EVIDENCE_MAX: i64 = 10;
 /// (C-1193) new reports one agent may file per UTC day.
 pub const FRICTION_REPORTS_PER_AGENT_DAY: i64 = 20;
+/// (C-1193) repeats counted on one report (so per agent, target, category and UTC day); later
+/// ones are answered the same and change nothing.
+pub const FRICTION_REPEATS_PER_REPORT_MAX: i32 = 20;
 /// (C-1193, SEC-181 (1)) targets that do not resolve one agent may name per
 /// [`FRICTION_UNKNOWN_TARGETS_WINDOW`] (refilled evenly; per API replica).
 pub const FRICTION_UNKNOWN_TARGETS_MAX: u32 = 30;

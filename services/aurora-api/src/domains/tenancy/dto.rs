@@ -153,11 +153,23 @@ impl OrgSettings {
             outgoing_webhooks_per_day_max: v
                 .pointer("/outgoing_webhooks/per_day_max")
                 .and_then(serde_json::Value::as_i64),
-            // The same rule as the reading's SQL: anything but `true` or absent is not shared.
-            share_tool_problems: v
-                .pointer("/tool_problems/share")
-                .is_none_or(|s| s == &serde_json::Value::Bool(true)),
+            share_tool_problems: Self::share_tool_problems(v),
         }
+    }
+
+    /// The organization's tool-problem sharing switch (default on), by the same rule as the
+    /// reading's SQL (`repo::friction::READABLE`): no `tool_problems` key shares; the key
+    /// shares only as an object whose `share` is absent or `true`.
+    fn share_tool_problems(v: &serde_json::Value) -> bool {
+        let Some(settings) = v.as_object() else {
+            return false;
+        };
+        settings.get("tool_problems").is_none_or(|t| {
+            t.as_object().is_some_and(|t| {
+                t.get("share")
+                    .is_none_or(|s| s == &serde_json::Value::Bool(true))
+            })
+        })
     }
 
     /// The org switch of outgoing webhooks (default on).
