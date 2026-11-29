@@ -498,6 +498,92 @@ async fn the_description_and_argument_texts_are_pinned() {
     assert_eq!(t.input_schema["additionalProperties"], false);
 }
 
+// ---- what a filing may cost ----
+
+/// A filing never holds one database connection while it takes a second: enough concurrent
+/// calls would otherwise take the whole pool and wait for each other, and every other request
+/// of the API with them. With a single free connection, any such nesting cannot finish.
+#[tokio::test]
+async fn filing_needs_no_second_connection_whatever_the_target() {
+    let w = world().await;
+    let (r, b) = (&w.r, &w.b);
+    library_skill(r, r.org, b.agent, "lib-skill").await;
+    let pool = r.h.pool();
+    let mut held = Vec::new();
+    for _ in 1..pool.options().get_max_connections() {
+        held.push(pool.acquire().await.unwrap());
+    }
+    for target in [
+        "skill/fr-app-steps",
+        "fr-app/search_things",
+        "fr-app",
+        "skill/lib-skill",
+        "aurora/memory_save",
+        "sandbox",
+        "skill/nope",
+    ] {
+        let v = tokio::time::timeout(std::time::Duration::from_secs(15), file(r, b, args(target)))
+            .await
+            .unwrap_or_else(|_| panic!("{target}: the filing waits for a second connection"));
+        if target == "skill/nope" {
+            assert_eq!(err_code(&v), "target_unknown", "{v}");
+        } else {
+            assert_eq!(ok_value(&v)["status"], "recorded", "{target}: {v}");
+        }
+    }
+    drop(held);
+}
+
+/// SEC-181 (1): refused names are bounded per agent. Looking a target up costs the platform,
+/// and a refusal writes no report, so the daily report cap does not count it.
+#[tokio::test]
+async fn refused_targets_are_limited_per_agent() {
+    let w = world().await;
+    let (r, b) = (&w.r, &w.b);
+    // Reports of targets that resolve use up none of the allowance.
+    for _ in 0..35 {
+        ok_value(&file(r, b, args("sandbox")).await);
+    }
+    for i in 0..30 {
+        let v = file(r, b, args(&format!("nope-{i}"))).await;
+        assert_eq!(err_code(&v), "target_unknown", "{i}: {v}");
+    }
+    // From here every name gets the same answer, before it is looked at: nothing is learnt.
+    let refused = file(r, b, args("nope-31")).await;
+    assert_eq!(err_code(&refused), "rate_limited", "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "Too many of your reports named something you can't report on. Try again later."
+    );
+    for target in ["fr-app", "aurora-agent", "sandbox"] {
+        assert_eq!(file(r, b, args(target)).await, refused, "{target}");
+    }
+    assert_eq!(
+        scalar_i64(r, "SELECT count(*) FROM friction_reports").await,
+        1
+    );
+    // Another agent has its own allowance.
+    let b2 = r.booted("bea").await;
+    assert_eq!(
+        err_code(&file(r, &b2, args("nope")).await),
+        "target_unknown"
+    );
+}
+
+/// Concurrent probes cannot get past the allowance: it is taken before a name is looked at.
+#[tokio::test]
+async fn concurrent_probes_stay_within_the_allowance() {
+    let w = world().await;
+    let (r, b) = (&w.r, &w.b);
+    let probes: Vec<String> = (0..40).map(|i| format!("nope-{i}")).collect();
+    let answers = futures::future::join_all(probes.iter().map(|t| file(r, b, args(t)))).await;
+    let looked = answers
+        .iter()
+        .filter(|v| err_code(v) == "target_unknown")
+        .count();
+    assert!(looked <= 30, "{looked} names were looked up");
+}
+
 // ---- evidence ----
 
 #[tokio::test]

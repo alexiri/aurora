@@ -870,6 +870,10 @@ pub const FRICTION_WORKAROUND_MAX: usize = 600;
 pub const FRICTION_EVIDENCE_MAX: i64 = 10;
 /// (C-1193) new reports one agent may file per UTC day.
 pub const FRICTION_REPORTS_PER_AGENT_DAY: i64 = 20;
+/// (C-1193, SEC-181 (1)) targets that do not resolve one agent may name per
+/// [`FRICTION_UNKNOWN_TARGETS_WINDOW`] (refilled evenly; per API replica).
+pub const FRICTION_UNKNOWN_TARGETS_MAX: u32 = 30;
+pub const FRICTION_UNKNOWN_TARGETS_WINDOW: Duration = Duration::from_secs(3600);
 /// (C-1198) default of the setting `tool_problems.report_retention_days`.
 pub const FRICTION_REPORT_RETENTION_DAYS: u32 = 90;
 /// (C-1195) longest automatic title, and (C-1201, P6-FRIC-1B) an admin's title.

@@ -5,8 +5,9 @@
 
 use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
 use crate::domains::friction::issue::{self, Added, Filed, Said};
-use crate::domains::friction::target::{self, TargetError};
+use crate::domains::friction::target::{self, ResolvedTarget, TargetError};
 use crate::domains::friction::{evidence, text};
+use crate::http::ratelimit::Bucket;
 use aurora_config::ApiConfig;
 use aurora_core::limits;
 use aurora_db::repo::{agents, friction};
@@ -61,6 +62,40 @@ fn one_of(field: &str, value: &str, allowed: &[&str]) -> Result<(), ToolError> {
 fn cleaned(field: &str, raw: &str, max: usize) -> Result<String, ToolError> {
     text::clean(raw, max)
         .map_err(|why| invalid(field, &format!("{why} (at most {max} characters)")))
+}
+
+/// (C-1193, SEC-181 (1)) Resolves the target within the agent's allowance of names that don't
+/// resolve. Looking a name up costs the platform and a refusal writes no report, so the daily
+/// cap never sees it. The token is taken **before** the lookup, so concurrent probes cannot get
+/// past the allowance, and given back unless the name is unknown. With none left, every name
+/// gets the same answer without being looked at.
+async fn resolve_within_allowance(
+    ctx: &ToolCallContext,
+    name: &str,
+) -> Result<ResolvedTarget, ToolError> {
+    let limiter = &ctx.state.rate_limiter;
+    let key = ctx.agent.agent_id.to_string();
+    if limiter.check(Bucket::FrictionUnknownTarget, &key).is_err() {
+        return Err(ToolError::Coded(
+            "rate_limited",
+            "Too many of your reports named something you can't report on. Try again later.".into(),
+        ));
+    }
+    let resolved = target::resolve(ctx, name).await;
+    if !matches!(resolved, Err(TargetError::Unknown)) {
+        limiter.refund(Bucket::FrictionUnknownTarget, &key);
+    }
+    match resolved {
+        Ok(t) => Ok(t),
+        Err(TargetError::Unknown) => Err(ToolError::Coded(
+            "target_unknown",
+            target::UNKNOWN_MESSAGE.into(),
+        )),
+        Err(TargetError::Failed(e)) => {
+            tracing::error!(error = %e.message(), "tool problem target not resolved");
+            Err(ToolError::Failed("internal error".into()))
+        }
+    }
 }
 
 struct Report;
@@ -134,19 +169,7 @@ impl PlatformTool for Report {
                 "Platform tools can only be used while a turn is running.".into(),
             ));
         };
-        let target = match target::resolve(ctx, &a.target).await {
-            Ok(t) => t,
-            Err(TargetError::Unknown) => {
-                return Err(ToolError::Coded(
-                    "target_unknown",
-                    target::UNKNOWN_MESSAGE.into(),
-                ));
-            }
-            Err(TargetError::Failed(e)) => {
-                tracing::error!(error = %e.message(), "tool problem target not resolved");
-                return Err(ToolError::Failed("internal error".into()));
-            }
-        };
+        let target = resolve_within_allowance(ctx, &a.target).await?;
         let facts = friction::turn_facts(&ctx.agent.pool, turn)
             .await?
             .ok_or_else(|| ToolError::Failed("internal error".into()))?;

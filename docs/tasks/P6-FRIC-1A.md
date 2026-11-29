@@ -196,9 +196,6 @@ bound, `agent_id`, `NOT ok`, newest 10. Turn start = `coalesce(started_at, dispa
 - `PATCH /v1/orgs/{org}` rewrote `settings` whole without a row lock, so a concurrent PATCH could have turned sharing
   back on.
 
-**Not fixed (existing code)**: `app_skills::effective_of` (used by `skill/<name>` targets and the skill tools) still
-holds one pool connection while it takes a second.
-
 **Tests** (through `scripts/dev/test.sh`; the full pipeline is left to CI):
 - Fail first: all 14 `tool_problems_report` tests (`unknown_tool`); 7 of 8 `tool_problems_read` (the eighth checks the
   setting's validation, whose config section was added just before); `the_ids_tool_problem_targets_use_are_reserved`;

@@ -3484,6 +3484,11 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   - `PATCH /v1/orgs/{org}`: an org admin may send `share_tool_problems` alone; with any other change the owner rule
     applies. The route locks the organization row, so a concurrent PATCH can't undo the switch.
   - The tool leaves the catalogue as soon as the setting is off (the live settings reload `tool_problems.*`).
+  - (Security review) Targets that don't resolve are limited per agent: `FRICTION_UNKNOWN_TARGETS_MAX` (30) an hour,
+    refilled evenly, per API replica. A token is taken before the lookup and given back unless the target is unknown,
+    so concurrent calls can't pass the limit. With none left, every target is answered `rate_limited` ("Too many of your
+    reports named something you can't report on. Try again later.") without being looked at.
+  - (Security review) A filing never holds one pool connection while it takes a second, the app-skill lookup included.
 - C-1199 **Triage state, per dashboard** (P6-FRIC-1A creates the table, P6-FRIC-1B everything else; D-526). One state per
   issue and dashboard: `org_id` null = the instance's, otherwise that organization's. No row = `unresolved` with the New
   badge. `status: "unresolved" | "resolved" | "ignored"`.
