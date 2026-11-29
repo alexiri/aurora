@@ -162,7 +162,8 @@ PVCs, create/list/delete Secrets (no `get`, `watch`, `patch` or `update`) and
 read Events in the sandbox namespace; `get` that one Namespace (`resourceNames`;
 its uid is part of the home location, `§Homes`); get Services in the core
 namespace.
-`patch` is used only to update `aurora.installation` (§Reconcile and orphan
+`patch` is used only to remove a sandbox Pod's scheduling gate (`§Homes`; without
+it no sandbox starts) and to update `aurora.installation` (§Reconcile and orphan
 reaping). `list` on Secrets returns each Secret's data, so the runner's service
 account **can read every Secret in the sandbox namespace**; the runner's code
 uses only their names and labels. It stays because cleanup finds boot Secrets by

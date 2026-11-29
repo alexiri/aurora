@@ -54,9 +54,10 @@ metadata:
   name: {{ $full }}-runner
   namespace: {{ $ns }}
 rules:
-  # `patch` (Pods and home claims only): after a token change the runner updates the installation
-  # label on its own objects. Never on Secrets: nothing needs it, and it would let this account change
-  # a boot document.
+  # `patch` (Pods and home claims only): the runner opens each sandbox Pod's scheduling gate once no
+  # other Pod of the sandbox exists, and after a token change it updates the installation label on its
+  # own objects. Never on Secrets: nothing needs it, and it would let this account change a boot
+  # document.
   - apiGroups: [""]
     resources: [pods, persistentvolumeclaims]
     verbs: [create, get, list, watch, patch, delete]
