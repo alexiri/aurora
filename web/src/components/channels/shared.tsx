@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiError } from "@/lib/api/client";
-import { errorMessage } from "@/lib/api/errors";
+import { detailFields, errorMessage } from "@/lib/api/errors";
 import { Badge } from "@/components/ui/badge";
 import { ErrorNotice } from "@/components/ui/notice";
 import type { FormField } from "@/lib/api/connectors";
@@ -32,9 +32,28 @@ const CHANNEL_MESSAGES: Record<string, string> = {
   identity_provider_unknown: "Choose one of this Aurora's sign-in services.",
 };
 
+/**
+ * (FIX-305) The server's own field and reason for a refused request: these dialogs mark no field themselves, and the
+ * refused one may not be on the form. Undefined when the server named none.
+ */
+function refusedFields(err: unknown): string | undefined {
+  const named = detailFields(err)
+    .flatMap(({ path, message }) =>
+      typeof path === "string" && typeof message === "string" && message
+        ? [`${path.replace(/^\//, "")}: ${message.replace(/\.$/, "")}`]
+        : [],
+    )
+    .slice(0, 3);
+  return named.length ? `Some of the values are not valid: ${named.join("; ")}.` : undefined;
+}
+
 /** Plain-text message for a channel error; connector messages are shown as text only. */
 export function channelError(err: unknown): string {
   if (err instanceof ApiError) {
+    if (err.code === "invalid_request") {
+      const fields = refusedFields(err);
+      if (fields) return fields;
+    }
     if (err.code === "credentials_invalid") {
       return `The platform rejected the credentials${err.message ? `: ${err.message}` : "."}`;
     }
