@@ -427,6 +427,54 @@ mod exposure_tests {
         assert!(core.len() < limits::PLATFORM_TOOLS_CORE_MAX);
     }
 
+    /// `aurora-agent list aurora` is how an agent finds the platform tools, so with every
+    /// registered tool (and the supervisor's local ones) available it must name each of them on
+    /// its own line, summary included, with nothing cut. If a new tool makes this fail, shorten
+    /// summaries or raise the list's bound on purpose; never let the list drop names.
+    #[tokio::test]
+    async fn the_agent_cli_lists_every_platform_tool_within_its_bound() {
+        let ctx = ToolContext {
+            // Descriptions never query: nothing connects.
+            pool: PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
+            agent_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            org_id: Uuid::nil(),
+        };
+        let r = registry();
+        let mut all: Vec<ToolDescriptor> = r
+            .order
+            .iter()
+            .map(|n| descriptor(r.tools[n].as_ref(), &ctx))
+            .collect();
+        all.extend(aurora_supervisor::tools::local_descriptors());
+        let out = aurora_supervisor::agent_cli::platform::list(&all);
+        let missing: Vec<&str> = all
+            .iter()
+            .filter(|t| {
+                let head = format!("{} [{}] — ", t.name, t.family.as_deref().unwrap());
+                !out.lines().any(|l| l.starts_with(&head))
+            })
+            .map(|t| t.name.as_str())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} of {} tools are not listed with a summary: {missing:?}\n{out}",
+            missing.len(),
+            all.len()
+        );
+        assert_eq!(out.lines().count(), all.len() + 1, "{out}");
+        assert!(
+            out.chars().count() <= limits::AGENT_CLI_TOOL_LIST_MAX,
+            "{} chars",
+            out.chars().count()
+        );
+        eprintln!(
+            "list aurora: {} tools, {} chars\n{out}",
+            all.len(),
+            out.chars().count()
+        );
+    }
+
     /// (P6-MEMLOCK, SEC-151) The memory family stays exactly these five tools: nothing
     /// agent-reachable may lock or unlock a memory, so no new memory tool can exist.
     #[test]

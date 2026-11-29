@@ -192,6 +192,15 @@ fn send_file_descriptor() -> ToolDescriptor {
     }
 }
 
+/// The tools the supervisor serves itself (`process_*` and `send_file`), which the API's
+/// catalogue never holds.
+#[must_use]
+pub fn local_descriptors() -> Vec<ToolDescriptor> {
+    let mut all = ProcessManager::local_descriptors();
+    all.push(send_file_descriptor());
+    all
+}
+
 fn text_ok(call_id: &str, text: String) -> ToolResult {
     ToolResult::success(call_id, vec![ToolContent::Text(TextContent { text })])
 }
@@ -347,8 +356,7 @@ impl ToolHub {
     /// What `list` answers: the remote catalogue plus the local `process_*` descriptors.
     pub fn catalogue(&self) -> Vec<ToolDescriptor> {
         let mut all = self.remote_catalogue();
-        all.extend(ProcessManager::local_descriptors());
-        all.push(send_file_descriptor());
+        all.extend(local_descriptors());
         all
     }
 

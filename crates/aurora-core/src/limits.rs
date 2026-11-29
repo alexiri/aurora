@@ -507,6 +507,11 @@ pub const AGENT_OPERATIONS_FILE_MAX: usize = 512 * KIB;
 pub const AGENT_API_JSON_MAX: usize = 512 * KIB;
 /// `aurora-agent` stdout preview, in bytes.
 pub const AGENT_CLI_PREVIEW_MAX: usize = 2_000;
+/// `aurora-agent list aurora` output, in characters: the index of the platform tools has its own,
+/// larger bound because every tool must be named in it.
+pub const AGENT_CLI_TOOL_LIST_MAX: usize = 8_000;
+/// One tool's summary line in `aurora-agent list aurora`, in characters.
+pub const AGENT_CLI_TOOL_SUMMARY_MAX: usize = 80;
 /// (P5-GUIDE-7, D-297) Platform tools the MCP bridge lists in `on_demand` mode: the registry's
 /// core tools plus the supervisor's local core tools. A bigger set is a spec change.
 pub const PLATFORM_TOOLS_CORE_MAX: usize = 8;

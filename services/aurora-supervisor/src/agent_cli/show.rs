@@ -58,7 +58,11 @@ pub fn list_apps(apps: &[AppFolder]) -> String {
             Err(e) => o.push_str(&format!("{} — {}\n", oneline(&a.id, 48), oneline(e, 120))),
         }
     }
-    bound(&o)
+    bound_lines(
+        &o,
+        AGENT_CLI_PREVIEW_MAX,
+        "find the others with `aurora-agent search <words>`, then `aurora-agent list <app>`",
+    )
 }
 
 /// `list <app>`: its operations and skills.
@@ -91,18 +95,27 @@ pub fn list_app(doc: &ApiDoc) -> String {
         ));
     }
     // A long list is cut by lines, never mid-line; the agent narrows with `search`.
-    bound_lines(&o, "use `aurora-agent search <words> --in <app>` to narrow")
+    let id = oneline(&doc.app.id, 48);
+    bound_lines(
+        &o,
+        AGENT_CLI_PREVIEW_MAX,
+        &format!(
+            "find the others with `aurora-agent search <words> --in {id}`, then `aurora-agent describe {id} <name>`"
+        ),
+    )
 }
 
-fn bound_lines(s: &str, hint: &str) -> String {
-    if s.chars().count() <= AGENT_CLI_PREVIEW_MAX {
+/// `s` cut at a line end to at most `max` characters; a cut ends with a line that counts what is
+/// shown and says (`hint`) how to see the rest.
+pub(super) fn bound_lines(s: &str, max: usize, hint: &str) -> String {
+    if s.chars().count() <= max {
         return s.to_owned();
     }
     let mut out = String::new();
     let mut shown = 0usize;
     let total = s.lines().count();
     for l in s.lines() {
-        if out.chars().count() + l.chars().count() + 1 + hint.len() + 40 > AGENT_CLI_PREVIEW_MAX {
+        if out.chars().count() + l.chars().count() + 1 + hint.len() + 40 > max {
             break;
         }
         out.push_str(l);
@@ -237,7 +250,7 @@ pub fn search_with(
             total - limit
         ));
     }
-    bound_lines(&o, "narrow the words")
+    bound_lines(&o, AGENT_CLI_PREVIEW_MAX, "narrow the words")
 }
 
 fn param_line(p: &Param, desc_max: usize) -> String {
@@ -562,6 +575,29 @@ mod tests {
             describe(d, "book")
                 .unwrap_err()
                 .contains("did you mean book_room")
+        );
+    }
+
+    #[test]
+    fn a_cut_app_list_counts_what_is_missing_and_says_how_to_see_it() {
+        let ops: Vec<_> = (0..300)
+            .map(|i| {
+                serde_json::json!({"id": format!("op_{i}"), "method": "GET", "path": "/x",
+                                   "summary": "s", "source": "package"})
+            })
+            .collect();
+        let json = serde_json::json!({
+            "format": "aurora.app-api/1", "app": {"id": "big", "name": "Big", "version": "1"},
+            "operations": ops
+        });
+        let l = list_app(&ApiDoc::parse(json.to_string().as_bytes()).unwrap());
+        assert!(l.chars().count() <= AGENT_CLI_PREVIEW_MAX, "{l}");
+        let last = l.lines().last().unwrap();
+        assert!(last.contains("of 301 lines shown"), "{last}");
+        assert!(
+            last.contains("`aurora-agent search <words> --in big`")
+                && last.contains("`aurora-agent describe big <name>`"),
+            "{last}"
         );
     }
 
