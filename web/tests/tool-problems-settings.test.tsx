@@ -104,7 +104,8 @@ describe("Administration's settings fold (P6-FRIC-3)", () => {
 
 describe("the organization's sharing switch (P6-FRIC-3)", () => {
   const LABEL = "Share report text with this Aurora's administrators";
-  const HELP = "When it's off, they still see how many agents reported each problem, never what they wrote. Turning it on doesn't share reports written while it was off.";
+  // The consent control says what happens: sharing is decided when a report is read (C-1196, C-1198).
+  const HELP = "When it's off, they still see how many agents reported each problem, never what they wrote. Turning it on also shares the reports written while it was off.";
 
   it("has its label and help, and saves the one setting", async () => {
     let share = true;

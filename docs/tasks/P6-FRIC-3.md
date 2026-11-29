@@ -137,8 +137,7 @@ was extended rather than built twice: `alwaysOn`, `onSelectAll`, `sticky`, `bulk
 - The list is six columns: versions, and in **All** the status, sit in the row's first cell, because as columns of their
   own the table scrolled inside its card at 1280 px and hid the row's actions (the Playwright spec now checks this).
 - Failed operations: `agents` and `organizations` are the **peak of any one day** in the window (C-1204, as P6-FRIC-2
-  amended it), so they are one column **Peak per day**; the version sits under the operation. `14` still lists them as
-  "agents, organizations".
+  amended it), so they are one column **Peak per day**; the version sits under the operation. `14` now says so.
 - The settings' labels and help are the API's field words (C-972): "Agents may report tool problems", "Keep tool
   problem reports for". `14` quotes slightly different sentences.
 - "n were deleted after 90 days": the contracts give an organization no retention value, so Administration names the
@@ -206,3 +205,20 @@ Screenshots (both dashboards: list, bulk bar, folds, issue page, refused clipboa
 - The copied text is the response body as text, written to the clipboard or shown in a read-only field, unchanged.
 - The delete warning is the dialog's required description, from the bulk bar and from the issue page; the copy warning
   is in both the toast and the refused-clipboard dialog.
+
+### Security review: the fixes (2026-11-29)
+Everything else passed (text-only rendering, organization isolation, instance-only actions, Copy feedback, guards).
+1. **The sharing switch's help said the opposite of what happens.** "Turning it on doesn't share reports written while it
+   was off" came from `14`; sharing is decided when a report is read (D-527(f), SEC-181 (2), C-1196, C-1198), so turning
+   it on also shows the older reports. This switch is the organization's consent, and the lane had copied the sentence
+   without holding it against the contract. It now reads "…Turning it on also shares the reports written while it was
+   off.", in `settings.tsx`, `14` and the test.
+2. The organization's issue page is keyed by organization and issue, as the list page is by organization: with both
+   organizations cached, a dialog and its typed note stayed open on the other one's page.
+3. `14`: the failed-operations fold's agents and organizations are the peak of one day (C-1204).
+
+Fail first: `tool-problems-settings` ("has its label and help, and saves the one setting", with the new sentence) and the
+new `tool-problems-org-page` ("carries no dialog over when the organization in the address changes", the old dialog
+still on screen) both failed before the change. Gate after it: vitest `tool-problems-settings`, `tool-problems-org-page`
+and the four drift guards, 39 passed; `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 7 warnings, none in this
+lane's files); `extract-schema.py --check` up to date; `guards/run-all.sh` passed. Playwright was not run again.

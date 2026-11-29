@@ -2586,7 +2586,8 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   - States: `Loading`, `ErrorState`, and `EmptyState` per tab ("No unresolved problems. Agents report problems here
     when a tool makes them struggle.").
   - Administration only: a closed fold **Most failed operations (7 days)** above the list (P6-FRIC-2's C-1204): target,
-    version, failed, recovered, unrecovered, agents, organizations, and a link to the issue with the same fingerprint or
+    version, failed, recovered, unrecovered, agents and organizations (each the peak of one day in the window, never a
+    count over the window, C-1204: the column is **Peak per day**), and a link to the issue with the same fingerprint or
     "No reports".
 - **The issue page** (`…/tool-problems/<id>`). `PageHeader` with the title, its ref, the badges and the status; the
   actions **Copy feedback** (primary), **Resolve** (a `FormDialog`: Now (default), In the next version, In version…
@@ -2627,7 +2628,7 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   "Agents can report tool problems" and "Keep reports for … days", with the Helm lock as everywhere). The
   organization's page has a switch, for its owners and admins: "Share report text with this Aurora's administrators"
   with the help "When it's off, they still see how many agents reported each problem, never what they wrote. Turning
-  it on doesn't share reports written while it was off."
+  it on also shares the reports written while it was off." (Sharing is decided when a report is read, C-1196, D-527(f).)
 - **Who sees it**: only instance admins see Administration's page; only owners and admins see the organization's (a
   member is redirected like every Manage address, D-508(e)). The rail entries carry no count.
 

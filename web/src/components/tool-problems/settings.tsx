@@ -16,7 +16,7 @@ import { useSettingsSection } from "@/lib/api/settings";
 export const SECTION = "tool_problems";
 export const SHARE_LABEL = "Share report text with this Aurora's administrators";
 export const SHARE_HELP =
-  "When it's off, they still see how many agents reported each problem, never what they wrote. Turning it on doesn't share reports written while it was off.";
+  "When it's off, they still see how many agents reported each problem, never what they wrote. Turning it on also shares the reports written while it was off.";
 
 const GROUPS: SettingsGroup[] = [{ title: "Tool problems", keys: ["tool_problems.enabled", "tool_problems.report_retention_days"] }];
 
