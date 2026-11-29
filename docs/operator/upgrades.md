@@ -66,6 +66,18 @@ notes where the shipped artifacts do not follow them yet.
     fails to store its blobs and is refused; retry it after the roll. A newer gateway reads an older
     snapshot without trouble (the new key is optional).
 
+**Runner RBAC: `patch` on Pods and PVCs.** The chart's runner Role in the sandbox namespace gains
+`patch` on `pods` and `persistentvolumeclaims` (never on Secrets). The runner uses it to update the
+`aurora.installation` label on its own objects after a token change, so that deleting an agent still
+removes its home volume ([runners.md §Reconcile and orphans](runners.md#reconcile-and-orphans)). If you
+manage the Role yourself, add the verb no later than you roll the runner: without it the runner only
+logs a warning per object. Upgrade the chart before (or with) the next token rotation.
+
+*Release-note text:* "The runner's Role in the sandbox namespace now has `patch` on Pods and
+PersistentVolumeClaims. After a runner token change the runner relabels its own sandboxes and home
+volumes, which were previously left behind when their agent was deleted. A restored or cloned
+installation needs its own sandbox namespace."
+
 ## Rules that make a rolling upgrade safe
 
 - **Migrations are forward-only.** The repository has no down migrations

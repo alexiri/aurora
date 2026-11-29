@@ -7,6 +7,7 @@ mod keep_awake_heartbeat;
 mod leg_limits;
 mod podman;
 mod preview_streams_flow;
+mod reconcile_adopt;
 mod runner;
 mod ssh_streams;
 mod stream_support;

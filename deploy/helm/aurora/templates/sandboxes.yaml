@@ -51,9 +51,11 @@ metadata:
   name: {{ $full }}-runner
   namespace: {{ $ns }}
 rules:
+  # `patch` (Pods and home claims only): after a token change the runner updates the installation
+  # label on its own objects. Never on Secrets: a patch answers with the object.
   - apiGroups: [""]
     resources: [pods, persistentvolumeclaims]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, list, delete]

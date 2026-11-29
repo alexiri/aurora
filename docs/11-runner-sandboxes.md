@@ -82,6 +82,8 @@ pub trait SandboxBackend: Send + Sync {
     async fn inspect(&self, sandbox_id: Uuid) -> Result<Option<Observation>, BackendError>;     // running?, boot_id, phase, observed resources
     async fn list_managed(&self) -> Result<Vec<ManagedObject>, BackendError>;                  // every object with aurora labels, any runner
     async fn destroy(&self, obj: &ManagedObject) -> Result<(), BackendError>;
+    // sets only `aurora.installation` on a home or container; `false` = nothing changed
+    async fn set_installation(&self, obj: &ManagedObject, installation: &str) -> Result<bool, BackendError>;
 }
 ```
 
@@ -155,8 +157,11 @@ limits from the profile, optional `runtimeClassName` (`runner.k8s.runtime_class`
 gVisor or Kata recommended), node selector and tolerations from config.
 - Unschedulable Pods (`PodScheduled=False`, reason `Unschedulable`) → hold
 `waiting_for_capacity`.
-- Runner RBAC (from the chart): create/get/list/watch/delete Pods, PVCs and
-Secrets in the sandbox namespace; get Services in the core namespace.
+- Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and
+PVCs, create/list/delete Secrets (no `get`, `watch` or `patch`: a patch answers
+with the object, and the runner never reads a Secret) and read Events in the
+sandbox namespace; get Services in the core namespace. `patch` is used only to
+update `aurora.installation` (§Reconcile and orphan reaping).
 
 ### Backend `fake`
 
@@ -710,7 +715,32 @@ peer to the runner's existing listener and nothing to the sandboxes namespace.
 Every `RECONCILE_INTERVAL`, by the oldest live replica:
 
 1. `GET /v1/runner/sandboxes` — the control plane's expected set for this runner
- (sandbox ids, current boot ids, desired state).
+ (sandbox ids, current boot ids, desired state, `home_ref`).
+
+**Adoption (D-522, SEC-179).** `aurora.installation` is the hash of the runner's
+token, so after a token change (a rotation, D-211) the runner's own older homes and
+containers would look like another installation's and never be removed. `runner_id`
+survives the change. After both lists (the substrate's and step 1) have succeeded,
+and before any filter on the installation label, the runner sets that label to the
+current hash on an object only if **all** of these hold:
+
+- it is `aurora.managed` and has an `aurora.installation` label that differs from
+  the current one;
+- its `aurora.sandbox` id is in this runner's expected set;
+- for a **home**, its name equals that assignment's `home_ref`;
+- for a **container** (Pod), its `aurora.runner` label is this runner's id.
+
+The same pass then treats it as this installation's. Everything else with another
+label stays untouched; `sandboxes/check` is not used for adoption. Secrets are
+never relabelled (a boot Secret is removed with its Pod, which selects it by the
+Pod's name). A failed relabel is logged and leaves that object untouched; the pass
+goes on. `log_only` adopts too, because relabelling destroys nothing. An adopted
+running container is counted as running from then on. While a replica still on the
+old token is the reconciler it may set a label back; the next pass of a new-token
+reconciler corrects it. **Podman** (and Docker) fix labels at creation, so nothing
+is relabelled there: the runner warns once per process about each such home volume,
+and the operator removes it by hand.
+
 2. Destroy managed objects of **this runner** whose sandbox the control plane no
  longer knows (agent deleted: container, Secret and home), and containers of
  stale boots.
@@ -723,7 +753,11 @@ Every `RECONCILE_INTERVAL`, by the oldest live replica:
  fail/record them.
 
 Two installations sharing a daemon or cluster never touch each other's objects
-(different fingerprints).
+(different fingerprints), **provided their databases are not copies of each other**.
+Copies share sandbox ids, so also home names: a restored or cloned installation
+(for example production restored into a staging install) needs **its own sandbox
+namespace** (or daemon). Sharing one was already unsafe (the copy mounts the
+original's home), and adoption would also let the copy delete it.
 
 ## Sandbox image
 

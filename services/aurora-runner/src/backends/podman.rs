@@ -2,7 +2,8 @@
 //!
 //! This is the only module that names a container runtime.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -80,6 +81,8 @@ pub struct PodmanBackend {
     /// Where [`install_seccomp_profile`] wrote the sandbox seccomp profile (D-394, SEC-137).
     seccomp_path: String,
     s: PodmanSettings,
+    /// Home volumes this process has already warned it cannot relabel.
+    warned_homes: Mutex<HashSet<String>>,
 }
 
 /// File name of the sandbox seccomp profile, written next to the podman socket.
@@ -310,7 +313,16 @@ impl PodmanBackend {
             socket: path,
             seccomp_path,
             s,
+            warned_homes: Mutex::default(),
         })
+    }
+
+    /// Whether this is the first time this process warns about the volume `name`.
+    fn first_warning(&self, name: &str) -> bool {
+        self.warned_homes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_owned())
     }
 
     fn container_name(sandbox_id: Uuid) -> String {
@@ -804,6 +816,26 @@ impl Backend for PodmanBackend {
             ObjectKind::Secret => Ok(()),
         }
     }
+
+    /// Podman (and Docker) fix a container's and a volume's labels when it is created, so
+    /// nothing is changed here, and nothing more is removed than before: a home keeps the old
+    /// hash and is left alone for good. That is worth saying once.
+    async fn set_installation(
+        &self,
+        obj: &ManagedObject,
+        _installation: &str,
+    ) -> Result<bool, BackendError> {
+        if obj.kind == ObjectKind::Home && self.first_warning(&obj.reference) {
+            tracing::warn!(
+                volume = %obj.reference,
+                sandbox_id = ?obj.sandbox_id,
+                "this home volume carries the hash of an earlier runner token and volume labels \
+                 cannot be changed: it is not removed when its agent is deleted; remove it by hand \
+                 then"
+            );
+        }
+        Ok(false)
+    }
 }
 
 #[cfg(test)]
@@ -908,6 +940,47 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Labels are fixed at creation: relabelling changes nothing (no daemon call is made, the
+    /// socket here answers none) and a home volume is warned about once per process.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn relabelling_is_refused_and_each_home_is_warned_about_once() {
+        let b = PodmanBackend {
+            docker: Docker::connect_with_unix("/dev/null", 5, bollard::API_DEFAULT_VERSION)
+                .unwrap(),
+            socket: "/dev/null".into(),
+            seccomp_path: String::new(),
+            s: PodmanSettings {
+                socket: None,
+                network: "n".into(),
+                hosts: BTreeMap::new(),
+                installation: "new".into(),
+                allow_external_network: false,
+                dev_supervisor_binary: None,
+                max_sandboxes: 1,
+                capacity_wait: Duration::ZERO,
+            },
+            warned_homes: Mutex::default(),
+        };
+        for kind in [ObjectKind::Home, ObjectKind::Container] {
+            let obj = ManagedObject {
+                kind,
+                reference: format!("{kind:?}"),
+                sandbox_id: Some(Uuid::nil()),
+                boot_id: None,
+                runner: None,
+                installation: Some("old".into()),
+                created_at: Utc::now(),
+                running: false,
+            };
+            assert!(!b.set_installation(&obj, "new").await.unwrap());
+            assert!(!b.set_installation(&obj, "new").await.unwrap());
+        }
+        let warned = b.warned_homes.lock().unwrap().clone();
+        assert_eq!(warned, HashSet::from(["Home".to_owned()]));
+        assert!(!b.first_warning("Home") && b.first_warning("other"));
+    }
+
     /// SEC-26 / SEC-34: the rendered container spec is hardened (no live podman needed).
     #[test]
     #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -932,6 +1005,7 @@ mod tests {
             socket: "/dev/null".into(),
             seccomp_path: "/run/podman/aurora-sandbox-seccomp.json".into(),
             s,
+            warned_homes: Mutex::default(),
         };
         let req = StartRequest {
             sandbox_id: Uuid::nil(),
@@ -977,6 +1051,7 @@ mod tests {
             socket: b.socket.clone(),
             seccomp_path: b.seccomp_path.clone(),
             s: dev,
+            warned_homes: Mutex::default(),
         };
         assert_eq!(
             b2.host_config(&req).binds,

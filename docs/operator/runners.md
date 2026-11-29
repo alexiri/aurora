@@ -45,9 +45,16 @@ Platform › Runners** shows the capacity table and has a **Rotate token** actio
    runner Deployment (`kubectl rollout restart`).
 3. The old token works until the grace ends (the runners list shows "old token valid until");
    after that it gets `401`. A second rotation inside the grace replaces the first old token.
-   Roll within the grace: the sandboxes' `aurora.installation` label is the hash of the **new**
-   token, so a runner still on the old token no longer recognises sandboxes the API started
-   after the rotation as its own until it is rolled.
+   Roll within the grace. Each sandbox object carries `aurora.installation`, the hash of a runner
+   token. Once a runner runs the **new** token, its next reconcile pass sets that label on its own
+   volumes and Pods (those the API assigns to it), so cleanup, restarts and the
+   `max_sandboxes` count keep seeing them (docs/11 §Reconcile and orphan reaping). Until a
+   runner is rolled, it does not recognise objects labelled with the other hash.
+   **Kubernetes: upgrade the Helm chart first, or in the same rollout**, so the runner's Role has
+   `patch` on `pods` and `persistentvolumeclaims`. Without it the runner logs a warning naming the
+   object and the missing permission, and leaves the object as it was. **Podman:** labels cannot be
+   changed, so older home volumes are warned about once and not removed with their agent
+   ([§Volumes cleanup no longer sees](#volumes-cleanup-no-longer-sees)).
 4. With `AURORA_BOOTSTRAP_RUNNER_TOKEN` set, the API re-applies that value to the runner `default`
    at every start, which undoes a rotation of `default`: change the configured value as well.
 
@@ -127,7 +134,7 @@ For production (docs/11 §Backend kubernetes). The Helm chart sets `runner.backe
 | `runner.k8s.core_namespace` | the runner pod's own namespace, else `default` | Where the gateway and runner Services are looked up. Helm renders this as the release namespace. |
 | `runner.k8s.gateway_service` | `aurora-gateway` | Service for the gateway proxy. Helm renders `<fullname>-gateway-proxy`. |
 | `runner.k8s.runner_service` | `aurora-runner` | Service for the runner. Helm renders `<fullname>-runner`. |
-| `runner.k8s.storage_class` | unset | StorageClass of each home PVC (`ReadWriteOnce`). A cluster may have **no default StorageClass** (e.g. CERN Magnum with the manila CephFS classes — none is marked default there), so the class must be pinned here (Helm `runner.k8s.storageClass`): a claim created while the value is unset stays unprovisionable. A claim that pins an explicit class overrides the hint in `home_volume_unbound` messages (FIX-049). |
+| `runner.k8s.storage_class` | unset | StorageClass of each home PVC (`ReadWriteOnce`). A cluster may have **no default StorageClass** (e.g. CERN Magnum with the manila CephFS classes — none is marked default there), so the class must be pinned here (Helm `runner.k8s.storageClass`): a claim created while the value is unset stays unprovisionable. A claim that pins an explicit class overrides the hint in `home_volume_unbound` messages (FIX-049). With a `Retain` reclaim policy the volume (and its storage) stays after the runner deletes the PVC; remove it yourself. |
 | `runner.k8s.runtime_class` | unset | RuntimeClass of each sandbox Pod. gVisor or Kata recommended. |
 | `runner.k8s.node_selector` | `{}` | Labels that sandbox Pods must match. Helm renders `runner.k8s.nodeSelector` here. |
 | `runner.k8s.tolerations` | `[]` | Tolerations of each sandbox Pod, as TOML tables. Helm renders `runner.k8s.tolerations` here. |
@@ -198,6 +205,45 @@ objects whose sandbox the API no longer knows, and sweeps objects with this inst
 fingerprint that the API does not know, once they are older than `orphan_grace_secs`. An API
 error aborts the sweep with no deletions. Set `runner.orphan_reap = "log_only"` to log instead
 of deleting (docs/11 §Reconcile and orphan reaping).
+
+Cleanup touches only objects labelled with this runner's current token hash
+(`aurora.installation`). After a token change the runner first relabels its own volumes and Pods:
+those whose sandbox the API assigns to it (a volume must also carry the assigned home name, a Pod
+this runner's id). Each is logged at `info` ("adopted this runner's object"). `log_only` relabels
+too, because that destroys nothing. Secrets are not relabelled; a boot Secret goes with its Pod.
+A boot Secret whose Pod had already disappeared before the token change stays until that agent's
+next start; if the agent is deleted first, remove the Secret by hand
+(`kubectl -n aurora-sandboxes get secrets -l aurora.managed=true -L aurora.installation,aurora.pod`).
+
+**A restored or cloned installation needs its own sandbox namespace** (`runner.k8s.namespace`),
+or its own Podman daemon. A copy of a database has the same sandbox ids and home names as the
+original: in a shared namespace it mounts the original's home volumes, and deleting an agent in
+the copy deletes the original's volume.
+
+### Volumes cleanup no longer sees
+
+A home volume whose agent was deleted **while its label held an old hash** (before this
+relabelling existed, or on Podman) stays for good: nothing tells it apart from another
+installation's volume. **First make sure no other installation uses the namespace (or Podman
+daemon).** Then list the home volumes with their labels (read-only):
+
+```sh
+# Kubernetes
+kubectl -n aurora-sandboxes get pvc -l aurora.managed=true -L aurora.installation,aurora.sandbox
+# Podman
+podman volume ls --filter label=aurora.managed=true --format '{{.Name}} {{.Labels}}'
+```
+
+and the sandboxes the installation still has:
+
+```sh
+psql "$AURORA_DATABASE_URL" -At -c 'SELECT id FROM sandboxes;'
+```
+
+A volume whose `aurora.sandbox` id is **not** in that list belongs to no agent of this
+installation. Check what you are about to remove (and take a snapshot if in doubt) before
+`kubectl -n aurora-sandboxes delete pvc <name>` or `podman volume rm <name>`. A volume whose id
+**is** in the list belongs to an agent that still exists: keep it.
 
 ## Troubleshooting: a turn is stuck on "Sandbox starting" (FIX-025, D-158)
 

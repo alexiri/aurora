@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use aurora_config::OrphanReap;
-use aurora_protocol::runner::{DesiredState, StrayObject, StraysRequest};
+use aurora_protocol::runner::{DesiredState, SandboxAssignment, StrayObject, StraysRequest};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -37,7 +37,81 @@ pub struct ReconcileOutcome {
     pub destroyed: Vec<String>,
     /// Objects that `log_only` mode left alone.
     pub would_destroy: Vec<String>,
+    /// This runner's objects whose installation label was updated to the current token's.
+    pub adopted: Vec<String>,
     pub strays: usize,
+}
+
+/// Whether an object labelled by another installation is provably this runner's own: its
+/// sandbox is one the API assigns to this runner, and a home carries the assignment's
+/// `home_ref` as its name, a container this runner's id as its label. Anything else (secrets
+/// included) is never relabelled.
+fn is_own(o: &ManagedObject, runner: &str, a: &SandboxAssignment) -> bool {
+    match o.kind {
+        ObjectKind::Home => o.reference == a.home_ref,
+        ObjectKind::Container => o.runner.as_deref() == Some(runner),
+        ObjectKind::Secret => false,
+    }
+}
+
+/// After a token change this runner's objects still carry the old token's hash, which would hide
+/// them from the cleanup below. `runner_id` survives a rotation, so the API's expected set is
+/// enough to recognise them: relabel those, and update `objects` to match. A failure leaves that
+/// object as it was and never aborts the pass. Relabelling destroys nothing, so `log_only` does
+/// it too.
+async fn adopt(
+    backend: &dyn Backend,
+    exec: &Executor,
+    ctx: &ReconcileCtx<'_>,
+    expected: &HashMap<Uuid, SandboxAssignment>,
+    objects: &mut [ManagedObject],
+) -> Vec<String> {
+    let runner = ctx.runner_id.to_string();
+    let mut adopted = Vec::new();
+    for o in objects {
+        let Some(old) = o.installation.clone().filter(|i| i != ctx.installation) else {
+            continue;
+        };
+        let Some(a) = o.sandbox_id.and_then(|s| expected.get(&s)) else {
+            continue;
+        };
+        if !is_own(o, &runner, a) {
+            continue;
+        }
+        match backend.set_installation(o, ctx.installation).await {
+            Ok(true) => {
+                tracing::info!(
+                    object = %o.reference,
+                    sandbox_id = %a.sandbox_id,
+                    from = %old,
+                    to = %ctx.installation,
+                    "adopted this runner's object: installation label updated to the current token's"
+                );
+                o.installation = Some(ctx.installation.to_owned());
+                adopted.push(o.reference.clone());
+                // Start-up counted only containers with the current label. A superseded boot is
+                // about to be destroyed and a busy sandbox is the executor's to count.
+                let current_boot =
+                    a.boot_id.is_none() || o.boot_id.is_none_or(|b| a.boot_id == Some(b));
+                if o.kind == ObjectKind::Container
+                    && o.running
+                    && a.desired == DesiredState::Running
+                    && current_boot
+                    && !exec.is_busy(a.sandbox_id)
+                {
+                    exec.seed_running([a.sandbox_id]);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(
+                object = %o.reference,
+                sandbox_id = %a.sandbox_id,
+                error = %e,
+                "cannot update this runner's installation label; the object stays untouched"
+            ),
+        }
+    }
+    adopted
 }
 
 pub async fn reconcile_once(
@@ -47,18 +121,18 @@ pub async fn reconcile_once(
     ctx: &ReconcileCtx<'_>,
 ) -> Result<ReconcileOutcome, ReconcileError> {
     let runner = ctx.runner_id.to_string();
-    let objects: Vec<ManagedObject> = backend
-        .list_managed()
-        .await?
-        .into_iter()
-        // Objects of other installations are never touched.
-        .filter(|o| o.installation.as_deref() == Some(ctx.installation))
-        .collect();
+    let mut listed = backend.list_managed().await?;
     let expected: HashMap<Uuid, _> = api
         .list_sandboxes()
         .await?
         .into_iter()
         .map(|a| (a.sandbox_id, a))
+        .collect();
+    let adopted = adopt(backend, exec, ctx, &expected, &mut listed).await;
+    let objects: Vec<ManagedObject> = listed
+        .into_iter()
+        // Objects of other installations are never touched.
+        .filter(|o| o.installation.as_deref() == Some(ctx.installation))
         .collect();
 
     let mut doomed: Vec<(ManagedObject, &'static str)> = Vec::new();
@@ -111,6 +185,7 @@ pub async fn reconcile_once(
     let grace = chrono::Duration::from_std(ctx.grace).unwrap_or(chrono::Duration::MAX);
     let mut out = ReconcileOutcome {
         strays: strays.len(),
+        adopted,
         ..Default::default()
     };
     for (o, why) in doomed {

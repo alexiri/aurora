@@ -191,4 +191,13 @@ pub trait Backend: Send + Sync {
     async fn inspect(&self, sandbox_id: Uuid) -> Result<Option<Observation>, BackendError>;
     async fn list_managed(&self) -> Result<Vec<ManagedObject>, BackendError>;
     async fn destroy(&self, obj: &ManagedObject) -> Result<(), BackendError>;
+    /// Sets the `aurora.installation` label of a home or container to `installation`, and nothing
+    /// else on it. `Ok(false)`: nothing was changed, because the object is gone, its kind is never
+    /// relabelled (secrets), or the substrate cannot change labels. The caller decides which
+    /// objects are this runner's own.
+    async fn set_installation(
+        &self,
+        obj: &ManagedObject,
+        installation: &str,
+    ) -> Result<bool, BackendError>;
 }

@@ -32,6 +32,9 @@ struct State {
     extra: Vec<ManagedObject>,
     log: Vec<String>,
     destroyed: Vec<String>,
+    relabelled: Vec<(String, String)>,
+    refuse_relabel: HashSet<String>,
+    fail_list: bool,
     fail_start: VecDeque<BackendError>,
     hold_next: Option<Duration>,
     start_delay: Duration,
@@ -132,6 +135,21 @@ impl FakeBackend {
     /// References passed to `destroy`.
     pub fn destroyed(&self) -> Vec<String> {
         self.with(|s| s.destroyed.clone())
+    }
+
+    /// `(reference, installation)` of every `set_installation` call, whatever it answered.
+    pub fn relabelled(&self) -> Vec<(String, String)> {
+        self.with(|s| s.relabelled.clone())
+    }
+
+    /// `set_installation` of this object fails, as a missing permission would.
+    pub fn refuse_relabel(&self, reference: &str) {
+        self.with(|s| s.refuse_relabel.insert(reference.to_owned()));
+    }
+
+    /// Every `list_managed` fails from now on.
+    pub fn fail_listing(&self) {
+        self.with(|s| s.fail_list = true);
     }
 
     /// Highest number of overlapping operations seen for the sandbox.
@@ -289,6 +307,9 @@ impl Backend for FakeBackend {
     }
 
     async fn list_managed(&self) -> Result<Vec<ManagedObject>, BackendError> {
+        if self.with(|s| s.fail_list) {
+            return Err(BackendError::Other("fake listing failure".into()));
+        }
         Ok(self.with(|s| {
             let mut v: Vec<_> = s
                 .containers
@@ -317,5 +338,32 @@ impl Backend for FakeBackend {
             s.homes.remove(&obj.reference);
         });
         Ok(())
+    }
+
+    async fn set_installation(
+        &self,
+        obj: &ManagedObject,
+        installation: &str,
+    ) -> Result<bool, BackendError> {
+        self.with(|s| {
+            s.relabelled
+                .push((obj.reference.clone(), installation.to_owned()));
+            if s.refuse_relabel.contains(&obj.reference) {
+                return Err(BackendError::Other("fake relabel refused".into()));
+            }
+            if let Some(o) = s.extra.iter_mut().find(|o| o.reference == obj.reference) {
+                o.installation = Some(installation.to_owned());
+                return Ok(true);
+            }
+            let container = s
+                .containers
+                .values_mut()
+                .find(|c| c.reference == obj.reference);
+            Ok(container.is_some_and(|c| {
+                c.labels
+                    .insert(LABEL_INSTALLATION.into(), installation.to_owned());
+                true
+            }))
+        })
     }
 }
