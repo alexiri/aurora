@@ -175,6 +175,8 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "org.previews.update",
     // Tool problems (P6-FRIC-1A, C-1198, SEC-181): who may read an organization's report text
     "org.tool_problems_sharing.update",
+    // (P6-FRIC-1B, C-1201) deleting a tool problem destroys its reports
+    "tool_problem.delete",
     "preview.share.create",
     "preview.share.delete",
     "preview.share.update",

@@ -4,10 +4,11 @@
 use super::evidence::Evidence;
 use super::fingerprint::{self, Fingerprint};
 use super::target::ResolvedTarget;
+use super::triage::{self, ReportFacts};
 use crate::domains::tools::ToolCallContext;
 use aurora_core::limits;
 use aurora_db::DbError;
-use aurora_db::repo::friction;
+use aurora_db::repo::{friction, friction_triage as triage_repo};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -66,9 +67,31 @@ fn bump_version(kept: &Value, version: &str, oldest_first: &[String]) -> Value {
     Value::Object(map)
 }
 
+/// How often a filing routes again after an administrator's merge, split or delete moved the
+/// issue it had routed to, before it gives up.
+const ATTEMPTS: u32 = 5;
+
+/// What a filing tells the dashboards' automatic returns.
+fn facts<'a>(
+    ctx: &ToolCallContext,
+    target: &'a ResolvedTarget,
+    added: &Added<'_>,
+    new_reporter: bool,
+) -> ReportFacts<'a> {
+    ReportFacts {
+        org: ctx.agent.org_id,
+        library: target.library_id,
+        version: &target.version,
+        version_at: target.version_at,
+        turn_started_at: added.turn_started_at,
+        new_reporter,
+    }
+}
+
 /// Files a report. A second one today about the same target and category is a repeat: counted
 /// (on the report, the issue and the reporter, up to a ceiling a day), and nothing else of the
-/// report changes.
+/// report changes. In the same transaction, the dashboards whose state the report ends (a
+/// regression, enough new agents) return it to unresolved.
 pub async fn file(
     ctx: &ToolCallContext,
     target: &ResolvedTarget,
@@ -76,18 +99,49 @@ pub async fn file(
     added: &Added<'_>,
     evidence: &Evidence,
 ) -> Result<Filed, DbError> {
-    let mut tx = ctx.agent.pool.begin().await?;
-    friction::lock_agent(&mut tx, ctx.agent.agent_id).await?;
-    if let Some((report, issue)) = friction::report_today(
-        &mut tx,
+    for _ in 0..ATTEMPTS {
+        if let Some(filed) = attempt(ctx, target, said, added, evidence).await? {
+            return Ok(filed);
+        }
+    }
+    Err(DbError::from(sqlx::Error::RowNotFound))
+}
+
+/// Today's report of this agent about the target and category: `(report, issue)`.
+async fn today(
+    conn: &mut sqlx::PgConnection,
+    ctx: &ToolCallContext,
+    target: &ResolvedTarget,
+    said: &Said<'_>,
+) -> Result<Option<(Uuid, Uuid)>, DbError> {
+    friction::report_today(
+        conn,
         ctx.agent.agent_id,
         target.kind.as_str(),
         &target.target,
         said.category,
     )
-    .await?
-    {
-        let (number, agents) = friction::add_repeat(
+    .await
+}
+
+/// One filing transaction. `None`: the issue it read was merged or deleted before it could be
+/// locked (nothing is written): route again.
+async fn attempt(
+    ctx: &ToolCallContext,
+    target: &ResolvedTarget,
+    said: &Said<'_>,
+    added: &Added<'_>,
+    evidence: &Evidence,
+) -> Result<Option<Filed>, DbError> {
+    let mut tx = ctx.agent.pool.begin().await?;
+    friction::lock_agent(&mut tx, ctx.agent.agent_id).await?;
+    if let Some((report, issue)) = today(&mut tx, ctx, target, said).await? {
+        // The issue's row first, as every change of an issue; then the report may have moved.
+        triage_repo::lock_issues(&mut tx, &[issue]).await?;
+        if today(&mut tx, ctx, target, said).await? != Some((report, issue)) {
+            return Ok(None);
+        }
+        let (number, agents, counted) = friction::add_repeat(
             &mut tx,
             report,
             issue,
@@ -95,13 +149,16 @@ pub async fn file(
             limits::FRICTION_REPEATS_PER_REPORT_MAX,
         )
         .await?;
+        if counted {
+            triage::on_report(&mut tx, issue, &facts(ctx, target, added, false)).await?;
+        }
         tx.commit().await?;
-        return Ok(Filed::AlreadyReported { number, agents });
+        return Ok(Some(Filed::AlreadyReported { number, agents }));
     }
     if friction::new_reports_today(&mut tx, ctx.agent.agent_id).await?
         >= limits::FRICTION_REPORTS_PER_AGENT_DAY
     {
-        return Ok(Filed::RateLimited);
+        return Ok(Some(Filed::RateLimited));
     }
     let Fingerprint { hash, major } = fingerprint::of(target, said.category, &evidence.signal);
     let issue = friction::route_or_open(
@@ -118,7 +175,10 @@ pub async fn file(
         &fingerprint::title(&target.target, said.category, &evidence.signal),
     )
     .await?;
-    let kept = friction::lock_issue_versions(&mut tx, issue).await?;
+    // A merge or delete that committed after the route was read changed this row.
+    let Some((kept, None)) = friction::lock_issue_versions(&mut tx, issue).await? else {
+        return Ok(None);
+    };
     let oldest_first = friction::versions_by_first_seen(&mut tx, issue).await?;
     let versions = bump_version(&kept, &target.version, &oldest_first);
     friction::insert_report(
@@ -155,7 +215,7 @@ pub async fn file(
         },
     )
     .await?;
-    let (number, agents) = friction::count_report(
+    let (number, agents, new_reporter) = friction::count_report(
         &mut tx,
         issue,
         ctx.agent.agent_id,
@@ -164,8 +224,9 @@ pub async fn file(
         &versions,
     )
     .await?;
+    triage::on_report(&mut tx, issue, &facts(ctx, target, added, new_reporter)).await?;
     tx.commit().await?;
-    Ok(Filed::Recorded { number, agents })
+    Ok(Some(Filed::Recorded { number, agents }))
 }
 
 #[cfg(test)]

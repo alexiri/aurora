@@ -26,7 +26,9 @@ const OPERATIONS: &str = r#"{"format":"aurora.operations/1","operations":[
 
 /// Uploads and approves the package `pkg` (app `app`) with one app skill named `<app>-steps`.
 pub(crate) async fn install(a: &Admin<'_>, pkg: &str, app: &str, version: &str) {
-    let skill = format!("---\nname: {app}-steps\ndescription: Steps\n---\n\n# Steps\n");
+    let skill = format!(
+        "---\nname: {app}-steps\ndescription: Steps\n---\n\n# Steps\n\nUse search_things to find things.\n"
+    );
     let skill_path = format!("skills/{app}/{app}-steps/SKILL.md");
     let ops_path = format!("agent/{app}/operations.json");
     let v = a
@@ -51,6 +53,55 @@ pub(crate) async fn grant(r: &Rig, ws: Uuid, agent: Uuid, pkg: &str, app: &str) 
     sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, connection_id, mode) VALUES ($1,$2,$3,$4,'full')")
         .bind(Uuid::now_v7()).bind(ws).bind(agent).bind(conn).execute(r.h.pool()).await.unwrap();
     conn
+}
+
+/// A library skill row held by `agent` (a skill with `library_id`), pinned at `aaaa…`.
+pub(crate) async fn library_skill(r: &Rig, org: Uuid, agent: Uuid, name: &str) -> Uuid {
+    let lib = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO skill_libraries (id, org_id, label, url, repo) VALUES ($1,$2,$3,$4,'git.example/acme/skills')",
+    )
+    .bind(lib)
+    .bind(org)
+    .bind(format!("lib-{name}-{lib}"))
+    .bind(format!("https://git.example/acme/{name}"))
+    .execute(r.h.pool())
+    .await
+    .unwrap();
+    pin(r, agent, lib, name, &"a".repeat(40), "2026-01-02T03:04:05Z").await;
+    lib
+}
+
+/// Pins `name` of the library for `agent` at `commit`, pinned at `at`.
+pub(crate) async fn pin(r: &Rig, agent: Uuid, lib: Uuid, name: &str, commit: &str, at: &str) {
+    let org: Uuid = sqlx::query_scalar("SELECT org_id FROM agents WHERE id = $1")
+        .bind(agent)
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO skills (id, org_id, agent_id, name, description, body, enabled, created_by_kind,
+            library_id, library_label, library_repo, library_path, library_commit_sha, library_blobs,
+            library_content_sha256, library_pinned_at)
+         VALUES ($1,$2,$3,$4,'From the library','body',true,'user',$5,'lib','acme/skills',
+                 'tools/' || $4, $6, '{\"SKILL.md\":\"b1\"}'::jsonb,'\\x00',$7::timestamptz)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(agent)
+    .bind(name)
+    .bind(lib)
+    .bind(commit)
+    .bind(at)
+    .execute(r.h.pool())
+    .await
+    .unwrap();
+}
+
+/// Another instance administrator with a trusted `acme` key, to install more package versions.
+pub(crate) async fn new_admin<'a>(r: &'a Rig, email: &str) -> Admin<'a> {
+    let c = instance_admin(&r.h, email).await;
+    Admin::trust(&r.h, c).await
 }
 
 pub(crate) struct World {

@@ -9,37 +9,6 @@ use crate::tool_problems_common::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// A library skill row held by `agent` (a skill with `library_id`).
-async fn library_skill(r: &Rig, org: Uuid, agent: Uuid, name: &str) -> Uuid {
-    let lib = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO skill_libraries (id, org_id, label, url, repo) VALUES ($1,$2,$3,$4,'git.example/acme/skills')",
-    )
-    .bind(lib)
-    .bind(org)
-    .bind(format!("lib-{name}-{lib}"))
-    .bind(format!("https://git.example/acme/{name}"))
-    .execute(r.h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO skills (id, org_id, agent_id, name, description, body, enabled, created_by_kind,
-            library_id, library_label, library_repo, library_path, library_commit_sha, library_blobs,
-            library_content_sha256, library_pinned_at)
-         VALUES ($1,$2,$3,$4,'From the library','body',true,'user',$5,'lib','acme/skills',$4,
-                 repeat('a',40),'{\"SKILL.md\":\"b1\"}'::jsonb,'\\x00','2026-01-02T03:04:05Z')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(org)
-    .bind(agent)
-    .bind(name)
-    .bind(lib)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
-    lib
-}
-
 /// A manually written skill of one tier (`agent`, `workspace`, `org`).
 async fn plain_skill(r: &Rig, tier: &str, agent: Uuid, name: &str) {
     sqlx::query(

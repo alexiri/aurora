@@ -46,6 +46,9 @@ edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-or-later"
 publish = false
+# (P6-FRIC-1B) Where this source lives: Copy feedback names it for what Aurora maintains. A build
+# overrides it with `AURORA_SOURCE_URL`.
+repository = "https://github.com/alexiri/aurora"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

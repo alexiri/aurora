@@ -121,6 +121,9 @@ pub fn classify(method: &Method, path: &str) -> Option<Class> {
         // (P5-UX-10, C-934) "What exactly?" evaluates one request per tool, like `effective`.
         ["agents", _, "apps", _, "access"] if is_get => return Some(Class::Simulate),
         ["conversations", _, "export"] if is_get => return Some(Class::Export),
+        // (P6-FRIC-1B, C-1203) Copy feedback reads many reports and the app's files.
+        ["admin", "tool-problems", _, "export"] if is_get => return Some(Class::Export),
+        ["orgs", _, "tool-problems", _, "export"] if is_get => return Some(Class::Export),
         // (FIX-126) The Storage pages are cached snapshots read in the `general` bucket; only
         // the deliberate Refresh buttons are `export`-class.
         ["admin", "storage", "refresh"] if post => return Some(Class::Export),
@@ -953,6 +956,12 @@ mod tests {
             c(Method::GET, "/v1/conversations/1/export"),
             Some(Class::Export)
         );
+        for path in [
+            "/v1/admin/tool-problems/1/export",
+            "/v1/orgs/1/tool-problems/2/export",
+        ] {
+            assert_eq!(c(Method::GET, path), Some(Class::Export), "{path}");
+        }
         // (FIX-126) the Storage pages are plain reads; only the Refresh buttons are `export`.
         assert_eq!(c(Method::GET, "/v1/admin/storage"), None);
         assert_eq!(c(Method::GET, "/v1/orgs/1/storage"), None);

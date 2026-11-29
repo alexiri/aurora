@@ -300,12 +300,17 @@ async fn the_issue_shows_targets_signals_breakdown_and_text_free_signals_outlive
     assert_eq!(before["status"], "unresolved");
     assert_eq!(before["badges"], json!(["new"]));
     assert_eq!(before["known_issue"], false);
-    assert_eq!(before["history"], json!([]));
+    // An issue nothing happened to has its first sighting only (P6-FRIC-1B).
+    assert_eq!(
+        before["history"],
+        json!([{"at": before["first_seen_at"], "kind": "first_seen", "by": null}])
+    );
+    assert_eq!(before["history_more"], false);
     assert_eq!(before["merged_from"], json!([]));
     assert_eq!(before["description"], Value::Null);
     assert_eq!(
         before["can"],
-        json!({"triage": false, "edit": false, "merge": false, "split": false, "delete": false, "publish": false, "export": false})
+        json!({"triage": true, "edit": true, "merge": true, "split": true, "delete": true, "publish": false, "export": true})
     );
     assert_eq!(before["targets"], json!(["fr-app/search_things"]));
     let d = &before["targets_detail"][0];
