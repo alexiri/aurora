@@ -17,14 +17,13 @@ use uuid::Uuid;
 /// `turns.model_basis`, else nulls); tokens go per `usage.by_model` entry, or the totals under the default's
 /// key when there is no breakdown. The migration `20261201000247` backfills the ledger with the same
 /// statement, restricted to nothing instead of one turn.
+///
+/// The same statement writes `usage_daily_keys`, the part of those counters whose LLM key is known: the
+/// default's key is `turns.model_basis.key_id`, and an entry of another key carries its `secret_id`
+/// (written by the API from the turn's stored routes, never taken from the harness).
 pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbError> {
     sqlx::query(
-        "INSERT INTO usage_daily (org_id, workspace_id, agent_id, day, provider, endpoint_id, model, turns,
-                                  turn_seconds, input_tokens, output_tokens, cache_read_tokens,
-                                  cache_write_tokens)
-         SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, sum(turns), sum(turn_seconds),
-                sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)
-         FROM (
+        "WITH r AS (
              SELECT a.org_id, c.workspace_id, t.agent_id,
                     (t.finished_at AT TIME ZONE 'UTC')::date AS day,
                     NULLIF(COALESCE(t.usage ->> 'provider', t.model_basis ->> 'provider'), '') AS provider,
@@ -39,7 +38,8 @@ pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbEr
                     CASE WHEN usage_has_breakdown(t.usage)
                          THEN 0 ELSE usage_counter(t.usage -> 'cache_read_tokens') END AS cache_read_tokens,
                     CASE WHEN usage_has_breakdown(t.usage)
-                         THEN 0 ELSE usage_counter(t.usage -> 'cache_write_tokens') END AS cache_write_tokens
+                         THEN 0 ELSE usage_counter(t.usage -> 'cache_write_tokens') END AS cache_write_tokens,
+                    usage_key(t.model_basis ->> 'key_id') AS secret_id
              FROM turns t
              JOIN conversations c ON c.id = t.conversation_id
              JOIN agents a ON a.id = t.agent_id
@@ -55,7 +55,8 @@ pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbEr
                     NULLIF(e ->> 'model', ''),
                     0, 0,
                     usage_counter(e -> 'input_tokens'), usage_counter(e -> 'output_tokens'),
-                    usage_counter(e -> 'cache_read_tokens'), usage_counter(e -> 'cache_write_tokens')
+                    usage_counter(e -> 'cache_read_tokens'), usage_counter(e -> 'cache_write_tokens'),
+                    usage_key(COALESCE(e ->> 'secret_id', t.model_basis ->> 'key_id'))
              FROM turns t
              JOIN conversations c ON c.id = t.conversation_id
              JOIN agents a ON a.id = t.agent_id
@@ -65,15 +66,40 @@ pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbEr
              WHERE t.id = $1 AND t.role = 'turn' AND t.status IN ('done', 'failed', 'aborted')
                AND t.started_at IS NOT NULL AND t.finished_at IS NOT NULL
                AND jsonb_typeof(e) = 'object'
-         ) rows
-         GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model
-         ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
-             turns = usage_daily.turns + EXCLUDED.turns,
-             turn_seconds = usage_daily.turn_seconds + EXCLUDED.turn_seconds,
-             input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
-             output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
-             cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
-             cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+         ), ledger AS (
+             INSERT INTO usage_daily (org_id, workspace_id, agent_id, day, provider, endpoint_id, model, turns,
+                                      turn_seconds, input_tokens, output_tokens, cache_read_tokens,
+                                      cache_write_tokens)
+             SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, sum(turns),
+                    sum(turn_seconds), sum(input_tokens), sum(output_tokens), sum(cache_read_tokens),
+                    sum(cache_write_tokens)
+             FROM r
+             GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model
+             ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
+                 turns = usage_daily.turns + EXCLUDED.turns,
+                 turn_seconds = usage_daily.turn_seconds + EXCLUDED.turn_seconds,
+                 input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
+                 output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
+                 cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
+                 cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+                 updated_at = now()
+         )
+         INSERT INTO usage_daily_keys (org_id, workspace_id, agent_id, day, provider, endpoint_id, model,
+                                       secret_id, turns, turn_seconds, input_tokens, output_tokens,
+                                       cache_read_tokens, cache_write_tokens)
+         SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id, sum(turns),
+                sum(turn_seconds), sum(input_tokens), sum(output_tokens), sum(cache_read_tokens),
+                sum(cache_write_tokens)
+         FROM r
+         WHERE secret_id IS NOT NULL
+         GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id
+         ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model, secret_id) DO UPDATE SET
+             turns = usage_daily_keys.turns + EXCLUDED.turns,
+             turn_seconds = usage_daily_keys.turn_seconds + EXCLUDED.turn_seconds,
+             input_tokens = usage_daily_keys.input_tokens + EXCLUDED.input_tokens,
+             output_tokens = usage_daily_keys.output_tokens + EXCLUDED.output_tokens,
+             cache_read_tokens = usage_daily_keys.cache_read_tokens + EXCLUDED.cache_read_tokens,
+             cache_write_tokens = usage_daily_keys.cache_write_tokens + EXCLUDED.cache_write_tokens,
              updated_at = now()",
     )
     .bind(turn)
@@ -108,31 +134,54 @@ pub async fn record_idle(
         return Ok(false);
     }
     sqlx::query(
-        "INSERT INTO usage_daily (org_id, workspace_id, agent_id, day, provider, endpoint_id, model, turns,
-                                  turn_seconds, input_tokens, output_tokens, cache_read_tokens,
-                                  cache_write_tokens)
-         SELECT a.org_id, c.workspace_id, t.agent_id, (now() AT TIME ZONE 'UTC')::date,
-                NULLIF(COALESCE(e ->> 'provider', $2::jsonb ->> 'provider', t.model_basis ->> 'provider'), ''),
-                NULLIF(COALESCE(e ->> 'endpoint_id', $2::jsonb ->> 'endpoint_id',
-                                t.model_basis ->> 'endpoint_id'), ''),
-                NULLIF(COALESCE(e ->> 'model', $2::jsonb ->> 'model', t.model_basis ->> 'model'), ''),
-                0, 0,
-                sum(usage_counter(e -> 'input_tokens')), sum(usage_counter(e -> 'output_tokens')),
-                sum(usage_counter(e -> 'cache_read_tokens')),
-                sum(usage_counter(e -> 'cache_write_tokens'))
-         FROM turns t
-         JOIN conversations c ON c.id = t.conversation_id
-         JOIN agents a ON a.id = t.agent_id
-         CROSS JOIN LATERAL jsonb_array_elements(
-             CASE WHEN usage_has_breakdown($2::jsonb) THEN $2::jsonb -> 'by_model'
-                  ELSE jsonb_build_array($2::jsonb) END) AS e
-         WHERE t.id = $1 AND jsonb_typeof(e) = 'object'
-         GROUP BY 1, 2, 3, 4, 5, 6, 7
-         ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
-             input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
-             output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
-             cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
-             cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+        "WITH r AS (
+             SELECT a.org_id, c.workspace_id, t.agent_id, (now() AT TIME ZONE 'UTC')::date AS day,
+                    NULLIF(COALESCE(e ->> 'provider', $2::jsonb ->> 'provider',
+                                    t.model_basis ->> 'provider'), '') AS provider,
+                    NULLIF(COALESCE(e ->> 'endpoint_id', $2::jsonb ->> 'endpoint_id',
+                                    t.model_basis ->> 'endpoint_id'), '') AS endpoint_id,
+                    NULLIF(COALESCE(e ->> 'model', $2::jsonb ->> 'model', t.model_basis ->> 'model'), '')
+                        AS model,
+                    usage_key(COALESCE(e ->> 'secret_id', t.model_basis ->> 'key_id')) AS secret_id,
+                    usage_counter(e -> 'input_tokens') AS input_tokens,
+                    usage_counter(e -> 'output_tokens') AS output_tokens,
+                    usage_counter(e -> 'cache_read_tokens') AS cache_read_tokens,
+                    usage_counter(e -> 'cache_write_tokens') AS cache_write_tokens
+             FROM turns t
+             JOIN conversations c ON c.id = t.conversation_id
+             JOIN agents a ON a.id = t.agent_id
+             CROSS JOIN LATERAL jsonb_array_elements(
+                 CASE WHEN usage_has_breakdown($2::jsonb) THEN $2::jsonb -> 'by_model'
+                      ELSE jsonb_build_array($2::jsonb) END) AS e
+             WHERE t.id = $1 AND jsonb_typeof(e) = 'object'
+         ), ledger AS (
+             INSERT INTO usage_daily (org_id, workspace_id, agent_id, day, provider, endpoint_id, model, turns,
+                                      turn_seconds, input_tokens, output_tokens, cache_read_tokens,
+                                      cache_write_tokens)
+             SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, 0, 0,
+                    sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)
+             FROM r
+             GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model
+             ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model) DO UPDATE SET
+                 input_tokens = usage_daily.input_tokens + EXCLUDED.input_tokens,
+                 output_tokens = usage_daily.output_tokens + EXCLUDED.output_tokens,
+                 cache_read_tokens = usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
+                 cache_write_tokens = usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens,
+                 updated_at = now()
+         )
+         INSERT INTO usage_daily_keys (org_id, workspace_id, agent_id, day, provider, endpoint_id, model,
+                                       secret_id, input_tokens, output_tokens, cache_read_tokens,
+                                       cache_write_tokens)
+         SELECT org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id,
+                sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)
+         FROM r
+         WHERE secret_id IS NOT NULL
+         GROUP BY org_id, workspace_id, agent_id, day, provider, endpoint_id, model, secret_id
+         ON CONFLICT (workspace_id, agent_id, day, provider, endpoint_id, model, secret_id) DO UPDATE SET
+             input_tokens = usage_daily_keys.input_tokens + EXCLUDED.input_tokens,
+             output_tokens = usage_daily_keys.output_tokens + EXCLUDED.output_tokens,
+             cache_read_tokens = usage_daily_keys.cache_read_tokens + EXCLUDED.cache_read_tokens,
+             cache_write_tokens = usage_daily_keys.cache_write_tokens + EXCLUDED.cache_write_tokens,
              updated_at = now()",
     )
     .bind(turn)
@@ -328,6 +377,8 @@ pub struct ModelGroup {
     pub provider: Option<String>,
     pub endpoint_id: Option<String>,
     pub model: Option<String>,
+    /// The LLM key; `None` where the ledger holds counters no key was recorded for.
+    pub secret_id: Option<Uuid>,
     pub turns: i64,
     pub turn_seconds: i64,
     pub input_tokens: i64,
@@ -336,7 +387,9 @@ pub struct ModelGroup {
     pub cache_write_tokens: i64,
 }
 
-/// Ledger rows per (provider, endpoint, model) over `from..=to`, narrowed by `scope`.
+/// Ledger rows per (provider, endpoint, model, key) over `from..=to`, narrowed by `scope`. A model's
+/// rows add up to its `usage_daily` sums: what `usage_daily_keys` does not cover is the row with no key
+/// (all zero when it covers everything).
 pub async fn by_model(
     conn: &mut PgConnection,
     scope: Scope,
@@ -344,22 +397,71 @@ pub async fn by_model(
     to: NaiveDate,
 ) -> Result<Vec<ModelGroup>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT provider, endpoint_id, model,
-                COALESCE(sum(turns), 0)::bigint AS turns, COALESCE(sum(turn_seconds), 0)::bigint AS turn_seconds,
-                COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
-                COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
-                COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
-                COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens
-         FROM usage_daily
-         WHERE day BETWEEN $4 AND $5 AND ($1::uuid IS NULL OR org_id = $1)
-           AND ($2::uuid IS NULL OR workspace_id = $2) AND ($3::uuid IS NULL OR agent_id = $3)
-         GROUP BY provider, endpoint_id, model",
+        "WITH total AS (
+             SELECT provider, endpoint_id, model, sum(turns) AS turns, sum(turn_seconds) AS turn_seconds,
+                    sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
+                    sum(cache_read_tokens) AS cache_read_tokens, sum(cache_write_tokens) AS cache_write_tokens
+             FROM usage_daily
+             WHERE day BETWEEN $4 AND $5 AND ($1::uuid IS NULL OR org_id = $1)
+               AND ($2::uuid IS NULL OR workspace_id = $2) AND ($3::uuid IS NULL OR agent_id = $3)
+             GROUP BY provider, endpoint_id, model
+         ), keyed AS (
+             SELECT provider, endpoint_id, model, secret_id, sum(turns) AS turns,
+                    sum(turn_seconds) AS turn_seconds, sum(input_tokens) AS input_tokens,
+                    sum(output_tokens) AS output_tokens, sum(cache_read_tokens) AS cache_read_tokens,
+                    sum(cache_write_tokens) AS cache_write_tokens
+             FROM usage_daily_keys
+             WHERE day BETWEEN $4 AND $5 AND ($1::uuid IS NULL OR org_id = $1)
+               AND ($2::uuid IS NULL OR workspace_id = $2) AND ($3::uuid IS NULL OR agent_id = $3)
+             GROUP BY provider, endpoint_id, model, secret_id
+         ), covered AS (
+             SELECT provider, endpoint_id, model, sum(turns) AS turns, sum(turn_seconds) AS turn_seconds,
+                    sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
+                    sum(cache_read_tokens) AS cache_read_tokens, sum(cache_write_tokens) AS cache_write_tokens
+             FROM keyed
+             GROUP BY provider, endpoint_id, model
+         )
+         SELECT provider, endpoint_id, model, secret_id, turns::bigint AS turns,
+                turn_seconds::bigint AS turn_seconds, input_tokens::bigint AS input_tokens,
+                output_tokens::bigint AS output_tokens, cache_read_tokens::bigint AS cache_read_tokens,
+                cache_write_tokens::bigint AS cache_write_tokens
+         FROM keyed
+         UNION ALL
+         SELECT t.provider, t.endpoint_id, t.model, NULL::uuid,
+                GREATEST(t.turns - COALESCE(k.turns, 0), 0)::bigint,
+                GREATEST(t.turn_seconds - COALESCE(k.turn_seconds, 0), 0)::bigint,
+                GREATEST(t.input_tokens - COALESCE(k.input_tokens, 0), 0)::bigint,
+                GREATEST(t.output_tokens - COALESCE(k.output_tokens, 0), 0)::bigint,
+                GREATEST(t.cache_read_tokens - COALESCE(k.cache_read_tokens, 0), 0)::bigint,
+                GREATEST(t.cache_write_tokens - COALESCE(k.cache_write_tokens, 0), 0)::bigint
+         FROM total t
+         LEFT JOIN covered k ON k.provider IS NOT DISTINCT FROM t.provider
+             AND k.endpoint_id IS NOT DISTINCT FROM t.endpoint_id AND k.model IS NOT DISTINCT FROM t.model",
     )
     .bind(scope.org)
     .bind(scope.workspace)
     .bind(scope.agent)
     .bind(from)
     .bind(to)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// An LLM key that still exists, with what decides who may see its name.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct KeyName {
+    pub id: Uuid,
+    pub name: String,
+    pub org_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+}
+
+/// The keys of `ids` that still exist (deleted ones are absent).
+pub async fn key_names(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<KeyName>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, org_id, workspace_id FROM secrets WHERE id = ANY($1) AND kind = 'llm'",
+    )
+    .bind(ids)
     .fetch_all(conn)
     .await?)
 }

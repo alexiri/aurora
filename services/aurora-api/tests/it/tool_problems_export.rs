@@ -490,6 +490,39 @@ async fn report_text_stays_in_its_field_and_a_flagged_workaround_is_withheld() {
     assert!(t.contains("blocked 1 (policy)"), "{t}");
 }
 
+/// (FIX-308) A request outside the app's tool list is refused by policy before any rule, so a
+/// workaround from that turn is withheld like any other met alongside a refusal.
+#[tokio::test]
+async fn a_workaround_met_alongside_the_apps_tool_restriction_is_withheld() {
+    let w = world().await;
+    let r = &w.r;
+    let admin = instance_admin(&r.h, "ia@x.io").await;
+    log_row(
+        r,
+        r.ws,
+        w.b.agent,
+        w.b.conv,
+        w.b.turn,
+        APP,
+        None,
+        "app_untooled_blocked",
+        403,
+        Some("blocked_by_policy"),
+    )
+    .await;
+    let mut a = words(APP, "UNTOOLED");
+    a["workaround"] = json!("Reach it through the OTHER-DOOR");
+    ok_value(&file(r, &w.b, a).await);
+    let id = id_of(r, &admin, APP).await;
+    let (_, t) = export(r, &admin, ADMIN, &id).await;
+    assert!(!t.contains("OTHER-DOOR"), "{t}");
+    assert!(
+        t.contains("  workaround: withheld: may describe a way around a refusal\n"),
+        "{t}"
+    );
+    assert!(t.contains("blocked_by_policy 1 (policy)"), "{t}");
+}
+
 #[tokio::test]
 async fn a_known_issue_target_is_described_by_where_it_is_maintained() {
     let w = world().await;

@@ -201,6 +201,7 @@ export const readinessReady = {
     },
     roles_dropped: [],
     roles_dropped_reasons: {},
+    roles_dropped_keys: {},
     subagent_model: "inherit",
     subagent_warning: null,
   },
@@ -366,8 +367,8 @@ export async function mockApi(
       const totals = Object.fromEntries(Object.keys(zero).map((k) => [k, sum(k)]));
       const row = { ...zero, turns: 7, turn_seconds: 630, awake_seconds: 4200, input_tokens: 84_000, output_tokens: 10_500, cache_read_tokens: 2_000, cache_write_tokens: 300 };
       const by_model = [
-        { provider: "litellm", endpoint_id: "gateway", model: "claude-sonnet", turns: 7, turn_seconds: 630, input_tokens: 80_000, output_tokens: 10_000, cache_read_tokens: 2_000, cache_write_tokens: 300 },
-        { provider: null, endpoint_id: null, model: null, turns: 0, turn_seconds: 0, input_tokens: 4_000, output_tokens: 500, cache_read_tokens: 0, cache_write_tokens: 0 },
+        { provider: "litellm", endpoint_id: "gateway", model: "claude-sonnet", secret_id: null, key_name: null, turns: 7, turn_seconds: 630, input_tokens: 80_000, output_tokens: 10_000, cache_read_tokens: 2_000, cache_write_tokens: 300 },
+        { provider: null, endpoint_id: null, model: null, secret_id: null, key_name: null, turns: 0, turn_seconds: 0, input_tokens: 4_000, output_tokens: 500, cache_read_tokens: 0, cache_write_tokens: 0 },
       ];
       const common = { from, to, totals, by_day: days, by_model, runtime_as_of: now };
       if (p === "/v1/admin/usage") {

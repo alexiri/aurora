@@ -29,7 +29,7 @@ const readiness = (keys: ModelReadiness["keys"], withDefault = true): ModelReadi
           medium: { model_id: null, source: "none", warning: null, default_key: false },
           small: { model_id: null, source: "none", warning: null, default_key: false },
         },
-        roles_dropped: [], roles_dropped_reasons: {}, subagent_model: "inherit",
+        roles_dropped: [], roles_dropped_reasons: {}, roles_dropped_keys: {}, subagent_model: "inherit",
       }
     : null,
 });

@@ -27,6 +27,39 @@ impl DbError {
             _ => None,
         }
     }
+
+    /// The database refused the data itself, so sending the same rows again fails the same
+    /// way: SQLSTATE class 23 (integrity constraint violation) or 22 (data exception). A
+    /// connection, pool, permission, schema or server error is not one.
+    pub fn refused_data(&self) -> bool {
+        match self {
+            Self::UniqueViolation { .. }
+            | Self::ForeignKeyViolation { .. }
+            | Self::CheckViolation { .. } => true,
+            Self::Other(sqlx::Error::Database(db)) => db
+                .code()
+                .is_some_and(|c| c.starts_with("22") || c.starts_with("23")),
+            _ => false,
+        }
+    }
+
+    /// The SQLSTATE or violation kind and the constraint's name: safe to log, unlike the
+    /// server's message, which can quote a value.
+    pub fn refusal_kind(&self) -> String {
+        let kind = match self {
+            Self::UniqueViolation { .. } => "unique violation".to_owned(),
+            Self::ForeignKeyViolation { .. } => "foreign key violation".to_owned(),
+            Self::CheckViolation { .. } => "check violation".to_owned(),
+            Self::Other(sqlx::Error::Database(db)) => {
+                format!("SQLSTATE {}", db.code().unwrap_or_default())
+            }
+            _ => "other".to_owned(),
+        };
+        match self.constraint() {
+            Some(c) => format!("{kind} ({c})"),
+            None => kind,
+        }
+    }
 }
 
 impl From<sqlx::Error> for DbError {

@@ -1,4 +1,6 @@
 //! The one aggregation behind the workspace, organization and instance usage routes.
+use crate::app::AppState;
+use crate::http::auth::Caller;
 use aurora_core::ApiError;
 use aurora_core::limits::{USAGE_RANGE_MAX_DAYS, USAGE_TOP_MAX};
 use aurora_db::DbError;
@@ -55,13 +57,19 @@ pub struct UsageAgent {
     pub counters: UsageCounters,
 }
 
-/// Tokens and turns per model; no awake time. `turns` and `turn_seconds` count under the turn's default
-/// model, so a model used only by subagents shows tokens and zero turns.
+/// Tokens and turns per model and LLM key; no awake time. `turns` and `turn_seconds` count under the turn's
+/// default model, so a model used only by subagents shows tokens and zero turns.
 #[derive(Serialize, ToSchema)]
 pub struct UsageModel {
     pub provider: Option<String>,
     pub endpoint_id: Option<String>,
+    /// The model's own id.
     pub model: Option<String>,
+    /// The LLM key the tokens went to; null where no key was recorded.
+    pub secret_id: Option<Uuid>,
+    /// The key's name, only when the caller can see the key; null otherwise, and when the key is gone or
+    /// there is none.
+    pub key_name: Option<String>,
     pub turns: i64,
     pub turn_seconds: i64,
     pub input_tokens: i64,
@@ -242,6 +250,7 @@ async fn models(
             .then_with(|| a.provider.cmp(&b.provider))
             .then_with(|| a.model.cmp(&b.model))
             .then_with(|| a.endpoint_id.cmp(&b.endpoint_id))
+            .then_with(|| a.secret_id.cmp(&b.secret_id))
     });
     Ok(rows
         .into_iter()
@@ -249,6 +258,8 @@ async fn models(
             provider: m.provider,
             endpoint_id: m.endpoint_id,
             model: m.model,
+            secret_id: m.secret_id,
+            key_name: None,
             turns: m.turns,
             turn_seconds: m.turn_seconds,
             input_tokens: m.input_tokens,
@@ -257,6 +268,62 @@ async fn models(
             cache_write_tokens: m.cache_write_tokens,
         })
         .collect())
+}
+
+/// Whether a check's answer is "no" rather than a failure.
+fn allowed<T>(check: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
+    match check {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.status().is_client_error() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Fills `key_name` for the keys the caller can see today, under the rule of the key lists: a
+/// workspace's key needs the owner's right in that workspace (administering it is not enough), an
+/// organization's key an organization owner or admin, or the owner of one of its workspaces.
+/// Holds no database connection while it checks.
+pub async fn name_keys(
+    state: &AppState,
+    caller: &Caller,
+    models: &mut [UsageModel],
+) -> Result<(), ApiError> {
+    let mut ids: Vec<Uuid> = models.iter().filter_map(|m| m.secret_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let keys = {
+        let mut conn = state.pool.acquire().await.map_err(DbError::from)?;
+        db(usage::key_names(&mut conn, &ids).await)?
+    };
+    // One check per workspace and per organization, however many keys they have.
+    let mut seen: HashMap<(Uuid, Option<Uuid>), bool> = HashMap::new();
+    let mut visible: HashMap<Uuid, String> = HashMap::new();
+    for k in keys {
+        let scope = (k.org_id, k.workspace_id);
+        let ok = match seen.get(&scope) {
+            Some(ok) => *ok,
+            None => {
+                let ok = match k.workspace_id {
+                    Some(ws) => {
+                        allowed(caller.workspace(state, ws).await)?.is_some_and(|a| a.can_own())
+                    }
+                    None => allowed(caller.org_credential_reader(state, k.org_id).await)?.is_some(),
+                };
+                seen.insert(scope, ok);
+                ok
+            }
+        };
+        if ok {
+            visible.insert(k.id, k.name);
+        }
+    }
+    for m in models {
+        m.key_name = m.secret_id.and_then(|id| visible.get(&id).cloned());
+    }
+    Ok(())
 }
 
 /// Non-zero groups, biggest token users first, ties by `key`.

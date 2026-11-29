@@ -59,7 +59,7 @@ export function ModelRolesFields({
   subagent: string;
   onSubagent: (s: string) => void;
   errors: RoleFieldErrors;
-  /** (D-385) Per size, why the chosen model can't be used now; nothing for a size that is fine. */
+  /** (D-385) Per size, what is wrong with the chosen model now; nothing for a size that is fine. */
   problems: Partial<Record<Role, string>>;
   disabled: boolean;
 }) {

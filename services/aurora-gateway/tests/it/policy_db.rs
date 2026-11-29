@@ -5,6 +5,7 @@ use aurora_db::bus::{Channel, notify};
 use aurora_db::repo::gateway as repo;
 use aurora_gateway::auth::{CredentialKind, RequestIdentity};
 use aurora_gateway::invalidation::Hub;
+use aurora_gateway::reqlog::{DbWriter, LogWriter, RequestLog, WriteError};
 use aurora_gateway::resolve::{DbSource, Resolver};
 use aurora_secrets::SecretRef;
 use aurora_testkit::TestDb;
@@ -185,7 +186,7 @@ async fn loads_view_and_invalidates_on_notify() {
         tool_id: None,
         connection_id: None,
         secret_id: Some(secret),
-        decision: "allow",
+        decision: repo::RequestDecision::Allow,
         rule_logical_id: None,
         rule_name: Some("grant".into()),
         upstream_status: Some(200),
@@ -219,6 +220,80 @@ async fn loads_view_and_invalidates_on_notify() {
             .unwrap();
     assert!(touched);
     let _ = tx.send(true);
+}
+
+/// (FIX-308) Against Postgres: a constraint or data error is told apart from a lost
+/// connection, and a refused row in a batch costs only itself.
+#[tokio::test]
+async fn the_database_writer_tells_refused_rows_from_a_lost_connection() {
+    let db = TestDb::new().await;
+    let writer = DbWriter(db.pool().clone());
+    let row = |host: &str| repo::RequestLogRow {
+        id: Uuid::now_v7(),
+        ts: chrono::Utc::now(),
+        org_id: Uuid::nil(),
+        workspace_id: Uuid::nil(),
+        agent_id: Uuid::nil(),
+        conversation_id: None,
+        turn_id: None,
+        credential_kind: "agent",
+        lane: "mitm",
+        method: "GET".into(),
+        host: host.into(),
+        path: "/".into(),
+        app_id: None,
+        tool_id: None,
+        connection_id: None,
+        secret_id: None,
+        decision: repo::RequestDecision::ToolBodyRefused,
+        rule_logical_id: None,
+        rule_name: None,
+        upstream_status: None,
+        status: 403,
+        error_code: None,
+        injected: 0,
+        latency_ms: 1,
+        bytes_up: 0,
+        bytes_down: 0,
+        context_label: None,
+        speaker_user_id: None,
+        approval_id: None,
+        resumed: false,
+        llm_model: None,
+    };
+    // Class 23: the `lane` CHECK.
+    let mut bad_lane = row("bad-lane");
+    bad_lane.lane = "nope";
+    let err = writer.write(std::slice::from_ref(&bad_lane)).await;
+    assert!(
+        matches!(&err, Err(WriteError::Refused(why)) if why == "check violation (request_log_lane_check)"),
+        "{err:?}"
+    );
+    // Class 22: a NUL in a `text` (`RequestLog::record` replaces it; the writer is given it raw).
+    let mut nul = row("nul");
+    nul.llm_model = Some("a\0b".into());
+    let err = writer.write(std::slice::from_ref(&nul)).await;
+    assert!(
+        matches!(&err, Err(WriteError::Refused(why)) if why == "SQLSTATE 22021"),
+        "{err:?}"
+    );
+    // Through the log: the two good rows are saved, the refused one is gone.
+    let log = RequestLog::new(Arc::new(DbWriter(db.pool().clone())));
+    for r in [row("first"), bad_lane, row("last")] {
+        log.record(r);
+    }
+    log.flush().await;
+    assert_eq!(log.buffered(), 0);
+    let saved: Vec<String> = sqlx::query_scalar("SELECT host FROM request_log ORDER BY host")
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(saved, ["first", "last"]);
+    // No connection: a later attempt may succeed.
+    let closed = db.pool().clone();
+    closed.close().await;
+    let err = DbWriter(closed).write(&[row("later")]).await;
+    assert!(matches!(err, Err(WriteError::Retry(_))), "{err:?}");
 }
 
 #[tokio::test]

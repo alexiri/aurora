@@ -341,6 +341,37 @@ describe("Instructions: one line under a size that can't be used now (P6-MIX-3, 
     );
   });
 
+  // (FIX-307) A dropped size's key is named from readiness, which knows it after the grant is gone.
+  it("names a dropped size's key from readiness once nothing else on the page knows it", async () => {
+    mockFetch(
+      routes({
+        "GET /v1/agents/a1/model-readiness": () =>
+          json(200, readiness({ roles_dropped: ["large"], roles_dropped_reasons: { large: "not_granted" }, roles_dropped_keys: { large: { secret_id: "k-gone", key_name: "Team LiteLLM" } } })),
+      }),
+    );
+    wrap(<InstructionsTab agent={stored({ secret_id: "k-gone", model: "old-model" })} wsId="w1" />);
+    expect(await screen.findByTestId("size-problem")).toHaveTextContent(
+      "Strongest model can't be used: its key Team LiteLLM is no longer given to this agent. Pick another key or model.",
+    );
+    expectTransparent();
+  });
+
+  // (FIX-307) A model the key no longer lists is still used, and the person is told at its size.
+  it("says a size's key doesn't list its model any more, until another one is picked", async () => {
+    const gone = readiness();
+    gone.default.roles.large = { ...gone.default.roles.large, warning: "role_not_served" };
+    mockFetch(routes({ "GET /v1/agents/a1/model-readiness": () => json(200, gone) }));
+    wrap(<InstructionsTab agent={stored()} wsId="w1" />);
+    const large = await size("Strongest model");
+    const line = await screen.findByTestId("size-problem");
+    expect(line).toHaveTextContent("Strongest model: personal doesn't list claude-opus-4-5 any more. Pick another model.");
+    expect(problems()).toHaveLength(1);
+    expect(large.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
+    expectTransparent();
+    choose(large, "Claude Opus");
+    expect(problems()).toHaveLength(0);
+  });
+
   it("goes once another model is picked, and shows nothing for sizes that are fine, warned or not set by the agent", async () => {
     mockFetch(routes({ "GET /v1/agents/a1/model-readiness": dropped("not_granted") }));
     wrap(<InstructionsTab agent={stored()} wsId="w1" />);
@@ -348,9 +379,9 @@ describe("Instructions: one line under a size that can't be used now (P6-MIX-3, 
     choose(await size("Strongest model"), "Claude Opus");
     expect(problems()).toHaveLength(0);
     cleanup();
-    // Fine sizes, a role warning, and a drop for a size the agent no longer holds: no line.
+    // Fine sizes, a role warning of the endpoint's, and a drop for a size the agent no longer holds: no line.
     const quiet = readiness({ roles_dropped: ["small"], roles_dropped_reasons: { small: "not_granted" } });
-    quiet.default.roles.large = { ...quiet.default.roles.large, warning: "role_not_served" };
+    quiet.default.roles.large = { ...quiet.default.roles.large, source: "endpoint", warning: "role_not_served" };
     quiet.default.roles.medium = { ...quiet.default.roles.medium, source: "none", model_id: null, warning: "role_not_allowed" };
     mockFetch(routes({ "GET /v1/agents/a1/model-readiness": () => json(200, quiet) }));
     wrap(<InstructionsTab agent={stored()} wsId="w1" />);

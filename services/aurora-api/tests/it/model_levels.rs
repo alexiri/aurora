@@ -737,6 +737,14 @@ async fn unusable_sizes_are_dropped_with_their_reason_and_never_repointed() {
             json!({"large": reason}),
             "{case}"
         );
+        // (FIX-307) The dropped size names its key, also once the grant is gone; a key of another
+        // workspace has no name here.
+        let shown = (case != "elsewhere").then_some(name.as_str());
+        assert_eq!(
+            d["roles_dropped_keys"],
+            json!({"large": {"secret_id": gone, "key_name": shown}}),
+            "{case}: {d}"
+        );
         // The endpoint's own size on the default key applies; the dropped one is not re-pointed.
         assert_eq!(d["roles"]["large"]["model_id"], "m-role", "{case}: {d}");
         assert_eq!(d["roles"]["large"]["source"], "endpoint");
@@ -1118,6 +1126,158 @@ async fn two_keys_on_one_endpoint_are_counted_apart_and_summed_in_the_ledger() {
     );
 }
 
+/// `(model, key, key name, input tokens)` of each line of a usage view's `by_model`.
+fn lines(v: &Value) -> Vec<(String, Value, Value, i64)> {
+    let mut out: Vec<_> = v["by_model"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|m| {
+            (
+                m["model"].as_str().unwrap().to_owned(),
+                m["secret_id"].clone(),
+                m["key_name"].clone(),
+                m["input_tokens"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    out.sort_by_key(|l| (l.0.clone(), l.3));
+    out
+}
+
+fn line(m: &str, key: Value, name: Value, input: i64) -> (String, Value, Value, i64) {
+    (m.into(), key, name, input)
+}
+
+/// An organization admin who is not one of the workspace's people: they may read its usage.
+async fn org_admin(r: &Rig) -> String {
+    let u = r.h.user("org-admin@x.io", false).await;
+    r.h.member(r.org, u, "admin", "active").await;
+    let (_, s) = r.h.good_session(u).await;
+    cookie(&s)
+}
+
+/// One turn on an organization key (`Team A`, on the second route) and a workspace key (`Team B`,
+/// the default, since a workspace key comes first on its endpoint), both on `team`.
+async fn two_team_turn(r: &Rig) -> (Uuid, Uuid, Live, String) {
+    let a = agent(r, "lines", "claude-code").await;
+    let org_key = key(r, a, "Team A", "team").await;
+    let ws_key = secret_in(r, Some(r.ws), "Team B", "team", "active").await;
+    grant(r, a, ws_key).await;
+    store(
+        r,
+        a,
+        json!({"large": level(org_key, "m-shared"), "small": level(ws_key, "m-shared")}),
+        "inherit",
+    )
+    .await;
+    let (lv, _) = r.boot_agent_with(a, ROUTER).await;
+    let turn = r.deliver().await;
+    assert_eq!(
+        turn["model"]["roles"],
+        json!({"large": "team-a:m-shared", "small": "m-shared"})
+    );
+    let id = turn["turn_id"].as_str().unwrap().to_owned();
+    started(r, &lv, &id).await;
+    (org_key, ws_key, lv, id)
+}
+
+/// (FIX-307) The usage views show one line per model and key. A key's name is shown to those who
+/// can see the key (a workspace's own keys: its owners; the organization's: its admins and any
+/// workspace owner); anyone else gets the line without a name. The turn counts on the default
+/// key's line, idle usage on its own key's line, and tokens written before keys were recorded make
+/// a line with no key.
+#[tokio::test]
+async fn the_usage_views_split_each_model_by_key_and_name_only_visible_keys() {
+    let r = rig().await;
+    let ck = owner(&r).await;
+    let (a_key, b_key, lv, turn) = two_team_turn(&r).await;
+    let s = r
+        .report(
+            &lv,
+            json!({"kind": "turn.result", "turn_id": turn, "status": "done", "usage": {"by_model": [
+                entry("m-def", 1), entry("m-shared", 10), entry("team-a:m-shared", 100)]}}),
+        )
+        .await;
+    assert_eq!(s, "applied");
+    let s = r
+        .report(
+            &lv,
+            json!({"kind": "turn.idle.events", "turn_id": turn, "events": [
+                {"n": 1, "event": {"kind": "usage", "usage": {"by_model": [
+                    entry("m-shared", 5), entry("team-a:m-shared", 7)]}}}]}),
+        )
+        .await;
+    assert_eq!(s, "applied");
+    // Counted before the ledger knew keys: the same endpoint and model, no key.
+    sqlx::query(
+        "UPDATE usage_daily SET input_tokens = input_tokens + 1000 WHERE model = 'm-shared'",
+    )
+    .execute(r.h.pool())
+    .await
+    .unwrap();
+
+    let uri = format!("/v1/workspaces/{}/usage", r.ws);
+    let (s, v) = call(&r, &ck, Method::GET, &uri, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        lines(&v),
+        vec![
+            line("m-def", json!(b_key), json!("Team B"), 1),
+            line("m-shared", json!(b_key), json!("Team B"), 15),
+            line("m-shared", json!(a_key), json!("Team A"), 107),
+            line("m-shared", Value::Null, Value::Null, 1000),
+        ],
+        "{v}"
+    );
+    let turns: i64 = v["by_model"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["turns"].as_i64().unwrap())
+        .sum();
+    assert_eq!(turns, 1, "{v}");
+    assert_eq!(v["totals"]["input_tokens"], 1123, "{v}");
+    assert_eq!(
+        ledger(&r, lv.agent).await,
+        vec![
+            row("litellm", "team", "m-def", 1),
+            row("litellm", "team", "m-shared", 1122),
+        ],
+        "the per-endpoint sums are unchanged"
+    );
+
+    // The organization's admin administers the workspace but is not one of its people.
+    let admin = org_admin(&r).await;
+    for uri in [
+        uri.clone(),
+        format!("/v1/orgs/{}/usage", r.org),
+        format!("/v1/orgs/{}/usage?workspace_id={}", r.org, r.ws),
+    ] {
+        let (s, v) = call(&r, &admin, Method::GET, &uri, None).await;
+        assert_eq!(s, 200, "{uri}: {v}");
+        assert_eq!(
+            lines(&v),
+            vec![
+                line("m-def", json!(b_key), Value::Null, 1),
+                line("m-shared", json!(b_key), Value::Null, 15),
+                line("m-shared", json!(a_key), json!("Team A"), 107),
+                line("m-shared", Value::Null, Value::Null, 1000),
+            ],
+            "{uri}: {v}"
+        );
+        assert!(!v.to_string().contains("Team B"), "{uri}: {v}");
+    }
+
+    // An instance admin with no role in the organization sees no key's name.
+    let root = r.h.user("root@x.io", true).await;
+    let (_, s) = r.h.good_session(root).await;
+    let (s, v) = call(&r, &cookie(&s), Method::GET, "/v1/admin/usage", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(lines(&v).len(), 4, "{v}");
+    assert!(!v.to_string().contains("Team "), "{v}");
+}
+
 /// Idle-run usage goes through the same function, with its turn's basis.
 #[tokio::test]
 async fn idle_usage_is_mapped_through_the_same_routes() {
@@ -1245,6 +1405,13 @@ async fn the_listing_groups_each_usable_keys_models_default_first() {
     store(&r, a, json!({"large": level(second, "m-a")}), "inherit").await;
     let d = readiness(&r, &ck, a).await["default"].clone();
     assert_eq!(d["roles"]["large"]["warning"], "role_not_served", "{d}");
+    // (FIX-307) It is only warned: the size is still used and stays stored.
+    assert_eq!(d["roles"]["large"]["model_id"], "m-a", "{d}");
+    assert_eq!(d["roles_dropped"], json!([]), "{d}");
+    assert_eq!(
+        stored(&r, a).await,
+        Some(json!({"large": level(second, "m-a")}))
+    );
 }
 
 /// One page view must not read every provider again: a listing that failed is remembered for a

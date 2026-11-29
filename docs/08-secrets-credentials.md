@@ -752,6 +752,9 @@ one. Like all credentials, LLM secrets are used only when granted.
     is held across the call.
   - An override, or a role, that the key's known listing does not contain is still used
     (never re-pointed), with the readiness warning `override_not_served` / `role_not_served`.
+    (FIX-307) A size is not dropped for it either: the listing is not proof (it can lack a model the
+    key may still call), and a drop removes the choice for good. Instructions says it at the size
+    (`14`).
   - Other providers are unchanged: their listings carry no mode, and their order is not the
     operator's.
 

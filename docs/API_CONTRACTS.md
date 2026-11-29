@@ -907,7 +907,7 @@ Rule: `06 §Ports`, `§Operation during a Postgres outage`, `§Errors`, `§Telem
 - C-380 **`GET /readyz`** (gateway, port 4103, unauthenticated): `ready` → 200 `{ "state": "ready" }`; `degraded` → **200** `{ "state": "degraded", "reason": "database_unavailable" | "listener_down", "since": Timestamp, "cache_entries": int, "cache_oldest_age_secs": int | null }` (`since` = when the gateway entered `degraded`; `cache_oldest_age_secs` `null` when the caches are empty); `down` → 503 `{ "state": "down", "reason": "snapshot_not_loaded" | "draining" }`. Query `strict=true` answers 503 for `degraded` as well (same body); any other `strict` value is ignored. `reason` = `database_unavailable` when the database is unreachable (whether or not the listener is up), else `listener_down`. Other services' `/readyz` are unchanged.
 - C-381 **`GET /internal/v1/status`** (gateway; C-50 auth) gains `state: "ready" | "degraded" | "down"`, `db_unreachable_since: Timestamp | null`, `listener_connected: bool`, `cache: { entries: int, oldest_age_secs: int | null }` (the same two numbers as `/readyz`) and `request_log_buffered: int`.
 - C-382 **Refusals while degraded** (proxy port, standard gateway error body): **503** `gateway_degraded` with `details.reason = "database_unavailable"` (credential not in the identity cache — never 407 —, host without a ResolvedHost entry, context credential minted after the outage began) or `"credential_store_unavailable"` (plaintext not cached, OAuth refresh needed), headers `retry-after: 5`, `x-should-retry: true`; a request that needs a new approval hold → 503 `approval_store_unavailable` (unchanged code). In `down`: new `CONNECT`s → 503 `gateway_degraded` with `details.reason = "snapshot_not_loaded"` (D-107) or 503 `gateway_restarting` while draining. A hold whose deadline passes during the outage → 403 `manual_approval_expired` (unchanged). The database lane maps the same conditions to FATAL `57P03` (C-220, unchanged).
-- C-383 **Metrics and log** (gateway `/metrics`): `aurora_gateway_state{state="ready"|"degraded"|"down"}` (1 for the current state, 0 otherwise), `aurora_gateway_db_unreachable_seconds`, `aurora_gateway_degraded_requests_total{outcome="served_from_cache"|"refused", reason}`, `aurora_gateway_listener_reconnects_total`, `aurora_gateway_cache_flush_total{reason="listener_reconnect"|"invalidate_all"}`, `aurora_gateway_request_log_buffered`, `aurora_gateway_request_log_dropped_total`. One structured log line per transition: `gateway.state_change` with `from`, `to`, `reason`.
+- C-383 **Metrics and log** (gateway `/metrics`): `aurora_gateway_state{state="ready"|"degraded"|"down"}` (1 for the current state, 0 otherwise), `aurora_gateway_db_unreachable_seconds`, `aurora_gateway_degraded_requests_total{outcome="served_from_cache"|"refused", reason}`, `aurora_gateway_listener_reconnects_total`, `aurora_gateway_cache_flush_total{reason="listener_reconnect"|"invalidate_all"}`, `aurora_gateway_request_log_buffered`, `aurora_gateway_request_log_dropped_total`, (FIX-308) `aurora_gateway_request_log_rejected_total{decision}`. One structured log line per transition: `gateway.state_change` with `from`, `to`, `reason`.
 - C-384 **Configuration** (no new key): `gateway.resolve_cache_ttl_secs` (default 60) is also the outage tolerance; above 300 the gateway logs a warning at start (still starts). Constants `GATEWAY_DB_PROBE_INTERVAL` 5 s (timeout 2 s, 2 failures), `GATEWAY_LISTEN_GRACE` 30 s, reconnect backoff 0.5 s → 10 s, `REQUEST_LOG_OUTAGE_BUFFER` 10 000 rows.
 - C-385 **RFE-019** (no wire contract): `agents.default_brief` default becomes the neutral brief of `10 §Default agent` (≤ 20 000 chars; empty = the default; applied to new workspaces only); `agents.default_name` stays `Daneel`; the sandbox base image is a build-time argument `SANDBOX_BASE_IMAGE` (default the public AlmaLinux 10 image, digest-pinned), not a runtime key. No route, DTO or wire shape changes.
 
@@ -1937,12 +1937,13 @@ Reserved C-1000..C-1009 (C-1007..C-1009 spare).
     totals: UsageCounters,
     by_day:   [{ day: date, ...UsageCounters }],                       // every day of the range, ascending, zero days included
     by_agent: [{ agent_id: uuid, agent_name: string|null, ...UsageCounters }],   // agents with any non-zero counter; name null once the agent is deleted; ordered by input_tokens + output_tokens desc, then agent_id
-    by_model: [{ provider: string|null, endpoint_id: string|null, model: string|null,
-                 turns, turn_seconds, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens }],   // no awake_seconds; ordered as by_agent, then provider, model
+    by_model: [{ provider: string|null, endpoint_id: string|null, model: string|null, secret_id: uuid|null, key_name: string|null,
+                 turns, turn_seconds, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens }],   // no awake_seconds; ordered as by_agent, then provider, model, secret_id
     runtime_as_of: timestamp|null                                      // the last runtime rollup (C-1002); awake time after it is not counted yet
   }
   ```
-  Tokens and turns come from `usage_daily` (C-1001), awake time from `runtime_daily` (C-1002). `turns`/`turn_seconds` in `by_model` count under the turn's default model, so a model used only by subagents shows tokens and zero turns. `turn_seconds` and `awake_seconds` differ on purpose: a sandbox stays awake between turns. In the OpenAPI document with an operation id `getWorkspaceUsage`; `USAGE_RANGE_MAX_DAYS` is in `02 §Limits`.
+  (FIX-307; the same for C-1003 and C-1006) `by_model` is **one entry per `(provider, endpoint_id, model, secret_id)`**; a model's entries add up to its `usage_daily` sums. `secret_id` is the LLM key the tokens went to (the default model's key for the default's entry, C-1211's for another's). `secret_id: null` is what has no recorded key (`03 §usage_daily_keys`: counted before keys were recorded, by a turn that recorded none, or by an older API during an upgrade); it is not attributed to the default key. `key_name` is the key's current name **only when the caller can see that key**, under the rule of the key lists: a workspace's key needs `can_own` in that workspace (administering it is not enough, `GET /v1/workspaces/{ws}/secrets`), an organization's key an organization owner or admin, or `can_own` on any of its workspaces (`GET /v1/orgs/{org}/secrets`); an instance admin role shows no name by itself. Otherwise, and once the key is deleted, it is null (`secret_id` stays, so two hidden keys stay two entries). `model` is always the real id.
+  Tokens and turns come from `usage_daily` and `usage_daily_keys` (C-1001), awake time from `runtime_daily` (C-1002). `turns`/`turn_seconds` in `by_model` count under the turn's default model, so a model used only by subagents shows tokens and zero turns. `turn_seconds` and `awake_seconds` differ on purpose: a sandbox stays awake between turns. In the OpenAPI document with an operation id `getWorkspaceUsage`; `USAGE_RANGE_MAX_DAYS` is in `02 §Limits`.
 - C-1001 **Ledger `usage_daily`** (no FKs; migration `20261201000247`). Columns `org_id`, `workspace_id`, `agent_id` uuid not null; `day` date not null (UTC day of `turns.finished_at`); `provider` text null, `endpoint_id` text null (an endpoint id is a configured slug), `model` text null; `turns`, `turn_seconds`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` bigint not null default 0; `created_at`, `updated_at`. `UNIQUE NULLS NOT DISTINCT (workspace_id, agent_id, day, provider, endpoint_id, model)`; indexes `(workspace_id, day)`, `(org_id, day)` and `(day)` (C-1003).
   - **Written** in the transaction of the fenced terminal transition (`turns::finish` affecting one row; a replayed report writes nothing), with `INSERT … ON CONFLICT DO UPDATE SET x = usage_daily.x + EXCLUDED.x`. Never decremented, never deleted with the conversation, agent, workspace or organization.
   - A turn that never started (`started_at` null) writes nothing. Otherwise `turns += 1` and `turn_seconds += floor(finished_at − started_at)` go to the key of its **default model** (`usage.provider/endpoint_id/model`, else `turns.model_basis`, else nulls).
@@ -3381,7 +3382,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     newest first; and up to `FRICTION_EVIDENCE_MAX` `platform_tool_calls` ids of this turn with `ok = false` (a platform
     tool target: that tool; `aurora-agent`: any). A row is **flagged** when its decision is a policy one: `blocked`,
     `default_denied`, `egress_denied`, `governance_refused`, `approval_denied`, `approval_expired`, `approval_parked`,
-    `eval_read_only`, `guard_refused`, a `read_only_connection` error code, or a platform tool error code of the same set.
+    `eval_read_only`, `guard_refused`, (FIX-308) `read_only_connection` and `app_untooled_blocked` (the two refusals
+    decided before any rule), a `read_only_connection` error code, or a platform tool error code of the same set.
     **Evidence summary**, stored on the report and kept as long as it: `[{ signal, count, operation, policy }]`, where a
     row's signal is the gateway's `error_code` when set, else `http_<status>`, and a tool call's is its error code;
     `operation` is the row's catalogue tool id (or the platform tool); no request path, host, body or id.
@@ -3801,8 +3803,15 @@ listing).
   - `RoleView` gains `harness_model_id: string|null`, `secret_id: uuid|null`, `key_name: string|null`, `endpoint_id:
     string|null`, `provider: string|null` and `default_key: boolean` (all null/false when `model_id` is null).
     `role_not_served` is judged against the level's own key's listing; `role_unset` and `role_not_allowed` as before.
+    (FIX-307) A level with `role_not_served` **is still used and stays stored**; it is not dropped. A key's listing is not
+    proof that a model is gone (a LiteLLM listing can lack a model the key may still call, and one read can be short),
+    and a drop removes the person's choice for good; the gateway and the AI service still decide each request. The
+    dashboard says so at the size (`14`).
   - `roles_dropped_reasons: { [level]: "not_granted"|"dialect"|"not_allowed"|<key reason> }` says why each dropped
     level went. `subagent_model` and `subagent_warning` are unchanged.
+  - (FIX-307) `roles_dropped_keys: { [level]: { secret_id: uuid, key_name: string|null } }`, one per dropped level: the
+    key it used. `key_name` is there also after the grant went (this route is `can_own`, whose callers see the keys of
+    the agent's organization and workspace); null when the key is gone or is of another organization or workspace.
   - Same function as the dispatcher, so the view equals the next turn's choice (the router capability aside, which is a
     property of a running computer).
 - C-1210 **`GET /v1/agents/{agent}/models/by-key`** (P6-MIX-1; D-468, *Dashboard*). `can_own`. 200 `{ dialect: string|null,
@@ -3832,8 +3841,10 @@ listing).
     one, so a view can name it, two keys of one endpoint included), and `provider?` and `endpoint_id?`, present only
     when they differ from the turn's top-level ones. Entries are kept apart per key and merged only within one key's
     model; `model` is always a real id, never a prefixed one. The `usage_daily` ledger has no key and adds each entry
-    under its own `(provider, endpoint_id, model)`, so two keys of one endpoint are summed there; the usage routes need
-    no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
+    under its own `(provider, endpoint_id, model)`, so two keys of one endpoint are summed there; (FIX-307) the same
+    statement also adds each entry whose key is known to `usage_daily_keys` (`03`; the default's key is
+    `model_basis.key_id`, another's the entry's `secret_id`, which only the API writes), and the usage routes report
+    per key (C-1000). Idle-run usage (`turn.idle.events`) uses the same rule with its
     turn's basis.
   - **As built (P6-MIX-1)**, where C-1207..C-1211 left a case open:
     - (C-1207) With no default selection there is no turn dialect: a save then checks the key and the model only (the
