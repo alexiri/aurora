@@ -5,7 +5,7 @@ import { visibleTopics } from "@/lib/api/roles";
 describe("visibleTopics (C-961)", () => {
   it("shows Administration's topics to instance admins only", () => {
     expect(visibleTopics("admin", { instanceAdmin: true })).toEqual([
-      "overview", "internet-access", "apps", "skills", "chat-platforms", "people", "data", "platform", "ai-models", "set-in-helm", "settings",
+      "overview", "internet-access", "apps", "skills", "chat-platforms", "people", "data", "platform", "tool-problems", "ai-models", "set-in-helm", "settings",
     ]);
     expect(visibleTopics("admin", { instanceAdmin: false })).toEqual([]);
   });
@@ -15,7 +15,7 @@ describe("visibleTopics (C-961)", () => {
   });
 
   it("gives organization owners and admins every organization topic, in the rail's order", () => {
-    const all = ["overview", "workspaces", "people", "ai-models", "apps", "chat-platforms", "internet-access", "skills", "agents", "data", "settings"];
+    const all = ["overview", "workspaces", "people", "ai-models", "apps", "chat-platforms", "internet-access", "skills", "agents", "data", "tool-problems", "settings"];
     expect(visibleTopics("org", { instanceAdmin: false, org: "owner" })).toEqual(all);
     expect(visibleTopics("org", { instanceAdmin: false, org: "admin" })).toEqual(all);
   });

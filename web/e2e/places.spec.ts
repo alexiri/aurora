@@ -86,7 +86,7 @@ for (const scheme of ["light", "dark"] as const) {
         await clean(page, errors);
         await shot(page, `overview-${scheme}-${width}`);
         const r = await rail(page, width);
-        await expect(r.getByRole("navigation", { name: "Manage Acme Labs" }).getByRole("link")).toHaveCount(11);
+        await expect(r.getByRole("navigation", { name: "Manage Acme Labs" }).getByRole("link")).toHaveCount(12);
         await expect(r.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
         await expect(r.getByRole("link", { name: /^Back to / })).toBeVisible();
         await expect(r.getByTestId("scope-switcher")).toContainText("Organization");

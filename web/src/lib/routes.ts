@@ -67,6 +67,9 @@ export const adminRoutes = {
   signIn: (hash?: string) => url("/admin/people", { tab: "sign-in" }, hash),
   chatPlatforms: () => "/admin/chat-platforms",
   data: (tab?: TabOf<"adminData">) => url("/admin/data", { tab }),
+  /** (P6-FRIC-3, D-527(h)) Health & runners' neighbour: the problems agents reported, and one of them. */
+  toolProblems: () => "/admin/tool-problems",
+  toolProblem: (id: string) => `/admin/tool-problems/${seg(id)}`,
   platform: (tab?: TabOf<"adminPlatform">, hash?: string) => url("/admin/platform", { tab }, hash),
   /** All settings (the index of every section). */
   settings: (hash?: string) => url("/admin/settings", undefined, hash),
@@ -101,6 +104,7 @@ const SETTINGS_SECTION_PAGE: Record<string, { path: string; tab?: string }> = {
   retention: { path: "/admin/data", tab: "retention" },
   limits: { path: "/admin/platform", tab: "limits" },
   outgoing_webhooks: { path: "/admin/apps", tab: "advanced" },
+  tool_problems: { path: "/admin/tool-problems" },
 };
 
 /** Where else a section's keys are shown (`governance` splits three ways): the topic and the page of each part. */
@@ -149,6 +153,9 @@ export function orgRoutes(org: string) {
     group: (id: string) => `${base}/people/groups/${seg(id)}`,
     chatPlatforms: () => `${base}/chat-platforms`,
     data: (tab?: TabOf<"orgData">) => url(`${base}/data`, { tab }),
+    /** (P6-FRIC-3, D-527(h)) Manage <org> › Oversight › Tool problems, and one of them. */
+    toolProblems: () => `${base}/tool-problems`,
+    toolProblem: (id: string) => `${base}/tool-problems/${seg(id)}`,
     settings: (tab?: TabOf<"orgSettings">) => url(`${base}/settings`, { tab }),
   };
 }
@@ -206,9 +213,10 @@ export type AdminTopic =
   | "chat-platforms"
   | "data"
   | "platform"
+  | "tool-problems"
   | "set-in-helm"
   | "settings";
-export type OrgTopic = "overview" | "workspaces" | "agents" | "skills" | "apps" | "ai-models" | "internet-access" | "people" | "chat-platforms" | "data" | "settings";
+export type OrgTopic = "overview" | "workspaces" | "agents" | "skills" | "apps" | "ai-models" | "internet-access" | "people" | "chat-platforms" | "data" | "tool-problems" | "settings";
 export type WorkspaceTopic = "overview" | "agents" | "skills" | "apps" | "internet-access" | "approvals" | "activity" | "people" | "settings";
 
 /** The name of each topic in the interface (the vocabulary of `14`). */
@@ -226,6 +234,7 @@ export const TOPIC_LABEL: Record<AdminTopic | OrgTopic | WorkspaceTopic, string>
   "chat-platforms": "Chat platforms",
   data: "Data",
   platform: "Platform",
+  "tool-problems": "Tool problems",
   "set-in-helm": "Set in Helm",
   settings: "Settings",
 };
@@ -244,6 +253,7 @@ export const ADMIN_RAIL_LABEL: Record<AdminTopic, string> = {
   people: "People & sign-in",
   data: "Data",
   platform: "Health & runners",
+  "tool-problems": "Tool problems",
   "ai-models": "AI endpoints",
   "set-in-helm": "Set in Helm",
   settings: "All settings",
@@ -252,14 +262,14 @@ export const ADMIN_RAIL_LABEL: Record<AdminTopic, string> = {
 export const ADMIN_RAIL_GROUPS: { label: string | null; topics: AdminTopic[] }[] = [
   { label: null, topics: ["overview"] },
   { label: "Policy for everyone", topics: ["internet-access", "apps", "skills", "chat-platforms", "people", "data"] },
-  { label: "This installation", topics: ["platform", "ai-models", "set-in-helm", "settings"] },
+  { label: "This installation", topics: ["platform", "tool-problems", "ai-models", "set-in-helm", "settings"] },
 ];
 
 /** (D-508(b)) Manage <org>'s menu, grouped as Administration's is; a `null` label starts no group heading. */
 export const ORG_RAIL_GROUPS: { label: string | null; topics: OrgTopic[] }[] = [
   { label: null, topics: ["overview", "workspaces", "people"] },
   { label: "What agents can use", topics: ["ai-models", "apps", "chat-platforms", "internet-access", "skills"] },
-  { label: "Oversight", topics: ["agents", "data"] },
+  { label: "Oversight", topics: ["agents", "data", "tool-problems"] },
   { label: null, topics: ["settings"] },
 ];
 
