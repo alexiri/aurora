@@ -213,7 +213,14 @@ before the name conflict shows). The name alone proves nothing: a claim whose
 `aurora.sandbox` label is missing or names another sandbox is refused (`pod_refused`)
 and left as it is. Only the sandbox's own claim that never bound may be replaced
 (`runner.k8s.storage_class`). `ReadWriteOnce` is no fence, since a storage class may
-be `ReadWriteMany`, so the start enforces it:
+be `ReadWriteMany`, so the start enforces it.
+
+**Requirement: a cloned or restored installation must have its own sandbox
+namespace.** The fence goes by sandbox label alone. A copy of a database has the same
+sandbox ids and runner ids as the original, so in a shared namespace a start in one
+installation **deletes the other's running Pod** and takes its home. The runner
+cannot tell the two apart and does not try (`§Reconcile and orphan reaping`,
+SEC-179, `operator/backups.md`).
 
 - Pods are listed by sandbox label alone, whichever runner or installation made
   them. Every Pod of another boot is deleted and waited for (60 s); if one stays,
