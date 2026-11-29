@@ -105,6 +105,9 @@ pub struct ComputerView {
     pub sleeps_in_secs: Option<u64>,
     /// `SandboxView.started_at` ("Started 23:55 · on").
     pub started_at: Option<DateTime<Utc>>,
+    /// (C-1192, D-524) The computer is down and only a runner that is not connected can start it
+    /// with the agent's files: "Waiting for its computer to come back".
+    pub waiting_for_runner: bool,
 }
 
 /// The inputs of [`ComputerView::build`] (the sandbox row's facts).
@@ -117,6 +120,7 @@ pub struct ComputerFacts<'a> {
     pub quiet_secs: i64,
     pub idle_stop_after_secs: Option<u64>,
     pub started_at: Option<DateTime<Utc>>,
+    pub waiting_for_runner: bool,
 }
 
 /// `(word, ready)` of a state and start phase (D-408, D-412).
@@ -150,6 +154,7 @@ impl ComputerView {
             phase: f.start_phase.map(str::to_owned),
             sleeps_in_secs,
             started_at: f.started_at,
+            waiting_for_runner: f.waiting_for_runner,
         }
     }
 }
@@ -189,6 +194,7 @@ mod computer_tests {
             quiet_secs: 10,
             idle_stop_after_secs: Some(900),
             started_at: None,
+            waiting_for_runner: false,
         }
     }
 

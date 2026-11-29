@@ -79,7 +79,17 @@ async fn rig_cfg(extra: impl FnOnce(&mut aurora_config::ApiConfig) + 'static) ->
 
 impl Rig {
     async fn call(&self, replica: Option<Uuid>, uri: &str, body: Option<Value>) -> (u16, Value) {
-        let b = bearer(&self.tok);
+        self.call_as(&self.tok, replica, uri, body).await
+    }
+
+    async fn call_as(
+        &self,
+        token: &str,
+        replica: Option<Uuid>,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let b = bearer(token);
         let rid = replica.map(|r| r.to_string());
         let mut hd = vec![("authorization", b.as_str())];
         if let Some(r) = &rid {
@@ -2526,4 +2536,358 @@ async fn terminal_awake_cap_is_its_own_clock() {
         (Some("idle"), Some(boot.as_str())),
         "{w}"
     );
+}
+
+// ---------------------------------------------- an agent that moves keeps its home
+
+const HERE: &str = "sbx/6f1c2a9e-cluster-one";
+const ELSEWHERE: &str = "sbx/0b7d4e51-cluster-two";
+
+/// One runner of the installation, as it registered last.
+#[derive(Clone)]
+struct Computer {
+    token: String,
+    id: Uuid,
+    replica: Uuid,
+}
+
+impl Rig {
+    /// Creates a runner and registers it with `backend` and, for Kubernetes, where its homes are.
+    async fn computer(&self, name: &str, backend: &str, location: Option<&str>) -> Computer {
+        let admin = self.h.user(&format!("{name}@x.io"), true).await;
+        let (_, sess) = self.h.good_session(admin).await;
+        let c = cookie(&sess);
+        let (s, _, v) = self
+            .h
+            .send(
+                Method::POST,
+                "/v1/admin/runners",
+                &[("cookie", &c), ("origin", ORIGIN)],
+                Some(json!({ "name": name })),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let mut computer = Computer {
+            token: v["token"].as_str().unwrap().to_owned(),
+            id: v["runner"]["id"].as_str().unwrap().parse().unwrap(),
+            replica: Uuid::nil(),
+        };
+        self.join(&mut computer, backend, location).await;
+        computer
+    }
+
+    /// (Re-)registers the runner: a new replica.
+    async fn join(&self, c: &mut Computer, backend: &str, location: Option<&str>) {
+        let mut capabilities = caps(4);
+        capabilities["backend"] = json!(backend);
+        if let Some(l) = location {
+            capabilities["home_location"] = json!(l);
+        }
+        let (s, v) = self
+            .call_as(
+                &c.token,
+                None,
+                "/v1/runner/register",
+                Some(
+                    json!({"version": "0.1", "backend": backend, "capabilities": capabilities,
+                            "advertised_host": "h"}),
+                ),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        c.replica = v["replica_id"].as_str().unwrap().parse().unwrap();
+    }
+
+    /// The `sandbox.start` item of one poll by `c`, when it got one.
+    async fn start_for(&self, c: &Computer) -> Option<Value> {
+        let (s, v) = self
+            .call_as(
+                &c.token,
+                Some(c.replica),
+                "/v1/runner/work",
+                Some(json!({"wait_secs": 0, "capacity": {"running": 0, "max": 4}})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == "sandbox.start")
+            .cloned()
+    }
+
+    /// `c` claims the agent's start; returns `(sandbox, boot)`.
+    async fn claimed_by(&self, c: &Computer) -> (Uuid, Uuid) {
+        let item = self.start_for(c).await.expect("a start for this runner");
+        (
+            item["sandbox_id"].as_str().unwrap().parse().unwrap(),
+            item["boot_id"].as_str().unwrap().parse().unwrap(),
+        )
+    }
+
+    async fn says_running(&self, c: &Computer, sandbox: Uuid, boot: Uuid) {
+        let (s, v) = self
+            .call_as(
+                &c.token,
+                Some(c.replica),
+                "/v1/runner/reports",
+                Some(
+                    json!({"reports": [{"report_id": Uuid::now_v7(), "kind": "sandbox.status",
+                    "sandbox_id": sandbox, "boot_id": boot, "state": "running",
+                    "container_ref": "c1"}]}),
+                ),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["results"][0]["status"], "applied", "{v}");
+    }
+
+    async fn silence(&self, c: &Computer) {
+        sqlx::query(
+            "UPDATE runner_replicas SET last_seen_at = now() - interval '1 hour'
+             WHERE runner_id = $1",
+        )
+        .bind(c.id)
+        .execute(self.h.pool())
+        .await
+        .unwrap();
+    }
+
+    /// `c` is lost: the attempt is given up as `runner_gone`, the backoff passes and a new message
+    /// waits for the agent.
+    async fn lose(&self, c: &Computer, agent: Uuid, sandbox: Uuid, boot: Uuid) -> Uuid {
+        self.silence(c).await;
+        let mut conn = self.h.pool().acquire().await.unwrap();
+        aurora_db::repo::sandboxes::fail_attempt(
+            &mut conn,
+            sandbox,
+            boot,
+            "runner_unavailable",
+            "gone",
+            true,
+        )
+        .await
+        .unwrap()
+        .expect("the attempt ends");
+        self.next_message(agent, sandbox).await
+    }
+
+    async fn next_message(&self, agent: Uuid, sandbox: Uuid) -> Uuid {
+        self.finish_turns(agent).await;
+        sqlx::query("UPDATE sandboxes SET lifecycle_lease_until = NULL WHERE id = $1")
+            .bind(sandbox)
+            .execute(self.h.pool())
+            .await
+            .unwrap();
+        self.turn(agent).await
+    }
+
+    /// An agent whose computer ran on `c`, which was then lost.
+    async fn ran_then_lost(&self, c: &Computer, handle: &str) -> (Uuid, Uuid, Uuid) {
+        let agent = self.agent_with_turn(handle).await;
+        let (sandbox, boot) = self.claimed_by(c).await;
+        self.says_running(c, sandbox, boot).await;
+        let turn = self.lose(c, agent, sandbox, boot).await;
+        (agent, sandbox, turn)
+    }
+
+    /// `computer.waiting_for_runner` of the agent, as an admin's dashboard reads it.
+    async fn waiting_for_runner(&self, agent: Uuid) -> bool {
+        let admin = self
+            .h
+            .user(&format!("viewer-{}@x.io", Uuid::new_v4()), true)
+            .await;
+        self.h.member(self.org, admin, "member", "active").await;
+        self.h.bind_ws(self.ws, admin, "owner").await;
+        let (_, sess) = self.h.good_session(admin).await;
+        let c = cookie(&sess);
+        let (s, _, v) = self
+            .h
+            .send(
+                Method::GET,
+                &format!("/v1/agents/{agent}/sandbox"),
+                &[("cookie", &c)],
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["computer"]["waiting_for_runner"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("no waiting_for_runner in {v}"))
+    }
+}
+
+/// A Podman volume cannot leave its host: only the runner that holds the home gets the start,
+/// also after that runner was lost and its pin on the sandbox cleared.
+#[tokio::test]
+async fn a_podman_home_is_claimed_only_by_the_runner_that_holds_it() {
+    let r = rig().await;
+    let mut a = r.computer("host-a", "podman", None).await;
+    let (_, sandbox, _) = r.ran_then_lost(&a, "podman-home").await;
+    let b = r.computer("host-b", "podman", None).await;
+    // Nor a Kubernetes runner: it cannot see the volume either.
+    let k = r.computer("cluster", "kubernetes", Some(HERE)).await;
+
+    assert!(r.start_for(&b).await.is_none(), "another Podman host");
+    assert!(r.start_for(&k).await.is_none(), "another backend");
+
+    r.join(&mut a, "podman", None).await;
+    assert_eq!(r.claimed_by(&a).await.0, sandbox);
+}
+
+/// A Kubernetes home moves to any runner that sees the same namespace of the same cluster, and to
+/// no other: one that reports another place, or none (an older runner), never gets the start.
+#[tokio::test]
+async fn a_kubernetes_home_moves_only_within_its_namespace_and_cluster() {
+    let r = rig().await;
+    let mut a = r.computer("k8s-a", "kubernetes", Some(HERE)).await;
+    let (agent, sandbox, _) = r.ran_then_lost(&a, "k8s-home").await;
+    let far = r.computer("k8s-far", "kubernetes", Some(ELSEWHERE)).await;
+    let old = r.computer("k8s-old", "kubernetes", None).await;
+    let podman = r.computer("a-host", "podman", None).await;
+    for (who, c) in [("far", &far), ("older", &old), ("podman", &podman)] {
+        assert!(r.start_for(c).await.is_none(), "{who}");
+    }
+    // The holder itself, moved to another namespace, does not see the home either.
+    r.join(&mut a, "kubernetes", Some(ELSEWHERE)).await;
+    assert!(r.start_for(&a).await.is_none(), "the holder, moved away");
+
+    let b = r.computer("k8s-b", "kubernetes", Some(HERE)).await;
+    let (claimed, boot) = r.claimed_by(&b).await;
+    assert_eq!(claimed, sandbox);
+    r.says_running(&b, sandbox, boot).await;
+    let (holder, location): (Uuid, String) =
+        sqlx::query_as("SELECT home_runner_id, home_location FROM sandboxes WHERE id = $1")
+            .bind(sandbox)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+    assert_eq!((holder, location.as_str()), (b.id, HERE));
+    assert!(!r.waiting_for_runner(agent).await);
+}
+
+/// A runner that does not report where its homes are keeps the ones it holds. Once it does, they
+/// can move to the other runners of that place.
+#[tokio::test]
+async fn a_home_with_no_known_place_stays_until_its_runner_reports_one() {
+    let r = rig().await;
+    let mut a = r.computer("k8s-a", "kubernetes", None).await;
+    let (agent, sandbox, _) = r.ran_then_lost(&a, "unknown-place").await;
+    let b = r.computer("k8s-b", "kubernetes", Some(HERE)).await;
+    assert!(
+        r.start_for(&b).await.is_none(),
+        "the place is not known yet"
+    );
+
+    // The holder is upgraded, then lost again before it takes the start.
+    r.join(&mut a, "kubernetes", Some(HERE)).await;
+    r.silence(&a).await;
+    r.next_message(agent, sandbox).await;
+    assert_eq!(r.claimed_by(&b).await.0, sandbox);
+}
+
+/// A start that never ran left nothing worth keeping: any runner takes the next one.
+#[tokio::test]
+async fn a_sandbox_that_never_ran_is_not_tied_to_a_runner() {
+    let r = rig().await;
+    let a = r.computer("host-a", "podman", None).await;
+    let agent = r.agent_with_turn("never-ran").await;
+    let (sandbox, boot) = r.claimed_by(&a).await;
+    r.lose(&a, agent, sandbox, boot).await;
+    let b = r.computer("host-b", "podman", None).await;
+    assert_eq!(r.claimed_by(&b).await.0, sandbox);
+}
+
+/// While the only runners that can reach the home are down the agent waits, and says so: in the
+/// computer view and, once the turn's deadline passes, as the turn's reason, with another runner
+/// live all along.
+#[tokio::test]
+async fn an_agent_waiting_for_its_runner_says_why() {
+    let r = rig().await;
+    let mut a = r.computer("host-a", "podman", None).await;
+    let (agent, sandbox, turn) = r.ran_then_lost(&a, "waits").await;
+    let b = r.computer("host-b", "podman", None).await;
+    assert!(r.start_for(&b).await.is_none());
+    assert!(r.waiting_for_runner(agent).await);
+
+    for state in ["failed", "stopped"] {
+        sqlx::query(
+            "UPDATE sandboxes SET state = $2,
+                 failure_code = CASE WHEN $2 = 'failed' THEN 'runner_unavailable' END
+             WHERE id = $1",
+        )
+        .bind(sandbox)
+        .bind(state)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE turns SET status = 'queued', error_code = NULL, error_message = NULL,
+                 created_at = now() - interval '301 seconds' WHERE id = $1",
+        )
+        .bind(turn)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+        assert_eq!(sweep(&r).await.turns_failed, 1, "{state}");
+        let (status, code, message) = turn_error(&r, turn).await;
+        assert_eq!(
+            (status.as_str(), code.as_deref()),
+            ("failed", Some("runner_unavailable")),
+            "{state}"
+        );
+        let message = message.unwrap();
+        assert!(
+            message.starts_with("Waiting for its computer to come back"),
+            "{state}: {message}"
+        );
+    }
+
+    r.join(&mut a, "podman", None).await;
+    assert!(!r.waiting_for_runner(agent).await, "its runner is back");
+}
+
+/// The upgrade records the home of every sandbox that has run and still names its runner. One
+/// that never ran, or whose runner is no longer named, is left unrestricted.
+#[tokio::test]
+async fn the_migration_records_the_holder_of_every_home_in_use() {
+    let r = rig().await;
+    let a = r.computer("host-a", "podman", None).await;
+    let mut sandboxes = vec![];
+    for handle in ["ran", "never", "unnamed"] {
+        r.agent_with_turn(handle).await;
+        sandboxes.push(r.claimed_by(&a).await);
+    }
+    for i in [0, 2] {
+        r.says_running(&a, sandboxes[i].0, sandboxes[i].1).await;
+    }
+    sqlx::query("UPDATE sandboxes SET home_backend = NULL, home_runner_id = NULL")
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sandboxes SET runner_id = NULL WHERE id = $1")
+        .bind(sandboxes[2].0)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+
+    let migration = include_str!(
+        "../../../../crates/aurora-db/migrations/20261201000299_sandbox_home_placement.sql"
+    );
+    let (_, backfill) = migration.split_once("-- Backfill.").unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("-- {backfill}")))
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+
+    for (i, want) in [(0, Some(a.id)), (1, None), (2, None)] {
+        let got: (Option<String>, Option<Uuid>) =
+            sqlx::query_as("SELECT home_backend, home_runner_id FROM sandboxes WHERE id = $1")
+                .bind(sandboxes[i].0)
+                .fetch_one(r.h.pool())
+                .await
+                .unwrap();
+        assert_eq!(got, (want.map(|_| "podman".to_owned()), want), "{i}");
+    }
 }

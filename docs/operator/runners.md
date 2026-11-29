@@ -228,6 +228,40 @@ or its own Podman daemon. A copy of a database has the same sandbox ids and home
 original: in a shared namespace it mounts the original's home volumes, and deleting an agent in
 the copy deletes the original's volume.
 
+### Homes that wait
+
+When a runner is lost, its agents keep their home volumes. On **Kubernetes**, another runner takes
+an agent over if it registers the same sandbox namespace of the same cluster (the runner needs `get`
+on that Namespace; the chart grants it, and without it a runner logs "cannot read the sandbox
+namespace" and keeps only its own agents). It deletes any Pod the old runner left before it starts
+its own; a Pod on an unreachable node stays `Terminating` and the start keeps failing until the node
+returns or you remove the node or the Pod. A **Podman** volume cannot leave its host. While no
+connected runner can reach an agent's home, the dashboard says "Waiting for its computer to come
+back" and its messages fail with the same words after the usual deadline.
+
+Bring the runner back where you can. **If it never will**, you can let one agent start on another
+computer **with an empty home**. This is a deliberate loss of its files: there is no button for it
+yet, and nothing records it for you, so note what you did. The old volume is not deleted.
+
+```sql
+-- One agent; only while its computer is down.
+UPDATE sandboxes SET home_backend = NULL, home_location = NULL, home_runner_id = NULL,
+       runner_id = NULL, owner_replica_id = NULL, lifecycle_lease_until = NULL
+ WHERE agent_id = '<agent id>' AND state IN ('stopped', 'failed');
+```
+
+To see who waits for which runner:
+
+```sql
+SELECT s.agent_id, s.state, s.home_backend, s.home_location, r.name AS holder
+  FROM sandboxes s LEFT JOIN runners r ON r.id = s.home_runner_id
+ WHERE s.home_backend IS NOT NULL AND s.state IN ('stopped', 'failed');
+```
+
+**A new namespace or cluster has a new uid**, also under the old namespace name. After you move the
+home volumes there, tell the database where they are now (see
+[backups.md §Restore order](backups.md#restore-order)).
+
 ### Volumes cleanup no longer sees
 
 A home volume whose agent was deleted **while its label held an old hash** (before this

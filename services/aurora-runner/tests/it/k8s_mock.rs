@@ -71,6 +71,14 @@ struct State {
     /// (FIX-094) Fault injection: `(kind, method, named)` → the next `n` such requests answer
     /// `status` (5xx) instead of being served; `named` is a GET of one object (vs a list).
     faults: BTreeMap<(String, String, bool), (usize, u16)>,
+    /// Every create and delete in order: `(op, kind, name)`.
+    log: Vec<(&'static str, String, String)>,
+    /// Pods whose delete is accepted but which stay (`Terminating` on a node that is gone).
+    stuck: Vec<String>,
+    /// Objects another creator makes at the moment the next Pod is created.
+    beside_next_pod: Vec<(String, String, Value)>,
+    /// The sandbox namespace's uid; `None` answers 403 (a Role without `get` on it).
+    namespace_uid: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -168,6 +176,18 @@ impl Fake {
 
     fn handle(&self, method: Method, path: &str, query: &str, body: Vec<u8>) -> Response<Body> {
         let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+        if let ["api", "v1", "namespaces", ns] = segs.as_slice() {
+            assert_eq!(*ns, NS, "only the sandbox namespace is read");
+            assert_eq!(method, Method::GET);
+            return match &self.0.lock().unwrap().namespace_uid {
+                Some(uid) => json_body(
+                    200,
+                    &json!({"apiVersion": "v1", "kind": "Namespace",
+                            "metadata": {"name": ns, "uid": uid}}),
+                ),
+                None => status_body(403, "Forbidden", "namespaces is forbidden"),
+            };
+        }
         // /api/v1/namespaces/{ns}/{kind}[/{name}]
         let ["api", "v1", "namespaces", ns, kind, rest @ ..] = segs.as_slice() else {
             return status_body(404, "NotFound", "unknown path");
@@ -299,17 +319,28 @@ impl Fake {
                 }
                 o["metadata"]["creationTimestamp"] = json!("2026-01-01T00:00:00Z");
                 o["metadata"]["uid"] = json!(Uuid::new_v4().to_string());
-                st.creates.push((kind.to_string(), name));
+                st.creates.push((kind.to_string(), name.clone()));
+                st.log.push(("create", kind.to_string(), name));
                 st.objects.insert(key, o.clone());
+                if *kind == "pods" {
+                    for (k, n, v) in std::mem::take(&mut st.beside_next_pod) {
+                        st.objects.insert((k, n), v);
+                    }
+                }
                 json_body(201, &o)
             }
             (Method::DELETE, [name]) => {
                 let grace = serde_json::from_slice::<Value>(&body)
                     .ok()
                     .and_then(|v| v["gracePeriodSeconds"].as_u64());
+                if st.stuck.iter().any(|s| s == name) {
+                    let o = st.objects[&(kind.to_string(), name.to_string())].clone();
+                    return json_body(200, &o);
+                }
                 match st.objects.remove(&(kind.to_string(), name.to_string())) {
                     Some(o) => {
                         st.deletes.push((kind.to_string(), name.to_string(), grace));
+                        st.log.push(("delete", kind.to_string(), name.to_string()));
                         json_body(200, &o)
                     }
                     None => status_body(404, "NotFound", "not found"),
@@ -1432,6 +1463,274 @@ fn settings_come_from_config() {
     let bad = runner_config("tolerations = [{ key = 5 }]");
     let err = KubernetesSettings::from_config(&bad).unwrap_err();
     assert!(err.contains("runner.k8s.tolerations[0]"), "{err}");
+}
+
+// ------------------------------------------------- an agent that moves to another runner
+
+/// A start of `sandbox` placed on `runner`.
+fn request_on(runner: Uuid, sandbox: Uuid, boot: Uuid) -> StartRequest {
+    let mut r = request(sandbox, boot);
+    r.spec.labels = BTreeMap::from([("aurora.runner".into(), runner.to_string())]);
+    r
+}
+
+/// The Pod another creator would make for `boot` of `sandbox` on `runner`.
+fn foreign_pod(runner: Uuid, sandbox: Uuid, boot: Uuid) -> Value {
+    json!({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sbx-other", "labels": {
+        "aurora.managed": "true", "aurora.runner": runner.to_string(),
+        "aurora.sandbox": sandbox.to_string(), "aurora.boot": boot.to_string()}},
+        "spec": {"containers": [{"name": "sandbox", "image": "i"}]}})
+}
+
+const DATA_MARKER: &str = "aurora.test/data";
+
+/// Runner A runs the sandbox; its home gets a marker standing for the agent's files.
+async fn started_on_a(fake: &Fake, a: Uuid, sbx: Uuid) -> (String, Uuid) {
+    let boot = Uuid::now_v7();
+    let pod = backend(fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let home = format!("home-{sbx}");
+    let mut pvc = fake.get("persistentvolumeclaims", &home).unwrap();
+    pvc["metadata"]["annotations"] = json!({ DATA_MARKER: "kept" });
+    fake.put("persistentvolumeclaims", &home, pvc);
+    (pod, boot)
+}
+
+/// The namespace's claim quota is used up, so no claim can be created, the existing one's name
+/// included: quota admission answers before the name conflict. The home is found and used.
+#[tokio::test]
+async fn a_runner_taking_over_reuses_the_home_even_when_no_claim_can_be_created() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_pod, _) = started_on_a(&fake, a, sbx).await;
+    let home = format!("home-{sbx}");
+    let before = fake.0.lock().unwrap().log.len();
+    fake.fail_next("persistentvolumeclaims", "POST", false, 8, 403);
+
+    let b = rotated_backend(&fake, 4);
+    let req = request_on(b_id, sbx, Uuid::now_v7());
+    b.provision_home(sbx, &req.spec.home_ref, req.spec.home_gib)
+        .await
+        .unwrap();
+    let new_pod = b.start(&req, &Holds::default()).await.unwrap().0;
+
+    assert_eq!(
+        fake.names("persistentvolumeclaims"),
+        std::slice::from_ref(&home)
+    );
+    let pvc = fake.get("persistentvolumeclaims", &home).unwrap();
+    assert_eq!(pvc["metadata"]["annotations"][DATA_MARKER], "kept");
+    let pod = fake.get("pods", &new_pod).unwrap();
+    assert!(
+        serde_json::to_string(&pod).unwrap().contains(&home),
+        "the new Pod mounts the moved home"
+    );
+    let st = fake.0.lock().unwrap();
+    let after = &st.log[before..];
+    let at = |op: &str, kind: &str, name: &str| {
+        after
+            .iter()
+            .position(|(o, k, n)| *o == op && k == kind && n == name)
+    };
+    assert!(
+        at("delete", "pods", &old_pod).unwrap() < at("create", "pods", &new_pod).unwrap(),
+        "A's Pod is gone before B's exists: {after:?}"
+    );
+    assert!(
+        after.iter().all(|(_, k, _)| k != "persistentvolumeclaims"),
+        "the claim is neither created nor deleted: {after:?}"
+    );
+}
+
+/// A's Pod does not go (its node is unreachable): B's start fails, retryably, and no second Pod
+/// of the sandbox is ever created.
+#[tokio::test(start_paused = true)]
+async fn if_the_old_pod_does_not_go_no_second_pod_is_started() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_pod, _) = started_on_a(&fake, a, sbx).await;
+    fake.0.lock().unwrap().stuck.push(old_pod.clone());
+    let began = tokio::time::Instant::now();
+
+    let err = rotated_backend(&fake, 4)
+        .start(&request_on(b_id, sbx, Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("still terminating"), "{err}");
+    assert_eq!(err.reason_code(), "agent_start_failed");
+    assert!(began.elapsed() >= Duration::from_secs(60));
+    assert_eq!(fake.names("pods"), [old_pod]);
+    let st = fake.0.lock().unwrap();
+    assert_eq!(st.creates.iter().filter(|(k, _)| k == "pods").count(), 1);
+}
+
+/// A start that A received before it lost the sandbox runs late: B's newer boot is there. A
+/// leaves B's Pod and boot Secret alone and starts nothing.
+#[tokio::test]
+async fn a_late_start_never_removes_a_newer_boot_of_another_runner() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let b_pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&b_pod));
+    assert_eq!(fake.names("secrets"), [format!("boot-{new_boot}")]);
+    let err = res.unwrap_err().to_string();
+    assert!(err.contains("newer boot"), "{err}");
+}
+
+/// The same when only B's boot Secret exists yet (B has not created its Pod).
+#[tokio::test]
+async fn a_late_start_leaves_a_newer_boot_secret_alone() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let name = format!("boot-{new_boot}");
+    fake.put(
+        "secrets",
+        &name,
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "labels": {
+            "aurora.runner": b_id.to_string(), "aurora.sandbox": sbx.to_string(),
+            "aurora.boot": new_boot.to_string()}}}),
+    );
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("secrets"), [name]);
+    assert!(fake.names("pods").is_empty());
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// A waits for room in the namespace while B takes the sandbox over: A creates no Pod.
+#[tokio::test]
+async fn a_start_waiting_for_room_gives_up_when_another_runner_takes_over() {
+    let fake = Fake::with(Behaviour::QuotaFor(usize::MAX));
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let waiting = backend(&fake, 4, Duration::from_secs(30));
+    let task = tokio::spawn(async move {
+        waiting
+            .start(&request_on(a, sbx, old_boot), &Holds::default())
+            .await
+    });
+    while fake.0.lock().unwrap().quota_hits == 0 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    fake.put("pods", "sbx-other", foreign_pod(b_id, sbx, new_boot));
+    fake.0.lock().unwrap().behaviour = Some(Behaviour::Run);
+
+    let res = task.await.unwrap();
+
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// An older Pod can appear after the first look, from a late start of the old runner that was
+/// already past its own checks: the new runner removes it before it creates its Pod.
+#[tokio::test]
+async fn an_older_pod_that_appears_during_the_start_is_removed_before_the_new_one() {
+    let fake = Fake::with(Behaviour::QuotaFor(usize::MAX));
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let waiting = backend(&fake, 4, Duration::from_secs(30));
+    let task = tokio::spawn(async move {
+        waiting
+            .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+            .await
+    });
+    while fake.0.lock().unwrap().quota_hits == 0 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    fake.put("pods", "sbx-other", foreign_pod(a, sbx, old_boot));
+    fake.0.lock().unwrap().behaviour = Some(Behaviour::Run);
+
+    let new_pod = task.await.unwrap().unwrap().0;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&new_pod));
+    let st = fake.0.lock().unwrap();
+    let at = |op: &str, name: &str| st.log.iter().position(|(o, _, n)| *o == op && n == name);
+    assert!(at("delete", "sbx-other").unwrap() < at("create", &new_pod).unwrap());
+}
+
+/// Both create at the same moment: the one with the older boot sees the other's Pod right after
+/// creating its own, and removes only its own.
+#[tokio::test]
+async fn the_older_of_two_concurrent_creators_removes_its_own_pod() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    fake.0.lock().unwrap().beside_next_pod.push((
+        "pods".into(),
+        "sbx-other".into(),
+        foreign_pod(b_id, sbx, new_boot),
+    ));
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+    assert!(fake.names("secrets").is_empty(), "A's own boot Secret goes");
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// A comes back after B took the sandbox over and A's own Pod is still there: the API no longer
+/// assigns it the sandbox, so reconcile removes that Pod and its Secret. B's Pod and the home
+/// stay, whichever runner's token the home still carries.
+#[tokio::test]
+async fn a_returning_runner_removes_only_its_own_stale_pod() {
+    let fake = Fake::with(Behaviour::Run);
+    // `pass` reconciles as the runner with the nil id.
+    let (a, b_id, sbx) = (Uuid::nil(), Uuid::new_v4(), Uuid::now_v7());
+    let (a_pod, a_boot) = started_on_a(&fake, a, sbx).await;
+    let mut b_pod = foreign_pod(b_id, sbx, Uuid::now_v7());
+    b_pod["metadata"]["labels"]["aurora.installation"] = json!(NEW_INSTALLATION);
+    fake.put("pods", "sbx-other", b_pod);
+    let home = format!("home-{sbx}");
+    let home_before = fake.get("persistentvolumeclaims", &home).unwrap();
+
+    let out = pass(
+        &backend(&fake, 4, Duration::ZERO),
+        OLD_INSTALLATION,
+        &[],
+        json!({ "known": [], "existing": [sbx] }),
+    )
+    .await;
+
+    assert!(out.adopted.is_empty(), "{out:?}");
+    assert_eq!(fake.names("pods"), ["sbx-other"], "{a_pod} is gone");
+    assert!(!fake.names("secrets").contains(&format!("boot-{a_boot}")));
+    assert_eq!(
+        fake.get("persistentvolumeclaims", &home).unwrap(),
+        home_before
+    );
+    assert!(fake.0.lock().unwrap().patches.is_empty());
+}
+
+/// The runner says which namespace of which cluster its home claims are in: the namespace's uid
+/// differs between clusters and between two lives of one namespace name. A Role that may not
+/// read it, or an API server that does not answer, yields nothing rather than a guess.
+#[tokio::test]
+async fn the_home_location_is_the_namespace_and_its_uid() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    assert_eq!(b.home_location().await, None, "refused");
+    fake.0.lock().unwrap().namespace_uid = Some("6f1c2a9e-uid".into());
+    assert_eq!(b.home_location().await.as_deref(), Some("sbx/6f1c2a9e-uid"));
 }
 
 #[tokio::test]

@@ -163,6 +163,12 @@ pub trait Backend: Send + Sync {
     async fn image_harnesses(&self, _image: &str) -> Option<Vec<HarnessId>> {
         None
     }
+    /// (C-1192, D-524) Where this runner's home claims are, as `<namespace>/<namespace uid>`,
+    /// read once when the runner registers. `None`: the backend's homes do not leave their
+    /// host, or the place cannot be read (it then keeps only the homes it already holds).
+    async fn home_location(&self) -> Option<String> {
+        None
+    }
     /// Idempotent.
     async fn provision_home(
         &self,

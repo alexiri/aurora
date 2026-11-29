@@ -597,6 +597,7 @@ impl Backend for PodmanBackend {
             terminal: false,
             files: false,
             ssh: false,
+            home_location: None,
         }
     }
 

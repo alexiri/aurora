@@ -70,6 +70,8 @@ export interface ComputerView {
   /** Seconds until the idle stop while on and idle; null otherwise (a hint). */
   sleeps_in_secs: number | null;
   started_at: string | null;
+  /** (D-524) Only a runner that is not connected can start it with the agent's files. */
+  waiting_for_runner: boolean;
 }
 export interface SandboxView {
   agent_id: string;

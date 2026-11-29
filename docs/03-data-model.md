@@ -1534,6 +1534,9 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | boot_id | uuid null | current/last boot |
 | container_ref | text null | |
 | home_ref | text null | |
+| home_backend | text null | (D-524, C-1192; migration `20261201000299`) the backend of the home, recorded when a boot reports `running`; null = no home worth keeping is known and any runner may start the sandbox (`11 §Homes`). The migration records it, with `home_runner_id`, for every sandbox that had run and still named its runner |
+| home_location | text null | (D-524) `kubernetes` only: the holder's registered `<namespace>/<namespace uid>`; null = not known, so only the holder may start it |
+| home_runner_id | uuid null | (D-524) the runner of the last boot that ran. **No FK**: removing a runner must not make its homes look like nobody's. Kept when `runner_id` is cleared (`runner_gone`) |
 | bootstrap_token_hash | bytea null | `aup_`; single use |
 | bootstrap_used_at | timestamptz null | |
 | channel_held_at | timestamptz null | the first `channel/hold` of the current boot; NULL until the supervisor's channel was admitted, reset by every new boot. A bootstrap token may be re-presented (idempotent claim) while it is NULL, then it is spent (FIX-094, SEC-25) |

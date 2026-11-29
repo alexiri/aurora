@@ -148,6 +148,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
                 quiet_secs: 0,
                 idle_stop_after_secs: idle,
                 started_at: None,
+                waiting_for_runner: false,
             }),
             agent_id: agent,
             state: "unprovisioned".into(),
@@ -251,6 +252,7 @@ async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> 
         quiet_secs: r.quiet_secs,
         idle_stop_after_secs: idle,
         started_at: r.started_at,
+        waiting_for_runner: r.waiting_for_runner,
     });
     Ok(SandboxView {
         computer,

@@ -9451,6 +9451,11 @@ export interface components {
              * @description `SandboxView.started_at` ("Started 23:55 · on").
              */
             started_at?: string | null;
+            /**
+             * @description (C-1192, D-524) The computer is down and only a runner that is not connected can start it
+             *     with the agent's files: "Waiting for its computer to come back".
+             */
+            waiting_for_runner: boolean;
             /** @description `off` | `starting` | `on` | `stopping` | `failed` (D-412). */
             word: string;
             /** @description `keep_awake_reasons` contains `turn` or `process`. */

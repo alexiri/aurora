@@ -23,6 +23,10 @@ describe("agentStateOf", () => {
     expect(agentStateOf({ ...base, computer: asleep })).toEqual({ word: "Asleep", tone: "idle" });
     expect(agentStateOf({ ...base, computer: on })).toEqual({ word: "Ready", tone: "ok" });
   });
+  it("an agent waiting for its computer to come back cannot answer: it is not Asleep (D-524)", () => {
+    const waiting = { word: "off", ready: false, working: false, asleep: true, waiting_for_runner: true };
+    expect(agentStateOf({ ...base, computer: waiting })).toEqual({ word: "Can't answer", tone: "fail" });
+  });
   it("is Working while the computer reports a turn or a process", () => {
     expect(agentStateOf({ ...base, computer: { ...on, working: true } }).word).toBe("Working");
   });

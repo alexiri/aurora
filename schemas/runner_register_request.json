@@ -88,6 +88,13 @@
         "home_durability": {
           "$ref": "#/$defs/HomeDurability"
         },
+        "home_location": {
+          "description": "(C-1192, D-524) Kubernetes: the sandbox namespace and its uid (`<name>/<uid>`), which says\nwhich home claims this runner can see. A start for a sandbox with a home elsewhere never\ngoes to it. Absent from older runners, from other backends and from a runner that may not\nread its namespace: it then keeps only the homes it already holds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "image": {
           "description": "The sandbox image this runner starts (`runner.image`); the single source of truth the\nAPI reports in `SandboxView.image`. Absent from older runners.",
           "type": [

@@ -100,6 +100,17 @@ Restore in this order. It is a generic order. It is not a tested runbook.
    means the keyring is wrong.
 8. Restore home volumes for the agents you need, and start them from the dashboard.
 
+**Kubernetes, into another cluster or a new sandbox namespace:** the database records where each home
+is (`<namespace>/<namespace uid>`), and a namespace made anew has a new uid, so every agent that had
+run shows "Waiting for its computer to come back". Once the volumes are restored there (or you accept
+that an agent without one starts on an empty home), set the new place, which is in the new runner's
+registration:
+
+```sql
+SELECT name, capabilities->>'home_location' FROM runners;
+UPDATE sandboxes SET home_location = '<new namespace/uid>' WHERE home_location = '<old namespace/uid>';
+```
+
 **A restored copy that runs beside the original** (a staging install made from production data,
 or a rehearsal restore) **needs its own sandbox namespace** (`runner.k8s.namespace`), or its own
 Podman daemon. The copy has the same sandbox ids and home volume names, so in a shared namespace

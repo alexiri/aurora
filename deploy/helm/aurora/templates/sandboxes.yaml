@@ -63,6 +63,12 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, list, delete]
+  # The uid of this one namespace: it tells the control plane which home claims the runner can see, so
+  # that an agent moves only to a runner that sees its home. A Role grants a namespace's own object.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ $ns }}]
+    verbs: [get]
   # FIX-025 (D-158): read-only, the pods' and home claims' Warning events attached to a start failure.
   - apiGroups: [""]
     resources: [events]

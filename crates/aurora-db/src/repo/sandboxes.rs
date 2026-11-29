@@ -35,11 +35,40 @@ const DUE_SCHEDULE: &str = "EXISTS (SELECT 1 FROM schedules sc WHERE sc.agent_id
         AND sc.enabled AND sc.next_fire_at <= now()
         AND (sc.fire_lease_until IS NULL OR sc.fire_lease_until < now()))";
 
+/// (D-524, C-1192) Whether the `runners` row `{r}` can reach the home of sandbox `s`, which has
+/// one recorded. Kubernetes: the same `home_location` (namespace and cluster); where either side
+/// does not say, only the runner that holds the home. Any other backend: a volume stays on its
+/// host, so only the runner that holds it.
+fn reaches_home(r: &str) -> String {
+    format!(
+        "(s.home_backend = {r}.backend
+          AND CASE WHEN s.home_backend = 'kubernetes' AND s.home_location IS NOT NULL
+                        AND {r}.capabilities->>'home_location' IS NOT NULL
+                   THEN s.home_location = {r}.capabilities->>'home_location'
+                   ELSE coalesce(s.home_runner_id = {r}.id, false) END)"
+    )
+}
+
+/// (D-524) Sandbox `s` is down with a home on record, and no connected runner may start it and
+/// reach that home: the agent waits. `{online}` is the placeholder of the replica online window.
+pub(crate) fn waits_for_runner(online: &str) -> String {
+    format!(
+        "(s.home_backend IS NOT NULL AND s.state IN ('unprovisioned','stopped','failed')
+          AND NOT EXISTS (SELECT 1 FROM runners hr
+              JOIN runner_replicas hp ON hp.runner_id = hr.id AND hp.retired_at IS NULL
+                  AND hp.last_seen_at > now() - make_interval(secs => {online})
+              WHERE (s.runner_id IS NULL OR s.runner_id = hr.id) AND {reaches}))",
+        reaches = reaches_home("hr"),
+    )
+}
+
 /// Sandbox rows that must exist and may be (re)started by `$1` runner / `$2` replica;
 /// `$3` is the default harness id.
 fn start_eligible() -> String {
     format!(
         "a.kind = 'hosted' AND (s.runner_id IS NULL OR s.runner_id = $1)
+         AND (s.home_backend IS NULL
+              OR EXISTS (SELECT 1 FROM runners hr WHERE hr.id = $1 AND {reaches}))
          AND (s.owner_replica_id IS NULL OR s.owner_replica_id = $2)
          AND (s.lifecycle_lease_until IS NULL OR s.lifecycle_lease_until < now())
          AND (s.state IN ('unprovisioned','stopped','starting')
@@ -53,6 +82,7 @@ fn start_eligible() -> String {
          AND ({ACTIVE_TURN} OR {DUE_SCHEDULE} OR {PREVIEW_DEMAND} OR {TERMINAL_DEMAND})
          AND NOT {frozen}
          AND coalesce((SELECT capabilities->'harnesses' FROM runners WHERE id = $1) ? coalesce(a.harness, $3), false)",
+        reaches = reaches_home("hr"),
         // (phase 2, RFE-006) Due-work arm 3 skips effectively frozen agents.
         frozen = super::freeze::frozen_agent_sql("a.id"),
         // (P4-PRV-1, D-145) a preview request found the sandbox stopped: the demand
@@ -976,6 +1006,44 @@ pub async fn agent_start_failures(
     .await?)
 }
 
+/// (D-524) A boot that runs is on its home, which from now on holds the agent's files: records
+/// where it is, from what its runner registered. The holder keeps a known location when it
+/// stops saying one.
+async fn record_home(conn: &mut PgConnection, sandbox: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE sandboxes s SET home_backend = r.backend,
+             home_location = CASE
+                 WHEN r.backend <> 'kubernetes' THEN NULL
+                 WHEN s.home_runner_id = r.id
+                     THEN coalesce(r.capabilities->>'home_location', s.home_location)
+                 ELSE r.capabilities->>'home_location' END,
+             home_runner_id = r.id
+         FROM runners r WHERE s.id = $1 AND r.id = s.runner_id AND r.backend IS NOT NULL",
+    )
+    .bind(sandbox)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// (D-524) A Kubernetes runner that now says where its homes are: fills it in for the homes it
+/// holds with no location on record (made before it said one).
+pub async fn backfill_home_location(
+    conn: &mut PgConnection,
+    runner: Uuid,
+    location: &str,
+) -> Result<u64, DbError> {
+    Ok(sqlx::query(
+        "UPDATE sandboxes SET home_location = $2
+         WHERE home_runner_id = $1 AND home_backend = 'kubernetes' AND home_location IS NULL",
+    )
+    .bind(runner)
+    .bind(location)
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
 /// `(state, boot, owner, agent, stop_reason, start_failures, failure_code)`.
 type StatusRow = (
     String,
@@ -1076,6 +1144,7 @@ pub async fn apply_status(
                 .bind(u.message)
                 .execute(&mut *conn)
                 .await?;
+                record_home(conn, sandbox).await?;
                 sqlx::query(
                     "INSERT INTO runtime_intervals (id, org_id, workspace_id, agent_id, sandbox_id, boot_id, started_at)
                      SELECT $1, a.org_id, a.workspace_id, a.id, $2, $3, now() FROM agents a WHERE a.id = $4

@@ -21,10 +21,10 @@ const RESTART_NOT_APPLICABLE = new Set(["stopping", "stopped", "unprovisioned"])
  * (P5-REFINE-15, D-412) The computer in words. The API's `computer` (C-1059) when it is there; otherwise derived from
  * `state` (`running`→on, `starting`→starting, `stopping`→stopping, `failed`→failed, `stopped`/`unprovisioned`→off).
  */
-export function computerOf(v: SandboxView): Pick<ComputerView, "word" | "sleeps_in_secs" | "phase" | "started_at"> {
+export function computerOf(v: SandboxView): Pick<ComputerView, "word" | "sleeps_in_secs" | "phase" | "started_at" | "waiting_for_runner"> {
   if (v.computer) return v.computer;
   const word = v.state === "running" ? "on" : v.state === "starting" ? "starting" : v.state === "stopping" ? "stopping" : v.state === "failed" ? "failed" : "off";
-  return { word, sleeps_in_secs: null, phase: null, started_at: v.started_at };
+  return { word, sleeps_in_secs: null, phase: null, started_at: v.started_at, waiting_for_runner: false };
 }
 
 /** "20 s" under a minute and a half, else in minutes ("5 minutes"). */
@@ -71,6 +71,8 @@ export function ComputerStateLine({ agentId, agentName, frozen = false }: { agen
   if (!v || !c) return null;
   const name = agentName ?? "The agent";
   const word = c.word;
+  // (D-524) Its files are on a runner that is not connected: no start can happen until that one is back.
+  const waiting = c.waiting_for_runner === true;
   const asleep = word === "off" || word === "stopping";
   const wakePending = wake.isPending || (wake.isSuccess && asleep);
   // (FIX-049, C-626) Restart is disabled where it would answer 409, and on a failed computer of a frozen agent (423).
@@ -80,22 +82,22 @@ export function ComputerStateLine({ agentId, agentName, frozen = false }: { agen
   // (P5-REFINE-20 #13, computer-13) The countdown is a hint (the stop arm decides): once it reaches 0 and the computer is still
   // on, the line falls back to the rule ("sleeps after 20 min of quiet"), never a "sleeps in 0 s" that stays.
   const idleNow = word === "on" && countdown !== null && countdown > 0;
-  const reason = word === "failed" ? `${errorCopy(v.failure_code).message} ${v.failure_message ?? ""}`.trim() : null;
+  const reason = word === "failed" && !waiting ?`${errorCopy(v.failure_code).message} ${v.failure_message ?? ""}`.trim() : null;
   return (
     <section aria-label="Computer state" className="space-y-2" data-testid="computer-state-line">
       <StatusLine
-        tone={TONE[word]}
+        tone={waiting ? "attention" : TONE[word]}
         className="text-base"
         data-testid="computer-state"
         action={
           <span className="flex flex-wrap items-center gap-2">
-            {word === "failed" && !frozen ? (
+            {word === "failed" && !frozen && !waiting ? (
               <Button size="sm" disabled={retry.isPending || !v.retryable} onClick={() => retry.mutate(undefined)}>
                 {retry.isPending || !v.retryable ? "Start in flight…" : "Try again"}
               </Button>
             ) : null}
             <Altitude id="computer.actions" level="setup">
-              {asleep && word === "off" && !frozen ? (
+              {asleep && word === "off" && !frozen && !waiting ? (
                 <Button size="sm" disabled={wakePending} onClick={() => wake.mutate(undefined)}>
                   {wakePending ? "Waking…" : "Wake it now"}
                 </Button>
@@ -120,7 +122,9 @@ export function ComputerStateLine({ agentId, agentName, frozen = false }: { agen
         }
       >
         <span data-testid="computer-state-words">
-        {word === "on" ? (
+        {waiting ? (
+          "Waiting for its computer to come back"
+        ) : word === "on" ? (
           <>
             {name}&apos;s computer is <strong className="font-semibold text-ink">{label(COMPUTER_WORD, word).toLowerCase()}</strong>
             {idleNow ? ` · sleeps in ${shortWords(countdown)} when idle` : after ? ` · ${after}` : ""}

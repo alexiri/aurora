@@ -42,6 +42,7 @@ struct State {
     active: HashMap<Uuid, usize>,
     max_active: HashMap<Uuid, usize>,
     events: Vec<String>,
+    home_location: Option<String>,
 }
 
 pub struct FakeBackend {
@@ -96,6 +97,11 @@ impl FakeBackend {
             s.start_delay = start;
             s.stop_delay = stop;
         });
+    }
+
+    /// What `home_location` answers.
+    pub fn set_home_location(&self, location: &str) {
+        self.with(|s| s.home_location = Some(location.to_owned()));
     }
 
     /// The next `start` fails with `err`.
@@ -198,7 +204,12 @@ impl Backend for FakeBackend {
             terminal: false,
             files: false,
             ssh: false,
+            home_location: None,
         }
+    }
+
+    async fn home_location(&self) -> Option<String> {
+        self.with(|s| s.home_location.clone())
     }
 
     async fn provision_home(

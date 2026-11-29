@@ -3327,6 +3327,23 @@ Rule: `11 §Reconcile and orphan reaping`, `16 §W5`, `17` (SEC-179). No migrati
   keeps its old rule. `schemas/runner_sandboxes_check_response.json` is regenerated. `existing` tells a runner whether an id it
   already holds exists anywhere (it can learn nothing about ids it does not know; ids are UUIDv7).
 
+## FIX-306: an agent that moves to another runner keeps its home (D-524)
+
+Rule: `11 §Homes`, `16 §W5`, `17` (SEC-180). Migration `20261201000299`.
+
+- C-1192 **A runner says where its homes are, and the computer says when the agent waits.**
+  - `POST /v1/runner/register`: `RunnerCapabilities` gains optional `home_location: string` (≤ 255 characters, above → 400
+    `invalid_request`), `<sandbox namespace>/<namespace uid>` of a Kubernetes runner. `schemas/runner_register_request.json` is
+    regenerated. Absent from older runners, other backends and a runner that may not read its namespace. A newer runner against
+    an older API: the field is ignored (the old behaviour). An older runner against this API gets a start for a recorded home
+    only when it is that home's holder.
+  - `POST /v1/runner/work`: a `sandbox.start` for a sandbox with a recorded home goes only to a runner that reaches it
+    (`11 §Homes`). No shape change.
+  - `SandboxView.computer` (C-1059) gains `waiting_for_runner: boolean`, for every caller who can use the agent: the sandbox is
+    `unprovisioned`, `stopped` or `failed`, has a recorded home, and no connected runner may start it and reach that home.
+  - A queued turn past its deadline while that holds fails as `runner_unavailable` with a message that starts "Waiting for its
+    computer to come back". A `failed` sandbox with another failure code keeps its own reason.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

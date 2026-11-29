@@ -45,9 +45,9 @@ step, and lifecycle reports are **fenced** on `(sandbox_id, boot_id, owner_repli
 supervisor socket; socket-bound work (deliver, steer, abort, send-now, home
 sync) is handed only to it.
 - **Placement**: a sandbox is bound to a runner (`sandboxes.runner_id`) at its
-first start (the polling runner with free capacity) and keeps it while its
-home is `resident` on that runner's substrate. Moving homes between runners is
-out of scope.
+first start (the polling runner with free capacity) and keeps it until that
+runner is given up as lost (`§Start readiness deadline`). The next start then goes
+only to a runner that reaches the agent's home (`§Homes`).
 
 ## The control channel (supervisor ↔ runner)
 
@@ -159,7 +159,9 @@ gVisor or Kata recommended), node selector and tolerations from config.
 `waiting_for_capacity`.
 - Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and
 PVCs, create/list/delete Secrets (no `get`, `watch`, `patch` or `update`) and
-read Events in the sandbox namespace; get Services in the core namespace.
+read Events in the sandbox namespace; `get` that one Namespace (`resourceNames`;
+its uid is part of the home location, `§Homes`); get Services in the core
+namespace.
 `patch` is used only to update `aurora.installation` (§Reconcile and orphan
 reaping). `list` on Secrets returns each Secret's data, so the runner's service
 account **can read every Secret in the sandbox namespace**; the runner's code
@@ -171,6 +173,60 @@ label (a `deletecollection` would answer with the objects too).
 In-memory; simulates homes, boots, crashes, capacity holds and image errors; the
 runner loop's tests and the API's due-work tests run against it with a scripted
 supervisor.
+
+### Homes
+
+An agent keeps its home when it moves to another runner (D-524, SEC-180). A runner
+that is given up as lost (`runner_gone`) loses its binding, not the home.
+
+**Where a home is** is recorded when a boot reports `running`: `home_backend` and
+`home_runner_id` (the runner of that boot) and, for Kubernetes, `home_location`,
+the runner's registered `<sandbox namespace>/<namespace uid>`. A start that never
+ran records nothing, and any runner may take the next one. The holder keeps a
+recorded location when it stops sending one. A Kubernetes runner that registers with
+a location fills it in for the homes it holds that have none.
+
+**Who may claim a sandbox with a recorded home** (the start arm, on top of the
+`runner_id` binding): a runner of the same backend and
+
+| Home | Runner that may start it |
+|---|---|
+| `kubernetes`, location recorded, runner reports one | the same location, holder or not |
+| `kubernetes`, either side has no location (an older runner, a Role without `get` on the namespace, a home recorded before) | the holder only |
+| `podman` and any other backend (a volume stays on its host) | the holder only |
+
+So a holder redeployed into another namespace or cluster is refused too. When no
+connected runner qualifies, the agent **waits**: its turns stay queued up to the
+usual deadline and then fail as `runner_unavailable` with "Waiting for its computer
+to come back: …", and `computer.waiting_for_runner` (C-1192) makes the dashboard say
+so. `home_runner_id` has no foreign key, so removing a runner leaves its Podman
+agents waiting. Starting such an agent on another computer **with an empty home** is
+an operator step (`operator/runners.md` §Homes that wait); there is no button for
+it yet.
+
+**Kubernetes: moving and fencing.** The claim `home-<sandbox_id>` in the shared
+sandbox namespace is the home, whichever runner made it. `provision_home` looks it
+up first and uses an existing one as it is (a full claim quota refuses a create
+before the name conflict shows); only a claim that never bound may be replaced
+(`runner.k8s.storage_class`). `ReadWriteOnce` is no fence, since a storage class may
+be `ReadWriteMany`, so the start enforces it:
+
+- Pods are listed by sandbox label alone, whichever runner or installation made
+  them. Every Pod of another boot is deleted and waited for (60 s); if one stays,
+  the start fails (`agent_start_failed`, retried with the backoff) and no Pod is
+  created. A Pod on an unreachable node stays `Terminating` until the cluster or an
+  operator removes it; the runner never force-deletes it.
+- A start can arrive late, after its runner lost the sandbox. A Pod or boot Secret
+  with **another `aurora.runner` and a newer boot id** (UUIDv7: made later by the
+  control plane) shows that: the start fails and deletes nothing of that boot.
+- The check runs again immediately before every create attempt (also after a wait
+  for capacity), where it removes any Pod that appeared meanwhile, and once more
+  after the create, where a runner that now sees a newer boot removes its own Pod.
+  Each start writes its boot Secret before these checks, so of two concurrent
+  creators one sees the other.
+
+Kubernetes has no atomic "create if no other Pod of this sandbox", so both Pods can
+exist for the moment between the second create and the removal that follows it.
 
 ## The boot document
 
@@ -762,6 +818,13 @@ API), **no home is destroyed**. A home without a sandbox id label is never
 destroyed. `ORPHAN_GRACE` and `log_only` apply as above.
 4. Report containers running without an expected boot (`stray`) so the API can
  fail/record them.
+
+**A returning runner** whose sandbox moved to another runner meanwhile (`§Homes`)
+finds it missing from its expected set (step 1, the API's answer that the sandbox is
+no longer its own). Step 2 removes its own stale Pod and boot Secret. It never
+restarts the sandbox, and it never adopts, changes or removes the home: homes go
+only with their agent, and adoption needs the sandbox in the expected set. The new
+holder adopts the claim's installation label as above.
 
 Two installations sharing a daemon or cluster never touch each other's objects
 (different fingerprints), **provided their databases are not copies of each other**.

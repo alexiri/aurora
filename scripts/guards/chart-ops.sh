@@ -83,6 +83,14 @@ for d in docs:
         bad = verbs.get("secrets", set()) & {"get", "watch", "patch", "update", "*"}
         if bad or "*" in verbs:
             fail("runner Role %s must not hold %s on secrets" % (d["metadata"]["name"], sorted(bad) or "wildcard resources"))
+# the runner reads the uid of its sandbox namespace (where its homes are): `get` on that one namespace only.
+# (The `-runner` Role in the sandbox namespace; `-runner-services` is another.)
+for d in docs:
+    if d["kind"] == "Role" and d["metadata"]["name"].endswith("-runner"):
+        ns = d["metadata"]["namespace"]
+        got = [(sorted(r["verbs"]), r.get("resourceNames")) for r in d["rules"] if "namespaces" in r["resources"]]
+        if got != [(["get"], [ns])]:
+            fail("runner Role %s needs exactly `get` on the namespace %s, got %s" % (d["metadata"]["name"], ns, got))
 # hook Roles name their Secrets
 for d in docs:
     if d["kind"] == "Role" and d["metadata"]["name"].endswith(("-hooks", "-hooks-ca")):

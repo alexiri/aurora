@@ -85,6 +85,21 @@ has `patch` on Pods and PersistentVolumeClaims: after a runner token change the 
 sandboxes and home volumes, which were previously left behind when their agent was deleted. A restored or
 cloned installation needs its own sandbox namespace."
 
+**An agent keeps its home when it moves to another runner; the runner Role gains `get` on its sandbox
+namespace.** The runner reads that namespace's uid (a `get` limited to it by `resourceNames`) and sends
+`<namespace>/<uid>` when it registers, so that an agent moves only to a runner that sees its home volume.
+If you manage the Role yourself, add the rule no later than you roll the runner; without it the runner
+logs a warning and agents stay with the runner that holds their home. The migration records the holder of
+every home in use. A Podman agent now **waits** for its runner instead of starting on an empty home on
+another one ([runners.md §Homes that wait](runners.md#homes-that-wait)). Upgrade the API first, then the
+runners: a runner from before this release can still remove a newer boot of an agent that moved away
+from it. An agent whose lost runner was already forgotten at the time of the upgrade is not tied to one,
+so its next start can go to any runner.
+
+*Release-note text:* "An agent whose runner is lost keeps its files: on Kubernetes another runner in the
+same namespace takes over its home volume, and otherwise the agent waits for its runner and the dashboard
+says so. The runner's Role in the sandbox namespace now has `get` on that namespace."
+
 ## Rules that make a rolling upgrade safe
 
 - **Migrations are forward-only.** The repository has no down migrations
