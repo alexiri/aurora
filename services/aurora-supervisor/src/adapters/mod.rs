@@ -9,6 +9,8 @@ pub mod opencode;
 pub mod pi;
 pub(crate) mod provider_error;
 pub mod render;
+#[cfg(test)]
+mod router_config_tests;
 pub mod skill_use;
 
 use std::sync::Arc;

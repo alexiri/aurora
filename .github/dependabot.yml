@@ -101,7 +101,11 @@ updates:
     ignore:
       # The CLI version is pinned in two places that must agree (FIX-103): this package.json and
       # PINNED_VERSION in services/aurora-supervisor/src/adapters/claude_code/mod.rs, and a new
-      # version needs the claude-code conformance run. Bumped by hand; never automatically.
+      # version needs the claude-code conformance run. That run includes `model_router_cases`
+      # (services/aurora-supervisor/tests, D-528(r)): it pins the CLI's private first-party switch
+      # and what the model router takes out for other providers. CI SKIPS it without the binary, so
+      # run it by hand with AURORA_CLAUDE_BIN set to the new version (docs/12 §Model router).
+      # Bumped by hand; never automatically.
       - dependency-name: "@anthropic-ai/claude-code"
 
   # --- The sandbox image's Pi coding agent (P5-HARN, D-361) ----------------------------------------

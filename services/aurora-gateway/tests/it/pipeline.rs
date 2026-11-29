@@ -884,6 +884,105 @@ async fn multiple_providers_and_choice() {
     assert_eq!(r.json()["error"]["code"], "connection_not_found");
 }
 
+/// (P6-MIX-2, SEC-182 (2)) Two LLM keys of one agent on one endpoint host: the header the sandbox's
+/// model router sets picks each, it never reaches the upstream, and an id the agent was not granted
+/// is refused. (The allow-list on such a pair needs governance:
+/// `governance::the_allow_list_judges_the_bodys_model_whichever_llm_key_is_named`.)
+#[tokio::test]
+async fn two_llm_keys_on_one_host_are_picked_by_the_connection_header() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up = l.local_addr().unwrap();
+    let section = LlmSection {
+        enabled_providers: vec!["litellm".into()],
+        provider_preference: vec![],
+        dev_upstream_overrides: Default::default(),
+        endpoints: vec![LlmEndpoint {
+            id: "central".into(),
+            provider: "litellm".into(),
+            base_url: Some(format!("http://{up}")),
+            ..Default::default()
+        }],
+    };
+    let ids = Arc::new(Mutex::new(Vec::new()));
+    let granted = ids.clone();
+    let env = start(
+        move |w, v| {
+            let key = |name: &str| {
+                let mut s = secret(w, name, json!({}), v);
+                s.kind = "llm".into();
+                s.llm_provider = Some("litellm".into());
+                s.llm_auth_mode = Some("api_key".into());
+                s.llm_endpoint_id = Some("central".into());
+                s.host_pattern = up.to_string();
+                s
+            };
+            let (team, own) = (key("team"), key("own"));
+            granted.lock().unwrap().extend([team.id, own.id]);
+            let mut rows = Rows::default();
+            rows.ws.rules.push(rule(
+                "llm",
+                "allow",
+                json!([{"type":"secrets","scope":"any","kind":"llm"}]),
+                json!({}),
+            ));
+            rows.secrets.extend([team, own]);
+            rows
+        },
+        section,
+    )
+    .await;
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let _ = auto::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(s), service_fn(upstream))
+                    .await;
+            });
+        }
+    });
+    let env = Env { up, ..env };
+    let ids = ids.lock().unwrap().clone();
+    let ask = |key: Uuid, model: &str| {
+        let body = format!("{{\"model\":\"{model}\"}}");
+        let req = format!(
+            "POST http://{up}/v1/messages HTTP/1.1\r\nHost: {up}\r\n{}x-aurora-connection-id: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            auth(),
+            body.len()
+        );
+        let proxy = env.proxy;
+        async move {
+            let mut s = crate::common::connect(proxy).await;
+            crate::common::write_flushed(&mut s, req.as_bytes()).await;
+            let mut out = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
+            String::from_utf8_lossy(&out).into_owned()
+        }
+    };
+    for key in [ids[1], ids[0], ids[1]] {
+        let r = ask(key, "claude-opus-4-5").await;
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        // The mock echoes in its body every header that reached it.
+        let reached = r.split("\r\n\r\n").nth(1).unwrap_or_default();
+        assert!(reached.contains("authorization: Bearer s3cr3t"), "{r}");
+        assert!(
+            !reached.to_lowercase().contains("x-aurora-"),
+            "the header is not forwarded: {r}"
+        );
+    }
+    let r = ask(Uuid::now_v7(), "claude-opus-4-5").await;
+    assert!(r.starts_with("HTTP/1.1 404"), "{r}");
+    assert!(r.contains("connection_not_found"), "{r}");
+    env.log.flush().await;
+    let rows = env.captured.0.lock().unwrap().clone();
+    let injected: Vec<Option<Uuid>> = rows
+        .iter()
+        .filter(|r| r.status == 200)
+        .map(|r| r.secret_id)
+        .collect();
+    assert_eq!(injected, [Some(ids[1]), Some(ids[0]), Some(ids[1])]);
+}
+
 #[tokio::test]
 async fn llm_key_bearer_and_strips_x_api_key() {
     let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();

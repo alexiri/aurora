@@ -21,7 +21,36 @@ use aurora_supervisor::harness::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
+mod model_router_cases;
+mod sandbox_path;
+use sandbox_path::SandboxPath;
+
 const T: Duration = Duration::from_secs(60);
+
+/// (P6-MIX-2, D-528(d)) The common cases both ways: straight to the endpoint (a turn from an older
+/// API), and as every turn goes now, through the model router with a table holding only the
+/// default. The same cases, unchanged, must pass on both. Returns the path, to check what it saw.
+async fn suite_both_ways(
+    a: &dyn HarnessAdapter,
+    p: &Profile,
+    mk: &dyn Fn(&str, Option<String>) -> SessionOptions,
+) -> SandboxPath {
+    eprintln!("-- direct");
+    suite_with(a, p, mk).await;
+    eprintln!("-- through the router");
+    let path = SandboxPath::start(a, &mk("say", None)).await;
+    let routed = |case: &str, resume: Option<String>| path.apply(mk(case, resume));
+    suite_with(a, p, &routed).await;
+    path.assert_default_only();
+    path
+}
+
+/// `options` through a model router of their own, which lasts as long as the test does: how the
+/// cases about one session run.
+async fn routed(a: &dyn HarnessAdapter, options: SessionOptions) -> SessionOptions {
+    let path = Box::leak(Box::new(SandboxPath::start(a, &options).await));
+    path.apply(options)
+}
 
 /// Prompts that drive an adapter into each scenario. `None` = scenario not drivable (skipped).
 struct Profile {
@@ -95,6 +124,7 @@ fn opts(case: &str, resume: Option<String>) -> SessionOptions {
             default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
+        router_url: None,
         mcp_bridge: McpBridgeSpec {
             command: std::env::var("AURORA_LIVE_MCP_BRIDGE")
                 .map(|c| c.split_whitespace().map(str::to_owned).collect())
@@ -330,7 +360,15 @@ async fn suite_with(
 
 #[tokio::test]
 async fn fake_conforms() {
-    suite(&FakeHarness, &FAKE).await;
+    let mk = |case: &str, resume: Option<String>| {
+        let mut o = opts(case, resume);
+        if o.model.base_url.is_empty() {
+            o.model.base_url = "http://endpoint.invalid".into();
+        }
+        o
+    };
+    let path = suite_both_ways(&FakeHarness, &FAKE, &mk).await;
+    assert!(path.requests().is_empty(), "the fake asks no model");
 }
 
 #[tokio::test]
@@ -405,6 +443,7 @@ fn claude_opts(
             default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
+        router_url: None,
         mcp_bridge: McpBridgeSpec {
             command: vec!["node".into(), probe.into()],
         },
@@ -444,7 +483,8 @@ async fn claude_code_conforms_against_the_mock_messages_upstream() {
     std::fs::create_dir_all(&home).unwrap();
     let base = up.base().to_owned();
     let mk = move |case: &str, resume: Option<String>| claude_opts(&base, &home, case, resume);
-    suite_with(&adapter, &CLAUDE_MOCK, &mk).await;
+    let path = suite_both_ways(&adapter, &CLAUDE_MOCK, &mk).await;
+    assert!(!path.requests().is_empty());
 }
 
 #[tokio::test]
@@ -455,10 +495,9 @@ async fn claude_code_steer_reaches_the_model_at_the_next_tool_boundary_and_the_r
     let up = HarnessUpstream::start_with_tools("mcp__aurora__ping", "Bash").await;
     let home = std::env::temp_dir().join(format!("fix225-claude-home-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&home).unwrap();
-    let mut s = adapter
-        .start_session(claude_opts(up.base(), &home, "steer", None))
-        .await
-        .unwrap();
+    let o = claude_opts(up.base(), &home, "steer", None);
+    let path = SandboxPath::start(&adapter, &o).await;
+    let mut s = adapter.start_session(path.apply(o)).await.unwrap();
     let rx = s
         .run_turn(turn("Run `sleep 2` with your Bash tool, then say done."))
         .await
@@ -527,6 +566,24 @@ async fn claude_code_steer_reaches_the_model_at_the_next_tool_boundary_and_the_r
 use aurora_supervisor::adapters::codex::CodexAdapter;
 use aurora_supervisor::adapters::codex::launcher::{ProcessLauncher, codex_bin};
 
+/// The pinned Codex with a `CODEX_HOME` of its own, if installed.
+fn codex_adapter() -> Option<CodexAdapter> {
+    let bin = std::env::var_os("AURORA_CODEX_BIN").map_or_else(codex_bin, Into::into);
+    if !bin.exists() {
+        eprintln!(
+            "skipped: {} not installed (set AURORA_CODEX_BIN)",
+            bin.display()
+        );
+        return None;
+    }
+    let home = std::env::temp_dir().join(format!("p6-mix-2-codex-home-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&home).unwrap();
+    Some(
+        CodexAdapter::with_launcher(std::sync::Arc::new(ProcessLauncher { program: bin }))
+            .codex_home(home.join(".codex")),
+    )
+}
+
 const CODEX: Profile = Profile {
     say: "Reply with exactly the word: pong",
     long_running: "Count slowly from 1 to 500.",
@@ -567,6 +624,7 @@ fn codex_opts(base: &str, case: &str, resume: Option<String>) -> SessionOptions 
         },
         // No gateway here: the proxy points at a dead port and the mock is on loopback.
         proxy_url: "http://127.0.0.1:9".into(),
+        router_url: None,
         mcp_bridge: McpBridgeSpec {
             command: vec!["/bin/true".into()],
         },
@@ -595,10 +653,13 @@ async fn codex_conforms_against_the_mock_responses_upstream() {
     }))
     .codex_home(shared.join(".codex"));
     let mk = move |case: &str, resume: Option<String>| codex_opts(&base, case, resume);
-    suite_with(&adapter, &CODEX, &mk).await;
+    suite_both_ways(&adapter, &CODEX, &mk).await;
 
     // A second turn of one session resumes the Codex thread (real `exec resume`) and ends Done.
-    let mut s = adapter.start_session(mk("say", None)).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, mk("say", None)).await)
+        .await
+        .unwrap();
     for _ in 0..2 {
         let ev = drain(s.run_turn(turn(CODEX.say)).await.unwrap()).await;
         assert!(
@@ -758,6 +819,7 @@ fn pi_opts(
             default_secret_id: None,
         },
         proxy_url: proxy.to_owned(),
+        router_url: None,
         mcp_bridge: McpBridgeSpec {
             command: vec!["/bin/true".into()],
         },
@@ -800,7 +862,7 @@ async fn pi_conforms_against_the_mock_upstream_of_every_dialect_it_declares() {
         let (base, purl) = (up.base().to_owned(), proxy.url.clone());
         let mk =
             move |case: &str, resume: Option<String>| pi_opts(&base, &purl, dialect, case, resume);
-        suite_with(&adapter, &PI, &mk).await;
+        suite_both_ways(&adapter, &PI, &mk).await;
 
         // SEC-66 / SEC-133 at the process level: every request that reached the upstream carried
         // the placeholder and nothing else as its credential, on the dialect's inference path only,
@@ -838,7 +900,13 @@ async fn pi_reports_the_four_counters_per_model_and_the_totals_are_their_sum() {
         let up = HarnessUpstream::start().await;
         let proxy = RefusingProxy::start().await;
         let mut s = adapter
-            .start_session(pi_opts(up.base(), &proxy.url, dialect, "tool", None))
+            .start_session(
+                routed(
+                    &adapter,
+                    pi_opts(up.base(), &proxy.url, dialect, "tool", None),
+                )
+                .await,
+            )
             .await
             .unwrap();
         // Two model requests (the tool call, then the answer): the mock's fixed usage twice.
@@ -886,7 +954,10 @@ async fn pi_platform_tool_calls_come_from_a_descendant_of_the_pi_process() {
     };
     o.env
         .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter.start_session(o).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, o).await)
+        .await
+        .unwrap();
     let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
     assert!(
         matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
@@ -1037,7 +1108,7 @@ async fn goose_conforms_against_the_mock_upstream_of_every_dialect_it_declares()
                 resume,
             )
         };
-        suite_with(&adapter, &GOOSE, &mk).await;
+        suite_both_ways(&adapter, &GOOSE, &mk).await;
 
         // SEC-66 / SEC-133 at the process level: every inference request carried the placeholder
         // and nothing else; the only other request the endpoint saw is goose's discovery of the
@@ -1077,15 +1148,21 @@ async fn goose_resumes_its_session_and_a_model_change_between_turns_reaches_the_
     std::fs::create_dir_all(&home).unwrap();
     let conv = Uuid::now_v7();
     let mut s = adapter
-        .start_session(goose_opts(
-            up.base(),
-            &proxy.url,
-            "anthropic_messages",
-            "say",
-            Some(&home),
-            conv,
-            None,
-        ))
+        .start_session(
+            routed(
+                &adapter,
+                goose_opts(
+                    up.base(),
+                    &proxy.url,
+                    "anthropic_messages",
+                    "say",
+                    Some(&home),
+                    conv,
+                    None,
+                ),
+            )
+            .await,
+        )
         .await
         .unwrap();
     let ev = drain(s.run_turn(turn("first")).await.unwrap()).await;
@@ -1105,15 +1182,21 @@ async fn goose_resumes_its_session_and_a_model_change_between_turns_reaches_the_
     // the stored model of a resumed session unless `--model` is passed, which the adapter always does.
     let before = up.requests().len();
     let mut s2 = adapter
-        .start_session(goose_opts(
-            up.base(),
-            &proxy.url,
-            "anthropic_messages",
-            "tool",
-            Some(&home),
-            conv,
-            Some(r.clone()),
-        ))
+        .start_session(
+            routed(
+                &adapter,
+                goose_opts(
+                    up.base(),
+                    &proxy.url,
+                    "anthropic_messages",
+                    "tool",
+                    Some(&home),
+                    conv,
+                    Some(r.clone()),
+                ),
+            )
+            .await,
+        )
         .await
         .unwrap();
     assert_eq!(s2.session_ref().as_deref(), Some(r.as_str()));
@@ -1144,15 +1227,21 @@ async fn goose_reports_the_four_counters_with_the_input_net_of_the_cache() {
         let up = HarnessUpstream::start_with_tools("aurora__ping", "shell").await;
         let proxy = RefusingProxy::start().await;
         let mut s = adapter
-            .start_session(goose_opts(
-                up.base(),
-                &proxy.url,
-                dialect,
-                "say",
-                None,
-                Uuid::now_v7(),
-                None,
-            ))
+            .start_session(
+                routed(
+                    &adapter,
+                    goose_opts(
+                        up.base(),
+                        &proxy.url,
+                        dialect,
+                        "say",
+                        None,
+                        Uuid::now_v7(),
+                        None,
+                    ),
+                )
+                .await,
+            )
             .await
             .unwrap();
         let ev = drain(s.run_turn(turn(GOOSE.say)).await.unwrap()).await;
@@ -1210,7 +1299,10 @@ async fn goose_platform_tool_calls_come_from_a_descendant_of_the_goose_process()
     };
     o.env
         .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter.start_session(o).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, o).await)
+        .await
+        .unwrap();
     let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
     assert!(
         matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
@@ -1265,7 +1357,10 @@ async fn goose_subagent_requests_reach_the_model_of_the_role_the_choice_names() 
         small: Some("sub-model".into()),
     });
     o.model.subagent_role = Some("small".into());
-    let mut s = adapter.start_session(o).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, o).await)
+        .await
+        .unwrap();
     let rx = s.run_turn(turn("use a subagent")).await.unwrap();
     // The subagent must end by calling goose's own `final_output` tool, which the mock does not
     // model: it keeps asking. The proof needed is its first request, so wait for it (within a
@@ -1411,7 +1506,7 @@ async fn opencode_conforms_against_the_mock_upstream_of_every_dialect_it_declare
                 resume,
             )
         };
-        suite_with(&adapter, &OPENCODE, &mk).await;
+        suite_both_ways(&adapter, &OPENCODE, &mk).await;
 
         // SEC-66 / SEC-133 at the process level: every request that reached the endpoint carried
         // the placeholder and nothing else as its credential, on the dialect's inference path
@@ -1448,15 +1543,21 @@ async fn opencode_resumes_its_session_after_a_restart_and_a_model_change_reaches
     std::fs::create_dir_all(&home).unwrap();
     let conv = Uuid::now_v7();
     let mut s = adapter
-        .start_session(opencode_opts(
-            up.base(),
-            &proxy.url,
-            "anthropic_messages",
-            "say",
-            Some(&home),
-            conv,
-            None,
-        ))
+        .start_session(
+            routed(
+                &adapter,
+                opencode_opts(
+                    up.base(),
+                    &proxy.url,
+                    "anthropic_messages",
+                    "say",
+                    Some(&home),
+                    conv,
+                    None,
+                ),
+            )
+            .await,
+        )
         .await
         .unwrap();
     let ev = drain(s.run_turn(turn("first")).await.unwrap()).await;
@@ -1480,15 +1581,21 @@ async fn opencode_resumes_its_session_after_a_restart_and_a_model_change_reaches
     // **different model**.
     let before = up.requests().len();
     let mut s2 = adapter
-        .start_session(opencode_opts(
-            up.base(),
-            &proxy.url,
-            "anthropic_messages",
-            "tool",
-            Some(&home),
-            conv,
-            Some(r.clone()),
-        ))
+        .start_session(
+            routed(
+                &adapter,
+                opencode_opts(
+                    up.base(),
+                    &proxy.url,
+                    "anthropic_messages",
+                    "tool",
+                    Some(&home),
+                    conv,
+                    Some(r.clone()),
+                ),
+            )
+            .await,
+        )
         .await
         .unwrap();
     assert_eq!(s2.session_ref().as_deref(), Some(r.as_str()));
@@ -1525,15 +1632,21 @@ async fn opencode_reports_the_four_counters_from_its_database_and_the_totals_are
         let up = HarnessUpstream::start_with_all_tools("aurora_ping", "bash", "task").await;
         let proxy = RefusingProxy::start().await;
         let mut s = adapter
-            .start_session(opencode_opts(
-                up.base(),
-                &proxy.url,
-                dialect,
-                "tool",
-                None,
-                Uuid::now_v7(),
-                None,
-            ))
+            .start_session(
+                routed(
+                    &adapter,
+                    opencode_opts(
+                        up.base(),
+                        &proxy.url,
+                        dialect,
+                        "tool",
+                        None,
+                        Uuid::now_v7(),
+                        None,
+                    ),
+                )
+                .await,
+            )
             .await
             .unwrap();
         // Two model requests (the tool call, then the answer): the mock's fixed usage twice.
@@ -1597,7 +1710,10 @@ async fn opencode_subagent_requests_reach_the_role_model_and_its_usage_is_a_sepa
         small: Some("sub-model".into()),
     });
     o.model.subagent_role = Some("small".into());
-    let mut s = adapter.start_session(o).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, o).await)
+        .await
+        .unwrap();
     let ev = drain(s.run_turn(turn("use a subagent")).await.unwrap()).await;
     assert!(
         matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
@@ -1655,7 +1771,10 @@ async fn opencode_platform_tool_calls_come_from_a_descendant_of_the_opencode_pro
     };
     o.env
         .push(("MCP_PROBE_LOG".into(), log.display().to_string()));
-    let mut s = adapter.start_session(o).await.unwrap();
+    let mut s = adapter
+        .start_session(routed(&adapter, o).await)
+        .await
+        .unwrap();
     let ev = drain(s.run_turn(turn("call the ping tool")).await.unwrap()).await;
     assert!(
         matches!(assert_one_terminal(&ev), HarnessEvent::Done { .. }),
@@ -1707,7 +1826,10 @@ async fn opencode_takes_a_prompt_over_128_kib_whole_and_the_effort_reaches_the_r
             None,
         );
         o.model.effort = "high".into();
-        let mut s = adapter.start_session(o).await.unwrap();
+        let mut s = adapter
+            .start_session(routed(&adapter, o).await)
+            .await
+            .unwrap();
         // 400 KB: three times the limit of one argument (MAX_ARG_STRLEN, 128 KiB) on Linux.
         let big = format!("{}\nEND-OF-PROMPT", "word ".repeat(80_000));
         let ev = drain(s.run_turn(turn(&big)).await.unwrap()).await;
@@ -1831,6 +1953,8 @@ async fn codex_cannot_take_a_steer_or_background_a_tool_in_exec_mode() {
             .map(|r| r.body.to_string())
             .collect::<String>()
     };
+    let path = SandboxPath::start(&adapter, &mk("tool", None)).await;
+    let mk = |case: &str, resume: Option<String>| path.apply(mk(case, resume));
     a_steer_during_a_run_is_refused_and_never_reaches_the_model(
         &adapter,
         &mk,
@@ -1866,6 +1990,8 @@ async fn goose_cannot_take_a_steer_or_background_a_tool_in_run_mode() {
             .map(|r| r.body.to_string())
             .collect::<String>()
     };
+    let path = SandboxPath::start(&adapter, &mk("tool", None)).await;
+    let mk = |case: &str, resume: Option<String>| path.apply(mk(case, resume));
     a_steer_during_a_run_is_refused_and_never_reaches_the_model(
         &adapter,
         &mk,
@@ -1901,6 +2027,8 @@ async fn opencode_cannot_take_a_steer_or_background_a_tool_in_run_mode() {
             .map(|r| r.body.to_string())
             .collect::<String>()
     };
+    let path = SandboxPath::start(&adapter, &mk("tool", None)).await;
+    let mk = |case: &str, resume: Option<String>| path.apply(mk(case, resume));
     a_steer_during_a_run_is_refused_and_never_reaches_the_model(
         &adapter,
         &mk,

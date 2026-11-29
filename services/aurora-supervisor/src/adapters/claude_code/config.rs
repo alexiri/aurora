@@ -57,9 +57,30 @@ const OWN_ENV: &[&str] = &[
     "CLAUDE_CODE_SUBAGENT_MODEL",
     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
     "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    ASSUME_FIRST_PARTY,
     "HTTPS_PROXY",
     "HTTP_PROXY",
 ];
+
+/// (D-528(r); pinned with the CLI version, established against 2.1.319) Behind a base URL that is
+/// not `api.anthropic.com`, the CLI takes the endpoint for a third party's and leaves out what only
+/// Anthropic's API takes: the global scope of its system prompt's cache, betas, the cache
+/// diagnostics, some headers. This tells it that the base URL is the Anthropic API. It is set when
+/// any key of the turn is Anthropic's ([`sends_first_party`]); the router then takes those parts out
+/// of what goes to every other key (`router::first_party`).
+///
+/// It is the CLI's own switch, but a **private** one: a version bump must check it again
+/// (`tests/model_router_cases`, `docs/12 §Model router`).
+const ASSUME_FIRST_PARTY: &str = "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL";
+
+/// Whether the CLI is set up, for this choice, to send what only Anthropic's API takes: a turn
+/// through the router, in the Messages API, with a key of Anthropic's, default or extra.
+pub fn sends_first_party(m: &aurora_protocol::runner::ModelChoice) -> bool {
+    m.default_secret_id.is_some()
+        && m.dialect == "anthropic_messages"
+        && (m.provider == "anthropic"
+            || m.routes.iter().flatten().any(|r| r.provider == "anthropic"))
+}
 
 /// (C-877, pinned with the CLI version) role → the CLI's alias and its per-alias variables.
 const ROLE_ALIASES: [(&str, &str, &str, &str); 3] = [
@@ -128,7 +149,96 @@ pub fn check_model(m: &aurora_protocol::runner::ModelChoice) -> Result<(), Harne
             return bad("a capability");
         }
     }
+    check_routing(m).or_else(bad)
+}
+
+/// (P6-MIX-2, C-1213, SEC-122, SEC-182 (4)) The route values of a choice that asks for the model
+/// router: they become the router's table, and the prefixes part of the ids the harness is given.
+fn check_routing(m: &aurora_protocol::runner::ModelChoice) -> Result<(), &'static str> {
+    use aurora_core::limits::{MODEL_LEVEL_PREFIX_MAX, MODEL_ROUTE_MODELS_MAX, MODEL_ROUTES_MAX};
+    use aurora_core::model_id::validate_model_id;
+    if m.default_secret_id.is_none() {
+        return if m.routes.is_none() {
+            Ok(())
+        } else {
+            Err("an extra key without a default one")
+        };
+    }
+    check_endpoint(&m.dialect, &m.base_url, &m.client_env)?;
+    let routes = m.routes.as_deref().unwrap_or_default();
+    if routes.len() > MODEL_ROUTES_MAX {
+        return Err("the number of extra keys");
+    }
+    let mut prefixes = std::collections::HashSet::new();
+    for r in routes {
+        let ok = !r.prefix.is_empty()
+            && r.prefix.len() <= MODEL_LEVEL_PREFIX_MAX
+            && r.prefix
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !ok || !prefixes.insert(r.prefix.as_str()) {
+            return Err("an extra key's prefix");
+        }
+        check_endpoint(&r.dialect, &r.base_url, &r.client_env)?;
+        if r.models.len() > MODEL_ROUTE_MODELS_MAX
+            || r.models.iter().any(|id| !validate_model_id(id))
+        {
+            return Err("an extra key's model ids");
+        }
+    }
     Ok(())
+}
+
+/// The dialects the router can send: those that name the model in the body (D-528(h)).
+pub const ROUTER_DIALECTS: [&str; 3] = ["anthropic_messages", "openai_chat", "openai_responses"];
+
+/// An endpoint a route forwards to: a dialect of the closed set and plain `http`/`https` URLs, the
+/// ones its `client_env` may override the base with included.
+fn check_endpoint(
+    dialect: &str,
+    base_url: &str,
+    client_env: &[(String, String)],
+) -> Result<(), &'static str> {
+    if !ROUTER_DIALECTS.contains(&dialect) {
+        return Err("a dialect");
+    }
+    let overrides = client_env
+        .iter()
+        .filter(|(k, _)| k.ends_with("_BASE_URL"))
+        .map(|(_, v)| v.as_str());
+    if !std::iter::once(base_url).chain(overrides).all(is_base_url) {
+        return Err("a base URL");
+    }
+    Ok(())
+}
+
+/// `http` or `https`, a host, no user info, query or fragment, and nothing a URL parser would
+/// quietly strip or re-read.
+pub(crate) fn is_base_url(v: &str) -> bool {
+    if v.chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return false;
+    }
+    reqwest::Url::parse(v).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.host_str().is_some_and(|h| !h.is_empty())
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+    })
+}
+
+/// (P6-MIX-2, C-1213) The base URL Claude Code is given for an endpoint: as the API sent it (the CLI
+/// appends `/v1/messages`).
+pub fn rendered_base(
+    _provider: &str,
+    _dialect: &str,
+    base_url: &str,
+    _client_env: &[(String, String)],
+) -> String {
+    base_url.to_owned()
 }
 
 /// The dialects Claude Code speaks (`12 §Adapter claude-code`, D-260(a)): the Messages API, and the
@@ -178,16 +288,40 @@ fn passes(k: &str) -> bool {
 /// The provider placeholders and model a Claude Code child gets for `m` (shared by a turn and
 /// the terminal's `harness.env`, so the two cannot drift). Never a real credential. The cloud
 /// dialects set only the model: their switches and endpoint come from `client_env` (C-809).
-pub fn model_env(m: &aurora_protocol::runner::ModelChoice) -> Vec<(String, String)> {
+/// (P6-MIX-2) With a router, every provider (`anthropic` included, which sets no base URL
+/// otherwise) is given its address; the placeholder variables stay the provider's.
+pub fn model_env(
+    m: &aurora_protocol::runner::ModelChoice,
+    router_url: Option<&str>,
+) -> Result<Vec<(String, String)>, HarnessError> {
+    let routed = m.default_secret_id.is_some() || router_url.is_some();
+    let base = |direct: &dyn Fn() -> String| crate::harness::model_base(m, router_url, direct);
     let mut env = Vec::with_capacity(3);
     let mut set = |k: &str, v: &str| env.push((k.to_owned(), v.to_owned()));
     match (m.dialect.as_str(), m.provider.as_str()) {
-        ("anthropic_bedrock" | "anthropic_vertex", _) => {}
-        (_, "anthropic") => set("ANTHROPIC_API_KEY", PLACEHOLDER),
+        ("anthropic_bedrock" | "anthropic_vertex", _) => {
+            // The model is in the path: no router can serve these.
+            if routed {
+                return Err(HarnessError::new(
+                    "harness_failed",
+                    "the model choice is refused: this dialect names the model in the address",
+                ));
+            }
+        }
+        (_, "anthropic") => {
+            set("ANTHROPIC_API_KEY", PLACEHOLDER);
+            if routed {
+                set("ANTHROPIC_BASE_URL", &base(&String::new)?);
+            }
+        }
         _ => {
-            set("ANTHROPIC_BASE_URL", &m.base_url);
+            let url = base(&|| rendered_base(&m.provider, &m.dialect, &m.base_url, &m.client_env))?;
+            set("ANTHROPIC_BASE_URL", &url);
             set("ANTHROPIC_AUTH_TOKEN", PLACEHOLDER);
         }
+    }
+    if sends_first_party(m) {
+        set(ASSUME_FIRST_PARTY, "1");
     }
     set("ANTHROPIC_MODEL", &m.model);
     // (C-877) Roles: an unset role sets nothing. Never `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (a subagent
@@ -215,7 +349,7 @@ pub fn model_env(m: &aurora_protocol::runner::ModelChoice) -> Vec<(String, Strin
     if let Some(w) = meta_of(&m.model).and_then(|x| x.context_window) {
         set("CLAUDE_CODE_MAX_CONTEXT_TOKENS", &w.to_string());
     }
-    env
+    Ok(env)
 }
 
 /// The choice's `client_env` pairs a Claude Code child receives (those the adapter owns and
@@ -228,7 +362,7 @@ pub fn client_env(
 
 /// Child environment: caller env (minus credential-shaped keys), proxy, provider placeholders,
 /// model, and disabled auto-update/telemetry/non-essential traffic. Never carries secrets.
-pub fn build_env(opts: &SessionOptions) -> Vec<(String, String)> {
+pub fn build_env(opts: &SessionOptions) -> Result<Vec<(String, String)>, HarnessError> {
     let mut env: Vec<(String, String)> = opts
         .env
         .iter()
@@ -239,7 +373,7 @@ pub fn build_env(opts: &SessionOptions) -> Vec<(String, String)> {
     let mut set = |k: &str, v: &str| env.push((k.to_owned(), v.to_owned()));
     set("HTTPS_PROXY", &opts.proxy_url);
     set("HTTP_PROXY", &opts.proxy_url);
-    env.extend(model_env(&opts.model));
+    env.extend(model_env(&opts.model, opts.router_url.as_deref())?);
     let mut set = |k: &str, v: &str| env.push((k.to_owned(), v.to_owned()));
     set("DISABLE_AUTOUPDATER", "1");
     set("DISABLE_TELEMETRY", "1");
@@ -248,7 +382,7 @@ pub fn build_env(opts: &SessionOptions) -> Vec<(String, String)> {
     if let Some((_, extra)) = effort_flags(&opts.model.effort) {
         env.extend(extra);
     }
-    env
+    Ok(env)
 }
 
 /// Argv (without the program) for one live child; `resume` is the harness session id.
@@ -292,7 +426,7 @@ pub fn launch_spec(
     check_model(&opts.model)?;
     Ok(LaunchSpec {
         args: build_args(opts, resume)?,
-        env: build_env(opts),
+        env: build_env(opts)?,
         cwd: opts.working_dir.clone(),
         conversation_id: opts.conversation_id,
     })
@@ -354,6 +488,11 @@ mod tests {
 
     use super::*;
 
+    /// The child environment of a choice that can be rendered.
+    fn build_env(o: &SessionOptions) -> Vec<(String, String)> {
+        super::build_env(o).unwrap()
+    }
+
     /// (P5-GUIDE-7) The session's own variables (`AURORA_SESSION`) reach the harness process.
     #[test]
     fn the_session_environment_reaches_the_harness_process() {
@@ -396,6 +535,7 @@ mod tests {
                 default_secret_id: None,
             },
             proxy_url: "http://127.0.0.1:4100".into(),
+            router_url: None,
             mcp_bridge: McpBridgeSpec {
                 command: vec![
                     "/usr/local/bin/aurora-supervisor".into(),
@@ -524,7 +664,7 @@ mod tests {
         // The terminal's `harness.env` takes the same two helpers.
         let t: Vec<_> = client_env(&o.model)
             .cloned()
-            .chain(model_env(&o.model))
+            .chain(model_env(&o.model, None).unwrap())
             .collect();
         assert_no_credential(&t);
         assert_eq!(get(&t, "CLAUDE_CODE_SKIP_BEDROCK_AUTH"), ["1"]);

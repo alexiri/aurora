@@ -56,21 +56,35 @@ pub fn wire_api(dialect: &str) -> Result<&'static str, HarnessError> {
     }
 }
 
-/// The endpoint base URL in OpenAI form: the provider's own `OPENAI_BASE_URL` (placeholder-only
-/// client environment, e.g. LiteLLM's `<base>/v1`) when it supplied one, else `base_url`.
-pub fn provider_base_url(opts: &SessionOptions) -> String {
-    openai_base_url(&opts.model)
+/// The base URL Codex is given: the router's for a turn that has one (C-1213), else the endpoint's
+/// [`rendered_base`].
+pub fn provider_base_url(opts: &SessionOptions) -> Result<String, HarnessError> {
+    crate::harness::model_base(&opts.model, opts.router_url.as_deref(), || {
+        openai_base_url(&opts.model)
+    })
 }
 
-/// [`provider_base_url`] for a model choice (the terminal's `harness.env` uses it too).
-pub fn openai_base_url(m: &aurora_protocol::runner::ModelChoice) -> String {
-    m.client_env
+/// (P6-MIX-2, C-1213) The endpoint base URL in OpenAI form: the provider's own `OPENAI_BASE_URL`
+/// (placeholder-only client environment, e.g. LiteLLM's `<base>/v1`) when it supplied one, else
+/// `base_url`.
+pub fn rendered_base(
+    _provider: &str,
+    _dialect: &str,
+    base_url: &str,
+    client_env: &[(String, String)],
+) -> String {
+    client_env
         .iter()
         .find(|(k, _)| k == "OPENAI_BASE_URL")
         .map_or_else(
-            || m.base_url.clone(),
+            || base_url.to_owned(),
             |(_, v)| v.trim_end_matches('/').to_owned(),
         )
+}
+
+/// [`rendered_base`] of a model choice (the terminal's `harness.env` uses it too).
+pub fn openai_base_url(m: &aurora_protocol::runner::ModelChoice) -> String {
+    rendered_base(&m.provider, &m.dialect, &m.base_url, &m.client_env)
 }
 
 fn mcp_block(spec: &McpBridgeSpec) -> Result<String, HarnessError> {
@@ -140,7 +154,7 @@ pub fn render_config(opts: &SessionOptions) -> Result<String, HarnessError> {
     }
     t.push_str(&format!("\n[model_providers.{PROVIDER}]\n"));
     t.push_str("name = \"Aurora gateway\"\n");
-    t.push_str(&format!("base_url = {}\n", s(&provider_base_url(opts))));
+    t.push_str(&format!("base_url = {}\n", s(&provider_base_url(opts)?)));
     t.push_str(&format!("wire_api = {}\n", s(wire)));
     t.push_str("env_key = \"OPENAI_API_KEY\"\n");
     t.push_str("requires_openai_auth = false\n");
@@ -274,6 +288,7 @@ mod tests {
                 default_secret_id: None,
             },
             proxy_url: "http://127.0.0.1:4100".into(),
+            router_url: None,
             mcp_bridge: McpBridgeSpec {
                 command: vec![
                     "/usr/local/bin/aurora-supervisor".into(),
@@ -330,7 +345,7 @@ mod tests {
                 ("OPENAI_BASE_URL".into(), url.into()),
                 ("OPENAI_API_KEY".into(), "aurora-placeholder".into()),
             ];
-            assert_eq!(provider_base_url(&o), url, "{provider}");
+            assert_eq!(provider_base_url(&o).unwrap(), url, "{provider}");
             let t = render_config(&o).unwrap();
             assert!(
                 t.contains(&format!("base_url = {}", s(url))),

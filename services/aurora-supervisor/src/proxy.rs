@@ -89,6 +89,7 @@ pub struct GatewayUpstream {
     /// Same trust, no ALPN: the PostgreSQL lane (`connect_db`).
     db_connector: TlsConnector,
     name: ServerName<'static>,
+    ca_pem: Arc<str>,
 }
 
 impl std::fmt::Debug for GatewayUpstream {
@@ -129,7 +130,13 @@ impl GatewayUpstream {
             connector: TlsConnector::from(Arc::new(cfg)),
             db_connector: TlsConnector::from(Arc::new(db_cfg)),
             name,
+            ca_pem: ca_pem.into(),
         })
+    }
+
+    /// The CA this upstream is trusted under: the boot document's.
+    pub fn ca_pem(&self) -> &str {
+        &self.ca_pem
     }
 
     /// PostgreSQL lane (`crate::pgrelay`): dial, `SSLRequest`, `S`, then TLS verified against the

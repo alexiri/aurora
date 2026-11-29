@@ -67,18 +67,33 @@ fn strip_v1(url: &str) -> String {
     b.strip_suffix("/v1").unwrap_or(b).to_owned()
 }
 
-/// The endpoint host in goose's form (no `/v1`: the provider appends its path).
-pub fn host(opts: &SessionOptions) -> String {
-    terminal_host(&opts.model)
+/// The host goose is given: the router's for a turn that has one (C-1213), else the endpoint's
+/// [`rendered_base`].
+pub fn host(opts: &SessionOptions) -> Result<String, HarnessError> {
+    crate::harness::model_base(&opts.model, opts.router_url.as_deref(), || {
+        terminal_host(&opts.model)
+    })
 }
 
-/// [`host`] for a model choice (the web terminal's `goose` wrapper, C-1015).
-pub fn terminal_host(m: &aurora_protocol::runner::ModelChoice) -> String {
-    if m.dialect == "anthropic_messages" {
-        strip_v1(&m.base_url)
+/// (P6-MIX-2, C-1213) The endpoint host in goose's form (no `/v1`: the provider appends its path).
+pub fn rendered_base(
+    provider: &str,
+    dialect: &str,
+    base_url: &str,
+    client_env: &[(String, String)],
+) -> String {
+    if dialect == "anthropic_messages" {
+        strip_v1(base_url)
     } else {
-        strip_v1(&crate::adapters::codex::config::openai_base_url(m))
+        strip_v1(&crate::adapters::codex::config::rendered_base(
+            provider, dialect, base_url, client_env,
+        ))
     }
+}
+
+/// [`rendered_base`] of a model choice (the web terminal's `goose` wrapper, C-1015).
+pub fn terminal_host(m: &aurora_protocol::runner::ModelChoice) -> String {
+    rendered_base(&m.provider, &m.dialect, &m.base_url, &m.client_env)
 }
 
 /// The model of a role, if the choice resolved one.
@@ -206,7 +221,11 @@ pub const SWITCHES: [(&str, &str); 5] = [
 /// Child environment: the caller's environment minus provider variables, the per-session proxy,
 /// the provider, model and endpoint, the placeholder credential, the switches, the CA bundle, the
 /// context limit and the subagent model. No secret.
-pub fn build_env(opts: &SessionOptions, root: &Path) -> Vec<(String, String)> {
+pub fn build_env(
+    opts: &SessionOptions,
+    root: &Path,
+) -> Result<Vec<(String, String)>, HarnessError> {
+    let host = host(opts)?;
     let mut env: Vec<(String, String)> = opts
         .env
         .iter()
@@ -234,9 +253,9 @@ pub fn build_env(opts: &SessionOptions, root: &Path) -> Vec<(String, String)> {
         set("GOOSE_PROVIDER", provider);
         set(key_var, PLACEHOLDER);
         if provider == "anthropic" {
-            set("ANTHROPIC_HOST", &host(opts));
+            set("ANTHROPIC_HOST", &host);
         } else {
-            set("LITELLM_HOST", &host(opts));
+            set("LITELLM_HOST", &host);
             set("LITELLM_BASE_PATH", "v1/chat/completions");
         }
         if let Some(sub) = subagent_model(opts) {
@@ -255,7 +274,7 @@ pub fn build_env(opts: &SessionOptions, root: &Path) -> Vec<(String, String)> {
         set("GOOSE_CA_CERT_PATH", &ca);
         set("SSL_CERT_FILE", &ca);
     }
-    env
+    Ok(env)
 }
 
 /// Argv (without the program) for one turn. `--provider`/`--model` are passed as well as set in
@@ -287,14 +306,14 @@ pub fn launch_spec(
     name: &str,
     resume: bool,
     prompt: &str,
-) -> LaunchSpec {
-    LaunchSpec {
+) -> Result<LaunchSpec, HarnessError> {
+    Ok(LaunchSpec {
         args: build_args(opts, name, resume),
-        env: build_env(opts, root),
+        env: build_env(opts, root)?,
         cwd: opts.working_dir.clone(),
         conversation_id: opts.conversation_id,
         stdin: prompt.to_owned(),
-    }
+    })
 }
 
 /// The JSON value of the rendered catalogue (tests).
@@ -308,6 +327,11 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    /// The child environment of a choice that can be rendered.
+    fn build_env(o: &SessionOptions, root: &Path) -> Vec<(String, String)> {
+        super::build_env(o, root).unwrap()
+    }
 
     /// (P5-GUIDE-7) The session's own variables (`AURORA_SESSION`) reach the harness process.
     #[test]
@@ -359,6 +383,7 @@ pub(crate) mod tests {
                 }]),
             },
             proxy_url: "http://127.0.0.1:4100".into(),
+            router_url: None,
             mcp_bridge: McpBridgeSpec {
                 command: vec![
                     "/usr/local/bin/aurora-supervisor".into(),

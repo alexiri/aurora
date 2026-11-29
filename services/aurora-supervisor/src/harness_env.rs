@@ -81,8 +81,9 @@ impl HarnessEnv {
 
     /// A turn's session start: replaces only the section of the agent's own harness.
     pub fn apply_turn(&self, harness: &str, choice: &ModelChoice) -> std::io::Result<()> {
+        // (P6-MIX-2, D-528(i)) The terminal has no router: it gets the default key's levels only.
         let entry = Some(TerminalModel {
-            choice: Some(choice.clone()),
+            choice: Some(crate::router::direct_choice(choice)),
             unavailable: None,
         });
         let mut m = self.models.lock().unwrap_or_else(|e| e.into_inner());
@@ -148,22 +149,24 @@ pub fn render(cfg: &HarnessEnvConfig, models: &TerminalModels) -> String {
 
     // claude-code: exactly what `claude_code::config::build_env` sets for a turn.
     match models.claude_code.as_ref() {
-        // SEC-122: a choice whose values do not pass the supervisor's re-check never reaches the file.
-        Some(TerminalModel {
-            choice: Some(m), ..
-        }) if crate::adapters::claude_code::config::check_model(m).is_err() => {
-            set("ANTHROPIC_API_KEY", PLACEHOLDER);
-        }
         Some(TerminalModel {
             choice: Some(m), ..
         }) => {
-            for (k, v) in crate::adapters::claude_code::config::client_env(m) {
-                if is_name(k) {
-                    set(k, v);
+            use crate::adapters::claude_code::config::{check_model, client_env, model_env};
+            // SEC-122: a choice whose values do not pass the supervisor's re-check never reaches
+            // the file.
+            match check_model(m).and_then(|()| model_env(m, None)) {
+                Ok(env) => {
+                    for (k, v) in client_env(m) {
+                        if is_name(k) {
+                            set(k, v);
+                        }
+                    }
+                    for (k, v) in env {
+                        set(&k, &v);
+                    }
                 }
-            }
-            for (k, v) in crate::adapters::claude_code::config::model_env(m) {
-                set(&k, &v);
+                Err(_) => set("ANTHROPIC_API_KEY", PLACEHOLDER),
             }
         }
         Some(TerminalModel {
@@ -587,9 +590,11 @@ mod tests {
                 resume_ref: None,
                 model: m.clone(),
                 proxy_url: "http://p".into(),
+                router_url: None,
                 mcp_bridge: McpBridgeSpec { command: vec![] },
                 env: vec![],
-            });
+            })
+            .unwrap();
             let file = render(&cfg(), &claude(m));
             for k in [
                 "ANTHROPIC_MODEL",

@@ -1095,6 +1095,33 @@ async fn sanctioned_only_requires_an_aurora_key() {
     assert_eq!(msg(&env, "", &hello()).await.status, 200);
 }
 
+/// (P6-MIX-2, SEC-182 (2)) The model router names each request's key. Whichever it names, the
+/// allow-list judges the model in the body: a model that is not allowed is refused on both keys,
+/// the id a harness knows a second key's model by included, and an allowed one goes with the named
+/// key's value.
+#[tokio::test]
+async fn the_allow_list_judges_the_bodys_model_whichever_llm_key_is_named() {
+    let env = start(Opts {
+        litellm: Some(vec![]),
+        secrets: vec![("sk-team", true, None), ("sk-own", true, None)],
+        doc: json!({"llm": {"posture": "open", "endpoints":
+            {"central": {"allowed": true, "allowed_models": ["claude-a"]}}}}),
+        ..Opts::default()
+    })
+    .await;
+    for (i, value) in ["sk-team", "sk-own"].into_iter().enumerate() {
+        let named = format!("x-aurora-connection-id: {}\r\n", env.secret_ids[i]);
+        let r = msg(&env, &named, &json!({"model": "claude-a"})).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.body.contains(value), "{}", r.body);
+        for model in ["claude-b", "own:claude-a"] {
+            let r = msg(&env, &named, &json!({"model": model})).await;
+            assert_eq!(r.status, 403, "{model}: {}", r.body);
+            assert!(has(&r, "llm_model_not_allowed"), "{}", r.body);
+        }
+    }
+}
+
 #[tokio::test]
 async fn model_allow_list_fails_closed() {
     let env = start(Opts {
