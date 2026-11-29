@@ -215,7 +215,11 @@ be `ReadWriteMany`, so the start enforces it:
   them. Every Pod of another boot is deleted and waited for (60 s); if one stays,
   the start fails (`agent_start_failed`, retried with the backoff) and no Pod is
   created. A Pod on an unreachable node stays `Terminating` until the cluster or an
-  operator removes it; the runner never force-deletes it.
+  operator removes it; the runner never force-deletes it. **No Pod delete of the runner
+  sends a grace of 0** (a stop with no grace, the cleanup of a failed or timed-out start,
+  reconcile): the API would remove the object before the kubelet confirmed that the
+  container stopped, and a Pod that still reads `Pending` may be running on a slow or
+  cut-off node.
 - A start can arrive late, after its runner lost the sandbox. A Pod or boot Secret
   with **another `aurora.runner` and a newer boot id** (UUIDv7: made later by the
   control plane) shows that: the start fails and deletes nothing of that boot.

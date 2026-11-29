@@ -42,6 +42,10 @@ const SERVICE_ACCOUNT_NAMESPACE: &str = "/var/run/secrets/kubernetes.io/servicea
 /// Grace for Pods of superseded boots and for orphan removal.
 const CLEANUP_GRACE_SECS: u32 = 5;
 const STALE_WAIT: Duration = Duration::from_secs(60);
+/// The least grace of a Pod delete (`delete_pod`).
+const MIN_POD_GRACE_SECS: u32 = 1;
+/// How long the cleanup of a failed start waits for its Pod to go.
+const FAILED_START_WAIT: Duration = Duration::from_secs(15);
 /// Reads of the sandbox namespace before registering without a home location.
 const HOME_LOCATION_ATTEMPTS: u32 = 5;
 
@@ -474,9 +478,13 @@ impl KubernetesBackend {
             .ok_or_else(|| other(format!("service `{name}` has no ClusterIP")))
     }
 
+    /// The only Pod delete. It never forces one: `gracePeriodSeconds: 0` removes the Pod object
+    /// before the kubelet has confirmed that the container stopped, and the next start would find
+    /// no Pod while one may still write to the home. A `Pending` Pod may well be running on a slow
+    /// or cut-off node. With any grace the object stays until the kubelet is done with it.
     async fn delete_pod(&self, name: &str, grace: u32) -> Result<(), BackendError> {
         let dp = DeleteParams {
-            grace_period_seconds: Some(grace),
+            grace_period_seconds: Some(grace.max(MIN_POD_GRACE_SECS)),
             ..DeleteParams::default()
         };
         ignore_missing(self.pods().delete(name, &dp).await)
@@ -758,7 +766,13 @@ impl KubernetesBackend {
         match outcome {
             Ok(()) => Ok(ContainerRef(name.to_owned())),
             Err(e) => {
-                let _ = self.remove_boot(name, 0, Duration::from_secs(10)).await;
+                // A Pod that does not go in time stays visible: the next start waits for it.
+                if let Err(cleanup) = self
+                    .remove_boot(name, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+                    .await
+                {
+                    tracing::warn!(pod = name, error = %cleanup, "the failed start's Pod is not gone yet");
+                }
                 Err(e)
             }
         }

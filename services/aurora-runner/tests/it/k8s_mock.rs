@@ -79,10 +79,25 @@ struct State {
     beside_next_pod: Vec<(String, String, Value)>,
     /// The sandbox namespace's uid; `None` answers 403 (a Role without `get` on it).
     namespace_uid: Option<String>,
+    /// Pods deleted with grace 0.
+    forced: Vec<String>,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<State>>);
+
+/// The guard of every test that uses this fake: no Pod delete uses grace 0. That is a force
+/// delete, which removes the Pod object before the kubelet has stopped the container, so the next
+/// start finds no Pod while one may still be writing to the home. (Checked when a handle is
+/// dropped: the test's own is, on the test's thread.)
+impl Drop for Fake {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let forced = self.0.lock().unwrap().forced.clone();
+            assert!(forced.is_empty(), "force-deleted Pods: {forced:?}");
+        }
+    }
+}
 
 fn status_body(code: u16, reason: &str, message: &str) -> Response<Body> {
     let v = json!({"kind": "Status", "apiVersion": "v1", "status": "Failure",
@@ -333,6 +348,12 @@ impl Fake {
                 let grace = serde_json::from_slice::<Value>(&body)
                     .ok()
                     .and_then(|v| v["gracePeriodSeconds"].as_u64());
+                // Every test that uses this fake guards this: grace 0 is a force delete, which
+                // removes the Pod object before the kubelet has stopped the container, and the
+                // next start then finds no Pod while one may still be writing to the home.
+                if *kind == "pods" && grace == Some(0) {
+                    st.forced.push(name.to_string());
+                }
                 if st.stuck.iter().any(|s| s == name) {
                     let o = st.objects[&(kind.to_string(), name.to_string())].clone();
                     return json_body(200, &o);
@@ -1463,6 +1484,49 @@ fn settings_come_from_config() {
     let bad = runner_config("tolerations = [{ key = 5 }]");
     let err = KubernetesSettings::from_config(&bad).unwrap_err();
     assert!(err.contains("runner.k8s.tolerations[0]"), "{err}");
+}
+
+// ------------------------------------------------------------------ no forced deletes
+
+/// The grace of each Pod delete, in order.
+fn pod_delete_graces(fake: &Fake) -> Vec<Option<u64>> {
+    let st = fake.0.lock().unwrap();
+    st.deletes
+        .iter()
+        .filter(|(k, ..)| k == "pods")
+        .map(|(.., grace)| *grace)
+        .collect()
+}
+
+/// A Pod that looks `Pending` may already run on a slow or cut-off node: the cleanup of a failed
+/// start gives it a grace period, so that the object stays until the kubelet confirms the stop.
+#[tokio::test]
+async fn a_failed_start_removes_its_pod_with_a_grace_period() {
+    let fake = Fake::with(Behaviour::ImagePull);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    backend(&fake, 4, Duration::ZERO)
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap_err();
+    let graces = pod_delete_graces(&fake);
+    assert!(
+        !graces.is_empty() && graces.iter().all(|g| g.is_some_and(|g| g >= 1)),
+        "{graces:?}"
+    );
+}
+
+/// A stop asked for with no grace still sends one.
+#[tokio::test]
+async fn a_stop_with_no_grace_is_not_a_force_delete() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let c = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap();
+    b.stop(&c, Duration::ZERO).await.unwrap();
+    assert_eq!(pod_delete_graces(&fake), [Some(1)]);
 }
 
 // ------------------------------------------------- an agent that moves to another runner
