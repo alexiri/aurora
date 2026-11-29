@@ -2006,6 +2006,22 @@ absent = `true` (C-1198); the instance settings section `tool_problems` is store
 | latency_ms | int not null |  |
 | index | (turn_id, ts); (ts) | evidence; retention and the daily job |
 
+### `friction_signals` — failed calls per UTC day, counts only (P6-FRIC-2, C-1204).
+Migration `20261201000301_friction_signals.sql`. Written a whole day at a time by the `friction_signals` job (the
+day's rows are replaced); rows older than `tool_problems.report_retention_days` are deleted by the same job. No text
+and no id of a request, a turn, an agent or an organization. No FKs. The gateway role gets nothing on it.
+
+| Column | Type | Notes |
+|---|---|---|
+| day | date not null | pk part |
+| target_kind | text not null CHECK in (`app_operation`,`platform_tool`) | pk part |
+| target | text not null | pk part; `<app_id>/<tool_id>` or `aurora/<tool>` |
+| version | text not null | pk part; the package version or the release; the empty string when unknown |
+| signal | text not null | pk part; the error code, else `http_<status>`, or `tool_failed` for a platform tool |
+| failed, recovered, unrecovered, agents, organizations | int not null | `agents` and `organizations` are distinct counts of that day's row, so they can't be added across days |
+| fingerprint_prefix | text not null | C-1195's fingerprint parts without the category, hashed, to link an issue |
+| index | (day desc, failed desc) | the list over the last days |
+
 ---
 
 ## Gateway database role grants
@@ -2071,24 +2087,15 @@ attention kinds `account_expiring` and `org_account_expiring` are computed on re
 CHECK changes.
 
 #### Tool problems (phase 6, P6-FRICTION, D-472, D-525..D-527, C-1193..C-1206, SEC-181)
-Two migrations remain, each placed by the brief that owns it, which moves its rows into level-3 sections above in
-the same commit: `20261201000301_friction_signals.sql` (P6-FRIC-2) and `20261201000302_friction_known_issues.sql`
-(P6-FRIC-4: the known-issue columns of `friction_issues`). The tables of `20261201000300` (P6-FRIC-1A) are in §12. If
-another lane has taken one of these numbers when a brief is placed, it takes the next free one and says so in its report.
+One migration remains, placed by the brief that owns it, which moves its rows into level-3 sections above in the same
+commit: `20261201000302_friction_known_issues.sql` (P6-FRIC-4: the known-issue columns of `friction_issues`). The
+tables of `20261201000300` (P6-FRIC-1A) and of `20261201000301` (P6-FRIC-2, `friction_signals`) are in §12. If another
+lane has taken this number when the brief is placed, it takes the next free one and says so in its report.
 
 **`friction_issues`** (migration `000302`): added columns.
 | Planned column | Type | Notes | Phase |
 |---|---|---|---|
 | known_issue_text, known_issue_by, known_issue_at | text null, uuid null FK→users (set null), timestamptz null | the published known issue (C-1205); migration `000302` | 6 (P6-FRIC-4) |
-
-**`friction_signals`** (migration `000301`; C-1204): daily counts without text.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| day | date | pk part | 6 (P6-FRIC-2, C-1204) |
-| target_kind, target, version, signal | text | pk parts (`version` may be empty) | 6 |
-| failed, recovered, unrecovered, agents, organizations | int not null | | 6 |
-| fingerprint_prefix | text not null | C-1195's fingerprint parts without the category, hashed, to link an issue | 6 |
-| index | (day desc, failed desc) | the 7-day list | 6 |
 
 #### `secrets` (additional LLM providers; phase 5, D-138)
 | Planned column | Type | Notes | Phase |

@@ -33,6 +33,8 @@ function invalidateGrants(qc: QueryClient, target: GrantTarget, agentIds: string
     void qc.invalidateQueries({ queryKey: policyKeys.grants(a) });
     void qc.invalidateQueries({ queryKey: policyKeys.effective(a) });
     void qc.invalidateQueries({ queryKey: grantKeys.readiness(a) });
+    // The agent's model lists (the default model's and, per key, the sizes').
+    void qc.invalidateQueries({ queryKey: ["agents", a, "models"] });
     // (C-1062) Whether the agent can answer: the header and the empty chat follow a grant at once.
     void qc.invalidateQueries({ queryKey: answerReadinessKey(a) });
     // (C-1168) The keys the agent could still be given: the granted one leaves the list.

@@ -289,6 +289,7 @@ overridden by the named configuration key (`15`).
 | `FRICTION_BULK_MAX` / `FRICTION_UNDO_WINDOW` / `FRICTION_IGNORE_AGENTS_DEFAULT` | 100 issues per bulk action / 10 min to undo / 10 more agents (P6-FRIC-1B, C-1199, C-1200) | — | 14 |
 | `FRICTION_QUIET_DAYS` / `FRICTION_VERSIONS_MAX` | 60 days without a report before a list leaves an issue out / 50 versions kept per issue (C-1195, C-1197) | — | 10 |
 | `FRICTION_EXPORT_MAX_REPORTS` / `FRICTION_EXPORT_MAX_CHARS` / `FRICTION_KNOWN_ISSUE_MAX` / `FRICTION_KNOWN_ISSUES_PER_APP` | 50 report groups and 60 000 chars per copy / 400 chars of a known issue / 5 known issues per app (P6-FRIC-1B, P6-FRIC-4, C-1203, C-1205) | — | 10, 24 |
+| `FRICTION_FAILED_OPERATIONS_MAX` | 50 rows of "Most failed operations" (P6-FRIC-2, C-1204) | — | 05 |
 | `PEER_TASK_QUEUE_MAX` | 10 queued tasks per ordered (sender, target) pair; the 11th `message_agent` is refused (FIX-110) | — | 10 |
 | `ATTACH_IN_FILE_MAX` / `ATTACH_IN_COUNT` | 10 MiB / 10 per message | — | 10 |
 | `ATTACH_OUT_FILE_MAX` / `ATTACH_OUT_COUNT` | 25 MiB / 10 per turn | — | 10 |

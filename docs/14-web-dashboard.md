@@ -2082,10 +2082,13 @@ structure for every level". Members don't see Manage, D-508(e).)
     sizes are labelled Strongest model, Everyday model and Fastest model (D-426), in Instructions ›
     Advanced (Expert, D-406). Each size's select lists, from `GET /v1/agents/{a}/models/by-key`, the models
     of every usable key that serves the agent's program, **grouped by key** (`<optgroup>` per key, its name
-    as the label, the default key first and marked "(default key)"), plus "Use the endpoint's setting
-    (<model> | none)" as before. An option of another key reads "<key name> · <model>"; the value saved
-    is `{ secret_id, model }`. A group whose listing failed shows one disabled option "Couldn't list this
-    key's models". **Subagents use** is unchanged ("Same as the default", or one of the three sizes, and so
+    as the label, the default key first and marked "(default key)"), after the one unset choice "Same as
+    the default" (P5-REFINE-12; it saves null, so the endpoint's role applies if it names one, and there
+    is no second "endpoint's setting" choice). An option of another key reads "<key name> · <model>"; the
+    value saved is `{ secret_id, model }`. A group whose listing failed shows one disabled option
+    "Couldn't list this key's models". A stored size no listed key offers stays selected as "<model> (not
+    available now)", and if the whole listing fails the group says "Couldn't list your keys' models.".
+    **Subagents use** is unchanged ("Same as the default", or one of the three sizes, and so
     that size's key, D-528(c)). The default model select is unchanged.
     **Transparent (owner, D-528(p)):** the person picks a key and a model per size and sees nothing else.
     No text on any page, readiness line, error, notice or audit summary names the component that carries
@@ -2095,11 +2098,23 @@ structure for every level". Members don't see Manage, D-508(e).)
     can serve claude-sonnet-4-5". (P6-MIX-4) A key whose models are reached through another API format is
     listed after the others, its options marked "(other format)", with the inline `Notice` "This key's models
     are reached through a different API format. Some features, such as prompt caching, are lost, so long
-    conversations can cost more." The 422s of C-1207 show at the size they name. Access › Model readiness
-    names each size's key ("Strongest model: claude-opus-4-5, from the key personal"), the default key, a
-    dropped size's reason in words and the other-format note. The turn error `model_connection_unavailable`
-    reads "<Agent>'s computer couldn't reach its AI models. Restart the computer." with the Restart action.
-    No new primitive; both themes; no horizontal scroll at 390 px (the select may wrap its label).
+    conversations can cost more." The 422s of C-1207 show at the size they name.
+    **One problem line per size (D-385 stays).** Only when readiness leaves a stored size out of the next
+    turn (`roles_dropped`), and while the picker still holds that choice, one pending `Notice` sits under
+    that picker, for example "Strongest model can't be used: its key personal is no longer given to this
+    agent. Pick another key or model." (the key is not named when nothing the page reads still knows its
+    name; the other reasons: the AI service no longer speaks the program's format, the model is no longer
+    allowed, or the key isn't usable and why). A size that is fine shows nothing: no ready line, no
+    readiness list and no role warnings (a model the key no longer lists is still used, C-1026, so it
+    gets no line either). Saving the agent reads readiness again.
+    The full **Model readiness** section is not shown on any page (D-385 took it off Access); its
+    component names each size's key ("Strongest model: claude-opus-4-5, from the key personal"), the
+    default key, a dropped size's reason in words and the other-format words.
+    The turn error `model_connection_unavailable` reads "<Agent>'s computer couldn't reach its AI models.
+    Restart the computer." with **Restart** (the Computer tab's confirmation; not for a frozen agent or an
+    emergency reader).
+    No new primitive; both themes; no horizontal scroll at 390 px (a long chosen label is cut short in the
+    select, with the whole of it in `title`).
   - **Access** — (phase 4, P4-GRANTS) for an app whose manifest is `custom_only` the grant
     form has no "Full access" option, shows "This app only supports custom access: choose
     the tools the agent may use" and starts with every tool on *block*; an app with
@@ -2111,7 +2126,8 @@ structure for every level". Members don't see Manage, D-508(e).)
     banner next to the reconnect banner. Grants: connections (full / custom with allow/ask/block per
     tool, read/write groups, wildcard umbrellas only where valid, inert-tool
     flags; the editor is the shared `GrantForm`, also used by "Give agents access"), secrets, LLM keys; "effective" view with org-ceiling explanations.
-    (phase 4, FIX-021, D-136) For hosted agents, a **Model readiness** section
+    (phase 4, FIX-021, D-136; **no longer shown here since P5-POLISH-6, D-385**: Access has only the
+    "Can't answer" line, and no page shows the section) For hosted agents, a **Model readiness** section
     (owners) from `GET /v1/agents/{a}/model-readiness`: each granted LLM key
     with "Ready" or its reason in words and the fix as a link (`08 §Model
     readiness`), the model the next turn will use, or "No model chosen —

@@ -10,7 +10,7 @@ import { ItemList, ListRow, Section } from "@/components/ui/section";
 import { useModelReadiness, type KeyReadiness } from "@/lib/api/credential-grants";
 import { useOrgMemberOnly } from "@/lib/nav/org-member";
 import type { components } from "@/lib/api/schema";
-import { droppedRoleWarning, ROLE_LABEL, ROLE_SOURCE_COPY, ROLES, roleWarning, subagentWarning, type Role } from "@/lib/model-roles";
+import { droppedRoleWarning, ROLE_LABEL, ROLE_SOURCE_COPY, ROLES, roleWarning, subagentWarning, TRANSLATED_WORDS, type Role } from "@/lib/model-roles";
 
 type DefaultModel = components["schemas"]["DefaultModel"];
 
@@ -29,7 +29,52 @@ export const REASON_COPY: Record<string, { text: string; fix: string; where?: "k
 export const READINESS_WARNING_COPY: Record<string, string> = {
   default_model_not_served: "The endpoint's default model is not in your key's model list, so it is skipped.",
   override_not_served: "This agent's model is not in your key's model list. It is still used.",
+  translated: `This model is ${TRANSLATED_WORDS}.`,
 };
+
+/** A key's reason as the end of a sentence: the readiness words above, or what a model listing said. */
+function keyReasonWords(reason: string): string | null {
+  if (reason === "llm_key_invalid") return "it was refused by its AI service";
+  if (reason === "llm_endpoint_unreachable") return "its AI service couldn't be reached";
+  const text = REASON_COPY[reason]?.text.replace(/\.$/, "");
+  return text ? text.charAt(0).toLowerCase() + text.slice(1) : null;
+}
+
+/** (C-1207) Why a size's key was refused at save. */
+export function unusableWords(reason: unknown): string {
+  if (reason === "not_granted") return "it is not given to this agent";
+  return (typeof reason === "string" ? keyReasonWords(reason) : null) ?? "it isn't usable";
+}
+
+/** (C-1209) Why a size the agent set is left out of the next turn. */
+function droppedWords(reason: string | undefined): string | undefined {
+  if (!reason) return undefined;
+  if (reason === "not_granted") return "its key is no longer given to this agent";
+  if (reason === "dialect") return "its key's AI service no longer speaks the program's format";
+  if (reason === "not_allowed") return "the model is no longer allowed";
+  return keyReasonWords(reason) ?? "its key isn't usable";
+}
+
+/**
+ * (D-385) The one line Instructions shows under a size the next turn leaves out. This page's readiness list and role
+ * warnings do not go there. `keyName` is undefined when nothing the page holds knows the key's name any more.
+ */
+export function sizeProblemText(role: Role, reason: string | undefined, what: { keyName?: string; model: string; program: string }): string {
+  const key = what.keyName ? `its key ${what.keyName}` : "its key";
+  const words = reason ? keyReasonWords(reason) : null;
+  const why =
+    reason === "not_granted"
+      ? `${key} is no longer given to this agent`
+      : reason === "dialect"
+        ? `the AI service of ${key} no longer speaks the format ${what.program} uses`
+        : reason === "not_allowed"
+          ? `${what.model} is no longer allowed with ${key}`
+          : `${key} isn't usable${words ? `, because ${words}` : ""}`;
+  return `${ROLE_LABEL[role]} can't be used: ${why}. Pick another key or model.`;
+}
+
+/** (C-1214) Only what the API flags: the field, or the warning of the same name. */
+const isTranslated = (v: object, warning?: string | null) => warning === "translated" || (v as { translated?: boolean }).translated === true;
 
 const SOURCE_COPY: Record<string, string> = {
   override: "the model chosen for this agent",
@@ -78,9 +123,9 @@ function RolesView({ d, instructionsHref }: { d: DefaultModel; instructionsHref:
   const notes: string[] = [];
   for (const role of ROLES) {
     const v = d.roles[role];
-    if (v.warning) notes.push(roleWarning(role, v.warning, v.model_id));
+    if (v.warning && v.warning !== "translated") notes.push(roleWarning(role, v.warning, v.model_id));
   }
-  for (const r of d.roles_dropped) notes.push(droppedRoleWarning(r));
+  for (const r of d.roles_dropped) notes.push(droppedRoleWarning(r, droppedWords(d.roles_dropped_reasons?.[r])));
   if (d.subagent_warning) notes.push(subagentWarning(d.subagent_model, d.subagent_warning));
   return (
     <div className="space-y-2" data-testid="model-roles">
@@ -89,10 +134,14 @@ function RolesView({ d, instructionsHref }: { d: DefaultModel; instructionsHref:
           const v = d.roles[role];
           return (
             <ListRow key={role}>
-              <p className="flex flex-wrap items-center gap-x-2 text-sm">
-                <span className="font-medium text-ink">{ROLE_LABEL[role]}</span>
-                {v.model_id ? <span className="break-all font-mono text-ink">{v.model_id}</span> : <span className="text-muted">none</span>}
+              <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
+                <span className="min-w-0 break-words text-ink">
+                  <span className="font-medium">{ROLE_LABEL[role]}</span>:{" "}
+                  {v.model_id ? <span className="break-all font-mono">{v.model_id}</span> : <span className="text-muted">none</span>}
+                  {v.model_id && v.key_name ? `, from the key ${v.key_name}` : null}
+                </span>
                 <span className="text-xs text-muted">{ROLE_SOURCE_COPY[v.source] ?? v.source}</span>
+                {isTranslated(v, v.warning) ? <span className="text-xs text-pending-ink">{TRANSLATED_WORDS}</span> : null}
               </p>
             </ListRow>
           );
@@ -135,7 +184,8 @@ export function ModelReadinessSection({ agentId, base }: { agentId: string; base
               ))}
             </ItemList>
           )}
-          {(readiness.data.warnings ?? []).map((w) => (
+          {/* (C-1214) `translated` is said beside the model it is about, not as a warning of its own. */}
+          {(readiness.data.warnings ?? []).filter((w) => w !== "translated").map((w) => (
             <Notice key={w} tone="pending" role="status" data-testid="readiness-warning">
               {READINESS_WARNING_COPY[w] ?? w}
             </Notice>
@@ -149,8 +199,9 @@ export function ModelReadinessSection({ agentId, base }: { agentId: string; base
             d ? (
               <>
                 <p className="text-sm text-ink-2" data-testid="next-model">
-                  The next turn uses <span className="font-mono text-ink">{d.model_id}</span> on{" "}
-                  <span className="font-mono text-ink">{d.endpoint_id}</span> ({SOURCE_COPY[d.source] ?? d.source}).
+                  The next turn uses <span className="break-all font-mono text-ink">{d.model_id}</span>
+                  {d.key_name ? ` from the key ${d.key_name}` : null} on <span className="break-all font-mono text-ink">{d.endpoint_id}</span> (
+                  {SOURCE_COPY[d.source] ?? d.source}){isTranslated(d, readiness.data.warnings?.includes("translated") ? "translated" : null) ? `, ${TRANSLATED_WORDS}` : ""}.
                 </p>
                 <RolesView d={d} instructionsHref={`${pathname}?tab=instructions`} />
               </>

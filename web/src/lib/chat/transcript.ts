@@ -311,8 +311,14 @@ const ERROR_COPY: Record<string, ErrorCopy> = {
   },
 };
 
-/** Known code → copy (+ deep link); unknown → generic. */
-export function errorCopy(code: string | null | undefined, fallback?: string): ErrorCopy {
+/** (P6-MIX-3, C-1212) The turn could not reach the agent's models; restarting its computer is the fix. */
+export const MODEL_CONNECTION_CODE = "model_connection_unavailable";
+const modelConnectionMessage = (agentName?: string) =>
+  `${agentName ? `${agentName}'s` : "The agent's"} computer couldn't reach its AI models. Restart the computer.`;
+
+/** Known code → copy (+ deep link); unknown → generic. `agentName` names the agent where the sentence does. */
+export function errorCopy(code: string | null | undefined, fallback?: string, agentName?: string): ErrorCopy {
+  if (code === MODEL_CONNECTION_CODE) return { message: modelConnectionMessage(agentName) };
   if (code && ERROR_COPY[code]) return ERROR_COPY[code];
   // Unknown code (WEBX-9): generic main copy; the server's sentence, if any, goes in the secondary line.
   return { message: SOMETHING_WENT_WRONG, showServerMessage: !!fallback };

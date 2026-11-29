@@ -346,3 +346,15 @@ export function useStartFailures(agentId: string, enabled = true) {
 export function useModels(agentId: string, enabled: boolean) {
   return useQuery({ queryKey: ["agents", agentId, "models"] as const, queryFn: () => chatApi.models(agentId), enabled, retry: false });
 }
+/**
+ * (P6-MIX-3, C-1210) The models of every key the agent can use, for its model sizes. `defaultSig` is the saved default
+ * model and agent program: they decide the format the keys must speak, so a change asks again.
+ */
+export function useModelsByKey(agentId: string, defaultSig: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["agents", agentId, "models", "by-key", defaultSig] as const,
+    queryFn: () => unwrap(api.GET("/v1/agents/{agent}/models/by-key", { params: { path: { agent: agentId } } })),
+    enabled,
+    retry: false,
+  });
+}

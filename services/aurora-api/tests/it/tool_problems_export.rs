@@ -212,6 +212,31 @@ async fn assert_no_names_or_ids(r: &Rig, text: &str) {
 async fn the_instance_and_an_organization_copy_of_a_merged_issue_match_their_golden_files() {
     let m = merged().await;
     let r = &m.w.r;
+    // (P6-FRIC-2) Three calls of the issue's operation failed today, one of them recovered; the
+    // daily job counts them.
+    for (status, code) in [
+        (400, Some("upstream_bad")),
+        (200, None),
+        (400, Some("upstream_bad")),
+        (400, Some("upstream_bad")),
+    ] {
+        log_row(
+            r,
+            r.ws,
+            m.w.b.agent,
+            m.w.b.conv,
+            m.w.b.turn,
+            APP,
+            Some("search_things"),
+            "allow",
+            status,
+            code,
+        )
+        .await;
+    }
+    aurora_api::jobs::compute_friction_signals_day(r.h.pool(), chrono::Utc::now().date_naive())
+        .await
+        .unwrap();
     let (h, instance) = export(r, &m.admin, ADMIN, &m.id).await;
     assert_eq!(instance, golden("instance_merged.txt"), "{instance}");
     assert_eq!(h["content-type"], "text/plain; charset=utf-8");

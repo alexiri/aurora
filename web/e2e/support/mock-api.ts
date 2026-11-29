@@ -171,6 +171,17 @@ function onDefaultKey(model: string) {
   return { model_id: model, source: "endpoint", warning: null, harness_model_id: model, secret_id: id(300), key_name: "AIGW", endpoint_id: "litellm", provider: "litellm", default_key: true };
 }
 
+/** (C-1210) The models of the keys `readinessReady`'s agent can use: the default key's. */
+export const modelsByKeyReady = {
+  dialect: "anthropic_messages",
+  groups: [
+    {
+      secret_id: id(300), key_name: "AIGW", scope: "organization", endpoint_id: "litellm", provider: "litellm", default_key: true, prefix: null, translated: false, error: null,
+      items: ["claude-opus-4", "claude-sonnet-4"].map((m) => ({ model_id: m, harness_model_id: m, display_name: null })),
+    },
+  ],
+};
+
 /** P4-ONB-2: Daneel holds the organization's LiteLLM key (AIGW) and a default model resolves. */
 export const readinessReady = {
   harness: "claude-code",
@@ -303,6 +314,7 @@ export async function mockApi(
     // altitude spec overrides this route to test it off.
     if (p === "/v1/me/onboarding") return json({ welcome_seen: true, guide_dismissed: [], tour_completed_at: null, notices_seen: ["renames-2026-11"], more_controls: true });
     if (/^\/v1\/agents\/[^/]+\/model-readiness$/.test(p)) return json(readinessReady);
+    if (/^\/v1\/agents\/[^/]+\/models\/by-key$/.test(p)) return json(modelsByKeyReady);
     // FIX-029 (C-611) + P4-PRV-1: ONE sandbox view — running with port 3000 listening (the
     // Previews tab's chips, the Computer tab's "Listening ports") and the FIX-029 start-log
     // fields. Tests that need a different state override this route (`exact`/`patterns` hit

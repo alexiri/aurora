@@ -3,6 +3,7 @@
  * changed, in words. The diff is the attribution; the page never guesses a cause. A value that is a hash is shown
  * truncated by the caller (`isHash`).
  */
+import { isRole, ROLE_NAME } from "@/lib/model-roles";
 
 export interface FieldChange {
   /** Stable key, for React lists and tests. */
@@ -24,9 +25,9 @@ const LABEL: Record<string, string> = {
   "model.endpoint_id": "Model endpoint",
   "model.model_id": "Model",
   effort: "Effort",
-  "model_roles.large": "Large model",
-  "model_roles.medium": "Medium model",
-  "model_roles.small": "Small model",
+  "model_roles.large": ROLE_NAME.large,
+  "model_roles.medium": ROLE_NAME.medium,
+  "model_roles.small": ROLE_NAME.small,
   subagent_model: "Subagent model",
   "judge.secret_id": "Grader key",
   "judge.model_id": "Grader model",
@@ -56,7 +57,10 @@ function flatten(fp: unknown): Map<string, string> {
       } else if (path.startsWith("model_roles.") && isObj(val)) {
         // (P6-MIX-1, C-1208) A size is one line: its model and, on another key than the default's, that key's name.
         // A run recorded before, with the model alone, reads the same.
-        out.set(path, val.key ? `${show(val.model)} (${String(val.key)})` : show(val.model));
+        out.set(path, val.key ? `${show(val.model)} (key ${String(val.key)})` : show(val.model));
+      } else if (path === "subagent_model" && typeof val === "string") {
+        // The stored value points at a size: it reads as the size's name, never as `large`.
+        out.set(path, isRole(val) ? ROLE_NAME[val] : val === "inherit" ? "Same as the default" : show(val));
       } else if (isObj(val)) walk(path, val);
       else out.set(path, show(val));
     }

@@ -7,9 +7,10 @@ import { useState } from "react";
 import { Avatar } from "@/components/agent-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Notice } from "@/components/ui/notice";
 import { ApiError } from "@/lib/api/client";
-import { chatApi, useRetrySandbox, useSandbox, type Followup } from "@/lib/api/conversations";
+import { chatApi, useRestartSandbox, useRetrySandbox, useSandbox, type Followup } from "@/lib/api/conversations";
 import { errorCopy, type ErrorLink } from "@/lib/chat/transcript";
 import { wsRoutes } from "@/lib/routes";
 
@@ -49,9 +50,12 @@ export function ErrorBlock({
   detail,
   base,
   agentId,
+  agentName,
   canOwn = false,
   children,
 }: {
+  /** The failing agent's name, for the copy that says it. */
+  agentName?: string;
   code?: string | null;
   message?: string;
   /** (P5-REFINE-7, C-1076) The harness's technical line from the `error` event: always under Details, never in the sentence. */
@@ -64,7 +68,7 @@ export function ErrorBlock({
   /** Reserved (FIX-029, C-615): the retry button is passed as `children` by the chat's error blocks. */
   children?: React.ReactNode;
 }) {
-  const copy = errorCopy(code, message);
+  const copy = errorCopy(code, message, agentName);
   const [details, setDetails] = useState(false);
   // `detail` (C-1076) is the technical line; an older event has only `message`, shown when the code has no copy of its own.
   const technical = detail || (copy.showServerMessage ? message : "");
@@ -197,6 +201,42 @@ export function RetryStart({
           {err}
         </span>
       ) : null}
+    </span>
+  );
+}
+
+/**
+ * (P6-MIX-3, C-1212) **Restart**, with the Computer tab's confirmation, beside the error that asks for it. After the
+ * answer it says the restart is under way; a refusal is written here.
+ */
+export function RestartComputer({ agentId }: { agentId: string }) {
+  const restart = useRestartSandbox(agentId);
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="mt-1.5 flex flex-wrap items-center gap-2">
+      {restart.isSuccess ? (
+        <span role="status" className="text-xs">
+          Restarting its computer…
+        </span>
+      ) : (
+        <Button size="sm" variant="outline" disabled={restart.isPending} onClick={() => setOpen(true)}>
+          Restart
+        </Button>
+      )}
+      {restart.error ? (
+        <span role="alert" className="text-xs">
+          {restart.error instanceof ApiError ? restart.error.message : "Could not restart the computer."}
+        </span>
+      ) : null}
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Restart this computer?"
+        description="Running processes will be stopped and the computer boots again."
+        confirmLabel="Restart"
+        busy={restart.isPending}
+        onConfirm={() => restart.mutate(undefined, { onSettled: () => setOpen(false) })}
+      />
     </span>
   );
 }
