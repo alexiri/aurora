@@ -20,7 +20,7 @@ impl Report for LinkLog {
     fn finish(self: Box<Self>, status: u16, upstream: Option<u16>, code: Option<&str>) {
         let mut ctx = self.ctx;
         if status >= 400 {
-            ctx.decision = "error";
+            ctx.decision = RequestDecision::Error;
         }
         self.log.record(ctx.row(status, upstream, code));
     }
@@ -87,18 +87,24 @@ impl PolicyHandler {
         };
         if crate::byo::needs_context_credential(identity) {
             let err = crate::byo::context_required("/v1/agent/context-credentials");
-            return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         let Some(conn_id) = conn_id else {
-            return Outcome::Respond(self.refuse(ctx, &not_granted(), "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &not_granted(), RequestDecision::Blocked));
         };
         let dbc = match self.resolver.db_connection(identity, conn_id).await {
             Ok(Some(c)) => c,
-            Ok(None) => return Outcome::Respond(self.refuse(ctx, &not_granted(), "blocked")),
+            Ok(None) => {
+                return Outcome::Respond(self.refuse(
+                    ctx,
+                    &not_granted(),
+                    RequestDecision::Blocked,
+                ));
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "link connection resolution failed");
                 let err = policy_unavailable(&e);
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
         };
         let host = ctx.host.clone();
@@ -107,7 +113,7 @@ impl PolicyHandler {
             Err(e) => {
                 tracing::warn!(error = %e, "policy resolution failed");
                 let err = policy_unavailable(&e);
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
         };
         let fi = facts_identity(identity);
@@ -115,7 +121,7 @@ impl PolicyHandler {
         let selected: HashSet<_> =
             selected_candidates(rv.all_rules(), &fi, std::slice::from_ref(&cred));
         if !selected.contains(&cred.key()) {
-            return Outcome::Respond(self.refuse(ctx, &not_granted(), "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &not_granted(), RequestDecision::Blocked));
         }
         ctx.app_id = Some(dbc.conn.app_id.clone());
         ctx.connection_id = Some(dbc.conn.id);
@@ -124,7 +130,7 @@ impl PolicyHandler {
             .as_ref()
             .and_then(|l| l.snapshot.app(&dbc.conn.app_id));
         if app.and_then(|a| a.secret_link.as_ref()).is_none() {
-            return Outcome::Respond(self.refuse(ctx, &not_granted(), "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &not_granted(), RequestDecision::Blocked));
         }
         if dbc.unavailable {
             let err = ApiError::new(
@@ -132,7 +138,7 @@ impl PolicyHandler {
                 "app_unavailable",
                 "This app is not available to this workspace under the organization's app policy.",
             );
-            return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         match dbc.status.as_str() {
             "active" => {}
@@ -142,7 +148,7 @@ impl PolicyHandler {
                     "connection_disabled",
                     "This calendar link is disabled. Ask a workspace admin to enable it.",
                 );
-                return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
             }
             _ => {
                 let err = ApiError::new(
@@ -150,7 +156,7 @@ impl PolicyHandler {
                     "reauth_required",
                     "This calendar link must be reconnected with a new link by a workspace admin.",
                 );
-                return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
             }
         }
         // (P5-WEBHOOK-2, C-910) A send-mode connection (an outgoing webhook) has its own path.
@@ -201,7 +207,7 @@ impl PolicyHandler {
                 "method_not_allowed",
                 "A calendar link can only be read with GET or HEAD.",
             );
-            return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         // A HEAD is decided as the GET it stands for.
         let tool = app.and_then(|a| {
@@ -222,7 +228,11 @@ impl PolicyHandler {
         ctx.tool_id = tool.map(|t| t.id.clone());
         // This lane applies no response projection (see the LDAP check in `handle_with`).
         if tool.is_some_and(|t| t.project.is_some()) {
-            return Outcome::Respond(self.refuse(ctx, &lane_projection_refusal(), "blocked"));
+            return Outcome::Respond(self.refuse(
+                ctx,
+                &lane_projection_refusal(),
+                RequestDecision::Blocked,
+            ));
         }
         let facts = RequestFacts {
             host: host.clone(),
@@ -325,7 +335,7 @@ impl PolicyHandler {
                         approval_id: recorded,
                     };
                     let mut c2 = ctx;
-                    c2.decision = "allow";
+                    c2.decision = RequestDecision::Allow;
                     return Box::pin(self.link_request(
                         c2,
                         identity,
@@ -345,7 +355,11 @@ impl PolicyHandler {
                         "A reviewer denied this request. Do not retry it unchanged.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "approval_denied"));
+                    return Outcome::Respond(self.refuse(
+                        ctx,
+                        &err,
+                        RequestDecision::ApprovalDenied,
+                    ));
                 }
                 HoldOutcome::Expired(id) => {
                     let err = ApiError::new(
@@ -354,22 +368,26 @@ impl PolicyHandler {
                         "No reviewer decided in time, so the link was not read.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "approval_expired"));
+                    return Outcome::Respond(self.refuse(
+                        ctx,
+                        &err,
+                        RequestDecision::ApprovalExpired,
+                    ));
                 }
                 HoldOutcome::Restarting => {
-                    ctx.decision = "error";
+                    ctx.decision = RequestDecision::Error;
                     self.log
                         .record(ctx.row(503, None, Some("gateway_restarting")));
                     return Outcome::Respond(guidance::restarting());
                 }
                 HoldOutcome::StoreUnavailable => {
                     let err = self.approval_store_unavailable();
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
             }
         } else if released.is_some() && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
         {
-            ctx.decision = "approved";
+            ctx.decision = RequestDecision::Approved;
         } else if let Some((err, decision)) = self.verdict_error(&rv, &d, "GET", "/", &host, None) {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
@@ -382,17 +400,17 @@ impl PolicyHandler {
                     "secret_store_unavailable",
                     "The secret store is unreachable. Retry shortly.",
                 );
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
             Err(PlaintextError::DatabaseUnavailable) => {
                 let err = guidance::gateway_degraded("credential_store_unavailable");
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
             Err(PlaintextError::Unavailable) => {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &credential_unavailable("connection"),
-                    "error",
+                    RequestDecision::Error,
                 ));
             }
         };
@@ -409,7 +427,7 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(
                 ctx,
                 &credential_unavailable("connection"),
-                "error",
+                RequestDecision::Error,
             ));
         };
         self.touch(dbc.conn.id);

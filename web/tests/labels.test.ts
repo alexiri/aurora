@@ -61,6 +61,17 @@ describe("labels (rec 13)", () => {
     expect(skillInvalidWords("constructor")).toBe("This skill can’t be added.");
   });
 
+  it("has a label for every decision the gateway can log (FIX-308)", () => {
+    // The one list is `RequestDecision` in aurora-db: `Variant => "text",` lines.
+    const rust = readFileSync(join(__dirname, "..", "..", "crates", "aurora-db", "src", "repo", "gateway.rs"), "utf8");
+    const list = /^request_decisions! \{\n([\s\S]*?)^\}$/m.exec(rust)?.[1] ?? "";
+    const decisions = [...list.matchAll(/=> "([a-z_]+)",/g)].map((m) => m[1]!);
+    expect(decisions).toContain("tool_body_refused");
+    expect(unlabelled(GATEWAY_DECISION, decisions)).toEqual([]);
+    expect(label(GATEWAY_DECISION, "tool_body_refused")).toBe("Refused: request body");
+    expect(label(GATEWAY_DECISION, "tool_query_refused")).toBe("Refused: query string");
+  });
+
   it("says a waiting peer task in words (FIX-253, D-490(b))", () => {
     expect(label(PEER_TASK_STATUS, "waiting")).toBe("waiting for its wake-up");
     expect(label(PEER_TASK_STATUS, "open")).toBe("in progress");

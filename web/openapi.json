@@ -57320,6 +57320,7 @@
           "roles",
           "roles_dropped",
           "roles_dropped_reasons",
+          "roles_dropped_keys",
           "subagent_model"
         ],
         "properties": {
@@ -57345,6 +57346,16 @@
               "type": "string"
             },
             "description": "Agent roles dropped for the next turn (`large` | `medium` | `small`)."
+          },
+          "roles_dropped_keys": {
+            "type": "object",
+            "description": "The key each dropped size used.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DroppedRoleKey"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "roles_dropped_reasons": {
             "type": "object",
@@ -57624,6 +57635,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "DroppedRoleKey": {
+        "type": "object",
+        "description": "The key a size that is left out of the next turn used.",
+        "required": [
+          "secret_id"
+        ],
+        "properties": {
+          "key_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when the key is gone, or is not one of the agent's organization or workspace."
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "EditFollowup": {
         "type": "object",
@@ -83734,7 +83765,7 @@
       },
       "UsageModel": {
         "type": "object",
-        "description": "Tokens and turns per model; no awake time. `turns` and `turn_seconds` count under the turn's default\nmodel, so a model used only by subagents shows tokens and zero turns.",
+        "description": "Tokens and turns per model and LLM key; no awake time. `turns` and `turn_seconds` count under the turn's\ndefault model, so a model used only by subagents shows tokens and zero turns.",
         "required": [
           "turns",
           "turn_seconds",
@@ -83762,11 +83793,19 @@
             "type": "integer",
             "format": "int64"
           },
+          "key_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key's name, only when the caller can see the key; null otherwise, and when the key is gone or\nthere is none."
+          },
           "model": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The model's own id."
           },
           "output_tokens": {
             "type": "integer",
@@ -83777,6 +83816,14 @@
               "string",
               "null"
             ]
+          },
+          "secret_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The LLM key the tokens went to; null where no key was recorded."
           },
           "turn_seconds": {
             "type": "integer",

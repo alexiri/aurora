@@ -2,10 +2,10 @@
 //! (contract M4).
 
 use super::dto::{
-    AgentStartFailure, AgentStartFailures, ComputerFacts, ComputerView, DefaultModel, HarnessList,
-    HarnessView, KeyReadiness, ModelKeyGroup, ModelKeyGroups, ModelKeyItem, ModelOption,
-    ModelOptions, ModelReadiness, RoleView, SandboxPort, SandboxProcess, SandboxStartAttempt,
-    SandboxView, StartLogEntry,
+    AgentStartFailure, AgentStartFailures, ComputerFacts, ComputerView, DefaultModel,
+    DroppedRoleKey, HarnessList, HarnessView, KeyReadiness, ModelKeyGroup, ModelKeyGroups,
+    ModelKeyItem, ModelOption, ModelOptions, ModelReadiness, RoleView, SandboxPort, SandboxProcess,
+    SandboxStartAttempt, SandboxView, StartLogEntry,
 };
 use super::{lifecycle, model, readiness};
 use crate::app::AppState;
@@ -729,6 +729,15 @@ async fn model_readiness(
         &harness,
     )
     .await?;
+    // A dropped size names its key even after the grant went. This route is `can_own`, whose callers
+    // see every key of the agent's organization and workspace; a key of anywhere else has no name.
+    let mut dropped_keys = std::collections::BTreeMap::new();
+    for x in r.roles.iter().flat_map(|rr| &rr.dropped) {
+        let key_name = hosted::llm_key_name(&mut conn, x.secret_id, a.org_id, a.workspace_id)
+            .await
+            .map_err(ApiError::from)?;
+        dropped_keys.insert(x.size.to_owned(), (x.secret_id, key_name));
+    }
     drop(conn);
     let default = r.default.as_ref().and_then(|d| {
         let key = r.keys.get(d.key)?;
@@ -751,6 +760,16 @@ async fn model_readiness(
                 .dropped
                 .iter()
                 .map(|x| (x.size.to_owned(), x.reason.to_owned()))
+                .collect(),
+            roles_dropped_keys: dropped_keys
+                .iter()
+                .map(|(size, (secret_id, key_name))| {
+                    let key = DroppedRoleKey {
+                        secret_id: *secret_id,
+                        key_name: key_name.clone(),
+                    };
+                    (size.clone(), key)
+                })
                 .collect(),
             subagent_model: rr.subagent_model.clone(),
             subagent_warning: rr.subagent_warning.map(str::to_owned),

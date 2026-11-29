@@ -24,7 +24,7 @@ impl Report for SendLog {
     fn finish(self: Box<Self>, status: u16, upstream: Option<u16>, code: Option<&str>) {
         let mut ctx = self.ctx;
         if status >= 400 {
-            ctx.decision = "error";
+            ctx.decision = RequestDecision::Error;
         }
         self.log.record(ctx.row(status, upstream, code));
     }
@@ -89,7 +89,7 @@ fn org_limit(org: Option<&serde_json::Value>, key: &str) -> Option<u32> {
 
 impl PolicyHandler {
     /// A refusal that carries `X-Aurora-Error` (C-910): the agent tells it from the receiver's own.
-    fn wh_refuse(&self, ctx: Ctx, err: &ApiError, decision: &'static str) -> Outcome {
+    fn wh_refuse(&self, ctx: Ctx, err: &ApiError, decision: RequestDecision) -> Outcome {
         let mut r = self.refuse(ctx, err, decision);
         if let Ok(v) = http::HeaderValue::from_str(err.code()) {
             r.headers_mut().insert("x-aurora-error", v);
@@ -123,7 +123,7 @@ impl PolicyHandler {
                 Err(e) => {
                     tracing::warn!(error = %e, "webhook configuration resolution failed");
                     let err = policy_unavailable(&e);
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
             };
         let org_on = org_settings
@@ -137,7 +137,7 @@ impl PolicyHandler {
                 "outgoing_webhooks_disabled",
                 "Outgoing webhooks are turned off for this organization.",
             );
-            return self.wh_refuse(ctx, &err, "blocked");
+            return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
         }
         let Some(config) =
             config_json.and_then(|v| serde_json::from_value::<WebhookConfig>(v).ok())
@@ -145,7 +145,7 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(
                 ctx,
                 &credential_unavailable("connection"),
-                "error",
+                RequestDecision::Error,
             ));
         };
         // Only the configured method.
@@ -155,7 +155,7 @@ impl PolicyHandler {
                 "method_not_allowed",
                 format!("This webhook is sent with {}.", config.method.as_str()),
             );
-            return self.wh_refuse(ctx, &err, "blocked");
+            return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
         }
         // The agent's body: the slot values, JSON, bounded.
         let json_ct = headers
@@ -172,7 +172,7 @@ impl PolicyHandler {
                 "webhook_content_type",
                 "Send the slot values as a JSON object with Content-Type: application/json.",
             );
-            return self.wh_refuse(ctx, &err, "blocked");
+            return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
         }
         let bytes = match body {
             LinkBody::Collected(b) => b,
@@ -192,7 +192,7 @@ impl PolicyHandler {
                             "The request body could not be read.",
                         )
                     };
-                    return self.wh_refuse(ctx, &err, "blocked");
+                    return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
                 }
             },
         };
@@ -202,18 +202,24 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(
                 ctx,
                 &credential_unavailable("connection"),
-                "error",
+                RequestDecision::Error,
             ));
         };
         // The rules read these bytes and the message is rendered from the parsed values: a
         // body with more than one reading is refused.
         let values = match aurora_policy::json::read_unrepeated(&bytes) {
             Ok(v) => v,
-            Err(_) => return self.wh_refuse(ctx, &invalid("", "type"), "blocked"),
+            Err(_) => return self.wh_refuse(ctx, &invalid("", "type"), RequestDecision::Blocked),
         };
         let checked = match aurora_webhook::check_values(&compiled, &values) {
             Ok(c) => c,
-            Err(e) => return self.wh_refuse(ctx, &invalid(&e.slot, e.rule.as_str()), "blocked"),
+            Err(e) => {
+                return self.wh_refuse(
+                    ctx,
+                    &invalid(&e.slot, e.rule.as_str()),
+                    RequestDecision::Blocked,
+                );
+            }
         };
         let slot_names = checked.given().join(",");
         // The policy verdict for the synthetic request `<method> /`.
@@ -236,7 +242,7 @@ impl PolicyHandler {
         // This lane relays the receiver's answer without any response projection (see the LDAP
         // check in `handle_with`): refused before the dry run, the approval and the send.
         if tool.is_some_and(|t| t.project.is_some()) {
-            return self.wh_refuse(ctx, &lane_projection_refusal(), "blocked");
+            return self.wh_refuse(ctx, &lane_projection_refusal(), RequestDecision::Blocked);
         }
         let facts = RequestFacts {
             host: host.clone(),
@@ -296,10 +302,10 @@ impl PolicyHandler {
                     "rendered_too_large",
                     "The rendered message is larger than the gateway sends.",
                 );
-                return self.wh_refuse(ctx, &err, "blocked");
+                return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
             };
             ctx.path = log_path(None, &slot_names, rendered.body.len(), true);
-            ctx.decision = "allow";
+            ctx.decision = RequestDecision::Allow;
             self.log.record(ctx.row(200, None, None));
             let out = json!({
                 "dry_run": true,
@@ -363,7 +369,7 @@ impl PolicyHandler {
                         approval_id: recorded,
                     };
                     let mut c2 = ctx;
-                    c2.decision = "allow";
+                    c2.decision = RequestDecision::Allow;
                     // The caller runs the second pass (`link_request`), so this function never
                     // recurses into it.
                     *release = Some((again, bytes, c2));
@@ -376,7 +382,7 @@ impl PolicyHandler {
                         "A reviewer denied this request. Do not retry it unchanged.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    self.wh_refuse(ctx, &err, "approval_denied")
+                    self.wh_refuse(ctx, &err, RequestDecision::ApprovalDenied)
                 }
                 HoldOutcome::Expired(id) => {
                     let err = ApiError::new(
@@ -385,10 +391,10 @@ impl PolicyHandler {
                         "No reviewer decided in time, so nothing was sent.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    self.wh_refuse(ctx, &err, "approval_expired")
+                    self.wh_refuse(ctx, &err, RequestDecision::ApprovalExpired)
                 }
                 HoldOutcome::Restarting => {
-                    ctx.decision = "error";
+                    ctx.decision = RequestDecision::Error;
                     self.log
                         .record(ctx.row(503, None, Some("gateway_restarting")));
                     Outcome::Respond(guidance::response(&ApiError::unavailable(
@@ -401,12 +407,12 @@ impl PolicyHandler {
                         "approval_store_unavailable",
                         "The approval store is unavailable. Retry shortly.",
                     );
-                    Outcome::Respond(self.refuse(ctx, &err, "error"))
+                    Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error))
                 }
             };
         } else if released.is_some() && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
         {
-            ctx.decision = "approved";
+            ctx.decision = RequestDecision::Approved;
         } else if let Some((err, decision)) =
             self.verdict_error(rv, &d, method.as_str(), "/", &host, None)
         {
@@ -430,9 +436,9 @@ impl PolicyHandler {
             .await
         {
             let decision = if err.status() == StatusCode::TOO_MANY_REQUESTS {
-                "rate_limited"
+                RequestDecision::RateLimited
             } else {
-                "error"
+                RequestDecision::Error
             };
             return self.wh_refuse(ctx, &err, decision);
         }
@@ -444,17 +450,17 @@ impl PolicyHandler {
                     "secret_store_unavailable",
                     "The secret store is unreachable. Retry shortly.",
                 );
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
             Err(PlaintextError::DatabaseUnavailable) => {
                 let err = guidance::gateway_degraded("credential_store_unavailable");
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
             Err(PlaintextError::Unavailable) => {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &credential_unavailable("connection"),
-                    "error",
+                    RequestDecision::Error,
                 ));
             }
         };
@@ -489,7 +495,7 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(
                 ctx,
                 &credential_unavailable("connection"),
-                "error",
+                RequestDecision::Error,
             ));
         };
         let secret_values: Vec<String> = secrets.values().cloned().collect();
@@ -501,13 +507,13 @@ impl PolicyHandler {
                     "rendered_too_large",
                     "The rendered message is larger than the gateway sends.",
                 );
-                return self.wh_refuse(ctx, &err, "blocked");
+                return self.wh_refuse(ctx, &err, RequestDecision::Blocked);
             }
             Err(_) => {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &credential_unavailable("connection"),
-                    "error",
+                    RequestDecision::Error,
                 ));
             }
         };

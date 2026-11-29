@@ -9,6 +9,7 @@
 //! the replica's memory ([`MemoryCounter`], today's behaviour), `closed` refuses with 503
 //! `counter_unavailable`. A store failure is never read as "under the limit".
 
+use crate::reqlog::RequestDecision;
 use crate::resolve::ResolvedHost;
 use aurora_core::ApiError;
 use aurora_counters::{ClassCounters, Fallback, Period, Verdict, WindowProbe, WindowUnit};
@@ -78,7 +79,7 @@ pub enum Settled {
     /// Go on. `fallback`: counted locally because the store was unreachable.
     Proceed { fallback: bool },
     /// Refuse with this error; `decision` is the request-log decision.
-    Refuse(ApiError, &'static str),
+    Refuse(ApiError, RequestDecision),
 }
 
 #[derive(Default)]
@@ -259,7 +260,7 @@ impl RuleCounters {
         };
         if pc.blind {
             // `closed` and the peek failed: this request needs a count nobody can give.
-            return Settled::Refuse(unavailable(), "error");
+            return Settled::Refuse(unavailable(), RequestDecision::Error);
         }
         let units: Vec<WindowUnit> = hits
             .iter()
@@ -282,7 +283,10 @@ impl RuleCounters {
                     .find(|h| key(h.rule_key, h.agent, h.window.per) == k)
                     .or_else(|| hits.first());
                 let (limit, per) = h.map_or((0, Per::Minute), |h| (h.window.count, h.window.per));
-                Settled::Refuse(rate_limited(limit, per, retry_after), "rate_limited")
+                Settled::Refuse(
+                    rate_limited(limit, per, retry_after),
+                    RequestDecision::RateLimited,
+                )
             }
             Err(Fallback::Local) => {
                 // The store failed between peek and consume: count in this replica's memory.
@@ -292,7 +296,7 @@ impl RuleCounters {
                 {
                     return Settled::Refuse(
                         rate_limited(h.window.count, h.window.per, Duration::from_secs(1)),
-                        "rate_limited",
+                        RequestDecision::RateLimited,
                     );
                 }
                 for h in hits {
@@ -300,7 +304,7 @@ impl RuleCounters {
                 }
                 Settled::Proceed { fallback: true }
             }
-            Err(Fallback::Closed) => Settled::Refuse(unavailable(), "error"),
+            Err(Fallback::Closed) => Settled::Refuse(unavailable(), RequestDecision::Error),
         }
     }
 }
