@@ -1,9 +1,11 @@
 //! A condition on an object or array compares its text, and many receivers match member names
 //! without case. The case a sender writes a name in must not decide: where it would, the
-//! condition is unknown, which applies a restrictive rule and never an allow.
+//! condition is unknown. A block then matches, a plain allow does not, and an allow that asks
+//! for approval or limits the rate is in doubt: the evaluator takes the stricter of both
+//! readings (`doubt.rs`).
 #![allow(clippy::unwrap_used)]
 
-use aurora_policy::rule::{Action, Condition, ConditionOn, ConditionOp, Rule, Tri};
+use aurora_policy::rule::{Action, Condition, ConditionOn, ConditionOp, Match, Rule, Tri};
 use aurora_policy::{RequestFacts, RequestIdentity};
 
 fn facts(body: &str) -> RequestFacts {
@@ -30,7 +32,7 @@ fn eval(op: ConditionOp, value: &str, body: &str) -> Tri {
 }
 
 /// Whether a block rule, a require-approval rule and a plain allow rule match.
-fn rules_match(op: ConditionOp, value: &str, body: &str) -> [bool; 3] {
+fn rules_match(op: ConditionOp, value: &str, body: &str) -> [Match; 3] {
     [
         (Action::Block, false),
         (Action::Allow, true),
@@ -46,8 +48,8 @@ fn rules_match(op: ConditionOp, value: &str, body: &str) -> [bool; 3] {
     })
 }
 
-/// Blocked, held, and never allowed.
-const DOUBT: [bool; 3] = [true, true, false];
+/// Blocked; for approval, in doubt; never plainly allowed.
+const DOUBT: [Match; 3] = [Match::Yes, Match::InDoubt, Match::No];
 
 const FORCE: &str = r#""force":true"#;
 
@@ -148,8 +150,9 @@ fn the_kelvin_sign_and_the_long_s_are_other_cases_of_k_and_s() {
 fn a_fragment_of_a_name_is_read_without_case_too() {
     for value in ["force", r#"orce":tr"#, r#""force""#, "FORCE"] {
         let body = r#"{"target":{"Force":true}}"#;
-        assert!(
+        assert_eq!(
             rules_match(ConditionOp::Contains, value, body)[0],
+            Match::Yes,
             "{value}"
         );
     }
@@ -180,7 +183,10 @@ fn a_rule_matches_the_spelling_it_names_as_before() {
         ),
         Tri::True
     );
-    assert_eq!(rules_match(ConditionOp::Contains, FORCE, body), [true; 3]);
+    assert_eq!(
+        rules_match(ConditionOp::Contains, FORCE, body),
+        [Match::Yes; 3]
+    );
     // A rule that names a capitalised member still matches it.
     let body = r#"{"target":{"Force":true}}"#;
     assert_eq!(

@@ -186,13 +186,13 @@ impl Target {
 
     /// Match at `CONNECT` time (07 §CONNECT-time evaluation). Only host, port and
     /// the serving app are knowable; credential targets never match (no credential
-    /// is injected into a tunnel). `restrictive` rules treat every unknowable part
-    /// (path, methods, tools) as matched; allow rules need those parts absent.
-    pub fn matches_connect(&self, f: &RequestFacts, restrictive: bool) -> bool {
+    /// is injected into a tunnel). `assume_unknowable` counts every unknowable part
+    /// (path, methods, tools) as matched; without it those parts must be absent.
+    pub fn matches_connect(&self, f: &RequestFacts, assume_unknowable: bool) -> bool {
         match self {
             Self::App { app_id, tools } => {
                 f.host_apps.contains(app_id)
-                    && (restrictive || tools.as_ref().is_none_or(Vec::is_empty))
+                    && (assume_unknowable || tools.as_ref().is_none_or(Vec::is_empty))
             }
             Self::Connection { .. }
             | Self::AppConnections { .. }
@@ -203,7 +203,8 @@ impl Target {
                 path,
                 methods: ms,
             } => {
-                host.matches(&f.host, f.port) && (restrictive || (path.is_none() && ms.is_empty()))
+                host.matches(&f.host, f.port)
+                    && (assume_unknowable || (path.is_none() && ms.is_empty()))
             }
         }
     }
@@ -290,6 +291,17 @@ pub struct Condition {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_pointer: Option<String>,
+}
+
+/// Whether a rule matches a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Match {
+    No,
+    Yes,
+    /// Only doubt says so, of an allow rule with approval or a rate limit: it does not end
+    /// evaluation by itself. The scope takes the stricter of this rule's outcome and what the
+    /// rest of the list and the defaults say.
+    InDoubt,
 }
 
 /// Three-valued condition result.
@@ -458,36 +470,56 @@ impl Rule {
         })
     }
 
-    /// `CONNECT`-time targets + conditions (RFE-003). Restrictive rules: unknowable
-    /// parts and body conditions count as matched. Allow rules: a full match on what
-    /// is knowable, so any path/method/tool/condition constraint means *not matched*.
-    pub fn connect_matches(&self, f: &RequestFacts) -> bool {
-        let restrictive = self.is_restrictive();
-        if !restrictive && !self.conditions.is_empty() {
-            return false;
+    /// `CONNECT`-time targets + conditions (RFE-003). A block counts unknowable parts
+    /// (path, methods, tools, body conditions) as matched. An allow rule, whatever it
+    /// also asks for, matches for certain only in full on what is knowable; one with
+    /// approval or a rate limit is otherwise in doubt.
+    pub fn connect_matches(&self, f: &RequestFacts) -> Match {
+        let targets = |assume_unknowable| {
+            self.targets.is_empty()
+                || self
+                    .targets
+                    .iter()
+                    .any(|t| t.matches_connect(f, assume_unknowable))
+        };
+        let certain = self.action == Action::Allow && self.conditions.is_empty() && targets(false);
+        if certain {
+            Match::Yes
+        } else if targets(true) {
+            self.doubted()
+        } else {
+            Match::No
         }
-        self.targets.is_empty()
-            || self
-                .targets
-                .iter()
-                .any(|t| t.matches_connect(f, restrictive))
     }
 
-    /// Restrictive rules resolve unknown conditions as matched.
-    pub fn is_restrictive(&self) -> bool {
-        self.action == Action::Block || self.require_approval || self.rate_limit.is_some()
+    /// An allow that also holds for approval or limits the rate.
+    pub fn has_modifiers(&self) -> bool {
+        self.require_approval || self.rate_limit.is_some()
     }
 
-    /// AND of conditions; any false => false; else unknown resolves by polarity.
-    pub fn conditions_match(&self, f: &RequestFacts) -> (bool, bool) {
+    /// What a match that only doubt supports counts as. It must never leave the request
+    /// freer than "matched" or "not matched" would: a block matches; a plain allow does
+    /// not; an allow with a modifier restricts and permits at once, so both are read.
+    fn doubted(&self) -> Match {
+        match self.action {
+            Action::Block => Match::Yes,
+            Action::Allow if self.has_modifiers() => Match::InDoubt,
+            Action::Allow => Match::No,
+        }
+    }
+
+    /// AND of conditions; any false => not matched; else an unknown one is doubt, which
+    /// resolves by what the rule does. The flag says that a condition was unknown.
+    pub fn conditions_match(&self, f: &RequestFacts) -> (Match, bool) {
         let mut unknown = false;
         for c in &self.conditions {
             match c.eval(f) {
-                Tri::False => return (false, false),
+                Tri::False => return (Match::No, false),
                 Tri::Unknown => unknown = true,
                 Tri::True => {}
             }
         }
-        (!unknown || self.is_restrictive(), unknown)
+        let m = if unknown { self.doubted() } else { Match::Yes };
+        (m, unknown)
     }
 }

@@ -2,7 +2,7 @@
 use crate::facts::RequestFacts;
 use crate::host::HostPattern;
 use crate::path::PathPattern;
-use crate::rule::{Action, RateLimit, Rule};
+use crate::rule::{Action, Match, RateLimit, Rule};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -235,9 +235,113 @@ impl Decision {
 
 struct ScopeResult {
     trace: ScopeTrace,
-    hit: Option<RateLimitHit>,
+    /// One, or several when readings of a doubtful scope end in the same verdict.
+    hits: Vec<RateLimitHit>,
     /// The matched requiring rule's `approval_timeout_secs` (only when it yielded `NeedsApproval`).
     approval_timeout: Option<u32>,
+    /// The reported rule matches only through doubt.
+    in_doubt: bool,
+}
+
+/// What a rule does to a request it matches.
+struct Outcome {
+    matched: MatchedRule,
+    verdict: Verdict,
+    hit: Option<RateLimitHit>,
+    approval_timeout: Option<u32>,
+}
+
+fn outcome(r: &Rule, f: &RequestFacts, counters: &dyn RateCounter) -> Outcome {
+    let agent = f.identity.agent_id;
+    let (verdict, hit) = match r.action {
+        Action::Block => (
+            Verdict::Block {
+                reason: BlockReason::Rule,
+            },
+            None,
+        ),
+        Action::Allow => match &r.rate_limit {
+            Some(rl) if counters.is_exhausted(r.logical_id, agent, rl) => {
+                (Verdict::RateLimited, None)
+            }
+            rl => {
+                let v = if r.require_approval {
+                    Verdict::NeedsApproval
+                } else {
+                    Verdict::Allow
+                };
+                (
+                    v,
+                    rl.map(|window| RateLimitHit {
+                        rule_key: r.logical_id,
+                        agent,
+                        window,
+                    }),
+                )
+            }
+        },
+    };
+    Outcome {
+        matched: MatchedRule {
+            logical_id: r.logical_id,
+            name: r.name.clone(),
+        },
+        verdict,
+        hit,
+        approval_timeout: (verdict == Verdict::NeedsApproval)
+            .then_some(r.approval_timeout_secs)
+            .flatten(),
+    }
+}
+
+/// A rule that matches only through doubt, and where the trace holds it.
+struct Doubt {
+    at: usize,
+    outcome: Outcome,
+}
+
+/// The strictest of a scope's readings: `rest` (the first certain match, else the defaults,
+/// every doubtful rule read as not matched) against each doubtful rule read as matched. On a
+/// tie the doubtful rule is reported (it comes first, and an allow with a limit says more than
+/// one without), and every reading that ends in that verdict has its limit counted and its
+/// deadline heard: a doubtful request must not spend only the looser of two limits. A reading
+/// that loses counts nothing.
+fn strictest(mut rest: ScopeResult, mut doubts: Vec<Doubt>) -> ScopeResult {
+    let strictness = |v: Option<Verdict>| v.map_or(0, Verdict::strictness);
+    let top = doubts
+        .iter()
+        .map(|d| d.outcome.verdict)
+        .max_by_key(|v| v.strictness());
+    let Some(top) = top else {
+        return rest;
+    };
+    if strictness(rest.trace.verdict) > top.strictness() {
+        return rest;
+    }
+    if strictness(rest.trace.verdict) < top.strictness() {
+        rest.hits.clear();
+        rest.approval_timeout = None;
+    }
+    doubts.retain(|d| d.outcome.verdict == top);
+    rest.hits
+        .extend(doubts.iter().filter_map(|d| d.outcome.hit));
+    rest.approval_timeout = doubts
+        .iter()
+        .filter_map(|d| d.outcome.approval_timeout)
+        .chain(rest.approval_timeout)
+        .min();
+    if let Some(first) = doubts.into_iter().next() {
+        // The trace ends where the reported reading does.
+        rest.trace.considered.truncate(first.at + 1);
+        if let Some(t) = rest.trace.considered.last_mut() {
+            t.result = RuleResult::Matched;
+        }
+        rest.trace.matched = Some(first.outcome.matched);
+        rest.trace.via = Via::Rule;
+        rest.trace.verdict = Some(top);
+        rest.in_doubt = true;
+    }
+    rest
 }
 
 fn allowlisted(p: &ScopePolicy, f: &RequestFacts) -> bool {
@@ -287,15 +391,16 @@ fn blocks_read_only(f: &RequestFacts) -> bool {
 
 fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> ScopeResult {
     let mut considered = Vec::with_capacity(p.ordered_rules.len());
-    let finish = |considered, matched, via, verdict, hit| ScopeResult {
+    let finish = |considered, matched, via, verdict| ScopeResult {
         trace: ScopeTrace {
             considered,
             matched,
             via,
             verdict,
         },
-        hit,
+        hits: Vec::new(),
         approval_timeout: None,
+        in_doubt: false,
     };
     // (P4-GRANTS, D-123, SEC-67) `block_untooled`: before any rule, unoverridable. Not at
     // `CONNECT` time (nothing is injected into a tunnel).
@@ -307,7 +412,6 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
             Some(Verdict::Block {
                 reason: BlockReason::AppUntooledBlocked,
             }),
-            None,
         );
     }
     if blocks_read_only(f) {
@@ -318,7 +422,6 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
             Some(Verdict::Block {
                 reason: BlockReason::ReadOnlyConnection,
             }),
-            None,
         );
     }
     // (FIX-136, D-241) The token cannot serve this tool: refused before any rule (not at CONNECT
@@ -337,9 +440,9 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
             Some(Verdict::Block {
                 reason: BlockReason::ToolScopeMissing,
             }),
-            None,
         );
     }
+    let mut doubts = Vec::new();
     for r in &p.ordered_rules {
         let mut t = RuleTrace {
             logical_id: r.logical_id,
@@ -356,18 +459,20 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
             considered.push(t);
             continue;
         }
-        let (targets_ok, ok, unknown) = if f.connect_time {
-            // Doubt only tightens: the whole verdict is `connect_matches`.
+        // At CONNECT time one answer covers targets and conditions: a rule that does not
+        // match is a target mismatch, and the flag says its conditions could not be read.
+        let (targets_ok, m, unknown) = if f.connect_time {
             let m = r.connect_matches(f);
-            (m, m, r.is_restrictive() && !r.conditions.is_empty())
+            let matches = m != Match::No;
+            (matches, m, matches && !r.conditions.is_empty())
         } else {
             let tm = r.targets_match(f);
-            let (ok, unknown) = if tm {
+            let (m, unknown) = if tm {
                 r.conditions_match(f)
             } else {
-                (false, false)
+                (Match::No, false)
             };
-            (tm, ok, unknown)
+            (tm, m, unknown)
         };
         if !targets_ok {
             t.result = RuleResult::TargetMismatch;
@@ -375,55 +480,39 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
             continue;
         }
         t.unknown_conditions = unknown;
-        if !ok {
-            t.result = RuleResult::ConditionsNotMet;
-            considered.push(t);
-            continue;
+        match m {
+            Match::No => {
+                t.result = RuleResult::ConditionsNotMet;
+                considered.push(t);
+            }
+            Match::InDoubt => {
+                // Traced as the "not matched" reading; `strictest` says otherwise if the
+                // other one wins.
+                t.result = if f.connect_time {
+                    RuleResult::TargetMismatch
+                } else {
+                    RuleResult::ConditionsNotMet
+                };
+                doubts.push(Doubt {
+                    at: considered.len(),
+                    outcome: outcome(r, f, counters),
+                });
+                considered.push(t);
+            }
+            Match::Yes => {
+                t.result = RuleResult::Matched;
+                considered.push(t);
+                let o = outcome(r, f, counters);
+                let mut res = finish(considered, Some(o.matched), Via::Rule, Some(o.verdict));
+                res.hits.extend(o.hit);
+                res.approval_timeout = o.approval_timeout;
+                return strictest(res, doubts);
+            }
         }
-        t.result = RuleResult::Matched;
-        considered.push(t);
-        let matched = Some(MatchedRule {
-            logical_id: r.logical_id,
-            name: r.name.clone(),
-        });
-        let agent = f.identity.agent_id;
-        let (verdict, hit) = match r.action {
-            Action::Block => (
-                Verdict::Block {
-                    reason: BlockReason::Rule,
-                },
-                None,
-            ),
-            Action::Allow => match &r.rate_limit {
-                Some(rl) if counters.is_exhausted(r.logical_id, agent, rl) => {
-                    (Verdict::RateLimited, None)
-                }
-                rl => {
-                    let v = if r.require_approval {
-                        Verdict::NeedsApproval
-                    } else {
-                        Verdict::Allow
-                    };
-                    (
-                        v,
-                        rl.map(|window| RateLimitHit {
-                            rule_key: r.logical_id,
-                            agent,
-                            window,
-                        }),
-                    )
-                }
-            },
-        };
-        let mut res = finish(considered, matched, Via::Rule, Some(verdict), hit);
-        if verdict == Verdict::NeedsApproval {
-            res.approval_timeout = r.approval_timeout_secs;
-        }
-        return res;
     }
-    if !f.injected() && p.uncredentialed_default == UncredentialedDefault::Block {
-        return if allowlisted(p, f) {
-            finish(considered, None, Via::UncredentialedAllowlist, None, None)
+    let rest = if !f.injected() && p.uncredentialed_default == UncredentialedDefault::Block {
+        if allowlisted(p, f) {
+            finish(considered, None, Via::UncredentialedAllowlist, None)
         } else {
             finish(
                 considered,
@@ -432,29 +521,29 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
                 Some(Verdict::Block {
                     reason: BlockReason::EgressDenied,
                 }),
-                None,
             )
-        };
-    }
-    match p.default_action {
-        DefaultAction::None => finish(considered, None, Via::Nothing, None, None),
-        DefaultAction::Allow => finish(considered, None, Via::Default, Some(Verdict::Allow), None),
-        DefaultAction::Block if f.injected() && !f.is_llm_host => finish(
-            considered,
-            None,
-            Via::Default,
-            Some(Verdict::Block {
-                reason: BlockReason::DefaultDenied,
-            }),
-            None,
-        ),
-        // RFE-023 (D-66): a credentialed request to a governed LLM host is not subject to a `block`
-        // Default Rule (07 §Why the Default Rule skips LLM hosts); the trace says so.
-        DefaultAction::Block if f.injected() => {
-            finish(considered, None, Via::DefaultSkippedLlmHost, None, None)
         }
-        DefaultAction::Block => finish(considered, None, Via::Nothing, None, None),
-    }
+    } else {
+        match p.default_action {
+            DefaultAction::None => finish(considered, None, Via::Nothing, None),
+            DefaultAction::Allow => finish(considered, None, Via::Default, Some(Verdict::Allow)),
+            DefaultAction::Block if f.injected() && !f.is_llm_host => finish(
+                considered,
+                None,
+                Via::Default,
+                Some(Verdict::Block {
+                    reason: BlockReason::DefaultDenied,
+                }),
+            ),
+            // RFE-023 (D-66): a credentialed request to a governed LLM host is not subject to a
+            // `block` Default Rule (07 §Why the Default Rule skips LLM hosts); the trace says so.
+            DefaultAction::Block if f.injected() => {
+                finish(considered, None, Via::DefaultSkippedLlmHost, None)
+            }
+            DefaultAction::Block => finish(considered, None, Via::Nothing, None),
+        }
+    };
+    strictest(rest, doubts)
 }
 
 /// (RFE-003) Whether an explicit allow rule of this scope is fully knowable at `CONNECT`
@@ -464,9 +553,9 @@ pub fn connect_allow_admits(p: &ScopePolicy, f: &RequestFacts) -> bool {
     p.ordered_rules.iter().any(|r| {
         r.enabled
             && r.action == Action::Allow
-            && !r.is_restrictive()
+            && !r.has_modifiers()
             && r.identity_matches(&f.identity)
-            && r.connect_matches(f)
+            && r.connect_matches(f) == Match::Yes
     })
 }
 
@@ -491,10 +580,12 @@ pub fn evaluate(
     // either scope explicitly allows *that tool* (the matched allow rule names it in a target's
     // `tools`: a custom grant, Always allow; a whole-connection `full` grant or a broad network
     // allow does not choose for this tool). A block (any layer) is stricter and already decided.
-    let explicit_allow = |p: &ScopePolicy, s: &ScopeTrace| {
-        s.via == Via::Rule
-            && s.verdict == Some(Verdict::Allow)
-            && s.matched.as_ref().is_some_and(|m| {
+    // A match that only doubt supports chooses nothing.
+    let explicit_allow = |p: &ScopePolicy, s: &ScopeResult| {
+        !s.in_doubt
+            && s.trace.via == Via::Rule
+            && s.trace.verdict == Some(Verdict::Allow)
+            && s.trace.matched.as_ref().is_some_and(|m| {
                 facts.tool_id.as_deref().is_some_and(|tool| {
                     p.ordered_rules
                         .iter()
@@ -506,15 +597,15 @@ pub fn evaluate(
     let package_ask = verdict == Verdict::Allow
         && facts.tool_tags.ask_default
         && !facts.connect_time
-        && !explicit_allow(org, &o.trace)
-        && !explicit_allow(ws, &w.trace);
+        && !explicit_allow(org, &o)
+        && !explicit_allow(ws, &w);
     let verdict = if package_ask {
         Verdict::NeedsApproval
     } else {
         verdict
     };
     let hits = if matches!(verdict, Verdict::Allow | Verdict::NeedsApproval) {
-        o.hit.into_iter().chain(w.hit).collect()
+        o.hits.into_iter().chain(w.hits).collect()
     } else {
         Vec::new()
     };
