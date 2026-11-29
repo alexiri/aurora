@@ -221,7 +221,7 @@ describe("fingerprint diff", () => {
     const before = { ...base, model_roles: { large: { model: "claude-big", key: null }, medium: "m-old-run", small: null } };
     const after = { ...base, model_roles: { large: { model: "claude-big", key: "Personal Claude" }, medium: { model: "m-old-run", key: null }, small: null } };
     expect(diffFingerprints(before, after).map((c) => [c.field, c.before, c.after])).toEqual([
-      ["Large model", "claude-big", "claude-big (Personal Claude)"],
+      ["Strongest model", "claude-big", "claude-big (key Personal Claude)"],
     ]);
   });
 
@@ -231,7 +231,7 @@ describe("fingerprint diff", () => {
     delete old.subagent_model;
     const d = diffFingerprints(old, base);
     expect(d.map((c) => c.field)).toEqual(["Subagent model"]);
-    expect(d[0]).toMatchObject({ before: "not set", after: "inherit" });
+    expect(d[0]).toMatchObject({ before: "not set", after: "Same as the default" });
   });
 });
 

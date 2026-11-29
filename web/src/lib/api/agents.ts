@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, ApiError } from "./client";
+import { grantKeys } from "./credential-grants";
 import { useInvalidatingMutation } from "./mutations";
 import { queryKeys, type Agent } from "./queries";
 import type { components } from "./schema";
@@ -20,7 +21,9 @@ export function useCreateAgent(wsId: string | undefined) {
 
 export function usePatchAgent(wsId: string | undefined, agentId: string) {
   return useInvalidatingMutation((body: PatchAgentRequest) =>
-    unwrap(api.PATCH("/v1/agents/{agent}", { params: { path: { agent: agentId } }, body })), queryKeys.agents(wsId ?? ""));
+    unwrap(api.PATCH("/v1/agents/{agent}", { params: { path: { agent: agentId } }, body })), queryKeys.agents(wsId ?? ""),
+    // A change of the model, the program or a size changes what the next turn would use.
+    grantKeys.readiness(agentId));
 }
 
 export type HarnessList = components["schemas"]["HarnessList"];
