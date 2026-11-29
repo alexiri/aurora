@@ -166,6 +166,11 @@ export const aiKeyAccount = (secretId: string, name: string, scope: "workspace" 
   verification: { state, checked_at: now },
 });
 
+/** (C-1209) A model size the AIGW endpoint names, on the default model's key. */
+function onDefaultKey(model: string) {
+  return { model_id: model, source: "endpoint", warning: null, harness_model_id: model, secret_id: id(300), key_name: "AIGW", endpoint_id: "litellm", provider: "litellm", default_key: true };
+}
+
 /** P4-ONB-2: Daneel holds the organization's LiteLLM key (AIGW) and a default model resolves. */
 export const readinessReady = {
   harness: "claude-code",
@@ -176,12 +181,15 @@ export const readinessReady = {
     model_id: "claude-sonnet-4",
     provider: "litellm",
     source: "endpoint_default",
+    secret_id: id(300),
+    key_name: "AIGW",
     roles: {
-      large: { model_id: "claude-opus-4", source: "endpoint", warning: null },
-      medium: { model_id: "claude-sonnet-4", source: "endpoint", warning: null },
-      small: { model_id: null, source: "none", warning: "role_unset" },
+      large: onDefaultKey("claude-opus-4"),
+      medium: onDefaultKey("claude-sonnet-4"),
+      small: { model_id: null, source: "none", warning: "role_unset", harness_model_id: null, secret_id: null, key_name: null, endpoint_id: null, provider: null, default_key: false },
     },
     roles_dropped: [],
+    roles_dropped_reasons: {},
     subagent_model: "inherit",
     subagent_warning: null,
   },

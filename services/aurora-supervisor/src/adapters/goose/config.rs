@@ -350,6 +350,8 @@ pub(crate) mod tests {
                     small: Some("small-model".into()),
                 }),
                 subagent_role: Some("small".into()),
+                routes: None,
+                default_secret_id: None,
                 model_meta: Some(vec![ModelMeta {
                     model: "claude-sonnet-4-5".into(),
                     context_window: Some(200_000),

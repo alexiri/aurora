@@ -91,6 +91,8 @@ fn opts(case: &str, resume: Option<String>) -> SessionOptions {
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
         mcp_bridge: McpBridgeSpec {
@@ -399,6 +401,8 @@ fn claude_opts(
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
         mcp_bridge: McpBridgeSpec {
@@ -558,6 +562,8 @@ fn codex_opts(base: &str, case: &str, resume: Option<String>) -> SessionOptions 
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         },
         // No gateway here: the proxy points at a dead port and the mock is on loopback.
         proxy_url: "http://127.0.0.1:9".into(),
@@ -748,6 +754,8 @@ fn pi_opts(
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         },
         proxy_url: proxy.to_owned(),
         mcp_bridge: McpBridgeSpec {

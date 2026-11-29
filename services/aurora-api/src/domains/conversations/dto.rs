@@ -28,10 +28,20 @@ pub struct Usage {
     pub unverified_models: bool,
 }
 
-/// One model's share of a turn's usage (C-879).
+/// One model's share of a turn's usage (C-879, C-1211).
 #[derive(Serialize, ToSchema)]
 pub struct ModelUsage {
+    /// The real model id.
     pub model: String,
+    /// (C-1211) Set, with `endpoint_id` and `secret_id`, for a model that ran elsewhere than the
+    /// turn's default model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint_id: Option<String>,
+    /// The key it ran on, so a view can name it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret_id: Option<Uuid>,
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_read_tokens: i64,
@@ -305,8 +315,12 @@ impl From<TurnRow> for Turn {
                 by_model: o.get("by_model").and_then(|v| v.as_array()).map(|a| {
                     a.iter()
                         .filter_map(|e| {
+                            let name = |k: &str| e.get(k).and_then(|v| v.as_str());
                             Some(ModelUsage {
                                 model: e.get("model")?.as_str()?.to_owned(),
+                                provider: name("provider").map(str::to_owned),
+                                endpoint_id: name("endpoint_id").map(str::to_owned),
+                                secret_id: name("secret_id").and_then(|v| v.parse().ok()),
                                 input_tokens: e.get("input_tokens")?.as_i64()?,
                                 output_tokens: e.get("output_tokens")?.as_i64()?,
                                 cache_read_tokens: e

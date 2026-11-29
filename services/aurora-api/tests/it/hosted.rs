@@ -216,6 +216,15 @@ impl Rig {
 
     /// [`Rig::boot`] for an agent the test set up itself (its own harness, keys and fields).
     pub(crate) async fn boot_agent(&self, agent: Uuid) -> Live {
+        self.boot_agent_with(agent, &["steer", "resume"]).await.0
+    }
+
+    /// [`Rig::boot_agent`] with the capabilities the supervisor reports; also returns the home sync items.
+    pub(crate) async fn boot_agent_with(
+        &self,
+        agent: Uuid,
+        capabilities: &[&str],
+    ) -> (Live, Vec<Value>) {
         let conv = self.direct(agent).await;
         self.say(conv, "hello").await;
         let items = self.work().await;
@@ -280,10 +289,11 @@ impl Rig {
         self.report(
             &lv,
             json!({"kind": "supervisor.ready", "version": "0.1",
-                "harness": {"id": "fake", "capabilities": ["steer", "resume"]}}),
+                "harness": {"id": "fake", "capabilities": capabilities}}),
         )
         .await;
         let items = self.work().await;
+        let home = items.clone();
         let parts: Vec<&Value> = items.iter().filter(|i| i["kind"] == "home.sync").collect();
         assert!(!parts.is_empty());
         assert!(items.iter().all(|i| i["kind"] != "turn.deliver"));
@@ -300,7 +310,7 @@ impl Rig {
             .await,
             "applied"
         );
-        lv
+        (lv, home)
     }
 
     pub(crate) async fn deliver(&self) -> Value {

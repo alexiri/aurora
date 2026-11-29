@@ -53,6 +53,24 @@ pub async fn reported_steer(
     Ok(row.flatten())
 }
 
+/// (P6-MIX-1, C-1208) Whether the agent's current boot reported `capability` in its last `supervisor.ready`
+/// (a new boot starts with none until it reports).
+pub async fn boot_reports(
+    conn: &mut PgConnection,
+    agent_id: Uuid,
+    capability: &str,
+) -> Result<bool, DbError> {
+    let has: Option<bool> = sqlx::query_scalar(
+        "SELECT coalesce(resource_profile->'harness'->'capabilities' ? $2, false)
+         FROM sandboxes WHERE agent_id = $1",
+    )
+    .bind(agent_id)
+    .bind(capability)
+    .fetch_optional(conn)
+    .await?;
+    Ok(has.unwrap_or(false))
+}
+
 /// Record the harness announced by `supervisor.ready` (fenced on boot + channel holder).
 pub async fn record_harness(
     conn: &mut PgConnection,
@@ -1269,6 +1287,26 @@ pub async fn granted_llm_secrets(
     .bind(org)
     .bind(workspace)
     .fetch_all(conn)
+    .await?)
+}
+
+/// (P6-MIX-1, C-1208) The name of an LLM key the agent's workspace could use, granted or not: the notice
+/// about a dropped model size names its key even after the grant went. Never a key of another
+/// organization or workspace; `None` when it is gone.
+pub async fn llm_key_name(
+    conn: &mut PgConnection,
+    secret: Uuid,
+    org: Uuid,
+    workspace: Uuid,
+) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT name FROM secrets WHERE id = $1 AND kind = 'llm' AND org_id = $2
+             AND (workspace_id IS NULL OR workspace_id = $3)",
+    )
+    .bind(secret)
+    .bind(org)
+    .bind(workspace)
+    .fetch_optional(conn)
     .await?)
 }
 

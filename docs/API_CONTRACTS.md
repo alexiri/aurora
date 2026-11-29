@@ -3747,6 +3747,19 @@ listing).
     prefixed one. The `usage_daily` ledger adds each entry under its own `(provider,
     endpoint_id, model)`; the usage routes need no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
     turn's basis.
+  - **As built (P6-MIX-1)**, where C-1207..C-1211 left a case open:
+    - (C-1207) With no default selection there is no turn dialect: a save then checks the key and the model only (the
+      selection checks the rest). A size whose prefixed id would not fit `MODEL_ID_PATTERN` is `model_id_invalid` at
+      save (dropped `not_allowed` at selection). The subagent column and its CHECK are unchanged (`03`; D-528(c)).
+    - (C-1208) A prefix takes the next suffix when **any** id the default key is known to serve starts with
+      `<prefix>:`, not only when it equals one of the route's own prefixed ids: otherwise a default id such as
+      `llama3:8b` would be counted as the route `llama3`'s `8b` (C-1211). A size left out on a computer without
+      `model_router` is unset for that turn, so the default endpoint's role applies to it. Each dropped size has its own
+      notice. The restart notice is sent with each turn it applies to. A rename of a granted LLM key bumps its agents'
+      home sync, so the Models line follows the new prefix.
+    - (C-1211) The default model's own id is the default's before any prefix is tried. `by_model[]` carries `provider`,
+      `endpoint_id` and `secret_id` only when the provider or endpoint differ from the turn's; entries of two keys on
+      the turn's own endpoint with the same model are one entry (as the ledger sums them).
 - C-1212 **The model router** (P6-MIX-2; `12 §Model router`; D-468(a), (f), D-528(d)–(g), (j)).
   - **Lifetime.** The supervisor starts one router per conversation session whenever the turn's `ModelChoice` carries
     `default_secret_id` (every turn on a computer that reports `model_router`, single-key agents included), on

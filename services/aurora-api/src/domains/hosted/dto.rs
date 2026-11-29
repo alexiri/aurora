@@ -332,10 +332,16 @@ pub struct DefaultModel {
     pub model_id: String,
     /// `override` | `endpoint_default` | `provider_default` | `allow_list` | `static_list`.
     pub source: String,
+    /// (P6-MIX-1, C-1209) The default model's key.
+    pub secret_id: Uuid,
+    pub key_name: String,
     /// (P5-MODELS-1, C-878) The role resolution of this selection, from the dispatcher's function.
     pub roles: RolesView,
     /// Agent roles dropped for the next turn (`large` | `medium` | `small`).
     pub roles_dropped: Vec<String>,
+    /// (P6-MIX-1, C-1209) Why each dropped size went: `not_granted`, `dialect`, `not_allowed` or
+    /// the key's readiness reason.
+    pub roles_dropped_reasons: std::collections::BTreeMap<String, String>,
     /// The agent's subagent default: `inherit` or a role.
     pub subagent_model: String,
     /// `subagent_role_unset` when the named role resolves to nothing on a non-`anthropic` endpoint.
@@ -351,21 +357,82 @@ pub struct RolesView {
 
 #[derive(Serialize, ToSchema)]
 pub struct RoleView {
+    /// The real model id.
     pub model_id: Option<String>,
     /// `agent` | `endpoint` | `none`.
     pub source: String,
     /// `role_unset` | `role_not_allowed` | `role_not_served` (C-1026); null when none.
     pub warning: Option<String>,
+    /// (P6-MIX-1, C-1209) The id the agent's computer asks for this model by. This and the key's fields
+    /// are null (`default_key` false) when the size has no model.
+    pub harness_model_id: Option<String>,
+    pub secret_id: Option<Uuid>,
+    pub key_name: Option<String>,
+    pub endpoint_id: Option<String>,
+    pub provider: Option<String>,
+    /// The size uses the default model's key.
+    pub default_key: bool,
 }
 
-impl From<&super::model::RoleView> for RoleView {
-    fn from(v: &super::model::RoleView) -> Self {
+impl RoleView {
+    /// One resolved size with its key, from the readiness the dispatcher reads.
+    pub fn of(v: &super::model::RoleView, r: &super::model::Readiness<'_>) -> Self {
+        let key = v
+            .key
+            .filter(|_| v.model_id.is_some())
+            .and_then(|k| r.keys.get(k).map(|state| (k, state)));
         Self {
             model_id: v.model_id.clone(),
             source: v.source.to_owned(),
             warning: v.warning.map(str::to_owned),
+            harness_model_id: v.harness_model_id.clone(),
+            secret_id: key.map(|(_, k)| k.secret.id),
+            key_name: key.map(|(_, k)| k.secret.name.clone()),
+            endpoint_id: key.map(|(_, k)| k.secret.llm_endpoint_id.clone()),
+            provider: key.map(|(_, k)| k.secret.llm_provider.clone()),
+            default_key: key.is_some_and(|(i, _)| r.default.as_ref().is_some_and(|d| d.key == i)),
         }
     }
+}
+
+/// (P6-MIX-1, C-1210) One model of a key.
+#[derive(Serialize, ToSchema)]
+pub struct ModelKeyItem {
+    /// The real model id.
+    pub model_id: String,
+    /// The id the agent's computer would ask for it by.
+    pub harness_model_id: String,
+    pub display_name: Option<String>,
+}
+
+/// (P6-MIX-1, C-1210) The models of one usable key that serves the default model's format.
+#[derive(Serialize, ToSchema)]
+pub struct ModelKeyGroup {
+    pub secret_id: Uuid,
+    pub key_name: String,
+    /// `organization` | `workspace`.
+    pub scope: String,
+    pub endpoint_id: String,
+    pub provider: String,
+    /// The default model's key.
+    pub default_key: bool,
+    /// What the key's model ids are written with on the agent's computer; null for the default key.
+    pub prefix: Option<String>,
+    /// Reached through another API format. Always false for now.
+    pub translated: bool,
+    /// Allowed models only.
+    pub items: Vec<ModelKeyItem>,
+    /// `llm_key_invalid` | `llm_endpoint_unreachable`; the group then has no items.
+    pub error: Option<String>,
+}
+
+/// (P6-MIX-1, C-1210) The models of an agent's keys, for its model sizes.
+#[derive(Serialize, ToSchema)]
+pub struct ModelKeyGroups {
+    /// The API format of the default model; null (with no groups) when no default model resolves.
+    pub dialect: Option<String>,
+    /// The default model's key first.
+    pub groups: Vec<ModelKeyGroup>,
 }
 
 #[derive(Serialize, ToSchema)]

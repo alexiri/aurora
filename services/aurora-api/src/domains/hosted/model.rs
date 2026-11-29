@@ -6,10 +6,12 @@ use aurora_core::ApiError;
 use aurora_db::repo::hosted::{self, LlmCandidate};
 use aurora_llm::governance::{EffectiveGovernance, OriginStatus, StoredOrigin};
 use aurora_llm::{AuthMode, Dialect, Endpoint, ModelRef, ProviderRegistry};
-use aurora_protocol::runner::{ModelChoice, ModelMeta, ModelRoleIds};
+use aurora_protocol::runner::{
+    MODEL_ROUTER_CAPABILITY, ModelChoice, ModelMeta, ModelRoleIds, ModelRoute,
+};
 use serde_json::Value;
 use sqlx::PgConnection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -333,6 +335,110 @@ mod listing_tests {
     }
 }
 
+#[cfg(test)]
+mod level_tests {
+    //! (P6-MIX-1, C-1208, C-1211) Prefixes and the usage mapping through a turn's routes.
+    use super::*;
+
+    fn run(names: &[&str], known: &[&str]) -> Vec<String> {
+        let ids: Vec<Uuid> = names.iter().map(|_| Uuid::now_v7()).collect();
+        let keys: Vec<(Uuid, &str)> = ids.iter().copied().zip(names.iter().copied()).collect();
+        let known: HashSet<String> = known.iter().map(|m| (*m).to_owned()).collect();
+        let got = prefixes(&keys, &known);
+        ids.iter().map(|i| got[i].clone()).collect()
+    }
+
+    #[test]
+    fn a_prefix_is_a_lower_case_ascii_slug_of_the_name() {
+        assert_eq!(
+            run(&["Personal Claude", "  aigw--Team (EU)! "], &[]),
+            ["personal-claude", "aigw-team-eu"]
+        );
+        assert_eq!(run(&["ключ"], &[]), ["key"]);
+        assert_eq!(run(&["::"], &[]), ["key"]);
+        // Cut to 32, then trimmed again.
+        assert_eq!(
+            run(&["abcdefghij abcdefghij abcdefghi xyz"], &[]),
+            ["abcdefghij-abcdefghij-abcdefghi"]
+        );
+    }
+
+    #[test]
+    fn a_repeat_gets_a_suffix_in_order_and_the_base_is_cut_to_fit() {
+        assert_eq!(
+            run(&["a", "A", "a!", "a-2"], &[]),
+            ["a", "a-2", "a-3", "a-2-2"]
+        );
+        let long = "x".repeat(40);
+        let got = run(&[&long, &long], &[]);
+        assert_eq!(got, ["x".repeat(32), format!("{}-2", "x".repeat(30))]);
+        assert!(got.iter().all(|p| p.len() <= 32));
+    }
+
+    #[test]
+    fn a_prefix_the_default_keys_ids_start_with_takes_the_next_suffix() {
+        assert_eq!(run(&["Backup"], &["backup:m-x"]), ["backup-2"]);
+        assert_eq!(
+            run(&["llama3"], &["llama3:8b", "llama3-2:1b"]),
+            ["llama3-3"]
+        );
+        // Only `<prefix>:` counts.
+        assert_eq!(
+            run(&["backup"], &["backup", "backups:1", "my/backup:1"]),
+            ["backup"]
+        );
+    }
+
+    fn entry(model: &str, input: i64) -> Value {
+        serde_json::json!({"model": model, "input_tokens": input})
+    }
+
+    #[test]
+    fn two_keys_on_the_turns_endpoint_share_one_entry_per_model_and_the_default_stays_itself() {
+        let basis = serde_json::json!({
+            "provider": "litellm", "endpoint_id": "team", "model": "own:default",
+            "roles": ["second:m"],
+            "routes": [
+                {"prefix": "second", "secret_id": "s2", "endpoint_id": "team", "provider": "litellm"},
+                {"prefix": "own", "secret_id": "s3", "endpoint_id": "other", "provider": "anthropic"},
+            ],
+        });
+        let claim = serde_json::json!({"by_model": [
+            // the default's own id is the default's, whatever it starts with
+            entry("own:default", 1), entry("m", 2), entry("second:m", 4),
+            // a prefixed id whose model does not fit the pattern is folded
+            entry("own:a b", 8),
+        ]});
+        let u = fold_usage(&basis, &claim, |_, _| true);
+        assert_eq!(
+            u["by_model"],
+            serde_json::json!([
+                {"model": "own:default", "input_tokens": 9, "output_tokens": 0,
+                 "cache_read_tokens": 0, "cache_write_tokens": 0},
+                {"model": "m", "input_tokens": 6, "output_tokens": 0,
+                 "cache_read_tokens": 0, "cache_write_tokens": 0},
+            ]),
+            "{u}"
+        );
+        assert_eq!(u["unverified_models"], true);
+    }
+
+    #[test]
+    fn the_allowed_set_is_asked_for_the_entrys_own_endpoint() {
+        let basis = serde_json::json!({
+            "provider": "litellm", "endpoint_id": "team", "model": "d", "roles": [],
+            "routes": [{"prefix": "own", "secret_id": "s", "endpoint_id": "other", "provider": "anthropic"}],
+        });
+        let claim = serde_json::json!({"by_model": [entry("own:x", 1), entry("x", 2)]});
+        let u = fold_usage(&basis, &claim, |ep, _| ep == "other");
+        assert_eq!(u["by_model"][1]["endpoint_id"], "other", "{u}");
+        assert_eq!(u["by_model"][1]["provider"], "anthropic");
+        assert_eq!(u["by_model"][1]["secret_id"], "s");
+        assert_eq!(u["by_model"][0]["input_tokens"], 2, "folded: {u}");
+        assert_eq!(u["unverified_models"], true);
+    }
+}
+
 /// Registry of the harnesses this build knows, `(id, display name)`; `hosted.enabled_harnesses`
 /// selects among them (`fake` only with `hosted.allow_fake_harness`).
 pub const HARNESSES: [(&str, &str); 6] = [
@@ -511,12 +617,22 @@ pub struct Readiness<'a> {
     pub default_not_served: bool,
     /// (D-372) Readiness warning `override_not_served`: the override is kept (never re-pointed).
     pub override_not_served: bool,
+    /// (P6-MIX-1) What the keys of the agent's model sizes serve, when a size uses a key other than the
+    /// default one: that key's listing and the default key's (all providers, unlike [`KeyState::listing`]).
+    pub listings: HashMap<Uuid, Arc<KeyListing>>,
+    /// The agent's stored sizes, as read.
+    pub agent_roles: Option<Value>,
 }
 
-/// (C-878) One role: its model, where it came from, and why it is not sent.
+/// (C-878, C-1209) One model size: its model, the key it uses, where it came from, and why it is not sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleView {
+    /// The real model id.
     pub model_id: Option<String>,
+    /// The id the harness is given: the real one for the default key, `<prefix>:<id>` for any other.
+    pub harness_model_id: Option<String>,
+    /// Index into [`Readiness::keys`] of the key the size uses.
+    pub key: Option<usize>,
     /// `agent` | `endpoint` | `none`.
     pub source: &'static str,
     /// `role_unset` | `role_not_allowed` | `role_not_served` (D-372: the key's known listing lacks it; still sent).
@@ -527,6 +643,8 @@ impl RoleView {
     fn none() -> Self {
         Self {
             model_id: None,
+            harness_model_id: None,
+            key: None,
             source: "none",
             warning: None,
         }
@@ -535,15 +653,39 @@ impl RoleView {
 
 /// The roles in resolution order; also the vocabulary.
 pub const ROLES: [&str; 3] = ["large", "medium", "small"];
+/// What a person reads for each of [`ROLES`] (D-426).
+pub const SIZE_NAMES: [&str; 3] = ["Strongest model", "Everyday model", "Fastest model"];
 
-/// What `08 §Model roles` makes of the agent's and the endpoint's roles for the turn's endpoint.
+/// A level of the agent that this turn cannot use: removed from the stored value, never re-pointed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dropped {
+    pub size: &'static str,
+    /// `not_granted` | `dialect` | `not_allowed` | the key's readiness [`Reason`].
+    pub reason: &'static str,
+    pub secret_id: Uuid,
+    pub model: String,
+}
+
+/// One other key a size of the agent uses, with the prefix its models are written with.
+#[derive(Debug, Clone)]
+pub struct KeyRoute {
+    /// Index into [`Readiness::keys`].
+    pub key: usize,
+    pub prefix: String,
+}
+
+/// What `08 §Model roles` makes of the agent's and the endpoint's roles for the turn's default selection.
 #[derive(Debug, Clone)]
 pub struct RoleResolution {
     /// `large`, `medium`, `small`.
     pub roles: [RoleView; 3],
-    /// Agent roles dropped for this turn (their endpoint is no longer the turn's, or the model is no
-    /// longer usable); never re-pointed.
-    pub dropped: Vec<&'static str>,
+    /// The endpoint's own role of the default key for each size, as an unset size resolves: what a size on
+    /// another key falls back to on a turn that cannot reach that key.
+    unset: [RoleView; 3],
+    /// Other keys the sizes use, in the dispatcher's order.
+    pub routes: Vec<KeyRoute>,
+    /// Agent sizes dropped for this turn; never re-pointed.
+    pub dropped: Vec<Dropped>,
     /// What to store back after a drop: `Some(None)` clears the agent's roles, `Some(Some(v))` keeps the rest.
     pub stored_after_drop: Option<Option<Value>>,
     /// The agent's `subagent_model` (`inherit` or a role).
@@ -552,20 +694,6 @@ pub struct RoleResolution {
     pub subagent_role: Option<&'static str>,
     /// `subagent_role_unset`.
     pub subagent_warning: Option<&'static str>,
-    /// Metadata of the default model and of the resolved roles only.
-    pub model_meta: Vec<ModelMeta>,
-}
-
-impl RoleResolution {
-    /// The resolved role models, for `ModelChoice.roles`.
-    pub fn role_ids(&self) -> ModelRoleIds {
-        let get = |i: usize| self.roles[i].model_id.clone();
-        ModelRoleIds {
-            large: get(0),
-            medium: get(1),
-            small: get(2),
-        }
-    }
 }
 
 /// Whether a role model may be sent: a valid id (SEC-122), allowed for the org and on a static list when the
@@ -576,151 +704,797 @@ fn role_usable(allowed: &dyn Fn(&str) -> bool, ep: &Endpoint, model: &str) -> bo
         && (ep.models.is_empty() || ep.models.iter().any(|m| m == model))
 }
 
+/// Whether a key's model may be offered for a size: [`role_usable`] for its organization and endpoint.
+pub fn offerable(eff: &EffectiveGovernance, ep: &Endpoint, model: &str) -> bool {
+    role_usable(&|m| model_ok(eff, &ep.id, m), ep, model)
+}
+
+// ---- (P6-MIX-1, C-1207..C-1210) sizes on any granted key ----
+
+/// A dialect that carries the model in the request path, where it cannot be rewritten in the body: a turn
+/// whose default uses one keeps the direct path and no size can use another key (D-528(h)).
+fn path_model_dialect(d: Dialect) -> bool {
+    matches!(d, Dialect::AnthropicBedrock | Dialect::AnthropicVertex)
+}
+
+/// Whether key `i` can serve a turn whose default is key `default` in `turn`.
+fn serves_turn(
+    llm: &ProviderRegistry,
+    keys: &[KeyState<'_>],
+    default: usize,
+    i: usize,
+    turn: Dialect,
+) -> bool {
+    if i == default {
+        return true;
+    }
+    let Some(ep) = keys.get(i).and_then(|k| k.ep) else {
+        return false;
+    };
+    !path_model_dialect(turn)
+        && llm
+            .provider_for(ep)
+            .is_some_and(|p| p.dialects(ep).contains(&turn))
+}
+
+/// Why a size cannot use a key.
+enum LevelRefusal {
+    NotGranted,
+    Unusable(Reason),
+    Dialect,
+    NotAllowed(usize),
+}
+
+/// The one check of a size that names a key, for a save, a selection and the listing (SEC-182 (1)):
+/// granted, usable ([`key_reason`] through `keys`), serving the turn's dialect, and the model allowed on
+/// that key's endpoint. `turn` is the default key's index and dialect, `None` when no default resolves.
+fn level_check(
+    eff: &EffectiveGovernance,
+    llm: &ProviderRegistry,
+    keys: &[KeyState<'_>],
+    turn: Option<(usize, Dialect)>,
+    secret: Uuid,
+    model: &str,
+) -> Result<usize, LevelRefusal> {
+    let i = keys
+        .iter()
+        .position(|k| k.secret.id == secret)
+        .ok_or(LevelRefusal::NotGranted)?;
+    if let Some(r) = keys[i].reason {
+        return Err(LevelRefusal::Unusable(r));
+    }
+    if let Some((default, dialect)) = turn
+        && !serves_turn(llm, keys, default, i, dialect)
+    {
+        return Err(LevelRefusal::Dialect);
+    }
+    let Some(ep) = keys[i].ep else {
+        return Err(LevelRefusal::NotGranted);
+    };
+    if !role_usable(&|m| model_ok(eff, &ep.id, m), ep, model) {
+        return Err(LevelRefusal::NotAllowed(i));
+    }
+    Ok(i)
+}
+
+/// A lower-case ASCII slug of a key's name: runs of anything else become one `-`, trimmed, cut to
+/// [`aurora_core::limits::MODEL_LEVEL_PREFIX_MAX`]; `key` when nothing is left.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let mut out = out.trim_matches('-').to_owned();
+    out.truncate(aurora_core::limits::MODEL_LEVEL_PREFIX_MAX);
+    let out = out.trim_end_matches('-');
+    if out.is_empty() {
+        "key".to_owned()
+    } else {
+        out.to_owned()
+    }
+}
+
+/// (C-1208) The prefix of each key, given in the dispatcher's order as `(secret id, name)`: its [`slug`],
+/// with `-2`, `-3`, … for a repeat, and the next suffix too while a model id the default key is known to
+/// serve starts with `<prefix>:` — so no prefixed id can ever equal one of the default key's ids.
+pub fn prefixes(keys: &[(Uuid, &str)], default_known: &HashSet<String>) -> HashMap<Uuid, String> {
+    let taken_by_default = |p: &str| {
+        default_known
+            .iter()
+            .any(|k| k.strip_prefix(p).is_some_and(|rest| rest.starts_with(':')))
+    };
+    let mut used: HashSet<String> = HashSet::new();
+    let mut out = HashMap::new();
+    for (id, name) in keys {
+        let base = slug(name);
+        let mut candidate = base.clone();
+        let mut n = 1_u32;
+        while used.contains(&candidate) || taken_by_default(&candidate) {
+            n += 1;
+            let suffix = format!("-{n}");
+            let room = aurora_core::limits::MODEL_LEVEL_PREFIX_MAX - suffix.len();
+            let head = base[..base.len().min(room)].trim_end_matches('-');
+            candidate = format!("{head}{suffix}");
+        }
+        used.insert(candidate.clone());
+        out.insert(*id, candidate);
+    }
+    out
+}
+
+/// The agent's stored sizes, `(size index, key, model)`.
+fn stored_levels(roles: Option<&Value>) -> Vec<(usize, Uuid, String)> {
+    ROLES
+        .iter()
+        .enumerate()
+        .filter_map(|(i, size)| {
+            let l = roles?.get(*size)?;
+            let secret = l.get("secret_id")?.as_str()?.parse().ok()?;
+            Some((i, secret, l.get("model")?.as_str()?.to_owned()))
+        })
+        .collect()
+}
+
+/// The model ids the default key is known to serve: its default model, the sizes on it (the agent's and
+/// the endpoint's), its listing and its endpoint's static list.
+fn default_known(
+    ep: &Endpoint,
+    default_key: Uuid,
+    default_model: &str,
+    agent_roles: Option<&Value>,
+    listing: Option<&KeyListing>,
+) -> HashSet<String> {
+    let mut known: HashSet<String> = ep.models.iter().cloned().collect();
+    known.insert(default_model.to_owned());
+    known.extend(ep.model_roles.values().cloned());
+    known.extend(
+        stored_levels(agent_roles)
+            .into_iter()
+            .filter(|(_, secret, _)| *secret == default_key)
+            .map(|(_, _, m)| m),
+    );
+    if let Some(l) = listing {
+        known.extend(l.models.iter().cloned());
+    }
+    known
+}
+
+/// The prefixes of the keys `others` (indices into `keys`), taken in the dispatcher's order.
+fn route_prefixes(
+    keys: &[KeyState<'_>],
+    others: &HashSet<usize>,
+    known: &HashSet<String>,
+) -> HashMap<usize, String> {
+    let named: Vec<(usize, (Uuid, &str))> = keys
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| others.contains(i))
+        .map(|(i, k)| (i, (k.secret.id, k.secret.name.as_str())))
+        .collect();
+    let by_id = prefixes(&named.iter().map(|(_, k)| *k).collect::<Vec<_>>(), known);
+    named
+        .iter()
+        .filter_map(|(i, (id, _))| by_id.get(id).map(|p| (*i, p.clone())))
+        .collect()
+}
+
+/// The key's allowed models, from its known listing or, when it could not be read, the endpoint's static
+/// list (`08`): valid ids the organization allows, at most [`aurora_core::limits::MODEL_ROUTE_MODELS_MAX`].
+fn allowed_models<'m>(
+    eff: &EffectiveGovernance,
+    ep: &Endpoint,
+    ids: impl Iterator<Item = &'m String>,
+) -> Vec<String> {
+    ids.filter(|m| role_usable(&|m| model_ok(eff, &ep.id, m), ep, m))
+        .take(aurora_core::limits::MODEL_ROUTE_MODELS_MAX)
+        .cloned()
+        .collect()
+}
+
+fn size_refusal(size: usize, code: &'static str, message: String, details: Value) -> ApiError {
+    let mut d = serde_json::json!({ "field": format!("model_roles.{}", ROLES[size]) });
+    if let (Some(into), Some(from)) = (d.as_object_mut(), details.as_object()) {
+        into.extend(from.clone());
+    }
+    ApiError::unprocessable(code, message).with_details(d)
+}
+
+/// What a PATCH of the agent's default model changes, as the update stores it (an absent value keeps the
+/// current one).
+#[derive(Debug, Default)]
+pub struct NewDefault<'a> {
+    pub provider: Option<&'a str>,
+    pub endpoint_id: Option<&'a str>,
+    pub model_id: Option<&'a str>,
+}
+
+/// (C-1207) Checks a PATCH's sizes against the default selection the agent will have: the same readiness
+/// and the same [`level_check`] a turn uses. `ids` = (agent, org, workspace, harness). `conn` may be a
+/// transaction: no key listing is read from the network.
+pub async fn check_levels(
+    state: &AppState,
+    conn: &mut PgConnection,
+    ids: (Uuid, Uuid, Uuid, &str),
+    new_default: &NewDefault<'_>,
+    levels: &[(usize, Uuid, &str)],
+    stored_after: &Value,
+) -> Result<(), ApiError> {
+    let (agent, org, workspace, harness) = ids;
+    let llm = state.llm();
+    let mut prefs = Prefs::load(conn, agent).await?;
+    let new = |n: Option<&str>, old: &mut Option<String>| {
+        if let Some(n) = n {
+            *old = Some(n.to_owned());
+        }
+    };
+    new(new_default.provider, &mut prefs.provider);
+    new(new_default.endpoint_id, &mut prefs.endpoint_id);
+    new(new_default.model_id, &mut prefs.model_id);
+    prefs.roles = Some(stored_after.clone());
+    let r = readiness_with(
+        state, &llm, conn, agent, org, workspace, harness, prefs, false,
+    )
+    .await?;
+    let eff = gov::effective_for(state, org).await?;
+    let turn = r
+        .default
+        .as_ref()
+        .and_then(|d| Some((d.key, r.keys.get(d.key)?.dialect?)));
+    let mut others: HashSet<usize> = HashSet::new();
+    let mut checked: Vec<(usize, usize, &str)> = Vec::new();
+    for (size, secret, model) in levels {
+        let (size, secret, model) = (*size, *secret, *model);
+        let name = SIZE_NAMES[size];
+        let unusable = |reason: &str, message: String| {
+            size_refusal(
+                size,
+                "model_level_key_unusable",
+                message,
+                serde_json::json!({ "secret_id": secret, "reason": reason }),
+            )
+        };
+        let i = match level_check(&eff, &llm, &r.keys, turn, secret, model) {
+            Ok(i) => i,
+            Err(LevelRefusal::NotGranted) => {
+                return Err(unusable(
+                    "not_granted",
+                    format!("{name}'s key isn't given to this agent."),
+                ));
+            }
+            Err(LevelRefusal::Unusable(reason)) => {
+                return Err(unusable(
+                    reason.as_str(),
+                    format!("{name}'s key can't be used by this agent now."),
+                ));
+            }
+            Err(LevelRefusal::Dialect) => {
+                return Err(size_refusal(
+                    size,
+                    "model_level_dialect_mismatch",
+                    format!(
+                        "{name} needs a key that works with the same API format as this agent's default model."
+                    ),
+                    serde_json::json!({
+                        "secret_id": secret,
+                        "dialect": turn.map(|(_, d)| d.as_str()),
+                    }),
+                ));
+            }
+            Err(LevelRefusal::NotAllowed(i)) => {
+                let list = r.keys[i].ep.map_or_else(Vec::new, |ep| {
+                    match eff.model_allowed(&ep.id, &ModelRef::Model(model.to_owned())) {
+                        Ok(()) => ep.models.clone(),
+                        Err(list) => list,
+                    }
+                });
+                return Err(size_refusal(
+                    size,
+                    "llm_model_not_allowed",
+                    "This model is not allowed on this key's endpoint.".to_owned(),
+                    serde_json::json!({ "model": model, "allowed_models": list }),
+                ));
+            }
+        };
+        if turn.is_some_and(|(default, _)| default != i) {
+            others.insert(i);
+            checked.push((size, i, model));
+        }
+    }
+    let Some(d) = &r.default else { return Ok(()) };
+    let Some(default) = r.keys.get(d.key) else {
+        return Ok(());
+    };
+    let Some(ep) = default.ep else { return Ok(()) };
+    let known = default_known(
+        ep,
+        default.secret.id,
+        &d.model,
+        Some(stored_after),
+        r.listings
+            .get(&default.secret.id)
+            .map(Arc::as_ref)
+            .or(default.listing.as_deref()),
+    );
+    // The prefix each key would take by its name alone: a size written like a default model is refused
+    // here; a selection would otherwise move the key to the next prefix.
+    let natural = route_prefixes(&r.keys, &others, &HashSet::new());
+    for (size, i, model) in checked {
+        let Some(prefix) = natural.get(&i) else {
+            continue;
+        };
+        let harness_id = format!("{prefix}:{model}");
+        if !aurora_core::model_id::validate_model_id(&harness_id) {
+            return Err(size_refusal(
+                size,
+                "model_id_invalid",
+                format!("{}'s model id is too long for this key.", SIZE_NAMES[size]),
+                serde_json::json!({}),
+            ));
+        }
+        if known.contains(&harness_id) {
+            return Err(size_refusal(
+                size,
+                "model_level_id_collision",
+                format!(
+                    "{} ({model} from {}) reads like a model of the default model's key. Rename the key or choose another model.",
+                    SIZE_NAMES[size], r.keys[i].secret.name
+                ),
+                serde_json::json!({ "harness_model_id": harness_id }),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// (P5-POLISH-3, C-1034) The roles an endpoint leaves unset or not allowed, as the instance's admin sees
-/// them: the same resolution as an agent's turn on the endpoint (`resolve_roles`) with no agent roles and
-/// only the endpoint's own allow-list (no organization is involved). `(role, warning)` pairs in role order;
+/// them: the same resolution as an agent's unset size on the endpoint ([`endpoint_role`]) with only the
+/// endpoint's own allow-list (no organization is involved). `(role, warning)` pairs in role order;
 /// `role_not_served` needs a key's listing and is therefore never reported here.
 pub fn endpoint_role_warnings(ep: &Endpoint, harness: &str) -> Vec<(&'static str, &'static str)> {
     let allowed =
         |m: &str| ep.allowed_models.is_empty() || ep.allowed_models.iter().any(|a| a == m);
-    let r = resolve_roles_with(&allowed, ep, harness, "", None, "inherit", None);
     ROLES
         .iter()
-        .zip(r.roles.iter())
-        .filter_map(|(role, v)| v.warning.map(|w| (*role, w)))
+        .filter_map(|role| {
+            endpoint_role(&allowed, ep, harness, role, None)
+                .warning
+                .map(|w| (*role, w))
+        })
         .collect()
 }
 
-/// The one role resolution (`08 §Model roles`): the agent's stamped role, then the endpoint's, then none;
-/// the allow-list applies at selection; an agent role that is not usable is dropped, never re-pointed.
-fn resolve_roles(
-    eff: &EffectiveGovernance,
-    ep: &Endpoint,
-    harness: &str,
-    default_model: &str,
-    agent_roles: Option<&Value>,
-    subagent_model: &str,
-    listing: Option<&KeyListing>,
-) -> RoleResolution {
-    let allowed = |m: &str| model_ok(eff, &ep.id, m);
-    resolve_roles_with(
-        &allowed,
-        ep,
-        harness,
-        default_model,
-        agent_roles,
-        subagent_model,
-        listing,
-    )
-}
-
-fn resolve_roles_with(
+/// An unset size: the endpoint's role (on the default key, `key` left to the caller), else none.
+fn endpoint_role(
     allowed: &dyn Fn(&str) -> bool,
     ep: &Endpoint,
     harness: &str,
-    default_model: &str,
-    agent_roles: Option<&Value>,
-    subagent_model: &str,
+    role: &str,
     listing: Option<&KeyListing>,
-) -> RoleResolution {
+) -> RoleView {
     let maps_roles = !aurora_protocol::runner::harness_model_roles(harness).is_empty();
-    let (ep_roles, info) = (&ep.model_roles, &ep.model_info);
-    let stamped = agent_roles
-        .and_then(|v| v.get("endpoint_id"))
-        .and_then(Value::as_str);
-    let mut views = [RoleView::none(), RoleView::none(), RoleView::none()];
-    let mut dropped: Vec<&'static str> = Vec::new();
+    let mut view = RoleView::none();
+    match ep.model_roles.get(role) {
+        Some(m) if role_usable(allowed, ep, m) => {
+            view.model_id = Some(m.clone());
+            view.harness_model_id = Some(m.clone());
+            view.source = "endpoint";
+        }
+        // Not allowed for this org (or not a valid id): counts as unset, with a warning, and is not sent.
+        Some(_) => view.warning = Some("role_not_allowed"),
+        None if maps_roles && ep.provider != "anthropic" => view.warning = Some("role_unset"),
+        None => {}
+    }
+    // (D-372) A role the key's known listing does not contain: warned, still sent, never re-pointed.
+    if let (Some(m), Some(l)) = (view.model_id.as_deref(), listing)
+        && !l.serves(m)
+    {
+        view.warning = Some("role_not_served");
+    }
+    view
+}
+
+/// What [`resolve_roles`] reads of the default selection.
+struct ResolveInput<'r, 'a> {
+    eff: &'r EffectiveGovernance,
+    llm: &'r ProviderRegistry,
+    keys: &'r [KeyState<'a>],
+    /// Index of the default key and the turn's dialect.
+    default: (usize, Dialect),
+    default_model: &'r str,
+    harness: &'r str,
+    agent_roles: Option<&'r Value>,
+    subagent_model: &'r str,
+    listings: &'r HashMap<Uuid, Arc<KeyListing>>,
+}
+
+/// The one size resolution (`08 §Model roles`, C-1208): the agent's size on its key, then the default
+/// endpoint's role on the default key, then none. The allow-list and the key's readiness apply at
+/// selection; an agent size that is not usable is dropped, never re-pointed. `None` without a default key
+/// endpoint.
+fn resolve_roles(i: &ResolveInput<'_, '_>) -> Option<RoleResolution> {
+    let (default, dialect) = i.default;
+    let default_state = i.keys.get(default)?;
+    let ep = default_state.ep?;
+    let allowed = |m: &str| model_ok(i.eff, &ep.id, m);
+    let unset: [RoleView; 3] = std::array::from_fn(|s| {
+        let mut v = endpoint_role(
+            &allowed,
+            ep,
+            i.harness,
+            ROLES[s],
+            default_state.listing.as_deref(),
+        );
+        v.key = v.model_id.is_some().then_some(default);
+        v
+    });
+    let mut views = unset.clone();
+    let mut dropped: Vec<Dropped> = Vec::new();
     let mut kept = serde_json::Map::new();
-    for (i, role) in ROLES.iter().enumerate() {
-        if let Some(m) = agent_roles
-            .and_then(|v| v.get(*role))
-            .and_then(Value::as_str)
-        {
-            if stamped == Some(ep.id.as_str()) && role_usable(allowed, ep, m) {
-                views[i] = RoleView {
-                    model_id: Some(m.to_owned()),
-                    source: "agent",
-                    warning: None,
-                };
-                kept.insert((*role).into(), m.into());
-            } else {
-                dropped.push(role);
+    let mut usable: Vec<(usize, usize, String)> = Vec::new();
+    for (size, secret, model) in stored_levels(i.agent_roles) {
+        let reason = match level_check(
+            i.eff,
+            i.llm,
+            i.keys,
+            Some((default, dialect)),
+            secret,
+            &model,
+        ) {
+            Ok(k) => {
+                usable.push((size, k, model.clone()));
+                None
             }
-        }
-        if views[i].model_id.is_some() {
-            continue;
-        }
-        match ep_roles.get(*role) {
-            Some(m) if role_usable(allowed, ep, m) => {
-                views[i] = RoleView {
-                    model_id: Some(m.clone()),
-                    source: "endpoint",
-                    warning: None,
-                };
+            Err(LevelRefusal::NotGranted) => Some("not_granted"),
+            Err(LevelRefusal::Unusable(r)) => Some(r.as_str()),
+            Err(LevelRefusal::Dialect) => Some("dialect"),
+            Err(LevelRefusal::NotAllowed(_)) => Some("not_allowed"),
+        };
+        match reason {
+            Some(reason) => dropped.push(Dropped {
+                size: ROLES[size],
+                reason,
+                secret_id: secret,
+                model,
+            }),
+            None => {
+                kept.insert(
+                    ROLES[size].into(),
+                    serde_json::json!({ "secret_id": secret, "model": model }),
+                );
             }
-            // Not allowed for this org (or not a valid id): counts as unset, with a warning, and is not sent.
-            Some(_) => views[i].warning = Some("role_not_allowed"),
-            None if maps_roles && ep.provider != "anthropic" => {
-                views[i].warning = Some("role_unset");
-            }
-            None => {}
-        }
-        // (D-372) A role the key's known listing does not contain: warned, still sent, never re-pointed.
-        if let (Some(m), Some(l)) = (views[i].model_id.as_deref(), listing)
-            && !l.serves(m)
-        {
-            views[i].warning = Some("role_not_served");
         }
     }
-    let stored_after_drop = (!dropped.is_empty()).then(|| {
-        (!kept.is_empty()).then(|| {
-            let mut m = serde_json::Map::new();
-            m.insert("endpoint_id".into(), ep.id.clone().into());
-            m.extend(kept);
-            Value::Object(m)
+    let others: HashSet<usize> = usable
+        .iter()
+        .map(|(_, k, _)| *k)
+        .filter(|k| *k != default)
+        .collect();
+    let known = default_known(
+        ep,
+        default_state.secret.id,
+        i.default_model,
+        i.agent_roles,
+        i.listings
+            .get(&default_state.secret.id)
+            .map(Arc::as_ref)
+            .or(default_state.listing.as_deref()),
+    );
+    let by_key = route_prefixes(i.keys, &others, &known);
+    let mut routed: HashSet<usize> = HashSet::new();
+    for (size, k, model) in usable {
+        let key = &i.keys[k];
+        let harness_id = if k == default {
+            model.clone()
+        } else {
+            let id = format!("{}:{model}", by_key.get(&k).map_or("", String::as_str));
+            // (C-1208) An id that does not fit the pattern is dropped as not allowed.
+            if !aurora_core::model_id::validate_model_id(&id) {
+                dropped.push(Dropped {
+                    size: ROLES[size],
+                    reason: "not_allowed",
+                    secret_id: key.secret.id,
+                    model,
+                });
+                kept.remove(ROLES[size]);
+                continue;
+            }
+            routed.insert(k);
+            id
+        };
+        // (D-372, C-1209) Judged against the level's own key's listing (`litellm` only).
+        let listing = i
+            .listings
+            .get(&key.secret.id)
+            .map(Arc::as_ref)
+            .or(key.listing.as_deref())
+            .filter(|_| key.ep.is_some_and(|e| e.provider == "litellm"));
+        views[size] = RoleView {
+            warning: listing
+                .is_some_and(|l| !l.serves(&model))
+                .then_some("role_not_served"),
+            model_id: Some(model),
+            harness_model_id: Some(harness_id),
+            key: Some(k),
+            source: "agent",
+        };
+    }
+    let routes = (0..i.keys.len())
+        .filter(|k| routed.contains(k))
+        .filter_map(|k| {
+            by_key.get(&k).map(|p| KeyRoute {
+                key: k,
+                prefix: p.clone(),
+            })
         })
-    });
+        .collect();
+    let stored_after_drop =
+        (!dropped.is_empty()).then(|| (!kept.is_empty()).then_some(Value::Object(kept)));
+    let maps_roles = !aurora_protocol::runner::harness_model_roles(i.harness).is_empty();
     let (mut subagent_role, mut subagent_warning) = (None, None);
-    if maps_roles && let Some(i) = ROLES.iter().position(|r| *r == subagent_model) {
-        if views[i].model_id.is_some() || ep.provider == "anthropic" {
-            subagent_role = Some(ROLES[i]);
+    if maps_roles && let Some(s) = ROLES.iter().position(|r| *r == i.subagent_model) {
+        if views[s].model_id.is_some() || ep.provider == "anthropic" {
+            subagent_role = Some(ROLES[s]);
         } else {
             subagent_warning = Some("subagent_role_unset");
         }
     }
-    let mut ids: Vec<&str> = vec![default_model];
-    ids.extend(views.iter().filter_map(|v| v.model_id.as_deref()));
-    let mut model_meta: Vec<ModelMeta> = Vec::new();
-    for id in ids {
-        if model_meta.iter().any(|m| m.model == id) {
-            continue;
-        }
-        if let Some(i) = info.get(id) {
-            model_meta.push(ModelMeta {
-                model: id.to_owned(),
-                context_window: i.context_window.and_then(|w| u32::try_from(w).ok()),
-                capabilities: i.capabilities.clone(),
-            });
-        }
-    }
-    RoleResolution {
+    Some(RoleResolution {
         roles: views,
+        unset,
+        routes,
         dropped,
         stored_after_drop,
-        subagent_model: subagent_model.to_owned(),
+        subagent_model: i.subagent_model.to_owned(),
         subagent_role,
         subagent_warning,
-        model_meta,
+    })
+}
+
+/// How a turn's model traffic leaves the sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnPath {
+    /// A computer that reports `model_router`: every request is routed, the default key's included.
+    Router,
+    /// A computer on an older image: the endpoint's own base URL.
+    Direct,
+    /// The web terminal, which always takes the endpoint's own base URL.
+    Terminal,
+}
+
+impl TurnPath {
+    /// The path of the agent's current boot (`SupervisorReady.harness.capabilities`).
+    pub async fn of_boot(conn: &mut PgConnection, agent: Uuid) -> Result<Self, ApiError> {
+        Ok(
+            if hosted::boot_reports(conn, agent, MODEL_ROUTER_CAPABILITY).await? {
+                Self::Router
+            } else {
+                Self::Direct
+            },
+        )
     }
 }
 
-impl Readiness<'_> {
-    /// The endpoint of the default selection.
-    pub fn default_endpoint(&self) -> Option<&str> {
-        let d = self.default.as_ref()?;
-        self.keys.get(d.key)?.ep.map(|e| e.id.as_str())
-    }
+/// A size on another key that this turn cannot reach (it is not dropped).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub size: usize,
+    pub model: String,
+    pub key_name: String,
+}
 
+/// The sizes of one turn, in the ids the harness is given.
+#[derive(Debug, Clone, Default)]
+pub struct TurnRoles {
+    /// `ModelChoice.roles`; empty for a harness that maps none.
+    pub ids: ModelRoleIds,
+    pub subagent_role: Option<&'static str>,
+    /// Metadata of the default model and of the sent sizes, keyed by harness id.
+    pub model_meta: Vec<ModelMeta>,
+    /// `ModelChoice.routes` (empty unless routed).
+    pub routes: Vec<ModelRoute>,
+    /// `ModelChoice.default_secret_id` is sent.
+    pub routed: bool,
+    pub waiting: Vec<Waiting>,
+}
+
+fn auth_mode(c: &LlmCandidate) -> AuthMode {
+    c.llm_auth_mode
+        .as_deref()
+        .and_then(AuthMode::parse)
+        .unwrap_or(AuthMode::ApiKey)
+}
+
+/// The base URL and the placeholder environment a harness gets for a key on `ep` in `dialect`.
+fn endpoint_access(
+    llm: &ProviderRegistry,
+    ep: &Endpoint,
+    dialect: Dialect,
+    mode: &AuthMode,
+) -> (String, Vec<(String, String)>) {
+    let client_env = llm
+        .provider_for(ep)
+        .map(|p| p.client_env(ep, dialect, mode))
+        .unwrap_or_default();
+    (ep.base_url.clone(), client_env)
+}
+
+fn meta_of(ep: &Endpoint, model: &str, harness_id: &str) -> Option<ModelMeta> {
+    ep.model_info.get(model).map(|i| ModelMeta {
+        model: harness_id.to_owned(),
+        context_window: i.context_window.and_then(|w| u32::try_from(w).ok()),
+        capabilities: i.capabilities.clone(),
+    })
+}
+
+/// What a turn on `path` sends of the resolved sizes: the dispatcher's, the Models line's and the
+/// terminal's. A turn that cannot reach another key leaves its sizes as unset for that turn.
+pub fn turn_roles(
+    llm: &ProviderRegistry,
+    eff: &EffectiveGovernance,
+    r: &Readiness<'_>,
+    harness: &str,
+    path: TurnPath,
+) -> TurnRoles {
+    let mut out = TurnRoles::default();
+    let (Some(d), Some(rr)) = (&r.default, &r.roles) else {
+        return out;
+    };
+    let Some(default) = r.keys.get(d.key) else {
+        return out;
+    };
+    let (Some(ep), Some(dialect)) = (default.ep, default.dialect) else {
+        return out;
+    };
+    out.routed = path == TurnPath::Router && !path_model_dialect(dialect);
+    let maps_roles = !aurora_protocol::runner::harness_model_roles(harness).is_empty();
+    if !maps_roles {
+        return out;
+    }
+    let mut sent: [RoleView; 3] = rr.roles.clone();
+    for (s, view) in sent.iter_mut().enumerate() {
+        if let (Some(k), Some(model)) = (view.key, view.model_id.as_deref())
+            && k != d.key
+            && !out.routed
+        {
+            out.waiting.push(Waiting {
+                size: s,
+                model: model.to_owned(),
+                key_name: r.keys[k].secret.name.clone(),
+            });
+            *view = rr.unset[s].clone();
+        }
+    }
+    let id = |s: usize| sent[s].harness_model_id.clone();
+    out.ids = ModelRoleIds {
+        large: id(0),
+        medium: id(1),
+        small: id(2),
+    };
+    if let Some(s) = ROLES.iter().position(|x| *x == rr.subagent_model)
+        && (sent[s].model_id.is_some() || ep.provider == "anthropic")
+    {
+        out.subagent_role = Some(ROLES[s]);
+    }
+    out.model_meta
+        .extend(meta_of(ep, &d.model, d.model.as_str()));
+    for view in &sent {
+        let (Some(model), Some(hid), Some(k)) = (&view.model_id, &view.harness_model_id, view.key)
+        else {
+            continue;
+        };
+        if out.model_meta.iter().any(|m| &m.model == hid) {
+            continue;
+        }
+        if let Some(key_ep) = r.keys.get(k).and_then(|k| k.ep) {
+            out.model_meta.extend(meta_of(key_ep, model, hid));
+        }
+    }
+    for route in &rr.routes {
+        if !out.routed || out.routes.len() == aurora_core::limits::MODEL_ROUTES_MAX {
+            break;
+        }
+        let key = &r.keys[route.key];
+        let Some(key_ep) = key.ep else { continue };
+        // The key's sizes first, then what its listing says it serves.
+        let mut models: Vec<String> = Vec::new();
+        for view in &sent {
+            if let Some(m) = &view.model_id
+                && view.key == Some(route.key)
+                && !models.contains(m)
+            {
+                models.push(m.clone());
+            }
+        }
+        let listed = r.listings.get(&key.secret.id);
+        let ids = listed.map_or(&key_ep.models, |l| &l.models);
+        for m in allowed_models(eff, key_ep, ids.iter()) {
+            if models.len() == aurora_core::limits::MODEL_ROUTE_MODELS_MAX {
+                break;
+            }
+            let fits = aurora_core::model_id::validate_model_id(&format!("{}:{m}", route.prefix));
+            if fits && !models.contains(&m) {
+                models.push(m);
+            }
+        }
+        let (base_url, client_env) = endpoint_access(llm, key_ep, dialect, &auth_mode(&key.secret));
+        out.routes.push(ModelRoute {
+            prefix: route.prefix.clone(),
+            secret_id: key.secret.id,
+            endpoint_id: key_ep.id.clone(),
+            provider: key_ep.provider.clone(),
+            base_url,
+            dialect: dialect.as_str().to_owned(),
+            client_env,
+            models,
+        });
+    }
+    out
+}
+
+/// One key of the grouped model listing (C-1210), before its models are read.
+pub struct KeyGroup {
+    /// Index into [`Readiness::keys`].
+    pub key: usize,
+    pub default_key: bool,
+    /// The prefix the next turn would write this key's models with; `None` for the default key.
+    pub prefix: Option<String>,
+}
+
+/// (C-1210) The default key, then every other usable key that serves the turn dialect, in the
+/// dispatcher's order, with the prefix each would have on the next turn if a size used it. Empty without
+/// a default.
+pub fn key_groups(llm: &ProviderRegistry, r: &Readiness<'_>) -> Vec<KeyGroup> {
+    let (Some(d), Some(rr)) = (&r.default, &r.roles) else {
+        return Vec::new();
+    };
+    let Some(default) = r.keys.get(d.key) else {
+        return Vec::new();
+    };
+    let (Some(ep), Some(dialect)) = (default.ep, default.dialect) else {
+        return Vec::new();
+    };
+    let kept: Option<Value> = match &rr.stored_after_drop {
+        Some(rest) => rest.clone(),
+        None => r.agent_roles.clone(),
+    };
+    let known = default_known(
+        ep,
+        default.secret.id,
+        &d.model,
+        kept.as_ref(),
+        r.listings
+            .get(&default.secret.id)
+            .map(Arc::as_ref)
+            .or(default.listing.as_deref()),
+    );
+    let used: HashSet<usize> = rr.routes.iter().map(|x| x.key).collect();
+    let mut out = vec![KeyGroup {
+        key: d.key,
+        default_key: true,
+        prefix: None,
+    }];
+    for i in 0..r.keys.len() {
+        if i == d.key || r.keys[i].reason.is_some() || !serves_turn(llm, &r.keys, d.key, i, dialect)
+        {
+            continue;
+        }
+        let mut with = used.clone();
+        with.insert(i);
+        out.push(KeyGroup {
+            key: i,
+            default_key: false,
+            prefix: route_prefixes(&r.keys, &with, &known).remove(&i),
+        });
+    }
+    out.truncate(aurora_core::limits::MODEL_KEY_GROUPS_MAX);
+    out
+}
+
+impl Readiness<'_> {
     pub fn any_usable(&self) -> bool {
         self.keys.iter().any(|k| k.reason.is_none())
     }
@@ -1096,7 +1870,12 @@ async fn key_listing(state: &AppState, c: &LlmCandidate, fetch: bool) -> Option<
             .ok()
     }
     .await
-    .map(|(models, modes)| Arc::new(KeyListing { models, modes }));
+    .map(|(models, modes)| {
+        // (D-474) Only LiteLLM has modes to wait for: another provider's listing without them is
+        // complete, and is kept for the full cache time.
+        let modes = modes.or_else(|| (c.llm_provider != "litellm").then(HashMap::new));
+        Arc::new(KeyListing { models, modes })
+    });
     listing_put(k, read.clone());
     read
 }
@@ -1187,7 +1966,11 @@ pub async fn readiness<'a>(
     workspace: Uuid,
     harness: &str,
 ) -> Result<Readiness<'a>, ApiError> {
-    readiness_with(state, llm, conn, agent, org, workspace, harness, true).await
+    let prefs = Prefs::load(conn, agent).await?;
+    readiness_with(
+        state, llm, conn, agent, org, workspace, harness, prefs, true,
+    )
+    .await
 }
 
 /// [`readiness`] that reads the key listings from the cache only (a miss is "listing unknown"), for callers
@@ -1201,7 +1984,11 @@ pub async fn readiness_cached<'a>(
     workspace: Uuid,
     harness: &str,
 ) -> Result<Readiness<'a>, ApiError> {
-    readiness_with(state, llm, conn, agent, org, workspace, harness, false).await
+    let prefs = Prefs::load(conn, agent).await?;
+    readiness_with(
+        state, llm, conn, agent, org, workspace, harness, prefs, false,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1213,12 +2000,19 @@ async fn readiness_with<'a>(
     org: Uuid,
     workspace: Uuid,
     harness: &str,
+    prefs: Prefs,
     fetch: bool,
 ) -> Result<Readiness<'a>, ApiError> {
     let eff = gov::effective_for(state, org).await?;
     let cands = hosted::granted_llm_secrets(conn, agent, org, workspace).await?;
-    let (prov, epid, mid, effort) = hosted::model_prefs(conn, agent).await?;
-    let (agent_roles, subagent_model) = hosted::model_role_prefs(conn, agent).await?;
+    let Prefs {
+        provider: prov,
+        endpoint_id: epid,
+        model_id: mid,
+        effort,
+        roles: agent_roles,
+        subagent_model,
+    } = prefs;
     let effort = effort.unwrap_or_else(|| "medium".to_owned());
     let mut keys = keys_of(state, llm, &eff, harness, cands);
     // (D-372 step 0) The key the gateway injects is the first usable one of its endpoint: read what it serves.
@@ -1280,18 +2074,39 @@ async fn readiness_with<'a>(
             default_not_served |= found.not_served;
         }
     }
+    // (P6-MIX-1) A size on a key other than the default one: read what that key and the default key serve
+    // (the route's table, the prefixes' collision check, `role_not_served`).
+    let mut listings: HashMap<Uuid, Arc<KeyListing>> = HashMap::new();
+    if let Some(d) = &default {
+        let others: Vec<usize> = stored_levels(agent_roles.as_ref())
+            .into_iter()
+            .filter_map(|(_, secret, _)| keys.iter().position(|k| k.secret.id == secret))
+            .filter(|i| *i != d.key && keys[*i].reason.is_none())
+            .collect();
+        if !others.is_empty() {
+            for i in others.into_iter().chain([d.key]) {
+                let secret = &keys[i].secret;
+                if !listings.contains_key(&secret.id)
+                    && let Some(l) = key_listing(state, secret, fetch).await
+                {
+                    listings.insert(secret.id, l);
+                }
+            }
+        }
+    }
     // (P5-MODELS-1) Roles of the default selection: the same function serves the dispatcher and the report.
     let roles = default.as_ref().and_then(|d| {
-        let k = keys.get(d.key)?;
-        Some(resolve_roles(
-            &eff,
-            k.ep?,
+        resolve_roles(&ResolveInput {
+            eff: &eff,
+            llm,
+            keys: &keys,
+            default: (d.key, keys.get(d.key)?.dialect?),
+            default_model: &d.model,
             harness,
-            &d.model,
-            agent_roles.as_ref(),
-            &subagent_model,
-            k.listing.as_deref(),
-        ))
+            agent_roles: agent_roles.as_ref(),
+            subagent_model: &subagent_model,
+            listings: &listings,
+        })
     });
     Ok(Readiness {
         keys,
@@ -1301,7 +2116,52 @@ async fn readiness_with<'a>(
         roles,
         default_not_served,
         override_not_served,
+        listings,
+        agent_roles,
     })
+}
+
+/// (C-1210) The default key's listing, for the prefixes of the grouped listing: the next turn with a size
+/// on another key reads it too.
+pub async fn read_default_listing(state: &AppState, r: &mut Readiness<'_>) {
+    let Some(secret) = r
+        .default
+        .as_ref()
+        .and_then(|d| r.keys.get(d.key))
+        .map(|k| k.secret.clone())
+    else {
+        return;
+    };
+    if !r.listings.contains_key(&secret.id)
+        && let Some(l) = key_listing(state, &secret, true).await
+    {
+        r.listings.insert(secret.id, l);
+    }
+}
+
+/// What selection reads about the agent; a save passes what its PATCH would store.
+struct Prefs {
+    provider: Option<String>,
+    endpoint_id: Option<String>,
+    model_id: Option<String>,
+    effort: Option<String>,
+    roles: Option<Value>,
+    subagent_model: String,
+}
+
+impl Prefs {
+    async fn load(conn: &mut PgConnection, agent: Uuid) -> Result<Self, ApiError> {
+        let (provider, endpoint_id, model_id, effort) = hosted::model_prefs(conn, agent).await?;
+        let (roles, subagent_model) = hosted::model_role_prefs(conn, agent).await?;
+        Ok(Self {
+            provider,
+            endpoint_id,
+            model_id,
+            effort,
+            roles,
+            subagent_model,
+        })
+    }
 }
 
 impl Readiness<'_> {
@@ -1373,33 +2233,48 @@ fn choice(
     llm: &ProviderRegistry,
     ep: &Endpoint,
     dialect: Dialect,
-    mode: AuthMode,
+    key: &LlmCandidate,
     model: String,
     effort: &str,
-    roles: Option<(&RoleResolution, &str)>,
+    turn: TurnRoles,
 ) -> ModelChoice {
-    let client_env = llm
-        .provider_for(ep)
-        .map(|p| p.client_env(ep, dialect, &mode))
-        .unwrap_or_default();
-    // (C-877) Roles travel only to a harness that maps them (`harness_model_roles`), and only the resolved ones.
-    let mapped = roles.filter(|(_, h)| !aurora_protocol::runner::harness_model_roles(h).is_empty());
-    let role_ids = mapped.map(|(r, _)| r.role_ids()).filter(|r| !r.is_empty());
-    let meta = mapped
-        .map(|(r, _)| r.model_meta.clone())
-        .filter(|m| !m.is_empty());
+    let (base_url, client_env) = endpoint_access(llm, ep, dialect, &auth_mode(key));
     ModelChoice {
-        roles: role_ids,
-        subagent_role: mapped.and_then(|(r, _)| r.subagent_role).map(str::to_owned),
-        model_meta: meta,
+        // (C-877) Roles travel only to a harness that maps them (`turn_roles`), and only the resolved ones.
+        roles: (!turn.ids.is_empty()).then_some(turn.ids),
+        subagent_role: turn.subagent_role.map(str::to_owned),
+        model_meta: (!turn.model_meta.is_empty()).then_some(turn.model_meta),
         provider: ep.provider.clone(),
         endpoint_id: ep.id.clone(),
-        base_url: ep.base_url.clone(),
+        base_url,
         dialect: dialect.as_str().to_owned(),
         model,
         effort: effort.to_owned(),
         client_env,
+        routes: (!turn.routes.is_empty()).then_some(turn.routes),
+        default_secret_id: turn.routed.then_some(key.id),
     }
+}
+
+/// The notice about a size the turn does not use: it names the size, the model and the key.
+async fn size_notice(
+    conn: &mut PgConnection,
+    org: Uuid,
+    workspace: Uuid,
+    d: &Dropped,
+) -> Result<String, ApiError> {
+    let size = ROLES
+        .iter()
+        .position(|r| *r == d.size)
+        .map_or(d.size, |i| SIZE_NAMES[i]);
+    let from = match hosted::llm_key_name(conn, d.secret_id, org, workspace).await? {
+        Some(name) => format!("from {name}"),
+        None => "from a key that is gone".to_owned(),
+    };
+    Ok(format!(
+        "{size} ({} {from}) is no longer usable and was removed.",
+        d.model
+    ))
 }
 
 /// Pick the model for an agent's next turn.
@@ -1410,6 +2285,7 @@ pub async fn select(
     org: Uuid,
     workspace: Uuid,
     harness: &str,
+    path: TurnPath,
 ) -> Result<Selection, ApiError> {
     // The scripted `fake` harness talks to no LLM: no key, no model (12 §Adapter fake).
     if harness == "fake" && state.ops().hosted.allow_fake_harness {
@@ -1425,6 +2301,8 @@ pub async fn select(
                 roles: None,
                 subagent_role: None,
                 model_meta: None,
+                routes: None,
+                default_secret_id: None,
             },
             notices: vec![],
             stored_roles: None,
@@ -1457,31 +2335,32 @@ pub async fn select(
              the default model is used instead."
         ));
     }
-    if let Some(rr) = r.roles.as_ref().filter(|rr| !rr.dropped.is_empty()) {
-        let names = rr
-            .dropped
-            .iter()
-            .map(|n| format!("`{n}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        notices.push(format!(
-            "The model role(s) {names} of this agent are no longer usable (endpoint or model not permitted) \
-             and were removed; the endpoint's roles apply instead."
-        ));
+    for dropped in r.roles.iter().flat_map(|rr| &rr.dropped) {
+        notices.push(size_notice(conn, org, workspace, dropped).await?);
+    }
+    let eff = gov::effective_for(state, org).await?;
+    let turn = turn_roles(&llm, &eff, &r, harness, path);
+    // (C-1208) A computer on an older image: the sizes on other keys wait for a restart, and stay set.
+    if path == TurnPath::Direct && !turn.waiting.is_empty() {
+        let name = aurora_db::repo::agents::get(&mut *conn, agent)
+            .await?
+            .map_or_else(|| "the agent".to_owned(), |a| a.name);
+        for w in &turn.waiting {
+            notices.push(format!(
+                "{} ({} from {}) is used once {name}'s computer restarts.",
+                SIZE_NAMES[w.size], w.model, w.key_name
+            ));
+        }
     }
     Ok(Selection::Chosen {
         choice: choice(
             &llm,
             ep,
             dialect,
-            k.secret
-                .llm_auth_mode
-                .as_deref()
-                .and_then(AuthMode::parse)
-                .unwrap_or(AuthMode::ApiKey),
+            &k.secret,
             d.model.clone(),
             &r.effort,
-            r.roles.as_ref().map(|rr| (rr, harness)),
+            turn,
         ),
         notices,
         stored_roles: r.roles.as_ref().and_then(|rr| rr.stored_after_drop.clone()),
@@ -1499,9 +2378,22 @@ pub fn basis_of(c: &ModelChoice, key_id: Option<Uuid>) -> Value {
     if let Some(k) = key_id {
         b["key_id"] = serde_json::json!(k);
     }
+    // (C-1208) The ids as the harness is given them, and the routes usage is mapped through (C-1211).
     if let Some(r) = &c.roles {
         b["roles"] = serde_json::json!(r.set().map(|(_, m)| m).collect::<Vec<_>>());
     }
+    b["routes"] = c
+        .routes
+        .iter()
+        .flatten()
+        .map(|r| {
+            serde_json::json!({
+                "prefix": r.prefix, "secret_id": r.secret_id,
+                "endpoint_id": r.endpoint_id, "provider": r.provider,
+            })
+        })
+        .collect();
+    b["routed"] = c.default_secret_id.is_some().into();
     b
 }
 
@@ -1518,24 +2410,101 @@ fn counts_of(e: &Value) -> Counts {
     ]
 }
 
-/// (D-304, C-879, `08` *Error classification and usage*) The usage the API stores for a turn: the harness's
-/// claim, reduced by the trust rule. `provider` and `endpoint_id` come from the turn's basis, never from the
-/// claim. An entry is kept when its model is the default, a resolved role, or accepted by `allowed` (the
-/// effective allow-list at turn end; any pattern-valid id when none applies). Every other entry, and every
-/// entry past `USAGE_BY_MODEL_MAX`, is folded into the default model's entry and sets `unverified_models`.
-/// The totals are the sum of the kept entries. A claim with no breakdown becomes one entry for the default.
-pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str) -> bool) -> Value {
+/// Where a kept usage entry ran: the turn's own key, or a route's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ran {
+    provider: String,
+    endpoint_id: String,
+    model: String,
+    /// The other key, set when `provider` or `endpoint_id` differ from the turn's.
+    secret_id: Option<String>,
+}
+
+impl Ran {
+    fn same_place(&self, other: &Ran) -> bool {
+        self.provider == other.provider
+            && self.endpoint_id == other.endpoint_id
+            && self.model == other.model
+    }
+}
+
+/// (D-304, C-879, C-1211, `08` *Error classification and usage*) The usage the API stores for a turn: the
+/// harness's claim, reduced by the trust rule. Where an entry ran comes from the turn's basis, never from
+/// the claim: an id `<prefix>:<model>` of one of the basis's routes ran on that route's key, anything else on
+/// the default key. An entry is kept when its model is the default, a resolved size, or accepted by
+/// `allowed(endpoint_id, model)` (that key's endpoint's effective allow-list at turn end; any pattern-valid id
+/// when none applies). Every other entry, and every entry past `USAGE_BY_MODEL_MAX`, is folded into the default
+/// model's entry and sets `unverified_models`. Models are stored as real ids. The totals are the sum of the
+/// kept entries. A claim with no breakdown becomes one entry for the default.
+pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str, &str) -> bool) -> Value {
     let text = |k: &str| basis.get(k).and_then(Value::as_str).unwrap_or_default();
     let default = text("model").to_owned();
+    let default_ran = Ran {
+        provider: text("provider").to_owned(),
+        endpoint_id: text("endpoint_id").to_owned(),
+        model: default.clone(),
+        secret_id: None,
+    };
     let roles: Vec<&str> = basis
         .get("roles")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let trusted = |m: &str| {
-        m == default
-            || roles.contains(&m)
-            || (aurora_core::model_id::validate_model_id(m) && allowed(m))
+    // (prefix, secret id, endpoint id, provider), the longest prefix first.
+    let mut routes: Vec<[&str; 4]> = basis
+        .get("routes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let f = |k: &str| r.get(k).and_then(Value::as_str);
+            Some([
+                f("prefix")?,
+                f("secret_id")?,
+                f("endpoint_id")?,
+                f("provider")?,
+            ])
+        })
+        .collect();
+    routes.sort_by_key(|r| std::cmp::Reverse(r[0].len()));
+    // Where a claimed id ran, `None` when the turn could not have used it.
+    let map = |id: &str| -> Option<Ran> {
+        if id == default {
+            return Some(default_ran.clone());
+        }
+        let route = routes.iter().find_map(|r| {
+            let rest = id.strip_prefix(r[0])?.strip_prefix(':')?;
+            Some((r, rest))
+        });
+        let (ran, ok) = match route {
+            Some(([_, secret, endpoint, provider], rest)) => {
+                let elsewhere = (*provider, *endpoint)
+                    != (
+                        default_ran.provider.as_str(),
+                        default_ran.endpoint_id.as_str(),
+                    );
+                let ran = Ran {
+                    provider: (*provider).to_owned(),
+                    endpoint_id: (*endpoint).to_owned(),
+                    model: rest.to_owned(),
+                    secret_id: elsewhere.then(|| (*secret).to_owned()),
+                };
+                let ok = aurora_core::model_id::validate_model_id(rest)
+                    && (roles.contains(&id) || allowed(endpoint, rest));
+                (ran, ok)
+            }
+            None => {
+                let ran = Ran {
+                    model: id.to_owned(),
+                    ..default_ran.clone()
+                };
+                let ok = roles.contains(&id)
+                    || (aurora_core::model_id::validate_model_id(id)
+                        && allowed(&default_ran.endpoint_id, id));
+                (ran, ok)
+            }
+        };
+        ok.then_some(ran)
     };
     let claimed: Vec<(String, Counts)> = match claim
         .get("by_model")
@@ -1556,23 +2525,25 @@ pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str) -> bool) 
             *t = t.saturating_add(d);
         }
     };
-    let (mut kept, mut folded): (Vec<(String, Counts)>, Counts) = (Vec::new(), [0; 4]);
+    let (mut kept, mut folded): (Vec<(Ran, Counts)>, Counts) = (Vec::new(), [0; 4]);
     let mut unverified = false;
     for (m, c) in claimed {
-        if !trusted(&m) {
+        let Some(ran) = map(&m) else {
             add(&mut folded, c);
             unverified = true;
-        } else if let Some((_, k)) = kept.iter_mut().find(|(km, _)| *km == m) {
+            continue;
+        };
+        if let Some((_, k)) = kept.iter_mut().find(|(k, _)| k.same_place(&ran)) {
             add(k, c);
-        } else if m == default {
-            kept.insert(0, (m, c)); // the default is first, so the limit never drops it
+        } else if ran.same_place(&default_ran) {
+            kept.insert(0, (ran, c)); // the default is first, so the limit never drops it
         } else {
-            kept.push((m, c));
+            kept.push((ran, c));
         }
     }
     // The limit counts the default's entry, which exists whenever something was folded.
     let room = aurora_core::limits::USAGE_BY_MODEL_MAX
-        - usize::from(!kept.iter().any(|(m, _)| *m == default));
+        - usize::from(!kept.iter().any(|(k, _)| k.same_place(&default_ran)));
     while kept.len() > room {
         if let Some((_, c)) = kept.pop() {
             add(&mut folded, c);
@@ -1580,23 +2551,35 @@ pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str) -> bool) 
         }
     }
     if unverified {
-        match kept.iter_mut().find(|(m, _)| *m == default) {
+        match kept.iter_mut().find(|(k, _)| k.same_place(&default_ran)) {
             Some((_, c)) => add(c, folded),
-            None => kept.insert(0, (default.clone(), folded)),
+            None => kept.insert(0, (default_ran.clone(), folded)),
         }
     }
     let mut total = [0_i64; 4];
     for (_, c) in &kept {
         add(&mut total, *c);
     }
+    let entries: Vec<Value> = kept
+        .iter()
+        .map(|(ran, c)| {
+            let mut e = serde_json::json!({
+                "model": ran.model, "input_tokens": c[0], "output_tokens": c[1],
+                "cache_read_tokens": c[2], "cache_write_tokens": c[3],
+            });
+            if let Some(secret) = &ran.secret_id {
+                e["provider"] = ran.provider.clone().into();
+                e["endpoint_id"] = ran.endpoint_id.clone().into();
+                e["secret_id"] = secret.clone().into();
+            }
+            e
+        })
+        .collect();
     let mut out = serde_json::json!({
         "input_tokens": total[0], "output_tokens": total[1],
         "cache_read_tokens": total[2], "cache_write_tokens": total[3],
         "provider": text("provider"), "endpoint_id": text("endpoint_id"), "model": default,
-        "by_model": kept.iter().map(|(m, c)| serde_json::json!({
-            "model": m, "input_tokens": c[0], "output_tokens": c[1],
-            "cache_read_tokens": c[2], "cache_write_tokens": c[3],
-        })).collect::<Vec<_>>(),
+        "by_model": entries,
     });
     if let Some(r) = claim.get("reasoning_tokens").and_then(Value::as_i64) {
         out["reasoning_tokens"] = r.max(0).into();
@@ -1623,10 +2606,5 @@ pub async fn usage_for_turn(
         return Ok(u);
     };
     let eff = gov::effective_for(state, org).await?;
-    let ep = basis
-        .get("endpoint_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    Ok(fold_usage(&basis, claim, |m| model_ok(&eff, &ep, m)))
+    Ok(fold_usage(&basis, claim, |ep, m| model_ok(&eff, ep, m)))
 }

@@ -88,6 +88,7 @@ mod managed_support;
 mod me;
 mod memory;
 mod message_idempotency;
+mod model_levels;
 mod model_readiness;
 mod model_roles;
 mod notices;

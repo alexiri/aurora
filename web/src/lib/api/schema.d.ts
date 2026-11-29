@@ -2509,6 +2509,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/models/by-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * (P6-MIX-1, C-1210) The models of every usable granted key that works with the default model's
+         *     API format, grouped by key: the default model's key first. `can_own`.
+         */
+        get: operations["listAgentModelsByKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/peer-tasks": {
         parameters: {
             query?: never;
@@ -10542,12 +10562,25 @@ export interface components {
         /** @description The model the next turn would use without further input (C-500). */
         DefaultModel: {
             endpoint_id: string;
+            key_name: string;
             model_id: string;
             provider: string;
             /** @description (P5-MODELS-1, C-878) The role resolution of this selection, from the dispatcher's function. */
             roles: components["schemas"]["RolesView"];
             /** @description Agent roles dropped for the next turn (`large` | `medium` | `small`). */
             roles_dropped: string[];
+            /**
+             * @description (P6-MIX-1, C-1209) Why each dropped size went: `not_granted`, `dialect`, `not_allowed` or
+             *     the key's readiness reason.
+             */
+            roles_dropped_reasons: {
+                [key: string]: string;
+            };
+            /**
+             * Format: uuid
+             * @description (P6-MIX-1, C-1209) The default model's key.
+             */
+            secret_id: string;
             /** @description `override` | `endpoint_default` | `provider_default` | `allow_list` | `static_list`. */
             source: string;
             /** @description The agent's subagent default: `inherit` or a role. */
@@ -12581,6 +12614,48 @@ export interface components {
             display_name?: string | null;
             id: string;
         };
+        /** @description (P6-MIX-1, C-1210) The models of one usable key that serves the default model's format. */
+        ModelKeyGroup: {
+            /** @description The default model's key. */
+            default_key: boolean;
+            endpoint_id: string;
+            /** @description `llm_key_invalid` | `llm_endpoint_unreachable`; the group then has no items. */
+            error?: string | null;
+            /** @description Allowed models only. */
+            items: components["schemas"]["ModelKeyItem"][];
+            key_name: string;
+            /** @description What the key's model ids are written with on the agent's computer; null for the default key. */
+            prefix?: string | null;
+            provider: string;
+            /** @description `organization` | `workspace`. */
+            scope: string;
+            /** Format: uuid */
+            secret_id: string;
+            /** @description Reached through another API format. Always false for now. */
+            translated: boolean;
+        };
+        /** @description (P6-MIX-1, C-1210) The models of an agent's keys, for its model sizes. */
+        ModelKeyGroups: {
+            /** @description The API format of the default model; null (with no groups) when no default model resolves. */
+            dialect?: string | null;
+            /** @description The default model's key first. */
+            groups: components["schemas"]["ModelKeyGroup"][];
+        };
+        /** @description (P6-MIX-1, C-1210) One model of a key. */
+        ModelKeyItem: {
+            display_name?: string | null;
+            /** @description The id the agent's computer would ask for it by. */
+            harness_model_id: string;
+            /** @description The real model id. */
+            model_id: string;
+        };
+        /** @description (P6-MIX-1, C-1207) One model size: an LLM key granted to the agent and one of that key's models. */
+        ModelLevel: {
+            /** @description The real model id. */
+            model: string;
+            /** Format: uuid */
+            secret_id: string;
+        };
         ModelOption: {
             dialects: string[];
             display_name?: string | null;
@@ -12605,27 +12680,35 @@ export interface components {
              */
             warnings: string[];
         };
-        /**
-         * @description (P5-MODELS-1, C-876) The agent's role models; `endpoint_id` is the endpoint they were chosen for.
-         *     A role that is null or absent is unset.
-         */
+        /** @description (P5-MODELS-1, C-1207) The agent's model sizes. A size that is null or absent is unset. */
         ModelRoles: {
-            endpoint_id: string;
-            large?: string | null;
-            medium?: string | null;
-            small?: string | null;
+            large?: components["schemas"]["ModelLevel"] | null;
+            medium?: components["schemas"]["ModelLevel"] | null;
+            small?: components["schemas"]["ModelLevel"] | null;
         };
-        /** @description One model's share of a turn's usage (C-879). */
+        /** @description One model's share of a turn's usage (C-879, C-1211). */
         ModelUsage: {
             /** Format: int64 */
             cache_read_tokens: number;
             /** Format: int64 */
             cache_write_tokens: number;
+            endpoint_id?: string | null;
             /** Format: int64 */
             input_tokens: number;
+            /** @description The real model id. */
             model: string;
             /** Format: int64 */
             output_tokens: number;
+            /**
+             * @description (C-1211) Set, with `endpoint_id` and `secret_id`, for a model that ran elsewhere than the
+             *     turn's default model.
+             */
+            provider?: string | null;
+            /**
+             * Format: uuid
+             * @description The key it ran on, so a view can name it.
+             */
+            secret_id?: string | null;
         };
         Models: {
             items: components["schemas"]["ModelItem"][];
@@ -16233,7 +16316,20 @@ export interface components {
             revoked: number;
         };
         RoleView: {
+            /** @description The size uses the default model's key. */
+            default_key: boolean;
+            endpoint_id?: string | null;
+            /**
+             * @description (P6-MIX-1, C-1209) The id the agent's computer asks for this model by. This and the key's fields
+             *     are null (`default_key` false) when the size has no model.
+             */
+            harness_model_id?: string | null;
+            key_name?: string | null;
+            /** @description The real model id. */
             model_id?: string | null;
+            provider?: string | null;
+            /** Format: uuid */
+            secret_id?: string | null;
             /** @description `agent` | `endpoint` | `none`. */
             source: string;
             /** @description `role_unset` | `role_not_allowed` | `role_not_served` (C-1026); null when none. */
@@ -29663,6 +29759,71 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listAgentModelsByKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelKeyGroups"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description not_hosted */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

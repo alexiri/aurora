@@ -86,75 +86,20 @@ fn switch_target(state: &AppState, new: &Option<String>, old: &Option<String>) -
         .unwrap_or_else(|| state.ops().hosted.default_harness.clone())
 }
 
-/// (C-876) Validates a PATCH's `model_roles`: ids, the endpoint stamp, the effective allow-list and the
-/// endpoint's static list. `ids` = (agent, org, workspace, harness); `new_endpoint` = the endpoint the same
-/// PATCH gives the default model (it becomes the default selection's endpoint).
-async fn check_roles(
-    state: &AppState,
-    conn: &mut sqlx::PgConnection,
-    ids: (Uuid, Uuid, Uuid, &str),
-    new_endpoint: Option<&str>,
-    roles: &ModelRoles,
-) -> Result<(), ApiError> {
-    let (agent, org, ws, harness) = ids;
-    for (field, v) in [
-        ("model_roles.large", &roles.large),
-        ("model_roles.medium", &roles.medium),
-        ("model_roles.small", &roles.small),
-    ] {
-        if let Some(v) = v {
-            model_id_ok(field, v)?;
-        }
-    }
-    let llm = state.llm();
-    let default_endpoint = match new_endpoint {
-        Some(e) => Some(e.to_owned()),
-        None => {
-            // (D-372) `conn` may be a transaction: the endpoint of the default needs no key listing.
-            crate::domains::hosted::model::readiness_cached(
-                state, &llm, conn, agent, org, ws, harness,
-            )
-            .await?
-            .default_endpoint()
-            .map(str::to_owned)
-        }
-    };
-    if default_endpoint.as_deref() != Some(roles.endpoint_id.as_str()) {
-        return Err(ApiError::unprocessable(
-            "model_role_endpoint_mismatch",
-            "The roles were chosen for another endpoint than the agent's default model uses.",
+/// (C-1207) A PATCH's `model_roles` object: the v2 shape (anything else, a v1 body or a `subagent`
+/// member, is 422 `model_roles_invalid`) with valid model ids.
+fn parse_roles(v: &serde_json::Value) -> Result<ModelRoles, ApiError> {
+    let roles = ModelRoles::from_request(v).ok_or_else(|| {
+        ApiError::unprocessable(
+            "model_roles_invalid",
+            "Model sizes now name a key and a model.",
         )
-        .with_details(serde_json::json!({
-            "endpoint_id": roles.endpoint_id,
-            "default_endpoint_id": default_endpoint,
-        })));
+    })?;
+    for (i, level) in roles.set() {
+        let field = format!("model_roles.{}", crate::domains::hosted::model::ROLES[i]);
+        model_id_ok(&field, &level.model)?;
     }
-    let eff = crate::domains::secrets::gov::effective_for(state, org).await?;
-    let static_models = llm
-        .endpoint(&roles.endpoint_id)
-        .map(|e| e.models.clone())
-        .unwrap_or_default();
-    for (field, v) in [
-        ("model_roles.large", &roles.large),
-        ("model_roles.medium", &roles.medium),
-        ("model_roles.small", &roles.small),
-    ] {
-        let Some(m) = v else { continue };
-        let allowed =
-            match eff.model_allowed(&roles.endpoint_id, &aurora_llm::ModelRef::Model(m.clone())) {
-                Ok(()) if static_models.is_empty() || static_models.contains(m) => continue,
-                Ok(()) => static_models.clone(),
-                Err(list) => list,
-            };
-        return Err(ApiError::unprocessable(
-            "llm_model_not_allowed",
-            "This model is not allowed on the agent's endpoint.",
-        )
-        .with_details(serde_json::json!({
-            "field": field, "model": m, "allowed_models": allowed,
-        })));
-    }
-    Ok(())
+    Ok(roles)
 }
 
 fn effort_ok(e: &str) -> Result<(), ApiError> {
@@ -601,23 +546,36 @@ pub async fn patch(
         ));
     }
     let model_provider = provider_of(state, req.model_endpoint_id.as_deref());
-    // (P5-MODELS-1, C-876) Roles are checked against the endpoint the agent's default selection
-    // will have, and against governance; stored as the stamped object.
+    // (P5-MODELS-1, C-1207) Sizes are checked against the default selection the agent will have, with
+    // the same readiness a turn uses; stored as the set sizes only.
     let roles_json = match &req.model_roles {
-        Some(Some(roles)) => {
+        Some(Some(body)) => {
             if current.0 != "hosted" {
                 return Err(bad("/model_roles", "only hosted agents have model roles"));
             }
-            let harness = switch_target(state, &req.harness, &current.1);
-            check_roles(
-                state,
-                &mut tx,
-                (id, current.2, current.3, &harness),
-                req.model_endpoint_id.as_deref(),
-                roles,
-            )
-            .await?;
-            Some(Some(roles.to_json()))
+            let roles = parse_roles(body)?;
+            let stored = roles.to_json();
+            if let Some(stored) = &stored {
+                let harness = switch_target(state, &req.harness, &current.1);
+                let levels: Vec<(usize, Uuid, &str)> = roles
+                    .set()
+                    .map(|(i, l)| (i, l.secret_id, l.model.as_str()))
+                    .collect();
+                crate::domains::hosted::model::check_levels(
+                    state,
+                    &mut tx,
+                    (id, current.2, current.3, &harness),
+                    &crate::domains::hosted::model::NewDefault {
+                        provider: model_provider.as_deref(),
+                        endpoint_id: req.model_endpoint_id.as_deref(),
+                        model_id: req.model_id.as_deref(),
+                    },
+                    &levels,
+                    stored,
+                )
+                .await?;
+            }
+            Some(stored)
         }
         Some(None) => Some(None),
         None => None,

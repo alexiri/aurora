@@ -323,6 +323,8 @@ mod tests {
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         }
     }
 

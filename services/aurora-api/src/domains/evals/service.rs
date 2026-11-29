@@ -597,14 +597,25 @@ pub async fn current_fingerprint(s: &AppState, a: &AgentRow) -> Result<EvalFinge
     let harness = harness_of(s, a);
     let llm = s.llm();
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    let roles = {
+    let roles: [Option<fingerprint::SizeModel>; 3] = {
         // (D-372) Role ids do not depend on a key listing: cache only.
         let r =
             model::readiness_cached(s, &llm, &mut conn, a.id, a.org_id, a.workspace_id, &harness)
                 .await?;
-        r.roles.map(|r| r.role_ids())
+        let default = r.default.as_ref().map(|d| d.key);
+        // (P6-MIX-1, C-1208) People read the fingerprint: the real id, and the key's name for a size on
+        // another key.
+        std::array::from_fn(|i| {
+            let view = &r.roles.as_ref()?.roles[i];
+            Some(fingerprint::SizeModel {
+                model: view.model_id.clone()?,
+                key: view
+                    .key
+                    .filter(|k| Some(*k) != default)
+                    .map(|k| r.keys[k].secret.name.clone()),
+            })
+        })
     };
-    let roles = roles.unwrap_or_default();
     let effective = skills::effective(&s.pool, a).await?;
     let ids: Vec<Uuid> = effective.items.iter().map(|i| i.view.row.id).collect();
     let files = aurora_db::repo::skills::files(&mut conn, &ids).await?;
@@ -639,7 +650,7 @@ pub async fn current_fingerprint(s: &AppState, a: &AgentRow) -> Result<EvalFinge
         endpoint_id: a.model_endpoint_id.clone(),
         model_id: a.model_id.clone(),
         effort: a.effort.clone(),
-        model_roles: [roles.large, roles.medium, roles.small],
+        model_roles: roles,
         subagent_model: a.subagent_model.clone(),
         skills: entries,
         granted_rule_ids: granted,

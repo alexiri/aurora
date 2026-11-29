@@ -40,7 +40,8 @@ const readiness = (over: Record<string, unknown> = {}) => ({
   override_dropped: false,
   default: {
     endpoint_id: "gw", model_id: "claude-sonnet", provider: "litellm", source: "override",
-    roles: { large: view("claude-opus", "endpoint"), medium: view(null, "none", "role_unset"), small: view(null, "none", "role_unset") },
+    secret_id: "key-default", key_name: "Team",
+    roles:{ large: view("claude-opus", "endpoint"), medium: view(null, "none", "role_unset"), small: view(null, "none", "role_unset") },
     roles_dropped: [], subagent_model: "inherit", subagent_warning: null,
     ...over,
   },
@@ -107,12 +108,27 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
     fireEvent.change(screen.getByLabelText("Subagents use"), { target: { value: "small" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches()).toHaveLength(1));
-    expect(patches()[0]!.body).toMatchObject({ model_roles: { endpoint_id: "gw", small: "claude-sonnet" }, subagent_model: "small" });
+    expect((patches()[0]!.body as { model_roles: unknown }).model_roles).toEqual({ small: { secret_id: "key-default", model: "claude-sonnet" } });
+    expect(patches()[0]!.body).toMatchObject({ subagent_model: "small" });
+  });
+
+  it("keeps the key of a size that was not changed (P6-MIX-1)", async () => {
+    mockFetch({ ...base(), "PATCH /v1/agents/a1": () => json(200, agent()) });
+    const stored = agent({ model_roles: { large: { secret_id: "key-other", model: "claude-opus" }, medium: null, small: null } });
+    wrap(<InstructionsTab agent={stored} wsId="w1" />);
+    await roleSelect("Strongest model");
+    fireEvent.change(screen.getByLabelText("Fastest model"), { target: { value: "claude-sonnet" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect((patches()[0]!.body as { model_roles: unknown }).model_roles).toEqual({
+      large: { secret_id: "key-other", model: "claude-opus" },
+      small: { secret_id: "key-default", model: "claude-sonnet" },
+    });
   });
 
   it("clears stored roles with null and leaves an untouched group out of the request", async () => {
     mockFetch({ ...base(), "PATCH /v1/agents/a1": () => json(200, agent()) });
-    const stored = agent({ model_roles: { endpoint_id: "gw", small: "claude-sonnet" }, subagent_model: "small" });
+    const stored = agent({ model_roles: { large: null, medium: null, small: { secret_id: "key-default", model: "claude-sonnet" } }, subagent_model: "small" });
     wrap(<InstructionsTab agent={stored} wsId="w1" />);
     // Only the instructions change: the roles and the subagent model stay out of the request.
     fireEvent.change(await screen.findByLabelText("Instructions"), { target: { value: "Changed" } });
@@ -159,7 +175,7 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
     expect(await screen.findByTestId("roles-not-used")).toHaveTextContent("Not used by Pi");
   });
 
-  it("puts model_role_endpoint_mismatch and llm_model_not_allowed on their fields", async () => {
+  it("puts a refused size's error on its field, in words about the size", async () => {
     mockFetch({
       ...base(),
       "PATCH /v1/agents/a1": () =>
@@ -172,16 +188,19 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
     expect(screen.getByText("claude-opus is not allowed on this endpoint.")).toBeInTheDocument();
 
-    cleanup();
-    mockFetch({
-      ...base(),
-      "PATCH /v1/agents/a1": () =>
-        json(422, { error: { code: "model_role_endpoint_mismatch", message: "no", details: { endpoint_id: "x", default_endpoint_id: "gw" } } }),
-    });
-    wrap(<InstructionsTab agent={agent()} wsId="w1" />);
-    fireEvent.change(await roleSelect("Strongest model"), { target: { value: "claude-opus" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/belong to another endpoint/)).toBeInTheDocument();
+    // (P6-MIX-1, C-1207) The new refusals name the size's field; the API's own words are shown.
+    for (const code of ["model_level_key_unusable", "model_level_dialect_mismatch", "model_level_id_collision"]) {
+      cleanup();
+      mockFetch({
+        ...base(),
+        "PATCH /v1/agents/a1": () => json(422, { error: { code, message: `refused: ${code}`, details: { field: "model_roles.large" } } }),
+      });
+      wrap(<InstructionsTab agent={agent()} wsId="w1" />);
+      fireEvent.change(await roleSelect("Strongest model"), { target: { value: "claude-opus" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.getByLabelText("Strongest model")).toHaveAttribute("aria-invalid", "true"));
+      expect(screen.getByText(`refused: ${code}`)).toBeInTheDocument();
+    }
   });
 
   it("shows no role warning on the page, even when readiness reports a drop or a not-allowed role (D-385)", async () => {
@@ -194,7 +213,7 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
           subagent_model: "medium",
         })),
     });
-    wrap(<InstructionsTab agent={agent({ model_roles: { endpoint_id: "gw", large: "claude-opus" }, subagent_model: "medium" })} wsId="w1" />);
+    wrap(<InstructionsTab agent={agent({ model_roles: { large: { secret_id: "key-default", model: "claude-opus" }, medium: null, small: null }, subagent_model: "medium" })} wsId="w1" />);
     await roleSelect("Strongest model");
     expect(screen.queryAllByTestId("role-warning")).toHaveLength(0);
     expect(screen.queryByText(/is not allowed for your organization/)).toBeNull();

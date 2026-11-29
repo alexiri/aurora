@@ -4,6 +4,9 @@
 # Entries can only be removed: closing a gap without removing its line fails the guard.
 # Exception (coordinator): a spec step may add `doc-only` entries for limits it specifies before
 # the code exists, marked with the task that must close them; that task's lane removes them.
+# P6-MIX (P6-MIX-1, C-1212): read by the supervisor's model router, which P6-MIX-2 builds and which removes these.
+MODEL_ROUTER_BODY_MAX unread
+MODEL_ROUTER_SSE_LINE_MAX unread
 # P4-SSH (spec, 2026-11-14) — P4-SSH-1 adds SSH_KEYS_PER_USER, SSH_CERT_TTL, SSH_MINTS_PER_USER_AGENT_HOUR;
 # P4-SSH-2 adds the rest:
 # (P4-SSH-2 closed all of its SSH_* limits: Part A the API-side ones, Part B the runner/supervisor

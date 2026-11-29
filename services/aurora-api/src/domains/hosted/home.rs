@@ -192,18 +192,29 @@ async fn models_input(
             return Value::Null;
         }
     };
-    let (Some(d), Some(rr)) = (&r.default, &r.roles) else {
+    let Some(d) = &r.default else {
         return Value::Null;
     };
-    let ids = rr.role_ids();
-    if ids.is_empty() && rr.subagent_role.is_none() {
+    // (P6-MIX-1, C-884, C-1208) The ids the agent's computer can ask for: harness ids, and a size on
+    // another key only on a computer that can reach it.
+    let path = super::model::TurnPath::of_boot(conn, agent).await;
+    let eff = crate::domains::secrets::gov::effective_for(state, inputs.org_id).await;
+    let (path, eff) = match (path, eff) {
+        (Ok(p), Ok(e)) => (p, e),
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::warn!(%agent, error = %e.message(), "models line not rendered");
+            return Value::Null;
+        }
+    };
+    let turn = super::model::turn_roles(&llm, &eff, &r, &harness, path);
+    if turn.ids.is_empty() && turn.subagent_role.is_none() {
         return Value::Null;
     }
     let mut v = json!({"default": d.model});
-    for (role, id) in ids.set() {
+    for (role, id) in turn.ids.set() {
         v[role] = json!(id);
     }
-    if let Some(role) = rr.subagent_role {
+    if let Some(role) = turn.subagent_role {
         v["subagent_role"] = json!(role);
     }
     v

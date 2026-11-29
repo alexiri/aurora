@@ -446,7 +446,11 @@ async fn terminal_models(
         if !allowed.iter().any(|h| h == harness) {
             continue;
         }
-        let entry = match model::select(s, conn, a.id, a.org_id, a.workspace_id, harness).await {
+        // (P6-MIX-1, C-1208) The terminal has no router: only the default key's sizes, the direct path.
+        let path = model::TurnPath::Terminal;
+        let entry = match model::select(s, conn, a.id, a.org_id, a.workspace_id, harness, path)
+            .await
+        {
             Ok(Selection::Chosen { choice, .. }) => TerminalModel {
                 choice: Some(choice),
                 unavailable: None,

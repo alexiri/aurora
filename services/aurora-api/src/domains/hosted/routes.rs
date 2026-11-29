@@ -3,8 +3,9 @@
 
 use super::dto::{
     AgentStartFailure, AgentStartFailures, ComputerFacts, ComputerView, DefaultModel, HarnessList,
-    HarnessView, KeyReadiness, ModelOption, ModelOptions, ModelReadiness, SandboxPort,
-    SandboxProcess, SandboxStartAttempt, SandboxView, StartLogEntry,
+    HarnessView, KeyReadiness, ModelKeyGroup, ModelKeyGroups, ModelKeyItem, ModelOption,
+    ModelOptions, ModelReadiness, RoleView, SandboxPort, SandboxProcess, SandboxStartAttempt,
+    SandboxView, StartLogEntry,
 };
 use super::{lifecycle, model, readiness};
 use crate::app::AppState;
@@ -33,6 +34,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(sleep_sandbox))
         .routes(routes!(start_failures))
         .routes(routes!(list_models))
+        .routes(routes!(list_models_by_key))
         .routes(routes!(model_readiness))
         .routes(routes!(super::answer::answer_readiness))
         .routes(routes!(super::answer::agent_ai_keys))
@@ -729,19 +731,27 @@ async fn model_readiness(
     .await?;
     drop(conn);
     let default = r.default.as_ref().and_then(|d| {
-        let ep = r.keys.get(d.key)?.ep?;
+        let key = r.keys.get(d.key)?;
+        let ep = key.ep?;
         let rr = r.roles.as_ref()?;
         Some(DefaultModel {
             endpoint_id: ep.id.clone(),
             provider: ep.provider.clone(),
             model_id: d.model.clone(),
             source: d.source.as_str().to_owned(),
+            secret_id: key.secret.id,
+            key_name: key.secret.name.clone(),
             roles: super::dto::RolesView {
-                large: (&rr.roles[0]).into(),
-                medium: (&rr.roles[1]).into(),
-                small: (&rr.roles[2]).into(),
+                large: RoleView::of(&rr.roles[0], &r),
+                medium: RoleView::of(&rr.roles[1], &r),
+                small: RoleView::of(&rr.roles[2], &r),
             },
-            roles_dropped: rr.dropped.iter().map(|n| (*n).to_owned()).collect(),
+            roles_dropped: rr.dropped.iter().map(|x| x.size.to_owned()).collect(),
+            roles_dropped_reasons: rr
+                .dropped
+                .iter()
+                .map(|x| (x.size.to_owned(), x.reason.to_owned()))
+                .collect(),
             subagent_model: rr.subagent_model.clone(),
             subagent_warning: rr.subagent_warning.map(str::to_owned),
         })
@@ -776,6 +786,130 @@ async fn model_readiness(
         .filter(|(on, _)| *on)
         .map(|(_, w)| w.to_owned())
         .collect(),
+    }))
+}
+
+/// (P6-MIX-1, C-1210) The models of every usable granted key that works with the default model's
+/// API format, grouped by key: the default model's key first. `can_own`.
+#[utoipa::path(get, path = "/agents/{agent}/models/by-key", operation_id = "listAgentModelsByKey", tag = "agents",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    responses((status = 200, body = ModelKeyGroups), (status = 403, body = ErrorEnvelope),
+              (status = 404, body = ErrorEnvelope), (status = 422, description = "not_hosted", body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn list_models_by_key(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+) -> Result<Json<ModelKeyGroups>, ApiError> {
+    let a = load_agent(&s, &c, agent).await?;
+    let auth = c.workspace(&s, a.workspace_id).await?;
+    require_own(&auth)?;
+    if a.kind != "hosted" {
+        return Err(ApiError::unprocessable(
+            "not_hosted",
+            "Models apply to hosted agents.",
+        ));
+    }
+    let harness = a
+        .harness
+        .clone()
+        .unwrap_or_else(|| s.ops().hosted.default_harness.clone());
+    let llm = s.llm();
+    let eff = crate::domains::secrets::gov::effective_for(&s, a.org_id).await?;
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let mut r = model::readiness(
+        &s,
+        &llm,
+        &mut conn,
+        a.id,
+        a.org_id,
+        a.workspace_id,
+        &harness,
+    )
+    .await?;
+    // No connection is held across the network reads.
+    drop(conn);
+    model::read_default_listing(&s, &mut r).await;
+    let Some(dialect) = r.default.as_ref().and_then(|d| r.keys.get(d.key)?.dialect) else {
+        return Ok(Json(ModelKeyGroups {
+            dialect: None,
+            groups: Vec::new(),
+        }));
+    };
+    let groups = model::key_groups(&llm, &r);
+    // One read per key, at once; each has the LLM client's own timeout, and a failure is that
+    // group's alone.
+    let listed = futures::future::join_all(groups.iter().map(|g| {
+        let s = &s;
+        let secret = r.keys[g.key].secret.id;
+        async move {
+            let row = secrets::get(&s.pool, secret)
+                .await?
+                .ok_or_else(|| ApiError::not_found("Key not found."))?;
+            crate::domains::secrets::service::models(s, &row).await
+        }
+    }))
+    .await;
+    let groups = groups
+        .into_iter()
+        .zip(listed)
+        .filter_map(|(g, listed)| {
+            let key = &r.keys[g.key];
+            let ep = key.ep?;
+            let mut items = Vec::new();
+            let mut error = None;
+            match listed {
+                Ok(models) => {
+                    for m in models.items {
+                        if items.len() == aurora_core::limits::MODEL_ROUTE_MODELS_MAX {
+                            break;
+                        }
+                        let harness_model_id = match &g.prefix {
+                            Some(p) => format!("{p}:{}", m.id),
+                            None => m.id.clone(),
+                        };
+                        if model::offerable(&eff, ep, &m.id)
+                            && aurora_core::model_id::validate_model_id(&harness_model_id)
+                        {
+                            items.push(ModelKeyItem {
+                                model_id: m.id,
+                                harness_model_id,
+                                display_name: m.display_name,
+                            });
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e.code(), "model listing failed");
+                    error = Some(if e.code() == "llm_key_invalid" {
+                        "llm_key_invalid".to_owned()
+                    } else {
+                        "llm_endpoint_unreachable".to_owned()
+                    });
+                }
+            }
+            Some(ModelKeyGroup {
+                secret_id: key.secret.id,
+                key_name: key.secret.name.clone(),
+                scope: if key.secret.workspace_id.is_some() {
+                    "workspace"
+                } else {
+                    "organization"
+                }
+                .to_owned(),
+                endpoint_id: ep.id.clone(),
+                provider: ep.provider.clone(),
+                default_key: g.default_key,
+                prefix: g.prefix,
+                translated: false,
+                items,
+                error,
+            })
+        })
+        .collect();
+    Ok(Json(ModelKeyGroups {
+        dialect: Some(dialect.as_str().to_owned()),
+        groups,
     }))
 }
 
