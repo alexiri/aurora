@@ -30,6 +30,7 @@ pub async fn org_scim(exec: impl sqlx::PgExecutor<'_>, org: Uuid) -> Result<OrgS
 
 /// Merge `patch` into `organizations.settings.scim` (a JSON `object`) and write it back.
 /// `None` fields keep the stored value; `email_domains: Some(vec![])` clears the list.
+/// `conn` must be a transaction: the organization's row is locked first.
 pub async fn update_scim_settings(
     conn: &mut PgConnection,
     org: Uuid,
@@ -37,6 +38,9 @@ pub async fn update_scim_settings(
     email_domains: Option<Vec<String>>,
     exclusive: Option<bool>,
 ) -> Result<serde_json::Value, DbError> {
+    // The whole document is written back, so nothing may change it between the read and the
+    // write: another key (the tool-problem sharing switch, say) would be silently undone.
+    aurora_db::repo::orgs::lock(&mut *conn, org).await?;
     let settings = org_settings(&mut *conn, org).await?;
     let mut scim = settings
         .get("scim")

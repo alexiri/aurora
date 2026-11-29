@@ -23,6 +23,18 @@ Read first:
 
 ## Scope
 
+### 0. First: an organization's view must not show another's target (from P6-FRIC-1A's security review, SEC-181 (2))
+As P6-FRIC-1A built it, an organization's list and issue page return the **issue-wide** `title`, `automatic_title` and
+`description`, and its `q` searches `coalesce(title, automatic_title)` (`repo::friction::matching_sql`,
+`domains::friction::visibility`). That is safe only while an issue has one fingerprint: every reporter named the same
+target. Your merge and edits end that: the destination's automatic title may name a target (another organization's app
+operation, upload or library skill) that a viewing organization never reported, and an admin's title or description
+may quote one. Before merge, split or edit lands, decide what an organization is shown and searches for such an issue
+(for example a title built from a target its own reports name), apply it to the list, the issue page, `q`, the history
+and the export, and test it with a merged issue whose two targets come from two organizations. `targets`,
+`targets_detail`, `q` on targets and `merged_from` already follow the rule (`FP_VISIBLE`). Split's new issue and its
+title are the same question. If the contract has to change, ask.
+
 ### 1. State and automatic returns (C-1199)
 - `services/aurora-api/src/domains/friction/triage.rs`: one function that applies an action to one issue's state in one
   dashboard (`org_id` null or an organization), inside a transaction, writing the state row (`version + 1`) and an

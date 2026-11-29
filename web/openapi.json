@@ -8457,6 +8457,349 @@
         ]
       }
     },
+    "/v1/admin/tool-problems": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The instance's tool problems (instance administrators).",
+        "operationId": "adminListToolProblems",
+        "parameters": [
+          {
+            "name": "tab",
+            "in": "query",
+            "description": "`unresolved` (default), `resolved`, `ignored` or `all`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in titles and targets, at most 100 characters (never report text).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "A target kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "app",
+            "in": "query",
+            "description": "An app id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "package",
+            "in": "query",
+            "description": "A package id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "badge",
+            "in": "query",
+            "description": "`new`, `regressed` or `back_from_ignore`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "known_issue",
+            "in": "query",
+            "description": "`true`: only issues with a published known issue.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_quiet",
+            "in": "query",
+            "description": "`true`: also issues without a report for 60 days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1..=100 (default 25).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/{id}": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "One issue on the instance's dashboard.",
+        "operationId": "adminGetToolProblem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemIssue"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/tool-problems/{id}/reports": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The reports of an issue whose organization shares them.",
+        "operationId": "adminListToolProblemReports",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1..=100 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemReportPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/trusted-keys": {
       "get": {
         "tags": [
@@ -28629,7 +28972,7 @@
         "tags": [
           "orgs"
         ],
-        "summary": "Update organization name, slug or settings (owner).",
+        "summary": "Update organization name, slug or settings (owner; the tool-problem sharing switch alone,\nowner or admin).",
         "operationId": "patchOrg",
         "parameters": [
           {
@@ -34398,6 +34741,397 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/tool-problems": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The tool problems an organization's agents reported (owner/admin).",
+        "operationId": "listOrgToolProblems",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "tab",
+            "in": "query",
+            "description": "`unresolved` (default), `resolved`, `ignored` or `all`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in titles and targets, at most 100 characters (never report text).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "A target kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "app",
+            "in": "query",
+            "description": "An app id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "package",
+            "in": "query",
+            "description": "A package id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "badge",
+            "in": "query",
+            "description": "`new`, `regressed` or `back_from_ignore`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "known_issue",
+            "in": "query",
+            "description": "`true`: only issues with a published known issue.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_quiet",
+            "in": "query",
+            "description": "`true`: also issues without a report for 60 days.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1..=100 (default 25).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/tool-problems/{id}": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "One issue on an organization's dashboard.",
+        "operationId": "getOrgToolProblem",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemIssue"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/tool-problems/{id}/reports": {
+      "get": {
+        "tags": [
+          "tool-problems"
+        ],
+        "summary": "The organization's own reports of an issue.",
+        "operationId": "listOrgToolProblemReports",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Issue id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1..=100 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolProblemReportPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -63222,7 +63956,8 @@
           "members_can_create_workspaces",
           "previews_enabled",
           "calendar_invitations_enabled",
-          "outgoing_webhooks_enabled"
+          "outgoing_webhooks_enabled",
+          "share_tool_problems"
         ],
         "properties": {
           "calendar_invitations_enabled": {
@@ -63268,6 +64003,10 @@
           "previews_enabled": {
             "type": "boolean",
             "description": "(phase 4, P4-PRV-1, C-549) Port previews for this organization (default `false`)."
+          },
+          "share_tool_problems": {
+            "type": "boolean",
+            "description": "(phase 6, P6-FRIC-1A, C-1198) Instance admins may read the text of the organization's\ntool-problem reports (default `true`); stored as `settings.tool_problems.share`. Decided\nwhen read, so it covers every report, whenever it was filed."
           }
         }
       },
@@ -63330,6 +64069,13 @@
               "null"
             ],
             "description": "(phase 4, P4-PRV-1, C-549) Port previews for the organization; audited\n`org.previews.update` (security-critical)."
+          },
+          "share_tool_problems": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "(phase 6, P6-FRIC-1A, C-1198) Share tool-problem report text with instance admins; org\nowner or admin; audited `org.tool_problems_sharing.update` (security-critical)."
           }
         }
       },
@@ -79701,6 +80447,789 @@
           },
           "wildcard": {
             "type": "boolean"
+          }
+        }
+      },
+      "ToolProblemActor": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ToolProblemBreakdown": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "versions",
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemModelCount"
+            }
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ToolProblemOutcomes"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemVersionCount"
+            }
+          }
+        }
+      },
+      "ToolProblemCan": {
+        "type": "object",
+        "required": [
+          "triage",
+          "edit",
+          "merge",
+          "split",
+          "delete",
+          "publish",
+          "export"
+        ],
+        "properties": {
+          "delete": {
+            "type": "boolean"
+          },
+          "edit": {
+            "type": "boolean"
+          },
+          "export": {
+            "type": "boolean"
+          },
+          "merge": {
+            "type": "boolean"
+          },
+          "publish": {
+            "type": "boolean"
+          },
+          "split": {
+            "type": "boolean"
+          },
+          "triage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ToolProblemCounts": {
+        "type": "object",
+        "required": [
+          "reports",
+          "repeats",
+          "agents",
+          "workspaces",
+          "organizations"
+        ],
+        "properties": {
+          "agents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "organizations": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repeats": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reports": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "workspaces": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemEvidence": {
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "turn_id",
+          "request_log_ids",
+          "tool_call_ids"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request_log_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "tool_call_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "turn_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ToolProblemGlobalCounts": {
+        "type": "object",
+        "description": "The instance-wide figures, shown beside an organization's own.",
+        "required": [
+          "reports",
+          "agents",
+          "organizations"
+        ],
+        "properties": {
+          "agents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "organizations": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reports": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemHidden": {
+        "type": "object",
+        "description": "Reports the viewer can't read, as counts only.",
+        "required": [
+          "not_shared",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_shared": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemHistoryEntry": {
+        "type": "object",
+        "description": "One event of an issue's history.",
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemActor",
+                "description": "Null for an automatic change."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ignore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemIgnoreCondition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "other_issue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolve": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemResolveChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ToolProblemIgnoreCondition": {
+        "type": "object",
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "agents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "agents_seen": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "description": "`forever` | `date` | `agents`."
+          }
+        }
+      },
+      "ToolProblemIssue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ToolProblemIssueRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "automatic_title",
+              "merged_from",
+              "targets_detail",
+              "breakdown",
+              "signals",
+              "reports_hidden",
+              "history",
+              "can"
+            ],
+            "properties": {
+              "automatic_title": {
+                "type": "string"
+              },
+              "breakdown": {
+                "$ref": "#/components/schemas/ToolProblemBreakdown"
+              },
+              "can": {
+                "$ref": "#/components/schemas/ToolProblemCan"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ToolProblemHistoryEntry"
+                }
+              },
+              "merged_from": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Refs of the issues merged into this one."
+              },
+              "reports_hidden": {
+                "$ref": "#/components/schemas/ToolProblemHidden"
+              },
+              "signals": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ToolProblemSignal"
+                }
+              },
+              "targets_detail": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ToolProblemTarget"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ToolProblemIssueRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "target_kind",
+          "targets",
+          "category",
+          "signal",
+          "status",
+          "badges",
+          "known_issue",
+          "counts",
+          "daily",
+          "trend",
+          "first_seen_at",
+          "last_seen_at",
+          "versions"
+        ],
+        "properties": {
+          "badges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`new`, `regressed`, `back_from_ignore`."
+          },
+          "category": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ToolProblemCounts"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Reports per UTC day, the last 30, oldest first."
+          },
+          "first_seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "global": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemGlobalCounts",
+                "description": "Organization view only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ignore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemIgnoreCondition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "known_issue": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ref": {
+            "type": "string",
+            "description": "`TP-<number>`."
+          },
+          "resolved": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemResolveChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signal": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`unresolved` | `resolved` | `ignored`: this dashboard's own."
+          },
+          "target_kind": {
+            "type": "string",
+            "description": "`app_operation`, `app`, `platform_tool`, `aurora_agent`, `app_skill`, `library_skill` or\n`sandbox`: of the first report."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 5."
+          },
+          "title": {
+            "type": "string"
+          },
+          "trend": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reports in the last 7 days."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemVersionCount"
+            },
+            "description": "At most 5, the most reported first."
+          }
+        }
+      },
+      "ToolProblemList": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ToolProblemTabCounts"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemIssueRow"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolProblemMaintainer": {
+        "type": "object",
+        "required": [
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`aurora` | `addon` | `publisher` | `library`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolProblemModelCount": {
+        "type": "object",
+        "required": [
+          "reports"
+        ],
+        "properties": {
+          "harness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reports": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemOutcomes": {
+        "type": "object",
+        "required": [
+          "worked_around",
+          "retried_ok",
+          "gave_up"
+        ],
+        "properties": {
+          "gave_up": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retried_ok": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "worked_around": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "category",
+          "outcome",
+          "tried",
+          "happened",
+          "repeats",
+          "version",
+          "signals",
+          "flagged"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolProblemEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "happened": {
+            "type": "string"
+          },
+          "harness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instance view only."
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "repeats": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemSignal"
+            }
+          },
+          "tried": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "workaround": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolProblemReportPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "hidden"
+        ],
+        "properties": {
+          "hidden": {
+            "$ref": "#/components/schemas/ToolProblemHidden"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemReport"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolProblemResolveChoice": {
+        "type": "object",
+        "required": [
+          "how",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "how": {
+            "type": "string",
+            "description": "`now` | `next_version` | `version`."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ToolProblemSignal": {
+        "type": "object",
+        "required": [
+          "signal",
+          "count",
+          "policy"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "policy": {
+            "type": "boolean"
+          },
+          "signal": {
+            "type": "string"
+          }
+        }
+      },
+      "ToolProblemTabCounts": {
+        "type": "object",
+        "required": [
+          "unresolved",
+          "resolved",
+          "ignored",
+          "all"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ignored": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unresolved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ToolProblemTarget": {
+        "type": "object",
+        "required": [
+          "kind",
+          "target",
+          "maintainer",
+          "versions"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "maintainer": {
+            "$ref": "#/components/schemas/ToolProblemMaintainer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolProblemVersionCount"
+            }
+          }
+        }
+      },
+      "ToolProblemVersionCount": {
+        "type": "object",
+        "required": [
+          "version",
+          "reports"
+        ],
+        "properties": {
+          "reports": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },

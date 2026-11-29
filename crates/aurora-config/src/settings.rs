@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 /// The instance-settings sections (C-770). `export` and `import` are never section ids.
-pub const SECTION_IDS: [&str; 14] = [
+pub const SECTION_IDS: [&str; 15] = [
     "governance",
     "llm",
     "sign_in",
@@ -30,6 +30,7 @@ pub const SECTION_IDS: [&str; 14] = [
     "terminal",
     "limits",
     "outgoing_webhooks",
+    "tool_problems",
 ];
 
 /// The test-only section (feature `test-registry` or this crate's unit tests): its keys have no
@@ -324,6 +325,7 @@ impl Registry {
         defs.extend(terminal_defs());
         defs.extend(limits_defs());
         defs.extend(outgoing_webhooks_defs());
+        defs.extend(tool_problems_defs());
         #[cfg(any(test, feature = "test-registry"))]
         defs.extend(test_defs());
         Self { defs }
@@ -441,6 +443,11 @@ pub fn sections() -> &'static [SectionDef] {
                 id: "outgoing_webhooks",
                 title: "Outgoing webhooks",
                 description: "How often agents may call a person's webhook.",
+            },
+            SectionDef {
+                id: "tool_problems",
+                title: "Tool problems",
+                description: "Whether agents may report tools they had trouble with, and how long reports are kept.",
             },
         ];
         #[cfg(any(test, feature = "test-registry"))]
@@ -884,6 +891,21 @@ fn outgoing_webhooks_defs() -> Vec<SettingDef> {
     vec![
         n("outgoing_webhooks.per_minute_max", 600, 30),
         n("outgoing_webhooks.per_day_max", 100_000, 500),
+    ]
+}
+
+/// The `tool_problems` section (P6-FRIC-1A, C-1198). Turning it on loosens no posture.
+fn tool_problems_defs() -> Vec<SettingDef> {
+    use serde_json::json;
+    const S: &str = "tool_problems";
+    vec![
+        SettingDef::new(S, "tool_problems.enabled", SettingType::Bool, json!(true)),
+        SettingDef::new(
+            S,
+            "tool_problems.report_retention_days",
+            SettingType::Int { min: 7, max: 365 },
+            json!(aurora_core::limits::FRICTION_REPORT_RETENTION_DAYS),
+        ),
     ]
 }
 

@@ -1082,13 +1082,17 @@ Agents report tool problems with the platform tool `friction_report` (`24 §10c`
 HTTP route for agents). Reports are grouped into issues (C-1195); instance admins and each
 organization's owners and admins triage them on their own dashboards (C-1199). Visibility is one
 function (C-1196): instance admins read report text only from organizations that share,
-organizations only their own. Not built yet: each brief makes its rows normal catalogue rows (the
-`| METHOD \`path\`` form) once they are in the OpenAPI document.
+organizations only their own. The rows marked "not built yet" are made normal catalogue rows by
+their brief once they are in the OpenAPI document.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| (phase 6, P6-FRIC-1A, C-1197; not built yet) GET `/v1/admin/tool-problems`, GET `/v1/admin/tool-problems/{id}`, GET `/v1/admin/tool-problems/{id}/reports` | IA | the instance dashboard: the list with tabs, search, filters, sorts and counts; one issue; its readable reports (C-1196) |
-| (phase 6, P6-FRIC-1A, C-1197; not built yet) GET `/v1/orgs/{org}/tool-problems`, `…/{id}`, `…/{id}/reports` | S/K | org `owner`/`admin` (own right): the issues the organization's agents reported, its own figures and reports, the global counters; 404 for another issue |
+| GET `/v1/admin/tool-problems` | IA (session) | (phase 6, P6-FRIC-1A, C-1197) the instance dashboard: the list with tabs, search, filters, sorts and counts |
+| GET `/v1/admin/tool-problems/{id}` | IA (session) | (phase 6, P6-FRIC-1A, C-1196) one issue |
+| GET `/v1/admin/tool-problems/{id}/reports` | IA (session) | (phase 6, P6-FRIC-1A, C-1196, C-1197) its readable reports, newest first |
+| GET `/v1/orgs/{org}/tool-problems` | S/K | (phase 6, P6-FRIC-1A, C-1197) org `owner`/`admin` (own right): the issues the organization's agents reported, with its own figures and the global counters |
+| GET `/v1/orgs/{org}/tool-problems/{id}` | S/K | (phase 6, P6-FRIC-1A, C-1196) org `owner`/`admin` (own right): one issue; 404 for an issue its agents did not report |
+| GET `/v1/orgs/{org}/tool-problems/{id}/reports` | S/K | (phase 6, P6-FRIC-1A, C-1196, C-1197) org `owner`/`admin` (own right): its own reports; 404 for another issue |
 | (phase 6, P6-FRIC-1B, C-1200; not built yet) POST `/v1/admin/tool-problems/triage`; POST `/v1/admin/tool-problems/actions/{action_id}/undo` | IA | resolve, ignore, unresolve, mark reviewed, one issue or up to 100; Undo within 10 minutes; best-effort audit `tool_problem.<action>` per issue |
 | (phase 6, P6-FRIC-1B, C-1200; not built yet) POST `/v1/orgs/{org}/tool-problems/triage`; POST `/v1/orgs/{org}/tool-problems/actions/{action_id}/undo` | S/K | org `owner`/`admin`: the same, on the organization's own state only (SEC-181); no merge, split, delete, edit or publish |
 | (phase 6, P6-FRIC-1B, C-1201; not built yet) PATCH `/v1/admin/tool-problems/{id}`; POST `/v1/admin/tool-problems/merge`; POST `/v1/admin/tool-problems/{id}/split`; POST `/v1/admin/tool-problems/delete`; DELETE `/v1/admin/tool-problems/{id}` | IA | title and description; merge into one issue; split reports into a new one; delete (critical audit `tool_problem.delete`) |

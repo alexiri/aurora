@@ -18,8 +18,9 @@ use crate::skill_format::{self, Kind, NameError};
 
 /// Names the core writes into the app's folder; the operations file cannot take them.
 pub const RESERVED_NAMES: [&str; 4] = ["guide.md", "app.md", "tools.md", "api.json"];
-/// (P5-GUIDE-6, C-640) The app id of the platform target of `aurora-agent`.
-pub const RESERVED_APP_ID: &str = "aurora";
+/// App ids no package may use: `aurora` is the platform target of `aurora-agent` (P5-GUIDE-6,
+/// C-640); `aurora-agent`, `sandbox` and `skill` name tool-problem targets (P6-FRIC-1A, C-1193).
+pub const RESERVED_APP_IDS: [&str; 4] = ["aurora", "aurora-agent", "sandbox", "skill"];
 
 /// `[a-z0-9][a-z0-9_-]{0,47}.json` (the operations file name, C-640).
 #[must_use]

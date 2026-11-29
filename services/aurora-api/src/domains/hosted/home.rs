@@ -412,6 +412,27 @@ pub(crate) async fn granted_connections(
     workspace: uuid::Uuid,
 ) -> Result<Vec<hosted::HomeAppConn>, ApiError> {
     let av = crate::domains::apps::service::availability_of(state, org, workspace).await?;
+    available_connections(&av, conn, agent).await
+}
+
+/// [`granted_connections`] for a caller that holds no connection: none is held while the
+/// availability is read, so concurrent callers cannot use up the pool waiting for each other.
+pub(crate) async fn granted_connections_pooled(
+    state: &AppState,
+    agent: uuid::Uuid,
+    org: uuid::Uuid,
+    workspace: uuid::Uuid,
+) -> Result<Vec<hosted::HomeAppConn>, ApiError> {
+    let av = crate::domains::apps::service::availability_of(state, org, workspace).await?;
+    let mut conn = state.pool.acquire().await.map_err(DbError::from)?;
+    available_connections(&av, &mut conn, agent).await
+}
+
+async fn available_connections(
+    av: &crate::domains::apps::service::Avail,
+    conn: &mut PgConnection,
+    agent: uuid::Uuid,
+) -> Result<Vec<hosted::HomeAppConn>, ApiError> {
     Ok(hosted::home_app_connections(conn, agent)
         .await?
         .into_iter()
@@ -1040,6 +1061,9 @@ fn family_purpose(family: &str) -> &'static str {
         "agents" => "other agents in the workspace and the tasks you give or get",
         "apps" => "the apps connected to you, and asking for more",
         "calendar" => "invite people to events, update, cancel and list them",
+        "feedback" => {
+            "report a tool, app operation, skill or aurora-agent problem you had to work around"
+        }
         _ => "more platform tools",
     }
 }

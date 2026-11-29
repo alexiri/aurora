@@ -115,6 +115,8 @@ pub struct RawConfig {
     pub terminal: TerminalSection,
     /// (phase 5, P5-WEBHOOK-2, C-912) instance ceilings of the outgoing-webhook send limits.
     pub outgoing_webhooks: OutgoingWebhooksSection,
+    /// (phase 6, P6-FRIC-1A, C-1198) tool-problem reports.
+    pub tool_problems: ToolProblemsSection,
     /// (phase 5, P4-SSH-1, D-239) SSH access to sandboxes: master switch, the public address
     /// people connect to, the certificate lifetime and the retired CA public keys.
     pub ssh: SshSection,
@@ -876,6 +878,25 @@ impl Default for TerminalSection {
             awake_cap_secs: 4 * 3600,
             wake_window_secs: 60,
             wake_wait_secs: 45,
+        }
+    }
+}
+
+/// `[tool_problems]` (phase 6, P6-FRIC-1A, C-1198): whether hosted agents may report tool
+/// problems, and how long a report is kept.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolProblemsSection {
+    /// Hosted agents have the `friction_report` tool.
+    pub enabled: bool,
+    /// Days a report is kept, 7..=365.
+    pub report_retention_days: u32,
+}
+impl Default for ToolProblemsSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            report_retention_days: aurora_core::limits::FRICTION_REPORT_RETENTION_DAYS,
         }
     }
 }

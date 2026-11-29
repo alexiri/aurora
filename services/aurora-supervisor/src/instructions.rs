@@ -149,6 +149,23 @@ pub struct ToolFamily {
     pub tools: Vec<String>,
 }
 
+/// (P6-FRIC-1A, `24 §10c`) The paragraph about reporting tool problems.
+const REPORTING_PARAGRAPH: &str = "When a tool, an app operation, a skill or `aurora-agent` made you \
+struggle (an error that did not say what was wrong, documentation that was wrong, an operation that \
+was missing) and you have finished the task, report it once with `friction_report`: what you tried, \
+what happened, and how you got around it. Describe the shape of the problem, never the data: no \
+names, ids, addresses or content from the conversation. Refusals by policy and approvals are \
+intended; do not report them.\n\n";
+
+/// Whether the catalogue the API sent has the reporting tool.
+fn can_report(p: Option<&PlatformToolsInfo>) -> bool {
+    p.is_some_and(|p| {
+        p.families
+            .iter()
+            .any(|f| f.tools.iter().any(|t| t == "friction_report"))
+    })
+}
+
 /// A tool name safe to print inside backticks: 1–64 characters of `[a-z0-9_]`.
 fn tool_name_printable(t: &str) -> bool {
     (1..=64).contains(&t.len())
@@ -585,6 +602,11 @@ again.\n\n",
         o.push_str(&platform_tools_fragment(p));
     }
 
+    // (P6-FRIC-1A) Whenever the tool is there, in either mode.
+    if can_report(i.platform_tools.as_ref()) {
+        o.push_str(REPORTING_PARAGRAPH);
+    }
+
     o.push_str("## Memory\n\n");
     o.push_str(
         "Your memories live in the platform; `memory/` is a projection. Save, search and delete \
@@ -910,6 +932,50 @@ For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or
         let frag = platform_tools_fragment(&tool_families());
         eprintln!("platform tools fragment: {} chars", frag.chars().count());
         assert!(frag.chars().count() < 2_000, "{}", frag.chars().count());
+    }
+
+    /// (P6-FRIC-1A, `24 §10c`) The paragraph about reporting tool problems is rendered exactly
+    /// when the catalogue has `friction_report`, in both modes and with or without the command;
+    /// the family line in the index is the registry's family data, like every family's.
+    #[test]
+    fn the_reporting_paragraph_follows_the_catalogue() {
+        const PARAGRAPH: &str = "When a tool, an app operation, a skill or `aurora-agent` made you struggle (an error that did not say what was wrong, documentation that was wrong, an operation that was missing) and you have finished the task, report it once with `friction_report`: what you tried, what happened, and how you got around it. Describe the shape of the problem, never the data: no names, ids, addresses or content from the conversation. Refusals by policy and approvals are intended; do not report them.\n\n";
+        let mut families = tool_families();
+        families.families.push(ToolFamily {
+            name: "feedback".into(),
+            purpose:
+                "report a tool, app operation, skill or aurora-agent problem you had to work around"
+                    .into(),
+            tools: vec!["friction_report".into()],
+        });
+        let mut i = sample();
+        i.platform_tools = Some(families);
+        let on = render_with(&i, true, false, SKILLS);
+        assert!(on.contains(PARAGRAPH), "{on}");
+        assert!(
+            on.contains("- feedback (`friction_report`): report a tool, app operation, skill or aurora-agent problem you had to work around\n"),
+            "{on}"
+        );
+        let after = on.find("## Platform tools").unwrap();
+        assert!(
+            on.find(PARAGRAPH).unwrap() > after,
+            "after the platform tools"
+        );
+        assert!(on.find(PARAGRAPH).unwrap() < on.find("## Memory").unwrap());
+        // Mode `all`: no index, the paragraph still.
+        i.platform_tools.as_mut().unwrap().mode = "all".into();
+        let all = render_with(&i, true, false, SKILLS);
+        assert!(
+            all.contains(PARAGRAPH) && !all.contains("## Platform tools"),
+            "{all}"
+        );
+        assert!(render_with(&i, false, false, SKILLS).contains(PARAGRAPH));
+        // Without the tool in the catalogue (the setting is off): nothing.
+        i.platform_tools = Some(tool_families());
+        let without = render_with(&i, true, false, SKILLS);
+        assert!(!without.contains("friction_report"), "{without}");
+        i.platform_tools = None;
+        assert!(!render_with(&i, true, false, SKILLS).contains("friction_report"));
     }
 
     /// (FIX-226) Names outside `[a-z0-9_]{1,64}` are skipped; a family with none is omitted.

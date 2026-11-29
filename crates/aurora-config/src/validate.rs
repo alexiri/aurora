@@ -250,6 +250,8 @@ pub struct ApiConfig {
     pub terminal: TerminalSection,
     /// (P5-WEBHOOK-2, C-912) validated `[outgoing_webhooks]`.
     pub outgoing_webhooks: OutgoingWebhooksSection,
+    /// (P6-FRIC-1A, C-1198) validated `[tool_problems]`.
+    pub tool_problems: ToolProblemsSection,
     pub plugins: PluginsSection,
     pub retention: RetentionSection,
     pub attachments: AttachmentsSection,
@@ -659,6 +661,10 @@ impl RawConfig {
         if !(1..=100_000).contains(&self.outgoing_webhooks.per_day_max) {
             c.err("outgoing_webhooks.per_day_max", "must be 1–100000");
         }
+        // (P6-FRIC-1A, C-1198) how long a tool-problem report is kept.
+        if !(7..=365).contains(&self.tool_problems.report_retention_days) {
+            c.err("tool_problems.report_retention_days", "must be 7–365");
+        }
         if self.terminal.wake_wait_secs == 0 {
             c.err("terminal.wake_wait_secs", "must be greater than 0");
         }
@@ -812,6 +818,7 @@ impl RawConfig {
             push: self.push.clone(),
             terminal: self.terminal.clone(),
             outgoing_webhooks: self.outgoing_webhooks.clone(),
+            tool_problems: self.tool_problems.clone(),
             plugins: self.plugins.clone(),
             retention: self.retention.clone(),
             attachments: self.attachments.clone(),

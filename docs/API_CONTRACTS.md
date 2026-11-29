@@ -3444,7 +3444,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     harness, model, version, organization_label?: string (instance view only: the organization's name), signals: [{ signal,
     count, policy }], flagged: boolean, evidence?: { conversation_id, turn_id, request_log_ids, tool_call_ids } }`. Text is
     plain, never Markdown or HTML (SEC-181).
-- C-1197 **Read routes** (P6-FRIC-1A). Instance admins (IA, session or key): `GET /v1/admin/tool-problems`, `GET
+- C-1197 **Read routes** (P6-FRIC-1A). Instance admins (IA (session): an API key gets 403 `session_required`, so no
+  key reads across organizations): `GET /v1/admin/tool-problems`, `GET
   /v1/admin/tool-problems/{id}`, `GET /v1/admin/tool-problems/{id}/reports`. Organization owners/admins (S/K):
   `GET /v1/orgs/{org}/tool-problems`, `…/{id}`, `…/{id}/reports`. List query: `tab=unresolved|resolved|ignored|all`
   (default `unresolved`), `q` (≤ 100 characters; matches titles and targets, never report text), `kind` (a target kind),
@@ -3468,6 +3469,31 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     agent, workspace and organization (foreign keys). Counters and reporter rows stay; an organization's deletion removes
     its reporter rows, its triage state and its share of the per-organization figures, never the global counters. An
     issue lives until an instance admin deletes it.
+- **As built (P6-FRIC-1A; C-1193..C-1198).**
+  - A repeat counts on the report, the issue (`repeats`, `last_seen_at`) and the reporter row (`repeats`,
+    `last_report_at`); the report is otherwise unchanged. It is answered at the daily cap too (it is not a new report).
+  - The three texts pass `sanitize::one_line`, then `sanitize::reason`, then the timeline's credential shapes (token
+    prefixes, long random strings), word by word and a path segment by segment. A raw text over 20 times its limit is
+    refused unread.
+  - An operation that no catalogue tool covers gets no request evidence (no logged request can be told to be its). A
+    package whose addon source row is gone is recorded as `publisher:<publisher>`.
+  - An organization's view shows the targets its own reports name, plus the only target of an issue that has one: a
+    merged issue never shows it a target only another organization reported. Its `merged_from` is empty. Its `versions`
+    come from its stored reports.
+  - The list's cursor is an offset into the sorted result. `trend` counts the last 7 UTC days, today included. `app`
+    also matches the app skills named `<app>` or `<app>-…`. `known_issue=true` matches nothing until C-1205.
+  - `PATCH /v1/orgs/{org}`: an org admin may send `share_tool_problems` alone; with any other change the owner rule
+    applies. The route locks the organization row, so a concurrent PATCH can't undo the switch.
+  - The tool leaves the catalogue as soon as the setting is off (the live settings reload `tool_problems.*`).
+  - (Security review) Targets that don't resolve are limited per agent: `FRICTION_UNKNOWN_TARGETS_MAX` (30) an hour,
+    refilled evenly, per API replica. A token is taken before the lookup and given back unless the target is unknown,
+    so concurrent calls can't pass the limit. With none left, every target is answered `rate_limited` ("Too many of your
+    reports named something you can't report on. Try again later.") without being looked at.
+  - (Security review) A filing never holds one pool connection while it takes a second, the app-skill lookup included.
+  - (Security review) At most `FRICTION_REPEATS_PER_REPORT_MAX` (20) repeats of a report are counted; a later one is
+    answered the same and changes nothing, `last_seen_at` included. A malformed `settings.tool_problems` (not an object,
+    or a `share` other than `true`) shares nothing and reads as `share_tool_problems: false`. The list sorts, pages and
+    counts in the database.
 - C-1199 **Triage state, per dashboard** (P6-FRIC-1A creates the table, P6-FRIC-1B everything else; D-526). One state per
   issue and dashboard: `org_id` null = the instance's, otherwise that organization's. No row = `unresolved` with the New
   badge. `status: "unresolved" | "resolved" | "ignored"`.

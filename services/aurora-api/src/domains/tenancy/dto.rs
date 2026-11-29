@@ -120,6 +120,10 @@ pub struct OrgSettings {
     /// `settings.outgoing_webhooks.per_minute_max` / `.per_day_max`.
     pub outgoing_webhooks_per_minute_max: Option<i64>,
     pub outgoing_webhooks_per_day_max: Option<i64>,
+    /// (phase 6, P6-FRIC-1A, C-1198) Instance admins may read the text of the organization's
+    /// tool-problem reports (default `true`); stored as `settings.tool_problems.share`. Decided
+    /// when read, so it covers every report, whenever it was filed.
+    pub share_tool_problems: bool,
 }
 
 impl OrgSettings {
@@ -149,7 +153,23 @@ impl OrgSettings {
             outgoing_webhooks_per_day_max: v
                 .pointer("/outgoing_webhooks/per_day_max")
                 .and_then(serde_json::Value::as_i64),
+            share_tool_problems: Self::share_tool_problems(v),
         }
+    }
+
+    /// The organization's tool-problem sharing switch (default on), by the same rule as the
+    /// reading's SQL (`repo::friction::READABLE`): no `tool_problems` key shares; the key
+    /// shares only as an object whose `share` is absent or `true`.
+    fn share_tool_problems(v: &serde_json::Value) -> bool {
+        let Some(settings) = v.as_object() else {
+            return false;
+        };
+        settings.get("tool_problems").is_none_or(|t| {
+            t.as_object().is_some_and(|t| {
+                t.get("share")
+                    .is_none_or(|s| s == &serde_json::Value::Bool(true))
+            })
+        })
     }
 
     /// The org switch of outgoing webhooks (default on).
@@ -445,6 +465,35 @@ pub struct OrgSettingsPatch {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i64>)]
     pub outgoing_webhooks_per_day_max: Option<Option<i64>>,
+    /// (phase 6, P6-FRIC-1A, C-1198) Share tool-problem report text with instance admins; org
+    /// owner or admin; audited `org.tool_problems_sharing.update` (security-critical).
+    pub share_tool_problems: Option<bool>,
+}
+
+impl PatchOrgRequest {
+    /// Nothing but the tool-problem sharing switch changes: an org admin may do that alone.
+    pub fn is_only_tool_problem_sharing(&self) -> bool {
+        let Self {
+            name,
+            slug,
+            settings,
+        } = self;
+        let Some(OrgSettingsPatch {
+            members_can_create_workspaces: None,
+            max_members: None,
+            max_agents: None,
+            previews_enabled: None,
+            calendar_invitations_enabled: None,
+            outgoing_webhooks_enabled: None,
+            outgoing_webhooks_per_minute_max: None,
+            outgoing_webhooks_per_day_max: None,
+            share_tool_problems: Some(_),
+        }) = settings
+        else {
+            return false;
+        };
+        name.is_none() && slug.is_none()
+    }
 }
 
 #[derive(Deserialize, ToSchema)]

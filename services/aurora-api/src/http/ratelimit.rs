@@ -18,6 +18,8 @@ pub struct Quota {
 pub enum Bucket {
     OidcStartIp,
     OidcCallbackIp,
+    /// (P6-FRIC-1A, C-1193) An agent's `friction_report` targets that did not resolve.
+    FrictionUnknownTarget,
 }
 
 impl Bucket {
@@ -25,6 +27,7 @@ impl Bucket {
         match self {
             Self::OidcStartIp => "oidc_start_ip",
             Self::OidcCallbackIp => "oidc_callback_ip",
+            Self::FrictionUnknownTarget => "friction_unknown_target",
         }
     }
     pub const fn quota(self) -> Quota {
@@ -32,6 +35,10 @@ impl Bucket {
             Self::OidcStartIp | Self::OidcCallbackIp => Quota {
                 capacity: 20,
                 per: Duration::from_secs(60),
+            },
+            Self::FrictionUnknownTarget => Quota {
+                capacity: aurora_core::limits::FRICTION_UNKNOWN_TARGETS_MAX,
+                per: aurora_core::limits::FRICTION_UNKNOWN_TARGETS_WINDOW,
             },
         }
     }

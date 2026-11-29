@@ -283,7 +283,7 @@ pub async fn patch_org(
     user: Uuid,
     req: PatchOrgRequest,
     ev: &crate::audit::AuditEvent,
-    previews_ev: Option<&crate::audit::AuditEvent>,
+    critical: &[crate::audit::AuditEvent],
     webhook_ceiling: (u32, u32),
 ) -> Result<OrgRow, ApiError> {
     let name = req
@@ -293,9 +293,16 @@ pub async fn patch_org(
         .transpose()?;
     let slug = req.slug.as_deref().map(explicit_slug).transpose()?;
     let mut tx = pool.begin().await.map_err(aurora_db::DbError::from)?;
+    // `settings` is read, changed and written whole: the row is locked first, so that a change
+    // made at the same time (the tool-problem sharing switch, say) is never silently undone.
+    orgs::lock(&mut *tx, org_id).await?;
     let current = orgs::get(&mut *tx, org_id, user)
         .await?
         .ok_or_else(|| ApiError::not_found("Organization not found."))?;
+    let previews_changed = req
+        .settings
+        .as_ref()
+        .is_some_and(|p| p.previews_enabled.is_some());
     let settings = match req.settings {
         None => None,
         Some(p) => {
@@ -366,6 +373,10 @@ pub async fn patch_org(
                 }
                 obj.insert("outgoing_webhooks".into(), serde_json::Value::Object(o));
             }
+            // (P6-FRIC-1A, C-1198) Who may read the organization's tool-problem report text.
+            if let Some(b) = p.share_tool_problems {
+                obj.insert("tool_problems".into(), serde_json::json!({ "share": b }));
+            }
             for (key, v) in [("max_members", p.max_members), ("max_agents", p.max_agents)] {
                 match v {
                     None => {}
@@ -395,18 +406,18 @@ pub async fn patch_org(
     // (P4-PRV-1, C-549, FIX-042) The next home sync must carry the (possibly empty) `previews`
     // part so a running sandbox's share list follows the switch at once: bump every agent of
     // the org (the `bump_org` pattern) inside the same transaction.
-    if previews_ev.is_some() {
+    if previews_changed {
         aurora_db::repo::skills::bump_org(&mut tx, org_id).await?;
     }
     let out = orgs::get(&mut *tx, org_id, user)
         .await?
         .ok_or_else(|| ApiError::internal("Internal error."))?;
-    // (P4-PRV-1, C-549) Both rows commit together or not at all: the settings write and the
-    // security-critical `org.previews.update` switch (docs/04 §Audit).
-    match previews_ev {
-        Some(pev) => crate::audit::commit_critical_many(tx, &[ev.clone(), pev.clone()]).await?,
-        None => crate::audit::commit_critical(tx, ev).await?,
-    }
+    // (P4-PRV-1, C-549; C-1198) Every row commits with the settings write or not at all: the
+    // change and the security-critical rows of its switches (docs/04 §Audit).
+    let rows: Vec<crate::audit::AuditEvent> = std::iter::once(ev.clone())
+        .chain(critical.iter().cloned())
+        .collect();
+    crate::audit::commit_critical_many(tx, &rows).await?;
     Ok(out)
 }
 

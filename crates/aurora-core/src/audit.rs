@@ -173,6 +173,8 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "workspace.emergency_access.open",
     // Port previews (P4-PRV-1, D-144, D-145, SEC-80): share lifecycle and the org switch
     "org.previews.update",
+    // Tool problems (P6-FRIC-1A, C-1198, SEC-181): who may read an organization's report text
+    "org.tool_problems_sharing.update",
     "preview.share.create",
     "preview.share.delete",
     "preview.share.update",

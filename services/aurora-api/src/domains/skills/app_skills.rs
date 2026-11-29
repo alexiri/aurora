@@ -173,12 +173,11 @@ pub fn merge(
 /// agent's organization and workspace (the same set the home's `apps` part uses).
 pub async fn granted_app_ids(
     state: &crate::app::AppState,
-    conn: &mut sqlx::PgConnection,
     agent: &aurora_db::repo::agents::AgentRow,
 ) -> Result<Vec<String>, ApiError> {
-    let conns = crate::domains::hosted::home::granted_connections(
+    // No connection is held here: the lookup takes its own, one at a time.
+    let conns = crate::domains::hosted::home::granted_connections_pooled(
         state,
-        conn,
         agent.id,
         agent.org_id,
         agent.workspace_id,
@@ -206,12 +205,7 @@ pub async fn effective_of(
     let Some(snap) = crate::domains::plugins::registry::active_typed(state).await? else {
         return Ok(AppEffective::default());
     };
-    let mut conn = state
-        .pool
-        .acquire()
-        .await
-        .map_err(aurora_db::DbError::from)?;
-    let ids = granted_app_ids(state, &mut conn, agent).await?;
+    let ids = granted_app_ids(state, agent).await?;
     let taken: BTreeMap<String, (&'static str, Option<Uuid>)> = eff
         .items
         .iter()

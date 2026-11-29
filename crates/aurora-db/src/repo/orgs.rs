@@ -101,6 +101,17 @@ pub async fn list_for_user<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// Locks the organization's row for the rest of the transaction, before a change that reads
+/// `settings` and writes it back whole. `NO KEY UPDATE`: rows that reference the organization
+/// can still be added meanwhile.
+pub async fn lock<'e, E: PgExecutor<'e>>(exec: E, org: Uuid) -> Result<(), DbError> {
+    sqlx::query("SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(org)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
 pub async fn update<'e, E: PgExecutor<'e>>(
     exec: E,
     org: Uuid,

@@ -104,6 +104,11 @@ pub trait PlatformTool: Send + Sync {
     fn needs_mailer(&self) -> bool {
         false
     }
+    /// An instance setting the tool needs on, read from the live settings. Checked where the app
+    /// state is at hand, like [`needs_mailer`](Self::needs_mailer).
+    fn instance_enabled(&self, _ops: &aurora_config::ApiConfig) -> bool {
+        true
+    }
     /// Availability that needs the database (e.g. messaging tools exist only while the agent
     /// has an active channel presence). Checked in addition to [`available`](Self::available)
     /// when the catalogue is rendered ([`Registry::catalogue_for`]) and at call time.
@@ -203,7 +208,6 @@ impl Registry {
         timeout: Duration,
     ) -> ToolResult {
         let id = ctx.call_id.clone();
-        let fail = |e: ToolError| ToolResult::failure(id.clone(), e.into_wire());
         let Some(t) = self.tools.get(tool) else {
             return ToolResult::failure(
                 id,
@@ -213,6 +217,22 @@ impl Registry {
                 },
             );
         };
+        let started = std::time::Instant::now();
+        let result = self.route(ctx, t.as_ref(), tool, args, timeout).await;
+        record_call(ctx, t.name(), &result, started.elapsed()).await;
+        result
+    }
+
+    async fn route(
+        &self,
+        ctx: &ToolCallContext,
+        t: &dyn PlatformTool,
+        tool: &str,
+        args: Value,
+        timeout: Duration,
+    ) -> ToolResult {
+        let id = ctx.call_id.clone();
+        let fail = |e: ToolError| ToolResult::failure(id.clone(), e.into_wire());
         // (P4-EVAL-2, C-868, SEC-114) In an eval turn every platform write is refused, decided by
         // the conversation's kind (never by anything the agent says): no approval, no effect.
         // Decided before availability, so no tool state can let a write through.
@@ -235,7 +255,10 @@ impl Registry {
             );
         }
         let mailer = ctx.state.auth_live.load().smtp;
-        if (t.needs_mailer() && !mailer) || !t.available(&ctx.agent) || !t.enabled(&ctx.agent).await
+        if (t.needs_mailer() && !mailer)
+            || !t.instance_enabled(&ctx.state.ops())
+            || !t.available(&ctx.agent)
+            || !t.enabled(&ctx.agent).await
         {
             return fail(ToolError::Unavailable(t.unavailable_reason().into()));
         }
@@ -250,6 +273,28 @@ impl Registry {
             Ok(Err(e)) => fail(e),
             Ok(Ok(content)) => ToolResult::success(id, bound(content)),
         }
+    }
+}
+
+/// (P6-FRIC-1A, C-1194) One `platform_tool_calls` row per routed call: ids, the tool, whether it
+/// worked and the error code; never arguments or results. Best effort: a failed insert is logged
+/// and counted, and never changes the call's result.
+async fn record_call(ctx: &ToolCallContext, tool: &str, result: &ToolResult, took: Duration) {
+    let error_code = result.error.as_ref().map(|e| e.code.as_str().to_owned());
+    let row = aurora_db::repo::tool_calls::NewToolCall {
+        org_id: ctx.agent.org_id,
+        workspace_id: ctx.agent.workspace_id,
+        agent_id: ctx.agent.agent_id,
+        conversation_id: ctx.conversation_id,
+        turn_id: ctx.turn_id,
+        tool,
+        ok: result.ok,
+        error_code: error_code.as_deref(),
+        latency_ms: i32::try_from(took.as_millis()).unwrap_or(i32::MAX),
+    };
+    if let Err(e) = aurora_db::repo::tool_calls::insert(&ctx.agent.pool, &row).await {
+        tracing::warn!(error = %e, tool, "platform tool call not recorded");
+        metrics::counter!("aurora_tool_call_log_dropped_total").increment(1);
     }
 }
 
@@ -336,7 +381,15 @@ pub async fn catalogue(state: &AppState, agent_id: Uuid) -> Result<Vec<ToolDescr
         org_id: a.org_id,
     };
     let mailer = state.auth_live.load().smtp;
-    Ok(registry().catalogue_for(&ctx, mailer).await)
+    let ops = state.ops();
+    let r = registry();
+    let mut out = r.catalogue_for(&ctx, mailer).await;
+    out.retain(|d| {
+        r.tools
+            .get(d.name.as_str())
+            .is_some_and(|t| t.instance_enabled(&ops))
+    });
+    Ok(out)
 }
 
 /// Default per-call budget.
@@ -457,6 +510,9 @@ mod eval_classification_tests {
         "conversation_read",
         "conversation_search",
         "find_recipient",
+        // (P6-FRIC-1A, C-1193) Records what the agent says about a tool; it changes nothing the
+        // tools act on, and an eval turn may report.
+        "friction_report",
         "list_agents",
         "list_apps",
         "list_my_messages",

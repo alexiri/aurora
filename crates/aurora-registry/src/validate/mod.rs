@@ -290,11 +290,14 @@ pub fn manifest(m: &Manifest) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut ids = BTreeSet::new();
     for (i, a) in m.apps.iter().enumerate() {
-        if a.about.id == agent_rules::RESERVED_APP_ID {
+        if agent_rules::RESERVED_APP_IDS.contains(&a.about.id.as_str()) {
             out.push(Violation::new(
                 "app_id_reserved",
                 format!("/apps/{i}/about/id"),
-                "`aurora` is the platform target of `aurora-agent` and cannot be an app id",
+                format!(
+                    "`{}` names something of the platform and cannot be an app id",
+                    a.about.id
+                ),
             ));
         }
         if !ids.insert(a.about.id.as_str()) {

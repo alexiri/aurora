@@ -687,6 +687,19 @@ const ROWS: &[Row] = &[
         G::Inst,
         true,
     ),
+    // (P6-FRIC-1A, C-1197) the tool-problem dashboards: instance admins (session), and an
+    // organization's owners and admins in their own right.
+    r("GET", "/v1/admin/tool-problems", G::Inst, true),
+    r("GET", "/v1/admin/tool-problems/{id}", G::Inst, true),
+    r("GET", "/v1/admin/tool-problems/{id}/reports", G::Inst, true),
+    r("GET", "/v1/orgs/{org}/tool-problems", G::Admin, false),
+    r("GET", "/v1/orgs/{org}/tool-problems/{id}", G::Admin, false),
+    r(
+        "GET",
+        "/v1/orgs/{org}/tool-problems/{id}/reports",
+        G::Admin,
+        false,
+    ),
     r("GET", "/v1/admin/agent-templates", G::Inst, true),
     r(
         "GET",

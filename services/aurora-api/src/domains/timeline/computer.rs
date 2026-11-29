@@ -177,7 +177,7 @@ fn secretish(seg: &str) -> bool {
     long_token || prefixed || assignment || url_userinfo
 }
 
-fn redact_segment(seg: &str) -> String {
+pub(crate) fn redact_segment(seg: &str) -> String {
     if secretish(seg) {
         "[redacted]".to_owned()
     } else {

@@ -1890,6 +1890,124 @@ Posted interactive messages, so they can be updated/settled.
 
 ### `migrations` — managed by sqlx (`_sqlx_migrations`).
 
+## 12. Tool problems (phase 6, P6-FRIC-1A, C-1193..C-1198, owner doc: `10`, `24 §10c`)
+
+Migration `20261201000300_tool_problems.sql`. `friction_issue_states` and `friction_issue_events` are written
+from P6-FRIC-1B. The gateway role gets nothing on any of these tables; `platform_tool_calls` is written by the
+API's registry, not the gateway. `organizations.settings.tool_problems.share` (jsonb key, no column): bool,
+absent = `true` (C-1198); the instance settings section `tool_problems` is stored in `instance_settings`.
+
+### `friction_issues`
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk |  |
+| number | bigint not null unique (identity) | the `TP-<number>` ref |
+| title | text null | an instance admin's title, 1..`FRICTION_TITLE_MAX`; null = `automatic_title` |
+| automatic_title | text not null | from structured fields only (C-1195) |
+| description | text null | ≤ `FRICTION_DESCRIPTION_MAX`, an instance admin's |
+| target_kind | text not null CHECK in (`app_operation`,`app`,`platform_tool`,`aurora_agent`,`app_skill`,`library_skill`,`sandbox`) | of the first report; a merged issue lists all its targets through `friction_fingerprints` and its reports |
+| category, signal | text not null | as C-1193 / C-1195 |
+| reports, repeats, distinct_agents, distinct_workspaces, distinct_orgs | int not null default 0 | counters; never lowered by report deletion (D-472(j)) |
+| first_seen_at, last_seen_at | timestamptz not null |  |
+| versions | jsonb not null default `{}` | `{ <version>: count }`, ≤ `FRICTION_VERSIONS_MAX` keys |
+| merged_into | uuid null FK→friction_issues (cascade) | set ⇒ an alias: hidden from lists, its fingerprints moved to the destination (C-1201); deleting the destination deletes its aliases |
+| index | (last_seen_at desc); (distinct_agents desc) where merged_into is null | list sorts |
+
+### `friction_fingerprints` — the routing of new reports.
+| Column | Type | Notes |
+|---|---|---|
+| fingerprint | text pk | SHA-256 hex of C-1195's canonical line |
+| issue_id | uuid not null FK→friction_issues (cascade) | moved to the destination by a merge |
+| target_kind, target, maintainer, major, category, signal | text not null (`major` may be empty) | the fingerprint's parts, for the Affected section and the failed-call link |
+| index | (issue_id); (target_kind, target, signal) |  |
+
+### `friction_reports`
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk |  |
+| issue_id | uuid not null FK→friction_issues (cascade) |  |
+| org_id | uuid not null FK→organizations (cascade) |  |
+| workspace_id | uuid not null FK→workspaces (cascade) |  |
+| agent_id | uuid not null FK→agents (cascade) |  |
+| conversation_id | uuid not null FK→conversations (cascade) | a conversation's deletion (and retention) deletes its reports (D-472(j)) |
+| turn_id | uuid not null | no FK (turns go with the conversation) |
+| turn_started_at | timestamptz not null | for a `now` resolve's regression (C-1199) |
+| target_kind, target | text not null | as resolved (C-1193) |
+| maintainer | text not null | `aurora`, `addon:<id>`, `publisher:<name>`, `library:<url>` |
+| package_id | text null | apps and app skills |
+| library_id | uuid null FK→skill_libraries (set null) | library skills |
+| version | text not null | package version, release, or library commit |
+| version_at | timestamptz null | a library skill's `library_pinned_at` (C-1199's order) |
+| category | text not null CHECK in the eight categories |  |
+| outcome | text not null CHECK in (`worked_around`,`retried_ok`,`gave_up`) |  |
+| tried, happened | text not null | sanitized and redacted at write, ≤ 400 |
+| workaround | text null | ≤ 600; required for `worked_around` (CHECK) |
+| harness, model | text null | server-added |
+| signal | text not null | the report's own (C-1195) |
+| flagged | bool not null default false | evidence holds a policy decision (C-1193) |
+| evidence | jsonb not null default `{}` | `{ request_log_ids: [uuid] (≤ 10), tool_call_ids: [uuid] (≤ 10) }`, ids only |
+| evidence_summary | jsonb not null default `[]` | `[{ signal, count, operation, policy }]`, no path, host or body; outlives the request log (D-525) |
+| repeats | int not null default 0 | same agent, target, category and UTC day (C-1193) |
+| day | date not null | the UTC day of filing |
+| unique | (agent_id, target_kind, target, category, day) | the daily rule |
+| index | (issue_id, created_at desc); (agent_id, day); (created_at) | pages; the daily cap; retention |
+
+### `friction_issue_reporters` — who reported an issue, kept after reports are deleted.
+| Column | Type | Notes |
+|---|---|---|
+| issue_id | uuid FK→friction_issues (cascade) | pk part |
+| agent_id | uuid | pk part; no FK (an id only: the counters keep a deleted agent's part) |
+| org_id | uuid not null FK→organizations (cascade) | the organization's figures and visibility (C-1196) |
+| workspace_id | uuid not null | no FK |
+| reports, repeats | int not null default 0 |  |
+| first_report_at, last_report_at | timestamptz not null |  |
+| index | (org_id, issue_id) | an organization's list |
+
+### `friction_issue_states` — one per issue and dashboard (D-526); written from P6-FRIC-1B.
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk |  |
+| issue_id | uuid not null FK→friction_issues (cascade) |  |
+| org_id | uuid null FK→organizations (cascade) | null = the instance dashboard |
+| status | text not null default `unresolved` CHECK in (`unresolved`,`resolved`,`ignored`) |  |
+| new, regressed, back_from_ignore | bool not null | the badges |
+| resolve | jsonb null | `ResolveChoice` (C-1199) while resolved; kept in history |
+| ignore | jsonb null | `IgnoreCondition` while ignored, with `agents_seen` = the scope's distinct agents at the ignore |
+| ignore_ends_at | timestamptz null | for the expiry job |
+| version | int not null default 1 | bumped by every write; Undo checks it |
+| unique | (issue_id, coalesce(org_id, nil uuid)) |  |
+| index | (ignore_ends_at) where ignore_ends_at is not null |  |
+
+### `friction_issue_events` — the history; written from P6-FRIC-1B.
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk |  |
+| issue_id | uuid not null FK→friction_issues (cascade) |  |
+| org_id | uuid null FK→organizations (cascade) | null = the instance dashboard or an instance-level event |
+| kind | text not null | C-1202's kinds |
+| action_id | uuid null | groups a bulk action's events; Undo's key |
+| by_user_id | uuid null FK→users (set null) | null = automatic |
+| before, after | jsonb null | the state before and after (Undo restores `before`) |
+| note | text null | ≤ `FRICTION_NOTE_MAX`, plain text, shown only to that dashboard's viewers |
+| other_issue_id | uuid null | merge and split partner (no FK) |
+| at | timestamptz not null default now() |  |
+| index | (issue_id, at desc); (action_id) |  |
+
+### `platform_tool_calls` — a ledger, no FKs, like `request_log` (C-1194).
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk |  |
+| ts | timestamptz not null |  |
+| org_id, workspace_id, agent_id, conversation_id | uuid not null |  |
+| turn_id | uuid null |  |
+| tool | text not null | `[a-z0-9_]`, ≤ 64 |
+| ok | bool not null |  |
+| error_code | text null | the tool error's code, ≤ 64 |
+| latency_ms | int not null |  |
+| index | (turn_id, ts); (ts) | evidence; retention and the daily job |
+
+---
+
 ## Gateway database role grants
 
 When `database.gateway_role` is configured, `aurora-api migrate` grants that role (it does not
@@ -1953,125 +2071,15 @@ attention kinds `account_expiring` and `org_account_expiring` are computed on re
 CHECK changes.
 
 #### Tool problems (phase 6, P6-FRICTION, D-472, D-525..D-527, C-1193..C-1206, SEC-181)
-Three migrations, each placed by the brief that owns it, which moves its rows into new level-3 sections above in the
-same commit: `20261201000300_tool_problems.sql` (P6-FRIC-1A: the six `friction_*` tables below except
-`friction_signals`, and `platform_tool_calls`), `20261201000301_friction_signals.sql` (P6-FRIC-2) and
-`20261201000302_friction_known_issues.sql` (P6-FRIC-4: the known-issue columns of `friction_issues`). If another lane
-has taken one of these numbers when a brief is placed, it takes the next free one and says so in its report.
+Two migrations remain, each placed by the brief that owns it, which moves its rows into level-3 sections above in
+the same commit: `20261201000301_friction_signals.sql` (P6-FRIC-2) and `20261201000302_friction_known_issues.sql`
+(P6-FRIC-4: the known-issue columns of `friction_issues`). The tables of `20261201000300` (P6-FRIC-1A) are in §12. If
+another lane has taken one of these numbers when a brief is placed, it takes the next free one and says so in its report.
 
-**`friction_issues`** (migration `000300`)
+**`friction_issues`** (migration `000302`): added columns.
 | Planned column | Type | Notes | Phase |
 |---|---|---|---|
-| id | uuid pk | | 6 (P6-FRIC-1A, C-1195) |
-| number | bigint not null unique (identity) | the `TP-<number>` ref | 6 |
-| title | text null | an instance admin's title, 1..`FRICTION_TITLE_MAX`; null = `automatic_title` | 6 |
-| automatic_title | text not null | from structured fields only (C-1195) | 6 |
-| description | text null | ≤ `FRICTION_DESCRIPTION_MAX`, an instance admin's | 6 |
-| target_kind | text not null CHECK in (`app_operation`,`app`,`platform_tool`,`aurora_agent`,`app_skill`,`library_skill`,`sandbox`) | of the first report; a merged issue lists all its targets through `friction_fingerprints` and its reports | 6 |
-| category, signal | text not null | as C-1193 / C-1195 | 6 |
-| reports, repeats, distinct_agents, distinct_workspaces, distinct_orgs | int not null default 0 | counters; never lowered by report deletion (D-472(j)) | 6 |
-| first_seen_at, last_seen_at | timestamptz not null | | 6 |
-| versions | jsonb not null default `{}` | `{ <version>: count }`, ≤ `FRICTION_VERSIONS_MAX` keys | 6 |
-| merged_into | uuid null FK→friction_issues (cascade) | set ⇒ an alias: hidden from lists, its fingerprints moved to the destination (C-1201); deleting the destination deletes its aliases | 6 (P6-FRIC-1B) |
 | known_issue_text, known_issue_by, known_issue_at | text null, uuid null FK→users (set null), timestamptz null | the published known issue (C-1205); migration `000302` | 6 (P6-FRIC-4) |
-| created_at | timestamptz not null default now() | | 6 |
-| index | (last_seen_at desc); (distinct_agents desc) where merged_into is null | list sorts | 6 |
-
-**`friction_fingerprints`** (migration `000300`): the routing of new reports.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| fingerprint | text pk | SHA-256 hex of C-1195's canonical line | 6 (P6-FRIC-1A) |
-| issue_id | uuid not null FK→friction_issues (cascade) | moved to the destination by a merge | 6 |
-| target_kind, target, maintainer, major, category, signal | text not null (`major` may be empty) | the fingerprint's parts, for the Affected section and the failed-call link | 6 |
-| created_at | timestamptz not null default now() | | 6 |
-| index | (issue_id); (target_kind, target, signal) | | 6 |
-
-**`friction_reports`** (migration `000300`)
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| id | uuid pk | | 6 (P6-FRIC-1A, C-1193) |
-| issue_id | uuid not null FK→friction_issues (cascade) | | 6 |
-| org_id | uuid not null FK→organizations (cascade) | | 6 |
-| workspace_id | uuid not null FK→workspaces (cascade) | | 6 |
-| agent_id | uuid not null FK→agents (cascade) | | 6 |
-| conversation_id | uuid not null FK→conversations (cascade) | a conversation's deletion (and retention) deletes its reports (D-472(j)) | 6 |
-| turn_id | uuid not null | no FK (turns go with the conversation) | 6 |
-| turn_started_at | timestamptz not null | for a `now` resolve's regression (C-1199) | 6 |
-| target_kind, target | text not null | as resolved (C-1193) | 6 |
-| maintainer | text not null | `aurora`, `addon:<id>`, `publisher:<name>`, `library:<url>` | 6 |
-| package_id | text null | apps and app skills | 6 |
-| library_id | uuid null FK→skill_libraries (set null) | library skills | 6 |
-| version | text not null | package version, release, or library commit | 6 |
-| version_at | timestamptz null | a library skill's `library_pinned_at` (C-1199's order) | 6 |
-| category | text not null CHECK in the eight categories | | 6 |
-| outcome | text not null CHECK in (`worked_around`,`retried_ok`,`gave_up`) | | 6 |
-| tried, happened | text not null | sanitized and redacted at write, ≤ 400 | 6 |
-| workaround | text null | ≤ 600; required for `worked_around` (CHECK) | 6 |
-| harness, model | text null | server-added | 6 |
-| signal | text not null | the report's own (C-1195) | 6 |
-| flagged | bool not null default false | evidence holds a policy decision (C-1193) | 6 |
-| evidence | jsonb not null default `{}` | `{ request_log_ids: [uuid] (≤ 10), tool_call_ids: [uuid] (≤ 10) }`, ids only | 6 |
-| evidence_summary | jsonb not null default `[]` | `[{ signal, count, operation, policy }]`, no path, host or body; outlives the request log (D-525) | 6 |
-| repeats | int not null default 0 | same agent, target, category and UTC day (C-1193) | 6 |
-| day | date not null | the UTC day of filing | 6 |
-| created_at | timestamptz not null default now() | | 6 |
-| unique | (agent_id, target_kind, target, category, day) | the daily rule | 6 |
-| index | (issue_id, created_at desc); (agent_id, day); (created_at) | pages; the daily cap; retention | 6 |
-
-**`friction_issue_reporters`** (migration `000300`): who reported an issue, kept after reports are deleted.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| issue_id | uuid FK→friction_issues (cascade) | pk part | 6 (P6-FRIC-1A, C-1195) |
-| agent_id | uuid | pk part; no FK (an id only: the counters keep a deleted agent's part) | 6 |
-| org_id | uuid not null FK→organizations (cascade) | the organization's figures and visibility (C-1196) | 6 |
-| workspace_id | uuid not null | no FK | 6 |
-| reports, repeats | int not null default 0 | | 6 |
-| first_report_at, last_report_at | timestamptz not null | | 6 |
-| index | (org_id, issue_id) | an organization's list | 6 |
-
-**`friction_issue_states`** (migration `000300`; written from P6-FRIC-1B): one per issue and dashboard (D-526).
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| id | uuid pk | | 6 (P6-FRIC-1B, C-1199) |
-| issue_id | uuid not null FK→friction_issues (cascade) | | 6 |
-| org_id | uuid null FK→organizations (cascade) | null = the instance dashboard | 6 |
-| status | text not null default `unresolved` CHECK in (`unresolved`,`resolved`,`ignored`) | | 6 |
-| new, regressed, back_from_ignore | bool not null | the badges | 6 |
-| resolve | jsonb null | `ResolveChoice` (C-1199) while resolved; kept in history | 6 |
-| ignore | jsonb null | `IgnoreCondition` while ignored, with `agents_seen` = the scope's distinct agents at the ignore | 6 |
-| ignore_ends_at | timestamptz null | for the expiry job | 6 |
-| version | int not null default 1 | bumped by every write; Undo checks it | 6 |
-| updated_at | timestamptz not null default now() | | 6 |
-| unique | (issue_id, coalesce(org_id, nil uuid)) | | 6 |
-| index | (ignore_ends_at) where ignore_ends_at is not null | | 6 |
-
-**`friction_issue_events`** (migration `000300`; written from P6-FRIC-1B): the history.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| id | uuid pk | | 6 (P6-FRIC-1B, C-1202) |
-| issue_id | uuid not null FK→friction_issues (cascade) | | 6 |
-| org_id | uuid null FK→organizations (cascade) | null = the instance dashboard or an instance-level event | 6 |
-| kind | text not null | C-1202's kinds | 6 |
-| action_id | uuid null | groups a bulk action's events; Undo's key | 6 |
-| by_user_id | uuid null FK→users (set null) | null = automatic | 6 |
-| before, after | jsonb null | the state before and after (Undo restores `before`) | 6 |
-| note | text null | ≤ `FRICTION_NOTE_MAX`, plain text, shown only to that dashboard's viewers | 6 |
-| other_issue_id | uuid null | merge and split partner (no FK) | 6 |
-| at | timestamptz not null default now() | | 6 |
-| index | (issue_id, at desc); (action_id) | | 6 |
-
-**`platform_tool_calls`** (migration `000300`; C-1194): a ledger, no FKs, like `request_log`.
-| Planned column | Type | Notes | Phase |
-|---|---|---|---|
-| id | uuid pk | | 6 (P6-FRIC-1A, C-1194) |
-| ts | timestamptz not null | | 6 |
-| org_id, workspace_id, agent_id, conversation_id | uuid not null | | 6 |
-| turn_id | uuid null | | 6 |
-| tool | text not null | `[a-z0-9_]`, ≤ 64 | 6 |
-| ok | bool not null | | 6 |
-| error_code | text null | the tool error's code, ≤ 64 | 6 |
-| latency_ms | int not null | | 6 |
-| index | (turn_id, ts); (ts) | evidence; retention and the daily job | 6 |
 
 **`friction_signals`** (migration `000301`; C-1204): daily counts without text.
 | Planned column | Type | Notes | Phase |
@@ -2081,10 +2089,6 @@ has taken one of these numbers when a brief is placed, it takes the next free on
 | failed, recovered, unrecovered, agents, organizations | int not null | | 6 |
 | fingerprint_prefix | text not null | C-1195's fingerprint parts without the category, hashed, to link an issue | 6 |
 | index | (day desc, failed desc) | the 7-day list | 6 |
-
-`organizations.settings.tool_problems.share` (jsonb key, no column): bool, absent = `true` (C-1198). The instance
-settings section `tool_problems` is stored in `instance_settings` like every section (no migration). The gateway role
-gets nothing on any of these tables; `platform_tool_calls` is written by the API's registry, not the gateway.
 
 #### `secrets` (additional LLM providers; phase 5, D-138)
 | Planned column | Type | Notes | Phase |
