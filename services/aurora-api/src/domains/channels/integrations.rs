@@ -321,11 +321,22 @@ pub async fn probe(
 ) -> Result<ProbeIntegrationResponse, ApiError> {
     c.org(s, org).await?.require_admin()?;
     let config = check_config(&req.config)?;
-    let credentials = object_field(&req.credentials, "/credentials", CREDENTIALS_MAX, false)?;
     let connector = connectors::get(&s.pool, &req.connector_id)
         .await?
         .filter(|r| r.status == "active")
         .ok_or_else(|| invalid_field("/connector_id", "unknown or inactive connector"))?;
+    // (C-1182) As in `create`: an open-spaces integration has no token of its own.
+    let open_spaces = capability_enabled(
+        crate::domains::connectors::effective_manifest_ref(&connector),
+        &config,
+        "open_spaces",
+    );
+    let credentials = object_field(
+        &req.credentials,
+        "/credentials",
+        CREDENTIALS_MAX,
+        open_spaces,
+    )?;
     let res = run_validate(s, &connector.id, &config, &credentials, true).await?;
     let clip = |t: &str, n: usize| t.chars().take(n).collect::<String>();
     Ok(ProbeIntegrationResponse {
