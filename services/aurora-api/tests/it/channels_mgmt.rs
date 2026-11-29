@@ -3340,6 +3340,38 @@ async fn probe_returns_choices_stores_nothing_and_scrubs_the_op() {
     );
 }
 
+/// (FIX-304) Like create, the probe takes empty credentials from an `open_spaces` connector (the
+/// server has no token of its own), and from no other.
+#[tokio::test]
+async fn probe_takes_no_credentials_only_for_open_spaces() {
+    let w = W::new().await;
+    let path = format!("/v1/orgs/{}/channel-integrations:probe", w.org);
+    let mut body = w.create_body(&w.fake);
+    body["credentials"] = json!({});
+    let (s, v) = w
+        .call(&w.admin, Method::POST, &path, Some(body.clone()))
+        .await;
+    assert_eq!(
+        (s, v["error"]["details"]["fields"][0]["path"].as_str()),
+        (400, Some("/credentials")),
+        "{v}"
+    );
+    sqlx::query(
+        "UPDATE connectors SET manifest=jsonb_set(manifest,'{capabilities,open_spaces}','true') \
+         WHERE id=$1",
+    )
+    .bind(&w.fake.id)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let ((s, v), ops) = tokio::join!(
+        w.call(&w.admin, Method::POST, &path, Some(body)),
+        w.serve(&w.fake, 1, |_| probe_ok())
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(ops[0]["payload"]["credentials"], json!({}));
+}
+
 #[tokio::test]
 async fn probe_maps_connector_refusals() {
     let w = W::new().await;
