@@ -390,7 +390,7 @@ helper's (FIX-228), and both pass the shared vectors in `tests/fixtures/md2jira/
 | tables | `\|\|head\|\|` and `\|cell\|` rows |
 | quotes | `bq.` for one line, else `{quote}`; an inner quote is part of the outer one |
 | rule | `----` |
-| links, autolinks, bare URLs | `[label\|url]`, `[url]`, or the URL as written; characters that could end a link, open a macro or an image are percent-encoded. A `\|` in a label is written `¦` (Jira may split a link at an escaped `\\\|` too, and what followed would be its target, a mention among them; the re-check refuses any `\|` in a label). Only `http`, `https`, `mailto`: any other is `label (url)` as text. A label naming another host than its address gets ` (→ host)` if the core did not add it |
+| links, autolinks, bare URLs | `[label\|url]`, `[url]`, or the URL as written; characters that could end a link, open a macro or an image are percent-encoded. A `\|` in a label is written `¦`: **10.3.28 splits a link at an escaped `\\|` too** (`[a\\|~x\|https://…]` mentioned `x`), so what followed would be its target; the re-check refuses any `\|` in a label. Only `http`, `https`, `mailto`: any other is `label (url)` as text. A label naming another host than its address gets ` (→ host)` if the core did not add it |
 | images | `\!alt (url)`: never an image |
 | raw HTML, footnotes, math, alerts, emoji shortcodes | as text, escaped |
 | `<@user:REF>`, `<@bot:REF>` | `[~name]` when Jira knows the user, else `[unknown user]` |
@@ -403,7 +403,9 @@ does about it, beyond the helper:
 
 0. **Restricted conversations mention only the speaker.** Jira may mail whoever is mentioned, with
    the comment's text, so in a group or role thread the only `[~name]` written is the speaker's
-   (tokens and `@name` of anyone else are words), in posts, edits and cards alike.
+   (tokens and `@name` of anyone else are words), in posts, edits and cards alike. (10.3.28 sent a
+   non-member **no** mail for a mention in a role-restricted comment, while the same mention in a
+   public one was mailed; other versions, schemes or apps may differ, so the rule stays.)
 1. **Mentions.** `[~name]` and `[words|~name]` notify, **in `{{monospace}}` and tables too**; only a
    backslash before `[`, or a `{code}`/`{noformat}` block, makes them words. So code spans escape
    `[` and `]`. An agent's `@name` becomes `[~name]` only for the speaker or a user
@@ -472,10 +474,15 @@ unbrowsable project in the list), an edit adding one, a description edit, a new 
 description mention, an issue created assigned and an assignment; role- and group-restricted tags,
 whose placeholder and edit stayed restricted (a non-member could not read them) and whose text never
 reached the public history; refused restrictions posting nothing; an over-long comment; a re-claimed
-post found through comment properties; 168 hostile texts rendered by Jira with nobody mentioned but
-the allowed person, no outside image and no macro (the same check sees `{{[~x]}}` and `!url!` as
+post found through comment properties; (after the security review, on 2026-11-29, on a second fresh
+server) an administrator's rewrite of a person's comment arriving as the administrator's, and
+restricted answers that name a stranger mentioning only the speaker; 172 hostile texts, the
+`[a|~x](url)` forms among them, rendered by Jira with nobody mentioned but the allowed person, no outside image and no macro (the same check sees `{{[~x]}}` and `!url!` as
 live); an attachment fetched; a rotation (new token made with the old one, written back, old one
-deleted) and the new expiry reported; and a webhook ringing the doorbell. Seen while probing: token
+deleted) and the new expiry reported; and a webhook ringing the doorbell. A one-off mail check
+(an SMTP sink set in the `mailserver` table): the connector's restricted answers and a direct
+mention of a non-member in a role-restricted comment mailed that user nothing; a public mention did.
+Seen while probing: `[a\|~x|url]` mentions `x`; token
 names over 40 characters and lifetimes over 365 days are refused, an eternal token lists as year
 9999, the 11th token is refused `403`, and the search's `updated` is to the second. Not checked:
 another version, a Jira below a base path (tested against the fake), `429`/`503` from Jira, and

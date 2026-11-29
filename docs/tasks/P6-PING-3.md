@@ -276,6 +276,36 @@ should watch for:** `27 §The real check`, last paragraph.
   missed; after a restart an edit to an older comment that already named the agent may wake it again unless it was
   answered.
 
+### Security review round 1 (Opus): one MUST, five SHOULDs, three notes — all done
+Each its own commit, each test seen failing first (the live rows ran on a second fresh server).
+
+| Finding | Fix | Test that failed first | Commit |
+|---|---|---|---|
+| MUST 1: an edited comment spoke for its writer | the speaker is `updateAuthor` whenever `updated` ≠ `created` or `updateAuthor` ≠ `author`; none → dropped; the agent → skipped; history names the same writer | `receiving.rs::{an_edited_comments_speaker_is_whoever_edited_it, an_edit_without_a_named_editor_or_by_the_agent_wakes_nobody}` + live row | `ab94d7cd` |
+| S1: `\|` in a link label | written `¦`; the re-check refuses any `\|` in a label. **Confirmed live: `[a\|~x\|url]` mentioned `x`** | `rendering.rs::a_link_label_never_holds_a_pipe` + live rows | `1df1c089` |
+| S2: restricted threads mentioned others | only the speaker (posts, and edits from the comment's opening); others are words. Mail check: 10.3.28 mailed a non-member nothing for a restricted mention, a public one yes | `operations.rs::a_restricted_answer_mentions_only_the_speaker` + live row | `f11fdabb` |
+| S3: the re-claim's text match crossed conversations | the text match needs the post's restriction; the op mark is now written **before** the restriction check, so a lost open try is still found (the old test that deleted an *unmarked* public copy now expects it left alone) | `operations.rs::{a_reclaim_never_matches_the_other_conversations_comment_by_its_text, a_comment_stored_without_its_restriction_is_deleted}` | `7fada753` |
+| S4: history's description author | the creator, never the reporter (`unknown` without one) | `operations.rs::the_description_is_its_creators_never_the_reporters` | `494bffbd` |
+| S5: a failed delete left the comment | retried with the current token, then queued host-wide (its own task) until gone | `operations.rs::a_comment_that_cannot_be_deleted_at_once_is_deleted_later` | `cb93f9b2` |
+| Note: caches shared by presences | places and user lookups are per account | `operations.rs::one_presences_lookups_never_answer_anothers` | `22e034b5` |
+| Note: `conflict()` could wait for ever | 10 minutes, then neither token deleted, rotation blocked for the version, `manual`/`failed` | `tokens.rs::a_conflict_that_never_resolves_ends_and_is_reported` | `0ac88895` |
+| Note: no back-off on 5xx | doubling, held against rings | `receiving.rs::rings_do_not_hurry_a_poll_while_jira_errs` (94 searches in 2 s before) | `24280444` |
+
+**GitLab, the same class of bug (checked, not changed):** the speaker is the to-do's `author` (who caused the
+to-do), not the note's author (`connectors/gitlab/src/poll.rs`: `handle` reads `todo.author` and `mention` passes
+it to `person`), so an edit that adds a mention is its editor's. One narrower window stays: the note (or
+description) body is read at poll time, so if someone else edits it between GitLab making the to-do and the poll,
+their words arrive under the to-do author's name; REST notes do not name the last editor (GraphQL `lastEditedBy`
+would).
+
+**Left for the re-check to judge:** an issue **description** edited by someone else is shown in history under its
+creator's name (S4 asked for the creator).
+
+**Live check:** on a second fresh server, 22 steps passed (new rows included). One earlier run on that server
+stopped at an admin call right after the `[a\|~x|url]` probe, and its message wasn't captured; the two full runs
+after it passed. Containers, volumes and network removed; the licence was fetched again into the scratch directory
+only, and deleted.
+
 ### For the Orchestrator (not changed here)
 - **The Jira app's `md2jira` helper has two live holes** (seen on 10.3.28): `` `[~ann]` `` becomes `{{[~ann]}}`,
   which notifies; a code span holding `\{color:red\}…` becomes `\\{…`, a line break and a live macro. The connector
