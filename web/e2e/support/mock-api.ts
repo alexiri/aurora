@@ -14,7 +14,7 @@ export const now = new Date().toISOString();
 export const later = new Date(Date.now() + 3_600_000).toISOString();
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-export const org = { id: id(1), slug: "acme", name: "Acme Labs", my_role: "owner", app_posture: "open", external_id: "x", settings: { previews_enabled: true }, created_at: now };
+export const org = { id: id(1), slug: "acme", name: "Acme Labs", my_role: "owner", app_posture: "open", external_id: "x", settings: { previews_enabled: true, share_tool_problems: true }, created_at: now };
 export const ws = { id: id(2), org_id: id(1), slug: "main", name: "Main workspace", my_role: "owner", administers: true, memory_language: "en", timezone: "UTC", created_at: now, updated_at: now, emergency_reader: false, audience: { people: 2, owners: [{ id: id(99), display_name: "Ada Lovelace" }], owners_total: 1, emergency: null } };
 export const agent = {
   id: id(11), org_id: id(1), workspace_id: id(2), handle: "daneel", name: "Daneel", kind: "hosted", is_default: true,
@@ -307,6 +307,8 @@ export async function mockApi(
     }
     // P4-ONB-2: onboarding progress (seen, so `/` stays on the workspace), the guide's readiness and the setup wizard.
     if (p === "/v1/me/user-tokens") return json({ tokens: [] });
+    // (P6-FRIC-3) Both Tool problems lists, empty; `tool-problems.spec.ts` mocks the full pages.
+    if (/^\/v1\/(admin|orgs\/[^/]+)\/tool-problems$/.test(p)) return json({ items: [], counts: { unresolved: 0, resolved: 0, ignored: 0, all: 0 }, next_cursor: null });
     if (p === "/v1/me/chat-platforms") return json({ platforms: [{ kind: "mattermost", display_name: "Mattermost", bot_handle: "@aurora-bot", linked: false }] });
     // (P5-REFINE-3, C-1056) "Show more controls" is on in the mock so every spec sees the whole control surface; the
     // altitude spec overrides this route to test it off.
@@ -1001,6 +1003,9 @@ const TOPIC_ROUTES: RouteEntry[] = [
   ...tab("/admin/people", ["users", "organizations", "sign-in", "new-users"], "admin-people"),
   { name: "admin-organization", path: `/admin/people/organizations/${id(1)}` },
   { name: "admin-chat-platforms", path: "/admin/chat-platforms" },
+  // (P6-FRIC-3) Administration › Tool problems and Manage › Tool problems.
+  { name: "admin-tool-problems", path: "/admin/tool-problems" },
+  { name: "org-tool-problems", path: "/o/acme/tool-problems" },
   ...tab("/admin/data", ["retention", "storage", "audit", "usage"], "admin-data"),
   ...tab("/admin/platform", ["health", "runners", "computers", "secret-stores", "email", "limits"], "admin-platform"),
   ...tab("/o/acme/agents", ["agents", "byo"], "org-agents"),

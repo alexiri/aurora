@@ -38,10 +38,11 @@ export function useSettingsIndex() {
 }
 
 /** One section with every setting's effective value, source and lock (C-772). */
-export function useSettingsSection(section: string) {
+export function useSettingsSection(section: string, enabled = true) {
   return useQuery({
     queryKey: [...INDEX_KEY, section] as const,
     queryFn: () => unwrap(api.GET("/v1/admin/settings/{section}", { params: { path: { section } } })),
+    enabled,
     retry: false,
   });
 }

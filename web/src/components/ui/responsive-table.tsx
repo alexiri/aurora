@@ -30,8 +30,11 @@ export function ResponsiveTable<R>({
   actions,
   actionsHeader = "Actions",
   stackBelow = 900,
+  fit,
   className,
 }: {
+  /** As wide as its card, never wider: cells wrap instead of the table scrolling sideways (`DataTable`). */
+  fit?: boolean;
   caption: string;
   title: { header: string; cell: (row: R) => ReactNode };
   columns: ResponsiveColumn<R>[];
@@ -43,7 +46,7 @@ export function ResponsiveTable<R>({
   className?: string;
 }) {
   return (
-    <DataTable caption={caption} stackBelow={stackBelow} className={className}>
+    <DataTable caption={caption} stackBelow={stackBelow} fit={fit} className={className}>
       <thead>
         <tr>
           <Th>{title.header}</Th>
