@@ -808,6 +808,47 @@ async fn rings_become_at_most_one_poll_per_gap_and_never_cut_a_rate_limit() {
     t.finish().await;
 }
 
+/// While Jira errs, a webhook does not make the connector poll every few seconds: the wait
+/// grows, and no ring shortens it.
+#[tokio::test]
+async fn rings_do_not_hurry_a_poll_while_jira_errs() {
+    let t = start(
+        Options {
+            tune: |s| {
+                s.doorbell_gap = Duration::from_millis(20);
+                s.poll_override = Some(Duration::from_millis(250));
+                s.max_interval = Duration::from_millis(1000);
+            },
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    t.jira
+        .state()
+        .fail("GET", "/rest/api/2/search", 502, Value::Null, 10_000);
+    // The first failing poll has happened.
+    t.wait("a failing poll", || {
+        (t.jira.state().failures[0].4 < 10_000).then_some(())
+    })
+    .await;
+    let before = t.jira.state().count("GET", "/rest/api/2/search");
+    let until = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < until {
+        assert_eq!(t.ring_with(t.integration, SECRET, "{}").await, 200);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    // Waits of 250, 500 and 1000 ms; without the backoff, one every 20 ms.
+    let made = t.jira.state().count("GET", "/rest/api/2/search") - before;
+    assert!(made <= 6, "{made} searches in 2 s");
+    // And it comes back.
+    t.jira.state().failures.clear();
+    t.jira.state().comment(ISSUE, ANN, "[~nm] still there?");
+    t.wait("the tag", || (!t.events().is_empty()).then_some(()))
+        .await;
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn past_the_budget_the_interval_doubles_and_the_presence_is_reported_slowed() {
     let t = start(

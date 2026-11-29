@@ -80,6 +80,8 @@ pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
     }
     let mut slowed: Option<Duration> = None;
     let mut last: Option<Instant> = None;
+    // Polls that failed in a row.
+    let mut errors = 0u32;
     let mut next = Next::after(Duration::ZERO);
     loop {
         let work = cycle(
@@ -88,6 +90,7 @@ pub async fn run(integ: Arc<Integ>, account: Arc<Account>) {
             &mut next_check,
             &mut slowed,
             &mut last,
+            &mut errors,
             next,
         );
         tokio::select! {
@@ -127,6 +130,7 @@ async fn cycle(
     next_check: &mut Instant,
     slowed: &mut Option<Duration>,
     last: &mut Option<Instant>,
+    errors: &mut u32,
     next: Next,
 ) -> Next {
     let base = integ.dynamic().poll;
@@ -169,6 +173,7 @@ async fn cycle(
     let used = account.token();
     match poll_once(integ, account).await {
         Ok(over) => {
+            *errors = 0;
             pace(integ, account, slowed, over, base).await;
             slow_or(slowed)
         }
@@ -185,9 +190,14 @@ async fn cycle(
             let paced = pace(integ, account, slowed, true, base).await;
             Next::held(asked.max(paced))
         }
+        // Jira errs (5xx, unreachable): the interval doubles with every failure, and no
+        // ring shortens it, so a webhook during an outage polls no faster.
         Err(e) => {
             tracing::warn!(code = e.code.as_str(), "the Jira poll failed");
-            slow_or(slowed)
+            let longest = integ.settings.max_interval.max(base);
+            let wait = base.saturating_mul(1 << (*errors).min(16)).min(longest);
+            *errors = errors.saturating_add(1);
+            Next::held(wait.max(slowed.unwrap_or(Duration::ZERO)))
         }
     }
 }

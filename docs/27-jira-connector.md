@@ -273,6 +273,8 @@ a newly attached account (as GitLab, `26`).
 one comment read per updated issue. At most 60 requests per presence per minute; past it the
 interval doubles (at most 300 s), the connector reports `poll: { state: "slowed" }`, and the presence
 shows `needs_attention` (`poll_slowed`) until a cycle fits again. The 50-project cap bounds it.
+A poll that fails otherwise (`5xx`, unreachable) is tried again after the interval, doubling with
+every failure in a row up to 300 s; no ring shortens that wait.
 
 **Doorbell (optional, needs a Jira administrator).** A webhook (Administration › System › WebHooks)
 on *comment created*, *comment updated* and *issue updated*, optionally filtered by JQL to the
