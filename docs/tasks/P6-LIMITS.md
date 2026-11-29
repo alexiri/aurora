@@ -8,7 +8,9 @@
 > spending budgets. (Q-P6-LIM-9) the abuse CERN GitLab sees is "people running too many long gitlab jobs,
 > basically using runners as free compute". So **sandbox compute time is the core of this spec**: see
 > *Compute time first* below. The order of the briefs and the catalogue are adjusted accordingly, and a new
-> question Q-P6-LIM-10 follows from it. Q-P6-LIM-1, 3..8 are open.
+> question Q-P6-LIM-10 follows from it.
+> **2026-11-28 (D-518(k)):** Q-P6-LIM-1, 3..8 and 10 are answered as recommended below. **Open: Q-P6-LIM-11**
+> (idle agent volumes, added 2026-11-29). The proposal still starts only on the owner's word.
 
 ## Goal
 
@@ -145,6 +147,34 @@ are how many such jobs run at once, how long one may run, and how many hours the
 All values have defaults generous enough that no existing user notices on upgrade (Q-P6-LIM-5 sets them from
 real usage: `runtime_daily` gives the distribution).
 
+### Idle agent volumes (owner, 2026-11-29; open, Q-P6-LIM-11)
+
+Owner, 2026-11-29: "I wonder if we should also delete volumes from agents that haven't been used in a while."
+
+Today an agent's home volume lives as long as the agent. Only deleting the agent, its workspace or its org removes it
+(`11 §Reconcile`). Sleeping and freezing keep it, and nothing expires it, so storage (10 GiB per agent by default, a
+Manila share each on CERN clusters) grows with every agent ever woken.
+
+Unlike the limits above, this **destroys data**: files, repository checkouts, installed tools and harness session files.
+What lives in the database stays (conversations, memories, instructions, schedules). Proposed:
+
+- **A retention setting, `home.idle_retention`**, in the `quotas` section and per profile. **Off by default**: an
+  admin turns it on, so an upgrade deletes nothing.
+- **Idle** means the sandbox is parked and has had **no activity of any kind** for the whole period: no turn (from a
+  person or an automation), terminal, SSH, Files or preview session. An agent with an enabled schedule, webhook or
+  watch, with parked processes, or that is frozen is **never** idle.
+- **Warn before deleting:** a notice to the people responsible for the agent 30 days and 7 days ahead, with the date
+  on the agent's Computer section, and **Keep** (restarts the clock). Turning the setting on or shortening it starts
+  with a full warning period, however old the idleness is.
+- **Delete the volume, keep the agent.** The next start creates an empty home, projected afresh. The API must reset
+  what assumes the old one (stored harness session references, the applied home generation), and the next
+  conversation says the computer's files were removed, and when.
+- **The API orders it; reconcile doesn't infer it.** The runner deletes the home only on an explicit work item for a
+  sandbox that is still parked when claimed, so a wake wins the race. Critical audit row per deletion.
+- A person can also **delete an agent's files now** from the Computer section, by the same path.
+- Not in the first cut: archiving a home before deleting it, or a download. Files is there during the warning period.
+- Check first that deleting the claim frees the storage: a `Retain` StorageClass keeps it.
+
 ### Expensive endpoints
 
 - New API rate-limit classes for routes that cost a sandbox, an external call or a heavy query:
@@ -242,6 +272,7 @@ one), `18`, `API_CONTRACTS`. Then implementation briefs, roughly:
 | P6-LIM-5 | Pressure levels: settings, live reload, CLI, banners, audit + e-mail | M, both |
 | P6-LIM-6 | Dashboard: Admin › Limits (defaults, profiles, pressure), Admin › Usage, Org › Usage, My usage, limit notices in forms and chat | L, Next.js |
 | P6-LIM-7 | Abuse signals and metrics/alerts, operator doc | M, both |
+| P6-LIM-8 | Idle home volumes (if Q-P6-LIM-11 is accepted): retention setting, idle rule, warnings and Keep, the delete work item, fresh-home reset, audit, dashboard; security review (data loss) | M–L, both |
 
 Order: P6-LIM-1 and P6-LIM-2 first, as one batch (the framework and the compute limits it exists for,
 D-276(c)), then P6-LIM-3 (automations, the other half of "too many long jobs"), P6-LIM-6's Limits and Usage
@@ -276,3 +307,8 @@ subtrees from the start (or P6-LIM-1 first with flat orgs and the tree adding an
   turn would still run (and wake a parked sandbox), but would keep it awake only for the turn plus
   `IDLE_STOP`. *Recommended: yes.* It closes the loophole that makes `BACKGROUND_CAP` ineffective today.
   Legitimate schedules keep working, and their time counts as background time.
+- **Q-P6-LIM-11** (new, owner 2026-11-29, **open**) Delete the home volumes of agents unused for a long time
+  (*Idle agent volumes*)? *Recommended: yes, as P6-LIM-8: off by default, 180 days suggested when turned on,
+  warnings 30 and 7 days ahead with Keep, the agent itself kept, never for frozen agents or agents with automations.*
+  It is storage clean-up, not abuse control; it is here because it uses the same settings and profiles, and it can be
+  built on its own after P6-LIM-1.
