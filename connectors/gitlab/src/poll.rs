@@ -26,6 +26,21 @@ pub const UNSUPPORTED_TARGET_METRIC: &str = "aurora_connector_gitlab_unsupported
 pub const BEFORE_ATTACH_METRIC: &str = "aurora_connector_gitlab_before_attach_todo_total";
 /// To-dos collapsed into another of the same tag.
 pub const COLLAPSED_METRIC: &str = "aurora_connector_gitlab_collapsed_todo_total";
+/// Mentions whose note or description changed after the to-do, by someone GitLab does not
+/// name: dropped.
+pub const EDITED_SINCE_METRIC: &str = "aurora_connector_gitlab_edited_since_todo_total";
+
+/// Whether the text read now may no longer be what made the to-do: it changed after the to-do
+/// was filed (or that cannot be told). A Maintainer may edit anyone's note and a Reporter a
+/// description, and REST names no editor, so those words could be anybody's: they are never
+/// sent under the to-do author's name.
+fn changed_since(todo: &Todo, updated_at: &str) -> bool {
+    let read = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
+    match (read(&todo.created_at), read(updated_at)) {
+        (Some(filed), Some(changed)) => changed > filed,
+        _ => true,
+    }
+}
 
 /// What makes two to-dos one tag: who made it, where it is (`target_url` names the comment when
 /// there is one, so two comments are always two tags) and what it asks. GitLab's two mention
@@ -424,6 +439,8 @@ struct Subject {
     title: String,
     url: String,
     description: String,
+    /// When the item last changed; `None` for a commit, whose message cannot.
+    updated_at: Option<String>,
 }
 
 fn subject(todo: &Todo) -> Option<Subject> {
@@ -467,7 +484,9 @@ fn subject(todo: &Todo) -> Option<Subject> {
             target.description.clone().unwrap_or_default(),
         )
     };
+    let updated_at = (kind != ItemKind::Commit).then(|| target.updated_at.clone());
     Some(Subject {
+        updated_at,
         thread,
         at: Location { project, route },
         kind,
@@ -631,6 +650,10 @@ async fn mention(
             if !mentions_account(&note.body, &own) {
                 return Ok(None);
             }
+            if changed_since(todo, &note.updated_at) {
+                metrics::counter!(EDITED_SINCE_METRIC).increment(1);
+                return Ok(None);
+            }
             // An internal note is its own conversation, apart from the item's public one.
             let thread = Thread {
                 item: subject.thread.clone(),
@@ -643,6 +666,15 @@ async fn mention(
         }
         None => {
             if !mentions_account(&subject.description, &own) {
+                return Ok(None);
+            }
+            // The item as the to-do list gave it, with the description read here.
+            if subject
+                .updated_at
+                .as_deref()
+                .is_some_and(|at| changed_since(todo, at))
+            {
+                metrics::counter!(EDITED_SINCE_METRIC).increment(1);
                 return Ok(None);
             }
             (
@@ -670,6 +702,7 @@ async fn mention(
 /// What a tagging note says, its discussion, and whether it is internal.
 struct Tagging {
     body: String,
+    updated_at: String,
     discussion: String,
     internal: bool,
 }
@@ -682,6 +715,7 @@ struct Tagging {
 async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Tagging>> {
     let tagging = |note: notes::Note, discussion: String| Tagging {
         internal: note.is_internal(),
+        updated_at: note.updated_at,
         body: note.body,
         discussion,
     };

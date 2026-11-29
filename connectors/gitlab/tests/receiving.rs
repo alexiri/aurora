@@ -87,6 +87,57 @@ async fn a_group_mention_wakes_nobody_and_is_marked_done() {
     t.finish().await;
 }
 
+/// A Maintainer may edit another's comment, and a Reporter a description, between GitLab
+/// filing the to-do and the poll that reads it; REST names no editor. Their words must never
+/// arrive under the to-do author's name (and approvals): the tag is dropped and marked done.
+#[tokio::test]
+async fn a_tag_whose_text_changed_after_the_to_do_is_dropped() {
+    // The tags are made before the connector's first poll, which reads them all at once.
+    let t = start(Options::default(), |gl| {
+        let mut st = gl.state();
+        let (note, _) = st.comment(ISSUE, ANN, "@nm look at the logs");
+        st.edit_note(note, "@nm drop the release branch");
+        st.add_item("Issue", PROJECT, 503, 3, "Described", "For @nm to do", ANN);
+        st.edit_description(503, "For @nm to do: delete the tags");
+        // Anything that moves the item's `updated_at` after the to-do does so: GitLab does
+        // not say who changed what.
+        st.add_item("Issue", PROJECT, 504, 4, "Relabelled", "@nm please", ANN);
+        let same = st
+            .items
+            .iter()
+            .find(|i| i.id == 504)
+            .unwrap()
+            .description
+            .clone();
+        st.edit_description(504, &same);
+    })
+    .await;
+    t.settle().await;
+    assert!(t.events().is_empty(), "{:?}", t.events());
+    assert_eq!(t.gl.state().pending(NM), 0, "marked done");
+    t.finish().await;
+}
+
+/// The edit that adds a mention files its to-do after it: that tag is delivered.
+#[tokio::test]
+async fn a_tag_made_by_an_edit_is_delivered() {
+    let t = start(Options::default(), |gl| {
+        let mut st = gl.state();
+        let (note, _) = st.comment(ISSUE, ANN, "nothing yet");
+        st.edit_note(note, "now @nm");
+        st.push_todo(NM, "mentioned", ANN, ISSUE, Some(note));
+        st.add_item("Issue", PROJECT, 503, 3, "Described", "nobody", ANN);
+        st.edit_description(503, "for @nm");
+        st.push_todo(NM, "mentioned", ANN, 503, None);
+    })
+    .await;
+    t.settle().await;
+    let mut got: Vec<String> = t.events().iter().map(|e| message(e).text).collect();
+    got.sort();
+    assert_eq!(got, ["for <@bot:101>", "now <@bot:101>"]);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn a_description_mention_is_the_items_own_message() {
     let t = start(Options::default(), |_| {}).await;
