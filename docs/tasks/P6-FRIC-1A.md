@@ -74,7 +74,7 @@ family data like every family. Snapshot tests pin both. Agent-facing text cites 
 - `domains::friction::visibility`: one function used by every read (list, issue, reports, and later the export and
   history). Instance view: every issue; text only where the report's organization shares now (D-527(f), the owner's "now only": no `shared` column is stored). Organization view: issues
   with a reporter row of the organization; its own reports; its own figures plus `global`.
-- Routes: `GET /v1/admin/tool-problems`, `…/{id}`, `…/{id}/reports` (IA) and the three `/v1/orgs/{org}/tool-problems`
+- Routes: `GET /v1/admin/tool-problems`, `…/{id}`, `…/{id}/reports` (IA (session)) and the three `/v1/orgs/{org}/tool-problems`
   routes (org owner/admin in their own right; an instance admin without a role there gets 404, the D-234 rule). Every
   query parameter of C-1197, `counts` per tab (status from `friction_issue_states`; no row = `unresolved` and New),
   `daily` (30 UTC days) and `trend` from `friction_reports`, the quiet rule. `ToolProblemIssue`'s `history` is `[]` and
@@ -226,4 +226,5 @@ holds one pool connection while it takes a second.
   (24+ characters) is redacted too.
 - For P6-FRIC-1B: after a merge, `automatic_title` (and an admin's title) is the destination's, so it may name a target
   that an organization viewing the merged issue never reported. The target lists already hide such targets.
-- The instance routes are session-only (the `InstanceAdmin` extractor, `05`'s definition of IA).
+- The instance routes are session-only (the `InstanceAdmin` extractor, `05`'s definition of IA). C-1197 said "session
+  or key"; the coordinator decided on session only (2026-11-29), and C-1197, `05` and this brief now say IA (session).

@@ -3443,7 +3443,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     harness, model, version, organization_label?: string (instance view only: the organization's name), signals: [{ signal,
     count, policy }], flagged: boolean, evidence?: { conversation_id, turn_id, request_log_ids, tool_call_ids } }`. Text is
     plain, never Markdown or HTML (SEC-181).
-- C-1197 **Read routes** (P6-FRIC-1A). Instance admins (IA, session or key): `GET /v1/admin/tool-problems`, `GET
+- C-1197 **Read routes** (P6-FRIC-1A). Instance admins (IA (session): an API key gets 403 `session_required`, so no
+  key reads across organizations): `GET /v1/admin/tool-problems`, `GET
   /v1/admin/tool-problems/{id}`, `GET /v1/admin/tool-problems/{id}/reports`. Organization owners/admins (S/K):
   `GET /v1/orgs/{org}/tool-problems`, `…/{id}`, `…/{id}/reports`. List query: `tab=unresolved|resolved|ignored|all`
   (default `unresolved`), `q` (≤ 100 characters; matches titles and targets, never report text), `kind` (a target kind),

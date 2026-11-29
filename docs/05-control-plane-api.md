@@ -1086,9 +1086,9 @@ their brief once they are in the OpenAPI document.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| GET `/v1/admin/tool-problems` | IA | (phase 6, P6-FRIC-1A, C-1197) the instance dashboard: the list with tabs, search, filters, sorts and counts |
-| GET `/v1/admin/tool-problems/{id}` | IA | (phase 6, P6-FRIC-1A, C-1196) one issue |
-| GET `/v1/admin/tool-problems/{id}/reports` | IA | (phase 6, P6-FRIC-1A, C-1196, C-1197) its readable reports, newest first |
+| GET `/v1/admin/tool-problems` | IA (session) | (phase 6, P6-FRIC-1A, C-1197) the instance dashboard: the list with tabs, search, filters, sorts and counts |
+| GET `/v1/admin/tool-problems/{id}` | IA (session) | (phase 6, P6-FRIC-1A, C-1196) one issue |
+| GET `/v1/admin/tool-problems/{id}/reports` | IA (session) | (phase 6, P6-FRIC-1A, C-1196, C-1197) its readable reports, newest first |
 | GET `/v1/orgs/{org}/tool-problems` | S/K | (phase 6, P6-FRIC-1A, C-1197) org `owner`/`admin` (own right): the issues the organization's agents reported, with its own figures and the global counters |
 | GET `/v1/orgs/{org}/tool-problems/{id}` | S/K | (phase 6, P6-FRIC-1A, C-1196) org `owner`/`admin` (own right): one issue; 404 for an issue its agents did not report |
 | GET `/v1/orgs/{org}/tool-problems/{id}/reports` | S/K | (phase 6, P6-FRIC-1A, C-1196, C-1197) org `owner`/`admin` (own right): its own reports; 404 for another issue |
