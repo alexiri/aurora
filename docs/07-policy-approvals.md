@@ -154,14 +154,30 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   - on the way to a pointer, no name is held twice, and none matches the token
     only, or also, without case (the Kelvin sign and the long s fold to `k` and
     `s`);
-  - the value a condition compares repeats no name at any depth, and holds no
-    whole number the bytes did not write as an integer (`1e2`, `100.0`);
+  - the value a condition compares repeats no name at any depth, holds no two
+    names in one object that differ only in case (`force` beside `Force`; FIX-309),
+    and holds no whole number the bytes did not write as an integer (`1e2`,
+    `100.0`);
+  - (FIX-309) when that value is an object or an array, the case of its member
+    names does not decide. It is compared as text, with case, and what is found
+    so is found. Where it is not found so but would be with every character of a
+    member name read without case, the condition is Unknown: `contains
+    "force":true` against `{"Force":true}`, for every operator (`not_contains`
+    included). Because a name's case also moves it among its siblings, the text
+    is read without case twice: members sorted as the body spells them, and
+    sorted without case. String values and numbers keep their case and bytes. The
+    rule's value is not taken apart or changed, so it may be any fragment. A
+    compared string (not an object or array) is compared with case;
   - the GraphQL kind applies the first rule to `query` and `operationName`.
 
-  In short: a whole number written as a float (`100.0`, `1e2`, `-0`) or a name
-  that also, or only, appears in another case makes a policy condition
-  **Unknown**: a rule that requires approval holds the request, a block rule
-  blocks it, and an allow rule does not match. It never makes a rule allow.
+  In short: a whole number written as a float (`100.0`, `1e2`, `-0`), a name
+  that also, or only, appears in another case, or two names in the compared value
+  that differ only in case make a policy condition **Unknown**: a rule that
+  requires approval holds the request, a block rule blocks it, and a plain allow
+  rule does not match.
+
+  A `contains` value that spans several members depends on how they sort and on
+  no other member sorting between them: for a block rule, name one member.
 
   What is off the path decides nothing. The same reader serves every other place
   that parses a request body and lets the bytes, or a rewrite of them, go on: a

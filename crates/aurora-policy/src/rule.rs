@@ -3,6 +3,7 @@ use crate::facts::{Credential, Level, RequestFacts, RequestIdentity, SecretKind}
 use crate::host::HostPattern;
 use crate::json::{self, Lookup};
 use crate::methods;
+use crate::name_case;
 use crate::path::PathPattern;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -353,20 +354,39 @@ impl Condition {
         let Some(doc) = json::parse(&f.body_prefix) else {
             return Tri::Unknown;
         };
-        let text = match doc.lookup(ptr) {
+        let found = match doc.lookup(ptr) {
             Lookup::Ambiguous => return Tri::Unknown,
             Lookup::Missing => None,
             Lookup::Found(node) => match node.value() {
                 Err(_) => return Tri::Unknown,
-                Ok(_) if node.has_whole_float() => return Tri::Unknown,
-                Ok(Value::String(s)) => Some(s),
-                Ok(v) => Some(v.to_string()),
+                // Two names in what is compared that differ only in case: the rule reads one,
+                // and a receiver may act on the other.
+                Ok(_) if node.has_whole_float() || node.has_colliding_names() => {
+                    return Tri::Unknown;
+                }
+                Ok(v) => Some(v),
             },
         };
-        let hit = text.is_some_and(|t| match self.op {
-            ConditionOp::Equals => t == self.value,
-            _ => t.contains(&self.value),
-        });
+        let whole = self.op == ConditionOp::Equals;
+        let compare = |text: &str| {
+            if whole {
+                text == self.value
+            } else {
+                text.contains(&self.value)
+            }
+        };
+        let hit = match &found {
+            None => false,
+            Some(Value::String(s)) => compare(s),
+            Some(v) => {
+                let hit = compare(&v.to_string());
+                // A miss that only the case of a member name makes is not a miss.
+                if !hit && name_case::matches(v, &self.value, whole) {
+                    return Tri::Unknown;
+                }
+                hit
+            }
+        };
         match self.op {
             ConditionOp::NotContains => from_bool(!hit),
             _ => from_bool(hit),
