@@ -31,6 +31,7 @@ pub mod emergency_access;
 pub mod evals;
 pub mod files;
 pub mod freeze;
+pub mod friction;
 pub mod governance;
 pub mod grants;
 pub mod groups;

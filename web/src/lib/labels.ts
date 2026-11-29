@@ -739,6 +739,7 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "org.unfreeze": named("resumed", "the organization", "an organization"),
   "org.app_availability.update": plain("changed which apps the organization offers", "important"),
   "org.previews.update": plain("changed port previews for the organization", "important"),
+  "org.tool_problems_sharing.update": plain("changed whether tool problem reports are shared with the instance", "important"),
   "governance.update": plain("changed the AI and Internet access rules", "important"),
   "retention.update": plain("changed how long data is kept", "important"),
   "policy.draft_update": plain("edited the internet rules that are not applied yet"),
@@ -856,6 +857,7 @@ const SETTINGS_AREA: Record<string, string> = {
   retention: "data retention",
   limits: "rate limits",
   outgoing_webhooks: "outgoing webhooks",
+  tool_problems: "tool problems",
 };
 function settingsAreaWords(section: unknown): string {
   const s = typeof section === "string" ? section.replace(/-/g, "_") : "";

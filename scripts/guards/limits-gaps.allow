@@ -106,3 +106,14 @@ TERMINALS_PER_AGENT no-row
 TERMINALS_PER_USER no-row
 TERMINAL_WAKE_WAIT no-row
 # P5-UX spec step (2026-11-15, D-325): P5-UX-5 adds these:
+# P6-FRICTION (P6-FRIC-1A added the limits): P6-FRIC-1B reads the triage, edit and export ones,
+# P6-FRIC-4 the known-issue ones; each lane removes its lines.
+FRICTION_BULK_MAX unread
+FRICTION_DESCRIPTION_MAX unread
+FRICTION_EXPORT_MAX_CHARS unread
+FRICTION_EXPORT_MAX_REPORTS unread
+FRICTION_IGNORE_AGENTS_DEFAULT unread
+FRICTION_KNOWN_ISSUE_MAX unread
+FRICTION_KNOWN_ISSUES_PER_APP unread
+FRICTION_NOTE_MAX unread
+FRICTION_UNDO_WINDOW unread

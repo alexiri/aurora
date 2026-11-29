@@ -281,6 +281,12 @@ overridden by the named configuration key (`15`).
 | `SKILL_PER_AGENT_MAX` / `SKILL_FILES_MAX` | 50 own skills per agent / 50 files per skill (409 `skill_limit_reached`, `skill_files_limit_reached`; checked under the agent / skill row lock; FIX-110). The other per-agent caps: 50 schedules, 20 webhooks, 100 memories | — | 10 |
 | `SKILL_TITLE_MAX` | 80 chars: a skill's display name, one line of plain text (400 on `/title`; P5-SKILLS-1, C-1173) | — | 10 |
 | `SKILL_USE_RETENTION_DAYS` / `SKILL_USE_WEEK_DAYS` / `SKILL_USED_BY_DAYS` | 90 / 7 / 30 days: how long a skill use is kept (pruned by the daily retention pass), the window of an agent's weekly count, and of a skill's "used by N agents" (P5-SKILLS-1, C-1175) | — | 10 |
+| `FRICTION_TARGET_MAX` / `FRICTION_TRIED_MAX` / `FRICTION_HAPPENED_MAX` / `FRICTION_WORKAROUND_MAX` | 200 / 400 / 400 / 600 chars of a tool-problem report (phase 6, P6-FRIC-1A, C-1193) | — | 10, 24 |
+| `FRICTION_EVIDENCE_MAX` / `FRICTION_REPORTS_PER_AGENT_DAY` / `FRICTION_REPORT_RETENTION_DAYS` | 10 linked request-log rows (and 10 platform tool calls) per report / 20 new reports per agent per UTC day / 90 days (default of `tool_problems.report_retention_days`) (C-1193, C-1198) | `tool_problems.report_retention_days` | 10, 15 |
+| `FRICTION_TITLE_MAX` / `FRICTION_DESCRIPTION_MAX` / `FRICTION_NOTE_MAX` | 200 / 2 000 / 300 chars of an issue's title, description and triage note (C-1195; the last two are P6-FRIC-1B) | — | 10 |
+| `FRICTION_BULK_MAX` / `FRICTION_UNDO_WINDOW` / `FRICTION_IGNORE_AGENTS_DEFAULT` | 100 issues per bulk action / 10 min to undo / 10 more agents (P6-FRIC-1B, C-1199, C-1200) | — | 14 |
+| `FRICTION_QUIET_DAYS` / `FRICTION_VERSIONS_MAX` | 60 days without a report before a list leaves an issue out / 50 versions kept per issue (C-1195, C-1197) | — | 10 |
+| `FRICTION_EXPORT_MAX_REPORTS` / `FRICTION_EXPORT_MAX_CHARS` / `FRICTION_KNOWN_ISSUE_MAX` / `FRICTION_KNOWN_ISSUES_PER_APP` | 50 report groups and 60 000 chars per copy / 400 chars of a known issue / 5 known issues per app (P6-FRIC-1B, P6-FRIC-4, C-1203, C-1205) | — | 10, 24 |
 | `PEER_TASK_QUEUE_MAX` | 10 queued tasks per ordered (sender, target) pair; the 11th `message_agent` is refused (FIX-110) | — | 10 |
 | `ATTACH_IN_FILE_MAX` / `ATTACH_IN_COUNT` | 10 MiB / 10 per message | — | 10 |
 | `ATTACH_OUT_FILE_MAX` / `ATTACH_OUT_COUNT` | 25 MiB / 10 per turn | — | 10 |

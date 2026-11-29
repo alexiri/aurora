@@ -3467,6 +3467,22 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     agent, workspace and organization (foreign keys). Counters and reporter rows stay; an organization's deletion removes
     its reporter rows, its triage state and its share of the per-organization figures, never the global counters. An
     issue lives until an instance admin deletes it.
+- **As built (P6-FRIC-1A; C-1193..C-1198).**
+  - A repeat counts on the report, the issue (`repeats`, `last_seen_at`) and the reporter row (`repeats`,
+    `last_report_at`); the report is otherwise unchanged. It is answered at the daily cap too (it is not a new report).
+  - The three texts pass `sanitize::one_line`, then `sanitize::reason`, then the timeline's credential shapes (token
+    prefixes, long random strings), word by word and a path segment by segment. A raw text over 20 times its limit is
+    refused unread.
+  - An operation that no catalogue tool covers gets no request evidence (no logged request can be told to be its). A
+    package whose addon source row is gone is recorded as `publisher:<publisher>`.
+  - An organization's view shows the targets its own reports name, plus the only target of an issue that has one: a
+    merged issue never shows it a target only another organization reported. Its `merged_from` is empty. Its `versions`
+    come from its stored reports.
+  - The list's cursor is an offset into the sorted result. `trend` counts the last 7 UTC days, today included. `app`
+    also matches the app skills named `<app>` or `<app>-…`. `known_issue=true` matches nothing until C-1205.
+  - `PATCH /v1/orgs/{org}`: an org admin may send `share_tool_problems` alone; with any other change the owner rule
+    applies. The route locks the organization row, so a concurrent PATCH can't undo the switch.
+  - The tool leaves the catalogue as soon as the setting is off (the live settings reload `tool_problems.*`).
 - C-1199 **Triage state, per dashboard** (P6-FRIC-1A creates the table, P6-FRIC-1B everything else; D-526). One state per
   issue and dashboard: `org_id` null = the instance's, otherwise that organization's. No row = `unresolved` with the New
   badge. `status: "unresolved" | "resolved" | "ignored"`.

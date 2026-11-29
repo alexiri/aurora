@@ -213,13 +213,11 @@ fn sole_static_host(app: &AppEntry) -> Option<String> {
 
 /// The catalogue tool the gateway's own matcher selects for the operation (C-652). The host is
 /// the operation's, else the first account's, else the app's default host, else its only host.
-fn computed_tool(app: &AppEntry, op: &Operation, accounts: &[AppAccount]) -> Option<String> {
+fn computed_tool(app: &AppEntry, op: &Operation, account_host: Option<String>) -> Option<String> {
     let instance = app.instances.is_some();
     let host: String = match op.host.as_deref() {
         Some(h) if h != INSTANCE_HOST => h.to_owned(),
-        _ => accounts
-            .iter()
-            .find_map(|a| a.host.clone())
+        _ => account_host
             .or_else(|| app.instances.as_ref().and_then(|i| i.default_host.clone()))
             .or_else(|| sole_static_host(app))
             .unwrap_or_default(),
@@ -238,6 +236,41 @@ fn computed_tool(app: &AppEntry, op: &Operation, accounts: &[AppAccount]) -> Opt
         None,
     )
     .map(|t| t.id.clone())
+}
+
+/// The catalogue tool a package operation maps to: its own `tool`, else the matcher's choice.
+fn operation_tool_of(
+    app: &AppEntry,
+    op: &Operation,
+    account_host: Option<String>,
+) -> Option<String> {
+    op.tool
+        .clone()
+        .or_else(|| computed_tool(app, op, account_host))
+}
+
+/// (P6-FRIC-1A, C-1193) Whether `name` is an operation of this app: an operation id of the
+/// package's operations file, or a catalogue tool id. `Some(tool)` is the catalogue tool its
+/// requests are logged under (`None` for an operation no tool covers); `None` for an unknown
+/// name. `account_host` is the host of the agent's first account, as `api.json` takes it.
+pub(super) fn operation_tool(
+    app: &AppEntry,
+    operations: Option<&OperationsFile>,
+    account_host: Option<String>,
+    name: &str,
+) -> Option<Option<String>> {
+    if let Some(op) = operations
+        .iter()
+        .flat_map(|o| &o.operations)
+        .find(|o| o.id == name)
+    {
+        return Some(operation_tool_of(app, op, account_host));
+    }
+    let (read, write) = catalogue(app);
+    read.iter()
+        .chain(&write)
+        .any(|t| t.id == name)
+        .then(|| Some(name.to_owned()))
 }
 
 fn access_map(
@@ -450,7 +483,7 @@ pub(super) fn render(
     let mut ops: Vec<OpOut> = Vec::new();
     let mut mapped: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for op in operations.iter().flat_map(|o| &o.operations) {
-        let tool = op.tool.clone().or_else(|| computed_tool(app, op, accounts));
+        let tool = operation_tool_of(app, op, accounts.iter().find_map(|a| a.host.clone()));
         if let Some(t) = &tool {
             mapped.insert(t.clone());
         }

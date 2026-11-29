@@ -982,6 +982,25 @@ pub static FIELDS: &[FieldMeta] = &[
         Some("sends a day"),
         LIMITS_DOC,
     ),
+    // ---------------------------------------------------------------- tool problems
+    f(
+        "tool_problems.enabled",
+        "Agents may report tool problems",
+        "Hosted agents can report a tool, app operation or skill they had trouble with. Off removes it at their next update; reports already filed stay.",
+        K::Bool,
+        "On",
+        None,
+        None,
+    ),
+    f(
+        "tool_problems.report_retention_days",
+        "Keep tool problem reports for",
+        "How long what an agent wrote about a problem is kept (7 to 365 days). The issues and their counts stay until an instance admin deletes them.",
+        K::Int,
+        "90 days",
+        Some("days"),
+        RETENTION,
+    ),
     // ---------------------------------------------------------------- limits
     f(
         "ratelimit.api.multiplier",

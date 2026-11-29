@@ -168,7 +168,8 @@ async fn get_org(
     Ok(Json(o))
 }
 
-/// Update organization name, slug or settings (owner).
+/// Update organization name, slug or settings (owner; the tool-problem sharing switch alone,
+/// owner or admin).
 #[utoipa::path(patch, path = "/orgs/{org}", operation_id = "patchOrg", tag = "orgs",
     params(("org" = Uuid, Path, description = "Organization id")),
     request_body = PatchOrgRequest,
@@ -182,8 +183,22 @@ async fn patch_org(
     Path(org): Path<Uuid>,
     Json(req): Json<PatchOrgRequest>,
 ) -> Result<Json<Org>, ApiError> {
-    c.org(&s, org).await?.require_owner()?;
+    let auth = c.org(&s, org).await?;
+    // (P6-FRIC-1A, C-1198) The sharing switch is the owners' and admins'; with anything else in
+    // the same request, the owner's rule applies.
+    if req.is_only_tool_problem_sharing() {
+        auth.require_admin()?;
+    } else {
+        auth.require_owner()?;
+    }
     let previews_on = req.settings.as_ref().and_then(|p| p.previews_enabled);
+    let share = req.settings.as_ref().and_then(|p| p.share_tool_problems);
+    let share_ev = share.map(|share| {
+        event(&c, "org.tool_problems_sharing.update")
+            .org(org)
+            .target("organization", org)
+            .metadata(json!({ "share": share }))
+    });
     let meta = json!({
         "name": req.name.is_some(), "slug": req.slug.is_some(),
         "settings": req.settings.is_some(), "previews_enabled": previews_on,
@@ -206,16 +221,8 @@ async fn patch_org(
     });
     let ow = &s.ops().outgoing_webhooks;
     let ceiling = (ow.per_minute_max, ow.per_day_max);
-    let row = service::patch_org(
-        &s.pool,
-        org,
-        c.user_id,
-        req,
-        &ev,
-        previews_ev.as_ref(),
-        ceiling,
-    )
-    .await?;
+    let critical: Vec<_> = previews_ev.into_iter().chain(share_ev).collect();
+    let row = service::patch_org(&s.pool, org, c.user_id, req, &ev, &critical, ceiling).await?;
     Ok(Json(row.into()))
 }
 

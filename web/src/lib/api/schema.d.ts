@@ -1574,6 +1574,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/tool-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The instance's tool problems (instance administrators). */
+        get: operations["adminListToolProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One issue on the instance's dashboard. */
+        get: operations["adminGetToolProblem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tool-problems/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The reports of an issue whose organization shares them. */
+        get: operations["adminListToolProblemReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/trusted-keys": {
         parameters: {
             query?: never;
@@ -4943,7 +4994,10 @@ export interface paths {
         delete: operations["deleteOrg"];
         options?: never;
         head?: never;
-        /** Update organization name, slug or settings (owner). */
+        /**
+         * Update organization name, slug or settings (owner; the tool-problem sharing switch alone,
+         *     owner or admin).
+         */
         patch: operations["patchOrg"];
         trace?: never;
     };
@@ -5742,6 +5796,57 @@ export interface paths {
          *     `export` rate class).
          */
         post: operations["refreshOrgStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/tool-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tool problems an organization's agents reported (owner/admin). */
+        get: operations["listOrgToolProblems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/tool-problems/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One issue on an organization's dashboard. */
+        get: operations["getOrgToolProblem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/tool-problems/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's own reports of an issue. */
+        get: operations["listOrgToolProblemReports"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -13054,6 +13159,12 @@ export interface components {
             outgoing_webhooks_per_minute_max?: number | null;
             /** @description (phase 4, P4-PRV-1, C-549) Port previews for this organization (default `false`). */
             previews_enabled: boolean;
+            /**
+             * @description (phase 6, P6-FRIC-1A, C-1198) Instance admins may read the text of the organization's
+             *     tool-problem reports (default `true`); stored as `settings.tool_problems.share`. Decided
+             *     when read, so it covers every report, whenever it was filed.
+             */
+            share_tool_problems: boolean;
         };
         OrgSettingsPatch: {
             /** @description (phase 5, P5-CALINV, C-844) The calendar-invitation tools for the organization's agents. */
@@ -13081,6 +13192,11 @@ export interface components {
              *     `org.previews.update` (security-critical).
              */
             previews_enabled?: boolean | null;
+            /**
+             * @description (phase 6, P6-FRIC-1A, C-1198) Share tool-problem report text with instance admins; org
+             *     owner or admin; audited `org.tool_problems_sharing.update` (security-critical).
+             */
+            share_tool_problems?: boolean | null;
         };
         /** @description One row of `GET /v1/admin/settings/governance/orgs` (C-778). */
         OrgStandingRow: {
@@ -18187,6 +18303,217 @@ export interface components {
             /** @description (FIX-136, D-241) Scope ids (any of) the tool needs; empty = no requirement. */
             scopes: string[];
             wildcard: boolean;
+        };
+        ToolProblemActor: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        ToolProblemBreakdown: {
+            models: components["schemas"]["ToolProblemModelCount"][];
+            outcome: components["schemas"]["ToolProblemOutcomes"];
+            versions: components["schemas"]["ToolProblemVersionCount"][];
+        };
+        ToolProblemCan: {
+            delete: boolean;
+            edit: boolean;
+            export: boolean;
+            merge: boolean;
+            publish: boolean;
+            split: boolean;
+            triage: boolean;
+        };
+        ToolProblemCounts: {
+            /** Format: int64 */
+            agents: number;
+            /** Format: int64 */
+            organizations: number;
+            /** Format: int64 */
+            repeats: number;
+            /** Format: int64 */
+            reports: number;
+            /** Format: int64 */
+            workspaces: number;
+        };
+        ToolProblemEvidence: {
+            /** Format: uuid */
+            conversation_id: string;
+            request_log_ids: string[];
+            tool_call_ids: string[];
+            /** Format: uuid */
+            turn_id: string;
+        };
+        /** @description The instance-wide figures, shown beside an organization's own. */
+        ToolProblemGlobalCounts: {
+            /** Format: int64 */
+            agents: number;
+            /** Format: int64 */
+            organizations: number;
+            /** Format: int64 */
+            reports: number;
+        };
+        /** @description Reports the viewer can't read, as counts only. */
+        ToolProblemHidden: {
+            /** Format: int64 */
+            deleted: number;
+            /** Format: int64 */
+            not_shared: number;
+        };
+        /** @description One event of an issue's history. */
+        ToolProblemHistoryEntry: {
+            /** Format: date-time */
+            at: string;
+            by?: components["schemas"]["ToolProblemActor"] | null;
+            ignore?: components["schemas"]["ToolProblemIgnoreCondition"] | null;
+            kind: string;
+            note?: string | null;
+            other_issue?: string | null;
+            resolve?: components["schemas"]["ToolProblemResolveChoice"] | null;
+        };
+        ToolProblemIgnoreCondition: {
+            /** Format: int64 */
+            agents?: number | null;
+            /** Format: int64 */
+            agents_seen?: number | null;
+            /** Format: date-time */
+            ends_at?: string | null;
+            /** @description `forever` | `date` | `agents`. */
+            until: string;
+        };
+        ToolProblemIssue: components["schemas"]["ToolProblemIssueRow"] & {
+            automatic_title: string;
+            breakdown: components["schemas"]["ToolProblemBreakdown"];
+            can: components["schemas"]["ToolProblemCan"];
+            description?: string | null;
+            history: components["schemas"]["ToolProblemHistoryEntry"][];
+            /** @description Refs of the issues merged into this one. */
+            merged_from: string[];
+            reports_hidden: components["schemas"]["ToolProblemHidden"];
+            signals: components["schemas"]["ToolProblemSignal"][];
+            targets_detail: components["schemas"]["ToolProblemTarget"][];
+        };
+        ToolProblemIssueRow: {
+            /** @description `new`, `regressed`, `back_from_ignore`. */
+            badges: string[];
+            category: string;
+            counts: components["schemas"]["ToolProblemCounts"];
+            /** @description Reports per UTC day, the last 30, oldest first. */
+            daily: number[];
+            /** Format: date-time */
+            first_seen_at: string;
+            global?: components["schemas"]["ToolProblemGlobalCounts"] | null;
+            /** Format: uuid */
+            id: string;
+            ignore?: components["schemas"]["ToolProblemIgnoreCondition"] | null;
+            known_issue: boolean;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** @description `TP-<number>`. */
+            ref: string;
+            resolved?: components["schemas"]["ToolProblemResolveChoice"] | null;
+            signal: string;
+            /** @description `unresolved` | `resolved` | `ignored`: this dashboard's own. */
+            status: string;
+            /**
+             * @description `app_operation`, `app`, `platform_tool`, `aurora_agent`, `app_skill`, `library_skill` or
+             *     `sandbox`: of the first report.
+             */
+            target_kind: string;
+            /** @description At most 5. */
+            targets: string[];
+            title: string;
+            /**
+             * Format: int64
+             * @description Reports in the last 7 days.
+             */
+            trend: number;
+            /** @description At most 5, the most reported first. */
+            versions: components["schemas"]["ToolProblemVersionCount"][];
+        };
+        ToolProblemList: {
+            counts: components["schemas"]["ToolProblemTabCounts"];
+            items: components["schemas"]["ToolProblemIssueRow"][];
+            next_cursor?: string | null;
+        };
+        ToolProblemMaintainer: {
+            /** @description `aurora` | `addon` | `publisher` | `library`. */
+            kind: string;
+            label: string;
+            url?: string | null;
+        };
+        ToolProblemModelCount: {
+            harness?: string | null;
+            model?: string | null;
+            /** Format: int64 */
+            reports: number;
+        };
+        ToolProblemOutcomes: {
+            /** Format: int64 */
+            gave_up: number;
+            /** Format: int64 */
+            retried_ok: number;
+            /** Format: int64 */
+            worked_around: number;
+        };
+        ToolProblemReport: {
+            category: string;
+            /** Format: date-time */
+            created_at: string;
+            evidence?: components["schemas"]["ToolProblemEvidence"] | null;
+            flagged: boolean;
+            happened: string;
+            harness?: string | null;
+            /** Format: uuid */
+            id: string;
+            model?: string | null;
+            /** @description Instance view only. */
+            organization_label?: string | null;
+            outcome: string;
+            /** Format: int32 */
+            repeats: number;
+            signals: components["schemas"]["ToolProblemSignal"][];
+            tried: string;
+            version: string;
+            workaround?: string | null;
+        };
+        ToolProblemReportPage: {
+            hidden: components["schemas"]["ToolProblemHidden"];
+            items: components["schemas"]["ToolProblemReport"][];
+            next_cursor?: string | null;
+        };
+        ToolProblemResolveChoice: {
+            /** Format: date-time */
+            at: string;
+            /** @description `now` | `next_version` | `version`. */
+            how: string;
+            version?: string | null;
+        };
+        ToolProblemSignal: {
+            /** Format: int64 */
+            count: number;
+            policy: boolean;
+            signal: string;
+        };
+        ToolProblemTabCounts: {
+            /** Format: int64 */
+            all: number;
+            /** Format: int64 */
+            ignored: number;
+            /** Format: int64 */
+            resolved: number;
+            /** Format: int64 */
+            unresolved: number;
+        };
+        ToolProblemTarget: {
+            kind: string;
+            maintainer: components["schemas"]["ToolProblemMaintainer"];
+            target: string;
+            versions: components["schemas"]["ToolProblemVersionCount"][];
+        };
+        ToolProblemVersionCount: {
+            /** Format: int64 */
+            reports: number;
+            version: string;
         };
         /**
          * @description (P5-UX-10, C-934) Why a tool is not what the agent's access says: only when something else
@@ -25229,6 +25556,205 @@ export interface operations {
                     "application/json": components["schemas"]["TerminatorList"];
                 };
             };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListToolProblems: {
+        parameters: {
+            query?: {
+                /** @description `unresolved` (default), `resolved`, `ignored` or `all`. */
+                tab?: string;
+                /** @description Text in titles and targets, at most 100 characters (never report text). */
+                q?: string;
+                /** @description A target kind. */
+                kind?: string;
+                /** @description An app id. */
+                app?: string;
+                /** @description A package id. */
+                package?: string;
+                /** @description `new`, `regressed` or `back_from_ignore`. */
+                badge?: string;
+                /** @description `true`: only issues with a published known issue. */
+                known_issue?: string;
+                /** @description `true`: also issues without a report for 60 days. */
+                include_quiet?: string;
+                /** @description `agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending. */
+                sort?: string;
+                /** @description 1..=100 (default 25). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminGetToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemIssue"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListToolProblemReports: {
+        parameters: {
+            query?: {
+                /** @description 1..=100 (default 20). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemReportPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -43737,6 +44263,220 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgToolProblems: {
+        parameters: {
+            query?: {
+                /** @description `unresolved` (default), `resolved`, `ignored` or `all`. */
+                tab?: string;
+                /** @description Text in titles and targets, at most 100 characters (never report text). */
+                q?: string;
+                /** @description A target kind. */
+                kind?: string;
+                /** @description An app id. */
+                app?: string;
+                /** @description A package id. */
+                package?: string;
+                /** @description `new`, `regressed` or `back_from_ignore`. */
+                badge?: string;
+                /** @description `true`: only issues with a published known issue. */
+                known_issue?: string;
+                /** @description `true`: also issues without a report for 60 days. */
+                include_quiet?: string;
+                /** @description `agents` (default), `reports`, `last_seen`, `first_seen` or `trend`; descending. */
+                sort?: string;
+                /** @description 1..=100 (default 25). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getOrgToolProblem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemIssue"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgToolProblemReports: {
+        parameters: {
+            query?: {
+                /** @description 1..=100 (default 20). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Issue id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemReportPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
             429: {
                 headers: {
                     [name: string]: unknown;

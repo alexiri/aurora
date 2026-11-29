@@ -11,6 +11,7 @@ mod builtin;
 mod calendar;
 mod calendar_ics;
 mod conversations;
+mod feedback;
 mod memory;
 mod messaging;
 mod registry;

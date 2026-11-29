@@ -857,6 +857,46 @@ pub const TEMPLATE_PACKAGE_RETRY: Duration = Duration::from_secs(15 * 60);
 /// From `created_at`, after which an `awaiting_package` version becomes `invalid` (P6-TPL-2).
 pub const TEMPLATE_PACKAGE_WAIT: Duration = Duration::from_secs(24 * 3600);
 
+// ---- Tool problems (phase 6, P6-FRICTION, C-1193..C-1206) ----
+/// (C-1193) longest `target` of a `friction_report`, characters.
+pub const FRICTION_TARGET_MAX: usize = 200;
+/// (C-1193) longest `tried`, characters, after sanitizing.
+pub const FRICTION_TRIED_MAX: usize = 400;
+/// (C-1193) longest `happened`, characters, after sanitizing.
+pub const FRICTION_HAPPENED_MAX: usize = 400;
+/// (C-1193) longest `workaround`, characters, after sanitizing.
+pub const FRICTION_WORKAROUND_MAX: usize = 600;
+/// (C-1193) request-log ids, and separately platform tool calls, one report links.
+pub const FRICTION_EVIDENCE_MAX: i64 = 10;
+/// (C-1193) new reports one agent may file per UTC day.
+pub const FRICTION_REPORTS_PER_AGENT_DAY: i64 = 20;
+/// (C-1198) default of the setting `tool_problems.report_retention_days`.
+pub const FRICTION_REPORT_RETENTION_DAYS: u32 = 90;
+/// (C-1195) longest automatic title, and (C-1201, P6-FRIC-1B) an admin's title.
+pub const FRICTION_TITLE_MAX: usize = 200;
+/// (C-1201, P6-FRIC-1B) longest admin description.
+pub const FRICTION_DESCRIPTION_MAX: usize = 2000;
+/// (C-1200, P6-FRIC-1B) longest triage note.
+pub const FRICTION_NOTE_MAX: usize = 300;
+/// (C-1200, P6-FRIC-1B) issues one bulk action takes.
+pub const FRICTION_BULK_MAX: usize = 100;
+/// (C-1200, P6-FRIC-1B) how long a triage action can be undone.
+pub const FRICTION_UNDO_WINDOW: Duration = Duration::from_secs(600);
+/// (C-1197) days without a report after which a list leaves an issue out.
+pub const FRICTION_QUIET_DAYS: i32 = 60;
+/// (C-1199, P6-FRIC-1B) default of "ignore until N more agents".
+pub const FRICTION_IGNORE_AGENTS_DEFAULT: i64 = 10;
+/// (C-1195) versions an issue keeps; the oldest-seen is dropped first.
+pub const FRICTION_VERSIONS_MAX: usize = 50;
+/// (C-1203, P6-FRIC-1B) report groups one copy holds.
+pub const FRICTION_EXPORT_MAX_REPORTS: usize = 50;
+/// (C-1203, P6-FRIC-1B) characters one copy holds.
+pub const FRICTION_EXPORT_MAX_CHARS: usize = 60_000;
+/// (C-1205, P6-FRIC-4) longest known-issue text.
+pub const FRICTION_KNOWN_ISSUE_MAX: usize = 400;
+/// (C-1205, P6-FRIC-4) known issues one app may have.
+pub const FRICTION_KNOWN_ISSUES_PER_APP: usize = 5;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -81,3 +81,5 @@ terminal.awake_cap_secs
 terminal.enabled
 terminal.wake_wait_secs
 terminal.wake_window_secs
+tool_problems.enabled
+tool_problems.report_retention_days

@@ -643,6 +643,18 @@ pub fn render(
     render_with_operations(app, lost_hosts, accounts, package_version, skills, None)
 }
 
+/// (P6-FRIC-1A, C-1193) Whether `name` is an operation of the app, and the catalogue tool it maps
+/// to (see `api_json::operation_tool`).
+#[must_use]
+pub fn operation_tool(
+    app: &AppEntry,
+    operations: Option<&crate::operations::OperationsFile>,
+    account_host: Option<String>,
+    name: &str,
+) -> Option<Option<String>> {
+    api_json::operation_tool(app, operations, account_host, name)
+}
+
 /// [`render`] with the app's parsed operations file (C-652): `api.json` then carries the package
 /// operations next to the catalogue entries no operation maps to.
 #[must_use]

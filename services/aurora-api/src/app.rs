@@ -292,7 +292,8 @@ impl AppState {
         let limiter = self.api_limiter.clone();
         let connect = self.connect.clone();
         self.settings.on_swap(Arc::new(move |old, new| {
-            const PREFIXES: [&str; 11] = [
+            const PREFIXES: [&str; 12] = [
+                "tool_problems.",
                 "agents.",
                 "hosted.",
                 "approvals.",
@@ -720,6 +721,7 @@ pub fn v1_router() -> OpenApiRouter<AppState> {
         .merge(domains::app_instances::router())
         .merge(domains::app_setup_requests::router())
         .merge(domains::attention::router())
+        .merge(domains::friction::router())
         .merge(domains::availability::router())
         .merge(domains::audit::router())
         .merge(domains::keys::router())

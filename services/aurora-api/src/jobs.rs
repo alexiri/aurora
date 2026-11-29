@@ -240,6 +240,51 @@ pub async fn sweep_retention_prune(
         .transpose()
 }
 
+/// What one tool-problem retention pass removed (P6-FRIC-1A, C-1198).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ToolProblemPrune {
+    pub reports: u64,
+    pub tool_calls: u64,
+}
+
+const TOOL_PROBLEM_PRUNE_JOB: &str = "tool_problem_retention";
+
+/// Rows one statement of the tool-problem retention removes.
+const TOOL_PROBLEM_PRUNE_BATCH: i64 = 1000;
+
+/// (P6-FRIC-1A, C-1194, C-1198) Deletes tool-problem reports older than `report_days` and
+/// `platform_tool_calls` older than `request_log_days`, in bounded batches. Issue counters and
+/// reporter rows stay. Singleton: `Ok(None)` when another replica holds the lock.
+pub async fn sweep_tool_problem_retention(
+    pool: &PgPool,
+    report_days: u32,
+    request_log_days: u32,
+) -> Result<Option<ToolProblemPrune>, aurora_db::DbError> {
+    use aurora_db::repo::friction;
+    let days = |d: u32| i32::try_from(d).unwrap_or(i32::MAX);
+    let (reports, calls) = (days(report_days), days(request_log_days));
+    aurora_db::jobs::try_singleton(pool, TOOL_PROBLEM_PRUNE_JOB, || async move {
+        let mut out = ToolProblemPrune::default();
+        loop {
+            let n = friction::prune_reports(pool, reports, TOOL_PROBLEM_PRUNE_BATCH).await?;
+            out.reports += n;
+            if n < TOOL_PROBLEM_PRUNE_BATCH.unsigned_abs() {
+                break;
+            }
+        }
+        loop {
+            let n = friction::prune_tool_calls(pool, calls, TOOL_PROBLEM_PRUNE_BATCH).await?;
+            out.tool_calls += n;
+            if n < TOOL_PROBLEM_PRUNE_BATCH.unsigned_abs() {
+                break;
+            }
+        }
+        Ok(out)
+    })
+    .await?
+    .transpose()
+}
+
 /// (FIX-111) Approved reach grants past `expires_at` become `expired` (every 60 s,
 /// idempotent). Returns how many expired.
 pub async fn expire_reach_grants(pool: &PgPool) -> Result<u64, aurora_db::DbError> {
@@ -681,6 +726,20 @@ pub fn spawn(
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "retention pruning failed"),
+            }
+            // (P6-FRIC-1A, C-1198) And the tool-problem reports and platform tool calls.
+            match sweep_tool_problem_retention(
+                &rp,
+                cfg.tool_problems.report_retention_days,
+                cfg.retention.request_log_days,
+            )
+            .await
+            {
+                Ok(Some(r)) if r != ToolProblemPrune::default() => {
+                    tracing::info!(report = ?r, "tool problem retention")
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "tool problem retention failed"),
             }
             // (P6-PINGS, C-1187) So do the expiry warnings of tracker tokens.
             match sweep_token_expiry(&rp, quota_mail.as_ref()).await {

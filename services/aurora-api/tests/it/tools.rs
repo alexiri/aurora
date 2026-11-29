@@ -201,7 +201,8 @@ async fn catalogue_lists_available_tools_with_schemas() {
             "propose_custom_connection",
             "request_app_connection",
             "conversation_search",
-            "conversation_read"
+            "conversation_read",
+            "friction_report"
         ]
     );
     for t in &cat {

@@ -292,6 +292,21 @@ fn the_app_id_aurora_is_reserved() {
     assert!(lint(&y, "{}").contains(&"app_id_reserved"));
 }
 
+/// (P6-FRIC-1A, D-527(c), C-1193) The names a tool-problem target uses for the platform, the
+/// sandbox and a skill cannot be app ids either.
+#[test]
+fn the_ids_tool_problem_targets_use_are_reserved() {
+    for id in ["aurora-agent", "sandbox", "skill"] {
+        let y = yaml(TOOLS, "", "").replace("id: demo-app", &format!("id: {id}"));
+        assert!(lint(&y, "{}").contains(&"app_id_reserved"), "{id}");
+    }
+    // A name that only contains one of them is an ordinary id.
+    for id in ["sandbox-ops", "skills"] {
+        let y = yaml(TOOLS, "", "").replace("id: demo-app", &format!("id: {id}"));
+        assert!(!lint(&y, "{}").contains(&"app_id_reserved"), "{id}");
+    }
+}
+
 #[test]
 fn the_snapshot_records_the_operations_file_and_a_package_without_one_is_unchanged() {
     let ops = one(&format!(
