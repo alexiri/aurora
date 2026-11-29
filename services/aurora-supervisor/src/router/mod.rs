@@ -31,7 +31,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
@@ -48,6 +48,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How many request bodies one router holds at once: each is read whole, up to
 /// `MODEL_ROUTER_BODY_MAX`. The next request waits, unread, until one has been answered.
 const BODIES_AT_ONCE: usize = 16;
+/// (C-1214) How many translated answers one router reads at once: each is held and parsed here (a
+/// whole one up to `MODEL_ROUTER_BODY_MAX`; a stream, its unfinished line and event, and what the
+/// translation keeps of the answer so far). The next waits, its answer unread. Apart from
+/// [`BODIES_AT_ONCE`], so that long translated streams hold back no other key's requests.
+const TRANSLATED_ANSWERS_AT_ONCE: usize = 16;
 const REQUESTS_METRIC: &str = "aurora_supervisor_model_router_requests_total";
 
 /// What every session's router is started with.
@@ -86,6 +91,8 @@ struct Shared {
     client: reqwest::Client,
     /// One place for each request body in flight ([`BODIES_AT_ONCE`]).
     bodies: Semaphore,
+    /// One place for each translated answer ([`TRANSLATED_ANSWERS_AT_ONCE`]).
+    translated_answers: Arc<Semaphore>,
 }
 
 /// A running router. Dropping it closes the listener and every connection.
@@ -156,6 +163,7 @@ impl ModelRouter {
             table: RwLock::new(Arc::new(table)),
             client: client(proxy_url, ca)?,
             bodies: Semaphore::new(BODIES_AT_ONCE),
+            translated_answers: Arc::new(Semaphore::new(TRANSLATED_ANSWERS_AT_ONCE)),
         });
         // A port that is certainly taken stands in for a bind that fails.
         let _taken;
@@ -563,6 +571,20 @@ async fn translated_answer(
     Ok(answer)
 }
 
+/// `answer`, keeping its place until its body is gone: sent whole, ended, or dropped with a
+/// harness that went away.
+fn holding(answer: Answer, place: Option<OwnedSemaphorePermit>) -> Answer {
+    let Some(place) = place else { return answer };
+    answer.map(|body| {
+        body.map_frame(move |frame| {
+            // Naming it here is what makes the body own it.
+            let _held = &place;
+            frame
+        })
+        .boxed_unsync()
+    })
+}
+
 /// The event stream with the harness id put back, line by line as it arrives.
 fn edited_events(
     chunks: impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static,
@@ -728,10 +750,19 @@ impl Shared {
             headers.remove(name);
         }
         if let Some((t, ask)) = translated {
+            // (C-1214) A successful answer is held and parsed here: it waits for a place before a
+            // byte of it is read. (An error is read up to its own small bound.) Taken only after
+            // the request's place is given back, so nothing waits here holding one.
+            let held = if status.is_success() {
+                // Never closed, so there is no error to see.
+                self.translated_answers.clone().acquire_owned().await.ok()
+            } else {
+                None
+            };
             let answer = translated_answer(t, ask, response, headers, restore)
                 .await
                 .map_err(|e| (e, route))?;
-            return Ok((answer, route));
+            return Ok((holding(answer, held), route));
         }
         let plain = headers
             .get(header::CONTENT_ENCODING)

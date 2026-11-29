@@ -949,6 +949,90 @@ async fn a_stream_cut_short_does_not_end_as_if_finished() {
     }
 }
 
+// ---------------------------------------------------------------- how many answers at once
+
+/// A translated answer is held and parsed here, so only so many are at once, whole or streamed:
+/// the 17th waits until one is done. An answer that only passes through is not held back.
+#[tokio::test]
+async fn only_so_many_translated_answers_are_read_at_once_and_the_next_one_waits() {
+    const AT_ONCE: usize = 16;
+    let whole = input("openai_chat.response.json");
+    let streamed = input("openai_chat.stream.sse");
+    // An answer that has begun and does not end: half of a whole one, the first event of a stream.
+    for (kind, begun) in [
+        ("application/json", &whole[..whole.len() / 2]),
+        (
+            "text/event-stream",
+            &streamed[..=streamed.find("\n\n").unwrap() + 1],
+        ),
+    ] {
+        // The default key is translated; a second one speaks the harness's format.
+        let mut m = translated(MESSAGES, CHAT);
+        m.routes = Some(vec![route(
+            "team",
+            TEAM_KEY,
+            "http://team.invalid",
+            MESSAGES,
+            &[],
+        )]);
+        let (r, p) = start(&m).await;
+        let mut unfinished = reply(200, kind, begun);
+        unfinished.stall = true;
+        p.set(unfinished);
+        let body = input("anthropic_messages.request.json");
+        let request = format!(
+            "POST /v1/messages HTTP/1.1\r\nHost: l\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut held = Vec::new();
+        for _ in 0..AT_ONCE {
+            let mut s = TcpStream::connect(r.addr).await.unwrap();
+            s.write_all(request.as_bytes()).await.unwrap();
+            held.push(s);
+        }
+        for _ in 0..500 {
+            if p.requests().len() >= AT_ONCE {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(p.requests().len(), AT_ONCE, "{kind}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        // From here the endpoint answers whole and at once.
+        p.set(reply(200, "application/json", &whole));
+        let url = format!("{}/v1/messages", r.url());
+        let seventeenth = tokio::spawn({
+            let (url, body) = (url.clone(), body.clone());
+            async move {
+                let got = client().post(url).body(body).send().await.unwrap();
+                (got.status().as_u16(), got.text().await.unwrap())
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(!seventeenth.is_finished(), "{kind}: it waits");
+
+        // A key in the harness's own format is not held back by them.
+        let native = tokio::time::timeout(
+            Duration::from_secs(5),
+            post(&r, "/v1/messages", r#"{"model":"team:m","messages":[]}"#),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{kind}: the native request waited"));
+        assert_eq!(native.status(), 200, "{kind}");
+
+        // One of the held ones goes away: the 17th is answered.
+        drop(held.pop());
+        let (status, text) = tokio::time::timeout(Duration::from_secs(10), seventeenth)
+            .await
+            .unwrap_or_else(|_| panic!("{kind}: still waiting"))
+            .unwrap();
+        assert_eq!(status, 200, "{kind}: {text}");
+        assert!(text.contains("Reading it."), "{kind}: {text}");
+        drop(held);
+    }
+}
+
 // ---------------------------------------------------------------- crafted input
 
 #[tokio::test]

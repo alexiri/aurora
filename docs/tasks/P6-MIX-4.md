@@ -318,17 +318,39 @@ case now expects the chat-only key as a fourth, `translated` group.
   Messages sources lose `metadata`, `diagnostics`, the billing block and the other Anthropic-only members whether or
   not the first-party switch is on, after C-1212's clean-up, so a duplicated member is still 400. The target path is a
   constant per (format, ask), never the harness's; anything else is 404 with nothing sent. Proofs: the coverage row.
-- **Bounds and panics.** The 16-bodies semaphore still holds a translated request until the answer's head; the body is
-  now also parsed to a `Value` (several times its size), the largest new memory cost: **worth a look** (16 × 32 MiB of
-  tiny values). Deep nesting is refused by `serde_json`'s recursion limit; crafted bodies, answers and streams in all
-  six pairs leave the router serving. A panic inside the crate is caught, **but Rust's panic hook still prints its
-  message to the sandbox's stderr**, and such a message could quote content: not suppressed.
+- **Bounds and panics** (as after the review, below). The 16-bodies semaphore still holds a translated request until
+  the answer's head; the body is now also parsed to a `Value` (several times its size). Successful translated answers
+  have 16 places of their own. What is and is not bounded is in `17`, *Translated models*. Deep nesting is refused by
+  `serde_json`'s recursion limit; crafted bodies, answers and streams in all six pairs leave the router serving. A
+  panic inside the crate is caught and its message printed nowhere.
 - A stream unreadable from its first byte ends as a dropped connection (no response head): the harness retries it.
 - **The `preserve_order` audit is the part to check hardest**, the policy condition first. Anything that compares JSON
   as text through `format!("{value}")` would not show in the compiler probe (it is `Display`, not `to_string`); a search
   of the policy, SQL-class, gateway, hook-host and registry crates found only messages.
 - Residuals in `17`: a request without a limit gets `max_tokens: 64000` on a Messages endpoint (a model with a lower
   limit refuses it; Codex sends none).
+
+### The Opus security review (2026-11-29): merge-ready, no blockers; three small things, done
+The reviewer checked the `preserve_order` audit independently: `canonical_json` writes the old bytes, so nothing
+stored changes; the `body_json` bypass was made by the flip and its fix is complete.
+
+1. **Answer-side memory (should-fix).** The place of a request was given back at the answer's head, and translated
+   answers were then read, parsed and kept (a stream's buffers too) with no limit on how many at once. Now a router
+   has **16 places for successful translated answers**, apart from the 16 for request bodies, taken after the
+   request's place is given back (so nothing waits holding one, and long translated streams hold back no other key)
+   and before a byte of the answer is read. The place lives in the answer's body: a whole answer's is given back once
+   the connection has taken it, a stream's when it ends or the harness goes away. Errors (64 KiB) take none.
+   `only_so_many_translated_answers_are_read_at_once_and_the_next_one_waits`, whole and streamed: the 17th waits, a
+   native route answers meanwhile, and the 17th goes on when one holder leaves. `17` now says what is bounded and what
+   is not; the one thing with no byte bound is what the crate keeps of a stream, which grows with the answer.
+2. **The module comment** said the crate was vendored in `third_party/`: corrected.
+3. **A panic's message (note).** A panic hook, installed once in front of the process's own, says nothing for a panic
+   on a thread inside a translation call and hands every other panic on; only "a translation stopped unexpectedly" is
+   logged. `translate::tests::a_panic_inside_a_call_is_told_to_nobody_and_any_other_still_is`.
+
+Both tests were seen failing first (the 17th did not wait; the hook heard `CANARY-content`). Tests: supervisor
+`router::` and `it` `router_turns` 77/77; `translation_cases` with the four pinned binaries and the final checks as
+listed in the commit; clippy for the supervisor, `cargo fmt --all --check` and `guards/run-all.sh` exit 0.
 
 ### Left
 - **Administration › LLM and the AI-key form still say "No enabled harness speaks this API. Put a LiteLLM endpoint in

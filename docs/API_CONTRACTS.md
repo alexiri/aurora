@@ -4010,6 +4010,8 @@ listing).
       message cut to 1 KiB and the names to 128 bytes; at most 64 KiB is read. An error inside a stream is written in
       the harness's format with the same three. A stream that ends without its format's own end is broken off, never
       closed as a finished answer.
+    - **At once.** A router reads at most 16 successful translated answers at once (`17`, *Translated models*, says
+      what that bounds); the next waits, unread, not refused. It is a limit apart from the 16 request bodies.
     - `classify` gained `server_error`, `server_is_overloaded`, `billing_hard_limit_reached` and `budget_exceeded`
       (it never depended on the provider). Claude Code keeps only an error's message, so through it a spent quota is
       `provider_quota` when the service's words say so (OpenAI's do), as with a native endpoint.

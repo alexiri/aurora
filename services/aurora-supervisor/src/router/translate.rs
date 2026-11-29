@@ -3,15 +3,18 @@
 //! and the answer, whole or streamed, comes back in the harness's. The gateway sees an ordinary
 //! request of that format.
 //!
-//! **The only module that calls `switchyard-translation`** (pinned exactly, vendored in
-//! `third_party/`). Every call goes through [`call`]: the crate logs raw stream events, so its
-//! calls run with no logger at all, and a panic in it ends that request, not the router. An error
-//! of the crate can quote the request or the answer, so none is ever logged or sent on.
+//! **The only module that calls `switchyard-translation`** (from crates.io, pinned exactly; it
+//! needs `serde_json`'s `preserve_order`, D-530). Every call goes through [`call`]: the crate logs
+//! raw stream events, so its calls run with no logger at all; a panic in it ends that request, not
+//! the router, and its message is printed nowhere. An error or a panic of the crate can quote the
+//! request or the answer, so none is ever logged or sent on.
 //!
 //! What the crate does not do is here: the paths and headers, the error bodies, the model list,
 //! the framing of a stream, and refusing to make a stream that stopped short look finished.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Once;
 
 use aurora_core::llm_classify::{LlmErrorClass, classify};
 use hyper::header::{self, HeaderMap, HeaderValue};
@@ -130,11 +133,39 @@ pub enum Untranslatable {
     Failed(Vec<u8>),
 }
 
-/// One call into the crate, with no logger and a panic caught. `None` for a panic.
+thread_local! {
+    /// Set while this thread is inside [`call`].
+    static IN_A_CALL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Puts a panic hook in front of the process's own, once: it says nothing for a panic inside a
+/// [`call`], and hands every other one on. (The hook runs on the panicking thread, before the
+/// panic is caught.)
+fn quiet_panics_in_calls() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let others = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !IN_A_CALL.get() {
+                others(info);
+            }
+        }));
+    });
+}
+
+/// One call into the crate: no logger, a panic caught and its message printed nowhere. `None` for
+/// a panic, of which only the fact is logged.
 fn call<T>(f: impl FnOnce() -> T) -> Option<T> {
-    tracing::dispatcher::with_default(&tracing::Dispatch::none(), || {
+    quiet_panics_in_calls();
+    let before = IN_A_CALL.replace(true);
+    let out = tracing::dispatcher::with_default(&tracing::Dispatch::none(), || {
         catch_unwind(AssertUnwindSafe(f)).ok()
-    })
+    });
+    IN_A_CALL.set(before);
+    if out.is_none() {
+        tracing::warn!("a translation stopped unexpectedly");
+    }
+    out
 }
 
 fn policy() -> TranslationPolicy {
@@ -667,5 +698,37 @@ impl Stream {
         out.extend_from_slice(b"data: ");
         out.extend_from_slice(event.to_string().as_bytes());
         out.extend_from_slice(b"\n\n");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// A panic's message can quote what was being translated, and Rust prints it before the panic
+    /// is caught: inside a call nothing is told it. Every other panic is reported as before. (The
+    /// test runner gives each test its own process, so the process's panic hook is this one's.)
+    #[test]
+    fn a_panic_inside_a_call_is_told_to_nobody_and_any_other_still_is() {
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let heard = said.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            heard.lock().unwrap().push(info.to_string());
+        }));
+        let inside = call(|| -> u8 { panic!("CANARY-content") });
+        let after = catch_unwind(|| panic!("another-panic"));
+        let fine = call(|| 7);
+        let still = catch_unwind(|| panic!("a-third-panic"));
+        drop(std::panic::take_hook());
+        assert!(inside.is_none() && after.is_err() && still.is_err());
+        assert_eq!(fine, Some(7));
+        let said = said.lock().unwrap().join("\n");
+        assert!(!said.contains("CANARY"), "{said}");
+        for other in ["another-panic", "a-third-panic"] {
+            assert!(said.contains(other), "{said}");
+        }
     }
 }

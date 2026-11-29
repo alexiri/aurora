@@ -163,7 +163,8 @@ As built (C-1214 *As built*): the supervisor reports `model_translation`; `route
 that calls the crate. The crate is **pinned exactly, `switchyard-translation = "=0.4.0"`, in
 `services/aurora-supervisor/Cargo.toml` only, and upgraded only by a brief** (its API moves between minor versions;
 `docs/ops/dependencies.md`, like the harness pins). It logs raw stream events at TRACE and its errors can quote
-content, so every call runs with no logger, catches a panic, and passes no error of the crate on. It needs
+content, so every call runs with no logger, catches a panic without printing its message, and passes no error of the
+crate on. At most 16 successful translated answers are read at once (`17`, *Translated models*). It needs
 `serde_json`'s `preserve_order`, which is on for the whole workspace (D-530): a translated tool's schema and a call's
 arguments keep the order the harness wrote.
 
