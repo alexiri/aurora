@@ -218,6 +218,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/memories/search", &["get"]),
     ("/agents/{agent}/model-readiness", &["get"]),
     ("/agents/{agent}/models", &["get"]),
+    ("/agents/{agent}/models/by-key", &["get"]),
     ("/agents/{agent}/peer-tasks", &["get"]),
     ("/agents/{agent}/presence-options", &["get"]),
     ("/agents/{agent}/presences", &["get", "post"]),
