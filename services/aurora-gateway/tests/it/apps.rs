@@ -207,7 +207,10 @@ struct Capture(Arc<Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>>);
 
 #[async_trait]
 impl LogWriter for Capture {
-    async fn write(&self, rows: &[aurora_db::repo::gateway::RequestLogRow]) -> Result<(), String> {
+    async fn write(
+        &self,
+        rows: &[aurora_db::repo::gateway::RequestLogRow],
+    ) -> Result<(), aurora_gateway::reqlog::WriteError> {
         self.0.lock().unwrap().extend_from_slice(rows);
         Ok(())
     }
@@ -2285,6 +2288,73 @@ async fn grafana_full_grant_blocks_untooled_proxy_requests() {
         );
         assert!(!r.body.contains("GLSATOKEN"), "{method} {p}: {}", r.body);
     }
+}
+
+/// (FIX-308) The shipped grafana package's body check and query refusal each log their own
+/// decision, as does an untooled request, and the database accepts those rows.
+#[tokio::test]
+async fn grafana_tool_refusals_are_logged_and_the_database_accepts_the_rows() {
+    let path = format!(
+        "{}/../../plugins/builtin/grafana/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    m.apps[0].agent = None;
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    let inst = Uuid::now_v7();
+    let (env, ..) = start(
+        snap,
+        &[("g1", r#"{"access_token":"GLSATOKEN"}"#)],
+        move |w| {
+            let mut c = conn(w, "grafana", "g1", None);
+            c.instance_id = Some(inst);
+            let mut r = granted(c)(w);
+            r.instances
+                .push(instance_row_at(inst, "grafana", "localhost", None));
+            r
+        },
+    )
+    .await;
+    for (method, p, code) in [
+        (
+            "POST",
+            "/api/v1/provisioning/alert-rules",
+            "tool_body_refused",
+        ),
+        (
+            "GET",
+            "/api/v1/provisioning/contact-points?decrypt=true",
+            "tool_query_refused",
+        ),
+        ("DELETE", "/api/dashboards/uid/abc", "blocked_by_policy"),
+    ] {
+        let r = send_host(&env, method, "localhost", p).await;
+        assert_eq!(r.status, 403, "{method} {p}: {}", r.body);
+        assert_eq!(r.code(), code, "{method} {p}");
+    }
+    env.log.flush().await;
+    let rows = env.rows.lock().unwrap().clone();
+    let decisions: Vec<String> = rows.iter().map(|r| r.decision.to_string()).collect();
+    assert_eq!(
+        decisions,
+        [
+            "tool_body_refused",
+            "tool_query_refused",
+            "app_untooled_blocked"
+        ]
+    );
+    let (_db, pool) = aurora_testkit::TestDb::with_pool().await;
+    aurora_db::repo::gateway::insert_request_log(&pool, &rows)
+        .await
+        .expect("the database accepts every refusal row");
 }
 
 /// (FIX-273, D-504, SEC-168) The shipped microsoft-365 package, compiled as the API does: under a

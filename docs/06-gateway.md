@@ -908,7 +908,7 @@ minted.
       endpoint has a key-origin rule, the account the provider reports in the
       response headers must comply; otherwise the response is replaced with
       403 `llm_key_wrong_organization` and the secret is marked.
-15. **Telemetry.** Append a request-log row to the in-memory batch; update
+15. **Telemetry.** Append a request-log row (with its decision, *Telemetry*) to the in-memory batch; update
     metrics; update `last_used_at` churn columns at most once per minute per
     credential.
 
@@ -1216,7 +1216,9 @@ through reconnect, resubscribe and flush.
   `aurora_gateway_degraded_requests_total{outcome="served_from_cache"|"refused", reason}`,
   `aurora_gateway_listener_reconnects_total`,
   `aurora_gateway_cache_flush_total{reason="listener_reconnect"|"invalidate_all"}`,
-  `aurora_gateway_request_log_buffered`, `aurora_gateway_request_log_dropped_total`.
+  `aurora_gateway_request_log_buffered`, `aurora_gateway_request_log_dropped_total`,
+  (FIX-308) `aurora_gateway_request_log_rejected_total{decision}` (rows the database
+  refuses, *Telemetry*; any increase is lost audit).
   A transition logs one structured line (`gateway.state_change`, from, to,
   reason). Alert guidance: `15 §Observability`.
 
@@ -1301,10 +1303,33 @@ apply only to what the trait changes:
 
 ## Telemetry
 
-- Request log: in-memory batch flushed every `REQUEST_LOG_FLUSH` via `COPY`;
-  on flush failure the batch is retried once, then dropped with a metric (never
-  blocks requests); (phase 3, RFE-014) during a database outage rows are
-  buffered up to `REQUEST_LOG_OUTAGE_BUFFER` instead and flushed on recovery. Never records secret values, bodies or raw query strings.
+- Request log: in-memory batch flushed every `REQUEST_LOG_FLUSH` (or at
+  `REQUEST_LOG_FLUSH_ROWS` rows) in multi-row inserts of up to 1,000 rows (never
+  blocks requests). Rows wait in a buffer of up to `REQUEST_LOG_OUTAGE_BUFFER`
+  (phase 3, RFE-014: also through a database outage; beyond it the oldest are
+  dropped and counted). Never records secret values, bodies or raw query strings.
+  - (FIX-308) **A failed insert.** SQLSTATE class `23` (integrity constraint) or
+    `22` (data exception) means the database refuses the rows themselves, and no
+    retry changes that: the gateway halves the batch until each refused row stands
+    alone, saves every other row, and drops only the refused ones. Each is counted
+    in `aurora_gateway_request_log_rejected_total{decision}`; each flush that
+    drops any logs one `error!` with the decisions, their counts and the
+    violation kind or SQLSTATE and constraint, never a value of a row (nor the
+    server's message, which can quote one). Any other error (connection, pool,
+    permission, schema, server) puts the rows not yet written back, in order, for
+    the next flush. A NUL, which Postgres stores in no `text`, is replaced by
+    U+FFFD when a row is recorded: some values are the agent's.
+  - (FIX-308) **Bounds.** When a row is recorded, the values a request chooses are
+    cut between two characters and the rest of their memory is released: `path` to
+    2048 bytes, `host` to 255, `method` to 16, `llm_model` to 200. The model is the
+    body's `model`, which can be as long as the body the gateway buffers: unbounded,
+    buffered rows can hold gigabytes, and an insert past Postgres's message limit
+    loses the connection, which is retried for ever. The cuts apply to the log only,
+    never to the decision.
+  - (FIX-308) **Decisions.** `request_log.decision` takes only the values of the
+    one list, `RequestDecision` in `aurora-db`; the gateway cannot record another.
+    A new one needs a variant there and a migration that adds it to the CHECK
+    (`03 §request_log`); a test compares the two.
 - Metrics (Prometheus; phase 3, RFE-014 adds the state and degraded-mode series listed under *Operation during a Postgres outage*): requests by lane/decision/status, upstream latency
   histogram, holds pending, cache hit ratios, refresh/mint outcomes, snapshot
   hash info gauge.

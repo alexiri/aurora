@@ -132,7 +132,10 @@ pub struct Capture(pub Mutex<Vec<aurora_db::repo::gateway::RequestLogRow>>);
 
 #[async_trait::async_trait]
 impl aurora_gateway::reqlog::LogWriter for Capture {
-    async fn write(&self, rows: &[aurora_db::repo::gateway::RequestLogRow]) -> Result<(), String> {
+    async fn write(
+        &self,
+        rows: &[aurora_db::repo::gateway::RequestLogRow],
+    ) -> Result<(), aurora_gateway::reqlog::WriteError> {
         self.0.lock().unwrap().extend_from_slice(rows);
         Ok(())
     }

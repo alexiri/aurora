@@ -284,6 +284,7 @@ async fn refusals_by_policy_are_left_out() {
         ("eval_read_only", Some("eval_read_only")),
         ("guard_refused", None),
         ("error", Some("read_only_connection")),
+        ("app_untooled_blocked", Some("blocked_by_policy")),
     ]
     .into_iter()
     .enumerate()
