@@ -56,13 +56,15 @@ first; if `000303` is taken, take the next free number and update PROGRESS, `03`
 rows into `§agents` and `§turns` and regenerate the fixture (`python3 scripts/extract-schema.py`).
 
 ### 2. Protocol (`aurora-protocol::runner`)
-`ModelChoice.routes`, `default_secret_id`, `subagent_model` (C-1208), all `Option` with `skip_serializing_if`, so an
-older supervisor ignores them. A `ModelRoute` type. Regenerate the JSON schemas the crate exports. P6-MIX-2 consumes
+`ModelChoice.routes` and `default_secret_id` (C-1208), both `Option` with `skip_serializing_if`, so an older supervisor
+ignores them. A `ModelRoute` type. Regenerate the JSON schemas the crate exports. P6-MIX-2 consumes
 them; you only send them.
 
 ### 3. Save (C-1207)
-- `ModelRoles` v2 and `ModelLevel` in `agents/dto.rs`; `subagent_model` accepts `custom`. A v1 body is 422
-  `model_roles_invalid` (not a serde 400: read the body as a value first if `deny_unknown_fields` gets in the way).
+- `ModelRoles` v2 (`large`, `medium`, `small` only) and `ModelLevel` in `agents/dto.rs`. `subagent_model` is
+  unchanged: subagents point at a size and so use that size's key (D-528(c)); there is no subagent level. A v1 body or
+  a `subagent` member is 422 `model_roles_invalid` (not a serde 400: read the body as a value first if
+  `deny_unknown_fields` gets in the way).
 - Replace `check_roles` with a level check that calls the **same** usability function readiness uses (one function,
   `key_reason`, never a copy): granted, usable, dialect, pattern, allow-list and static list of that key's endpoint, the
   collision against the default key's known ids. Every 422 of C-1207 with its `field`.
@@ -70,25 +72,40 @@ them; you only send them.
   default when the same PATCH changes the model.
 
 ### 4. Resolution and routes (C-1208)
-- In `model.rs`: per level, the agent's level, else (sizes only) the endpoint role on the default key, else none. The drop
-  rule with its reasons; the stored value after the drop (and `subagent_model` back to `inherit`) through the existing
-  write-back in `dispatch.rs`.
+- In `model.rs`: per level, the agent's level, else the endpoint role on the default key, else none. The drop rule with
+  its reasons; the stored value after the drop through the existing write-back in `dispatch.rs`. `subagent_role`
+  resolves as today, whichever key its size is on.
 - Prefixes: one pure function `prefixes(keys_in_dispatch_order, default_known_ids) -> Map<secret_id, prefix>`, unit-tested
   against C-1208's rules.
 - Routes: one per other key with a used level, `models` = its level models then its allowed listing (reuse the model
   cache; extend it from `litellm` to the providers `secrets::models()` lists, keyed the same way), at most
   `MODEL_ROUTES_MAX` / `MODEL_ROUTE_MODELS_MAX`. `base_url` and `client_env` exactly as `choice()` computes them for that
   key's endpoint (factor `choice()` so both use it).
-- Sent only when the harness maps roles and the conversation's boot reported `model_router`; otherwise the other-key
-  levels are left out of the turn with the notice of C-1208 and nothing is dropped.
-- `harness.env` (the terminal, C-881/C-1015): default-key levels only.
-- `turns.model_basis` gains `routes` and `subagent`; `roles` hold harness ids.
-- The eval fingerprint (C-883, `evals/fingerprint.rs`) and the Models line (C-884, `hosted/home.rs` ~160–207) use harness
-  ids. The Models line is agent-facing: it names ids only, no key, endpoint, document, section or decision id (D-483).
+- **One path (D-528(d))**: `default_secret_id` on **every** turn whose conversation's boot reported `model_router`,
+  whatever the harness and however many keys (single-key agents, `codex` and `pi` included): that is what makes the
+  supervisor run the router. `routes` only when a level uses another key and the harness maps roles. To a boot without
+  `model_router`, neither field; the other-key levels are left out of the turn with the notice of C-1208 and nothing is
+  dropped. A Bedrock or Vertex default gets neither.
+- `harness.env` (the terminal, C-881/C-1015): default-key levels only; the terminal stays on the direct path.
+- `turns.model_basis` gains `routes` and `routed`; `roles` hold harness ids.
+- The eval fingerprint (C-883, `evals/fingerprint.rs`) takes `{ model, key }` per size (real id, the key's name for
+  another key) because people read it. The Models line (C-884, `hosted/home.rs` ~160–207) uses harness ids because the
+  agent reads it: it names ids only, no key, endpoint, document, section or decision id (D-483).
 
 ### 5. Readiness (C-1209)
-`RoleView` and `DefaultModel` gain the C-1209 fields; the `subagent` view; `roles_dropped_reasons`. The route and the
-dispatcher stay one function.
+`RoleView` and `DefaultModel` gain the C-1209 fields and `roles_dropped_reasons`. The route and the dispatcher stay one
+function.
+
+### 5a. Transparent to people (D-528(p))
+The owner: "the user can select different models from different keys for large, medium, small. Transparently. Everything
+goes through the router, and the user doesn't even realize the router is there." So:
+- no message, notice, audit summary or response text this lane writes names the router; errors and notices speak of
+  sizes, keys and models (the 422 messages of C-1207, the drop and restart notices of C-1208: "<Size> (<model> from <key
+  name>) …");
+- a prefixed id never reaches a person: `turns.usage`, the turn views and every usage route carry real ids
+  (`by_model[].secret_id` lets a view name the key); only agent-facing text (the Models line, `ModelChoice`) has
+  harness ids;
+- a test greps the user-facing strings of `domains/hosted` and `domains/agents` for "router" (case-insensitive).
 
 ### 6. The grouped listing (C-1210)
 `GET /v1/agents/{agent}/models/by-key` in `hosted/routes.rs`, `can_own`, OpenAPI (`utoipa`). Network reads (listings) run
@@ -121,8 +138,10 @@ Write each test before the code and see it fail. `18 §Model sizes from several 
 - a claimed usage entry `other:<id>` for a prefix not in the basis, and one whose model is outside that key's allowed set,
   are folded with `unverified_models`; a key renamed after the turn still maps by the stored prefix;
 - the migration takes the workspace key, then the oldest, and nulls a row with no key;
-- readiness equals the dispatcher's choice for a mixed agent; routes absent for `codex`, `pi` and a boot without
-  `model_router`.
+- readiness equals the dispatcher's choice for a mixed agent;
+- `default_secret_id` is on every turn to a boot with `model_router`, a single-key agent and `codex`/`pi` included, and
+  on no turn to a boot without it; routes absent for `codex`, `pi` and a single-key agent;
+- **Transparent**: the "router" grep; no prefixed id in `turns.usage`, the turn views or the usage routes.
 
 ## Tests move with the change
 - Every test, fixture or snapshot that sees `ModelRoles`, `ModelChoice`, `ModelReadiness`, the eval fingerprint, the
@@ -141,8 +160,10 @@ Security review with an Opus reviewer before merge, against SEC-182 (1), (3), (4
 - The listing route is `can_own` and lists only the agent's own granted keys.
 
 ## Placement
-- **First of the four**, size **L**. One Sonnet lane (`rust-developer`).
-- **Depends on**: this spec batch merged. The owner moved P6-MODELMIX ahead of P6-WARMPOOL (D-528(a)).
+- **First of the four, and next to place**, size **L**. One Sonnet lane (`rust-developer`), **alongside the P6-FRICTION
+  lanes** (owner, 2026-11-29, D-528(q)): it shares no source files with P6-FRIC-1A..4; the regenerated `web/openapi.json`
+  and `schema.d.ts` are re-generated at merge as usual.
+- **Depends on**: this spec batch merged (done). The owner moved P6-MODELMIX ahead of P6-WARMPOOL (D-528(a)).
 - **Owns**: migration `000303` and its `03` rows; `aurora-protocol::runner` (`ModelChoice` additions) and its schemas;
   `services/aurora-api/src/domains/{hosted/model.rs, hosted/dispatch.rs, hosted/reports.rs (usage), hosted/routes.rs,
   hosted/dto.rs, hosted/home.rs (Models line), agents/**, evals/fingerprint.rs}`; `crates/aurora-db/src/repo/{hosted.rs,
