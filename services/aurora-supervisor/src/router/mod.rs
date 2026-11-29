@@ -29,7 +29,7 @@ use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
@@ -40,6 +40,9 @@ pub use table::{Render, Selected, Table, TableError, Target, direct_choice};
 const CONNECTION_HEADER: &str = "x-aurora-connection-id";
 /// The only time limit: a model may think for as long as it likes.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many request bodies one router holds at once: each is read whole, up to
+/// `MODEL_ROUTER_BODY_MAX`. The next request waits, unread, until one has been answered.
+const BODIES_AT_ONCE: usize = 16;
 const REQUESTS_METRIC: &str = "aurora_supervisor_model_router_requests_total";
 
 /// What every session's router is started with.
@@ -76,6 +79,8 @@ pub enum StartError {
 struct Shared {
     table: RwLock<Arc<Table>>,
     client: reqwest::Client,
+    /// One place for each request body in flight ([`BODIES_AT_ONCE`]).
+    bodies: Semaphore,
 }
 
 /// A running router. Dropping it closes the listener and every connection.
@@ -145,6 +150,7 @@ impl ModelRouter {
         let shared = Arc::new(Shared {
             table: RwLock::new(Arc::new(table)),
             client: client(proxy_url, ca)?,
+            bodies: Semaphore::new(BODIES_AT_ONCE),
         });
         // A port that is certainly taken stands in for a bind that fails.
         let _taken;
@@ -468,6 +474,9 @@ impl Shared {
         };
         let has_body = parts.headers.contains_key(header::CONTENT_LENGTH)
             || parts.headers.contains_key(header::TRANSFER_ENCODING);
+        // Waited for before the body is read, and kept until the request has been answered (its
+        // body is sent by then). Never closed, so there is no error to see.
+        let place = self.bodies.acquire().await.ok();
         let mut sent = read_body(incoming).await.map_err(|e| (e, DEFAULT))?;
         let (model, span) = match body::find_model(&sent) {
             body::Found::Model { value, span } => (Some(value), Some(span)),
@@ -483,7 +492,7 @@ impl Shared {
         let route = if restore.is_some() { "other" } else { DEFAULT };
         let clean = selected.target.not_anthropic;
         let mut edits = if clean {
-            first_party::body_edits(&sent)
+            first_party::body_edits(&sent).map_err(|_| (Refusal::Invalid, route))?
         } else {
             Vec::new()
         };
@@ -491,7 +500,7 @@ impl Shared {
             edits.push(body::string_at(span, &restore.real));
         }
         if !edits.is_empty() {
-            sent = body::apply(&sent, edits);
+            sent = body::apply(&sent, edits).ok_or((Refusal::Invalid, route))?;
         }
         let url = join(&selected.target.base, &path).ok_or((Refusal::Invalid, route))?;
         let mut headers =
@@ -513,6 +522,8 @@ impl Shared {
             );
             (Refusal::Unreachable, route)
         })?;
+        // The answer's stream, which may run for long, holds no place.
+        drop(place);
 
         let status = response.status();
         let mut headers = response.headers().clone();

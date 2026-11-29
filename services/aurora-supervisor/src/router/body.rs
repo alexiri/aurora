@@ -80,21 +80,25 @@ pub(super) fn string_at(span: Range<usize>, value: &str) -> Edit {
     (span, new.into_bytes())
 }
 
-/// `body` with every edit made; their spans do not overlap.
-pub(super) fn apply(body: &[u8], mut edits: Vec<Edit>) -> Vec<u8> {
+/// `body` with every edit made, or `None`, and nothing made, if two spans overlap or one is not
+/// within it.
+pub(super) fn apply(body: &[u8], mut edits: Vec<Edit>) -> Option<Vec<u8>> {
     edits.sort_by_key(|(span, _)| span.start);
     let mut out = Vec::with_capacity(body.len());
     let mut at = 0;
     for (span, new) in edits {
-        out.extend_from_slice(&body[at..span.start]);
+        out.extend_from_slice(body.get(at..span.start)?);
         out.extend_from_slice(&new);
+        if span.end < span.start {
+            return None;
+        }
         at = span.end;
     }
-    out.extend_from_slice(&body[at..]);
-    out
+    out.extend_from_slice(body.get(at..)?);
+    Some(out)
 }
 
 /// `body` with the bytes at `span` replaced by the JSON string of `value`.
 pub fn replace(body: &[u8], span: Range<usize>, value: &str) -> Vec<u8> {
-    apply(body, vec![string_at(span, value)])
+    apply(body, vec![string_at(span, value)]).unwrap_or_else(|| body.to_vec())
 }

@@ -599,6 +599,87 @@ async fn the_billing_blocks_own_attributes_stay_with_anthropic() {
     }
 }
 
+/// No account id reaches another provider, whatever the CLI put in `metadata.user_id` (a string
+/// that holds JSON): claude-code fills `account_uuid` when it is signed in to an account.
+#[tokio::test]
+async fn another_provider_is_told_no_account_id() {
+    let sent = r#"{"model":"MODEL","metadata":{"user_id":"{\"device_id\":\"d\",\"account_uuid\":\"aaaaaaaa-1111\",\"session_id\":\"s\"}"},"n":1}"#;
+    let blank = r#"{"model":"claude-x","metadata":{"user_id":"{\"device_id\":\"d\",\"account_uuid\":\"\",\"session_id\":\"s\"}"},"n":1}"#;
+    assert_eq!(other_body(sent).await, blank);
+    // As the CLI sends it with no account, and ids that are not its JSON: untouched.
+    for as_is in [
+        r#"{"model":"MODEL","metadata":{"user_id":"{\"device_id\":\"d\",\"account_uuid\":\"\",\"session_id\":\"s\"}"}}"#,
+        r#"{"model":"MODEL","metadata":{"user_id":"someone"}}"#,
+        r#"{"model":"MODEL","metadata":{}}"#,
+    ] {
+        assert_eq!(other_body(as_is).await, as_is.replace("MODEL", "claude-x"));
+    }
+}
+
+/// A member the clean-up edits, written twice, is not the router's to read either way: one copy
+/// could pass unedited. Refused as two `model` members are, on a key that needs the clean-up.
+#[tokio::test]
+async fn a_member_the_clean_up_edits_written_twice_is_refused_for_another_provider() {
+    let twice = [
+        r#"{"diagnostics":1,"diagnostics":2,"model":"MODEL"}"#,
+        r#"{"model":"MODEL","diagnostics":1,"diagnostics":2}"#,
+        r#"{"model":"MODEL","cache_control":{},"cache_control":{"scope":"global"}}"#,
+        r#"{"model":"MODEL","system":[],"system":[]}"#,
+        r#"{"model":"MODEL","tools":[],"tools":[]}"#,
+        r#"{"model":"MODEL","messages":[],"messages":[]}"#,
+        r#"{"model":"MODEL","metadata":{},"metadata":{}}"#,
+        r#"{"model":"MODEL","metadata":{"user_id":"a","user_id":"b"}}"#,
+        r#"{"model":"MODEL","metadata":{"user_id":"{\"account_uuid\":\"\",\"account_uuid\":\"x\"}"}}"#,
+        r#"{"model":"MODEL","system":[{"type":"text","text":"a","cache_control":{},"cache_control":{"scope":"global"}}]}"#,
+        r#"{"model":"MODEL","system":[{"type":"text","text":"a","text":"b"}]}"#,
+        r#"{"model":"MODEL","tools":[{"name":"t","cache_control":{},"cache_control":{}}]}"#,
+        r#"{"model":"MODEL","messages":[{"role":"user","content":[],"content":[]}]}"#,
+        r#"{"model":"MODEL","messages":[{"content":[{"type":"tool_result","type":"text"}]}]}"#,
+        r#"{"model":"MODEL","messages":[{"content":[{"type":"tool_result","content":[],"content":[]}]}]}"#,
+        r#"{"model":"MODEL","messages":[{"content":[{"type":"tool_result","content":[{"cache_control":{},"cache_control":{}}]}]}]}"#,
+    ];
+    let (r, p) = start_first_party(&anthropic_and_another()).await;
+    for body in twice {
+        let got = client()
+            .post(format!("{}/v1/messages", r.url()))
+            .body(body.replace("MODEL", "other:claude-x"))
+            .send()
+            .await
+            .expect("an answer, not a dropped connection");
+        assert_eq!(got.status(), 400, "{body}");
+        assert!(got.text().await.unwrap().contains("invalid_request"));
+    }
+    assert!(p.requests().is_empty(), "{:?}", p.requests());
+    // Anthropic's key gets the body as it came: nothing of it is edited.
+    post(&r, "/v1/messages", &twice[0].replace("MODEL", "claude-x")).await;
+    assert_eq!(p.requests().len(), 1);
+}
+
+#[test]
+fn overlapping_edits_are_refused_and_never_made() {
+    use super::body::apply;
+    assert_eq!(
+        apply(
+            b"abcdef",
+            vec![(3..4, b"D".to_vec()), (0..1, b"A".to_vec())]
+        ),
+        Some(b"AbcDef".to_vec())
+    );
+    // Touching is not overlapping.
+    assert_eq!(
+        apply(b"abcdef", vec![(0..2, vec![]), (2..4, vec![])]),
+        Some(b"ef".to_vec())
+    );
+    for edits in [
+        vec![(1..4, vec![]), (2..6, vec![])],
+        vec![(1..4, vec![]), (1..4, vec![])],
+        vec![(0..6, vec![]), (2..3, vec![])],
+        vec![(4..9, vec![])],
+    ] {
+        assert_eq!(apply(b"abcdef", edits.clone()), None, "{edits:?}");
+    }
+}
+
 /// With no Anthropic key behind it, or a harness that was not told it talks to Anthropic, nothing
 /// is taken out: a request passes as it came.
 #[tokio::test]
@@ -1053,6 +1134,66 @@ async fn a_client_that_goes_away_cancels_the_upstream_request() {
         }
         assert_eq!(p.dropped.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
+}
+
+/// Each request body is held whole in memory: only so many at once. The next one waits its turn,
+/// unread, and is neither refused nor dropped.
+#[tokio::test]
+async fn only_so_many_request_bodies_are_in_flight_and_the_next_one_waits() {
+    const AT_ONCE: usize = 16;
+    let (r, p) = start(&two_keys("openai_chat")).await;
+    // The upstream takes each request and never answers it.
+    p.set(Reply {
+        headers: vec![],
+        chunks: vec![],
+        stall: true,
+        status: 200,
+    });
+    let body = "{}";
+    let request = format!(
+        "POST /v1/x HTTP/1.1\r\nHost: l\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let send = |n: usize| {
+        let (addr, request) = (r.addr, request.clone());
+        async move {
+            let mut open = Vec::new();
+            for _ in 0..n {
+                let mut s = TcpStream::connect(addr).await.unwrap();
+                s.write_all(request.as_bytes()).await.unwrap();
+                open.push(s);
+            }
+            open
+        }
+    };
+    let reach = |n: usize| {
+        let p = p.clone();
+        async move {
+            for _ in 0..500 {
+                if p.requests().len() >= n {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            p.requests().len()
+        }
+    };
+    // Every place taken, then three more.
+    let holding = send(AT_ONCE).await;
+    assert_eq!(reach(AT_ONCE).await, AT_ONCE);
+    let mut waiting = send(3).await;
+    assert_eq!(reach(AT_ONCE + 1).await, AT_ONCE, "the rest wait");
+    // Nothing was said to the ones waiting.
+    let mut byte = [0u8; 1];
+    for s in &mut waiting {
+        let read = tokio::time::timeout(Duration::from_millis(20), s.read(&mut byte)).await;
+        assert!(read.is_err(), "no refusal, no close");
+    }
+    // Clients going away free their places, and the waiting ones go on.
+    drop(holding);
+    assert_eq!(reach(AT_ONCE + 3).await, AT_ONCE + 3);
+    drop(waiting);
 }
 
 #[tokio::test]

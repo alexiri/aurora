@@ -6,6 +6,12 @@
 //! The lists are what claude-code 2.1.319 sends with that switch and not without it, found by
 //! comparing every request both ways. `tests/model_router_cases` holds them to the pinned CLI: a
 //! version bump that sends something new there fails it.
+//!
+//! One thing more is taken out whatever the switch makes of it: an account id. The CLI puts the id
+//! of the account it is signed in to into `metadata.user_id`; no other provider is told it.
+//!
+//! A member this reads or edits must be written once. With two, one could pass unedited, or the
+//! edits would cross: the request is refused, as one with two `model` members is.
 
 use std::ops::Range;
 
@@ -13,7 +19,7 @@ use hyper::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use super::body::{Edit, Members, span_in};
+use super::body::{Edit, Members, apply, span_in, string_at};
 
 /// The betas the CLI sends any endpoint. **Only these** go to another provider's key, so a beta
 /// this list does not know goes to Anthropic's alone. Without the switch the CLI leaves out
@@ -45,12 +51,25 @@ const ONLY_HEADERS: [&str; 6] = [
 
 /// The body member the CLI sends only to Anthropic's API (its prompt-cache diagnostics).
 const ONLY_MEMBER: &str = "diagnostics";
+/// The top-level members whose content or presence the clean-up changes.
+const EDITED: [&str; 6] = [
+    ONLY_MEMBER,
+    "cache_control",
+    "system",
+    "tools",
+    "messages",
+    "metadata",
+];
 
 /// The first system block of the CLI is a line about itself. To Anthropic's API it also carries
 /// values that change with every request, which another provider's prompt cache would pay for.
 const BILLING: &str = "x-anthropic-billing-header: ";
 /// What that line holds for any endpoint.
 const SHARED_BILLING: [&str; 3] = ["cc_version", "cc_entrypoint", "cc_is_subagent"];
+
+/// A member the clean-up reads or edits is written twice.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Twice;
 
 /// Drops the headers, and the betas, that are Anthropic's alone.
 pub(super) fn headers(headers: &mut HeaderMap) {
@@ -78,91 +97,122 @@ pub(super) fn headers(headers: &mut HeaderMap) {
     }
 }
 
+type List<'a> = [(std::borrow::Cow<'a, str>, &'a RawValue)];
+
+/// The one member `name`, if there is one.
+fn one<'a>(members: &List<'a>, name: &str) -> Result<Option<&'a RawValue>, Twice> {
+    let mut found = members.iter().filter(|(k, _)| k == name).map(|(_, v)| *v);
+    let first = found.next();
+    match found.next() {
+        None => Ok(first),
+        Some(_) => Err(Twice),
+    }
+}
+
+/// The one member `name` of `value`, if it is an object that has it.
+fn member<'a>(value: &'a RawValue, name: &str) -> Result<Option<&'a RawValue>, Twice> {
+    match serde_json::from_str::<Members<'a>>(value.get()) {
+        Ok(Members(members)) => one(&members, name),
+        Err(_) => Ok(None),
+    }
+}
+
+fn items(value: Option<&RawValue>) -> Vec<&RawValue> {
+    value
+        .and_then(|v| serde_json::from_str(v.get()).ok())
+        .unwrap_or_default()
+}
+
 /// The edits of a request body: the diagnostics member gone, every cache marker in its standard
-/// form (no `scope`), the billing line as any endpoint gets it. Only the places the Messages API
-/// defines are looked at: what a model or a tool wrote is data, whatever it looks like. A body that
-/// is no JSON object needs none.
-pub(super) fn body_edits(body: &[u8]) -> Vec<Edit> {
+/// form (no `scope`), the billing line as any endpoint gets it, no account id. Only the places the
+/// Messages API defines are looked at: what a model or a tool wrote is data, whatever it looks
+/// like. A body that is no JSON object needs none.
+pub(super) fn body_edits(body: &[u8]) -> Result<Vec<Edit>, Twice> {
     let mut edits = Vec::new();
     let Ok(Members(members)) = serde_json::from_slice::<Members<'_>>(body) else {
-        return edits;
+        return Ok(edits);
     };
+    for name in EDITED {
+        one(&members, name)?;
+    }
     for (i, (name, value)) in members.iter().enumerate() {
         match name.as_ref() {
             ONLY_MEMBER => edits.push((member_span(body, &members, i, value), Vec::new())),
-            "cache_control" => standard_cache_marker(body, value, &mut edits),
+            "cache_control" => standard_cache_marker(body, value, &mut edits)?,
             "system" => {
-                for (n, block) in items(value).into_iter().enumerate() {
-                    content_block(body, block, &mut edits);
+                for (n, block) in items(Some(value)).into_iter().enumerate() {
+                    content_block(body, block, &mut edits)?;
                     if n == 0 {
-                        billing_line(body, block, &mut edits);
+                        billing_line(body, block, &mut edits)?;
                     }
                 }
             }
             "tools" => {
-                for tool in items(value) {
-                    if let Some(marker) = member(tool, "cache_control") {
-                        standard_cache_marker(body, marker, &mut edits);
+                for tool in items(Some(value)) {
+                    if let Some(marker) = member(tool, "cache_control")? {
+                        standard_cache_marker(body, marker, &mut edits)?;
                     }
                 }
             }
             "messages" => {
-                for message in items(value) {
-                    for block in member(message, "content").map(items).unwrap_or_default() {
-                        content_block(body, block, &mut edits);
+                for message in items(Some(value)) {
+                    for block in items(member(message, "content")?) {
+                        content_block(body, block, &mut edits)?;
                     }
+                }
+            }
+            "metadata" => {
+                if let Some(user_id) = member(value, "user_id")? {
+                    no_account_id(body, user_id, &mut edits)?;
                 }
             }
             _ => {}
         }
     }
-    edits
+    Ok(edits)
 }
 
 /// A content block's own marker and, for a tool's result, those of the blocks it holds.
-fn content_block(body: &[u8], block: &RawValue, edits: &mut Vec<Edit>) {
-    if let Some(marker) = member(block, "cache_control") {
-        standard_cache_marker(body, marker, edits);
+fn content_block(body: &[u8], block: &RawValue, edits: &mut Vec<Edit>) -> Result<(), Twice> {
+    if let Some(marker) = member(block, "cache_control")? {
+        standard_cache_marker(body, marker, edits)?;
     }
-    if member(block, "type").is_some_and(|t| t.get() == "\"tool_result\"") {
-        for inner in member(block, "content").map(items).unwrap_or_default() {
-            if let Some(marker) = member(inner, "cache_control") {
-                standard_cache_marker(body, marker, edits);
+    if member(block, "type")?.is_some_and(|t| t.get() == "\"tool_result\"") {
+        for inner in items(member(block, "content")?) {
+            if let Some(marker) = member(inner, "cache_control")? {
+                standard_cache_marker(body, marker, edits)?;
             }
         }
     }
+    Ok(())
 }
 
-fn items(value: &RawValue) -> Vec<&RawValue> {
-    serde_json::from_str(value.get()).unwrap_or_default()
-}
-
-fn member<'a>(value: &'a RawValue, name: &str) -> Option<&'a RawValue> {
-    let Members(members) = serde_json::from_str::<Members<'a>>(value.get()).ok()?;
-    members.into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
-
-fn standard_cache_marker(body: &[u8], marker: &RawValue, edits: &mut Vec<Edit>) {
-    let Ok(mut fields) = serde_json::from_str::<Map<String, Value>>(marker.get()) else {
-        return;
-    };
-    if fields.remove("scope").is_some() {
+/// A marker with a `scope` is written again without it (two `scope`s go as one does).
+fn standard_cache_marker(
+    body: &[u8],
+    marker: &RawValue,
+    edits: &mut Vec<Edit>,
+) -> Result<(), Twice> {
+    if let Ok(mut fields) = serde_json::from_str::<Map<String, Value>>(marker.get())
+        && fields.remove("scope").is_some()
+    {
         edits.push((
             span_in(body, marker.get()),
             Value::Object(fields).to_string().into_bytes(),
         ));
     }
+    Ok(())
 }
 
-fn billing_line(body: &[u8], block: &RawValue, edits: &mut Vec<Edit>) {
-    let Some(raw) = member(block, "text") else {
-        return;
+fn billing_line(body: &[u8], block: &RawValue, edits: &mut Vec<Edit>) -> Result<(), Twice> {
+    let Some(raw) = member(block, "text")? else {
+        return Ok(());
     };
     let Ok(text) = serde_json::from_str::<String>(raw.get()) else {
-        return;
+        return Ok(());
     };
     let Some(attributes) = text.strip_prefix(BILLING) else {
-        return;
+        return Ok(());
     };
     let kept: String = attributes
         .split(';')
@@ -176,21 +226,38 @@ fn billing_line(body: &[u8], block: &RawValue, edits: &mut Vec<Edit>) {
         .join(" ");
     let line = format!("{BILLING}{kept}");
     if line != text {
-        edits.push((
-            span_in(body, raw.get()),
-            Value::String(line).to_string().into_bytes(),
-        ));
+        edits.push(string_at(span_in(body, raw.get()), &line));
     }
+    Ok(())
+}
+
+/// `metadata.user_id` is a string that holds JSON. Its `account_uuid` is left empty, which is what
+/// the CLI writes when it is signed in to no account; every other byte of it stays.
+fn no_account_id(body: &[u8], user_id: &RawValue, edits: &mut Vec<Edit>) -> Result<(), Twice> {
+    let Ok(inner) = serde_json::from_str::<String>(user_id.get()) else {
+        return Ok(());
+    };
+    let Ok(Members(members)) = serde_json::from_str::<Members<'_>>(&inner) else {
+        return Ok(());
+    };
+    let Some(account) = one(&members, "account_uuid")? else {
+        return Ok(());
+    };
+    if account.get() == "\"\"" {
+        return Ok(());
+    }
+    let blank = vec![(span_in(inner.as_bytes(), account.get()), b"\"\"".to_vec())];
+    // One edit within the string it was found in: it cannot cross another.
+    let blanked = apply(inner.as_bytes(), blank).and_then(|b| String::from_utf8(b).ok());
+    if let Some(blanked) = blanked {
+        edits.push(string_at(span_in(body, user_id.get()), &blanked));
+    }
+    Ok(())
 }
 
 /// The bytes that take member `i` of the top-level object out: from the end of the one before it,
 /// or, for the first, up to and with the comma after it.
-fn member_span(
-    body: &[u8],
-    members: &[(std::borrow::Cow<'_, str>, &RawValue)],
-    i: usize,
-    value: &RawValue,
-) -> Range<usize> {
+fn member_span(body: &[u8], members: &List<'_>, i: usize, value: &RawValue) -> Range<usize> {
     let end = span_in(body, value.get()).end;
     if let Some((_, before)) = i.checked_sub(1).and_then(|b| members.get(b)) {
         return span_in(body, before.get()).end..end;

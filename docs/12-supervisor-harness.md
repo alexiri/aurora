@@ -128,6 +128,12 @@ Anthropic's:
 | `diagnostics` | Removes the top-level member. |
 | `cache_control` | Removes `scope` (the standard marker remains), where the Messages API defines the field: top level, system and message blocks (a tool result's included), tools. Never inside a tool's input or schema. |
 | The CLI's billing line (first system block) | Keeps `cc_version`, `cc_entrypoint`, `cc_is_subagent`; the rest changes with every request and would defeat the other provider's prompt cache. |
+| `metadata.user_id` (a string holding JSON) | A non-empty `account_uuid` is blanked, so no other provider is told an account's id. With the pinned CLI the switch does not change this string's structure, and under the router's placeholders `account_uuid` is empty either way; it holds an id only under an OAuth sign-in. |
+
+A member the router reads or edits that is written twice (`diagnostics`, `cache_control`, `system`, `tools`,
+`messages`, `metadata`, and those it reads inside them) is refused with 400 `invalid_request` on such a key, as two
+`model` members are. A router holds at most 16 request bodies at once (each up to `MODEL_ROUTER_BODY_MAX`); the next
+request waits, unread, until one has been answered.
 
 With no Anthropic key in the turn nothing is set and nothing is removed. Left over: on the `fable` alias the beta
 `mid-conversation-system-clear-at-2026-08-21` stays off, and the CLI does not ask `GET /api/claude_code/settings`.

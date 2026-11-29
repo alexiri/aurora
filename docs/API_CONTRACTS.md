@@ -3875,8 +3875,11 @@ listing).
       any endpoint; the headers `x-client-request-id`, `x-claude-code-{prompt-id,request-class,sandy-plover,agent-type,
       prev-tool-durations}`; the top-level `diagnostics` member; `scope` in every `cache_control` the Messages API
       defines; and, of the CLI's billing block (the first system block), every attribute but `cc_version`,
-      `cc_entrypoint`, `cc_is_subagent`. This is the exception to "every other header passes unchanged" and "every
-      other top-level member byte for byte"; Anthropic keys, and every turn without the switch, keep both. Left over:
+      `cc_entrypoint`, `cc_is_subagent`; and a non-empty `account_uuid` inside `metadata.user_id` (blanked). On such a
+      key a body that writes one of the members read or edited twice is 400 `invalid_request`, as two `model` members
+      are. A router holds at most 16 request bodies at once; a further request waits. This is the exception to "every
+      other header passes unchanged" and "every other top-level member byte for byte"; Anthropic keys, and every turn
+      without the switch, keep both. Left over:
       `mid-conversation-system-clear-at-2026-08-21` on the `fable` alias, and no
       `GET /api/claude_code/settings`. A version bump checks the switch and the list again (`12 §Model router`).
     - (C-1213) A choice with `routes` and no `default_secret_id`, or with `default_secret_id` on a path-model dialect,

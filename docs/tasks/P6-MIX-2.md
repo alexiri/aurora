@@ -328,6 +328,53 @@ skip.
   `inference gateway (127.0.0.1:<this router's port>)`; the boot CA is added to the platform's roots
   (`tls_certs_merge`); hyper's and reqwest's own TRACE lines were captured with the routed turns and hold no canary.
 
+### The Opus security review (2026-11-29): no blockers; five fixes before merge
+Routing, credentials, the listener, streaming and visible text held. What it asked for, and what was done:
+
+1. **No Anthropic account or session id to another provider.** The pin cases had masked `metadata.user_id` and compared
+   only member names. Established with the pinned 2.1.319 (a probe with canary account, organization and e-mail ids in
+   `~/.claude.json` and `~/.claude/.credentials.json`, an `anthropic-organization-id` on every answer; API key, bearer
+   token, `CLAUDE_CODE_OAUTH_TOKEN` and a credentials-file sign-in; switch off and on; main and subagent requests):
+   - `metadata.user_id` is a string holding JSON with `device_id`, `account_uuid`, `session_id`. **Its structure (keys
+     and kinds of values) is the same with the switch off and on in every case.** The review's condition for a strip (a
+     difference) is not met.
+   - Under the adapter's placeholders (API key or bearer token) `account_uuid` is **empty**, signed-in home or not.
+   - Only under an OAuth sign-in (a token in the environment or the credentials file, no API key) does the CLI write
+     the signed-in account's id there, **with the switch off and on alike**; it then also writes the account's e-mail
+     address into the prompt text. Aurora's adapter never sets such a token.
+   - The organization id never appears, and an answer's `anthropic-organization-id` is not sent back.
+   - `session_id` is the CLI's own random id (also in `x-claude-code-session-id`), not Anthropic's: every provider
+     gets it with or without the switch. Left as it is.
+   - **Done beyond the condition**, so the guarantee does not rest on what the CLI happens to fill in: in a turn with
+     the switch, a non-empty `account_uuid` is blanked on non-Anthropic keys, every other byte kept (a no-op in every
+     case Aurora produces). The e-mail line in the prompt under OAuth is not touched (residual, `17`).
+   - The pin cases now compare the structure (in `whole` and `shape`), and
+     `signed_in_to_an_account_no_other_provider_is_told_whose` runs both mixes with a signed-in home and an OAuth token
+     placeholder beside the router's: no account or organization id in any request to the other provider, and
+     `user_id` built as without the switch. Unit: `router::tests::another_provider_is_told_no_account_id`.
+2. **Every request, not the first.** The pin compares all model requests (as a sorted multiset); for a non-Anthropic
+   upstream, the set of `(method, path)` equals the switch-off run's, every request is checked for Anthropic's parts and
+   ids, and per model the set of shapes equals the switch-off run's; every request to an Anthropic second key matches a
+   shape of today's. Shown failing: with the strip temporarily skipped for requests carrying a tool result, both cases
+   with a non-Anthropic default failed (`…was sent beta prompt-caching-scope-2026-01-05`), where the first-request
+   comparison would have passed. This also exposed a flake in the pin: `x-claude-code-prev-tool-durations` holds
+   milliseconds, now masked (the tool names are compared). Three runs of the four cases since: green.
+3. **A duplicated edited member** (`{"diagnostics":1,"diagnostics":2,…}`) crossed two removals and **panicked** the
+   connection's task (reproduced: "slice index starts at 17 but ends at 16"). Now on a key that gets the clean-up, a
+   second copy of any member it reads or edits, at any level it looks at, is 400 `invalid_request`
+   (`router::tests::a_member_the_clean_up_edits_written_twice_is_refused_for_another_provider`, 16 bodies); before
+   this, a second nested `cache_control` could also pass unedited. `body::apply` returns `None` for overlapping or
+   out-of-range spans, never a panic (`overlapping_edits_are_refused_and_never_made`). Anthropic keys' bodies are not
+   parsed for this and pass as they came.
+4. **Unbounded bodies.** At most 16 request bodies in flight per router (a semaphore taken before the body is read and
+   returned when the answer's head arrives, so a long stream holds no place); the next waits, unread, not refused
+   (`only_so_many_request_bodies_are_in_flight_and_the_next_one_waits`).
+5. **The hand bump.** `model_router_cases` is named in `.github/dependabot.yml`'s `@anthropic-ai/claude-code` comment
+   and at `PINNED_VERSION`.
+
+The four new unit tests were seen failing first (4/4: the two panics, 19 requests where 16 were allowed, the account id
+passed through).
+
 ### Fail-first evidence
 - Router unit tests against stubs: 32 run, **29 failed** (the 3 passing assert that nothing changes).
 - `it/router_turns` before the wiring: 8 run, **7 failed** (the one passing: a turn without a default key).

@@ -41,6 +41,7 @@ pub const DELEGATE_NOW: &str = "DELEGATE-NOW";
 /// One request the upstream saw.
 #[derive(Debug, Clone)]
 pub struct Seen {
+    pub method: String,
     pub path: String,
     /// Lower-case header names with their values.
     pub headers: Vec<(String, String)>,
@@ -397,6 +398,8 @@ async fn handle(
     let n = {
         let mut seen = me.seen.lock().unwrap();
         seen.push(Seen {
+            // The dialects' routes take `POST` only.
+            method: "POST".to_owned(),
             path: path.to_owned(),
             headers: headers
                 .iter()
@@ -498,6 +501,7 @@ impl HarnessUpstream {
                     let me = me.clone();
                     async move {
                         me.seen.lock().unwrap().push(Seen {
+                            method: req.method().to_string(),
                             path: req.uri().path().to_owned(),
                             headers: req
                                 .headers()

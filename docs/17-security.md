@@ -230,6 +230,11 @@ runs), configured external secret stores.
   through the session proxy: the gateway injects no key on that path, and egress policy applies as to any request.
   (4) On the `fable` alias one beta stays off, and the CLI no longer asks for its managed settings. (5) No part of
   this was checked against the live Anthropic or a live LiteLLM service before the merge (owner, D-528(r)).
+  (6) Account identity: in a turn with the switch, `metadata.user_id.account_uuid` is blanked for other providers'
+  keys. A CLI signed in to an account by OAuth (not how Aurora sets it up) also writes the account's e-mail address
+  into the prompt's text, with the switch on or off; the router does not read prompts. `session_id`, in that member
+  and in `x-claude-code-session-id`, is the CLI's own random id and goes to every provider, as without a router. A
+  turn without the switch is passed as it comes, as before.
 
 - (phase 6, P6-FRICTION, D-525, SEC-181) **Tool-problem reports.** (1) Copy feedback hands agent-written text to a
   coding agent that may have write access to a repository, outside Aurora's control. The preamble, the one-line

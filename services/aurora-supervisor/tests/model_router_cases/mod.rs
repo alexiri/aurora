@@ -405,6 +405,29 @@ async fn opencode_reaches_two_keys_upstreams_and_reports_the_ids_it_asked_for() 
 struct Pin {
     adapter: aurora_supervisor::adapters::claude_code::ClaudeCodeAdapter,
     root: std::path::PathBuf,
+    /// The home is signed in to an account, and an OAuth token placeholder is in the environment.
+    signed_in: bool,
+}
+
+/// The account a signed-in home names: what must reach no other provider.
+const ACCOUNT: &str = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
+const ORGANIZATION: &str = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb";
+
+fn sign_in(home: &std::path::Path) {
+    let account = serde_json::json!({"hasCompletedOnboarding": true, "oauthAccount": {
+        "accountUuid": ACCOUNT, "organizationUuid": ORGANIZATION,
+        "emailAddress": "canary@example.invalid", "organizationName": "Canary"}});
+    let credentials = serde_json::json!({"claudeAiOauth": {
+        "accessToken": "aurora-placeholder", "refreshToken": "aurora-placeholder",
+        "expiresAt": 4_102_444_800_000_u64, "scopes": ["user:inference", "user:profile"],
+        "subscriptionType": "max"}});
+    std::fs::write(home.join(".claude.json"), account.to_string()).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(
+        home.join(".claude/.credentials.json"),
+        credentials.to_string(),
+    )
+    .unwrap();
 }
 
 const MAIN: &str = "claude-sonnet-4-5";
@@ -419,6 +442,13 @@ impl Pin {
         }
         let mut o = claude_opts(base, &home, "say", None);
         o.working_dir = work;
+        if self.signed_in {
+            sign_in(&home);
+            o.env.push((
+                "CLAUDE_CODE_OAUTH_TOKEN".into(),
+                "aurora-placeholder".into(),
+            ));
+        }
         o.model.provider = provider.into();
         o.model.model = MAIN.into();
         o.model.effort = "medium".into();
@@ -442,19 +472,20 @@ impl Pin {
         );
     }
 
-    /// `(main, subagent)`: the first request of each, as `up` saw them.
-    fn firsts(up: &HarnessUpstream, main: &HarnessUpstream) -> (Seen, Seen) {
-        let first = |up: &HarnessUpstream, model: &str| {
-            up.requests()
-                .into_iter()
-                .find(|r| r.path == "/v1/messages" && r.body["model"] == model)
-                .unwrap_or_else(|| panic!("no request for {model}: {:?}", models(up)))
-        };
-        (first(main, MAIN), first(up, SMALL))
+    /// Every request `up` saw, having seen at least one for each of `asked`.
+    fn all(up: &HarnessUpstream, asked: &[&str]) -> Vec<Seen> {
+        for model in asked {
+            assert!(
+                models(up).iter().any(|m| m == model),
+                "no request for {model}: {:?}",
+                models(up)
+            );
+        }
+        up.requests()
     }
 
     /// How the CLI talks to an Anthropic key today: no base URL, so to `api.anthropic.com`.
-    async fn today(&self) -> (Seen, Seen) {
+    async fn today(&self) -> Vec<Seen> {
         let up = HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
         let (proxy, ca) = anthropic_stand_in(up.base()).await;
         let mut o = self.options("https://api.anthropic.com", "anthropic", SMALL);
@@ -465,21 +496,21 @@ impl Pin {
             o.env.push((var.into(), ca_file.display().to_string()));
         }
         self.run(o).await;
-        Self::firsts(&up, &up)
+        Self::all(&up, &[MAIN, SMALL])
     }
 
     /// How it talks to another provider's key today: its base URL, one key, no switch.
-    async fn without_the_switch(&self, provider: &str) -> (Seen, Seen) {
+    async fn without_the_switch(&self, provider: &str) -> Vec<Seen> {
         let up = HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
         let o = self.options(up.base(), provider, SMALL);
         self.run(o).await;
-        Self::firsts(&up, &up)
+        Self::all(&up, &[MAIN, SMALL])
     }
 
     /// Through the router: the default on `provider`, and, with `other`, the small size (and so the
-    /// subagent) on a second key of that provider. Returns `(main, subagent)` as the upstreams saw
-    /// them.
-    async fn routed(&self, provider: &str, other: Option<&str>) -> (Seen, Seen) {
+    /// subagent) on a second key of that provider. Returns every request of the default's upstream
+    /// and of the second key's (empty without one).
+    async fn routed(&self, provider: &str, other: Option<&str>) -> (Vec<Seen>, Vec<Seen>) {
         let first =
             HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
         let second = HarnessUpstream::start().await;
@@ -503,8 +534,8 @@ impl Pin {
         let path = SandboxPath::start(&self.adapter, &o).await;
         self.run(path.apply(o)).await;
         match other {
-            Some(_) => Self::firsts(&second, &first),
-            None => Self::firsts(&first, &first),
+            Some(_) => (Self::all(&first, &[MAIN]), Self::all(&second, &[SMALL])),
+            None => (Self::all(&first, &[MAIN, SMALL]), second.requests()),
         }
     }
 }
@@ -513,7 +544,36 @@ fn pin() -> Option<Pin> {
     let adapter = claude_adapter()?;
     let root = std::env::temp_dir().join(format!("p6-mix-2-pin-{}", Uuid::now_v7()));
     std::fs::create_dir_all(&root).unwrap();
-    Some(Pin { adapter, root })
+    Some(Pin {
+        adapter,
+        root,
+        signed_in: false,
+    })
+}
+
+/// What kind of value an id is: never the value.
+fn kind_of(value: &str) -> &'static str {
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    match value {
+        "" => "empty",
+        ACCOUNT => "the signed-in account",
+        ORGANIZATION => "the signed-in organization",
+        v if v.len() == 36 && v.split('-').all(hex) => "uuid",
+        v if hex(v) => "hex",
+        _ => "text",
+    }
+}
+
+/// The structure of `metadata.user_id`, a string that holds JSON: each of its keys with the kind of
+/// its value.
+fn user_id_structure(user_id: &str) -> Vec<String> {
+    match serde_json::from_str::<serde_json::Map<String, Value>>(user_id) {
+        Ok(fields) => fields
+            .iter()
+            .map(|(k, v)| format!("{k}: {}", v.as_str().map_or("not a string", kind_of)))
+            .collect(),
+        Err(_) => vec![format!("not JSON: {}", kind_of(user_id))],
+    }
 }
 
 /// `text` with every UUID, and every value of `key=` for the billing line's per-request keys,
@@ -543,6 +603,26 @@ fn without_ids(text: &str) -> String {
         let end = at + out[at..].find(';').unwrap_or(0);
         out.replace_range(at..end, "cch=_");
     }
+    // A subagent's own id, and how long it ran, in what its end tells the main agent.
+    let mut masked = String::with_capacity(out.len());
+    let mut run = String::new();
+    for c in out.chars().chain([' ']) {
+        if c.is_ascii_hexdigit() {
+            run.push(c);
+            continue;
+        }
+        let id = run.len() >= 12 && run.bytes().any(|b| b.is_ascii_digit());
+        masked.push_str(if id { "HEX" } else { &run });
+        run.clear();
+        masked.push(c);
+    }
+    masked.pop();
+    let mut parts = masked.split("<duration_ms>");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("<duration_ms>_");
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
     out
 }
 
@@ -551,8 +631,13 @@ fn scrub(v: &mut Value) {
         Value::String(s) => *s = without_ids(s).replace("other:", ""),
         Value::Array(a) => a.iter_mut().for_each(scrub),
         Value::Object(o) => o.iter_mut().for_each(|(k, v)| match k.as_str() {
-            // Random per home and per session, or the id of the previous answer.
-            "user_id" | "previous_message_id" => *v = Value::Null,
+            // Ids random per home and per session: their structure is what is compared.
+            "user_id" => {
+                *v = Value::String(user_id_structure(v.as_str().unwrap_or_default()).join(", "));
+            }
+            "previous_message_id" => {
+                *v = Value::String(if v.is_null() { "none" } else { "an id" }.into());
+            }
             _ => scrub(v),
         }),
         _ => {}
@@ -574,7 +659,16 @@ fn whole(r: &Seen) -> (std::collections::BTreeMap<String, String>, Value) {
                     | "x-claude-code-prompt-id"
                     | "x-claude-code-agent-id"
             );
-            (k.clone(), if random { "_".into() } else { v.clone() })
+            let value = match k.as_str() {
+                _ if random => "_".to_owned(),
+                // `<tool>=<milliseconds>`: which tools ran is compared, not for how long.
+                "x-claude-code-prev-tool-durations" => v
+                    .chars()
+                    .filter(|c| !c.is_ascii_digit())
+                    .collect::<String>(),
+                _ => v.clone(),
+            };
+            (k.clone(), value)
         })
         .collect();
     let mut body = r.body.clone();
@@ -619,6 +713,13 @@ fn shape(r: &Seen) -> Vec<String> {
     if r.body.to_string().contains(r#""scope":"global""#) {
         out.push("a global cache scope".into());
     }
+    for (name, value) in r.body["metadata"].as_object().into_iter().flatten() {
+        out.push(format!("metadata {name}"));
+        if name == "user_id" {
+            let structure = user_id_structure(value.as_str().unwrap_or_default());
+            out.extend(structure.into_iter().map(|f| format!("user_id {f}")));
+        }
+    }
     let line = r.body["system"][0]["text"].as_str().unwrap_or_default();
     out.extend(
         line.strip_prefix("x-anthropic-billing-header: ")
@@ -657,53 +758,146 @@ fn assert_has_anthropics_own(r: &Seen, who: &str) {
     }
 }
 
-fn assert_like_without_the_switch(got: &Seen, plain: &Seen, who: &str) {
-    let got = shape(got);
-    for own in ANTHROPICS_OWN {
-        assert!(!got.iter().any(|s| s == own), "{who} was sent {own}");
+/// The model requests of `seen` (`/v1/…`): the others of a run go to `api.anthropic.com` itself,
+/// not to the base URL.
+fn model_api(seen: &[Seen]) -> Vec<&Seen> {
+    seen.iter().filter(|r| r.path.starts_with("/v1/")).collect()
+}
+
+fn model_of(r: &Seen) -> &str {
+    r.body["model"].as_str().unwrap_or_default()
+}
+
+/// Every request, whole and masked, in an order that does not depend on how two streams raced.
+fn wholes<'a>(seen: impl IntoIterator<Item = &'a Seen>) -> Vec<String> {
+    let mut out: Vec<String> = seen
+        .into_iter()
+        .map(|r| format!("{} {} {:?}", r.method, r.path, whole(r)))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The `(method, path)` pairs of every request.
+fn targets(seen: &[Seen]) -> std::collections::BTreeSet<(String, String)> {
+    seen.iter()
+        .map(|r| (r.method.clone(), r.path.clone()))
+        .collect()
+}
+
+/// The distinct shapes of the requests for `model`.
+fn shapes_for(seen: &[Seen], model: &str) -> std::collections::BTreeSet<Vec<String>> {
+    seen.iter()
+        .filter(|r| model_of(r) == model)
+        .map(shape)
+        .collect()
+}
+
+/// **Every** request another provider's key got: to the same places as the CLI's own to such a
+/// provider without the switch, none with anything of Anthropic's or of a signed-in account, and for
+/// each model the same shapes.
+fn assert_all_like_without_the_switch(got: &[Seen], plain: &[Seen], who: &str) {
+    assert_eq!(targets(got), targets(plain), "{who}: where requests went");
+    for r in got {
+        let shape = shape(r);
+        for own in ANTHROPICS_OWN {
+            assert!(!shape.iter().any(|s| s == own), "{who} was sent {own}");
+        }
+        let sent = format!("{:?}{}", r.headers, r.body);
+        for id in [ACCOUNT, ORGANIZATION] {
+            assert!(!sent.contains(id), "{who} was told an account's id: {sent}");
+        }
+        if r.body["metadata"]["user_id"].is_string() {
+            assert!(
+                shape.iter().any(|s| s == "user_id account_uuid: empty"),
+                "{who}: {shape:?}"
+            );
+        }
     }
-    assert_eq!(got, shape(plain), "{who}");
+    let asked: std::collections::BTreeSet<&str> = got.iter().map(model_of).collect();
+    for model in asked {
+        assert_eq!(
+            shapes_for(got, model),
+            shapes_for(plain, model),
+            "{who}: {model}"
+        );
+    }
+}
+
+/// **Every** request an Anthropic key got in a mixed turn has all that today's have for that model.
+/// The one beta more is the CLI's, sent where the default's placeholder is a bearer token.
+fn assert_all_like_today(got: &[Seen], today: &[Seen], who: &str) {
+    let today = shapes_for(today, SMALL);
+    assert!(!got.is_empty(), "{who}");
+    for r in got {
+        let mut shape = shape(r);
+        if !today.contains(&shape) {
+            shape.retain(|s| s != "beta tool-provenance-2026-10-26");
+        }
+        assert!(
+            today.contains(&shape),
+            "{who}: {shape:#?}\ntoday: {today:#?}"
+        );
+    }
 }
 
 #[tokio::test]
 async fn claude_code_still_honours_the_first_party_switch() {
     let Some(pin) = pin() else { return };
-    let (today, today_sub) = pin.today().await;
-    assert_has_anthropics_own(&today, "today's request");
-    let (routed, routed_sub) = pin.routed("anthropic", None).await;
-    assert_eq!(whole(&routed), whole(&today), "the main request");
-    assert_eq!(whole(&routed_sub), whole(&today_sub), "the subagent's");
+    let today = pin.today().await;
+    let main = today.iter().find(|r| model_of(r) == MAIN).unwrap();
+    assert_has_anthropics_own(main, "today's request");
+    let (routed, _) = pin.routed("anthropic", None).await;
+    assert_eq!(
+        wholes(model_api(&routed)),
+        wholes(model_api(&today)),
+        "every model request, the subagent's included"
+    );
 }
 
 #[tokio::test]
 async fn an_anthropic_default_stays_as_today_and_another_key_gets_nothing_of_anthropics() {
     let Some(pin) = pin() else { return };
-    let (today, _) = pin.today().await;
-    let (_, plain_sub) = pin.without_the_switch("litellm").await;
-    let (main, sub) = pin.routed("anthropic", Some("litellm")).await;
-    // The same request as today's: the second key's prefix is all that is new to it, in the text
+    let today = pin.today().await;
+    let plain = pin.without_the_switch("litellm").await;
+    let (anthropic, other) = pin.routed("anthropic", Some("litellm")).await;
+    // The same requests as today's: the second key's prefix is all that is new to them, in the text
     // that lists the sizes.
-    assert_eq!(whole(&main), whole(&today));
-    assert_like_without_the_switch(&sub, &plain_sub, "the second key's subagent");
+    let todays_main = model_api(&today)
+        .into_iter()
+        .filter(|r| model_of(r) == MAIN);
+    assert_eq!(wholes(model_api(&anthropic)), wholes(todays_main));
+    assert_all_like_without_the_switch(&other, &plain, "the second key");
 }
 
 #[tokio::test]
 async fn another_default_gets_nothing_of_anthropics_and_a_second_anthropic_key_gets_all() {
     let Some(pin) = pin() else { return };
-    let (plain, _) = pin.without_the_switch("litellm").await;
-    let (_, today_sub) = pin.today().await;
-    let (main, sub) = pin.routed("litellm", Some("anthropic")).await;
-    assert_like_without_the_switch(&main, &plain, "the default on another provider");
-    // The second key is Anthropic's: its requests have all that today's have. The one beta more
-    // is the CLI's, sent where the default's placeholder is a bearer token, to Anthropic only.
-    let (got, today) = (shape(&sub), shape(&today_sub));
-    let missing: Vec<_> = today.iter().filter(|s| !got.contains(s)).collect();
-    let more: Vec<_> = got.iter().filter(|s| !today.contains(s)).collect();
-    assert!(missing.is_empty(), "{missing:?}");
-    assert!(
-        more.iter().all(|s| *s == "beta tool-provenance-2026-10-26"),
-        "{more:?}"
-    );
+    let plain = pin.without_the_switch("litellm").await;
+    let today = pin.today().await;
+    let (default, anthropic) = pin.routed("litellm", Some("anthropic")).await;
+    assert_all_like_without_the_switch(&default, &plain, "the default on another provider");
+    assert_all_like_today(&anthropic, &today, "the second key, Anthropic's");
+}
+
+/// (SEC-182) The same two turns with the home signed in to an account and an OAuth token
+/// placeholder beside the router's own, which is how the CLI would come by an account id: no other
+/// provider is told one, and `metadata.user_id` is built as it is without the switch.
+#[tokio::test]
+async fn signed_in_to_an_account_no_other_provider_is_told_whose() {
+    let Some(mut pin) = pin() else { return };
+    pin.signed_in = true;
+    let plain = pin.without_the_switch("litellm").await;
+    for r in plain.iter().filter(|r| r.body["metadata"].is_object()) {
+        eprintln!(
+            "without the switch: {:?}",
+            user_id_structure(r.body["metadata"]["user_id"].as_str().unwrap())
+        );
+    }
+    let (_, other) = pin.routed("anthropic", Some("litellm")).await;
+    assert_all_like_without_the_switch(&other, &plain, "the second key, signed in");
+    let (default, _) = pin.routed("litellm", Some("anthropic")).await;
+    assert_all_like_without_the_switch(&default, &plain, "the other default, signed in");
 }
 
 // ---------------------------------------------------------------- live

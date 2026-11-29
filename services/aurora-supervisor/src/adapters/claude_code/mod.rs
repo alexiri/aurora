@@ -50,6 +50,10 @@ use crate::nofollow;
 use launcher::{ChildIo, ChildProcs, Launcher, ProcessLauncher};
 use stream::StreamMapper;
 
+/// **A bump runs the conformance suite by hand with `AURORA_CLAUDE_BIN` at the new binary**,
+/// `tests/model_router_cases` above all (D-528(r), `docs/12 §Model router`): it pins the CLI's
+/// private first-party switch and what the model router takes out of requests to other providers.
+/// CI skips those cases without the binary, so a green run there says nothing about them.
 pub const PINNED_VERSION: &str = "2.1.319";
 /// (C-1140) Where Claude Code reads skills, relative to the home folder.
 pub const SKILLS_DIR: &str = ".claude/skills";
