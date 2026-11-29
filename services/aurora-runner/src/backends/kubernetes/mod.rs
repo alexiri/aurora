@@ -557,6 +557,10 @@ impl KubernetesBackend {
         }
     }
 
+    /// Takes up the claim `name` that already exists. It is the sandbox's home only if its
+    /// `aurora.sandbox` label says so (the name alone proves nothing); any other is refused and
+    /// left as it is.
+    ///
     /// (FIX-025) A PVC's storage class is immutable. When the operator configured
     /// `runner.k8s.storageClass` after a home claim was created without it (or with another one)
     /// and that claim **never bound** (phase `Pending`, no volume: it holds no data), the claim
@@ -566,10 +570,18 @@ impl KubernetesBackend {
         want: &PersistentVolumeClaim,
         name: &str,
     ) -> Result<(), BackendError> {
-        let Some(wanted_class) = self.s.pod.storage_class.as_deref() else {
+        let Some(have) = self.pvcs().get_opt(name).await.map_err(other)? else {
             return Ok(());
         };
-        let Some(have) = self.pvcs().get_opt(name).await.map_err(other)? else {
+        if label(&have, LABEL_SANDBOX) != label(want, LABEL_SANDBOX) {
+            return Err(BackendError::Refused(format!(
+                "the volume claim `{name}` in namespace `{}` is not this sandbox's home: its \
+                 `{LABEL_SANDBOX}` label is missing or names another sandbox. It is left as it is \
+                 (a restored home claim needs the labels it had)",
+                self.s.namespace
+            )));
+        }
+        let Some(wanted_class) = self.s.pod.storage_class.as_deref() else {
             return Ok(());
         };
         let spec = have.spec.as_ref();

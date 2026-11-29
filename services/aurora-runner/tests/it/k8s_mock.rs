@@ -229,7 +229,12 @@ impl Fake {
         {
             *left -= 1;
             let status = *status;
-            return status_body(status, "ServiceUnavailable", "injected fault");
+            let reason = if status == 404 {
+                "NotFound"
+            } else {
+                "ServiceUnavailable"
+            };
+            return status_body(status, reason, "injected fault");
         }
         // (FIX-025) events: list filtered by the field selector's involvedObject terms.
         if *kind == "events" {
@@ -755,7 +760,8 @@ async fn a_lost_home_claim_is_home_volume_unbound() {
         "persistentvolumeclaims",
         &req.spec.home_ref,
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": req.spec.home_ref, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": req.spec.home_ref, "labels": {"aurora.managed": "true",
+                            "aurora.sandbox": req.sandbox_id.to_string()}},
                "spec": {"accessModes": ["ReadWriteOnce"], "volumeName": "pv-gone",
                         "resources": {"requests": {"storage": "5Gi"}}},
                "status": {"phase": "Lost"}}),
@@ -837,11 +843,14 @@ const RACE: &str = "Error saving claim: Operation cannot be fulfilled on persist
 /// (FIX-049) The owner's manila CephFS sequence: the claim pins a class, the in-tree controller
 /// loses the annotation race (`ProvisioningFailed`), then the external provisioner works.
 fn seed_manila_claim(fake: &Fake, home: &str) {
+    // A home claim is named `home-<sandbox id>` and labelled with that id.
+    let sandbox = home.trim_start_matches("home-");
     fake.put(
         "persistentvolumeclaims",
         home,
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": home, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": home, "labels": {"aurora.managed": "true",
+                                                      "aurora.sandbox": sandbox}},
                "spec": {"accessModes": ["ReadWriteOnce"],
                         "storageClassName": "prevessin-cephfs-ssd-a-delete",
                         "resources": {"requests": {"storage": "5Gi"}}},
@@ -974,7 +983,8 @@ async fn never_bound_home_claim_is_recreated_with_the_configured_class() {
     let (sb, sb2) = (Uuid::now_v7(), Uuid::now_v7());
     let pvc = |name: &str, status: Value, volume: Option<&str>| {
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": name, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": name, "labels": {"aurora.managed": "true",
+                            "aurora.sandbox": name.trim_start_matches("home-")}},
                "spec": {"accessModes": ["ReadWriteOnce"], "volumeName": volume,
                         "resources": {"requests": {"storage": "5Gi"}}},
                "status": status})
@@ -1638,6 +1648,47 @@ async fn a_runner_taking_over_reuses_the_home_even_when_no_claim_can_be_created(
         after.iter().all(|(_, k, _)| k != "persistentvolumeclaims"),
         "the claim is neither created nor deleted: {after:?}"
     );
+}
+
+/// A claim of the right name is the sandbox's home only if its label says so. One with no
+/// `aurora.sandbox` label, or another sandbox's, is neither mounted nor replaced, also when it
+/// appears between the lookup and the create.
+#[tokio::test]
+async fn a_claim_not_labelled_as_this_sandboxs_home_is_refused() {
+    for labels in [
+        json!({ "aurora.managed": "true" }),
+        json!({ "aurora.managed": "true", "aurora.sandbox": Uuid::now_v7().to_string() }),
+    ] {
+        for appears_late in [false, true] {
+            let fake = Fake::with(Behaviour::Run);
+            let sbx = Uuid::now_v7();
+            let home = format!("home-{sbx}");
+            // Never bound and of another class: the kind of claim that gets replaced.
+            let claim = json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                "metadata": {"name": home, "labels": labels},
+                "spec": {"storageClassName": "elsewhere"}, "status": {"phase": "Pending"}});
+            fake.put("persistentvolumeclaims", &home, claim.clone());
+            if appears_late {
+                // The lookup misses it; the create answers 409.
+                fake.fail_next("persistentvolumeclaims", "GET", true, 1, 404);
+            }
+            let mut s = settings(4, Duration::ZERO);
+            s.pod.storage_class = Some("wanted".into());
+            let b = KubernetesBackend::with_client(fake.client(), s);
+
+            let err = b
+                .start(&request(sbx, Uuid::now_v7()), &Holds::default())
+                .await
+                .unwrap_err();
+
+            assert!(
+                err.to_string().contains("aurora.sandbox"),
+                "{labels} {appears_late}: {err}"
+            );
+            assert!(fake.names("pods").is_empty());
+            assert_eq!(fake.get("persistentvolumeclaims", &home).unwrap(), claim);
+        }
+    }
 }
 
 /// A's Pod does not go (its node is unreachable): B's start fails, retryably, and no second Pod

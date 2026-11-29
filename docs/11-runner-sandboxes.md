@@ -207,7 +207,9 @@ it yet.
 **Kubernetes: moving and fencing.** The claim `home-<sandbox_id>` in the shared
 sandbox namespace is the home, whichever runner made it. `provision_home` looks it
 up first and uses an existing one as it is (a full claim quota refuses a create
-before the name conflict shows); only a claim that never bound may be replaced
+before the name conflict shows). The name alone proves nothing: a claim whose
+`aurora.sandbox` label is missing or names another sandbox is refused (`pod_refused`)
+and left as it is. Only the sandbox's own claim that never bound may be replaced
 (`runner.k8s.storage_class`). `ReadWriteOnce` is no fence, since a storage class may
 be `ReadWriteMany`, so the start enforces it:
 
