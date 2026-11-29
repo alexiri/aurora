@@ -387,7 +387,7 @@
           "description": "(P5-MODELS-1, C-877) The **resolved** roles of the endpoint (an unset role is absent). Absent from an\nolder peer, and for a harness that declares no roles."
         },
         "routes": {
-          "description": "(P6-MIX-1, C-1208) One per other key a resolved role uses: where the supervisor's model router sends a\nrequest whose model is `<prefix>:<one of models>`. Absent from an older peer.",
+          "description": "(P6-MIX-1, C-1208, C-1212) One per other key a resolved role uses. The supervisor's model router sends a\nrequest whose model starts with a route's `<prefix>:` to that key, as what follows it. Absent (never\nempty) when no role uses another key, and from an older peer.",
           "items": {
             "$ref": "#/$defs/ModelRoute"
           },
@@ -495,14 +495,14 @@
           "type": "string"
         },
         "models": {
-          "description": "The real model ids of this route: the key's roles first, then its allowed listing.",
+          "description": "The real model ids of this route, the key's roles first, then its allowed listing: what an adapter may\nlist for its harness. The router does not filter by it.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "prefix": {
-          "description": "`^[a-z0-9-]{1,32}$`, unique among the turn's routes.",
+          "description": "`^[a-z0-9-]{1,32}$`, unique among the turn's routes. `<prefix>:` is this route's reserved namespace.",
           "type": "string"
         },
         "provider": {

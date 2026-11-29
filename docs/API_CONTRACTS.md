@@ -3684,8 +3684,9 @@ listing).
     that size's key is (C-877's rule unchanged).
   - **Prefix**: per other key used by a level, a slug of the key's `name`: lower-case ASCII, every run of other
     characters one `-`, trimmed of `-`, cut to `MODEL_LEVEL_PREFIX_MAX` (and trimmed again), `key` when empty. Keys in
-    the dispatcher's order; a repeated slug gets `-2`, `-3`, … (the base cut to fit). A prefixed id that equals a model id
-    the default key is known to serve gets the next suffix (the save-time 422 is the first guard). Every prefix matches
+    the dispatcher's order; a repeated slug gets `-2`, `-3`, … (the base cut to fit). A prefix whose `<prefix>:` starts
+    a model id the default key is known to serve gets the next suffix: the namespace is the route's (C-1212; amended by
+    the pre-merge review from "a prefixed id that equals" such an id). The save-time 422 is the first guard. Every prefix matches
     `^[a-z0-9-]{1,32}$` and every harness id `MODEL_ID_PATTERN`; a level whose harness id would not fit is dropped as not
     allowed.
   - **`ModelChoice`** gains `routes?: [{ prefix, secret_id, endpoint_id, provider, base_url, dialect, client_env,
@@ -3753,9 +3754,7 @@ listing).
     - (C-1207) With no default selection there is no turn dialect: a save then checks the key and the model only (the
       selection checks the rest). A size whose prefixed id would not fit `MODEL_ID_PATTERN` is `model_id_invalid` at
       save (dropped `not_allowed` at selection). The subagent column and its CHECK are unchanged (`03`; D-528(c)).
-    - (C-1208) A prefix takes the next suffix when **any** id the default key is known to serve starts with
-      `<prefix>:`, not only when it equals one of the route's own prefixed ids: otherwise a default id such as
-      `llama3:8b` would be counted as the route `llama3`'s `8b` (C-1211). A size left out on a computer without
+    - (C-1208) A size left out on a computer without
       `model_router` is unset for that turn, so the default endpoint's role applies to it. Each dropped size has its own
       notice. The restart notice is sent with each turn it applies to. A rename of a granted LLM key bumps its agents'
       home sync, so the Models line follows the new prefix.
@@ -3773,10 +3772,18 @@ listing).
     that path would leave the key to the gateway's precedence instead of the API's choice.
   - **Retries.** The router retries nothing. A harness's own retries (a 429, 529 or a dropped stream) come back through
     the router and are routed the same way, each a new request.
-  - **Per request.** The body is read whole up to `MODEL_ROUTER_BODY_MAX` (larger: 413). A JSON object with one
-    top-level string `model` is looked up whole in the table (each route's `<prefix>:<id>` for every id of its `models`):
-    a hit goes to that route with `model` set to the real id, every other top-level member kept byte for byte; a miss, a
-    body without `model`, a non-JSON body and a request without a body go to the default, unchanged. Two top-level
+  - **Per request.** The body is read whole up to `MODEL_ROUTER_BODY_MAX` (larger: 413). **A route's `<prefix>:` is a
+    reserved namespace** (amended by P6-MIX-1's pre-merge review, 2026-11-29; it replaces the whole-id lookup over each
+    route's `models`): a JSON object whose one top-level string `model` starts with `<prefix>:` for a route of the table
+    goes to **that route**, with `model` set to everything after that `<prefix>:`, **whether or not the route's `models`
+    lists it** (that key's gateway allow-list refuses what it may not serve, and the AI service what it does not have),
+    every other top-level member kept byte for byte. A prefix holds no `:`, so at most one route matches; the id is not
+    otherwise split. Every other `model` (one that contains `:` but starts with no route's `<prefix>:` included), a
+    body without `model`, a non-JSON body and a request without a body go to the default, unchanged. So the router and
+    the usage count (C-1211, the same prefix rule) agree by construction. The default key is not affected by the
+    reservation for anything the API knows it serves: no such id starts with a route's `<prefix>:` (C-1208). An id the
+    API does not know it serves, and that starts with one, goes to the route. A route's `models` stays what it is
+    (C-1208): the ids an adapter may list for the harness, not a filter. Two top-level
     `model` members: 400. A request target that is not origin-form (an absolute URL, a path starting `//`, a `..`
     segment): 400; the path is only ever appended to a route's base URL, never parsed as one.
   - **Forwarding.** To the route's base URL as the adapter renders it (C-1213) joined with the request's path and query,

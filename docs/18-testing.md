@@ -1233,8 +1233,9 @@ and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipel
 - **Usage** (C-1211, SEC-182 (3)): a prefixed entry stored with the real id and its key's provider and endpoint in
   `turns.usage` and `usage_daily`; an unknown prefix and a model outside the key's allowed set folded with
   `unverified_models`; a key renamed after the turn still maps by the stored basis; idle-run usage the same.
-- **Router** (C-1212, SEC-182 (2), (4)): the whole-id lookup (an id that contains `:` but is not in the table goes to the
-  default), the `model` rewrite with every other member byte-identical, a duplicate `model` (400), 413 before any upstream
+- **Router** (C-1212, SEC-182 (2), (4)): the reserved namespace (any id that starts with a route's `<prefix>:`, listed in
+  its `models` or not, goes to that route as what follows the prefix; an id with another `:`, `llama3:8b` with no such
+  route included, goes to the default; for the same ids the usage count names the same key), the `model` rewrite with every other member byte-identical, a duplicate `model` (400), 413 before any upstream
   contact, the connection header set and a client one removed, the response's model field restored only on routed
   requests (JSON and each dialect's SSE event), a long SSE line untouched, keep-alive across two requests, a cancelled
   client cancelling the upstream, the table swapped at `turn.deliver`, no body or header value in a TRACE capture.

@@ -426,6 +426,39 @@ mod level_tests {
         assert_eq!(u["unverified_models"], true);
     }
 
+    /// (C-1212) A route's `<prefix>:` is reserved: the router sends every such id to that key, and the usage
+    /// count names the same key, listed or not. No other `:` splits an id.
+    #[test]
+    fn any_id_of_a_reserved_prefix_counts_on_that_route_and_no_other_colon_does() {
+        let basis = serde_json::json!({
+            "provider": "litellm", "endpoint_id": "team", "model": "d", "roles": [],
+            "routes": [{"prefix": "llama3", "secret_id": "s", "endpoint_id": "team", "provider": "litellm"}],
+        });
+        let claim = serde_json::json!({"by_model": [
+            // never listed anywhere, and the rest keeps its own colons
+            entry("llama3:8b", 1), entry("llama3:vendor/m:v1", 2),
+            // no route's namespace: the default key's, whole
+            entry("llama3-2:8b", 4), entry("other:8b", 8),
+        ]});
+        let u = fold_usage(&basis, &claim, |_, _| true);
+        let got: Vec<(&str, Option<&str>)> = u["by_model"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["model"].as_str().unwrap(), e["secret_id"].as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("8b", Some("s")),
+                ("vendor/m:v1", Some("s")),
+                ("llama3-2:8b", None),
+                ("other:8b", None),
+            ],
+            "{u}"
+        );
+    }
+
     #[test]
     fn the_allowed_set_is_asked_for_the_entrys_own_endpoint() {
         let basis = serde_json::json!({

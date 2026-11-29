@@ -59,8 +59,13 @@ Read first:
 ## Scope
 
 ### 1. The router (`services/aurora-supervisor/src/router/`, new)
-- `table.rs`: built from `ModelChoice` (re-checked first, item 3): whole harness id → (route, real id); the default route
-  from the choice's own fields and `default_secret_id`. Pure, unit-tested.
+- `table.rs`: built from `ModelChoice` (re-checked first, item 3): the routes by prefix, and the default route from the
+  choice's own fields and `default_secret_id`. **Each route's `<prefix>:` is reserved** (C-1212 as amended by P6-MIX-1's
+  pre-merge review): a model that starts with one → (that route, what follows it), listed in the route's `models` or not;
+  anything else → the default. Do **not** look ids up in `models`. Pure, unit-tested, with cases shared in spirit with
+  the API's usage rule (`domains::hosted::model::level_tests`).
+- `absent` means absent: `ModelChoice.routes` is omitted, never `[]`, when no size uses another key, and
+  `default_secret_id` alone asks for the router.
 - `body.rs`: read the body whole up to `MODEL_ROUTER_BODY_MAX`; find the top-level `model` without re-serialising the rest
   (for example, deserialise the top level into an ordered list of `(key, Box<serde_json::value::RawValue>)`, replace one
   value, write it back); two `model` members → 400. Check `scripts/guards/serde-json-features.sh` before enabling a

@@ -265,10 +265,10 @@ types; anything in C-1207..C-1211 that differs as built, amended in place under 
   with `validate_model_id` before it is sent (route table ids too). The supervisor's re-check is P6-MIX-2's.
 - **Migration**: `v1_rows_take_the_key_the_gateway_would_inject`.
 - **Listing**: `the_listing_is_for_the_agents_owners_only`, `the_listing_groups_each_usable_keys_models_default_first`.
-- **Residual to judge**: `turns.model_basis.routes` holds prefixes, not each route's table (C-1208). A default-key id the
-  API does **not** know (not in its listing, static list or roles) that starts with a route's `<prefix>:` is sent to the
-  default key by the router (not in its table) but counted as the route's by C-1211, if that key's allow-list admits
-  the rest. It needs a key slug equal to the head of such an id (for example `llama3:8b` and a key named `llama3` while
-  the default key's listing is unread). It moves attribution between two keys of the same agent, never reach.
+- **The residual the lane reported is closed by contract** (pre-merge review, 2026-11-29): C-1212 now reserves each
+  route's `<prefix>:`, so the router (P6-MIX-2) sends any such id to that key, and C-1211, unchanged, counts it there:
+  `level_tests::any_id_of_a_reserved_prefix_counts_on_that_route_and_no_other_colon_does`. What stays: an id the API
+  does not know the default key serves, and that starts with a route's prefix, goes to the route's key (refused there if
+  it may not or cannot serve it) rather than the default's. Both keys are the agent's.
 - **For P6-MIX-2**: `routes` is absent (never `[]`) when no size uses another key; `default_secret_id` alone asks for
   the router. A route's `base_url` and `client_env` are what `choice()` gives for that key's endpoint.

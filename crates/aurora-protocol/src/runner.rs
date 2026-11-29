@@ -412,8 +412,9 @@ pub struct ModelChoice {
     /// (C-877) Metadata of the default model and of the resolved roles only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_meta: Option<Vec<ModelMeta>>,
-    /// (P6-MIX-1, C-1208) One per other key a resolved role uses: where the supervisor's model router sends a
-    /// request whose model is `<prefix>:<one of models>`. Absent from an older peer.
+    /// (P6-MIX-1, C-1208, C-1212) One per other key a resolved role uses. The supervisor's model router sends a
+    /// request whose model starts with a route's `<prefix>:` to that key, as what follows it. Absent (never
+    /// empty) when no role uses another key, and from an older peer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routes: Option<Vec<ModelRoute>>,
     /// (P6-MIX-1, C-1208, C-1212) The key of the default route. Its presence is what asks the supervisor to run
@@ -426,7 +427,7 @@ pub struct ModelChoice {
 /// before use (SEC-122).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelRoute {
-    /// `^[a-z0-9-]{1,32}$`, unique among the turn's routes.
+    /// `^[a-z0-9-]{1,32}$`, unique among the turn's routes. `<prefix>:` is this route's reserved namespace.
     pub prefix: String,
     pub secret_id: Uuid,
     pub endpoint_id: String,
@@ -435,7 +436,8 @@ pub struct ModelRoute {
     pub dialect: String,
     /// Placeholders only.
     pub client_env: Pairs,
-    /// The real model ids of this route: the key's roles first, then its allowed listing.
+    /// The real model ids of this route, the key's roles first, then its allowed listing: what an adapter may
+    /// list for its harness. The router does not filter by it.
     pub models: Vec<String>,
 }
 
