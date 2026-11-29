@@ -353,6 +353,8 @@ overridden by the named configuration key (`15`).
 | `AGENT_OPERATIONS_MAX` / `AGENT_OPERATIONS_FILE_MAX` | (phase 5, P5-GUIDE-6, D-296) 2 000 operations / 512 KiB per operations file | — | 24 |
 | `AGENT_API_JSON_MAX` | (phase 5, P5-GUIDE-6) 512 KiB per rendered `api.json` | — | 24 |
 | `AGENT_CLI_PREVIEW_MAX` | (phase 5, P5-GUIDE-6/7) 2 000 chars printed by one `aurora-agent` call unless `--raw` | — | 24 |
+| `AGENT_CLI_TOOL_LIST_MAX` | 8 000 chars printed by `aurora-agent list aurora` (every tool is named) | — | 24 |
+| `AGENT_CLI_TOOL_SUMMARY_MAX` | 80 chars of one tool's summary in that list | — | 24 |
 | `AGENT_CLI_PAGES_DEFAULT` / `AGENT_CLI_PAGES_MAX` | (phase 5, P5-GUIDE-6) 20 / 200 pages for `aurora-agent call --all` | — | 24 |
 | `AGENT_CLI_SAVE_MAX` | (phase 5, P5-GUIDE-6) 64 MiB written by one `aurora-agent call`, all pages together | — | 24 |
 | `PLATFORM_TOOLS_CORE_MAX` | (phase 5, P5-GUIDE-7, D-297) 8 platform tools listed by the MCP bridge in `on_demand` mode | — | 24, 12 |

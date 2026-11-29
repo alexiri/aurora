@@ -8,7 +8,9 @@
 //! supervisor in the harness environment only); without it nothing is sent.
 use std::path::Path;
 
-use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
+use aurora_core::limits::{
+    AGENT_CLI_PREVIEW_MAX, AGENT_CLI_TOOL_LIST_MAX, AGENT_CLI_TOOL_SUMMARY_MAX,
+};
 use aurora_protocol::tools::{ToolContent, ToolDescriptor, ToolResult};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -18,6 +20,7 @@ use super::call::{CallOpts, EXIT_UPSTREAM, Env, Outcome};
 use super::files;
 use super::preview;
 use super::request::{Arg, parse_args};
+use super::show::bound_lines;
 use super::text::{bound, oneline};
 use crate::tools::{BridgeRequest, BridgeResponse, Method};
 
@@ -98,21 +101,53 @@ fn first_line(s: &str, max: usize) -> String {
     oneline(s.lines().next().unwrap_or(""), max)
 }
 
-/// `list aurora`: the tools by family.
+/// The first sentence of a description, short enough for the index (`describe` has it whole).
+fn summary(description: &str) -> String {
+    let line = description.lines().next().unwrap_or("");
+    let end = line
+        .match_indices(". ")
+        .map(|(i, _)| i)
+        .find(|&i| !line[..i].ends_with("e.g") && !line[..i].ends_with("i.e"))
+        .map_or(line.len(), |i| i + 1);
+    oneline(&line[..end], AGENT_CLI_TOOL_SUMMARY_MAX)
+}
+
+/// `list aurora`: the tools by family, one short line each. It is the agent's index of the
+/// platform tools, so a name is never dropped silently: when the summaries do not fit
+/// [`AGENT_CLI_TOOL_LIST_MAX`] they are left out, and if even the names do not fit, the last line
+/// counts what is missing and says how to find it.
 #[must_use]
 pub fn list(tools: &[ToolDescriptor]) -> String {
     let mut sorted: Vec<&ToolDescriptor> = tools.iter().collect();
     sorted.sort_by(|a, b| (family_of(a), &a.name).cmp(&(family_of(b), &b.name)));
-    let mut o = format!("aurora (platform tools) · {} tools\n", sorted.len());
-    for t in sorted {
-        o.push_str(&format!(
-            "{} [{}] — {}\n",
-            oneline(&t.name, 64),
-            oneline(family_of(t), 24),
-            first_line(t.description.as_deref().unwrap_or(""), 120)
-        ));
+    let render = |summaries: bool| {
+        let mut o = format!(
+            "aurora (platform tools) · {} tools · full text and parameters: `aurora-agent describe aurora <tool>`\n",
+            sorted.len()
+        );
+        for t in &sorted {
+            o.push_str(&format!(
+                "{} [{}]",
+                oneline(&t.name, 64),
+                oneline(family_of(t), 24)
+            ));
+            if summaries {
+                o.push_str(" — ");
+                o.push_str(&summary(t.description.as_deref().unwrap_or("")));
+            }
+            o.push('\n');
+        }
+        o
+    };
+    let full = render(true);
+    if full.chars().count() <= AGENT_CLI_TOOL_LIST_MAX {
+        return full;
     }
-    bound(&o)
+    bound_lines(
+        &render(false),
+        AGENT_CLI_TOOL_LIST_MAX,
+        "find the others by family or topic with `aurora-agent search <words> --in aurora`, then `aurora-agent describe aurora <tool>`",
+    )
 }
 
 /// The hits of `search` for the platform tools: `(score, line)`; the caller merges them with the
@@ -415,4 +450,55 @@ pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
         o = bound(&o);
     }
     Outcome::ok(o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools(n: usize) -> Vec<ToolDescriptor> {
+        (0..n)
+            .map(|i| ToolDescriptor {
+                name: format!("a_platform_tool_{i:04}"),
+                description: Some(format!(
+                    "Does thing {i}, e.g. this. {}",
+                    "More. ".repeat(40)
+                )),
+                input_schema: serde_json::json!({"type": "object"}),
+                family: Some("family".to_owned()),
+                exposure: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_list_line_is_the_first_sentence_and_short() {
+        let l = list(&tools(1));
+        assert_eq!(
+            l.lines().nth(1),
+            Some("a_platform_tool_0000 [family] — Does thing 0, e.g. this.")
+        );
+        assert!(summary(&"x".repeat(300)).chars().count() <= AGENT_CLI_TOOL_SUMMARY_MAX);
+    }
+
+    #[test]
+    fn too_many_summaries_are_left_out_before_any_name_is() {
+        let l = list(&tools(150));
+        assert!(l.chars().count() <= AGENT_CLI_TOOL_LIST_MAX);
+        assert_eq!(l.lines().count(), 151, "{l}");
+        assert!(l.contains("a_platform_tool_0149 [family]\n"), "{l}");
+    }
+
+    #[test]
+    fn names_that_cannot_fit_are_counted_with_the_way_to_find_them() {
+        let l = list(&tools(600));
+        assert!(l.chars().count() <= AGENT_CLI_TOOL_LIST_MAX);
+        let last = l.lines().last().unwrap();
+        assert!(last.contains("of 601 lines shown"), "{last}");
+        assert!(
+            last.contains("`aurora-agent search <words> --in aurora`")
+                && last.contains("`aurora-agent describe aurora <tool>`"),
+            "{last}"
+        );
+    }
 }

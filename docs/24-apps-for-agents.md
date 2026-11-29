@@ -609,6 +609,7 @@ files) does not change the instruction file, so idle sessions are **not** releas
 | `AGENT_OPERATIONS_FILE_MAX` | 512 KiB | one operations file (P5-GUIDE-6) |
 | `AGENT_API_JSON_MAX` | 512 KiB | one rendered `api.json` (P5-GUIDE-6) |
 | `AGENT_CLI_PREVIEW_MAX` | 2 000 chars | what `aurora-agent` prints for one call unless `--raw` (P5-GUIDE-6/7) |
+| `AGENT_CLI_TOOL_LIST_MAX` / `AGENT_CLI_TOOL_SUMMARY_MAX` | 8 000 / 80 chars | `list aurora`, which names every platform tool, and one tool's summary in it |
 | `AGENT_CLI_PAGES_DEFAULT` / `_MAX` | 20 / 200 | pages `aurora-agent call --all` follows by default / at most (P5-GUIDE-6) |
 | `AGENT_CLI_SAVE_MAX` | 64 MiB | bytes one `aurora-agent call` writes to its output file, all pages together (P5-GUIDE-6) |
 | `PLATFORM_TOOLS_CORE_MAX` | 8 | platform tools the MCP bridge lists in `on_demand` mode (P5-GUIDE-7) |
@@ -712,7 +713,12 @@ aurora-agent call <app> --path <path> [--method M] [--account â€¦] [name=value â
 - **`list`**: without a target, one line per connected app (id, name, account letters and labels,
   summary, number of operations and skills) and one line for `aurora` (number of families and
   tools, or "not available" outside a conversation turn); `list <app>` lists its operations and
-  skills; `list aurora` lists families and their tools.
+  skills; `list aurora` lists families and their tools: one line per tool with the first sentence
+  of its description (at most `AGENT_CLI_TOOL_SUMMARY_MAX`), within `AGENT_CLI_TOOL_LIST_MAX`
+  (its own bound, because it is the agent's index of the tools). No name is dropped silently: if
+  the summaries do not fit they are left out; if even the names do not, and in a cut `list <app>`,
+  the last line counts the lines shown and gives the `search` and `describe` commands for the
+  rest.
 - **`search`**: ranks, across every target (or the one given with `--in`), app operation ids,
   summaries, tags and paths, app skill names (weight 5) and descriptions (weight 3), and platform tool names, families and descriptions
   against the words (case-insensitive term match, names and titles weighted above summaries; no
