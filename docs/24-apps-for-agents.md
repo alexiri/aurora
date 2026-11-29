@@ -894,6 +894,71 @@ tool search). That is harness-specific (Codex has none) and leaves the choice to
 Aurora does not rely on it; with `on_demand` the bridge list is small enough that it does not
 matter.
 
+## 10c. Tool problems: agents report, administrators answer (phase 6, P6-FRICTION, D-472, D-525..D-527, C-1193..C-1206, SEC-181)
+
+An agent that struggled with a tool reports it once, after the task: what it tried, what happened
+and how it got around it. Reports are grouped into issues ranked by distinct agents, triaged by
+administrators (`14 §Tool problems`) and copied as feedback for whoever maintains the tool. The
+contract is C-1193..C-1206; this section is what the agent sees.
+
+**The tool** (C-1193, P6-FRIC-1A). `friction_report`, family `feedback`, exposure `on_demand`, so it
+costs nothing in the bridge's list; it is called as `aurora-agent call aurora friction_report …`
+(§10a). It is in the catalogue while the instance setting `tool_problems.enabled` is on. Its
+description (agent-facing; pinned by the registry's snapshot test):
+
+> Report a problem you had with a tool, once you have finished the task: an error that did not say
+> what was wrong, documentation or a skill that was wrong or missing, an operation that was
+> missing, a response you did not expect, a limit, or access that was confusing. Say what you
+> tried, what happened and how you got around it. Describe the shape of the problem, never the
+> data: no names, ids, addresses or content from the conversation. Refusals by policy and
+> approvals are intended; do not report them. Report a problem once: a repeat only adds a count.
+
+and its arguments' descriptions: `target` "What the problem is about: `<app>/<operation>`, `<app>`
+(the app as a whole), `aurora/<tool>`, `aurora-agent`, `skill/<name>` (an app or library skill) or
+`sandbox` (your computer: a missing command, the image)."; `tried` "What you tried, in one or two
+sentences."; `happened` "What happened instead."; `workaround` "How you got around it, or what
+finally worked. Required when the outcome is `worked_around`."
+
+The family line in the platform-tools index (§10b): ``- feedback (`friction_report`): report a
+tool, app operation, skill or aurora-agent problem you had to work around``.
+
+**The instruction paragraph** (platform voice, its own short capability fragment after *platform
+tools*, rendered whenever `friction_report` is in the catalogue, in mode `all` too; about 70
+tokens, estimate; pinned by the supervisor's snapshot test):
+
+> When a tool, an app operation, a skill or `aurora-agent` made you struggle (an error that did not
+> say what was wrong, documentation that was wrong, an operation that was missing) and you have
+> finished the task, report it once with `friction_report`: what you tried, what happened, and how
+> you got around it. Describe the shape of the problem, never the data: no names, ids, addresses or
+> content from the conversation. Refusals by policy and approvals are intended; do not report them.
+
+**What the agent gets back**: `{ status, issue, agents, known_issue? }` (C-1193). Never another
+report's text, an issue title or a status: the reply is the same whatever administrators decided.
+A target the agent cannot use, or one of its own, its workspace's or its organization's skills
+(which their authors already read), is refused with one fixed sentence that does not say whether it
+exists elsewhere.
+
+**Known issues** (Part 3, C-1205, C-1206, P6-FRIC-4). An instance admin may publish a short text on
+an issue (at most 400 characters, at most 5 per app). Only that text reaches agents, never a
+report's words, and only while it applies (the issue not resolved for the agent's version). Agents
+read it where they already look, always labelled with its author:
+
+- `tools.md` (§5.2), under the operation's line:
+  `  Known issue (from this instance's administrators): <text>`; issues about the app as a whole in
+  a section `## Known issues (from this instance's administrators)` right after the header;
+- the rebuilt `SKILL.md` of an app skill (§5.3) after the provenance line, and of a library skill
+  right after its frontmatter: `> Known issue (from this instance's administrators): <text>`;
+- `api.json` (§5.4, additive): `known_issue` on the operation and `known_issues` for the app;
+  the platform-tool descriptor on the tools socket gains `known_issue`;
+- `aurora-agent describe` prints the line after the summary, and `aurora-agent call` prints it on
+  stderr after an upstream error or a tool error result on that operation or tool, when it helps.
+
+The renderer stays a pure function: the API filters what applies and passes `known_issues` in the
+render inputs (C-1206). A change bumps the home sync of the agents that have the app (every hosted
+agent for a platform tool). `tools.md`, `SKILL.md` and `api.json` are read on demand and the
+instruction file does not change, so no idle session is released (§10b). `aurora-agent` and the
+sandbox get no known issues (D-527(j)).
+
 ## 11. Security
 
 - **SEC-117.** The text an app gives agents outside its skills (summary, essentials, operations file, generated files) is untrusted third-party data from ingest to the model:
@@ -912,7 +977,9 @@ matter.
   exposure the plugin notes already have; the controls are unchanged and sufficient for the same
   reason: an instance admin approves the package and sees the text, the text is labelled, and
   what the agent can reach is decided by grants, policy and egress posture at the gateway, not by
-  what it was told. Reading on demand does not widen it: the text reaches the model only for an
+  what it was told. (Phase 6, SEC-181) A known issue (§10c) is the one tool-problem text that reaches
+  agents; it is written by an instance admin, never copied from a report, and labelled as such.
+  Reading on demand does not widen it: the text reaches the model only for an
   app the agent was granted. App skills (D-453) are the same kind of text and have the same
   controls (**SEC-150**), plus: a script runs only when the agent runs it, in the agent's sandbox
   with the agent's access; the skills are the lowest tier, so they never replace a skill a person
@@ -968,6 +1035,8 @@ matter.
   skills are projected into the harness skills directory at the lowest tier, and `app.md`
   (account lists and access, which must not depend on a harness's skill loader) lists them.
 - **Binding platform-tool calls to the calling process** (SEC-119): not changed here.
+- **Matching reports to issues by a model** (P6-FRICTION Part 4, `friction_match`): waits until the
+  fingerprint (§10c) is seen to fall short (D-472(e)).
 
 ## 13. Tasks and order
 

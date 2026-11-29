@@ -952,6 +952,12 @@ available family in one line each (purpose and tool names) with the `aurora-agen
 changes from the catalogue behaviour of `12 §Platform tools`. Exact texts are pinned by the
 supervisor's snapshot tests (C-654).
 
+**Reporting tool problems (phase 6, P6-FRIC-1A, C-1193, `24 §10c`).** A short fragment after
+*platform tools*, rendered whenever `friction_report` is in the catalogue (any mode): report a
+struggle once with `friction_report` after the task, describe the shape of the problem and never the
+data, and do not report policy refusals or approvals. The text is `24 §10c`'s, pinned by the
+supervisor's snapshot test.
+
 ## Memory
 
 Truth lives in the control plane; the sandbox holds a projection.
@@ -1510,6 +1516,35 @@ An **eval** measures a hosted agent's answers to fixed questions with known answ
 - **Audience and retention** (D-294, SEC-116). Questions, expected answers, answers, rationales and results are visible to `can_use` of the agent's workspace (owner answer Q-EVAL-9, D-300). They never reach the sandbox, its boot document, a gateway credential, a connector post or notice, an audit row's metadata, the request log, a log line or a URL; audit rows carry ids and counts (C-873). Runs and results are deleted after `EVAL_RUN_RETENTION` (90 days; owner answer Q-EVAL-6, D-300); deleting a run deletes its eval conversations through the normal delete path, including the harness session purge. Deleting an agent cascades to its evals.
 - **Who may do what** (`04` matrix, owner answer Q-EVAL-1, D-300). Create, edit and start questions, cancel runs, manage eval schedules: `can_use`. Set the judge key: `can_own`. Delete a run: `can_own`. No agent tool exists for any of it.
 - **Scope**. Hosted agents only (BYO: 422 `eval_not_supported`). Evals are available on every hosted agent with no instance switch (owner answer Q-EVAL-10, D-300).
+
+## Tool problems (phase 6, P6-FRICTION, D-472, D-525..D-527, C-1193..C-1206, SEC-181)
+
+A hosted agent reports a tool it struggled with through the platform tool `friction_report`
+(`24 §10c`); the report, grouped into an issue, is read on the instance's and the organization's
+Tool problems pages (`14 §Tool problems`). What this document owns is what a report holds and how
+long it lives.
+
+- **A report holds** the agent's structured fields and three one-line texts (tried, happened,
+  workaround), sanitized and redacted at write; what the server added (organization, workspace,
+  agent, conversation, turn, harness, model, maintainer, version); ids of this turn's failed
+  requests and platform tool calls; and a summary of their error signals (counts, operation names,
+  whether a policy decision; no request path, host or body), so the signals outlive the request log
+  (D-525). It never holds content of the conversation beyond what the agent wrote into the three
+  texts, and the tool's description and the instruction paragraph tell it to write none.
+- **Who reads it**: the organization's owners and admins, and instance admins only when the
+  organization shares (`settings.share_tool_problems`, default on, at filing and now; D-527(f)). The
+  agent's people do not see its reports in this version (D-472(i)), and nothing of a report reaches
+  any agent (SEC-181).
+- **Retention**: a report is deleted after `tool_problems.report_retention_days` (default 90; the
+  daily tool-problem retention sweep, `05 §Background jobs`), and with its conversation (deleted by
+  a person or by the conversation retention sweep), its agent, its workspace and its organization.
+  An issue's counters keep their totals, and the reporter rows keep only ids and counts; the issue
+  lives until an instance admin deletes it (D-472(j)). An organization's deletion also removes its
+  triage state and its part of the per-organization figures, never the global counters.
+- `platform_tool_calls` (ids and outcomes, `12 §Tool registry`) are kept as long as the request
+  log (`retention.request_log_days`).
+- **Export**: Copy feedback (C-1203) is a person's action on the dashboard; nothing is sent
+  anywhere by itself (D-472(h), D-525).
 
 ## Usage and metering
 

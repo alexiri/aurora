@@ -1,7 +1,12 @@
-# P6-FRICTION: Agents report tool problems — **proposal, spec batch (Opus) later — phase 6**
+# P6-FRICTION: Agents report tool problems — **specified (spec batch 2026-11-29) — phase 6**
 
-> **Status: proposal (2026-11-22).** No D-, C-, SEC- or migration numbers are taken (the spec batch takes
-> them from PROGRESS's next-free note).
+> **Status: specified (2026-11-29, `alexiri/p6-friction-spec`).** The spec batch took D-527 (the choices this proposal
+> left open), C-1193..C-1206, SEC-181 and migrations `20261201000300`..`000302`; the canonical text is `24 §10c`,
+> `API_CONTRACTS` › P6-FRICTION, `03 §Planned changes` › *Tool problems*, `05 §Tool problems`, `14 §Tool problems`,
+> `10 §Tool problems`, `17` SEC-181 and `18 §Tool problems`. Briefs: `P6-FRIC-1A.md` (reporting), `P6-FRIC-1B.md`
+> (triage and Copy feedback; P6-FRIC-1 is split, D-527(a)), `P6-FRIC-2.md`, `P6-FRIC-3.md`, `P6-FRIC-4.md`. Part 4
+> (P6-FRIC-5, `friction_match`) is not briefed: it waits for experience with the fingerprint. Where the spec batch and
+> this proposal differ, the spec batch wins. (Proposal written 2026-11-22.)
 >
 > **Owner answers, 2026-11-22 (D-472):** the recommendations of Q-P6-FRIC-1..12 are all accepted as
 > written in the table below. No question is open.

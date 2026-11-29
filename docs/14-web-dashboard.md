@@ -1404,6 +1404,8 @@ here, add it here and document it.
 | Breadcrumb | `Breadcrumb` (`ui/breadcrumb.tsx`) | (phase 5, P5-FILES-2) A trail of places: every segment but the last is a link (a plain click may navigate in place through `onSelect`), the last is the current place (`aria-current="page"`). It wraps instead of scrolling and long segments break anywhere, so it never scrolls the page at 390 px. The Files page's path bar; any path-like location uses it. |
 | Upload tray | `UploadTray` (`ui/upload-tray.tsx`) | (phase 5, P5-FILES-2) The list of uploads in flight and just finished, under a toolbar: the chat attachment chip states (progress with Cancel, done, a failed `danger` chip with the reason in words), "Clear finished", dismiss per item. Presentational: the page owns the queue (at most three at once). Any multi-file transfer shows its progress in it. |
 | Search results | `FilterChip`, `HighlightedText` | (phase 5, P5-CHAT-4) Active filters as removable chips; server-highlighted plain-text snippets, never HTML. |
+| Sparkline (planned, phase 6, P6-FRIC-3) | `Sparkline` | A small inline bar graph of daily counts with a text alternative listing the values; both themes, tokens only. First used by Tool problems. |
+| Bulk bar (planned, phase 6, P6-FRIC-3) | `BulkBar` | The selection bar of a list with checkboxes: "n selected", select all on this page, the bulk actions; sticky at the list's top, a card at 390 px. First used by Tool problems. |
 
 ## Information architecture
 
@@ -1547,6 +1549,7 @@ five tabs.
 | Chat platforms | `/admin/chat-platforms` | `/o/<org>/chat-platforms` | (agent › Triggers › Channels) |
 | Data | `/admin/data?tab=retention\|storage\|audit\|usage` | `/o/<org>/data?tab=retention\|storage\|audit\|usage` | (Settings › Audit) |
 | Platform | `/admin/platform?tab=health\|runners\|computers\|secret-stores\|email\|limits` (**Health & runners**) | — | — |
+| Tool problems (phase 6, P6-FRIC-3, D-527(h)) | `/admin/tool-problems`, `/admin/tool-problems/<id>` | `/o/<org>/tool-problems`, `/o/<org>/tool-problems/<id>` | — |
 | Settings | `/admin/settings`: **All settings** (index, search, Export, Import) | `/o/<org>/settings?tab=general\|api-keys\|danger` | `…/settings?tab=general\|api-keys\|audit\|danger` |
 
 The workspace also has **Approvals** and **Activity** (daily pages, not settings); (phase 5, P5-USAGE-2,
@@ -2507,6 +2510,87 @@ tokens, the shared primitives and two new ones (C-1005); both themes; no horizon
 **Numbers**: tabular figures; counts compact (1.2 M, 34 k) with the exact value in the tooltip and the
 table view; durations "3 h 20 min", "45 min", "under 1 min"; dates as the dashboard's other dates, with
 "UTC" in the opening sentence only.
+
+### Tool problems (phase 6, P6-FRIC-3, P6-FRIC-4; D-472, D-525..D-527, C-1196..C-1206, SEC-181)
+The problems agents reported about their tools (`24 §10c`), laid out and used like Sentry's issues page, on two
+dashboards that triage separately: **Administration › Tool problems** (`/admin/tool-problems`; the rail's THIS
+INSTALLATION group, after Health & runners) and the organization's **Tool problems** (`/o/<org>/tool-problems`;
+Manage's **Oversight** group, after Data; org owners and admins). Both follow §Visual design: tokens and the shared
+primitives only, both themes, no horizontal scroll at 390 px. Every piece of report text is rendered as plain text
+(never Markdown, never HTML, never a link), and nothing on these pages turns a report into something an agent reads.
+
+- **The list.** `PageHeader` "Tool problems" (Administration) or "Tool problems in <org>", lead "Problems agents
+  reported with their tools, grouped and ranked by how many agents hit them." Then:
+  - `Tabs` (`segmented`) **Unresolved** (default), **Resolved**, **Ignored**, **All**, each with its count (`counts`,
+    C-1197).
+  - A search field (titles and targets; the placeholder says so) and `FilterChip`s: kind (App operation, App, Platform
+    tool, aurora-agent, App skill, Library skill, Computer), app or package, badge (New, Regressed, Back from ignore),
+    Has a known issue, Include quiet ("Include problems with no report in 60 days").
+  - Sort: **Agents** (default), Reports, Last seen, First seen, **Trend** (reports in 7 days).
+  - Each row (`ResponsiveTable`, a card per issue at 390 px): checkbox, title (a link to the issue page), target,
+    badges (`Badge`: New `accent`, Regressed `danger`, Back from ignore `pending`), a 30-day **sparkline** of daily
+    reports, agents, organizations (Administration only), reports, first and last seen, the most reported versions, and
+    in **All** the status. The row's **Copy feedback** button and a `…` menu: Resolve, Ignore (or Unresolve), Copy
+    feedback.
+  - **Bulk bar**, shown while rows are ticked: "n selected", "Select all on this page", then Resolve (Now · In the next
+    version), Ignore (Forever · For 7/30/90 days · Until N more agents), Unresolve, Mark reviewed, and on
+    Administration only **Merge…** (choose the destination among the ticked issues or by search; the confirmation says
+    "Reports join <destination>, which keeps its status: <status>.") and **Delete…** (`ConfirmDialog` `danger` with
+    the count: "Deletes 3 problems and their reports. A later report opens a problem again as new. To hide them instead,
+    Ignore them." with an **Ignore instead** button). At most 100 at a time.
+  - Tab, search, filters and sort are in the address (`lib/url-state.ts` `writeUrl`, D-521), so a view can be
+    bookmarked and Back returns to it.
+  - An action removes the row from a tab it no longer belongs to and shows a toast with **Undo** (the server accepts it
+    for 10 minutes, C-1200), which restores the earlier status, condition and badges; an Undo refused because the issue
+    changed since says so per issue.
+  - States: `Loading`, `ErrorState`, and `EmptyState` per tab ("No unresolved problems. Agents report problems here
+    when a tool makes them struggle.").
+  - Administration only: a closed fold **Most failed operations (7 days)** above the list (P6-FRIC-2's C-1204): target,
+    version, failed, recovered, unrecovered, agents, organizations, and a link to the issue with the same fingerprint or
+    "No reports".
+- **The issue page** (`…/tool-problems/<id>`). `PageHeader` with the title, its ref, the badges and the status; the
+  actions **Copy feedback** (primary), **Resolve** (a `FormDialog`: Now (default), In the next version, In version…
+  with a version field; an optional note "The commit or merge request with the fix", one line, at most 300 characters)
+  and **Ignore** (Forever (default), For 7, 30 or 90 days, Until N more agents report it (default 10); the same note),
+  or **Unresolve**; a `…` menu with Mark reviewed and, on Administration only, Edit title and description, Merge into…,
+  Split…, Delete…. Below, in `Section`s:
+  - **Numbers**: reports, repeats, agents, workspaces, organizations, first and last seen; on an organization's page
+    its own figures with "All organizations: …" beside them; on Administration the failed, recovered and unrecovered
+    calls of 7 days (C-1204).
+  - A 30-day graph of daily reports, coloured by version.
+  - Breakdowns by outcome (worked around, worked after a retry, gave up), version, and harness and model.
+  - **Affected**: each target, who maintains it and where its source is, as the copied text says it.
+  - **Error signals** from the stored summaries, policy ones marked "Policy decision".
+  - **Reports**: the 20 newest readable reports (`…/reports`) with **Load more**: category, outcome, tried, happened,
+    workaround, harness, model, version, date and, on Administration, the organization's name. A flagged report carries
+    `Notice` `pending` "This turn also met a policy refusal. The workaround may describe a way around a refusal; check
+    it against the policy." Below the list: "n reports are from organizations that don't share their text" and "n were
+    deleted after 90 days" when not zero. Evidence links (the request log and the conversation) only where the report's
+    text is shown, opening the existing views with their own checks.
+  - **History** (C-1202): first seen, every status change with who, when and its note, regressions, returns from
+    ignore, merges, splits and known-issue changes; automatic entries say "Automatically".
+  - **Split…** (Administration): tick reports in the list, then "Move n reports to a new problem".
+  - **Known issue** (P6-FRIC-4, Administration only, for the kinds C-1205 allows): a `Section` "What agents are told"
+    with the published text, or **Publish a known issue** (`FormDialog`: one field of at most 400 characters, the help
+    "Agents read this under the operation, in the skill and in aurora-agent. Write it yourself: don't paste a report.",
+    and a preview of the line as agents see it, `Known issue (from this instance's administrators): …`), **Edit** and
+    **Remove**; it shows whether it currently applies ("Agents see it" / "Hidden: resolved in 1.7.0") and the 5-per-app
+    count. There is no button that copies a report's workaround into it.
+- **Copy feedback** (C-1203, D-525), on every row and the issue page: one click fetches `…/export` and writes it to the
+  clipboard, then a toast: "Copied the problem with 12 reports (40 left out). It holds reports written by agents:
+  check it before posting it anywhere public." When the browser refuses the clipboard, a `Dialog` shows the text in a
+  read-only, selected text area with **Copy** and the same sentence.
+- **Settings.** Administration's page has a **Settings** fold for the `tool_problems` section (`SettingField`s:
+  "Agents can report tool problems" and "Keep reports for … days", with the Helm lock as everywhere). The
+  organization's page has a switch, for its owners and admins: "Share report text with this Aurora's administrators"
+  with the help "When it's off, they still see how many agents reported each problem, never what they wrote. Turning
+  it on doesn't share reports written while it was off."
+- **Who sees it**: only instance admins see Administration's page; only owners and admins see the organization's (a
+  member is redirected like every Manage address, D-508(e)). The rail entries carry no count.
+
+New shared primitives (added to §Visual design › Page patterns by P6-FRIC-3): **`Sparkline`** (a small inline bar graph
+of daily counts with a text alternative, "Reports per day, last 30 days: …", both themes) and **`BulkBar`** (the
+selection bar of a list: count, select-all-on-page, actions, sticky at the list's top, a card at 390 px).
 
 ### Instance administration (`/admin/*`, instance admins only)
 (P5-NAV-2, D-508(a)) Administration is a place: the rail's top is the back line and the card **Administration · This

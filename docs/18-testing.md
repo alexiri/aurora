@@ -1152,6 +1152,61 @@ published REST docs; the conformance suite with the Jira capabilities.)
   hostile texts read back as Jira renders them (with positive controls), a file, a rotation and a webhook ringing
   the doorbell. Not a CI job. The owner's first real use on their own server is the live check.
 
+### Tool problems (phase 6, P6-FRICTION, P6-FRIC-1A..4, D-472, D-525..D-527, C-1193..C-1206, SEC-181)
+(Where it lives: `services/aurora-api/tests/it/tool_problems_report.rs` (filing, targets, evidence, limits),
+`…/tool_problems_read.rs` (visibility, lists, settings, retention), `…/tool_problems_triage.rs` (states, returns, bulk,
+Undo, merge, split, delete), `…/tool_problems_export.rs` (the text, with golden files under
+`services/aurora-api/tests/fixtures/tool_problems/`), `…/tool_problems_signals.rs` (P6-FRIC-2),
+`…/tool_problems_known.rs` (P6-FRIC-4); the renderer's tests in `crates/aurora-registry`; the supervisor's snapshot tests
+for the paragraph and `aurora-agent`; `web/tests/tool-problems-*.test.tsx` and `web/e2e/tool-problems.spec.ts` (mocked).
+Every database test takes its database from `aurora_testkit::TestDb`.)
+- **Filing** (P6-FRIC-1A, SEC-181 (1), (2)): each target kind resolves and records its maintainer and version; every
+  refused target (another workspace's app, an unknown operation, a tool not in the catalogue, an own, workspace or
+  organization skill, another organization's library skill, garbage) gets the same `target_unknown` bytes; the
+  `workaround` rule; sanitizing and redaction (a newline, an imitation heading, a secret pattern); the daily rule
+  (`already_reported`, `repeats`) and the cap (`rate_limited` at 21); an eval turn may file; the tool is absent with
+  `tool_problems.enabled` off; evidence picks only this turn's failed rows, flags the policy ones, and the summary has no
+  path or host; the result never carries another report's text.
+- **Grouping** (C-1195): the same fingerprint joins one issue, concurrently too (two filings at once make one issue);
+  a different major version, category or signal opens another; the `policy_refusal` signal; the automatic title;
+  counters, distinct counts and versions; counters unchanged after a report is deleted.
+- **Visibility** (C-1196, SEC-181 (2)): an instance admin's lists, issue, reports and export hold no text of an
+  organization that does not share (off at filing; on at filing then turned off), and do once it is on for reports filed
+  while on; an organization sees only issues its agents reported, never another's name or text, and an instance admin
+  without an organization role gets 404 on its routes; evidence links only on readable reports.
+- **Retention** (C-1198): reports go after the setting's days and with their conversation, agent, workspace and
+  organization; an organization's deletion removes its reporter rows and states, never the global counters; the evidence
+  summary survives the deletion of its `request_log` rows (the issue page and the export still show the signals).
+- **Triage** (P6-FRIC-1B, C-1199..C-1202, SEC-181 (4)): a report joins a resolved or ignored issue instead of opening
+  another; a regression for each way of resolving (now, next version, in version — semver for a package and Aurora, pin
+  order for a library) and none from an older version; each ignore condition (forever, 7/30/90 days through the expiry
+  job, N more agents not seen before), counted per dashboard; an organization's triage changes nothing in the instance's
+  or another organization's view and its body cannot ask for merge, split, delete or edit; bulk with 100 ids and 101
+  (400); Undo restores status, condition and badges, refuses an issue changed since and an action of another dashboard,
+  and expires after 10 minutes; merge keeps the destination's status everywhere (an organization without a state takes
+  the source's), aliases route later reports, no alias two deep; split makes an `unresolved` issue that new reports do
+  not reach; delete removes everything and a later report opens a new issue; the history per dashboard (no other
+  dashboard's notes); the audit rows.
+- **Copy feedback** (C-1203, D-525, SEC-181 (5)): a golden file of the whole text for a merged issue with two targets
+  and two versions; the error signals still there after the request-log rows are deleted; an instance admin's text has
+  nothing from an organization that does not share, an organization's nothing from another; report text that imitates a
+  heading or the preamble stays inside its indented field; a flagged report's workaround is absent; the "not included"
+  counts add up when either limit applies, and no group is cut; no id, name or link in the text. **The trial** (recorded
+  in P6-FRIC-1B's completion report): a fresh coding agent given only the copied text, "Fix this" and a checkout of the
+  source it names finds and fixes a problem seeded in an app skill.
+- **Failed calls** (P6-FRIC-2, C-1204): failed, recovered and unrecovered per day and target from fixture rows; policy
+  decisions left out; a re-run of the same day changes nothing; the link to the issue with the same fingerprint; the
+  export's section 4 line.
+- **Known issues** (P6-FRIC-4, C-1205, C-1206, SEC-181 (3)): publish limits and refusals; applies and stops applying by
+  status and version (resolved `now` hides it at once, Ignore keeps it, a version fix hides it from agents on that
+  version and later); the home-sync bump reaches the agents that have the app (every hosted agent for a platform tool);
+  `tools.md`, `SKILL.md` (app and library), `api.json` and the descriptor golden outputs with the label; `aurora-agent
+  describe` and `call` (after an upstream error and a tool error) print the line; no instruction file changes.
+- **Dashboard** (P6-FRIC-3, P6-FRIC-4): the tabs, search, filters, sorts and bulk actions with their state in the address
+  and Back, Undo, the issue page's history, Copy feedback (clipboard and the refused-clipboard dialog, the confirmation's
+  counts), the organization's sharing switch, the settings fold, the known-issue section; report text with `<script>`,
+  Markdown and a link renders as text; both dashboards, both themes, 390 px, axe clean.
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on

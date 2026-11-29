@@ -386,6 +386,9 @@ claim-based and safe to run everywhere.
 | Skill library retention (phase 4, P4-GSL): prune decided `skill_library_updates` older than 90 days; expire leases (P5-SKLIB-1: no longer marks libraries by their connection; libraries have none) | daily | singleton |
 | Preview housekeeping (phase 4, P4-PRV-1/2): delete expired `preview_sessions`, `preview_grant_uses` and `preview_stream_grants`; clear stale `sandboxes.preview_wake_at`/`preview_start_requested_at`; count shares per org for `aurora_preview_shares` | every 60 s | idempotent (`SKIP LOCKED` batches) |
 | Request-log partition maintenance and retention | daily | singleton |
+| (phase 6, P6-FRIC-1A, C-1194, C-1198) Tool-problem retention: delete `friction_reports` older than `tool_problems.report_retention_days` and `platform_tool_calls` older than `retention.request_log_days`, in batches; counters and reporter rows stay | daily (with the request-log retention) | singleton |
+| (phase 6, P6-FRIC-1B, C-1199) Tool-problem ignore expiry: states ignored `until: date` past `ignore_ends_at` return to `unresolved` with the Back-from-ignore badge and a history event | every 10 min | singleton |
+| (phase 6, P6-FRIC-2, C-1204) Failed-call counts: the previous UTC day's `friction_signals` rows from `request_log` and `platform_tool_calls` (policy decisions excluded); idempotent upsert per day; prunes rows past the report retention | daily after 00:30 UTC (and at start-up for a missed day) | singleton |
 | Retention pruning (inbox/ops/cards > `CHANNEL_LEDGER_RETENTION`, used action tokens, expired email/CLI tokens, sessions, expired context credentials) (FIX-111: implemented for terminal `channel_inbox`/`channel_ops` rows (a pending deprovision op survives), settled `channel_cards`, expired `link_requests`, sessions and context credentials past `SESSION_PRUNE_GRACE`, `webhook_deliveries` past `WEBHOOK_DELIVERY_RETENTION` or over `WEBHOOK_DELIVERY_MAX_PER_WEBHOOK`, `cli_logins` past `SESSION_PRUNE_GRACE` after expiry, and (phase 5, P5-SCHED-ONCE, C-1092) Done one-time schedules whose `completed_at` is older than `SCHEDULE_DONE_RETENTION`, deleted through the ordinary schedule delete (their run threads are marked as from a deleted automation, C-1074); used action tokens are pruned by the card fan-out, `email_tokens` are no longer written (OIDC-only sign-in); each statement deletes at most `RETENTION_PRUNE_BATCH` rows) | daily | singleton, `SKIP LOCKED` batches |
 | Runtime daily rollup (phase 5, D-138; **built in P5-USAGE-1**, D-359, C-1002: `jobs::rollup_runtime_daily`, which also runs at start-up) a watermark run that recomputes every UTC day touched by an open interval or one changed since the last run) | hourly | singleton |
 | Eval run due-work arm (phase 5, P4-EVAL, D-290, C-865): claims `queued` and `running` `eval_runs` under `lease_until`, resumes at the next unfinished question (same `source_event_id`), re-checks authority and freeze before each question | every 5 s (with `aurora_work`) | claims |
@@ -1071,6 +1074,30 @@ workspace's organization (a not-available template is 404 `not_found`).
 | GET `/v1/admin/orgs/{org}`; GET `/v1/admin/orgs/{org}/workspaces` (paginated) | IA | (phase 5, P5-ADMDEL, D-234, C-733) one organization's row as above; its workspaces: `id`, `slug`, `name`, `personal`, `agent_count`, `created_at` — metadata only |
 | DELETE `/v1/admin/orgs/{org}`; DELETE `/v1/admin/workspaces/{ws}` `{ confirm }` | IA (SO) | (phase 5, P5-ADMDEL, D-234, C-733) delete any organization / workspace: `confirm` = its slug (400 `confirmation_mismatch`; (phase 5, FIX-157, D-317) the recent OIDC re-authentication, 412 `reauth_required`, is removed), works on frozen orgs; the owner paths' services; audit `admin.org.delete` / `admin.workspace.delete` (security-critical, instance-level) |
 | GET/POST `/v1/admin/oauth-clients`; PATCH/DELETE `/v1/oauth-clients/{id}` | IA | instance-level OAuth clients (`08 §OAuth clients`) |
+
+### Tool problems (phase 6, P6-FRICTION, D-472, D-525..D-527; C-1193..C-1206, SEC-181)
+
+Agents report tool problems with the platform tool `friction_report` (`24 §10c`, C-1193; never an
+HTTP route for agents). Reports are grouped into issues (C-1195); instance admins and each
+organization's owners and admins triage them on their own dashboards (C-1199). Visibility is one
+function (C-1196): instance admins read report text only from organizations that share,
+organizations only their own. Not built yet: each brief makes its rows normal catalogue rows (the
+`| METHOD \`path\`` form) once they are in the OpenAPI document.
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| (phase 6, P6-FRIC-1A, C-1197; not built yet) GET `/v1/admin/tool-problems`, GET `/v1/admin/tool-problems/{id}`, GET `/v1/admin/tool-problems/{id}/reports` | IA | the instance dashboard: the list with tabs, search, filters, sorts and counts; one issue; its readable reports (C-1196) |
+| (phase 6, P6-FRIC-1A, C-1197; not built yet) GET `/v1/orgs/{org}/tool-problems`, `…/{id}`, `…/{id}/reports` | S/K | org `owner`/`admin` (own right): the issues the organization's agents reported, its own figures and reports, the global counters; 404 for another issue |
+| (phase 6, P6-FRIC-1B, C-1200; not built yet) POST `/v1/admin/tool-problems/triage`; POST `/v1/admin/tool-problems/actions/{action_id}/undo` | IA | resolve, ignore, unresolve, mark reviewed, one issue or up to 100; Undo within 10 minutes; best-effort audit `tool_problem.<action>` per issue |
+| (phase 6, P6-FRIC-1B, C-1200; not built yet) POST `/v1/orgs/{org}/tool-problems/triage`; POST `/v1/orgs/{org}/tool-problems/actions/{action_id}/undo` | S/K | org `owner`/`admin`: the same, on the organization's own state only (SEC-181); no merge, split, delete, edit or publish |
+| (phase 6, P6-FRIC-1B, C-1201; not built yet) PATCH `/v1/admin/tool-problems/{id}`; POST `/v1/admin/tool-problems/merge`; POST `/v1/admin/tool-problems/{id}/split`; POST `/v1/admin/tool-problems/delete`; DELETE `/v1/admin/tool-problems/{id}` | IA | title and description; merge into one issue; split reports into a new one; delete (critical audit `tool_problem.delete`) |
+| (phase 6, P6-FRIC-1B, C-1203; not built yet) GET `/v1/admin/tool-problems/{id}/export`, GET `/v1/orgs/{org}/tool-problems/{id}/export` | IA / S/K org `owner`/`admin` | Copy feedback: the issue as `text/plain`, rate class `export`, best-effort audit `tool_problem.export` |
+| (phase 6, P6-FRIC-2, C-1204; not built yet) GET `/v1/admin/tool-problems/failed-operations?days=` | IA | the most failed operations and platform tools of the last days, counts only, each linked to its issue |
+| (phase 6, P6-FRIC-4, C-1205; not built yet) PUT / DELETE `/v1/admin/tool-problems/{id}/known-issue` | IA (SO) | publish or remove the known issue agents read (critical audit `tool_problem.known_issue_publish\|unpublish`); bumps the home sync of the agents concerned (C-1206) |
+| PATCH `/v1/orgs/{org}` (`settings.share_tool_problems`) | S/K | (phase 6, P6-FRIC-1A, C-1198) org `owner`/`admin`; stored as `organizations.settings.tool_problems.share` (default `true`); critical audit `org.tool_problems_sharing.update`; off hides every report's text from instance admins at once |
+
+The instance settings section `tool_problems` (`enabled`, `report_retention_days`) uses the
+settings routes above (C-1198, `15 §Instance settings`).
 
 ### Telemetry (phase 5, FIX-146, D-232; C-732)
 | Method & path | Auth | Purpose |
