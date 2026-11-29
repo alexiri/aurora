@@ -905,7 +905,7 @@ impl Poll<'_> {
 }
 
 /// The changes of an issue's description, oldest first, as Jira lists them.
-fn description_edits(histories: &[History]) -> Vec<(&History, &model::ChangeItem)> {
+pub(crate) fn description_edits(histories: &[History]) -> Vec<(&History, &model::ChangeItem)> {
     let mut out = Vec::new();
     for h in histories {
         for i in &h.items {

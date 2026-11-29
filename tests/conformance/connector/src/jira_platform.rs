@@ -118,6 +118,11 @@ pub struct JiraState {
     pub delete_token: TokenRoute,
     /// The longest lifetime a new token may ask for, in days.
     pub max_lifetime_days: Option<i64>,
+    /// An asked-for changelog is left out of the answer.
+    pub no_changelog: bool,
+    /// An issue's changelog is cut to its first so many entries (`total` says how many there
+    /// are).
+    pub changelog_limit: Option<usize>,
     /// Group comment visibility is off by default on Data Center.
     pub groups_enabled: bool,
     /// Roles and groups a comment may be restricted to; each only for its listed members.
@@ -473,10 +478,11 @@ impl JiraState {
             }
         }
         let mut out = json!({"id": i.id.to_string(), "key": i.key, "fields": shown});
-        if changelog {
+        if changelog && !self.no_changelog {
             let histories: Vec<Value> = i
                 .histories
                 .iter()
+                .take(self.changelog_limit.unwrap_or(usize::MAX))
                 .map(|h| {
                     json!({
                         "id": h.id.to_string(),
@@ -491,7 +497,7 @@ impl JiraState {
                 })
                 .collect();
             out["changelog"] = json!({"startAt": 0, "maxResults": histories.len(),
-                "total": histories.len(), "histories": histories});
+                "total": i.histories.len(), "histories": histories});
         }
         out
     }

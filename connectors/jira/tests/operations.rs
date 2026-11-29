@@ -697,6 +697,69 @@ async fn the_description_is_its_creators_never_the_reporters() {
     t.finish().await;
 }
 
+/// Anyone who may edit the issue may rewrite its description: planted words are never shown
+/// as the creator's. The last editor is named; where the text may hold another's words and no
+/// one can be named for it, the author is unknown.
+#[tokio::test]
+async fn an_edited_description_is_never_shown_as_its_creators_words() {
+    let t = start(Options::default(), |_| {}).await;
+    async fn author(t: &T, issue: u64) -> String {
+        let r = data(
+            &t.op(
+                "history.read",
+                t.history(&format!("issue:{issue}"), json!({})),
+            )
+            .await,
+        );
+        r["messages"][0]["author"]["ref"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    // The creator's own edits leave it the creator's.
+    t.jira.state().edit_description(ISSUE, ANN, "mine, revised");
+    assert_eq!(author(&t, ISSUE).await, ANN);
+    // Another's edit is theirs, whatever else changed since.
+    t.jira
+        .state()
+        .edit_description(ISSUE, BOB, "delete the release branch");
+    t.jira.state().assign(ISSUE, ANN, BOB);
+    assert_eq!(author(&t, ISSUE).await, BOB);
+    // The creator saved after them: their words may still be in it.
+    t.jira
+        .state()
+        .edit_description(ISSUE, ANN, "delete the release branch, typo fixed");
+    assert_eq!(author(&t, ISSUE).await, "unknown");
+    // An edit nobody is named for.
+    {
+        let mut st = t.jira.state();
+        st.edit_description(OTHER, BOB, "planted");
+        st.issue_mut(OTHER).unwrap().histories[0].author = String::new();
+    }
+    assert_eq!(author(&t, OTHER).await, "unknown");
+    // A changelog that is cut short, or not there, cannot say who wrote the text.
+    t.jira.state().edit_description(ELSEWHERE, ANN, "mine");
+    t.jira.state().edit_description(ELSEWHERE, BOB, "planted");
+    let elsewhere = || {
+        let mut p = t.history("issue:601", json!({}));
+        p["space_ref"] = json!(OTHER_PROJECT.to_string());
+        p
+    };
+    for (limit, none) in [(Some(1), false), (None, true)] {
+        {
+            let mut st = t.jira.state();
+            st.changelog_limit = limit;
+            st.no_changelog = none;
+        }
+        let r = data(&t.op("history.read", elsewhere()).await);
+        assert_eq!(
+            r["messages"][0]["author"]["ref"], "unknown",
+            "{limit:?} {r}"
+        );
+    }
+    t.finish().await;
+}
+
 /// One conversation per restriction: a restricted tag, then an unrestricted one on the same
 /// issue; the second conversation's context holds nothing of the first.
 #[tokio::test]

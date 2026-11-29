@@ -298,13 +298,26 @@ description) body is read at poll time, so if someone else edits it between GitL
 their words arrive under the to-do author's name; REST notes do not name the last editor (GraphQL `lastEditedBy`
 would).
 
-**Left for the re-check to judge:** an issue **description** edited by someone else is shown in history under its
-creator's name (S4 asked for the creator).
+**Left for the re-check:** both windows above. They are closed in the next section.
 
 **Live check:** on a second fresh server, 22 steps passed (new rows included). One earlier run on that server
 stopped at an admin call right after the `[a\|~x|url]` probe, and its message wasn't captured; the two full runs
 after it passed. Containers, volumes and network removed; the licence was fetched again into the scratch directory
 only, and deleted.
+
+### Re-check: the two open points
+- **GitLab: the tag is dropped**, not delivered speakerless, because the core's `MessagePosted.author` is
+  required and its inbox keys on it. When the note's (description tag: the issue's) `updated_at` is later than the
+  to-do's `created_at`, or either time is unreadable, the to-do is marked done and counted
+  (`aurora_connector_gitlab_edited_since_todo_total`), whoever made the change (REST does not say). For a
+  description tag any later change to the issue drops it. Not seen on a real GitLab, including whether GitLab
+  itself moves either time after filing a to-do. Doc 26 §Receiving; `receiving.rs::
+  {a_tag_whose_text_changed_after_the_to_do_is_dropped, a_tag_made_by_an_edit_is_delivered}`; `80deb642`.
+- **Jira history:** the description's author is its last changelog editor (doc 27 §History), from the same
+  request (`expand=changelog`); `unknown` when the changelog is missing or short, or the editor unnamed. Stricter
+  than asked in one case: the creator editing **after** somebody else is `unknown` too, as the other's words may
+  remain. Checked against the fake only (no new Jira server).
+  `operations.rs::an_edited_description_is_never_shown_as_its_creators_words`.
 
 ### For the Orchestrator (not changed here)
 - **The Jira app's `md2jira` helper has two live holes** (seen on 10.3.28): `` `[~ann]` `` becomes `{{[~ann]}}`,

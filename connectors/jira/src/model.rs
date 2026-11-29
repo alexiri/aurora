@@ -181,6 +181,9 @@ pub struct History {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Changelog {
+    /// How many entries there are; absent when no changelog was answered.
+    #[serde(default)]
+    pub total: Option<usize>,
     #[serde(default)]
     pub histories: Vec<History>,
 }

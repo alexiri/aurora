@@ -289,10 +289,15 @@ the budget asked for. The body is never read.
 
 ## History (`history.read`)
 
-- Without `after`: the issue's description first (as the item's own message, author = the
-  issue's **creator**, never the reporter, which anyone who may edit the issue can set;
-  `unknown` without one), then its comments, oldest first; with `after`, only the comments after that one. At most
+- Without `after`: the issue's description first (as the item's own message), then its
+  comments, oldest first; with `after`, only the comments after that one. At most
   20 (the newest 20, oldest first).
+- **The description's author** (SEC-178): anyone who may edit the issue may rewrite it, so it
+  is read with `expand=changelog` (the same request) and attributed by its `description`
+  entries. None: the **creator** (never the reporter, which anyone who may edit the issue can
+  set). The last one by somebody else: that editor. `unknown` when that editor is not named,
+  when the creator edited after somebody else did (whose words may still be in it), when the
+  changelog is missing or answers fewer entries than its `total`, or without a creator.
 - **Restricted comments** are returned only in the conversation of their own visibility (§Posting,
   one conversation per visibility): `history.read` of `issue:<id>` leaves out every comment that has a
   `visibility`; of `issue:<id>#visibility:…` it returns the unrestricted comments and those whose

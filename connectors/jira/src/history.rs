@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use crate::api::{R, Session, parse};
 use crate::inbound;
 use crate::integ::Account;
-use crate::model::{Comment, CommentPage, Issue, User};
+use crate::model::{Comment, CommentPage, History, Issue, User};
 use crate::ops::{in_project, invalid};
-use crate::poll::COMMENT_PAGE;
+use crate::poll::{self, COMMENT_PAGE};
 use crate::refs::{self, MessageRef, Thread};
 
 /// The core's cap.
@@ -39,6 +39,30 @@ fn author(me: &User, u: Option<&User>) -> Author {
         email: None,
         email_verified: None,
     }
+}
+
+/// Who the description's words are: anyone who may edit the issue may rewrite it, so the last
+/// editor in its changelog. `None` (unknown): the changelog was not answered whole, or the
+/// creator edited it after someone else did, whose words may still be in it.
+fn description_speaker(issue: &Issue) -> Option<&User> {
+    let log = &issue.changelog;
+    if log.total.is_none_or(|total| total > log.histories.len()) {
+        return None;
+    }
+    let creator = issue.fields.creator.as_ref();
+    let edits = poll::description_edits(&log.histories);
+    let Some((last, _)) = edits.last() else {
+        return creator;
+    };
+    let by_creator = |h: &History| h.author.as_ref().zip(creator).is_some_and(|(a, c)| a.is(c));
+    if !by_creator(last) {
+        return last.author.as_ref();
+    }
+    edits
+        .iter()
+        .all(|(h, _)| by_creator(h))
+        .then_some(creator)
+        .flatten()
 }
 
 /// The issue's newest comments, oldest first.
@@ -119,7 +143,7 @@ pub async fn read(s: &Session<'_>, account: &Account, h: &HistoryReadOp) -> R<Va
     if after.is_none() {
         let issue: Issue = parse(
             s.get(&format!(
-                "/rest/api/2/issue/{}?fields=description,creator,created",
+                "/rest/api/2/issue/{}?fields=description,creator,created&expand=changelog",
                 thread.issue
             ))
             .await?,
@@ -127,8 +151,8 @@ pub async fn read(s: &Session<'_>, account: &Account, h: &HistoryReadOp) -> R<Va
         let f = &issue.fields;
         messages.push(HistoryMessage {
             message_ref: MessageRef::Issue(thread.clone()).to_string(),
-            // The creator, never the reporter: anyone who may edit the issue sets that.
-            author: author(&me, f.creator.as_ref()),
+            // Never the reporter: anyone who may edit the issue sets that.
+            author: author(&me, description_speaker(&issue)),
             text: inbound::readable(f.description.as_deref().unwrap_or_default()),
             at: crate::model::time(&f.created).map_or_else(String::new, crate::model::rfc3339),
         });
