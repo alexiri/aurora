@@ -3732,7 +3732,9 @@ listing).
     dispatcher's order, at most `MODEL_KEY_GROUPS_MAX`. `translated` is false until P6-MIX-4 (C-1214).
   - Items: allowed models only, from the key's own listing (the model cache, the static-list fallback of `08`), at most
     `MODEL_ROUTE_MODELS_MAX` per group; `prefix` and `harness_model_id` as the next turn would compute them (null prefix
-    on the default key). A listing that fails gives `error` and no items; the other groups are unaffected.
+    on the default key). A listing that fails gives `error` and no items; the other groups are unaffected. A view asks no
+    provider again at once: a listing that worked is cached for the model cache's time, and (as built) one that failed
+    for 60 s per key and value, forgotten when the key's endpoint re-check reaches it.
   - 404 for an agent the caller cannot see; 422 `not_hosted` for a BYO agent. `GET /v1/agents/{agent}/models` (the
     default model's picker) is unchanged.
 - C-1211 **Usage through the turn's routes** (P6-MIX-1; amends C-879, C-1001; D-468, *Usage*, D-304). For each

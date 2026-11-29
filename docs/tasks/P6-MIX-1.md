@@ -271,5 +271,16 @@ types; anything in C-1207..C-1211 that differs as built, amended in place under 
   `level_tests::any_id_of_a_reserved_prefix_counts_on_that_route_and_no_other_colon_does`. What stays: an id the API
   does not know the default key serves, and that starts with a route's prefix, goes to the route's key (refused there if
   it may not or cannot serve it) rather than the default's. Both keys are the agent's.
+- **Pre-merge review fixes** (2026-11-29, no MUST found; one commit each): the rewrite takes an active key first
+  (`agents_model_roles_v2_migration`); every route entry of `by_model` names its key and two keys of one endpoint stay
+  apart (`two_keys_on_one_endpoint_are_counted_apart_and_summed_in_the_ledger`, a `level_tests` case); C-1212's
+  reserved namespace (a contract change, so its API test pins what the usage count already did and could not fail
+  first); the home re-render on an LLM key's grant and status
+  (`an_llm_key_granted_removed_or_changing_status_renders_the_home_again`); the grouped listing's 60 s cache of a
+  failed read (`the_listing_does_not_ask_a_provider_again_at_once_working_or_not`; a read that worked was already
+  cached for `MODEL_CACHE_TTL` by `secrets::service::models`). The other four were seen failing first. Gate on the
+  result: `aurora-api` targeted set with `grants` and `secrets` added, 344/345, the one failure the string guard
+  catching a test's doc comment, fixed, then `model_levels|level_tests` 25/25; `aurora-db` 29/29; `aurora-protocol`
+  45/45; web vitest 80/80 and `tsc`; clippy, fmt, schema and guards clean.
 - **For P6-MIX-2**: `routes` is absent (never `[]`) when no size uses another key; `default_secret_id` alone asks for
   the router. A route's `base_url` and `client_env` are what `choice()` gives for that key's endpoint.

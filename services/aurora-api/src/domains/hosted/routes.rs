@@ -837,18 +837,13 @@ async fn list_models_by_key(
         }));
     };
     let groups = model::key_groups(&llm, &r);
-    // One read per key, at once; each has the LLM client's own timeout, and a failure is that
-    // group's alone.
-    let listed = futures::future::join_all(groups.iter().map(|g| {
-        let s = &s;
-        let secret = r.keys[g.key].secret.id;
-        async move {
-            let row = secrets::get(&s.pool, secret)
-                .await?
-                .ok_or_else(|| ApiError::not_found("Key not found."))?;
-            crate::domains::secrets::service::models(s, &row).await
-        }
-    }))
+    // At most one read per key, at once; each has the LLM client's own timeout, and a failure is that
+    // group's alone. Both a read that worked and one that failed are cached (`group_listing`).
+    let listed = futures::future::join_all(
+        groups
+            .iter()
+            .map(|g| model::group_listing(&s, &r.keys[g.key].secret)),
+    )
     .await;
     let groups = groups
         .into_iter()
@@ -879,14 +874,7 @@ async fn list_models_by_key(
                         }
                     }
                 }
-                Err(e) => {
-                    tracing::warn!(error = %e.code(), "model listing failed");
-                    error = Some(if e.code() == "llm_key_invalid" {
-                        "llm_key_invalid".to_owned()
-                    } else {
-                        "llm_endpoint_unreachable".to_owned()
-                    });
-                }
+                Err(code) => error = Some(code.to_owned()),
             }
             Some(ModelKeyGroup {
                 secret_id: key.secret.id,

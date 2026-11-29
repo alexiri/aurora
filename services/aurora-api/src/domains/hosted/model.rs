@@ -426,8 +426,8 @@ mod level_tests {
         assert_eq!(u["unverified_models"], true);
     }
 
-    /// (C-1212) A route's `<prefix>:` is reserved: the router sends every such id to that key, and the usage
-    /// count names the same key, listed or not. No other `:` splits an id.
+    /// (C-1212) A route's `<prefix>:` is reserved: every such id is sent to that key, and the usage count
+    /// names the same key, listed or not. No other `:` splits an id.
     #[test]
     fn any_id_of_a_reserved_prefix_counts_on_that_route_and_no_other_colon_does() {
         let basis = serde_json::json!({
@@ -1876,12 +1876,66 @@ fn listing_put(k: ListingKey, v: Option<Arc<KeyListing>>) {
     m.insert(k, (Instant::now(), v));
 }
 
+/// (C-1210) How long a key's failed read for the grouped listing is remembered. A read that worked is
+/// cached by `secrets::service::models` for the model cache's time; without this a key that fails would be
+/// read from its provider again on every page view.
+const GROUP_FAILED_TTL: Duration = Duration::from_secs(60);
+
+type GroupFailures = HashMap<ListingKey, (Instant, &'static str)>;
+
+fn group_failures() -> &'static Mutex<GroupFailures> {
+    static C: std::sync::OnceLock<Mutex<GroupFailures>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// One key's models for the grouped listing (C-1210): its allowed models with their names, or the
+/// group's error code. A new key value is a new entry.
+pub async fn group_listing(
+    state: &AppState,
+    key: &LlmCandidate,
+) -> Result<crate::domains::secrets::dto::Models, &'static str> {
+    let cached = listing_key(key);
+    if let Some((at, code)) = group_failures()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&cached)
+        && at.elapsed() < GROUP_FAILED_TTL
+    {
+        return Err(code);
+    }
+    let read = async {
+        let row = aurora_db::repo::secrets::get(&state.pool, key.id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Key not found."))?;
+        crate::domains::secrets::service::models(state, &row).await
+    }
+    .await;
+    read.map_err(|e| {
+        tracing::warn!(error = %e.code(), "model listing failed");
+        let code = if e.code() == "llm_key_invalid" {
+            "llm_key_invalid"
+        } else {
+            "llm_endpoint_unreachable"
+        };
+        let mut failures = group_failures().lock().unwrap_or_else(|p| p.into_inner());
+        if failures.len() > 1_000 {
+            failures.retain(|_, (at, _)| at.elapsed() < GROUP_FAILED_TTL);
+        }
+        failures.insert(cached, (Instant::now(), code));
+        code
+    })
+}
+
 /// (P5-REFINE-20) Drop what is remembered about what a key serves, a failed read included: the
 /// background re-check of a key saved while its endpoint was down just reached the endpoint, so
 /// the next readiness (and Try it on the setup checklist) reads the listing again instead of
 /// waiting out `LISTING_FAILED_TTL`.
 pub fn forget_listing(secret: Uuid) {
     listings()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(id, _, _), _| *id != secret);
+    group_failures()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .retain(|(id, _, _), _| *id != secret);

@@ -1247,6 +1247,47 @@ async fn the_listing_groups_each_usable_keys_models_default_first() {
     assert_eq!(d["roles"]["large"]["warning"], "role_not_served", "{d}");
 }
 
+/// One page view must not read every provider again: a listing that failed is remembered for a
+/// minute (one that worked already is, for the model cache's time).
+#[tokio::test]
+async fn the_listing_does_not_ask_a_provider_again_at_once_working_or_not() {
+    let lite = litellm().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .and(header("authorization", "Bearer sk-down"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&lite)
+        .await;
+    let r = rig_at(Some(lite.uri())).await;
+    let ck = owner(&r).await;
+    let a = agent(&r, "again", "claude-code").await;
+    real_key(&r, &ck, a, "Alpha", "sk-a").await;
+    real_key(&r, &ck, a, "Beta", "sk-b").await;
+    // Not the first key of its endpoint, and no size uses it: only the listing reads it.
+    let down = real_key(&r, &ck, a, "Down", "sk-down").await;
+    let (s, v) = by_key(&r, &ck, a).await;
+    assert_eq!(s, 200, "{v}");
+    let asked = || async {
+        let mut by_key = std::collections::BTreeMap::new();
+        for q in lite.received_requests().await.unwrap() {
+            if q.url.path() == "/v1/models" {
+                let k = q.headers["authorization"].to_str().unwrap().to_owned();
+                *by_key.entry(k).or_insert(0) += 1;
+            }
+        }
+        by_key
+    };
+    let first = asked().await;
+    for _ in 0..2 {
+        let (s, v) = by_key(&r, &ck, a).await;
+        assert_eq!(s, 200, "{v}");
+        let group = &v["groups"][2];
+        assert_eq!(group["secret_id"], down.to_string(), "{v}");
+        assert_eq!(group["error"], "llm_endpoint_unreachable", "{v}");
+    }
+    assert_eq!(asked().await, first);
+}
+
 #[tokio::test]
 async fn the_listing_is_for_the_agents_owners_only() {
     let r = rig().await;
