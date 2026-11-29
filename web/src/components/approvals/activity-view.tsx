@@ -37,13 +37,23 @@ const DECISIONS = [
   "approval_denied",
   "approval_expired",
   "guard_refused",
+  "approval_parked",
+  "eval_read_only",
+  "tool_body_refused",
+  "tool_query_refused",
+  "tool_scope_missing",
+  "app_untooled_blocked",
+  "read_only_connection",
   "error",
 ];
+
+/** Refusals whose name doesn't end in `_denied` or `_refused`. */
+const REFUSALS = ["blocked", "rate_limited", "eval_read_only", "tool_scope_missing", "app_untooled_blocked", "read_only_connection"];
 
 export function decisionTone(d: string): "accent" | "neutral" | "danger" {
   if (d === "allow" || d === "approved") return "accent";
   if (d === "approval_expired" || d === "error") return "neutral";
-  if (d === "blocked" || d.endsWith("_denied") || d.endsWith("_refused") || d === "rate_limited") return "danger";
+  if (REFUSALS.includes(d) || d.endsWith("_denied") || d.endsWith("_refused")) return "danger";
   return "neutral";
 }
 

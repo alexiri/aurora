@@ -98,6 +98,7 @@ From docs/15 §Observability. Adjust the thresholds to your service levels; thes
 | Gateway degraded | `aurora_gateway_state{state="degraded"} == 1` for 1 min | warning: the database or the LISTEN connection is down; the gateway is serving from cache |
 | Gateway degraded past its cache tolerance | the same expression for `gateway.resolve_cache_ttl_secs` | critical: the cache is running out and new requests are being refused |
 | Gateway down | `aurora_gateway_state{state="down"} == 1` | page |
+| Request-log rows refused | `increase(aurora_gateway_request_log_rejected_total[5m]) > 0` | critical: the database refuses rows of the request log and the gateway drops them, so that audit is lost. The gateway's `error!` line names the decisions and the constraint or SQLSTATE. Check that the gateway and the database schema are of the same release (a gateway newer than its migrations logs decisions the schema does not know) |
 | Orphaned bots | `aurora_channel_deprovision_failed_total` increases, and audit rows `presence.deprovision_failed` | a bot account was not removed on the chat platform (connector down for more than 24 h or credentials revoked) and must be removed by hand (Mattermost: System Console → Integrations → Bot Accounts, disable or delete the account named by `platform_user_ref`). An org's shared bot is never deprovisioned by Aurora |
 | NOTIFY queue | `aurora_pg_notify_queue_usage` ≥ 0.5 | warning; at 1.0 NOTIFY fails. Related: watch `aurora_delta_publish_seconds` p99 and `aurora_delta_dropped_total` (docs/15 §Streaming fan-out ceiling; [limits-and-approvals.md](limits-and-approvals.md)) |
 | Counter fallback | `aurora_counters_state{state="fallback"} == 1` for 5 min | warning: rate limits are per replica again (phase 4). `rate(aurora_counters_fallback_total{policy="closed"}) > 0` is critical for `closed` classes: requests are being refused. `readyz` is not affected |
@@ -108,7 +109,7 @@ From docs/15 §Observability. Adjust the thresholds to your service levels; thes
 Other gateway series for dashboards (C-383): `aurora_gateway_db_unreachable_seconds`,
 `aurora_gateway_degraded_requests_total{outcome="served_from_cache"|"refused", reason}`, `aurora_gateway_listener_reconnects_total`,
 `aurora_gateway_cache_flush_total{reason="listener_reconnect"|"invalidate_all"}`, `aurora_gateway_request_log_buffered`,
-`aurora_gateway_request_log_dropped_total`. `GET /internal/v1/status` (port 4103, internal-secret auth) also reports `state`,
+`aurora_gateway_request_log_dropped_total`, `aurora_gateway_request_log_rejected_total{decision}`. `GET /internal/v1/status` (port 4103, internal-secret auth) also reports `state`,
 `db_unreachable_since`, `listener_connected`, `cache` sizes and `request_log_buffered` (C-381).
 
 ## Recovery check

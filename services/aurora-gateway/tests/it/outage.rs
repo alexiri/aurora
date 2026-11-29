@@ -1438,7 +1438,7 @@ fn log_row(w: &World, n: usize) -> RequestLogRow {
         tool_id: None,
         connection_id: None,
         secret_id: None,
-        decision: "allow",
+        decision: aurora_db::repo::gateway::RequestDecision::Allow,
         rule_logical_id: None,
         rule_name: None,
         upstream_status: Some(200),

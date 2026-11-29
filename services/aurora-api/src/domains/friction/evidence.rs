@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// The decisions and error codes that are policy's, not the tool's. The failed-call counts
 /// (`signals`) leave out by this list what a report's evidence flags by it.
-pub(super) const POLICY: [&str; 10] = [
+pub(super) const POLICY: [&str; 11] = [
     "blocked",
     "default_denied",
     "egress_denied",
@@ -25,6 +25,7 @@ pub(super) const POLICY: [&str; 10] = [
     "eval_read_only",
     "guard_refused",
     "read_only_connection",
+    "app_untooled_blocked",
 ];
 
 pub fn is_policy(code: &str) -> bool {

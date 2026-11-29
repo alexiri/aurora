@@ -772,7 +772,7 @@ One row per (request, recipient, kind): the claims that keep the e-mail and the 
 | path | text | redacted |
 | app_id, tool_id | text null | |
 | connection_id, secret_id | uuid null | |
-| decision | text | `allow`,`blocked`,`default_denied`,`egress_denied`,`governance_refused`,`rate_limited`,`approval_denied`,`approval_expired`,`approved`,`guard_refused`,`error`, and (phase 5, P4-011B, D-265(a)) `approval_parked` (a parked refusal and its identical repeats), and (phase 5, P4-EVAL-2, C-868) `eval_read_only` (a write made with the context credential of an eval turn) |
+| decision | text | `allow`,`blocked`,`default_denied`,`egress_denied`,`governance_refused`,`rate_limited`,`approval_denied`,`approval_expired`,`approved`,`guard_refused`,`error`, and (phase 5, P4-011B, D-265(a)) `approval_parked` (a parked refusal and its identical repeats), and (phase 5, P4-EVAL-2, C-868) `eval_read_only` (a write made with the context credential of an eval turn), and (FIX-308, migration `20261201000304`) `tool_body_refused` (the body is not the shape the tool declares), `tool_query_refused` (a query string on a tool that declares none), `tool_scope_missing` (`07 §Tool scopes`), `app_untooled_blocked` and `read_only_connection` (`07`, the two checks before any rule). The list is `RequestDecision` (`aurora-db`); a test compares it with the CHECK (`06 §Telemetry`) |
 | approval_id | uuid null | (phase 5, P4-011B) the approval a request was held, parked or resumed under (no FK, ledger table); set by every hold, park and grant consumption (C-827) |
 | resumed | bool not null default false | (phase 5, P4-011B) true when a parked approval's grant was consumed by this request |
 | rule_logical_id | uuid null | |
@@ -785,7 +785,7 @@ One row per (request, recipient, kind): the claims that keep the e-mail and the 
 | bytes_up, bytes_down | bigint not null default 0 | |
 | context_label | text null | (phase 2, RFE-025) label of the BYO context credential (a labelled `aurora run`), ≤128, sanitized (`08 §11.9`) |
 | speaker_user_id | uuid null | (phase 2, RFE-005) the request identity's speaker (no FK, ledger table); lets operators see which person's turn caused a request |
-| llm_model | text null | (phase 5, P5-MODELS-2, D-304, C-880) `model_from_request` of a request with an injected key on a governed LLM endpoint (`08 §11.5`); null otherwise or when `Unknown`. Audit only: no decision reads it. Added on the partitioned parent, so every partition inherits it |
+| llm_model | text null | (phase 5, P5-MODELS-2, D-304, C-880) `model_from_request` of a request with an injected key on a governed LLM endpoint (`08 §11.5`); null otherwise or when `Unknown`. Audit only: no decision reads it. Added on the partitioned parent, so every partition inherits it. (FIX-308) At most 200 bytes, cut between two characters; the gateway also bounds `host` (255) and `method` (16) (`06 §Telemetry`) |
 
 Partitions are created ahead by the API (next 2 months); rows are deleted when older than
 `retention.request_log_days` (default 30), checked daily: whole partitions past the period are
