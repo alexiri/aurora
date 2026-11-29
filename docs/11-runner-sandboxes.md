@@ -45,9 +45,9 @@ step, and lifecycle reports are **fenced** on `(sandbox_id, boot_id, owner_repli
 supervisor socket; socket-bound work (deliver, steer, abort, send-now, home
 sync) is handed only to it.
 - **Placement**: a sandbox is bound to a runner (`sandboxes.runner_id`) at its
-first start (the polling runner with free capacity) and keeps it while its
-home is `resident` on that runner's substrate. Moving homes between runners is
-out of scope.
+first start (the polling runner with free capacity) and keeps it until that
+runner is given up as lost (`§Start readiness deadline`). The next start then goes
+only to a runner that reaches the agent's home (`§Homes`).
 
 ## The control channel (supervisor ↔ runner)
 
@@ -159,8 +159,11 @@ gVisor or Kata recommended), node selector and tolerations from config.
 `waiting_for_capacity`.
 - Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and
 PVCs, create/list/delete Secrets (no `get`, `watch`, `patch` or `update`) and
-read Events in the sandbox namespace; get Services in the core namespace.
-`patch` is used only to update `aurora.installation` (§Reconcile and orphan
+read Events in the sandbox namespace; `get` that one Namespace (`resourceNames`;
+its uid is part of the home location, `§Homes`); get Services in the core
+namespace.
+`patch` is used only to remove a sandbox Pod's scheduling gate (`§Homes`; without
+it no sandbox starts) and to update `aurora.installation` (§Reconcile and orphan
 reaping). `list` on Secrets returns each Secret's data, so the runner's service
 account **can read every Secret in the sandbox namespace**; the runner's code
 uses only their names and labels. It stays because cleanup finds boot Secrets by
@@ -171,6 +174,84 @@ label (a `deletecollection` would answer with the objects too).
 In-memory; simulates homes, boots, crashes, capacity holds and image errors; the
 runner loop's tests and the API's due-work tests run against it with a scripted
 supervisor.
+
+### Homes
+
+An agent keeps its home when it moves to another runner (D-524, SEC-180). A runner
+that is given up as lost (`runner_gone`) loses its binding, not the home.
+
+**Where a home is** is recorded when a boot reports `running`: `home_backend` and
+`home_runner_id` (the runner of that boot) and, for Kubernetes, `home_location`,
+the runner's registered `<sandbox namespace>/<namespace uid>`. A start that never
+ran records nothing, and any runner may take the next one. Each boot that runs
+**overwrites** the location, with none when its runner registered none (the holder
+may have moved, so the old place is not kept). A Kubernetes runner that registers
+with a location fills it in for the homes it holds that have none.
+
+**Who may claim a sandbox with a recorded home** (the start arm, on top of the
+`runner_id` binding): a runner of the same backend and
+
+| Home | Runner that may start it |
+|---|---|
+| `kubernetes`, location recorded, runner reports one | the same location, holder or not |
+| `kubernetes`, either side has no location (an older runner, a Role without `get` on the namespace, a home recorded before) | the holder only |
+| `podman` and any other backend (a volume stays on its host) | the holder only |
+
+So a holder redeployed into another namespace or cluster is refused too. When no
+connected runner that qualifies also runs the agent's harness, the agent **waits**: its turns stay queued up to the
+usual deadline and then fail as `runner_unavailable` with "Waiting for its computer
+to come back: …", and `computer.waiting_for_runner` (C-1192) makes the dashboard say
+so. `home_runner_id` has no foreign key, so removing a runner leaves its Podman
+agents waiting. Starting such an agent on another computer **with an empty home** is
+an operator step (`operator/runners.md` §Homes that wait); there is no button for
+it yet.
+
+**Kubernetes: moving and fencing.** The claim `home-<sandbox_id>` in the shared
+sandbox namespace is the home, whichever runner made it. `provision_home` looks it
+up first and uses an existing one as it is (a full claim quota refuses a create
+before the name conflict shows). The name alone proves nothing: a claim whose
+`aurora.sandbox` label is missing or names another sandbox is refused (`pod_refused`)
+and left as it is. Only the sandbox's own claim that never bound may be replaced
+(`runner.k8s.storage_class`). `ReadWriteOnce` is no fence, since a storage class may
+be `ReadWriteMany`, so the start enforces it.
+
+**Requirement: a cloned or restored installation must have its own sandbox
+namespace.** The fence goes by sandbox label alone. A copy of a database has the same
+sandbox ids and runner ids as the original, so in a shared namespace a start in one
+installation **deletes the other's running Pod** and takes its home. The runner
+cannot tell the two apart and does not try (`§Reconcile and orphan reaping`,
+SEC-179, `operator/backups.md`).
+
+- Pods are listed by sandbox label alone, whichever runner or installation made
+  them. Every Pod of another boot is deleted and waited for (60 s); if one stays,
+  the start fails (`agent_start_failed`, retried with the backoff) and no Pod is
+  created. A Pod on an unreachable node stays `Terminating` until the cluster or an
+  operator removes it; the runner never force-deletes it. **No Pod delete of the runner
+  sends a grace of 0** (a stop with no grace, the cleanup of a failed or timed-out start,
+  reconcile): the API would remove the object before the kubelet confirmed that the
+  container stopped, and a Pod that still reads `Pending` may be running on a slow or
+  cut-off node.
+- A start can arrive late, after its runner (or one replica of it) lost the sandbox.
+  A Pod or boot Secret with a **newer boot id** (UUIDv7: made later by the control
+  plane), **whichever runner or replica made it**, shows that: the start fails and
+  deletes nothing of that boot.
+- The check also runs immediately before every create attempt (also after a wait
+  for capacity), where it removes any older Pod that appeared meanwhile.
+- **The fence is a scheduling gate** (`aurora.cern.ch/fence`, `spec.schedulingGates`,
+  Kubernetes ≥ 1.30 as the chart requires). Every sandbox Pod is created with it, so
+  it is bound to no node and mounts nothing. After the create the runner lists again:
+  with a newer boot there it deletes its own Pod and fails; with an older Pod there
+  it deletes that one, waits until it is gone and lists again. Only a listing that
+  shows no other Pod of the sandbox lets it remove the gate (a merge patch; the
+  Role's `patch` on Pods, without which the start fails as `pod_refused`). Of two
+  Pods, the one created later has the other in its listing, so two are never
+  schedulable at once, whatever a late or cut-off runner does: a start that never
+  finishes its check leaves a Pod that never runs. A repeated start of the same boot
+  that finds its Pod still gated runs the same check before opening it. Kubernetes
+  has no atomic "create if no other Pod", so two Pod *objects* can exist briefly; at
+  most one of them is ungated.
+- A start the runner gives up at its deadline removes **its own boot's Pod, by name**
+  (`sbx-<handle>-<boot short id>`), never whichever Pod of the sandbox looks newest.
 
 ## The boot document
 
@@ -745,7 +826,12 @@ is relabelled there: the runner warns once per process about each such home volu
 and the operator removes it by hand.
 
 2. Destroy managed containers and Secrets of **this runner** whose sandbox the
- control plane no longer assigns to it, and containers of stale boots.
+ control plane no longer assigns to it, containers of stale boots, and Pods of
+ this runner that are **still behind their scheduling gate** (`§Homes`) after the
+ runner's start timeout, counted from the API server's creation time: a runner that
+ stopped before opening the gate left them. They never run but take a
+ `max_sandboxes` slot and a namespace quota Pod. A sandbox the executor is working
+ on is skipped, and `ORPHAN_GRACE` and `log_only` apply as to every removal here.
 3. **Installation sweep**: containers and Secrets bearing this installation's
  fingerprint but another (or no) runner label, whose sandbox id the control plane
  does not know for this runner (`known` of `POST /v1/runner/sandboxes/check`) and
@@ -762,6 +848,13 @@ API), **no home is destroyed**. A home without a sandbox id label is never
 destroyed. `ORPHAN_GRACE` and `log_only` apply as above.
 4. Report containers running without an expected boot (`stray`) so the API can
  fail/record them.
+
+**A returning runner** whose sandbox moved to another runner meanwhile (`§Homes`)
+finds it missing from its expected set (step 1, the API's answer that the sandbox is
+no longer its own). Step 2 removes its own stale Pod and boot Secret. It never
+restarts the sandbox, and it never adopts, changes or removes the home: homes go
+only with their agent, and adoption needs the sandbox in the expected set. The new
+holder adopts the claim's installation label as above.
 
 Two installations sharing a daemon or cluster never touch each other's objects
 (different fingerprints), **provided their databases are not copies of each other**.

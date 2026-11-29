@@ -59,6 +59,11 @@ pub async fn register(
         &caps,
     )
     .await?;
+    if req.backend == "kubernetes"
+        && let Some(location) = &req.capabilities.home_location
+    {
+        sandboxes::backfill_home_location(&mut tx, runner.id, location).await?;
+    }
     tx.commit().await.map_err(DbError::from)?;
     let streams = stream_flags(s, &req.capabilities);
     Ok(RegisterResponse {

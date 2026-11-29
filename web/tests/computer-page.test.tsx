@@ -117,6 +117,17 @@ describe("the computer's state line", () => {
     expect(screen.getByRole("button", { name: "Restart" })).toBeInTheDocument();
   });
 
+  // (D-524) The agent's files are on a runner that is not connected: the line says it waits, and offers no start that cannot happen.
+  it("says it waits for its computer to come back, with no Wake or Try again", async () => {
+    for (const [state, word] of [["stopped", "off"], ["failed", "failed"]] as const) {
+      serve(() => view({ state, retryable: state === "failed", failure_code: state === "failed" ? "runner_unavailable" : null, computer: computer({ word, ready: false, asleep: state === "stopped", waiting_for_runner: true }) }));
+      mount(<ComputerStateLine agentId={AGENT} agentName="Dani" />, true);
+      expect(await line()).toBe("Waiting for its computer to come back");
+      expect(screen.queryByRole("button", { name: /Wake it now|Try again/ })).toBeNull();
+      cleanup();
+    }
+  });
+
   it("Sleep now asks the API to sleep, without a confirmation", async () => {
     const fn = serve(() => view(), { "POST /v1/agents/a1/sandbox/sleep": () => json(202, view({ state: "stopping", computer: computer({ word: "stopping" }) })) });
     mount(<ComputerStateLine agentId={AGENT} agentName="Dani" />);

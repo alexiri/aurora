@@ -24,6 +24,8 @@ export interface ComputerFacts {
   ready: boolean;
   working: boolean;
   asleep: boolean;
+  /** (D-524) Only a runner that is not connected can start it with the agent's files. */
+  waiting_for_runner?: boolean;
 }
 
 /**
@@ -38,7 +40,7 @@ export function agentStateOf(s: {
   computer?: ComputerFacts | null;
 }): { word: AgentStateWord; tone: StatusTone } {
   const c = s.computer ?? null;
-  if (s.cantAnswer || c?.word === "failed") return { word: "Can't answer", tone: "fail" };
+  if (s.cantAnswer || c?.word === "failed" || c?.waiting_for_runner) return { word: "Can't answer", tone: "fail" };
   if (s.needs > 0) return { word: "Needs you", tone: "attention" };
   if (s.working || c?.working) return { word: "Working", tone: "ok" };
   if (c && c.word === "starting") return { word: "Starting its computer…", tone: "idle" };
@@ -89,7 +91,9 @@ export function AgentState({
       ? CANT_ANSWER_REASON[answer.reason]
       : null
     : word === "Can't answer"
-      ? "its computer couldn't start"
+      ? computer?.waiting_for_runner
+        ? "waiting for its computer to come back"
+        : "its computer couldn't start"
       : null;
   return (
     // The line wraps inside the header's name column on a phone. The one-click fix is not inside this line: it did not fit

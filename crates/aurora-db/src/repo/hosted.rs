@@ -104,6 +104,8 @@ pub struct OverdueTurn {
     pub lease_until: Option<chrono::DateTime<chrono::Utc>>,
     pub start_failures: i32,
     pub attempt_secs: Option<f64>,
+    /// (D-524) No connected runner may start the sandbox and reach its home.
+    pub waiting_for_runner: bool,
 }
 
 /// (FIX-025, C-582) Queued hosted turns waiting longer than `secs` (since queued or revived) for
@@ -113,6 +115,7 @@ pub async fn overdue_turns(
     conn: &mut PgConnection,
     secs: f64,
     online_secs: f64,
+    default_harness: &str,
     limit: i64,
 ) -> Result<Vec<OverdueTurn>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -129,7 +132,8 @@ pub async fn overdue_turns(
             coalesce(s.home_applied_generation >= {DESIRED}, false) AS home_synced,
             s.start_phase, s.start_detail, s.failure_code, s.failure_message,
             s.lifecycle_lease_until AS lease_until, coalesce(s.start_failures, 0) AS start_failures,
-            extract(epoch from now() - s.start_attempt_at)::float8 AS attempt_secs
+            extract(epoch from now() - s.start_attempt_at)::float8 AS attempt_secs,
+            coalesce({waits}, false) AS waiting_for_runner
          FROM turns t JOIN agents a ON a.id = t.agent_id JOIN workspaces w ON w.id = a.workspace_id
            LEFT JOIN sandboxes s ON s.agent_id = t.agent_id
            LEFT JOIN runners r ON r.id = s.runner_id
@@ -138,10 +142,12 @@ pub async fn overdue_turns(
            AND NOT {frozen}
          ORDER BY t.created_at LIMIT $3",
         frozen = super::freeze::frozen_agent_sql("t.agent_id"),
+        waits = super::sandboxes::waits_for_runner("$2", "$4"),
     )))
     .bind(secs)
     .bind(online_secs)
     .bind(limit)
+    .bind(default_harness)
     .fetch_all(conn)
     .await?)
 }
@@ -837,6 +843,8 @@ pub struct SandboxViewRow {
     pub files_in_use: bool,
     /// (P4-SSH-2, C-796) keep-awake reason `ssh` is live now.
     pub ssh_in_use: bool,
+    /// (D-524) No connected runner may start the sandbox and reach its home.
+    pub waiting_for_runner: bool,
     /// (P4-PRV-1) Ports of the current boot that carry an active preview share.
     pub shared_ports: Vec<i32>,
     /// (P4-PRV-1) Share ids for `shared_ports` (same order; empty when none).
@@ -1040,6 +1048,7 @@ pub async fn backfill_boot_image(
 pub async fn sandbox_view(
     conn: &mut PgConnection,
     agent: Uuid,
+    default_harness: &str,
 ) -> Result<Option<SandboxViewRow>, DbError> {
     let sql = format!(
         "SELECT s.id, s.state, s.boot_id, s.runner_id,
@@ -1060,6 +1069,7 @@ pub async fn sandbox_view(
             coalesce(s.files_active_until > now(), false) AS files_in_use,
             -- (P4-SSH-2, C-796) keep-awake reason `ssh` is live now.
             coalesce(s.ssh_active_until > now(), false) AS ssh_in_use,
+            {waits} AS waiting_for_runner,
             -- ports of the current boot with an active share (parallel arrays for the API view)
             coalesce((SELECT array_agg(x.port ORDER BY x.port) FROM preview_shares x
                 WHERE x.agent_id = s.agent_id AND x.state = 'active'
@@ -1071,9 +1081,12 @@ pub async fn sandbox_view(
                   AND x.port BETWEEN 1024 AND 65535), '{{}}') AS shared_share_ids
          FROM sandboxes s WHERE s.agent_id = $1",
         engaged_age = super::sandboxes::ENGAGED_AGE,
+        waits = super::sandboxes::waits_for_runner("$2", "$3"),
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
         .bind(agent)
+        .bind(aurora_core::limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64())
+        .bind(default_harness)
         .fetch_optional(conn)
         .await?)
 }

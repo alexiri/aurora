@@ -13,7 +13,9 @@ use aurora_protocol::runner::{
     HarnessId, HomeDurability, Observed, Range, ResourceRanges, RunnerCapabilities,
 };
 use chrono::{DateTime, Utc};
-use k8s_openapi::api::core::v1::{Event, PersistentVolumeClaim, Pod, Secret, Service, Toleration};
+use k8s_openapi::api::core::v1::{
+    Event, Namespace, PersistentVolumeClaim, Pod, Secret, Service, Toleration,
+};
 use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, ResourceExt};
 use uuid::Uuid;
@@ -40,6 +42,12 @@ const SERVICE_ACCOUNT_NAMESPACE: &str = "/var/run/secrets/kubernetes.io/servicea
 /// Grace for Pods of superseded boots and for orphan removal.
 const CLEANUP_GRACE_SECS: u32 = 5;
 const STALE_WAIT: Duration = Duration::from_secs(60);
+/// The least grace of a Pod delete (`delete_pod`).
+const MIN_POD_GRACE_SECS: u32 = 1;
+/// How long the cleanup of a failed start waits for its Pod to go.
+const FAILED_START_WAIT: Duration = Duration::from_secs(15);
+/// Reads of the sandbox namespace before registering without a home location.
+const HOME_LOCATION_ATTEMPTS: u32 = 5;
 
 /// Namespace of the core services: configured, else the runner pod's own, else `default`.
 pub fn resolve_core_namespace(
@@ -213,6 +221,29 @@ fn created_at(meta: &impl ResourceExt) -> DateTime<Utc> {
         .or_else(|| meta.creation_timestamp().map(|t| t.0.as_second()))
         .and_then(|t| DateTime::from_timestamp(t, 0))
         .unwrap_or_else(Utc::now)
+}
+
+/// Whether `obj` (a Pod or boot Secret of the sandbox) belongs to a boot newer than `req`'s,
+/// whichever runner or replica made it. Boot ids are UUIDv7 minted by the control plane, so they
+/// order by when it made them, and a newer boot always supersedes.
+fn is_newer_boot(obj: &impl ResourceExt, req: &StartRequest) -> bool {
+    label(obj, LABEL_BOOT)
+        .and_then(|b| b.parse::<Uuid>().ok())
+        .is_some_and(|b| b > req.boot_id)
+}
+
+/// A start that finds a newer boot is a late one: it must not touch that boot.
+fn refuse_superseded(
+    pods: &[Pod],
+    secrets: &[Secret],
+    req: &StartRequest,
+) -> Result<(), BackendError> {
+    if pods.iter().any(|p| is_newer_boot(p, req)) || secrets.iter().any(|s| is_newer_boot(s, req)) {
+        return Err(other(
+            "this sandbox has a newer boot; this start is a late one and leaves it alone",
+        ));
+    }
+    Ok(())
 }
 
 /// Tracks a capacity wait across the admission and scheduling phases of one start.
@@ -445,9 +476,13 @@ impl KubernetesBackend {
             .ok_or_else(|| other(format!("service `{name}` has no ClusterIP")))
     }
 
+    /// The only Pod delete. It never forces one: `gracePeriodSeconds: 0` removes the Pod object
+    /// before the kubelet has confirmed that the container stopped, and the next start would find
+    /// no Pod while one may still write to the home. A `Pending` Pod may well be running on a slow
+    /// or cut-off node. With any grace the object stays until the kubelet is done with it.
     async fn delete_pod(&self, name: &str, grace: u32) -> Result<(), BackendError> {
         let dp = DeleteParams {
-            grace_period_seconds: Some(grace),
+            grace_period_seconds: Some(grace.max(MIN_POD_GRACE_SECS)),
             ..DeleteParams::default()
         };
         ignore_missing(self.pods().delete(name, &dp).await)
@@ -522,6 +557,10 @@ impl KubernetesBackend {
         }
     }
 
+    /// Takes up the claim `name` that already exists. It is the sandbox's home only if its
+    /// `aurora.sandbox` label says so (the name alone proves nothing); any other is refused and
+    /// left as it is.
+    ///
     /// (FIX-025) A PVC's storage class is immutable. When the operator configured
     /// `runner.k8s.storageClass` after a home claim was created without it (or with another one)
     /// and that claim **never bound** (phase `Pending`, no volume: it holds no data), the claim
@@ -531,10 +570,18 @@ impl KubernetesBackend {
         want: &PersistentVolumeClaim,
         name: &str,
     ) -> Result<(), BackendError> {
-        let Some(wanted_class) = self.s.pod.storage_class.as_deref() else {
+        let Some(have) = self.pvcs().get_opt(name).await.map_err(other)? else {
             return Ok(());
         };
-        let Some(have) = self.pvcs().get_opt(name).await.map_err(other)? else {
+        if label(&have, LABEL_SANDBOX) != label(want, LABEL_SANDBOX) {
+            return Err(BackendError::Refused(format!(
+                "the volume claim `{name}` in namespace `{}` is not this sandbox's home: its \
+                 `{LABEL_SANDBOX}` label is missing or names another sandbox. It is left as it is \
+                 (a restored home claim needs the labels it had)",
+                self.s.namespace
+            )));
+        }
+        let Some(wanted_class) = self.s.pod.storage_class.as_deref() else {
             return Ok(());
         };
         let spec = have.spec.as_ref();
@@ -571,16 +618,135 @@ impl KubernetesBackend {
             .map_err(|e| refused("home volume claim", e))
     }
 
+    /// Every Pod and boot Secret of a sandbox in the namespace, whichever runner or installation
+    /// made it. (FIX-094) A transient apiserver error is retried at the poll interval until the
+    /// start deadline instead of failing the start.
+    async fn sandbox_boots(
+        &self,
+        sandbox: &ListParams,
+    ) -> Result<(Vec<Pod>, Vec<Secret>), BackendError> {
+        let began = tokio::time::Instant::now();
+        loop {
+            let listed = async {
+                let pods = self.pods().list(sandbox).await?.items;
+                let secrets = self.secrets().list(sandbox).await?.items;
+                Ok::<_, kube::Error>((pods, secrets))
+            };
+            match listed.await {
+                Ok(found) => return Ok(found),
+                Err(e) if began.elapsed() < self.s.start_timeout => {
+                    tracing::warn!(error = %e, "pod or secret list failed; retrying");
+                    tokio::time::sleep(self.s.poll).await;
+                }
+                Err(e) => return Err(other(e)),
+            }
+        }
+    }
+
+    /// The fence: lets the Pod `own`, which exists and may still be gated, be scheduled, once a
+    /// listing made after its creation shows no other Pod of the sandbox. An older one is removed
+    /// and waited for first; a newer boot fails the start. Of two Pods of a sandbox, whichever was
+    /// created later has the other in its own listing, so both are never schedulable at once.
+    async fn open_gate(&self, req: &StartRequest, own: &str) -> Result<(), BackendError> {
+        let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
+        let began = tokio::time::Instant::now();
+        loop {
+            let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
+            refuse_superseded(&pods, &secrets, req)?;
+            let mut mine = None;
+            let mut others = Vec::new();
+            for p in pods {
+                if p.name_any() == own {
+                    mine = Some(p);
+                } else {
+                    others.push(p.name_any());
+                }
+            }
+            let Some(mine) = mine else {
+                return Err(other(format!("pod `{own}` disappeared while starting")));
+            };
+            if others.is_empty() {
+                let gated = mine
+                    .spec
+                    .and_then(|s| s.scheduling_gates)
+                    .is_some_and(|g| !g.is_empty());
+                if !gated {
+                    return Ok(());
+                }
+                // Removing gates is the one change the API allows to them.
+                let open = Patch::Merge(serde_json::json!({ "spec": { "schedulingGates": null } }));
+                match self.pods().patch(own, &PatchParams::default(), &open).await {
+                    Ok(_) => return Ok(()),
+                    Err(e) if code(&e) == Some(403) => {
+                        return Err(BackendError::Refused(format!(
+                            "the runner may not open the sandbox pod's scheduling gate: its Role \
+                             needs the `patch` verb on `pods` in namespace `{}` (upgrade the Helm \
+                             chart): {e}",
+                            self.s.namespace
+                        )));
+                    }
+                    Err(e) if began.elapsed() < self.s.start_timeout => {
+                        tracing::warn!(pod = own, error = %e, "cannot open the scheduling gate; retrying");
+                    }
+                    Err(e) => return Err(other(e)),
+                }
+                tokio::time::sleep(self.s.poll).await;
+                continue;
+            }
+            if began.elapsed() >= self.s.start_timeout {
+                return Err(other("other pods of this sandbox keep appearing"));
+            }
+            for name in others {
+                self.remove_boot(&name, CLEANUP_GRACE_SECS, STALE_WAIT)
+                    .await?;
+            }
+        }
+    }
+
+    /// [`Self::open_gate`]; when it fails, the boot's own Pod and Secret go.
+    async fn open_gate_or_discard(
+        &self,
+        req: &StartRequest,
+        own: &str,
+    ) -> Result<(), BackendError> {
+        let Err(e) = self.open_gate(req, own).await else {
+            return Ok(());
+        };
+        if let Err(cleanup) = self
+            .remove_boot(own, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+            .await
+        {
+            tracing::warn!(pod = own, error = %cleanup, "the failed start's Pod is not gone yet");
+        }
+        Err(e)
+    }
+
+    /// The look before the Pod is created: no other Pod of the sandbox may exist (it would also
+    /// count against the namespace quota). An older one that appeared since the start began is
+    /// removed, and one that does not go fails the start. [`Self::open_gate`] is the fence.
+    async fn fence_before_create(&self, req: &StartRequest) -> Result<(), BackendError> {
+        let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
+        let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
+        refuse_superseded(&pods, &secrets, req)?;
+        for p in pods {
+            self.remove_boot(&p.name_any(), CLEANUP_GRACE_SECS, STALE_WAIT)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Creates the Pod, waiting while the namespace is at its limits.
     async fn create_pod(
         &self,
         pod: &Pod,
-        sandbox_id: Uuid,
+        req: &StartRequest,
         hold: &dyn HoldCallback,
         cap: &mut CapacityWait,
     ) -> Result<(), BackendError> {
         loop {
-            if self.active_other_pods(sandbox_id).await? >= self.s.max_sandboxes as usize {
+            // The wait can outlast this runner's hold on the sandbox.
+            self.fence_before_create(req).await?;
+            if self.active_other_pods(req.sandbox_id).await? >= self.s.max_sandboxes as usize {
                 cap.blocked(
                     hold,
                     &format!("{} sandboxes already running", self.s.max_sandboxes),
@@ -681,7 +847,13 @@ impl KubernetesBackend {
         match outcome {
             Ok(()) => Ok(ContainerRef(name.to_owned())),
             Err(e) => {
-                let _ = self.remove_boot(name, 0, Duration::from_secs(10)).await;
+                // A Pod that does not go in time stays visible: the next start waits for it.
+                if let Err(cleanup) = self
+                    .remove_boot(name, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+                    .await
+                {
+                    tracing::warn!(pod = name, error = %cleanup, "the failed start's Pod is not gone yet");
+                }
                 Err(e)
             }
         }
@@ -731,6 +903,35 @@ impl Backend for KubernetesBackend {
             terminal: false,
             files: false,
             ssh: false,
+            // Filled in by the runner at registration (`home_location`).
+            home_location: None,
+        }
+    }
+
+    /// `<namespace>/<namespace uid>`: a claim lives and dies with its namespace, and the uid
+    /// differs between clusters. Needs `get` on that one namespace.
+    async fn home_location(&self) -> Option<String> {
+        let name = &self.s.namespace;
+        let namespaces: Api<Namespace> = Api::all(self.client.clone());
+        let mut attempt = 1;
+        loop {
+            match namespaces.get(name).await {
+                Ok(ns) => return ns.uid().map(|uid| format!("{name}/{uid}")),
+                Err(e) if code(&e) != Some(403) && attempt < HOME_LOCATION_ATTEMPTS => {
+                    attempt += 1;
+                    tokio::time::sleep(self.s.poll).await;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        namespace = %name,
+                        error = %e,
+                        "cannot read the sandbox namespace (the runner's Role needs `get` on it; \
+                         upgrade the Helm chart): agents whose home this runner holds cannot move \
+                         to another runner, and it takes over no other runner's home"
+                    );
+                    return None;
+                }
+            }
         }
     }
 
@@ -744,6 +945,18 @@ impl Backend for KubernetesBackend {
             return Err(other("invalid home reference"));
         }
         let pvc = home_pvc(&self.s.pod, sandbox_id, home_ref, home_gib, Utc::now());
+        // An existing claim holds the agent's files, also when another runner made it: it is used
+        // as it is. Looked up first, because a full claim quota refuses a create before the API
+        // server notices that the name is taken.
+        if self
+            .pvcs()
+            .get_opt(home_ref)
+            .await
+            .map_err(other)?
+            .is_some()
+        {
+            return self.replace_unbound_home(&pvc, home_ref).await;
+        }
         match self.pvcs().create(&PostParams::default(), &pvc).await {
             Ok(_) => Ok(()),
             Err(e) if code(&e) == Some(409) => self.replace_unbound_home(&pvc, home_ref).await,
@@ -762,22 +975,14 @@ impl Backend for KubernetesBackend {
         let boot = req.boot_id.to_string();
         let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
 
-        // Idempotent per boot; other boots of this sandbox are removed first.
+        // Fencing: before a Pod of this boot can mount the home, no other Pod of the sandbox may
+        // exist, whichever runner made it (a `ReadWriteMany` storage class would let two nodes
+        // mount it). Other boots are removed first; one that does not go fails the start.
+        // Idempotent per boot.
         let mut existing: Option<String> = None;
-        // (FIX-094) A transient apiserver error on the list is retried at the poll interval
-        // until the start deadline instead of failing the start.
-        let listing_began = tokio::time::Instant::now();
-        let listed = loop {
-            match self.pods().list(&sandbox).await {
-                Ok(l) => break l,
-                Err(e) if listing_began.elapsed() < self.s.start_timeout => {
-                    tracing::warn!(error = %e, "pod list failed; retrying");
-                    tokio::time::sleep(self.s.poll).await;
-                }
-                Err(e) => return Err(other(e)),
-            }
-        };
-        for p in listed {
+        let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
+        refuse_superseded(&pods, &secrets, req)?;
+        for p in pods {
             let name = p.name_any();
             let same_boot = label(&p, LABEL_BOOT).is_some_and(|b| *b == boot);
             let usable = matches!(
@@ -791,13 +996,22 @@ impl Backend for KubernetesBackend {
                     .await?;
             }
         }
-        // Boot Secrets of other boots (also those whose Pod is already gone).
+        // Boot Secrets of other boots (also those whose Pod is already gone). Listed again, as
+        // removing a Pod can take a while, and only what this listing checked is deleted.
+        let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
+        refuse_superseded(&pods, &secrets, req)?;
         let keep = secret_name(req.boot_id);
-        self.delete_secrets(&sandbox, Some(&keep)).await?;
+        for name in secrets.iter().map(ResourceExt::name_any) {
+            if name != keep {
+                ignore_missing(self.secrets().delete(&name, &DeleteParams::default()).await)?;
+            }
+        }
 
         let mut cap = CapacityWait::new(self.s.capacity_wait);
         let home = req.spec.home_ref.as_str();
         if let Some(name) = existing {
+            // An earlier attempt at this boot may have stopped before opening the gate.
+            self.open_gate_or_discard(req, &name).await?;
             return self.await_running(&name, home, hold, &mut cap).await;
         }
 
@@ -810,12 +1024,13 @@ impl Backend for KubernetesBackend {
         let pod = pod_spec(&self.s.pod, req, &name, &gateway_ip, &runner_ip, now);
         self.ensure_secret(&boot_secret(&self.s.pod, req, &name, now))
             .await?;
-        if let Err(e) = self.create_pod(&pod, req.sandbox_id, hold, &mut cap).await {
+        if let Err(e) = self.create_pod(&pod, req, hold, &mut cap).await {
             let _ = self
                 .delete_secrets(&selector(&[(LABEL_POD, name)]), None)
                 .await;
             return Err(e);
         }
+        self.open_gate_or_discard(req, &name).await?;
         self.await_running(&name, home, hold, &mut cap).await
     }
 
@@ -841,6 +1056,13 @@ impl Backend for KubernetesBackend {
             self.s.core_namespace,
             objects::SUPERVISOR_PORT
         ))
+    }
+
+    /// By this boot's Pod name: another Pod of the sandbox may be the newer one.
+    async fn discard_boot(&self, req: &StartRequest) -> Result<(), BackendError> {
+        let name = pod_name(&objects::handle_for(req), req.boot_id);
+        self.remove_boot(&name, CLEANUP_GRACE_SECS, FAILED_START_WAIT)
+            .await
     }
 
     async fn stop(&self, container: &ContainerRef, grace: Duration) -> Result<(), BackendError> {
@@ -900,10 +1122,26 @@ impl Backend for KubernetesBackend {
             installation: meta.get(LABEL_INSTALLATION),
             created_at: meta.created(),
             running,
+            gated: false,
         };
         for p in self.pods().list(&params).await.map_err(other)? {
             let running = matches!(classify(&p), PodState::Running);
-            out.push(managed(&p, ObjectKind::Container, p.name_any(), running));
+            let mut object = managed(&p, ObjectKind::Container, p.name_any(), running);
+            object.gated = p
+                .spec
+                .as_ref()
+                .and_then(|s| s.scheduling_gates.as_ref())
+                .is_some_and(|g| !g.is_empty());
+            // Reconcile removes a Pod left gated by its age. The `aurora.created` label is
+            // stamped before the wait for capacity; the API server's stamp is the creation.
+            if object.gated
+                && let Some(created) = p
+                    .creation_timestamp()
+                    .and_then(|t| DateTime::from_timestamp(t.0.as_second(), 0))
+            {
+                object.created_at = created;
+            }
+            out.push(object);
         }
         for v in self.pvcs().list(&params).await.map_err(other)? {
             out.push(managed(&v, ObjectKind::Home, v.name_any(), false));

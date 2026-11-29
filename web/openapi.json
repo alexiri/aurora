@@ -52125,7 +52125,8 @@
           "word",
           "ready",
           "working",
-          "asleep"
+          "asleep",
+          "waiting_for_runner"
         ],
         "properties": {
           "asleep": {
@@ -52159,6 +52160,10 @@
             ],
             "format": "date-time",
             "description": "`SandboxView.started_at` (\"Started 23:55 · on\")."
+          },
+          "waiting_for_runner": {
+            "type": "boolean",
+            "description": "(C-1192, D-524) The computer is down and only a runner that is not connected can start it\nwith the agent's files: \"Waiting for its computer to come back\"."
           },
           "word": {
             "type": "string",

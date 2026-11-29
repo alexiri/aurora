@@ -709,7 +709,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     `?tab=manage` lands them on the default page. `?tab=` ids are otherwise unchanged. Section ids are `chat`,
     `triggers`, `computer` and `settings`.
   - **The header state** (D-408) is one `StatusLine`: **Can't answer: <reason>** (`no AI key`, `the key stopped working`,
-    `choose a model`, from `GET /v1/agents/{agent}/answer-readiness`, C-1062; or `its computer couldn't start`; beside it
+    `choose a model`, from `GET /v1/agents/{agent}/answer-readiness`, C-1062; or `its computer couldn't start`, or, while
+    `computer.waiting_for_runner`, `waiting for its computer to come back` (C-1192); beside it
     the one action the API chose for the viewer (`fix`): **Give <Agent> the <key name>** (one click, "<Agent> can answer now",
     the header turns Ready; beside it a quiet **Use another key** menu when the agent's organization or workspace holds
     another key it does not have yet — the other usable keys by name with their scope in words (**Organization key**,
@@ -772,7 +773,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       (spinner), "**Stopping**…", "couldn't start: <reason>" with **Try again**. The words are `COMPUTER_WORD` in `lib/labels.ts`; no raw
       phase outside Expert and the admin fold. **Wake it now**, **Sleep now** (no confirmation; toast "Dani's computer is going to sleep";
       409 `sandbox_busy` is shown in words) and **Restart** are Set up controls (`computer.actions`). Files and the Terminal wake the
-      computer by themselves.
+      computer by themselves. While `computer.waiting_for_runner` (C-1192, D-524) the line is **"Waiting for its computer to come
+      back"** (attention tone), with no **Wake it now** and no **Try again**, which could not start it.
     - **Details** (D-412, SEC-141): a member reads "Dani's computer / Started 23:55 · running" and nothing else; the raw phase is a
       secondary line at Expert (`computer.phase`); an **Admin only** heading holds the collapsed Technical details (image, runner, state,
       last start attempt, start log, Awake because, Processes) for instance admins. The API view itself does not carry the image or runner

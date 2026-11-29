@@ -26,6 +26,10 @@ const LIMIT: i64 = 32;
 /// Bound of a reason shown in the chat.
 const REASON_MAX: usize = 1000;
 
+/// (D-524) The reason of a turn whose agent waits for the runner that can reach its home.
+const WAITING_FOR_RUNNER: &str = "Waiting for its computer to come back: no connected runner can \
+    both reach the agent's files and run its harness. An instance admin can check Admin › Runners.";
+
 /// What the sweep did (for logs and tests).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Swept {
@@ -142,6 +146,21 @@ pub fn classify(
     let r = match state {
         // The sandbox is ready: dispatch takes the turn; nothing to explain.
         "running" if t.channel_held && t.harness_ready && t.home_synced => return None,
+        // (D-524) No connected runner can both reach its home and start it. A `failed` sandbox
+        // keeps a more specific reason than the lost runner.
+        "unprovisioned" | "stopped" | "failed"
+            if t.waiting_for_runner
+                && (state != "failed"
+                    || t.failure_code
+                        .as_deref()
+                        .is_none_or(|c| c == "runner_unavailable")) =>
+        {
+            (
+                "runner_unavailable".to_owned(),
+                WAITING_FOR_RUNNER.to_owned(),
+                false,
+            )
+        }
         // (FIX-058) No live runner holds the attempt: give it up terminally (`fail_attempt` with
         // `runner_gone` lands the sandbox in `failed`, never `stopping`, which nothing would drive).
         // (FIX-093) A `failed` sandbox keeps its specific reason (home_volume_unbound, …) even
@@ -360,6 +379,7 @@ pub async fn overdue_snapshot(s: &AppState) -> Result<Vec<OverdueTurn>, ApiError
         &mut conn,
         ready_secs as f64,
         limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64(),
+        &s.ops().hosted.default_harness,
         LIMIT,
     )
     .await?)
@@ -482,6 +502,7 @@ mod tests {
             lease_until: None,
             start_failures: 0,
             attempt_secs: None,
+            waiting_for_runner: false,
         }
     }
 

@@ -8,9 +8,9 @@ use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::{
     Capabilities, Container, EmptyDirVolumeSource, EnvVar, EnvVarSource, HostAlias,
     LocalObjectReference, PersistentVolumeClaim, PersistentVolumeClaimSpec,
-    PersistentVolumeClaimVolumeSource, Pod, PodDNSConfig, PodSecurityContext, PodSpec,
-    ResourceRequirements, SeccompProfile, Secret, SecretKeySelector, SecurityContext, Toleration,
-    Volume, VolumeMount, VolumeResourceRequirements,
+    PersistentVolumeClaimVolumeSource, Pod, PodDNSConfig, PodSchedulingGate, PodSecurityContext,
+    PodSpec, ResourceRequirements, SeccompProfile, Secret, SecretKeySelector, SecurityContext,
+    Toleration, Volume, VolumeMount, VolumeResourceRequirements,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
@@ -22,6 +22,8 @@ use crate::backend::{LABEL_BOOT, LABEL_INSTALLATION, LABEL_MANAGED, LABEL_SANDBO
 pub const LABEL_CREATED: &str = "aurora.created";
 /// On a boot Secret: the name of the Pod it belongs to (found even after the Pod is gone).
 pub const LABEL_POD: &str = "aurora.pod";
+/// The scheduling gate every sandbox Pod is created with.
+pub const FENCE_GATE: &str = "aurora.cern.ch/fence";
 /// Secret key (and container env name) of the boot document.
 pub const BOOT_KEY: &str = "AURORA_BOOT";
 pub const SANDBOX_UID: i64 = 1000;
@@ -328,6 +330,11 @@ pub fn pod_spec(
             ..Default::default()
         },
         spec: Some(PodSpec {
+            // Bound to no node, so mounting nothing, until the runner has seen that no other
+            // Pod of the sandbox exists (`KubernetesBackend::open_gate`).
+            scheduling_gates: Some(vec![PodSchedulingGate {
+                name: FENCE_GATE.into(),
+            }]),
             restart_policy: Some("Never".into()),
             automount_service_account_token: Some(false),
             enable_service_links: Some(false),

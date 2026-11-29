@@ -216,6 +216,12 @@ pub struct RunnerCapabilities {
     /// Absent (false) from older runners, which refuse the unknown grant prefix.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ssh: bool,
+    /// (C-1192, D-524) Kubernetes: the sandbox namespace and its uid (`<name>/<uid>`), which says
+    /// which home claims this runner can see. A start for a sandbox with a home elsewhere never
+    /// goes to it. Absent from older runners, from other backends and from a runner that may not
+    /// read its namespace: it then keeps only the homes it already holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_location: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -262,6 +268,9 @@ impl Validate for RegisterRequest {
         check_chars("version", &self.version, 64)?;
         check_chars("backend", &self.backend, 64)?;
         check_chars("advertised_host", &self.advertised_host, 255)?;
+        if let Some(l) = &self.capabilities.home_location {
+            check_chars("home_location", l, 255)?;
+        }
         check_max("harnesses", self.capabilities.harnesses.len(), 32)
     }
 }

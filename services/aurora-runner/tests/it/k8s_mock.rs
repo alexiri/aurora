@@ -14,7 +14,8 @@ use std::time::Duration;
 use aurora_config::OrphanReap;
 use aurora_protocol::common::SecretString;
 use aurora_protocol::runner::{
-    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxesResponse,
+    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxStart,
+    SandboxesResponse, WorkItem, WorkItemBody,
 };
 use aurora_runner::api::{ApiClient, RetryPolicy};
 use aurora_runner::backend::{
@@ -71,10 +72,37 @@ struct State {
     /// (FIX-094) Fault injection: `(kind, method, named)` → the next `n` such requests answer
     /// `status` (5xx) instead of being served; `named` is a GET of one object (vs a list).
     faults: BTreeMap<(String, String, bool), (usize, u16)>,
+    /// Every create and delete in order: `(op, kind, name)`.
+    log: Vec<(&'static str, String, String)>,
+    /// Pods whose delete is accepted but which stay (`Terminating` on a node that is gone).
+    stuck: Vec<String>,
+    /// Objects another creator makes at the moment the next Pod is created.
+    beside_next_pod: Vec<(String, String, Value)>,
+    /// The sandbox namespace's uid; `None` answers 403 (a Role without `get` on it).
+    namespace_uid: Option<String>,
+    /// Pods deleted with grace 0.
+    forced: Vec<String>,
+    /// Every Pod as it was created.
+    pod_bodies: Vec<Value>,
+    /// Every Pod list fails (503) from the moment the next Pod is created.
+    lists_fail_after_next_pod: bool,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<State>>);
+
+/// The guard of every test that uses this fake: no Pod delete uses grace 0. That is a force
+/// delete, which removes the Pod object before the kubelet has stopped the container, so the next
+/// start finds no Pod while one may still be writing to the home. (Checked when a handle is
+/// dropped: the test's own is, on the test's thread.)
+impl Drop for Fake {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let forced = self.0.lock().unwrap().forced.clone();
+            assert!(forced.is_empty(), "force-deleted Pods: {forced:?}");
+        }
+    }
+}
 
 fn status_body(code: u16, reason: &str, message: &str) -> Response<Body> {
     let v = json!({"kind": "Status", "apiVersion": "v1", "status": "Failure",
@@ -168,6 +196,18 @@ impl Fake {
 
     fn handle(&self, method: Method, path: &str, query: &str, body: Vec<u8>) -> Response<Body> {
         let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+        if let ["api", "v1", "namespaces", ns] = segs.as_slice() {
+            assert_eq!(*ns, NS, "only the sandbox namespace is read");
+            assert_eq!(method, Method::GET);
+            return match &self.0.lock().unwrap().namespace_uid {
+                Some(uid) => json_body(
+                    200,
+                    &json!({"apiVersion": "v1", "kind": "Namespace",
+                            "metadata": {"name": ns, "uid": uid}}),
+                ),
+                None => status_body(403, "Forbidden", "namespaces is forbidden"),
+            };
+        }
         // /api/v1/namespaces/{ns}/{kind}[/{name}]
         let ["api", "v1", "namespaces", ns, kind, rest @ ..] = segs.as_slice() else {
             return status_body(404, "NotFound", "unknown path");
@@ -189,7 +229,12 @@ impl Fake {
         {
             *left -= 1;
             let status = *status;
-            return status_body(status, "ServiceUnavailable", "injected fault");
+            let reason = if status == 404 {
+                "NotFound"
+            } else {
+                "ServiceUnavailable"
+            };
+            return status_body(status, reason, "injected fault");
         }
         // (FIX-025) events: list filtered by the field selector's involvedObject terms.
         if *kind == "events" {
@@ -299,17 +344,39 @@ impl Fake {
                 }
                 o["metadata"]["creationTimestamp"] = json!("2026-01-01T00:00:00Z");
                 o["metadata"]["uid"] = json!(Uuid::new_v4().to_string());
-                st.creates.push((kind.to_string(), name));
+                st.creates.push((kind.to_string(), name.clone()));
+                st.log.push(("create", kind.to_string(), name));
                 st.objects.insert(key, o.clone());
+                if *kind == "pods" {
+                    st.pod_bodies.push(o.clone());
+                    for (k, n, v) in std::mem::take(&mut st.beside_next_pod) {
+                        st.objects.insert((k, n), v);
+                    }
+                    if std::mem::take(&mut st.lists_fail_after_next_pod) {
+                        st.faults
+                            .insert(("pods".into(), "GET".into(), false), (usize::MAX, 503));
+                    }
+                }
                 json_body(201, &o)
             }
             (Method::DELETE, [name]) => {
                 let grace = serde_json::from_slice::<Value>(&body)
                     .ok()
                     .and_then(|v| v["gracePeriodSeconds"].as_u64());
+                // Every test that uses this fake guards this: grace 0 is a force delete, which
+                // removes the Pod object before the kubelet has stopped the container, and the
+                // next start then finds no Pod while one may still be writing to the home.
+                if *kind == "pods" && grace == Some(0) {
+                    st.forced.push(name.to_string());
+                }
+                if st.stuck.iter().any(|s| s == name) {
+                    let o = st.objects[&(kind.to_string(), name.to_string())].clone();
+                    return json_body(200, &o);
+                }
                 match st.objects.remove(&(kind.to_string(), name.to_string())) {
                     Some(o) => {
                         st.deletes.push((kind.to_string(), name.to_string(), grace));
+                        st.log.push(("delete", kind.to_string(), name.to_string()));
                         json_body(200, &o)
                     }
                     None => status_body(404, "NotFound", "not found"),
@@ -320,10 +387,15 @@ impl Fake {
                 let patch: Value = serde_json::from_slice(&body).unwrap();
                 st.patches
                     .push((kind.to_string(), name.to_string(), patch.clone()));
-                match st.objects.get_mut(&(kind.to_string(), name.to_string())) {
+                let key = (kind.to_string(), name.to_string());
+                let was_gated = st.objects.get(&key).is_some_and(is_gated);
+                match st.objects.get_mut(&key) {
                     Some(o) => {
                         merge(o, &patch);
                         let o = o.clone();
+                        if was_gated && !is_gated(&o) {
+                            st.log.push(("ungate", kind.to_string(), name.to_string()));
+                        }
                         json_body(200, &o)
                     }
                     None => status_body(404, "NotFound", "not found"),
@@ -362,10 +434,23 @@ fn core_service(ip: &str) -> Value {
     json!({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "svc"}, "spec": {"clusterIP": ip}})
 }
 
+fn is_gated(pod: &Value) -> bool {
+    pod["spec"]["schedulingGates"]
+        .as_array()
+        .is_some_and(|g| !g.is_empty())
+}
+
 /// Pods get their scripted status when read.
 fn pod_view(st: &mut State, kind: &str, name: &str) -> Value {
     let mut o = st.objects[&(kind.to_string(), name.to_string())].clone();
     if kind != "pods" {
+        return o;
+    }
+    // A Pod with a scheduling gate is never bound to a node, whatever the cluster would do next.
+    if is_gated(&o) {
+        o["status"] = json!({"phase": "Pending", "conditions": [{"type": "PodScheduled",
+            "status": "False", "reason": "SchedulingGated",
+            "message": "Scheduling is blocked due to non-empty scheduling gates"}]});
         return o;
     }
     let reads = st.reads.entry(name.to_owned()).or_insert(0);
@@ -552,7 +637,8 @@ async fn start_removes_other_boots_first() {
     let fake = Fake::with(Behaviour::Run);
     let b = backend(&fake, 4, Duration::ZERO);
     let sbx = Uuid::now_v7();
-    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    // Boot ids order by when they were made: the leftover below is from before the new boot.
+    let (old_boot, stale_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let old = b
         .start(&request(sbx, old_boot), &Holds::default())
         .await
@@ -569,7 +655,7 @@ async fn start_removes_other_boots_first() {
     // A leftover Secret whose Pod is already gone.
     fake.put("secrets", "boot-stale", json!({
         "apiVersion": "v1", "kind": "Secret",
-        "metadata": {"name": "boot-stale", "labels": {"aurora.sandbox": sbx.to_string(), "aurora.boot": Uuid::now_v7().to_string()}}
+        "metadata": {"name": "boot-stale", "labels": {"aurora.sandbox": sbx.to_string(), "aurora.boot": stale_boot.to_string()}}
     }));
 
     let new = b
@@ -674,7 +760,8 @@ async fn a_lost_home_claim_is_home_volume_unbound() {
         "persistentvolumeclaims",
         &req.spec.home_ref,
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": req.spec.home_ref, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": req.spec.home_ref, "labels": {"aurora.managed": "true",
+                            "aurora.sandbox": req.sandbox_id.to_string()}},
                "spec": {"accessModes": ["ReadWriteOnce"], "volumeName": "pv-gone",
                         "resources": {"requests": {"storage": "5Gi"}}},
                "status": {"phase": "Lost"}}),
@@ -756,11 +843,14 @@ const RACE: &str = "Error saving claim: Operation cannot be fulfilled on persist
 /// (FIX-049) The owner's manila CephFS sequence: the claim pins a class, the in-tree controller
 /// loses the annotation race (`ProvisioningFailed`), then the external provisioner works.
 fn seed_manila_claim(fake: &Fake, home: &str) {
+    // A home claim is named `home-<sandbox id>` and labelled with that id.
+    let sandbox = home.trim_start_matches("home-");
     fake.put(
         "persistentvolumeclaims",
         home,
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": home, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": home, "labels": {"aurora.managed": "true",
+                                                      "aurora.sandbox": sandbox}},
                "spec": {"accessModes": ["ReadWriteOnce"],
                         "storageClassName": "prevessin-cephfs-ssd-a-delete",
                         "resources": {"requests": {"storage": "5Gi"}}},
@@ -893,7 +983,8 @@ async fn never_bound_home_claim_is_recreated_with_the_configured_class() {
     let (sb, sb2) = (Uuid::now_v7(), Uuid::now_v7());
     let pvc = |name: &str, status: Value, volume: Option<&str>| {
         json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-               "metadata": {"name": name, "labels": {"aurora.managed": "true"}},
+               "metadata": {"name": name, "labels": {"aurora.managed": "true",
+                            "aurora.sandbox": name.trim_start_matches("home-")}},
                "spec": {"accessModes": ["ReadWriteOnce"], "volumeName": volume,
                         "resources": {"requests": {"storage": "5Gi"}}},
                "status": status})
@@ -1238,6 +1329,8 @@ async fn after_a_token_change_home_and_pod_are_adopted_and_later_removed() {
     let pod_before = labels_of("pods", &pod);
     let home_before = labels_of("persistentvolumeclaims", &home);
     let secret_before = labels_of("secrets", &format!("boot-{boot}"));
+    // The start's own patch (it opens the scheduling gate) is not what this test counts.
+    fake.0.lock().unwrap().patches.clear();
     let b = rotated_backend(&fake, 1);
 
     let out = rotated_pass(&b, &[(sbx, Some(boot))]).await;
@@ -1343,6 +1436,7 @@ async fn relabelling_a_missing_object_is_not_an_error_and_a_secret_is_never_patc
         installation: Some(OLD_INSTALLATION.into()),
         created_at: chrono::Utc::now(),
         running: false,
+        gated: false,
     };
     for kind in [ObjectKind::Home, ObjectKind::Container] {
         obj.kind = kind;
@@ -1432,6 +1526,558 @@ fn settings_come_from_config() {
     let bad = runner_config("tolerations = [{ key = 5 }]");
     let err = KubernetesSettings::from_config(&bad).unwrap_err();
     assert!(err.contains("runner.k8s.tolerations[0]"), "{err}");
+}
+
+// ------------------------------------------------------------------ no forced deletes
+
+/// The grace of each Pod delete, in order.
+fn pod_delete_graces(fake: &Fake) -> Vec<Option<u64>> {
+    let st = fake.0.lock().unwrap();
+    st.deletes
+        .iter()
+        .filter(|(k, ..)| k == "pods")
+        .map(|(.., grace)| *grace)
+        .collect()
+}
+
+/// A Pod that looks `Pending` may already run on a slow or cut-off node: the cleanup of a failed
+/// start gives it a grace period, so that the object stays until the kubelet confirms the stop.
+#[tokio::test]
+async fn a_failed_start_removes_its_pod_with_a_grace_period() {
+    let fake = Fake::with(Behaviour::ImagePull);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    backend(&fake, 4, Duration::ZERO)
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap_err();
+    let graces = pod_delete_graces(&fake);
+    assert!(
+        !graces.is_empty() && graces.iter().all(|g| g.is_some_and(|g| g >= 1)),
+        "{graces:?}"
+    );
+}
+
+/// A stop asked for with no grace still sends one.
+#[tokio::test]
+async fn a_stop_with_no_grace_is_not_a_force_delete() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let c = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap();
+    b.stop(&c, Duration::ZERO).await.unwrap();
+    assert_eq!(pod_delete_graces(&fake), [Some(1)]);
+}
+
+// ------------------------------------------------- an agent that moves to another runner
+
+/// A start of `sandbox` placed on `runner`.
+fn request_on(runner: Uuid, sandbox: Uuid, boot: Uuid) -> StartRequest {
+    let mut r = request(sandbox, boot);
+    r.spec.labels = BTreeMap::from([("aurora.runner".into(), runner.to_string())]);
+    r
+}
+
+/// The Pod another creator would make for `boot` of `sandbox` on `runner`.
+fn foreign_pod(runner: Uuid, sandbox: Uuid, boot: Uuid) -> Value {
+    json!({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "sbx-other", "labels": {
+        "aurora.managed": "true", "aurora.runner": runner.to_string(),
+        "aurora.sandbox": sandbox.to_string(), "aurora.boot": boot.to_string()}},
+        "spec": {"containers": [{"name": "sandbox", "image": "i"}]}})
+}
+
+const DATA_MARKER: &str = "aurora.test/data";
+
+/// Runner A runs the sandbox; its home gets a marker standing for the agent's files.
+async fn started_on_a(fake: &Fake, a: Uuid, sbx: Uuid) -> (String, Uuid) {
+    let boot = Uuid::now_v7();
+    let pod = backend(fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let home = format!("home-{sbx}");
+    let mut pvc = fake.get("persistentvolumeclaims", &home).unwrap();
+    pvc["metadata"]["annotations"] = json!({ DATA_MARKER: "kept" });
+    fake.put("persistentvolumeclaims", &home, pvc);
+    (pod, boot)
+}
+
+/// The namespace's claim quota is used up, so no claim can be created, the existing one's name
+/// included: quota admission answers before the name conflict. The home is found and used.
+#[tokio::test]
+async fn a_runner_taking_over_reuses_the_home_even_when_no_claim_can_be_created() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_pod, _) = started_on_a(&fake, a, sbx).await;
+    let home = format!("home-{sbx}");
+    let before = fake.0.lock().unwrap().log.len();
+    fake.fail_next("persistentvolumeclaims", "POST", false, 8, 403);
+
+    let b = rotated_backend(&fake, 4);
+    let req = request_on(b_id, sbx, Uuid::now_v7());
+    b.provision_home(sbx, &req.spec.home_ref, req.spec.home_gib)
+        .await
+        .unwrap();
+    let new_pod = b.start(&req, &Holds::default()).await.unwrap().0;
+
+    assert_eq!(
+        fake.names("persistentvolumeclaims"),
+        std::slice::from_ref(&home)
+    );
+    let pvc = fake.get("persistentvolumeclaims", &home).unwrap();
+    assert_eq!(pvc["metadata"]["annotations"][DATA_MARKER], "kept");
+    let pod = fake.get("pods", &new_pod).unwrap();
+    assert!(
+        serde_json::to_string(&pod).unwrap().contains(&home),
+        "the new Pod mounts the moved home"
+    );
+    let st = fake.0.lock().unwrap();
+    let after = &st.log[before..];
+    let at = |op: &str, kind: &str, name: &str| {
+        after
+            .iter()
+            .position(|(o, k, n)| *o == op && k == kind && n == name)
+    };
+    assert!(
+        at("delete", "pods", &old_pod).unwrap() < at("create", "pods", &new_pod).unwrap(),
+        "A's Pod is gone before B's exists: {after:?}"
+    );
+    assert!(
+        after.iter().all(|(_, k, _)| k != "persistentvolumeclaims"),
+        "the claim is neither created nor deleted: {after:?}"
+    );
+}
+
+/// A claim of the right name is the sandbox's home only if its label says so. One with no
+/// `aurora.sandbox` label, or another sandbox's, is neither mounted nor replaced, also when it
+/// appears between the lookup and the create.
+#[tokio::test]
+async fn a_claim_not_labelled_as_this_sandboxs_home_is_refused() {
+    for labels in [
+        json!({ "aurora.managed": "true" }),
+        json!({ "aurora.managed": "true", "aurora.sandbox": Uuid::now_v7().to_string() }),
+    ] {
+        for appears_late in [false, true] {
+            let fake = Fake::with(Behaviour::Run);
+            let sbx = Uuid::now_v7();
+            let home = format!("home-{sbx}");
+            // Never bound and of another class: the kind of claim that gets replaced.
+            let claim = json!({"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+                "metadata": {"name": home, "labels": labels},
+                "spec": {"storageClassName": "elsewhere"}, "status": {"phase": "Pending"}});
+            fake.put("persistentvolumeclaims", &home, claim.clone());
+            if appears_late {
+                // The lookup misses it; the create answers 409.
+                fake.fail_next("persistentvolumeclaims", "GET", true, 1, 404);
+            }
+            let mut s = settings(4, Duration::ZERO);
+            s.pod.storage_class = Some("wanted".into());
+            let b = KubernetesBackend::with_client(fake.client(), s);
+
+            let err = b
+                .start(&request(sbx, Uuid::now_v7()), &Holds::default())
+                .await
+                .unwrap_err();
+
+            assert!(
+                err.to_string().contains("aurora.sandbox"),
+                "{labels} {appears_late}: {err}"
+            );
+            assert!(fake.names("pods").is_empty());
+            assert_eq!(fake.get("persistentvolumeclaims", &home).unwrap(), claim);
+        }
+    }
+}
+
+/// A's Pod does not go (its node is unreachable): B's start fails, retryably, and no second Pod
+/// of the sandbox is ever created.
+#[tokio::test(start_paused = true)]
+async fn if_the_old_pod_does_not_go_no_second_pod_is_started() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_pod, _) = started_on_a(&fake, a, sbx).await;
+    fake.0.lock().unwrap().stuck.push(old_pod.clone());
+    let began = tokio::time::Instant::now();
+
+    let err = rotated_backend(&fake, 4)
+        .start(&request_on(b_id, sbx, Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap_err();
+
+    assert!(err.to_string().contains("still terminating"), "{err}");
+    assert_eq!(err.reason_code(), "agent_start_failed");
+    assert!(began.elapsed() >= Duration::from_secs(60));
+    assert_eq!(fake.names("pods"), [old_pod]);
+    let st = fake.0.lock().unwrap();
+    assert_eq!(st.creates.iter().filter(|(k, _)| k == "pods").count(), 1);
+}
+
+/// A start that A received before it lost the sandbox runs late: B's newer boot is there. A
+/// leaves B's Pod and boot Secret alone and starts nothing.
+#[tokio::test]
+async fn a_late_start_never_removes_a_newer_boot_of_another_runner() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let b_pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&b_pod));
+    assert_eq!(fake.names("secrets"), [format!("boot-{new_boot}")]);
+    let err = res.unwrap_err().to_string();
+    assert!(err.contains("newer boot"), "{err}");
+}
+
+/// Replicas of one runner (a rolling update's surge, a takeover) are fenced against each other
+/// too: the control plane made the newer boot later, and it supersedes whoever runs it.
+#[tokio::test]
+async fn a_late_start_never_removes_a_newer_boot_of_its_own_runner() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, sbx) = (Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let newer = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&newer));
+    assert_eq!(fake.names("secrets"), [format!("boot-{new_boot}")]);
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// The same when only B's boot Secret exists yet (B has not created its Pod).
+#[tokio::test]
+async fn a_late_start_leaves_a_newer_boot_secret_alone() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let name = format!("boot-{new_boot}");
+    fake.put(
+        "secrets",
+        &name,
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "labels": {
+            "aurora.runner": b_id.to_string(), "aurora.sandbox": sbx.to_string(),
+            "aurora.boot": new_boot.to_string()}}}),
+    );
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("secrets"), [name]);
+    assert!(fake.names("pods").is_empty());
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// A waits for room in the namespace while B takes the sandbox over: A creates no Pod.
+#[tokio::test]
+async fn a_start_waiting_for_room_gives_up_when_another_runner_takes_over() {
+    let fake = Fake::with(Behaviour::QuotaFor(usize::MAX));
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let waiting = backend(&fake, 4, Duration::from_secs(30));
+    let task = tokio::spawn(async move {
+        waiting
+            .start(&request_on(a, sbx, old_boot), &Holds::default())
+            .await
+    });
+    while fake.0.lock().unwrap().quota_hits == 0 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    fake.put("pods", "sbx-other", foreign_pod(b_id, sbx, new_boot));
+    fake.0.lock().unwrap().behaviour = Some(Behaviour::Run);
+
+    let res = task.await.unwrap();
+
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// An older Pod can appear after the first look, from a late start of the old runner that was
+/// already past its own checks: the new runner removes it before it creates its Pod.
+#[tokio::test]
+async fn an_older_pod_that_appears_during_the_start_is_removed_before_the_new_one() {
+    let fake = Fake::with(Behaviour::QuotaFor(usize::MAX));
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let waiting = backend(&fake, 4, Duration::from_secs(30));
+    let task = tokio::spawn(async move {
+        waiting
+            .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+            .await
+    });
+    while fake.0.lock().unwrap().quota_hits == 0 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    fake.put("pods", "sbx-other", foreign_pod(a, sbx, old_boot));
+    fake.0.lock().unwrap().behaviour = Some(Behaviour::Run);
+
+    let new_pod = task.await.unwrap().unwrap().0;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&new_pod));
+    let st = fake.0.lock().unwrap();
+    let at = |op: &str, name: &str| st.log.iter().position(|(o, _, n)| *o == op && n == name);
+    assert!(at("delete", "sbx-other").unwrap() < at("create", &new_pod).unwrap());
+}
+
+/// Where `(op, name)` is in the fake's log of creates, gate openings and deletes.
+fn logged(fake: &Fake, op: &str, name: &str) -> Option<usize> {
+    let st = fake.0.lock().unwrap();
+    st.log.iter().position(|(o, _, n)| *o == op && n == name)
+}
+
+/// Every Pod is created with a scheduling gate, so that it is bound to no node and mounts
+/// nothing, and the gate is opened only afterwards.
+#[tokio::test]
+async fn a_pod_is_created_gated_and_the_gate_is_opened_afterwards() {
+    let fake = Fake::with(Behaviour::Run);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let created = fake.0.lock().unwrap().pod_bodies[0].clone();
+    assert_eq!(
+        created["spec"]["schedulingGates"],
+        json!([{"name": "aurora.cern.ch/fence"}])
+    );
+    assert!(!is_gated(&fake.get("pods", &pod).unwrap()));
+    assert!(logged(&fake, "create", &pod).unwrap() < logged(&fake, "ungate", &pod).unwrap());
+}
+
+/// An older runner's Pod made at the same moment as the new one: the new runner removes it and
+/// waits until it is gone before its own Pod may be scheduled.
+#[tokio::test]
+async fn an_older_pod_made_at_the_same_moment_is_gone_before_the_gate_opens() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    fake.0.lock().unwrap().beside_next_pod.push((
+        "pods".into(),
+        "sbx-other".into(),
+        foreign_pod(a, sbx, old_boot),
+    ));
+
+    let new_pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(b_id, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&new_pod));
+    assert!(
+        logged(&fake, "delete", "sbx-other").unwrap() < logged(&fake, "ungate", &new_pod).unwrap()
+    );
+}
+
+/// A late start whose check after the create never completes: its Pod keeps the gate, and when
+/// the runner gives the start up it removes that Pod by name. Asking which Pod of the sandbox is
+/// the newest would have named the other runner's.
+#[tokio::test(start_paused = true)]
+async fn a_start_that_times_out_removes_its_own_pod_by_name() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut newer = foreign_pod(b_id, sbx, new_boot);
+    newer["metadata"]["creationTimestamp"] = json!("2027-01-01T00:00:00Z");
+    {
+        let mut st = fake.0.lock().unwrap();
+        st.beside_next_pod
+            .push(("pods".into(), "sbx-other".into(), newer));
+        st.lists_fail_after_next_pod = true;
+    }
+    let retry = RetryPolicy {
+        attempts: 1,
+        initial: Duration::from_millis(1),
+        max: Duration::from_millis(1),
+    };
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let (sink, _) = reporter::spawn(
+        Arc::new(ApiClient::new("http://127.0.0.1:9", "aur_t", retry).unwrap()),
+        rx,
+    );
+    let exec = Executor::new(
+        Arc::new(backend(&fake, 4, Duration::ZERO)),
+        Arc::new(StubHub::default()),
+        sink,
+        ExecutorSettings::default(),
+    );
+    let spec = request_on(a, sbx, old_boot).spec;
+    exec.submit(WorkItem {
+        item_id: Uuid::now_v7(),
+        sandbox_id: sbx,
+        boot_id: old_boot,
+        trace_context: None,
+        // The executor gives up before the backend's own list retries do (5 s).
+        body: WorkItemBody::SandboxStart(SandboxStart {
+            spec,
+            start_timeout_secs: Some(1),
+        }),
+    });
+    for _ in 0..10_000 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if exec.is_idle() {
+            break;
+        }
+    }
+
+    assert!(exec.is_idle(), "the start was given up");
+    let own = fake.0.lock().unwrap().pod_bodies[0].clone();
+    let own = own["metadata"]["name"].as_str().unwrap().to_owned();
+    assert!(logged(&fake, "ungate", &own).is_none(), "never schedulable");
+    assert!(logged(&fake, "delete", &own).is_some(), "its own Pod goes");
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+}
+
+/// A start that stopped between creating its Pod and opening the gate (the runner restarted) is
+/// taken up again by the same boot: the gate is opened once nothing else is there.
+#[tokio::test]
+async fn a_gated_pod_of_the_same_boot_is_opened_when_the_start_is_repeated() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let pod = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let mut left = fake.get("pods", &pod).unwrap();
+    left["spec"]["schedulingGates"] = json!([{"name": "aurora.cern.ch/fence"}]);
+    fake.put("pods", &pod, left);
+
+    let again = b
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap();
+
+    assert_eq!(again.0, pod);
+    assert!(!is_gated(&fake.get("pods", &pod).unwrap()));
+}
+
+/// The Kubernetes listing says which Pods are still gated, and dates such a Pod by when the API
+/// server created it. Its `aurora.created` label is stamped before the wait for capacity, which
+/// would make a Pod created after a long wait look old at once.
+#[tokio::test]
+async fn a_gated_pod_is_listed_as_gated_and_dated_by_its_creation() {
+    let fake = Fake::with(Behaviour::Run);
+    let created = chrono::Utc::now() - chrono::Duration::seconds(30);
+    let created = created.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let mut pod = foreign_pod(Uuid::new_v4(), Uuid::now_v7(), Uuid::now_v7());
+    pod["metadata"]["creationTimestamp"] = json!(created);
+    pod["metadata"]["labels"]["aurora.created"] = json!("1000000000");
+    pod["spec"]["schedulingGates"] = json!([{"name": "aurora.cern.ch/fence"}]);
+    fake.put("pods", "sbx-other", pod);
+    let b = backend(&fake, 4, Duration::ZERO);
+
+    let listed = b.list_managed().await.unwrap();
+
+    assert!(listed[0].gated, "{listed:?}");
+    assert_eq!(
+        listed[0]
+            .created_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created
+    );
+}
+
+/// A Role without `patch` on Pods (a chart from before) cannot open the gate: the start says so
+/// at once and leaves no Pod behind.
+#[tokio::test]
+async fn a_gate_that_cannot_be_opened_fails_the_start_and_names_the_permission() {
+    let fake = Fake::with(Behaviour::Run);
+    fake.fail_next("pods", "PATCH", true, usize::MAX, 403);
+    let err = backend(&fake, 4, Duration::ZERO)
+        .start(&request(Uuid::now_v7(), Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason_code(), "pod_refused", "{err}");
+    assert!(err.to_string().contains("`patch`"), "{err}");
+    assert!(fake.names("pods").is_empty() && fake.names("secrets").is_empty());
+}
+
+/// Both create at the same moment: the one with the older boot sees the other's Pod right after
+/// creating its own, and removes only its own.
+#[tokio::test]
+async fn the_older_of_two_concurrent_creators_removes_its_own_pod() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, b_id, sbx) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    fake.0.lock().unwrap().beside_next_pod.push((
+        "pods".into(),
+        "sbx-other".into(),
+        foreign_pod(b_id, sbx, new_boot),
+    ));
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), ["sbx-other"]);
+    assert!(fake.names("secrets").is_empty(), "A's own boot Secret goes");
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
+}
+
+/// A comes back after B took the sandbox over and A's own Pod is still there: the API no longer
+/// assigns it the sandbox, so reconcile removes that Pod and its Secret. B's Pod and the home
+/// stay, whichever runner's token the home still carries.
+#[tokio::test]
+async fn a_returning_runner_removes_only_its_own_stale_pod() {
+    let fake = Fake::with(Behaviour::Run);
+    // `pass` reconciles as the runner with the nil id.
+    let (a, b_id, sbx) = (Uuid::nil(), Uuid::new_v4(), Uuid::now_v7());
+    let (a_pod, a_boot) = started_on_a(&fake, a, sbx).await;
+    let mut b_pod = foreign_pod(b_id, sbx, Uuid::now_v7());
+    b_pod["metadata"]["labels"]["aurora.installation"] = json!(NEW_INSTALLATION);
+    fake.put("pods", "sbx-other", b_pod);
+    let home = format!("home-{sbx}");
+    let home_before = fake.get("persistentvolumeclaims", &home).unwrap();
+    // The setup start's own patch (the scheduling gate) is not the reconcile's.
+    fake.0.lock().unwrap().patches.clear();
+
+    let out = pass(
+        &backend(&fake, 4, Duration::ZERO),
+        OLD_INSTALLATION,
+        &[],
+        json!({ "known": [], "existing": [sbx] }),
+    )
+    .await;
+
+    assert!(out.adopted.is_empty(), "{out:?}");
+    assert_eq!(fake.names("pods"), ["sbx-other"], "{a_pod} is gone");
+    assert!(!fake.names("secrets").contains(&format!("boot-{a_boot}")));
+    assert_eq!(
+        fake.get("persistentvolumeclaims", &home).unwrap(),
+        home_before
+    );
+    assert!(fake.0.lock().unwrap().patches.is_empty());
+}
+
+/// The runner says which namespace of which cluster its home claims are in: the namespace's uid
+/// differs between clusters and between two lives of one namespace name. A Role that may not
+/// read it, or an API server that does not answer, yields nothing rather than a guess.
+#[tokio::test]
+async fn the_home_location_is_the_namespace_and_its_uid() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    assert_eq!(b.home_location().await, None, "refused");
+    fake.0.lock().unwrap().namespace_uid = Some("6f1c2a9e-uid".into());
+    assert_eq!(b.home_location().await.as_deref(), Some("sbx/6f1c2a9e-uid"));
 }
 
 #[tokio::test]

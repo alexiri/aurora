@@ -648,14 +648,11 @@ async fn registration_carries_the_configured_image_harnesses() {
         aurora_protocol::runner::HarnessId::ClaudeCode,
         aurora_protocol::runner::HarnessId::Codex,
     ];
-    let task = tokio::spawn(
-        Runner::new(
-            st,
-            Arc::new(FakeBackend::new(4)),
-            Arc::new(StubHub::default()),
-        )
-        .run(rx),
-    );
+    let backend = FakeBackend::new(4);
+    // (D-524) Where the backend says its homes are goes with the registration.
+    backend.set_home_location("sbx/uid-1");
+    let task =
+        tokio::spawn(Runner::new(st, Arc::new(backend), Arc::new(StubHub::default())).run(rx));
     let reqs = loop {
         let r = server.received_requests().await.unwrap();
         if r.iter().any(|q| q.url.path().ends_with("/register")) {
@@ -672,6 +669,7 @@ async fn registration_carries_the_configured_image_harnesses() {
         reg["capabilities"]["harnesses"],
         json!(["claude-code", "codex"])
     );
+    assert_eq!(reg["capabilities"]["home_location"], "sbx/uid-1");
     tx.send(true).unwrap();
     task.await.unwrap().unwrap();
 }
@@ -820,6 +818,7 @@ fn obj(
         installation: Some(inst.into()),
         created_at: Utc::now() - chrono::Duration::seconds(age_secs),
         running,
+        gated: false,
     }
 }
 

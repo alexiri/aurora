@@ -152,6 +152,8 @@ impl Runner {
         // (P4-SSH-2, D-239) This binary redeems `auz_` SSH grants; the API's answer
         // (`config.ssh_enabled`) decides whether it does.
         caps.ssh = true;
+        // (C-1192, D-524) Which homes this runner can see.
+        caps.home_location = self.backend.home_location().await;
         if let Some(image) = &self.settings.executor.image {
             caps.image_capabilities = self.backend.image_capabilities(image).await;
             // (P4-HAR) The registered `harnesses` are what the image contains.
