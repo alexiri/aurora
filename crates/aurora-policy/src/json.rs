@@ -58,7 +58,8 @@ pub fn read_unrepeated(body: &[u8]) -> Result<Value, Option<String>> {
 }
 
 /// A name the way a receiver that ignores case compares it: lower case, with the Kelvin sign
-/// (U+212A) and the long s (U+017F), which such matching folds to `k` and `s`.
+/// (U+212A), the long s (U+017F) and the dotless i (U+0131), which such matching folds to `k`,
+/// `s` and `i`.
 pub fn fold(s: &str) -> impl Iterator<Item = char> + '_ {
     s.chars().map(fold_char)
 }
@@ -68,6 +69,8 @@ pub(crate) fn fold_char(c: char) -> char {
     match c {
         '\u{212A}' => 'k',
         '\u{017F}' => 's',
+        // The dotless i: a comparison in upper case reads it as `i`.
+        '\u{0131}' => 'i',
         c => c.to_lowercase().next().unwrap_or(c),
     }
 }

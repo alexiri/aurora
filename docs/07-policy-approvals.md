@@ -152,8 +152,8 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   included, which its own `Value` parser would unwrap). Whatever a decision reads
   must have one reading:
   - on the way to a pointer, no name is held twice, and none matches the token
-    only, or also, without case (the Kelvin sign and the long s fold to `k` and
-    `s`);
+    only, or also, without case (the Kelvin sign, the long s and the dotless i
+    fold to `k`, `s` and `i`);
   - the value a condition compares repeats no name at any depth, holds no two
     names in one object that differ only in case (`force` beside `Force`; FIX-309),
     and holds no whole number the bytes did not write as an integer (`1e2`,

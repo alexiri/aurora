@@ -104,6 +104,26 @@ fn a_name_in_another_case_than_the_rules_never_passes_a_restrictive_rule() {
     );
 }
 
+/// A receiver that compares names in upper case reads the dotless i (U+0131) as `i`.
+#[test]
+fn the_dotless_i_is_another_case_of_i() {
+    let value = r#""privileged":true"#;
+    for body in [
+        "{\"target\":{\"pr\u{131}v\u{131}leged\":true}}",
+        "{\"target\":{\"privileged\":false,\"pr\u{131}vileged\":true}}",
+    ] {
+        assert_eq!(
+            eval(ConditionOp::Contains, value, body),
+            Tri::Unknown,
+            "{body}"
+        );
+    }
+    // On the way to the pointer too.
+    let body = "{\"adm\u{131}n\":true}";
+    let condition = condition(ConditionOp::Equals, "/admin", "true");
+    assert_eq!(condition.eval(&facts(body)), Tri::Unknown);
+}
+
 #[test]
 fn the_kelvin_sign_and_the_long_s_are_other_cases_of_k_and_s() {
     for (value, body) in [
