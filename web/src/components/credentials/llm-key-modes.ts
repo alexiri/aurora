@@ -161,8 +161,14 @@ export const harnessNames = (harnesses: string[]): string =>
     .map((h) => label(HARNESS, h))
     .join(", ");
 
-export const NO_HARNESS =
-  "No enabled harness speaks this endpoint's API — use a LiteLLM endpoint to translate.";
+/** The warning's first sentence; what helps follows it, by who is reading. */
+export const NO_HARNESS = "No enabled harness can use this endpoint's API.";
+
+/** Every enabled harness that can use an endpoint: those that speak its API, then those that reach it another way. */
+export const endpointHarnesses = (ep: { harnesses?: string[]; translated_harnesses?: string[] }): string[] => [
+  ...(ep.harnesses ?? []),
+  ...(ep.translated_harnesses ?? []),
+];
 
 /** "Works with Claude Code, Codex" — empty when the endpoint serves none. */
 export function harnessHint(harnesses: string[]): string {

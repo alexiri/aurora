@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { SettingsSectionView } from "@/components/admin/settings/settings-section-view";
+import { adminRoutes } from "@/lib/routes";
 
 type Handler = (req: Request) => Response | Promise<Response>;
 function mockFetch(routes: Record<string, Handler>) {
@@ -45,6 +46,10 @@ interface Opts {
   entries?: { id: string; value: Record<string, unknown>; source: "helm" | "dashboard"; warnings?: string[] }[];
   /** `extra.endpoint_harnesses` (C-811): the enabled harnesses that speak each endpoint's API. */
   harnesses?: Record<string, string[]>;
+  /** `extra.endpoint_translated_harnesses`: those that reach it through translation. */
+  translated?: Record<string, string[]>;
+  /** `extra.endpoints_translation_would_help`: translation is off and turning it on would help. */
+  wouldHelp?: string[];
 }
 
 function llm(o: Opts = {}) {
@@ -60,7 +65,12 @@ function llm(o: Opts = {}) {
     generation: 4,
     updated_at: "2026-11-15T10:00:00Z",
     updated_by_label: "root@x.io",
-    extra: { providers: PROVIDERS, ...(o.harnesses ? { endpoint_harnesses: o.harnesses } : {}) },
+    extra: {
+      providers: PROVIDERS,
+      ...(o.harnesses ? { endpoint_harnesses: o.harnesses } : {}),
+      ...(o.translated ? { endpoint_translated_harnesses: o.translated } : {}),
+      ...(o.wouldHelp ? { endpoints_translation_would_help: o.wouldHelp } : {}),
+    },
     settings: [
       {
         key: "llm.enabled_providers",
@@ -390,8 +400,27 @@ describe("Admin › Settings › LLM endpoints (SET-3)", () => {
     const rows = within(screen.getByRole("list", { name: "Endpoints" })).getAllByRole("listitem");
     const line = within(rows[0]!).getByLabelText("Harnesses this endpoint serves");
     expect(line.textContent).toBe("Works with Claude Code, Codex");
-    expect(within(rows[0]!).queryByText(/No enabled harness speaks this API/)).toBeNull();
-    expect(within(rows[1]!).getByText("No enabled harness speaks this API. Put a LiteLLM endpoint in front to translate.")).toBeTruthy();
+    expect(within(rows[0]!).queryByText(/No enabled harness can use this API/)).toBeNull();
+    expect(within(rows[1]!).getByText(/No enabled harness can use this API/)).toBeTruthy();
+    // Translation cannot help here, so it is not offered.
+    expect(within(rows[1]!).queryByRole("link", { name: "Turn translation back on" })).toBeNull();
+    expect(within(rows[1]!).getByRole("link", { name: "Choose the enabled harnesses" }).getAttribute("href")).toContain("hosted.enabled_harnesses");
+  });
+
+  it("counts the harnesses that reach an endpoint through translation, with no notice (FIX-310)", async () => {
+    await open({}, { harnesses: { central: ["codex"], team: [] }, translated: { central: ["claude_code"], team: ["claude_code"] }, wouldHelp: [] });
+    const rows = within(screen.getByRole("list", { name: "Endpoints" })).getAllByRole("listitem");
+    const lines = rows.map((r) => within(r).getByLabelText("Harnesses this endpoint serves").textContent);
+    expect(lines).toEqual(["Works with Codex, and with Claude Code through translation", "Works with Claude Code through translation"]);
+    expect(screen.queryByText(/No enabled harness/)).toBeNull();
+  });
+
+  it("with translation off, the notice links to the setting that brings it back (FIX-310)", async () => {
+    await open({}, { harnesses: { central: ["codex"], team: [] }, translated: { central: [], team: [] }, wouldHelp: ["team"] });
+    const rows = within(screen.getByRole("list", { name: "Endpoints" })).getAllByRole("listitem");
+    expect(within(rows[1]!).getByText(/No enabled harness can use this API/)).toBeTruthy();
+    const link = within(rows[1]!).getByRole("link", { name: "Turn translation back on" });
+    expect(link.getAttribute("href")).toBe(adminRoutes.sectionPage("agents", "hosted.model_translation"));
   });
 
   it("marks a dashboard endpoint on a private address the gateway refuses, linking to Limits (C-813)", async () => {

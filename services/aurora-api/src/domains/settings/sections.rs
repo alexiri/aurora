@@ -4,6 +4,7 @@
 use super::dto::{AffectedOrg, DiffItem, SettingWarning};
 use crate::app::AppState;
 use crate::domains::governance::standing;
+use crate::domains::hosted::model::endpoint_reach;
 use crate::domains::secrets::gov::instance_from_governance;
 use aurora_config::Effective;
 use aurora_core::{ApiError, limits};
@@ -19,11 +20,8 @@ pub async fn extra(
         // (C-780) How many providers Helm defines and which one the caller signs in with.
         "sign_in" => Some(super::sign_in::extra(state, caller).await),
         // (C-779) The providers this release can enable: the page offers exactly these.
-        // (C-811) …and, per endpoint id, the enabled harnesses that speak its API.
-        "llm" => Some(json!({
-            "providers": aurora_llm::supported_providers(),
-            "endpoint_harnesses": endpoint_harnesses(state),
-        })),
+        // (C-813) …and, per endpoint id, which enabled harnesses can use it.
+        "llm" => Some(llm_extra(state)),
         // (C-778) Where organizations stand against the instance ceiling.
         "governance" => Some(json!({ "orgs_url": "/v1/admin/settings/governance/orgs" })),
         // (C-782) The runners' sandbox sizes, `max_sandboxes` and harnesses, read-only (D-235(a)).
@@ -43,27 +41,37 @@ pub async fn extra(
     })
 }
 
-/// `{ "<endpoint id>": ["claude_code", …] }` for the effective endpoints: the enabled harnesses
-/// whose dialects intersect the endpoint's (D-260(a), as `GET /v1/llm/providers` reports them).
-fn endpoint_harnesses(state: &AppState) -> Value {
-    let snap = state.settings.snapshot();
-    let Ok(registry) = aurora_llm::ProviderRegistry::from_config(&snap.effective.raw.llm) else {
-        return json!({});
-    };
-    let enabled = &state.ops().hosted.enabled_harnesses;
-    let mut out = serde_json::Map::new();
+/// The `llm` section's extra: the providers, and for each effective endpoint the enabled
+/// harnesses that speak its API, those that reach it through translation, and the endpoints that
+/// only translation being off keeps every harness from (as `GET /v1/llm/providers` reports them).
+fn llm_extra(state: &AppState) -> Value {
+    // The registry in force: the one the keys' readiness and `GET /v1/llm/providers` read.
+    let registry = state.llm();
+    let ops = state.ops();
+    let mut native = serde_json::Map::new();
+    let mut translated = serde_json::Map::new();
+    let mut would_help = Vec::new();
     for ep in registry.endpoints() {
         let Some(p) = registry.provider_for(ep) else {
             continue;
         };
-        let dialects = p.dialects(ep);
-        let list: Vec<&String> = enabled
-            .iter()
-            .filter(|h| crate::domains::hosted::model::first_shared(h, &dialects).is_some())
-            .collect();
-        out.insert(ep.id.clone(), json!(list));
+        let reach = endpoint_reach(
+            &ops.hosted.enabled_harnesses,
+            &p.dialects(ep),
+            ops.hosted.model_translation,
+        );
+        native.insert(ep.id.clone(), json!(reach.native));
+        translated.insert(ep.id.clone(), json!(reach.translated));
+        if reach.translation_would_help {
+            would_help.push(ep.id.clone());
+        }
     }
-    Value::Object(out)
+    json!({
+        "providers": aurora_llm::supported_providers(),
+        "endpoint_harnesses": native,
+        "endpoint_translated_harnesses": translated,
+        "endpoints_translation_would_help": would_help,
+    })
 }
 
 async fn runners(state: &AppState) -> Result<Vec<Value>, ApiError> {

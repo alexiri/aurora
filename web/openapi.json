@@ -62737,7 +62737,9 @@
           "base_url",
           "dialects",
           "auth_modes",
-          "harnesses"
+          "harnesses",
+          "translated_harnesses",
+          "translation_would_help"
         ],
         "properties": {
           "auth_modes": {
@@ -62798,6 +62800,17 @@
               "string",
               "null"
             ]
+          },
+          "translated_harnesses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "(C-802) Enabled harnesses that reach this endpoint only through translation: none of them\nis in `harnesses`. Empty while `hosted.model_translation` is off."
+          },
+          "translation_would_help": {
+            "type": "boolean",
+            "description": "(C-802) No enabled harness can use this endpoint, and one could with translation on."
           }
         }
       },

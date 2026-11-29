@@ -402,15 +402,12 @@ async fn list_llm_providers(
             }
         }
         let modes = aurora_llm::endpoint_auth_modes(p.as_ref(), ep);
-        let ep_dialects = p.dialects(ep);
-        let harnesses: Vec<String> = state
-            .ops()
-            .hosted
-            .enabled_harnesses
-            .iter()
-            .filter(|h| crate::domains::hosted::model::first_shared(h, &ep_dialects).is_some())
-            .cloned()
-            .collect();
+        let ops = state.ops();
+        let reach = crate::domains::hosted::model::endpoint_reach(
+            &ops.hosted.enabled_harnesses,
+            &p.dialects(ep),
+            ops.hosted.model_translation,
+        );
         let e = eff.as_ref().and_then(|e| e.endpoints.get(&ep.id));
         let rule = e.map_or(ep.key_origin.as_ref(), |e| e.origin_rule.as_ref());
         endpoints.push(LlmEndpointInfo {
@@ -429,7 +426,9 @@ async fn list_llm_providers(
                 .or_else(|| modes.first().copied())
                 .map(|m| m.as_str().to_owned()),
             auth_modes: modes.iter().map(|m| m.as_str().to_owned()).collect(),
-            harnesses,
+            harnesses: reach.native,
+            translated_harnesses: reach.translated,
+            translation_would_help: reach.translation_would_help,
         });
     }
     Ok(Json(LlmProviders {

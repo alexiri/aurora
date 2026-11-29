@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -15,7 +16,8 @@ import { ApiError } from "@/lib/api/client";
 import { serviceLine } from "@/lib/labels";
 import { errorMessage } from "@/lib/api/errors";
 import { preselectAgents } from "@/lib/accounts";
-import { useAgents, useOrg } from "@/lib/api/queries";
+import { useAgents, useMe, useOrg } from "@/lib/api/queries";
+import { adminRoutes } from "@/lib/routes";
 import {
   buildLlmCreate,
   useCreateSecret,
@@ -29,6 +31,7 @@ import {
   NO_HARNESS,
   SHAPE_FIELDS,
   buildValue,
+  endpointHarnesses,
   harnessHint,
   keyReasonMessage,
   modeHelp,
@@ -58,6 +61,30 @@ function ServiceTile({ name }: { name: string }) {
     <span aria-hidden="true" className="flex size-12 shrink-0 items-center justify-center rounded-control bg-subtle text-sm font-semibold text-ink">
       {initials}
     </span>
+  );
+}
+
+/**
+ * What helps when no enabled harness can use the chosen endpoint: an Aurora administrator gets the setting that does,
+ * anyone else is told whom to ask. Nothing until we know who is reading.
+ */
+function NoHarnessNotice({ translationWouldHelp }: { translationWouldHelp: boolean }) {
+  const me = useMe();
+  const admin = me.data?.user.is_instance_admin === true;
+  return (
+    <Notice tone="pending" role="status">
+      {NO_HARNESS}
+      {me.isPending ? null : admin ? (
+        <>
+          {" "}
+          <Link href={adminRoutes.sectionPage("agents", translationWouldHelp ? "hosted.model_translation" : "hosted.enabled_harnesses")} className="text-link underline">
+            {translationWouldHelp ? "Turn translation back on" : "Choose the enabled harnesses"}
+          </Link>
+        </>
+      ) : (
+        " Ask an administrator."
+      )}
+    </Notice>
   );
 }
 
@@ -251,8 +278,8 @@ export function LlmKeyForm({
     );
 
   const shownErr = errKey === inputsKey ? clientErr : "";
-  const harnessLine = endpoint ? harnessHint(endpoint.harnesses ?? []) : "";
-  const noHarness = Boolean(endpoint) && endpoint?.harnesses !== undefined && endpoint.harnesses.length === 0;
+  const harnessLine = endpoint ? harnessHint(endpointHarnesses(endpoint)) : "";
+  const noHarness = Boolean(endpoint) && endpoint?.harnesses !== undefined && endpointHarnesses(endpoint).length === 0;
   return (
     <div className="space-y-3">
       <Form
@@ -277,7 +304,7 @@ export function LlmKeyForm({
               options={endpoints.map((ep) => ({
                 value: ep.id,
                 label: ep.display_name,
-                description: serviceLine(ep.provider, harnessHint(ep.harnesses ?? [])),
+                description: serviceLine(ep.provider, harnessHint(endpointHarnesses(ep))),
                 icon: <ServiceTile name={ep.display_name} />,
               }))}
             />
@@ -298,11 +325,7 @@ export function LlmKeyForm({
         <Field id="l-name" label="Name">
           <input id="l-name" className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        {noHarness ? (
-          <Notice tone="pending" role="status">
-            {NO_HARNESS}
-          </Notice>
-        ) : null}
+        {noHarness ? <NoHarnessNotice translationWouldHelp={endpoint?.translation_would_help === true} /> : null}
         {modes.length > 1 ? (
           <ChoiceCards
             legend="How Aurora signs in to the provider"

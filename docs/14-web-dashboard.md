@@ -2437,8 +2437,11 @@ structure for every level". Members don't see Manage, D-508(e).)
   application" (tenant id, client id, client secret). After saving, the page shows the verified
   account (AWS account and role, Entra tenant and application) and never a secret field again.
   Each endpoint in the picker shows which harnesses it serves ("Works with Claude Code",
-  "Works with Codex"); an endpoint that serves none of the agent's harnesses says "No enabled
-  harness speaks this endpoint's API — use a LiteLLM endpoint to translate". The LLM key form
+  "Works with Codex"), counting those that get there through translation without saying so. An
+  endpoint no enabled harness can use says "No enabled harness can use this endpoint's API.",
+  then, for an Aurora administrator, a link that helps ("Turn translation back on" when that
+  would help, else "Choose the enabled harnesses"), and for anyone else "Ask an
+  administrator." (FIX-310). The LLM key form
   offers only endpoints and scopes the governance permits, explains the
   required account ("Keys must belong to the corporate Anthropic
   organization"), shows the verified account after saving, and offers
@@ -2722,8 +2725,10 @@ Approvals, Retention & storage, Skills, Directory sync, Previews, Terminal, Limi
   the chosen provider's own fields (OpenAI organization/project; Azure resource URL and
   deployment names; Bedrock region and optional VPC endpoint URL; Vertex project and location;
   compatible base URL, auth header and models path) and hides `allowed_paths` for Bedrock and
-  Vertex. Each row shows the harnesses the endpoint serves as `Badge`s and, when it serves none,
-  a `Notice` ("No enabled harness speaks this API. Put a LiteLLM endpoint in front to translate.").
+  Vertex. Each row says which harnesses can use the endpoint ("Works with Codex, and with Claude
+  Code through translation") and, when none can, shows a `Notice` ("No enabled harness can use
+  this API.") with a link: "Turn translation back on" (to `hosted.model_translation`) when that
+  would help, else "Choose the enabled harnesses" (FIX-310).
   (phase 5, P5-MODELS-3, C-875) The dialog also has **Model roles** (Strongest model, Everyday model, Fastest model, D-426: one vocabulary on the agent's pages and here; the stored roles stay `large`/`medium`/`small`; the
   endpoint's models or free text checked against `MODEL_ID_PATTERN`) and **Model details**, a keyed
   list of model id → context window and capability checkboxes. Its help text reads "For models the

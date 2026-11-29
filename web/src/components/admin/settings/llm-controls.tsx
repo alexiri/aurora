@@ -147,19 +147,37 @@ function hostOf(url: unknown): string {
   return typeof url === "string" ? url : "";
 }
 
+/** Which enabled harnesses can use each endpoint, by endpoint id (the section's `extra`, C-813). */
+export interface EndpointReach {
+  /** Those that speak the endpoint's API; `undefined` when the API did not say. */
+  harnesses?: Record<string, string[]>;
+  /** Those that reach it only through translation (`hosted.model_translation` on). */
+  translated?: Record<string, string[]>;
+  /** The endpoints that no harness can use now, but one could with translation turned on. */
+  translationWouldHelp: string[];
+}
+
 /** The harnesses an endpoint serves as one plain line, or the notice that it serves none (D-260(a), C-811). */
-function HarnessLine({ harnesses }: { harnesses: string[] | undefined }) {
-  if (harnesses === undefined) return null;
-  if (harnesses.length === 0) {
+function HarnessLine({ id, reach }: { id: string; reach: EndpointReach }) {
+  const native = reach.harnesses?.[id];
+  if (native === undefined) return null;
+  const translated = reach.translated?.[id] ?? [];
+  if (native.length === 0 && translated.length === 0) {
+    const wouldHelp = reach.translationWouldHelp.includes(id);
     return (
       <Notice tone="pending" role="status" className="max-w-xl text-xs">
-        No enabled harness speaks this API. Put a LiteLLM endpoint in front to translate.
+        No enabled harness can use this API.{" "}
+        <Link href={adminRoutes.sectionPage("agents", wouldHelp ? "hosted.model_translation" : "hosted.enabled_harnesses")} className="text-link underline">
+          {wouldHelp ? "Turn translation back on" : "Choose the enabled harnesses"}
+        </Link>
       </Notice>
     );
   }
+  const own = harnessNames(native);
+  const through = harnessNames(translated);
   return (
     <p className="text-xs text-ink-2" aria-label="Harnesses this endpoint serves">
-      Works with {harnessNames(harnesses)}
+      Works with {[own, through ? `${own ? "and with " : ""}${through} through translation` : ""].filter(Boolean).join(", ")}
     </p>
   );
 }
@@ -235,13 +253,12 @@ export function EndpointsControl({
   ctx,
   available,
   enabledEffective,
-  harnesses,
+  reach,
 }: {
   ctx: SettingControlCtx;
   available: string[];
   enabledEffective: unknown;
-  /** The enabled harnesses that speak each endpoint's API, by endpoint id (`extra.endpoint_harnesses`). */
-  harnesses?: Record<string, string[]>;
+  reach: EndpointReach;
 }) {
   const s = ctx.setting;
   const helm = (s.entries ?? []).filter((e) => e.source === "helm");
@@ -292,7 +309,7 @@ export function EndpointsControl({
           </div>
           <p className="text-xs text-ink-2">{kindLabel(String(v.provider ?? ""))}</p>
           {hostOf(v.base_url) ? <p className="break-all text-xs text-ink-2">{hostOf(v.base_url)}</p> : null}
-          <HarnessLine harnesses={harnesses?.[e.id]} />
+          <HarnessLine id={e.id} reach={reach} />
           <RolesLine entry={v} />
           <RoleWarningLine id={e.id} helm warnings={roleWarnings} />
         </div>
@@ -336,7 +353,7 @@ export function EndpointsControl({
               The gateway refuses this address until it is added to the allowed private destinations in Limits.
             </p>
           ) : null}
-          <HarnessLine harnesses={harnesses?.[id]} />
+          <HarnessLine id={id} reach={reach} />
           <RolesLine entry={e} />
           <RoleWarningLine id={id} helm={false} warnings={roleWarnings} onSetRoles={() => setEditing({ index: i })} />
           {bad ? (

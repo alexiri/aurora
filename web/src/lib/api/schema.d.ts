@@ -12545,6 +12545,13 @@ export interface components {
             permitted?: boolean | null;
             provider: string;
             recommended_auth_mode?: string | null;
+            /**
+             * @description (C-802) Enabled harnesses that reach this endpoint only through translation: none of them
+             *     is in `harnesses`. Empty while `hosted.model_translation` is off.
+             */
+            translated_harnesses: string[];
+            /** @description (C-802) No enabled harness can use this endpoint, and one could with translation on. */
+            translation_would_help: boolean;
         };
         /**
          * @description LLM posture, ordered by strictness (`open` < `sanctioned_only`).

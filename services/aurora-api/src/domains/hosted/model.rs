@@ -65,6 +65,54 @@ fn upstream_format(endpoint: &[Dialect]) -> Option<Dialect> {
     TRANSLATABLE.into_iter().find(|d| endpoint.contains(d))
 }
 
+/// How `harness` reaches an endpoint speaking `endpoint`: the format the harness speaks, and the
+/// endpoint's when the computer translates between them (only with `translation`, C-1214). `None`:
+/// it cannot use the endpoint. The one rule of a key's readiness and of the endpoint lists.
+fn harness_route(
+    harness: &str,
+    endpoint: &[Dialect],
+    translation: bool,
+) -> Option<(Dialect, Option<Dialect>)> {
+    if let Some(shared) = first_shared(harness, endpoint) {
+        return Some((shared, None));
+    }
+    let upstream = upstream_format(endpoint).filter(|_| translation)?;
+    let own = *harness_dialects(harness).first()?;
+    TRANSLATABLE.contains(&own).then_some((own, Some(upstream)))
+}
+
+/// (C-802) Which of the enabled harnesses can use an endpoint.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EndpointReach {
+    /// They speak one of the endpoint's formats.
+    pub native: Vec<String>,
+    /// They reach it only through translation; empty while it is off.
+    pub translated: Vec<String>,
+    /// No harness can use it now, and at least one could with translation on.
+    pub translation_would_help: bool,
+}
+
+pub fn endpoint_reach(
+    enabled: &[String],
+    endpoint: &[Dialect],
+    translation: bool,
+) -> EndpointReach {
+    let mut out = EndpointReach::default();
+    for h in enabled {
+        match harness_route(h, endpoint, translation) {
+            Some((_, None)) => out.native.push(h.clone()),
+            Some((_, Some(_))) => out.translated.push(h.clone()),
+            None => {}
+        }
+    }
+    out.translation_would_help = !translation
+        && out.native.is_empty()
+        && enabled
+            .iter()
+            .any(|h| harness_route(h, endpoint, true).is_some());
+    out
+}
+
 #[cfg(test)]
 mod dialect_tests {
     use super::*;
@@ -95,6 +143,19 @@ mod dialect_tests {
         for (id, _) in HARNESSES {
             assert!(TRANSLATABLE.contains(&harness_dialects(id)[0]), "{id}");
         }
+    }
+
+    /// Translation never reaches Bedrock or Vertex, so it is not offered as the way to them.
+    #[test]
+    fn translation_is_offered_only_where_it_would_let_a_harness_in() {
+        use Dialect::{AnthropicBedrock as B, OpenaiChat as C};
+        let codex = ["codex".to_owned()];
+        assert!(endpoint_reach(&codex, &[C], false).translation_would_help);
+        assert!(!endpoint_reach(&codex, &[C], true).translation_would_help);
+        for on in [true, false] {
+            assert_eq!(endpoint_reach(&codex, &[B], on), EndpointReach::default());
+        }
+        assert_eq!(endpoint_reach(&[], &[C], false), EndpointReach::default());
     }
 
     #[test]
@@ -1755,21 +1816,16 @@ fn key_reason<'a>(
     let eps = provider.dialects(ep);
     // (P6-MIX-4, C-1214) With translation on, an endpoint that shares no format with the harness
     // serves it translated, from the harness's own first format.
-    let translatable = upstream_format(&eps).filter(|_| state.ops().hosted.model_translation);
-    let (dialect, upstream) = match (first_shared(harness, &eps), translatable) {
-        (Some(shared), _) => (shared, None),
-        (None, Some(upstream)) => match harness_dialects(harness).first() {
-            Some(own) if TRANSLATABLE.contains(own) => (*own, Some(upstream)),
-            _ => return Checked::refused(Some(ep), Reason::NoSharedDialect),
-        },
-        (None, None) => return Checked::refused(Some(ep), Reason::NoSharedDialect),
+    let translation = state.ops().hosted.model_translation;
+    let Some((dialect, upstream)) = harness_route(harness, &eps, translation) else {
+        return Checked::refused(Some(ep), Reason::NoSharedDialect);
     };
     Checked {
         ep: Some(ep),
         reason: None,
         dialect: Some(dialect),
         upstream,
-        translatable,
+        translatable: upstream_format(&eps).filter(|_| translation),
     }
 }
 
