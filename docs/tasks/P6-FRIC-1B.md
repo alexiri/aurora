@@ -250,6 +250,17 @@ Playwright (no page). The full pipeline is left to CI.
   (`each_dashboards_history_holds_its_own_status_events_and_notes`, the Undo test).
 - Undo: `undo_restores_what_the_action_found_only_where_nothing_changed_since` (version check under the issue's lock;
   `changed`, 409, 404 for another dashboard).
-- Residuals to judge: an organization sees the **name** of the instance admin who merged or split an issue (`by`; null
-  means automatic in C-1202), and the other issue's `TP-n` number. An organization with no report left on a merged issue
-  still sees the issue's category and target kind (both fixed enums).
+- Residual: an organization with no report left on a merged issue still sees the issue's category and target kind
+  (both fixed enums).
+
+**Security review of `bf0303aa`** (Opus: no MUST), one commit each, each test seen failing first:
+- An organization's history gave the other issue's `TP-n` even for an issue it gets 404 on. It now gets one only when
+  that issue is live and has a reporter of its own (`an_organizations_history_names_only_issues_it_can_see`).
+- The owner accepted that an organization sees the name of the instance admin who merged or split (2026-11-29;
+  SEC-181, D-527(n)). `by.id` is now null on organization dashboards, for every entry
+  (`each_dashboards_history_holds_its_own_status_events_and_notes`; C-1202 amended).
+- `public_url` returned text it couldn't parse unchanged. It now returns nothing; an addon whose home page is no web
+  address is named by its manifest's repository in the copy and has no link on the page
+  (`text_that_is_not_a_web_address_is_not_shown_at_all`, `a_known_issue_target_is_described_by_where_it_is_maintained`).
+- Gate after the fixes: the same `aurora-api` filter, 92/92; clippy on `aurora-api` and `aurora-db`; `fmt --check`;
+  `extract-schema.py --check`; `guards/run-all.sh`; the OpenAPI document and `schema.d.ts` regenerated, `tsc --noEmit`.
