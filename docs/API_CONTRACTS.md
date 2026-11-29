@@ -3742,10 +3742,12 @@ listing).
     `endpoint_id`;
   - any other id is the default key's, under D-304's rule unchanged;
   - an entry outside its key's allowed set is folded into the default model's entry with `unverified_models`, as before.
-  - `turns.usage.by_model[]` gains `provider?` and `endpoint_id?`, present only when they differ from the turn's
-    top-level ones, and `secret_id?` with them (so a view can name the key); `model` is always a real id, never a
-    prefixed one. The `usage_daily` ledger adds each entry under its own `(provider,
-    endpoint_id, model)`; the usage routes need no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
+  - `turns.usage.by_model[]` gains `secret_id?`, present on **every** entry of a route (a key other than the default
+    one, so a view can name it, two keys of one endpoint included), and `provider?` and `endpoint_id?`, present only
+    when they differ from the turn's top-level ones. Entries are kept apart per key and merged only within one key's
+    model; `model` is always a real id, never a prefixed one. The `usage_daily` ledger has no key and adds each entry
+    under its own `(provider, endpoint_id, model)`, so two keys of one endpoint are summed there; the usage routes need
+    no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
     turn's basis.
   - **As built (P6-MIX-1)**, where C-1207..C-1211 left a case open:
     - (C-1207) With no default selection there is no turn dialect: a save then checks the key and the model only (the
@@ -3757,9 +3759,7 @@ listing).
       `model_router` is unset for that turn, so the default endpoint's role applies to it. Each dropped size has its own
       notice. The restart notice is sent with each turn it applies to. A rename of a granted LLM key bumps its agents'
       home sync, so the Models line follows the new prefix.
-    - (C-1211) The default model's own id is the default's before any prefix is tried. `by_model[]` carries `provider`,
-      `endpoint_id` and `secret_id` only when the provider or endpoint differ from the turn's; entries of two keys on
-      the turn's own endpoint with the same model are one entry (as the ledger sums them).
+    - (C-1211) The default model's own id is the default's before any prefix is tried.
 - C-1212 **The model router** (P6-MIX-2; `12 §Model router`; D-468(a), (f), D-528(d)–(g), (j)).
   - **Lifetime.** The supervisor starts one router per conversation session whenever the turn's `ModelChoice` carries
     `default_secret_id` (every turn on a computer that reports `model_router`, single-key agents included), on

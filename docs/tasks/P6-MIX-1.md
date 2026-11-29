@@ -215,8 +215,9 @@ types; anything in C-1207..C-1211 that differs as built, amended in place under 
   the_allowed_set_is_asked_for_the_entrys_own_endpoint}`.
 - **As built** (amended under C-1211 in `API_CONTRACTS`): no default selection means no dialect or collision check at
   save; a prefix also moves when any default-known id starts with `<prefix>:`; a left-out size falls back to the
-  endpoint's role for that turn; one notice per dropped size; the default model's id is matched before any prefix;
-  `by_model` names provider, endpoint and key only when they differ from the turn's.
+  endpoint's role for that turn; one notice per dropped size; the default model's id is matched before any prefix.
+  (Pre-merge review: every route entry of `by_model` names its key, and two keys of one endpoint stay apart; C-1211
+  is amended.)
 - **Files.** `aurora-protocol::runner` (`ModelRoute`, `routes`, `default_secret_id`, `MODEL_ROUTER_CAPABILITY`) and
   three JSON schemas; `aurora-core::limits` (six `MODEL_*`; the two router ones `unread` in `limits-gaps.allow`) with
   their `02` rows; `repo/{hosted,usage}.rs`; `domains/hosted/{model,dispatch,routes,dto,home}.rs` (`reports.rs` needed

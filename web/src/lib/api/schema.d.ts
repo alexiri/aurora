@@ -12700,13 +12700,13 @@ export interface components {
             /** Format: int64 */
             output_tokens: number;
             /**
-             * @description (C-1211) Set, with `endpoint_id` and `secret_id`, for a model that ran elsewhere than the
-             *     turn's default model.
+             * @description (C-1211) Set, with `endpoint_id`, for a model that ran on another provider or endpoint than
+             *     the turn's default model.
              */
             provider?: string | null;
             /**
              * Format: uuid
-             * @description The key it ran on, so a view can name it.
+             * @description The key it ran on when that is not the default model's key, so a view can name it.
              */
             secret_id?: string | null;
         };

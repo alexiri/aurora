@@ -999,6 +999,64 @@ async fn usage_is_mapped_through_the_turns_stored_routes() {
     }
 }
 
+/// Two keys of one endpoint (two LiteLLM teams) stay two entries, so a view can name each key; the
+/// ledger, which has no key, still sums them under the endpoint's model.
+#[tokio::test]
+async fn two_keys_on_one_endpoint_are_counted_apart_and_summed_in_the_ledger() {
+    let r = rig().await;
+    let a = agent(&r, "teams", "claude-code").await;
+    let first = key(&r, a, "Team A", "team").await;
+    let second = key(&r, a, "Team B", "team").await;
+    store(
+        &r,
+        a,
+        json!({"large": level(second, "m-shared"), "small": level(first, "m-shared")}),
+        "inherit",
+    )
+    .await;
+    let (lv, _) = r.boot_agent_with(a, ROUTER).await;
+    let turn = r.deliver().await;
+    assert_eq!(
+        turn["model"]["roles"],
+        json!({"large": "team-b:m-shared", "small": "m-shared"})
+    );
+    let id = turn["turn_id"].as_str().unwrap().to_owned();
+    started(&r, &lv, &id).await;
+    let s = r
+        .report(
+            &lv,
+            json!({"kind": "turn.result", "turn_id": id, "status": "done", "usage": {"by_model": [
+                entry("m-def", 1), entry("m-shared", 10), entry("team-b:m-shared", 100)]}}),
+        )
+        .await;
+    assert_eq!(s, "applied");
+    let u: Value = sqlx::query_scalar("SELECT usage FROM turns WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        u["by_model"],
+        json!([
+            {"model": "m-def", "input_tokens": 1, "output_tokens": 1,
+             "cache_read_tokens": 0, "cache_write_tokens": 0},
+            {"model": "m-shared", "input_tokens": 10, "output_tokens": 1,
+             "cache_read_tokens": 0, "cache_write_tokens": 0},
+            {"model": "m-shared", "secret_id": second, "input_tokens": 100, "output_tokens": 1,
+             "cache_read_tokens": 0, "cache_write_tokens": 0},
+        ]),
+        "{u}"
+    );
+    assert_eq!(u.get("unverified_models"), None, "{u}");
+    assert_eq!(
+        ledger(&r, a).await,
+        vec![
+            row("litellm", "team", "m-def", 1),
+            row("litellm", "team", "m-shared", 110),
+        ]
+    );
+}
+
 /// Idle-run usage goes through the same function, with its turn's basis.
 #[tokio::test]
 async fn idle_usage_is_mapped_through_the_same_routes() {

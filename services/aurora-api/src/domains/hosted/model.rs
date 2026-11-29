@@ -394,7 +394,7 @@ mod level_tests {
     }
 
     #[test]
-    fn two_keys_on_the_turns_endpoint_share_one_entry_per_model_and_the_default_stays_itself() {
+    fn two_keys_on_the_turns_endpoint_keep_their_own_entries_and_the_default_stays_itself() {
         let basis = serde_json::json!({
             "provider": "litellm", "endpoint_id": "team", "model": "own:default",
             "roles": ["second:m"],
@@ -415,7 +415,10 @@ mod level_tests {
             serde_json::json!([
                 {"model": "own:default", "input_tokens": 9, "output_tokens": 0,
                  "cache_read_tokens": 0, "cache_write_tokens": 0},
-                {"model": "m", "input_tokens": 6, "output_tokens": 0,
+                {"model": "m", "input_tokens": 2, "output_tokens": 0,
+                 "cache_read_tokens": 0, "cache_write_tokens": 0},
+                // the same model on the other key of the turn's endpoint: its key is named
+                {"model": "m", "secret_id": "s2", "input_tokens": 4, "output_tokens": 0,
                  "cache_read_tokens": 0, "cache_write_tokens": 0},
             ]),
             "{u}"
@@ -2416,15 +2419,15 @@ struct Ran {
     provider: String,
     endpoint_id: String,
     model: String,
-    /// The other key, set when `provider` or `endpoint_id` differ from the turn's.
+    /// The route's key; `None` for the turn's own.
     secret_id: Option<String>,
 }
 
 impl Ran {
+    /// Entries of one key, endpoint and model are one entry. Two keys of one endpoint stay apart, so a
+    /// view can name each (the ledger has no key and sums them).
     fn same_place(&self, other: &Ran) -> bool {
-        self.provider == other.provider
-            && self.endpoint_id == other.endpoint_id
-            && self.model == other.model
+        self == other
     }
 }
 
@@ -2478,16 +2481,11 @@ pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str, &str) -> 
         });
         let (ran, ok) = match route {
             Some(([_, secret, endpoint, provider], rest)) => {
-                let elsewhere = (*provider, *endpoint)
-                    != (
-                        default_ran.provider.as_str(),
-                        default_ran.endpoint_id.as_str(),
-                    );
                 let ran = Ran {
                     provider: (*provider).to_owned(),
                     endpoint_id: (*endpoint).to_owned(),
                     model: rest.to_owned(),
-                    secret_id: elsewhere.then(|| (*secret).to_owned()),
+                    secret_id: Some((*secret).to_owned()),
                 };
                 let ok = aurora_core::model_id::validate_model_id(rest)
                     && (roles.contains(&id) || allowed(endpoint, rest));
@@ -2568,9 +2566,13 @@ pub fn fold_usage(basis: &Value, claim: &Value, allowed: impl Fn(&str, &str) -> 
                 "cache_read_tokens": c[2], "cache_write_tokens": c[3],
             });
             if let Some(secret) = &ran.secret_id {
+                e["secret_id"] = secret.clone().into();
+            }
+            if (&ran.provider, &ran.endpoint_id)
+                != (&default_ran.provider, &default_ran.endpoint_id)
+            {
                 e["provider"] = ran.provider.clone().into();
                 e["endpoint_id"] = ran.endpoint_id.clone().into();
-                e["secret_id"] = secret.clone().into();
             }
             e
         })

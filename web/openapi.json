@@ -62437,7 +62437,7 @@
               "string",
               "null"
             ],
-            "description": "(C-1211) Set, with `endpoint_id` and `secret_id`, for a model that ran elsewhere than the\nturn's default model."
+            "description": "(C-1211) Set, with `endpoint_id`, for a model that ran on another provider or endpoint than\nthe turn's default model."
           },
           "secret_id": {
             "type": [
@@ -62445,7 +62445,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The key it ran on, so a view can name it."
+            "description": "The key it ran on when that is not the default model's key, so a view can name it."
           }
         }
       },

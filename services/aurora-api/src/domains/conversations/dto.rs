@@ -33,13 +33,13 @@ pub struct Usage {
 pub struct ModelUsage {
     /// The real model id.
     pub model: String,
-    /// (C-1211) Set, with `endpoint_id` and `secret_id`, for a model that ran elsewhere than the
-    /// turn's default model.
+    /// (C-1211) Set, with `endpoint_id`, for a model that ran on another provider or endpoint than
+    /// the turn's default model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint_id: Option<String>,
-    /// The key it ran on, so a view can name it.
+    /// The key it ran on when that is not the default model's key, so a view can name it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret_id: Option<Uuid>,
     pub input_tokens: i64,
