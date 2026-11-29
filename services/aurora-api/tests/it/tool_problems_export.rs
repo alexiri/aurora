@@ -550,4 +550,22 @@ async fn a_known_issue_target_is_described_by_where_it_is_maintained() {
         t.contains("maintained by: addon fr, https://forge.example/cern/addons\n"),
         "{t}"
     );
+    // A home page that is no web address is not shown: neither in the copy, which names the
+    // manifest's repository instead, nor on the issue page.
+    sqlx::query("UPDATE addon_sources SET homepage = 'bob:hunter2@forge.example/x' WHERE id = $1")
+        .bind(source)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let (_, t) = export(r, &admin, ADMIN, &id).await;
+    assert!(!t.contains("hunter2"), "{t}");
+    assert!(
+        t.contains("maintained by: addon fr, https://github.com/cern/addons\n"),
+        "{t}"
+    );
+    let (s, v) =
+        r.h.call(&admin, Method::GET, &format!("{ADMIN}/{id}"), None)
+            .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!v.to_string().contains("hunter2"), "{v}");
 }

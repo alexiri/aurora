@@ -19,28 +19,38 @@ use uuid::Uuid;
 const LOADED_MAX: i64 = 20_000;
 
 /// Aurora's own repository: the build's `AURORA_SOURCE_URL`, else the workspace's `repository`.
-fn aurora_source_url() -> String {
+fn aurora_source_url() -> Option<String> {
     let url = option_env!("AURORA_SOURCE_URL")
         .filter(|u| !u.is_empty())
         .unwrap_or(env!("CARGO_PKG_REPOSITORY"));
     public_url(url)
 }
 
+/// `what, <address>`, or `what` alone when there is no address to show.
+fn at(what: String, address: Option<String>) -> String {
+    match address {
+        Some(a) => format!("{what}, {a}"),
+        None => what,
+    }
+}
+
 /// The repository of an addon manifest's address: the raw-file address of a forge as the
 /// repository's page, anything else without the manifest's file name.
-fn repository_of(manifest_url: &str) -> String {
-    let url = public_url(manifest_url);
+fn repository_of(manifest_url: &str) -> Option<String> {
+    let url = public_url(manifest_url)?;
     if let Some(rest) = url.strip_prefix("https://raw.githubusercontent.com/") {
         let mut parts = rest.split('/');
         if let (Some(owner), Some(repo)) = (parts.next(), parts.next()) {
-            return format!("https://github.com/{owner}/{repo}");
+            return Some(format!("https://github.com/{owner}/{repo}"));
         }
     }
     if let Some((project, _)) = url.split_once("/-/raw/") {
-        return project.to_owned();
+        return Some(project.to_owned());
     }
-    url.strip_suffix("/aurora-addons.yaml")
-        .map_or_else(|| url.clone(), str::to_owned)
+    Some(
+        url.strip_suffix("/aurora-addons.yaml")
+            .map_or_else(|| url.clone(), str::to_owned),
+    )
 }
 
 /// The app a target belongs to: its name for an app and an operation, the shipping app for an
@@ -191,10 +201,12 @@ async fn maintained_by(
                 Err(_) => None,
             };
             match source {
-                Some((homepage, url)) => format!(
-                    "{}, {}",
+                Some((homepage, url)) => at(
                     named("addon"),
-                    homepage.map_or_else(|| repository_of(&url), |h| public_url(&h))
+                    homepage
+                        .as_deref()
+                        .and_then(public_url)
+                        .or_else(|| repository_of(&url)),
                 ),
                 None => named("addon"),
             }
@@ -204,7 +216,10 @@ async fn maintained_by(
             None => format!("publisher {rest}"),
         },
         "library" => {
-            let mut out = format!("library {}", public_url(rest));
+            let mut out = match public_url(rest) {
+                Some(url) => format!("library {url}"),
+                None => "library".to_owned(),
+            };
             let name = t.target.strip_prefix("skill/").unwrap_or(t.target);
             if let Some(library) = t.fact.and_then(|f| f.library_id)
                 && let Some(dir) =
@@ -220,12 +235,12 @@ async fn maintained_by(
         }
         _ => {
             let builtin = matches!(t.kind, "app" | "app_operation" | "app_skill");
+            let aurora = at("Aurora".to_owned(), aurora_source_url());
             match package.filter(|_| builtin) {
-                Some(p) => format!(
-                    "Aurora, {}, directory plugins/builtin/{p}, release {release}",
-                    aurora_source_url()
-                ),
-                None => format!("Aurora, {}, release {release}", aurora_source_url()),
+                Some(p) => {
+                    format!("{aurora}, directory plugins/builtin/{p}, release {release}")
+                }
+                None => format!("{aurora}, release {release}"),
             }
         }
     })
@@ -395,7 +410,7 @@ mod tests {
                 "https://files.example/addons",
             ),
         ] {
-            assert_eq!(repository_of(manifest), repo);
+            assert_eq!(repository_of(manifest).as_deref(), Some(repo));
         }
     }
 

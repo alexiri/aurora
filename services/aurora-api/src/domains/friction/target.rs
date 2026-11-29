@@ -172,7 +172,11 @@ async fn skill(
         return Ok(ResolvedTarget {
             kind: Kind::LibrarySkill,
             target: format!("skill/{name}"),
-            maintainer: format!("library:{}", crate::domains::friction::public_url(&url)),
+            // A library's address is a checked clone URL; one that isn't would be left out.
+            maintainer: format!(
+                "library:{}",
+                crate::domains::friction::public_url(&url).unwrap_or_default()
+            ),
             version: commit,
             version_at: row.library_pinned_at,
             package_id: None,

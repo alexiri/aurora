@@ -379,9 +379,12 @@ async fn maintainers(
                     .find(|(id, ..)| id.to_string() == rest)
                     .map_or_else(
                         || ("Addon".to_owned(), None),
-                        |(_, name, home)| (name.clone(), home.as_deref().map(public_url)),
+                        |(_, name, home)| (name.clone(), home.as_deref().and_then(public_url)),
                     ),
-                "library" => (public_url(rest), Some(public_url(rest))),
+                "library" => {
+                    let url = public_url(rest);
+                    (url.clone().unwrap_or_else(|| "Library".to_owned()), url)
+                }
                 "publisher" => (rest.to_owned(), None),
                 _ => ("Aurora".to_owned(), None),
             };
