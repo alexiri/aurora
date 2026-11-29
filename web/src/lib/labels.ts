@@ -34,6 +34,48 @@ export const LIBRARY_STATUS = {
   over_budget: { label: "Over budget" },
 } satisfies LabelTable;
 
+// (P6-FRIC-3, C-1193, C-1196, C-1199) Tool problems: what agents reported about their tools. The API sends these as
+// plain strings, so each table is the whole set of its contract.
+
+export const TOOL_TARGET_KIND = {
+  app_operation: { label: "App operation" },
+  app: { label: "App" },
+  platform_tool: { label: "Platform tool" },
+  aurora_agent: { label: "aurora-agent" },
+  app_skill: { label: "App skill" },
+  library_skill: { label: "Library skill" },
+  sandbox: { label: "Computer" },
+} satisfies LabelTable;
+
+export const TOOL_PROBLEM_STATUS = {
+  unresolved: { label: "Unresolved" },
+  resolved: { label: "Resolved" },
+  ignored: { label: "Ignored" },
+} satisfies LabelTable;
+
+export const TOOL_PROBLEM_BADGE = {
+  new: { label: "New" },
+  regressed: { label: "Regressed" },
+  back_from_ignore: { label: "Back from ignore" },
+} satisfies LabelTable;
+
+export const TOOL_PROBLEM_CATEGORY = {
+  error_unclear: { label: "Error unclear" },
+  docs_wrong: { label: "Docs wrong" },
+  docs_missing: { label: "Docs missing" },
+  missing_operation: { label: "Missing operation" },
+  unexpected_response: { label: "Unexpected response" },
+  limits: { label: "Limits" },
+  access_confusing: { label: "Access confusing" },
+  other: { label: "Other" },
+} satisfies LabelTable;
+
+export const TOOL_PROBLEM_OUTCOME = {
+  worked_around: { label: "Worked around" },
+  retried_ok: { label: "Worked after a retry" },
+  gave_up: { label: "Gave up" },
+} satisfies LabelTable;
+
 /**
  * (C-2, FIX-279) Why a library skill can't be added, or an update of one can't be used (`reason_code`). The server's own
  * text is never shown or read: it is rule text with paths in it. The numbers are the limits of a skill.

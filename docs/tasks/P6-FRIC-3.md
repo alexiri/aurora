@@ -117,5 +117,108 @@ is the server's, unmodified; the confirmation's warning is always shown.
 - No migration.
 
 ## Completion report
-(lane: the components and their scope prop; screenshots of both pages in both themes at 1280 and 390 px; the test names
-for each acceptance item; anything the contracts lacked and how it was settled with the Orchestrator.)
+(lane `p6-fric-3`, Sonnet, 2026-11-29.)
+
+### Components and the scope prop
+One set under `web/src/components/tool-problems/` serves both dashboards. `ProblemScope` (`lib/api/tool-problems.ts`) is
+`{ kind: "instance" } | { kind: "org", orgId, slug, name }`: it picks the routes and hides what an organization cannot do
+(Merge, Delete, Edit, Split, the Organizations column, the failed-operations and settings folds; the issue page also
+needs the server's `can`). `ProblemList` and `ProblemIssue` are the two pages; `OrgProblemScope` is the owner/admin gate;
+`useCopyFeedback` (every Copy feedback), `useTriage` (action, Undo, per-issue results); `dialogs.tsx`, `problem-rows`,
+`list-toolbar`, `filters` (the address, through `writeUrl`), `issue-sections`, `issue-reports`, `evidence`,
+`failed-operations`, `settings` (the settings fold and the sharing switch). Four routes; the two rail entries.
+
+Primitives: **`Sparkline`** is new. **`BulkBar` already existed** (`ui/bulk-bar.tsx`, P5-REFINE-19, Expert only), so it
+was extended rather than built twice: `alwaysOn`, `onSelectAll`, `sticky`, `bulk` now optional; `BulkCheckbox` takes
+`alwaysOn`. Accounts, Automations and People are unchanged. Also: `ResponsiveTable fit`, `Fold onToggle`,
+`useSettingsSection(section, enabled)`. `14 §Visual design` rows updated.
+
+### Choices within the spec
+- The list is six columns: versions, and in **All** the status, sit in the row's first cell, because as columns of their
+  own the table scrolled inside its card at 1280 px and hid the row's actions (the Playwright spec now checks this).
+- Failed operations: `agents` and `organizations` are the **peak of any one day** in the window (C-1204, as P6-FRIC-2
+  amended it), so they are one column **Peak per day**; the version sits under the operation. `14` now says so.
+- The settings' labels and help are the API's field words (C-972): "Agents may report tool problems", "Keep tool
+  problem reports for". `14` quotes slightly different sentences.
+- "n were deleted after 90 days": the contracts give an organization no retention value, so Administration names the
+  days it read from the settings, and otherwise the page says "by retention".
+- Merge, Delete and Split also say "This can't be undone." (C-1200). **Ignore instead** ignores forever from the bulk
+  bar, and opens the Ignore dialog on the issue page.
+- Evidence links are resolved when asked for (**Show evidence links**): conversation → agent → workspace →
+  organization, each through its own route and checks. The request-log link is the workspace's Activity page filtered
+  to the agent (there is no per-request page).
+
+### Settled with the Orchestrator (2026-11-29, "1a 2a")
+1. **Graph in one colour**, with the Version breakdown beside it; `14` amended. C-1196 gives `daily: int[30]` (totals
+   only) and totals by version, with no count per day and version, and no field was invented.
+   **Follow-up: colour the graph by version.** It needs a contract field first (`daily_by_version`: the 30 daily counts
+   for each version, per dashboard, in the API and C-1196), then the chart.
+2. **The badge reads "A policy decision"**; `14` amended. `§Vocabulary` retires "Policy" and `tests/ui-text.test.ts`
+   refuses it as a label; the guard is unchanged.
+3. P6-FRIC-2 (master `cb3ad4b0`) is merged into this branch: `failed_calls` and the failed-operations route and item use
+   the generated types of `schema.d.ts`; the hand-written ones and the cast are gone. The names matched. The browser
+   tests still answer the route with a mock.
+
+### Tests, by acceptance item
+Fail first: the six `web/tests/tool-problems-*.test.tsx` files were run before any component existed and all six failed
+(unresolved imports of `@/components/tool-problems/*`). Individual assertions changed afterwards where the test was
+wrong, or where the layout or the P6-FRIC-2 note changed what the page shows. The one defect found in review (below)
+has its own test, seen failing on the written code.
+- **Tabs, search, filters, sorts in the address, Back**: `tool-problems-list` ("opens on Unresolved…", "writes the tab,
+  sort, search and filters to the address…", "shows each active filter as a chip…", "opens a bookmarked address… and
+  Back returns…", "pages with the cursor…", rows, row menu, empty tabs, loading and error).
+- **Bulk actions, Undo, `changed`, `undo_expired`**: `tool-problems-bulk` (bar, 100 limit, each action's body, "offers
+  Undo…", "lists in words the issues an Undo left alone…", "says an Undo came too late", merge, delete and Ignore
+  instead, the organization's bar, Resolve in version).
+- **Issue page and history**: `tool-problems-issue` ("tells the history newest first…", header, numbers, graph,
+  breakdowns, Affected, signals, reports and Load more, flagged, hidden, evidence, edit, split, delete, merge, the
+  organization's page).
+- **Copy feedback**: `tool-problems-copy` (exact text, counts and sentence on a row and the page; the dialog with the
+  text selected for a refused, a throwing and a missing clipboard; Copy again; a failed export).
+- **Text is text**: `tool-problems-text` (`<script>`, Markdown and links on both pages; no component can render HTML or
+  Markdown; nothing of another organization after switching).
+- **Settings, sharing, failed operations, rails, primitives**: `tool-problems-settings`.
+- **Both dashboards, both themes, 1280 and 390 px, no horizontal scroll, axe**: `web/e2e/tool-problems.spec.ts`
+  (mocked), 24 passed; `stage4-routes` and `stage4-axe` filtered to the two new routes, 4 and 4 passed.
+- Updated for the new rail entry: `context-switcher`, `places`, `roles`, `visible-topics`; `e2e/ia-navigation` and
+  `e2e/places`; `e2e/support/mock-api.ts` (both routes, `share_tool_problems`).
+
+### Gate (minimal; the full pipeline, the production build included, is left to CI)
+All of this ran **after master with P6-FRIC-2 was merged in**: vitest on 22 new and affected files, 259 passed (the drift
+guards `audit-actions`, `arbitrary-values`, `ui-text`, `labels` among them); mocked Playwright `tool-problems` 24,
+`ia-navigation` 60, `places` 22, and `stage4-routes` and `stage4-axe` filtered to the new routes 4 and 4, all passed.
+`pnpm typecheck` clean; `pnpm lint` 0 errors (7 warnings, none in files of this lane); `extract-schema.py --check` up to
+date; `guards/run-all.sh` passed. This lane changed no Rust.
+
+Screenshots (both dashboards: list, bulk bar, folds, issue page, refused clipboard; light and dark; 1280 and 390 px):
+`/tmp/claude-1000/-home-alex-orca-workspaces-aurora-p6-fric-3/fd132e2a-479c-4faa-92e7-a92efe74bb2a/scratchpad/shots/`
+(not committed; `AURORA_SHOTS=<dir>` on the spec makes them again). The settings fold's words in them are the mock's.
+
+### Security notes (SEC-181 (2), (5))
+- Every report field, title, description, note, target, maintainer, address, name, version and model is a React text
+  node or a form value. No `dangerouslySetInnerHTML`, Markdown renderer or auto-link (a test reads the sources).
+  Maintainer addresses are text. The only links are internal, built from ids and slugs the API returned.
+- An organization's pages call no `/v1/admin/` route (asserted). Query keys carry the dashboard. **Found and fixed in
+  this lane**: the list kept the previous result while refetching, so after a switch of organization the first one's
+  rows stayed under the second's heading until its list arrived. The kept result is now limited to the same dashboard,
+  and the organization's page is keyed by it, which also drops messages, dialogs and a copy text.
+- The copied text is the response body as text, written to the clipboard or shown in a read-only field, unchanged.
+- The delete warning is the dialog's required description, from the bulk bar and from the issue page; the copy warning
+  is in both the toast and the refused-clipboard dialog.
+
+### Security review: the fixes (2026-11-29)
+Everything else passed (text-only rendering, organization isolation, instance-only actions, Copy feedback, guards).
+1. **The sharing switch's help said the opposite of what happens.** "Turning it on doesn't share reports written while it
+   was off" came from `14`; sharing is decided when a report is read (D-527(f), SEC-181 (2), C-1196, C-1198), so turning
+   it on also shows the older reports. This switch is the organization's consent, and the lane had copied the sentence
+   without holding it against the contract. It now reads "…Turning it on also shares the reports written while it was
+   off.", in `settings.tsx`, `14` and the test.
+2. The organization's issue page is keyed by organization and issue, as the list page is by organization: with both
+   organizations cached, a dialog and its typed note stayed open on the other one's page.
+3. `14`: the failed-operations fold's agents and organizations are the peak of one day (C-1204).
+
+Fail first: `tool-problems-settings` ("has its label and help, and saves the one setting", with the new sentence) and the
+new `tool-problems-org-page` ("carries no dialog over when the organization in the address changes", the old dialog
+still on screen) both failed before the change. Gate after it: vitest `tool-problems-settings`, `tool-problems-org-page`
+and the four drift guards, 39 passed; `pnpm typecheck` clean; `pnpm lint` 0 errors (the same 7 warnings, none in this
+lane's files); `extract-schema.py --check` up to date; `guards/run-all.sh` passed. Playwright was not run again.

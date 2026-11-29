@@ -1406,8 +1406,8 @@ here, add it here and document it.
 | Breadcrumb | `Breadcrumb` (`ui/breadcrumb.tsx`) | (phase 5, P5-FILES-2) A trail of places: every segment but the last is a link (a plain click may navigate in place through `onSelect`), the last is the current place (`aria-current="page"`). It wraps instead of scrolling and long segments break anywhere, so it never scrolls the page at 390 px. The Files page's path bar; any path-like location uses it. |
 | Upload tray | `UploadTray` (`ui/upload-tray.tsx`) | (phase 5, P5-FILES-2) The list of uploads in flight and just finished, under a toolbar: the chat attachment chip states (progress with Cancel, done, a failed `danger` chip with the reason in words), "Clear finished", dismiss per item. Presentational: the page owns the queue (at most three at once). Any multi-file transfer shows its progress in it. |
 | Search results | `FilterChip`, `HighlightedText` | (phase 5, P5-CHAT-4) Active filters as removable chips; server-highlighted plain-text snippets, never HTML. |
-| Sparkline (planned, phase 6, P6-FRIC-3) | `Sparkline` | A small inline bar graph of daily counts with a text alternative listing the values; both themes, tokens only. First used by Tool problems. |
-| Bulk bar (planned, phase 6, P6-FRIC-3) | `BulkBar` | The selection bar of a list with checkboxes: "n selected", select all on this page, the bulk actions; sticky at the list's top, a card at 390 px. First used by Tool problems. |
+| Sparkline | `Sparkline` (`ui/sparkline.tsx`) | (phase 6, P6-FRIC-3) A small inline bar graph of daily counts, an image whose name is the label and then every value ("Reports per day, last 30 days: 0, 2, …"); both themes, tokens only. A graph a person reads values from is a `BarChart`. First used by Tool problems. |
+| Bulk bar | `BulkBar`, `BulkCheckbox`, `useSelection` (`ui/bulk-bar.tsx`) | The selection bar of a list with checkboxes: "n selected" and the bulk actions; a card at every width. By default it is an Expert control (P5-REFINE-19) over a per-item run with progress and Retry (`lib/bulk.ts`). (phase 6, P6-FRIC-3) `alwaysOn` shows it and the checkboxes to everyone (a list whose work is triage), `onSelectAll` adds **Select all on this page**, `sticky` keeps it at the list's top (below the phone's header bar), and a list whose route takes all the ids at once leaves out `bulk`. |
 
 ## Information architecture
 
@@ -2586,7 +2586,8 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   - States: `Loading`, `ErrorState`, and `EmptyState` per tab ("No unresolved problems. Agents report problems here
     when a tool makes them struggle.").
   - Administration only: a closed fold **Most failed operations (7 days)** above the list (P6-FRIC-2's C-1204): target,
-    version, failed, recovered, unrecovered, agents, organizations, and a link to the issue with the same fingerprint or
+    version, failed, recovered, unrecovered, agents and organizations (each the peak of one day in the window, never a
+    count over the window, C-1204: the column is **Peak per day**), and a link to the issue with the same fingerprint or
     "No reports".
 - **The issue page** (`…/tool-problems/<id>`). `PageHeader` with the title, its ref, the badges and the status; the
   actions **Copy feedback** (primary), **Resolve** (a `FormDialog`: Now (default), In the next version, In version…
@@ -2597,10 +2598,13 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   - **Numbers**: reports, repeats, agents, workspaces, organizations, first and last seen; on an organization's page
     its own figures with "All organizations: …" beside them; on Administration the failed, recovered and unrecovered
     calls of 7 days (C-1204).
-  - A 30-day graph of daily reports, coloured by version.
+  - A 30-day graph of daily reports, in one colour; the version breakdown is beside it (below). Colouring the bars by
+    version is a follow-up: it needs a contract field with the daily counts per version (`daily_by_version`), which
+    C-1196 does not have.
   - Breakdowns by outcome (worked around, worked after a retry, gave up), version, and harness and model.
   - **Affected**: each target, who maintains it and where its source is, as the copied text says it.
-  - **Error signals** from the stored summaries, policy ones marked "Policy decision".
+  - **Error signals** from the stored summaries, policy ones marked "A policy decision" (§Vocabulary retires "Policy"
+    as a label).
   - **Reports**: the 20 newest readable reports (`…/reports`) with **Load more**: category, outcome, tried, happened,
     workaround, harness, model, version, date and, on Administration, the organization's name. A flagged report carries
     `Notice` `pending` "This turn also met a policy refusal. The workaround may describe a way around a refusal; check
@@ -2624,7 +2628,7 @@ primitives only, both themes, no horizontal scroll at 390 px. Every piece of rep
   "Agents can report tool problems" and "Keep reports for … days", with the Helm lock as everywhere). The
   organization's page has a switch, for its owners and admins: "Share report text with this Aurora's administrators"
   with the help "When it's off, they still see how many agents reported each problem, never what they wrote. Turning
-  it on doesn't share reports written while it was off."
+  it on also shares the reports written while it was off." (Sharing is decided when a report is read, C-1196, D-527(f).)
 - **Who sees it**: only instance admins see Administration's page; only owners and admins see the organization's (a
   member is redirected like every Manage address, D-508(e)). The rail entries carry no count.
 

@@ -53,7 +53,7 @@ for (const scheme of ["light", "dark"] as const) {
       const sidebar = page.getByRole("complementary", { name: "Sidebar" });
       const nav = sidebar.getByRole("navigation", { name: "Manage Acme Labs" });
       await expect.poll(() => labels(nav)).toEqual([
-        "Overview", "Workspaces", "People", "AI models", "Apps & accounts", "Chat platforms", "Internet access", "Skills", "Agents", "Data", "Settings",
+        "Overview", "Workspaces", "People", "AI models", "Apps & accounts", "Chat platforms", "Internet access", "Skills", "Agents", "Data", "Tool problems", "Settings",
       ]);
       await expect(sidebar.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
       await expect(sidebar.getByRole("link", { name: /^Back to / })).toBeVisible();
@@ -71,7 +71,7 @@ for (const scheme of ["light", "dark"] as const) {
       await sidebar.getByRole("link", { name: "Administration" }).click();
       await expect(page).toHaveURL(/\/admin$/);
       await expect(page.getByRole("navigation", { name: "Administration" }).getByRole("link")).toHaveText([
-        "Overview", "What agents may do", "Apps", "Skills", "Chat platforms", "People & sign-in", "Data", "Health & runners", "AI endpoints", "Set in Helm", "All settings",
+        "Overview", "What agents may do", "Apps", "Skills", "Chat platforms", "People & sign-in", "Data", "Health & runners", "Tool problems", "AI endpoints", "Set in Helm", "All settings",
       ]);
     });
 

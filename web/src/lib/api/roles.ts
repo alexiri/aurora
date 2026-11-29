@@ -44,9 +44,9 @@ export interface AltitudeView {
 }
 
 // (P5-REFINE-18 #1) In the rail's order: Overview · policy for everyone · this installation.
-const ADMIN_TOPICS: AdminTopic[] = ["overview", "internet-access", "apps", "skills", "chat-platforms", "people", "data", "platform", "ai-models", "set-in-helm", "settings"];
+const ADMIN_TOPICS: AdminTopic[] = ["overview", "internet-access", "apps", "skills", "chat-platforms", "people", "data", "platform", "tool-problems", "ai-models", "set-in-helm", "settings"];
 // (D-508(b)) Manage <org>'s menu, in the rail's order (`ORG_RAIL_GROUPS`). Members do not see Manage (D-508(e)).
-const ORG_TOPICS: OrgTopic[] = ["overview", "workspaces", "people", "ai-models", "apps", "chat-platforms", "internet-access", "skills", "agents", "data", "settings"];
+const ORG_TOPICS: OrgTopic[] = ["overview", "workspaces", "people", "ai-models", "apps", "chat-platforms", "internet-access", "skills", "agents", "data", "tool-problems", "settings"];
 
 export function visibleTopics(level: "admin", roles: ViewerRoles, alt?: AltitudeView): AdminTopic[];
 export function visibleTopics(level: "org", roles: ViewerRoles, alt?: AltitudeView): OrgTopic[];

@@ -146,14 +146,14 @@ describe("Manage <org> replaces the rail (D-508(b))", () => {
   it("shows the organization's grouped menu, and no workspace menu beside it", async () => {
     shell("/o/acme/people", { org: "acme" });
     const menu = await within(sidebar()).findByRole("navigation", { name: "Manage Acme" });
-    await waitFor(() => expect(within(menu).getAllByRole("link")).toHaveLength(11));
+    await waitFor(() => expect(within(menu).getAllByRole("link")).toHaveLength(12));
     expect(within(menu).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
       "/o/acme", "/o/acme/workspaces", "/o/acme/people", "/o/acme/ai-models", "/o/acme/apps?tab=accounts", "/o/acme/chat-platforms",
-      "/o/acme/internet-access", "/o/acme/skills", "/o/acme/agents", "/o/acme/data", "/o/acme/settings",
+      "/o/acme/internet-access", "/o/acme/skills", "/o/acme/agents", "/o/acme/data", "/o/acme/tool-problems", "/o/acme/settings",
     ]);
     const groups = within(menu).getAllByRole("group");
     expect(groups.map((g) => g.querySelector("p")?.textContent)).toEqual(["What agents can use", "Oversight"]);
-    expect(within(groups[1]!).getAllByRole("link").map((a) => a.textContent)).toEqual(["Agents", "Data"]);
+    expect(within(groups[1]!).getAllByRole("link").map((a) => a.textContent)).toEqual(["Agents", "Data", "Tool problems"]);
     expect(within(menu).getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
     // The place card: the organization, and what it is.

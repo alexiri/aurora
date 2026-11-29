@@ -71,6 +71,7 @@ import {
   TrashIcon,
   UserIcon,
   UsersIcon,
+  WrenchIcon,
   XIcon,
 } from "./ui/icons";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSwitchItem, MenuTrigger } from "./ui/menu";
@@ -239,6 +240,7 @@ const TOPIC_ICON: Record<string, IconType> = {
   "chat-platforms": MessageIcon,
   data: ScrollIcon,
   platform: ServerIcon,
+  "tool-problems": WrenchIcon,
   "set-in-helm": LockIcon,
   settings: SettingsIcon,
 };
