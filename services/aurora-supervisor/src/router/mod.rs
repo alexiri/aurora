@@ -4,9 +4,12 @@
 //! proxy port**, where the turn's credential is added and every gateway check applies.
 //!
 //! It holds no credential, retries nothing, follows no redirect, and logs no body, header value or
-//! model id. Nothing it says to a harness names it (D-528(p)).
+//! model id. Nothing it says to a harness names it (D-528(p)). Where the harness was told it talks
+//! to Anthropic's API, a key of another provider gets the request without what only that API takes
+//! ([`first_party`], D-528(r)).
 
 pub mod body;
+mod first_party;
 mod shown;
 pub mod sse;
 mod table;
@@ -478,11 +481,24 @@ impl Shared {
             harness: harness.to_owned(),
         });
         let route = if restore.is_some() { "other" } else { DEFAULT };
+        let clean = selected.target.not_anthropic;
+        let mut edits = if clean {
+            first_party::body_edits(&sent)
+        } else {
+            Vec::new()
+        };
         if let (Some(restore), Some(span)) = (&restore, span) {
-            sent = body::replace(&sent, span, &restore.real);
+            edits.push(body::string_at(span, &restore.real));
+        }
+        if !edits.is_empty() {
+            sent = body::apply(&sent, edits);
         }
         let url = join(&selected.target.base, &path).ok_or((Refusal::Invalid, route))?;
-        let headers = forward_headers(&parts.headers, selected.target.secret_id, restore.is_some());
+        let mut headers =
+            forward_headers(&parts.headers, selected.target.secret_id, restore.is_some());
+        if clean {
+            first_party::headers(&mut headers);
+        }
         let mut upstream = self.client.request(parts.method, url).headers(headers);
         if has_body {
             upstream = upstream.body(sent);

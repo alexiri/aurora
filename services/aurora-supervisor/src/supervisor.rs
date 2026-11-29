@@ -1394,9 +1394,13 @@ impl Supervisor {
     /// The router's table of a turn, each endpoint's URL as this harness renders it (C-1213).
     fn table(&self, choice: &ModelChoice) -> Result<Table, crate::harness::HarnessError> {
         let adapter = &self.adapter;
-        Table::build(choice, &|provider, dialect, base_url, client_env| {
-            adapter.rendered_base(provider, dialect, base_url, client_env)
-        })
+        Table::build(
+            choice,
+            &|provider, dialect, base_url, client_env| {
+                adapter.rendered_base(provider, dialect, base_url, client_env)
+            },
+            adapter.sends_first_party(choice),
+        )
         .map_err(|e| no_model_connection(&e))
     }
 

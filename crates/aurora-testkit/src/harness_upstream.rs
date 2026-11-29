@@ -35,6 +35,9 @@ use axum::routing::post;
 use bytes::Bytes;
 use serde_json::{Value, json};
 
+/// A prompt that holds this makes a `Messages` model of any id call the subagent tool once.
+pub const DELEGATE_NOW: &str = "DELEGATE-NOW";
+
 /// One request the upstream saw.
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -120,6 +123,12 @@ fn plan(model: &str, body: &Value, tools: [&str; 3]) -> Step {
                 // Claude Code's `Agent` knows `general-purpose`; OpenCode's `task`, `general`.
                 "subagent_type": if delegate_tool == "Agent" { "general-purpose" } else { "general" },
             }),
+        },
+        // The same, for a request whose model is a real id: the prompt asks for it.
+        _ if !done && body["messages"].to_string().contains(DELEGATE_NOW) => Step::Tool {
+            name: delegate_tool.to_owned(),
+            input: json!({"description": "say pong", "prompt": "say pong",
+                          "subagent_type": "general-purpose"}),
         },
         "tool" | "steer" | "mcp" | "delegate" => Step::Text("done"),
         _ => Step::Text("pong"),

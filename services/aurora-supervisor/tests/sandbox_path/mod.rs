@@ -111,16 +111,20 @@ async fn forward(
         .unwrap())
 }
 
-/// A TLS gateway stand-in and the CA it is trusted under.
-pub async fn gateway(keys: Keys) -> (GatewayUpstream, Log) {
+/// A CA, and a server for `name` under it.
+fn tls_for(name: &str) -> (String, tokio_rustls::TlsAcceptor) {
     use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
     let ca_key = KeyPair::generate().unwrap();
     let mut p = CertificateParams::default();
+    // A name of its own: with the leaf's default one, the leaf reads as self-signed.
+    let mut dn = rcgen::DistinguishedName::new();
+    dn.push(rcgen::DnType::CommonName, "stand-in CA");
+    p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     p.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
     let ca = p.self_signed(&ca_key).unwrap();
     let key = KeyPair::generate().unwrap();
-    let mut lp = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+    let mut lp = CertificateParams::new(vec![name.to_owned()]).unwrap();
     lp.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let leaf = lp
         .signed_by(&key, &rcgen::Issuer::from_params(&p, &ca_key))
@@ -138,7 +142,65 @@ pub async fn gateway(keys: Keys) -> (GatewayUpstream, Log) {
         )),
     )
     .unwrap();
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    (ca.pem(), tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+}
+
+/// A proxy that takes the connection to `api.anthropic.com` for itself (TLS under a CA of its own)
+/// and has `upstream` (a plain mock) answer it: how a harness's requests look **today**, with no
+/// base URL set. Returns `(proxy URL, CA PEM)`; every other host is refused.
+pub async fn anthropic_stand_in(upstream: &str) -> (String, String) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (ca, acceptor) = tls_for("api.anthropic.com");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = upstream.to_owned();
+    tokio::spawn(async move {
+        loop {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let (acceptor, upstream) = (acceptor.clone(), upstream.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if tcp.read_exact(&mut byte).await.is_err() {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                if !head.starts_with(b"CONNECT api.anthropic.com:443 ") {
+                    let _ = tcp
+                        .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let _ = tcp
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await;
+                let Ok(tls) = acceptor.accept(tcp).await else {
+                    return;
+                };
+                let service = hyper::service::service_fn(move |r: Request<Incoming>| {
+                    let (mut parts, body) = r.into_parts();
+                    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+                    parts.uri = format!("{upstream}{path}").parse().unwrap();
+                    forward(
+                        Request::from_parts(parts, body),
+                        Log::default(),
+                        Keys::default(),
+                    )
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(tls), service)
+                    .await;
+            });
+        }
+    });
+    (url, ca)
+}
+
+/// A TLS gateway stand-in and the CA it is trusted under.
+pub async fn gateway(keys: Keys) -> (GatewayUpstream, Log) {
+    let (ca, acceptor) = tls_for("localhost");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let log: Log = Arc::default();
@@ -159,7 +221,7 @@ pub async fn gateway(keys: Keys) -> (GatewayUpstream, Log) {
             });
         }
     });
-    let upstream = GatewayUpstream::new(address, &ca.pem(), "localhost").unwrap();
+    let upstream = GatewayUpstream::new(address, &ca, "localhost").unwrap();
     (upstream, log)
 }
 
@@ -193,7 +255,12 @@ impl SandboxPath {
         .unwrap();
         let mut choice = options.model.clone();
         choice.default_secret_id = Some(DEFAULT_KEY);
-        let table = Table::build(&choice, &|p, d, b, e| adapter.rendered_base(p, d, b, e)).unwrap();
+        let table = Table::build(
+            &choice,
+            &|p, d, b, e| adapter.rendered_base(p, d, b, e),
+            adapter.sends_first_party(&choice),
+        )
+        .unwrap();
         let settings = RouterSettings {
             ca_pem: ca,
             ..Default::default()

@@ -11,6 +11,9 @@ pub struct Target {
     pub secret_id: Uuid,
     /// An `http`/`https` URL without a trailing slash.
     pub base: String,
+    /// (D-528(r)) Another provider's key in a turn whose harness sends Anthropic's own parts to
+    /// every key: they are taken out of what goes to this one.
+    pub not_anthropic: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,21 +39,32 @@ pub struct TableError;
 /// An adapter's `rendered_base`: `(provider, dialect, base_url, client_env)`.
 pub type Render<'a> = dyn Fn(&str, &str, &str, &[(String, String)]) -> String + 'a;
 
-fn target(secret_id: Uuid, rendered: String) -> Result<Target, TableError> {
+fn target(secret_id: Uuid, rendered: String, not_anthropic: bool) -> Result<Target, TableError> {
     let base = rendered.trim_end_matches('/').to_owned();
     if !crate::adapters::claude_code::config::is_base_url(&base) {
         return Err(TableError);
     }
-    Ok(Target { secret_id, base })
+    Ok(Target {
+        secret_id,
+        base,
+        not_anthropic,
+    })
 }
 
 impl Table {
     /// The default route from the choice's own fields and `default_secret_id`, and one route per
-    /// extra key; each base URL as `render` (the session's adapter) gives it.
-    pub fn build(m: &ModelChoice, render: &Render<'_>) -> Result<Self, TableError> {
+    /// extra key; each base URL as `render` (the session's adapter) gives it. `first_party` is the
+    /// adapter's `sends_first_party`.
+    pub fn build(
+        m: &ModelChoice,
+        render: &Render<'_>,
+        first_party: bool,
+    ) -> Result<Self, TableError> {
+        let clean = |provider: &str| first_party && provider != "anthropic";
         let default = target(
             m.default_secret_id.ok_or(TableError)?,
             render(&m.provider, &m.dialect, &m.base_url, &m.client_env),
+            clean(&m.provider),
         )?;
         let routes = m
             .routes
@@ -58,7 +72,8 @@ impl Table {
             .flatten()
             .map(|r| {
                 let base = render(&r.provider, &r.dialect, &r.base_url, &r.client_env);
-                Ok((format!("{}:", r.prefix), target(r.secret_id, base)?))
+                let target = target(r.secret_id, base, clean(&r.provider))?;
+                Ok((format!("{}:", r.prefix), target))
             })
             .collect::<Result<_, TableError>>()?;
         Ok(Self {

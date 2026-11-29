@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use aurora_protocol::runner::{ModelRoleIds, ModelRoute};
 use aurora_supervisor::harness::{HarnessAdapter, HarnessEvent, SessionOptions};
-use aurora_testkit::harness_upstream::HarnessUpstream;
+use aurora_testkit::harness_upstream::{DELEGATE_NOW, HarnessUpstream, Seen};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::sandbox_path::{DEFAULT_KEY, Keys, OTHER_KEY, SandboxPath};
+use super::sandbox_path::{DEFAULT_KEY, Keys, OTHER_KEY, SandboxPath, anthropic_stand_in};
 use super::{
     RefusingProxy, claude_adapter, claude_opts, drain, goose_adapter, goose_opts, opencode_adapter,
     opencode_opts, pi_adapter, pi_base, pi_opts, turn,
@@ -391,6 +391,319 @@ async fn opencode_reaches_two_keys_upstreams_and_reports_the_ids_it_asked_for() 
         );
         assert_eq!(proxy.requests(), Vec::<String>::new(), "vendor network");
     }
+}
+
+// ---------------------------------------------------------------- Anthropic's own parts (D-528(r))
+//
+// The pin on claude-code's private switch. A version bump that stops honouring it fails
+// `claude_code_still_honours_the_first_party_switch`; one that sends something new only Anthropic's
+// API takes fails the two-key cases, which hold another key's requests to what the CLI sends such a
+// provider without the switch.
+
+/// One run of the real CLI whose prompt makes it use a subagent, in the same folders each time, so
+/// two runs differ only in how their requests travel.
+struct Pin {
+    adapter: aurora_supervisor::adapters::claude_code::ClaudeCodeAdapter,
+    root: std::path::PathBuf,
+}
+
+const MAIN: &str = "claude-sonnet-4-5";
+const SMALL: &str = "claude-haiku-4-5";
+
+impl Pin {
+    fn options(&self, base: &str, provider: &str, small: &str) -> SessionOptions {
+        let (home, work) = (self.root.join("home"), self.root.join("work"));
+        for dir in [&home, &work] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut o = claude_opts(base, &home, "say", None);
+        o.working_dir = work;
+        o.model.provider = provider.into();
+        o.model.model = MAIN.into();
+        o.model.effort = "medium".into();
+        o.model.roles = Some(ModelRoleIds {
+            large: None,
+            medium: None,
+            small: Some(small.into()),
+        });
+        o.model.subagent_role = Some("small".into());
+        o
+    }
+
+    async fn run(&self, o: SessionOptions) {
+        let mut s = self.adapter.start_session(o).await.unwrap();
+        let ask = format!("{DELEGATE_NOW}: use a subagent, then say pong.");
+        let events = drain(s.run_turn(turn(&ask)).await.unwrap()).await;
+        s.release().await.unwrap();
+        assert!(
+            matches!(events.last(), Some(HarnessEvent::Done { .. })),
+            "{events:?}"
+        );
+    }
+
+    /// `(main, subagent)`: the first request of each, as `up` saw them.
+    fn firsts(up: &HarnessUpstream, main: &HarnessUpstream) -> (Seen, Seen) {
+        let first = |up: &HarnessUpstream, model: &str| {
+            up.requests()
+                .into_iter()
+                .find(|r| r.path == "/v1/messages" && r.body["model"] == model)
+                .unwrap_or_else(|| panic!("no request for {model}: {:?}", models(up)))
+        };
+        (first(main, MAIN), first(up, SMALL))
+    }
+
+    /// How the CLI talks to an Anthropic key today: no base URL, so to `api.anthropic.com`.
+    async fn today(&self) -> (Seen, Seen) {
+        let up = HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
+        let (proxy, ca) = anthropic_stand_in(up.base()).await;
+        let mut o = self.options("https://api.anthropic.com", "anthropic", SMALL);
+        let ca_file = self.root.join("anthropic-ca.pem");
+        std::fs::write(&ca_file, ca).unwrap();
+        o.proxy_url = proxy;
+        for var in ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"] {
+            o.env.push((var.into(), ca_file.display().to_string()));
+        }
+        self.run(o).await;
+        Self::firsts(&up, &up)
+    }
+
+    /// How it talks to another provider's key today: its base URL, one key, no switch.
+    async fn without_the_switch(&self, provider: &str) -> (Seen, Seen) {
+        let up = HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
+        let o = self.options(up.base(), provider, SMALL);
+        self.run(o).await;
+        Self::firsts(&up, &up)
+    }
+
+    /// Through the router: the default on `provider`, and, with `other`, the small size (and so the
+    /// subagent) on a second key of that provider. Returns `(main, subagent)` as the upstreams saw
+    /// them.
+    async fn routed(&self, provider: &str, other: Option<&str>) -> (Seen, Seen) {
+        let first =
+            HarnessUpstream::start_with_all_tools("mcp__aurora__ping", "Bash", "Agent").await;
+        let second = HarnessUpstream::start().await;
+        let small = match other {
+            Some(_) => format!("other:{SMALL}"),
+            None => SMALL.to_owned(),
+        };
+        let mut o = self.options(first.base(), provider, &small);
+        if let Some(other) = other {
+            o.model.routes = Some(vec![ModelRoute {
+                prefix: "other".into(),
+                secret_id: OTHER_KEY,
+                endpoint_id: "other".into(),
+                provider: other.into(),
+                base_url: second.base().into(),
+                dialect: "anthropic_messages".into(),
+                client_env: vec![],
+                models: vec![SMALL.into()],
+            }]);
+        }
+        let path = SandboxPath::start(&self.adapter, &o).await;
+        self.run(path.apply(o)).await;
+        match other {
+            Some(_) => Self::firsts(&second, &first),
+            None => Self::firsts(&first, &first),
+        }
+    }
+}
+
+fn pin() -> Option<Pin> {
+    let adapter = claude_adapter()?;
+    let root = std::env::temp_dir().join(format!("p6-mix-2-pin-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&root).unwrap();
+    Some(Pin { adapter, root })
+}
+
+/// `text` with every UUID, and every value of `key=` for the billing line's per-request keys,
+/// replaced.
+fn without_ids(text: &str) -> String {
+    let uuid_at = |s: &[u8]| {
+        s.len() >= 36
+            && s[..36].iter().enumerate().all(|(i, c)| match i {
+                8 | 13 | 18 | 23 => *c == b'-',
+                _ => c.is_ascii_hexdigit(),
+            })
+    };
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if uuid_at(&bytes[i..]) {
+            out.extend_from_slice(b"UUID");
+            i += 36;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let mut out = String::from_utf8(out).unwrap();
+    if let Some(at) = out.find("cch=") {
+        let end = at + out[at..].find(';').unwrap_or(0);
+        out.replace_range(at..end, "cch=_");
+    }
+    out
+}
+
+fn scrub(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = without_ids(s).replace("other:", ""),
+        Value::Array(a) => a.iter_mut().for_each(scrub),
+        Value::Object(o) => o.iter_mut().for_each(|(k, v)| match k.as_str() {
+            // Random per home and per session, or the id of the previous answer.
+            "user_id" | "previous_message_id" => *v = Value::Null,
+            _ => scrub(v),
+        }),
+        _ => {}
+    }
+}
+
+/// A request with what differs between any two runs masked: every header that travels end to end
+/// and the whole body.
+fn whole(r: &Seen) -> (std::collections::BTreeMap<String, String>, Value) {
+    let headers = r
+        .headers
+        .iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "host" | "content-length" | "connection"))
+        .map(|(k, v)| {
+            let random = matches!(
+                k.as_str(),
+                "x-client-request-id"
+                    | "x-claude-code-session-id"
+                    | "x-claude-code-prompt-id"
+                    | "x-claude-code-agent-id"
+            );
+            (k.clone(), if random { "_".into() } else { v.clone() })
+        })
+        .collect();
+    let mut body = r.body.clone();
+    scrub(&mut body);
+    (headers, body)
+}
+
+/// What a provider could object to: header names, betas, the body's members, whether any cache
+/// marker has a scope, and the billing line's attributes.
+fn shape(r: &Seen) -> Vec<String> {
+    let mut out: Vec<String> = r
+        .headers
+        .iter()
+        .map(|(k, _)| k.clone())
+        .filter(|k| {
+            !matches!(
+                k.as_str(),
+                // The hop's own, and the one a routed request is sent without so that its answer
+                // can be edited.
+                "host" | "content-length" | "connection" | "accept-encoding"
+                // The credential's placeholder follows the default's provider (C-1213); the
+                // gateway replaces either with the named key's own.
+                    | "authorization"
+                    | "x-api-key"
+            )
+        })
+        .map(|k| format!("header {k}"))
+        .collect();
+    out.extend(
+        r.header("anthropic-beta")
+            .unwrap_or_default()
+            .split(',')
+            .map(|b| format!("beta {b}")),
+    );
+    out.extend(
+        r.body
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, _)| format!("member {k}")),
+    );
+    if r.body.to_string().contains(r#""scope":"global""#) {
+        out.push("a global cache scope".into());
+    }
+    let line = r.body["system"][0]["text"].as_str().unwrap_or_default();
+    out.extend(
+        line.strip_prefix("x-anthropic-billing-header: ")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|a| a.trim().split_once('='))
+            .map(|(k, _)| format!("billing {k}")),
+    );
+    out.sort();
+    out
+}
+
+/// What the CLI sends only to Anthropic's API, as observed; each must be in a request to Anthropic
+/// (so that no comparison below passes by both sides lacking it).
+const ANTHROPICS_OWN: [&str; 11] = [
+    "beta prompt-caching-scope-2026-01-05",
+    "beta thinking-binding-controls-2026-08-01",
+    "beta cache-diagnosis-2026-04-07",
+    "header x-client-request-id",
+    "header x-claude-code-prompt-id",
+    "header x-claude-code-request-class",
+    "header x-claude-code-sandy-plover",
+    "member diagnostics",
+    "a global cache scope",
+    "billing cch",
+    "billing cc_prompt_id",
+];
+
+fn assert_has_anthropics_own(r: &Seen, who: &str) {
+    let shape = shape(r);
+    for own in ANTHROPICS_OWN {
+        assert!(
+            shape.iter().any(|s| s == own),
+            "{who} lacks {own}: {shape:?}"
+        );
+    }
+}
+
+fn assert_like_without_the_switch(got: &Seen, plain: &Seen, who: &str) {
+    let got = shape(got);
+    for own in ANTHROPICS_OWN {
+        assert!(!got.iter().any(|s| s == own), "{who} was sent {own}");
+    }
+    assert_eq!(got, shape(plain), "{who}");
+}
+
+#[tokio::test]
+async fn claude_code_still_honours_the_first_party_switch() {
+    let Some(pin) = pin() else { return };
+    let (today, today_sub) = pin.today().await;
+    assert_has_anthropics_own(&today, "today's request");
+    let (routed, routed_sub) = pin.routed("anthropic", None).await;
+    assert_eq!(whole(&routed), whole(&today), "the main request");
+    assert_eq!(whole(&routed_sub), whole(&today_sub), "the subagent's");
+}
+
+#[tokio::test]
+async fn an_anthropic_default_stays_as_today_and_another_key_gets_nothing_of_anthropics() {
+    let Some(pin) = pin() else { return };
+    let (today, _) = pin.today().await;
+    let (_, plain_sub) = pin.without_the_switch("litellm").await;
+    let (main, sub) = pin.routed("anthropic", Some("litellm")).await;
+    // The same request as today's: the second key's prefix is all that is new to it, in the text
+    // that lists the sizes.
+    assert_eq!(whole(&main), whole(&today));
+    assert_like_without_the_switch(&sub, &plain_sub, "the second key's subagent");
+}
+
+#[tokio::test]
+async fn another_default_gets_nothing_of_anthropics_and_a_second_anthropic_key_gets_all() {
+    let Some(pin) = pin() else { return };
+    let (plain, _) = pin.without_the_switch("litellm").await;
+    let (_, today_sub) = pin.today().await;
+    let (main, sub) = pin.routed("litellm", Some("anthropic")).await;
+    assert_like_without_the_switch(&main, &plain, "the default on another provider");
+    // The second key is Anthropic's: its requests have all that today's have. The one beta more
+    // is the CLI's, sent where the default's placeholder is a bearer token, to Anthropic only.
+    let (got, today) = (shape(&sub), shape(&today_sub));
+    let missing: Vec<_> = today.iter().filter(|s| !got.contains(s)).collect();
+    let more: Vec<_> = got.iter().filter(|s| !today.contains(s)).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    assert!(
+        more.iter().all(|s| *s == "beta tool-provenance-2026-10-26"),
+        "{more:?}"
+    );
 }
 
 // ---------------------------------------------------------------- live

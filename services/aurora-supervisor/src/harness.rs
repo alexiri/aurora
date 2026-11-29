@@ -266,6 +266,11 @@ pub type HarnessEventStream = mpsc::Receiver<HarnessEvent>;
 pub trait HarnessAdapter: Send + Sync {
     /// Display/registry only; never a branch key elsewhere.
     fn id(&self) -> &'static str;
+    /// (D-528(r)) Whether, with this routed choice, the harness is set up to send what only
+    /// Anthropic's API takes to every key. The router then takes it out of what goes to the others.
+    fn sends_first_party(&self, _choice: &ModelChoice) -> bool {
+        false
+    }
     /// (P6-MIX-2, C-1213) The base URL this adapter renders for an endpoint in `dialect`: its own
     /// `/v1` handling and its `client_env` override. The adapter's direct configuration and every
     /// route of its model router are built with it, so each keeps the path convention of the

@@ -117,6 +117,10 @@ impl HarnessAdapter for ClaudeCodeAdapter {
         "claude-code"
     }
 
+    fn sends_first_party(&self, choice: &aurora_protocol::runner::ModelChoice) -> bool {
+        config::sends_first_party(choice)
+    }
+
     fn rendered_base(
         &self,
         provider: &str,

@@ -199,9 +199,10 @@ fn claude_code_is_given_the_router_on_every_provider_with_the_providers_own_plac
     assert!(get(&env, "ANTHROPIC_API_KEY").is_empty());
 }
 
-/// (the merge gate) Behind a base URL, Claude Code takes the endpoint for a third party and drops
-/// Anthropic-only request features. Where every key behind the router is Anthropic's, it is told
-/// otherwise; where one is not, it is left alone, and so is every turn without a router.
+/// (D-528(r)) Behind a base URL, Claude Code takes the endpoint for a third party and drops
+/// Anthropic-only request features. Where any key behind the router is Anthropic's, it is told
+/// otherwise (the router takes those features out of what goes to the other keys); with none, and
+/// on every turn without a router, it is left alone.
 #[test]
 fn claude_code_keeps_treating_anthropic_keys_as_anthropics_api() {
     use super::claude_code::config::{build_env, model_env};
@@ -227,12 +228,26 @@ fn claude_code_keeps_treating_anthropic_keys_as_anthropics_api() {
     m.routes = Some(vec![route("anthropic")]);
     assert_eq!(set(&model_env(&m, Some(ROUTER)).unwrap()), ["1"]);
     m.routes = Some(vec![route("anthropic"), route("litellm")]);
-    assert!(set(&model_env(&m, Some(ROUTER)).unwrap()).is_empty());
+    assert_eq!(set(&model_env(&m, Some(ROUTER)).unwrap()), ["1"]);
+    let claude = super::claude_code::ClaudeCodeAdapter::default();
     for provider in ["litellm", "openai_compatible"] {
         let mut m = choice(provider, "anthropic_messages");
-        m.routes = Some(vec![route("anthropic")]);
         assert!(set(&model_env(&m, Some(ROUTER)).unwrap()).is_empty());
+        assert!(!claude.sends_first_party(&m));
+        m.routes = Some(vec![route("litellm")]);
+        assert!(set(&model_env(&m, Some(ROUTER)).unwrap()).is_empty());
+        // An Anthropic key among the extra ones is enough.
+        m.routes = Some(vec![route("litellm"), route("anthropic")]);
+        assert_eq!(set(&model_env(&m, Some(ROUTER)).unwrap()), ["1"]);
+        assert!(claude.sends_first_party(&m));
     }
+    // The router takes the Anthropic-only parts out exactly when the CLI was told to send them:
+    // no other harness is told, so its requests pass as they come.
+    assert!(claude.sends_first_party(&choice("anthropic", "anthropic_messages")));
+    let anthropic = choice("anthropic", "anthropic_messages");
+    assert!(!super::goose::GooseAdapter::default().sends_first_party(&anthropic));
+    assert!(!super::opencode::OpenCodeAdapter::default().sends_first_party(&anthropic));
+    assert!(!super::pi::PiAdapter::default().sends_first_party(&anthropic));
     let mut direct = choice("anthropic", "anthropic_messages");
     direct.default_secret_id = None;
     assert!(set(&model_env(&direct, None).unwrap()).is_empty());

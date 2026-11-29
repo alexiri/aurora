@@ -113,8 +113,31 @@ the same way. **Every adapter** reports the capability `model_router` in `superv
 
 **Harness texts (D-528(p)).** A harness may name the address it was given when the AI service fails. In a turn's
 error message, and in the harness's own "inference gateway (…)" sentence, the supervisor shows the endpoint's host
-instead (`the AI service` when the turn has a second key). `claude-code` on an `anthropic` default is also told that
-the router is the Anthropic API, so its requests and texts stay as without a router (C-1213 *As built*).
+instead (`the AI service` when the turn has a second key).
+
+**Anthropic's features behind the router (D-528(r), SEC-182).** Behind a base URL that is not `api.anthropic.com`,
+`claude-code` leaves out what only Anthropic's API takes. Whenever the default key or any other key of the turn is
+Anthropic's, the adapter sets the CLI's private switch `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so those keys get
+the same requests as without a router. The router then removes, from requests to every key that is **not**
+Anthropic's:
+
+| Part | What the router does |
+|---|---|
+| `anthropic-beta` | Keeps only the betas the CLI sends any endpoint (the list in `router/first_party.rs`); an unknown one goes to Anthropic keys only. |
+| Headers | Removes `x-client-request-id` and `x-claude-code-prompt-id`, `-request-class`, `-sandy-plover`, `-agent-type`, `-prev-tool-durations`. |
+| `diagnostics` | Removes the top-level member. |
+| `cache_control` | Removes `scope` (the standard marker remains), where the Messages API defines the field: top level, system and message blocks (a tool result's included), tools. Never inside a tool's input or schema. |
+| The CLI's billing line (first system block) | Keeps `cc_version`, `cc_entrypoint`, `cc_is_subagent`; the rest changes with every request and would defeat the other provider's prompt cache. |
+
+With no Anthropic key in the turn nothing is set and nothing is removed. Left over: on the `fable` alias the beta
+`mid-conversation-system-clear-at-2026-08-21` stays off, and the CLI does not ask `GET /api/claude_code/settings`.
+
+> **A Claude Code version bump must re-check this.** The switch is private and the strip list is what one version was
+> observed to send. Run `aurora-supervisor`'s `conformance` tests with `AURORA_CLAUDE_BIN` at the new binary:
+> `claude_code_still_honours_the_first_party_switch` fails when an Anthropic key's requests stop being what the CLI
+> sends `api.anthropic.com` directly, and the two `…_gets_nothing_of_anthropics…` cases fail when another provider's
+> key would be sent something the CLI does not send it without the switch. They skip without the binary, so a green CI
+> run does not show it. Compare a `fable` request too: the cases use `claude-sonnet-4-5`.
 
 **When the router fails.** A router that cannot start (bind, client or table error), or that stops during a turn, fails
 that turn with the terminal error `model_connection_unavailable` (the person reads "<Agent>'s computer couldn't reach

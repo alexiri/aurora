@@ -62,13 +62,25 @@ const OWN_ENV: &[&str] = &[
     "HTTP_PROXY",
 ];
 
-/// (P6-MIX-2, pinned with the CLI version; established against 2.1.319) Behind a base URL that is
+/// (D-528(r); pinned with the CLI version, established against 2.1.319) Behind a base URL that is
 /// not `api.anthropic.com`, the CLI takes the endpoint for a third party's and leaves out what only
-/// Anthropic's API takes: the global scope of its system prompt's cache, three beta features and
-/// the cache diagnostics. This tells it that the base URL is the Anthropic API, which is so when
-/// every key behind the router is Anthropic's. It is the CLI's own switch, but a private one: a
-/// version bump checks it again.
+/// Anthropic's API takes: the global scope of its system prompt's cache, betas, the cache
+/// diagnostics, some headers. This tells it that the base URL is the Anthropic API. It is set when
+/// any key of the turn is Anthropic's ([`sends_first_party`]); the router then takes those parts out
+/// of what goes to every other key (`router::first_party`).
+///
+/// It is the CLI's own switch, but a **private** one: a version bump must check it again
+/// (`tests/model_router_cases`, `docs/12 §Model router`).
 const ASSUME_FIRST_PARTY: &str = "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL";
+
+/// Whether the CLI is set up, for this choice, to send what only Anthropic's API takes: a turn
+/// through the router, in the Messages API, with a key of Anthropic's, default or extra.
+pub fn sends_first_party(m: &aurora_protocol::runner::ModelChoice) -> bool {
+    m.default_secret_id.is_some()
+        && m.dialect == "anthropic_messages"
+        && (m.provider == "anthropic"
+            || m.routes.iter().flatten().any(|r| r.provider == "anthropic"))
+}
 
 /// (C-877, pinned with the CLI version) role → the CLI's alias and its per-alias variables.
 const ROLE_ALIASES: [(&str, &str, &str, &str); 3] = [
@@ -300,9 +312,6 @@ pub fn model_env(
             set("ANTHROPIC_API_KEY", PLACEHOLDER);
             if routed {
                 set("ANTHROPIC_BASE_URL", &base(&String::new)?);
-                if m.routes.iter().flatten().all(|r| r.provider == "anthropic") {
-                    set(ASSUME_FIRST_PARTY, "1");
-                }
             }
         }
         _ => {
@@ -310,6 +319,9 @@ pub fn model_env(
             set("ANTHROPIC_BASE_URL", &url);
             set("ANTHROPIC_AUTH_TOKEN", PLACEHOLDER);
         }
+    }
+    if sends_first_party(m) {
+        set(ASSUME_FIRST_PARTY, "1");
     }
     set("ANTHROPIC_MODEL", &m.model);
     // (C-877) Roles: an unset role sets nothing. Never `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (a subagent

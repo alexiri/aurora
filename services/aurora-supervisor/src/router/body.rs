@@ -71,12 +71,30 @@ pub fn find_model(body: &[u8]) -> Found {
     }
 }
 
+/// Bytes of a body and what takes their place.
+pub(super) type Edit = (Range<usize>, Vec<u8>);
+
+/// The edit that writes the JSON string of `value` at `span`.
+pub(super) fn string_at(span: Range<usize>, value: &str) -> Edit {
+    let new = serde_json::Value::String(value.to_owned()).to_string();
+    (span, new.into_bytes())
+}
+
+/// `body` with every edit made; their spans do not overlap.
+pub(super) fn apply(body: &[u8], mut edits: Vec<Edit>) -> Vec<u8> {
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = Vec::with_capacity(body.len());
+    let mut at = 0;
+    for (span, new) in edits {
+        out.extend_from_slice(&body[at..span.start]);
+        out.extend_from_slice(&new);
+        at = span.end;
+    }
+    out.extend_from_slice(&body[at..]);
+    out
+}
+
 /// `body` with the bytes at `span` replaced by the JSON string of `value`.
 pub fn replace(body: &[u8], span: Range<usize>, value: &str) -> Vec<u8> {
-    let new = serde_json::Value::String(value.to_owned()).to_string();
-    let mut out = Vec::with_capacity(body.len() - span.len() + new.len());
-    out.extend_from_slice(&body[..span.start]);
-    out.extend_from_slice(new.as_bytes());
-    out.extend_from_slice(&body[span.end..]);
-    out
+    apply(body, vec![string_at(span, value)])
 }

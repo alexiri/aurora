@@ -77,7 +77,7 @@ fn as_sent(_: &str, _: &str, base: &str, _: &[(String, String)]) -> String {
 }
 
 fn table(m: &ModelChoice) -> Table {
-    Table::build(m, &as_sent).unwrap()
+    Table::build(m, &as_sent, false).unwrap()
 }
 
 // ---------------------------------------------------------------- what anyone may read
@@ -192,7 +192,7 @@ fn a_routes_prefix_is_a_reserved_namespace_listed_or_not() {
 fn the_table_builds_each_route_url_with_the_adapters_function() {
     let render =
         |_: &str, dialect: &str, base: &str, _: &[(String, String)]| format!("{base}/{dialect}/");
-    let t = Table::build(&two_keys("openai_chat"), &render).unwrap();
+    let t = Table::build(&two_keys("openai_chat"), &render, false).unwrap();
     assert_eq!(
         t.select(None).target.base,
         "http://default.invalid/api/openai_chat",
@@ -208,9 +208,9 @@ fn the_table_builds_each_route_url_with_the_adapters_function() {
 fn a_table_that_cannot_be_built_is_an_error() {
     let mut no_default = two_keys("openai_chat");
     no_default.default_secret_id = None;
-    assert!(Table::build(&no_default, &as_sent).is_err());
+    assert!(Table::build(&no_default, &as_sent, false).is_err());
     let render = |_: &str, _: &str, _: &str, _: &[(String, String)]| "not a url".to_owned();
-    assert!(Table::build(&two_keys("openai_chat"), &render).is_err());
+    assert!(Table::build(&two_keys("openai_chat"), &render, false).is_err());
 }
 
 #[test]
@@ -394,6 +394,252 @@ fn complete_lines_are_not_held_back_and_a_long_line_passes_untouched() {
         l.push(b"data: {\"model\":\"m-1\"}\n"),
         b"data: {\"model\":\"team:m-1\"}\n"
     );
+}
+
+// ---------------------------------------------------------------- what only Anthropic's API takes
+
+/// A default key on `anthropic` and a second one (`other:`) on LiteLLM, for a harness that sends
+/// Anthropic's own parts to every key.
+fn anthropic_and_another() -> ModelChoice {
+    let mut m = choice(
+        "anthropic_messages",
+        vec![route(
+            "other",
+            TEAM_KEY,
+            "http://other.invalid",
+            "anthropic_messages",
+            &[],
+        )],
+    );
+    m.provider = "anthropic".into();
+    m
+}
+
+async fn start_first_party(m: &ModelChoice) -> (ModelRouter, Proxy) {
+    let proxy = Proxy::start().await;
+    let t = Table::build(m, &as_sent, true).unwrap();
+    let r = ModelRouter::start(&settings(), &proxy.url, t)
+        .await
+        .unwrap();
+    (r, proxy)
+}
+
+/// Sends the same request to each key; returns what reached `(anthropic, the other)`.
+async fn to_both(headers: &[(&str, &str)], body: &str) -> (Seen, Seen) {
+    let (r, p) = start_first_party(&anthropic_and_another()).await;
+    for model in ["claude-x", "other:claude-x"] {
+        let mut req = client()
+            .post(format!("{}/v1/messages", r.url()))
+            .body(body.replace("MODEL", model));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        assert_eq!(req.send().await.unwrap().status(), 200);
+    }
+    let mut seen = p.requests();
+    assert!(seen[0].url.starts_with("http://default.invalid/"));
+    assert!(seen[1].url.starts_with("http://other.invalid/"));
+    let other = seen.remove(1);
+    (seen.remove(0), other)
+}
+
+const SHARED_BETAS: [&str; 10] = [
+    "claude-code-20250219",
+    "interleaved-thinking-2025-05-14",
+    "context-management-2025-06-27",
+    "context-1m-2025-08-07",
+    "effort-2025-11-24",
+    "advanced-tool-use-2025-11-20",
+    "thinking-token-count-2026-05-13",
+    "thinking-display-updates-2026-08-18",
+    "mid-conversation-tool-changes-2026-07-01",
+    "per-turn-control-2026-07-01",
+];
+
+#[tokio::test]
+async fn only_an_anthropic_key_gets_anthropics_own_betas_and_unknown_ones() {
+    for only in [
+        "prompt-caching-scope-2026-01-05",
+        "thinking-binding-controls-2026-08-01",
+        "cache-diagnosis-2026-04-07",
+        "tool-provenance-2026-10-26",
+        "mid-conversation-system-clear-at-2026-08-21",
+        "something-new-2027-01-01",
+    ] {
+        let sent = format!("{},{only},{}", SHARED_BETAS[0], SHARED_BETAS[1]);
+        let (a, o) = to_both(&[("anthropic-beta", &sent)], r#"{"model":"MODEL"}"#).await;
+        assert_eq!(a.all("anthropic-beta"), [sent.as_str()], "{only}");
+        let kept = format!("{},{}", SHARED_BETAS[0], SHARED_BETAS[1]);
+        assert_eq!(o.all("anthropic-beta"), [kept.as_str()], "{only}");
+    }
+    let all = SHARED_BETAS.join(",");
+    let (_, o) = to_both(&[("anthropic-beta", &all)], r#"{"model":"MODEL"}"#).await;
+    assert_eq!(o.all("anthropic-beta"), [all.as_str()], "the shared ones");
+    // Nothing left: no empty header.
+    let (_, o) = to_both(
+        &[("anthropic-beta", "cache-diagnosis-2026-04-07")],
+        r#"{"model":"MODEL"}"#,
+    )
+    .await;
+    assert!(o.all("anthropic-beta").is_empty(), "{o:?}");
+}
+
+#[tokio::test]
+async fn only_an_anthropic_key_gets_anthropics_own_headers() {
+    for only in [
+        "x-client-request-id",
+        "x-claude-code-prompt-id",
+        "x-claude-code-request-class",
+        "x-claude-code-sandy-plover",
+        "x-claude-code-agent-type",
+        "x-claude-code-prev-tool-durations",
+    ] {
+        let sent = [
+            (only, "v1"),
+            ("x-claude-code-session-id", "s"),
+            ("x-app", "cli"),
+        ];
+        let (a, o) = to_both(&sent, r#"{"model":"MODEL"}"#).await;
+        assert_eq!(a.all(only), ["v1"], "{only}");
+        assert!(o.all(only).is_empty(), "{only}: {o:?}");
+        // What the CLI sends every endpoint stays.
+        assert_eq!(o.all("x-claude-code-session-id"), ["s"]);
+        assert_eq!(o.all("x-app"), ["cli"]);
+    }
+}
+
+/// The other key's body for `body` (whose `MODEL` is the asked model); the Anthropic key's must be
+/// the body as sent.
+async fn other_body(body: &str) -> String {
+    let (a, o) = to_both(&[], body).await;
+    assert_eq!(
+        String::from_utf8(a.body).unwrap(),
+        body.replace("MODEL", "claude-x"),
+        "Anthropic's key gets every byte"
+    );
+    assert_eq!(o.all("content-length"), [o.body.len().to_string()]);
+    String::from_utf8(o.body).unwrap()
+}
+
+#[tokio::test]
+async fn the_cache_diagnostics_member_stays_with_anthropic() {
+    for (sent, other) in [
+        (
+            r#"{"model":"MODEL", "diagnostics":{"previous_message_id":null} ,"stream":true}"#,
+            r#"{"model":"claude-x" ,"stream":true}"#,
+        ),
+        (
+            r#"{ "diagnostics":{"previous_message_id":"m"}, "model":"MODEL","n":1.50e1}"#,
+            r#"{ "model":"claude-x","n":1.50e1}"#,
+        ),
+        (
+            r#"{"model":"MODEL","metadata":{"diagnostics":1},"diagnostics":{}}"#,
+            r#"{"model":"claude-x","metadata":{"diagnostics":1}}"#,
+        ),
+    ] {
+        assert_eq!(other_body(sent).await, other, "{sent}");
+    }
+}
+
+#[tokio::test]
+async fn the_cache_scope_becomes_the_standard_cache_marker_for_another_key() {
+    let global = r#"{"type":"ephemeral","scope":"global"}"#;
+    let plain = r#"{"type":"ephemeral"}"#;
+    for place in [
+        r#"{"model":"MODEL","system":[{"type":"text","text":"a"},{"type":"text","text":"b","cache_control":CC}]}"#,
+        r#"{"model":"MODEL","tools":[{"name":"t","input_schema":{},"cache_control":CC}]}"#,
+        r#"{"model":"MODEL","messages":[{"role":"user","content":[{"type":"text","text":"q","cache_control":CC}]}]}"#,
+        r#"{"model":"MODEL","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"i","content":[{"type":"text","text":"r","cache_control":CC}]}]}]}"#,
+        r#"{"model":"MODEL","cache_control":CC,"messages":[{"role":"user","content":"plain text"}]}"#,
+    ] {
+        let sent = place.replace("CC", global);
+        assert_eq!(
+            other_body(&sent).await,
+            place.replace("CC", plain).replace("MODEL", "claude-x")
+        );
+    }
+    // A lifetime is the standard form's own.
+    let out = other_body(
+        r#"{"model":"MODEL","system":[{"type":"text","text":"a","cache_control":{"type":"ephemeral","ttl":"1h","scope":"global"}}]}"#,
+    )
+    .await;
+    assert!(
+        !out.contains("scope") && out.contains(r#""ttl":"1h""#),
+        "{out}"
+    );
+    // What only looks like a marker, in what the model or a tool wrote, is data and stays.
+    let data = r#"{"model":"MODEL","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"i","name":"t","input":{"cache_control":{"type":"ephemeral","scope":"global"}}}]}],"tools":[{"name":"t","input_schema":{"properties":{"cache_control":{"scope":"global"}}}}]}"#;
+    assert_eq!(other_body(data).await, data.replace("MODEL", "claude-x"));
+}
+
+#[tokio::test]
+async fn the_billing_blocks_own_attributes_stay_with_anthropic() {
+    let body = |block: &str| {
+        format!(
+            r#"{{"model":"MODEL","system":[{{"type":"text","text":"{block}"}},{{"type":"text","text":"x-anthropic-billing-header: cch=kept;"}}],"messages":[{{"role":"user","content":"x-anthropic-billing-header: cch=kept;"}}]}}"#
+        )
+    };
+    let shared = "x-anthropic-billing-header: cc_version=2.1.319.340; cc_entrypoint=sdk-cli; cc_is_subagent=true;";
+    for only in [
+        "cch=57571",
+        "cc_prompt_id=db0c50a8-c120-4aae-833a-74837ba6e5bb",
+        "cc_turn_origin=sdk",
+        "cc_prompt_index=0",
+        "cc_turn_index=1",
+        "cc_something_new=1",
+    ] {
+        let sent = body(&format!(
+            "x-anthropic-billing-header: cc_version=2.1.319.340; cc_entrypoint=sdk-cli; {only}; cc_is_subagent=true;"
+        ));
+        assert_eq!(
+            other_body(&sent).await,
+            body(shared).replace("MODEL", "claude-x"),
+            "{only}"
+        );
+    }
+}
+
+/// With no Anthropic key behind it, or a harness that was not told it talks to Anthropic, nothing
+/// is taken out: a request passes as it came.
+#[tokio::test]
+async fn without_the_switch_every_key_gets_the_request_as_it_came() {
+    let (r, p) = start(&anthropic_and_another()).await;
+    let body = r#"{"model":"other:claude-x","diagnostics":{},"system":[{"type":"text","text":"x-anthropic-billing-header: cch=1;","cache_control":{"type":"ephemeral","scope":"global"}}]}"#;
+    client()
+        .post(format!("{}/v1/messages", r.url()))
+        .header("anthropic-beta", "something-new-2027-01-01")
+        .header("x-client-request-id", "c")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let s = &p.requests()[0];
+    assert_eq!(s.body, body.replace("other:", "").as_bytes());
+    assert_eq!(s.all("anthropic-beta"), ["something-new-2027-01-01"]);
+    assert_eq!(s.all("x-client-request-id"), ["c"]);
+}
+
+/// A default key that is not Anthropic's is treated as any other such key.
+#[tokio::test]
+async fn a_default_on_another_provider_is_cleaned_too() {
+    let mut m = anthropic_and_another();
+    m.provider = "litellm".into();
+    m.routes.as_mut().unwrap()[0].provider = "anthropic".into();
+    let (r, p) = start_first_party(&m).await;
+    for model in ["claude-x", "other:claude-x"] {
+        client()
+            .post(format!("{}/v1/messages", r.url()))
+            .header("x-client-request-id", "c")
+            .body(format!(r#"{{"model":"{model}","diagnostics":{{}}}}"#))
+            .send()
+            .await
+            .unwrap();
+    }
+    let seen = p.requests();
+    assert!(seen[0].all("x-client-request-id").is_empty());
+    assert_eq!(seen[0].body, br#"{"model":"claude-x"}"#);
+    assert_eq!(seen[1].all("x-client-request-id"), ["c"]);
+    assert_eq!(seen[1].body, br#"{"model":"claude-x","diagnostics":{}}"#);
 }
 
 // ---------------------------------------------------------------- the listener

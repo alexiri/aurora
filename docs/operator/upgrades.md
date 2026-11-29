@@ -269,6 +269,14 @@ nothing on the dashboard names the router.
   rollback: an older API reads the new shape as no sizes set, and its writes of sizes are refused by the new
   constraint, until you roll forward (the default model still works).
 
+**(phase 6, P6-MODELMIX) Claude Code and Anthropic keys.** For agents on Claude Code that use an Anthropic key for
+any model size, the router keeps Anthropic's own features (such as prompt caching across conversations) and removes
+them from requests to other providers' keys; nothing is to be configured. It relies on an undocumented switch of the
+pinned Claude Code version. **If you build the sandbox image with another Claude Code version, re-check it** before
+rolling out: run the supervisor's conformance tests with `AURORA_CLAUDE_BIN` set to that binary
+(docs/12 §Model router). If the switch stops working, Anthropic keys cost more (less is cached) and lose features; if
+the version sends something new, other providers may refuse its requests.
+
 ## After the upgrade
 
 - `GET /v1/instance` returns the new `version`.

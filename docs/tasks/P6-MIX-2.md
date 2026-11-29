@@ -193,8 +193,8 @@ Security review with an Opus reviewer before merge, against SEC-182 (2), (4), (6
 
 ## Completion report
 
-**Built (lane `p6-mix-2`, 2026-11-29). Not to be merged before the owner answers the gate question below, and after the
-Opus security review.**
+**Built (lane `p6-mix-2`, 2026-11-29). The merge gate is decided (D-528(r)); to be merged after the Opus security
+review.**
 
 ### ⚠ The merge gate: Claude Code on an `anthropic` key
 Established by running the pinned 2.1.319 against a mock Messages API twice: today's way (no base URL, its
@@ -211,12 +211,46 @@ compared.
 - **What still differs with the switch:** on `fable` one beta, `mid-conversation-system-clear-at-2026-08-21`; and the
   CLI asks `GET /api/claude_code/policy_limits` of `api.anthropic.com` as today but no longer
   `GET /api/claude_code/settings` (neither is an inference path, so the gateway injects no key on either today).
-- **Set only** when the default is `anthropic` and no second key is another provider's.
 - Everything else in the gate holds without it: `NO_PROXY` is honoured for the loopback URL (nothing reached the
   proxy), `fable` resolves, an alias with `:` in the id works (subagents included), thinking and effort recognition
   of `personal:claude-opus-4-5` equals the unprefixed id's, prompt-cache markers are present. `count_tokens` was not
   asked for in any probe; the router forwards it like any path (unit test).
-- **For the owner:** accept the private switch (and the two differences left), or choose otherwise.
+
+**The owner's answer (2026-11-29, D-528(r)):** "Use that key on every anthropic route. Let the router benefit from cache
+and so on, if technically possible." The two leftover differences are accepted, and merging without a live Anthropic
+check.
+
+**As built for the answer** (`adapters::claude_code::config::sends_first_party`, `router/first_party.rs`):
+- The switch is set whenever the default **or any route** is `anthropic` (Messages dialect, routed turns only).
+- On every request to a key that is not `anthropic`'s in such a turn, the router removes what was observed to be
+  Anthropic-only. Found by diffing **whole** requests (nested members too), switch off against on, over
+  `claude-sonnet-4-5`, `claude-opus-4-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-4-5`, `claude-fable-5-1`,
+  an unknown id, a prefixed alias with capabilities, `[1m]`, efforts low to max, two subagent runs, and a bearer-token
+  run. The first, top-level comparison above had missed the last three items:
+  - betas: only the ten sent with the switch off are kept, so unknown ones reach Anthropic keys only (observed extra
+    with the switch: `prompt-caching-scope-2026-01-05`, `thinking-binding-controls-2026-08-01`,
+    `cache-diagnosis-2026-04-07`, and with a bearer token `tool-provenance-2026-10-26`, which only the real-binary
+    two-key case showed);
+  - headers: `x-client-request-id`, `x-claude-code-prompt-id`, `-request-class`, `-sandy-plover`, `-agent-type`,
+    `-prev-tool-durations` (the last two on subagent runs);
+  - the `diagnostics` member; `scope` in `cache_control`;
+  - **the billing block** (first system block): `cch`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`,
+    `cc_turn_index`, which change with every request and would defeat the other provider's prompt cache.
+  - The system prompt's text and the tools are otherwise identical; with the switch the prompt is split into one block
+    more, with the cache markers moved accordingly (three markers either way), which is plain Messages API.
+- **Tests, per item** (`router::tests`): `only_an_anthropic_key_gets_anthropics_own_betas_and_unknown_ones`,
+  `…_own_headers`, `the_cache_diagnostics_member_stays_with_anthropic`,
+  `the_cache_scope_becomes_the_standard_cache_marker_for_another_key` (tool inputs and schemas untouched),
+  `the_billing_blocks_own_attributes_stay_with_anthropic`,
+  `without_the_switch_every_key_gets_the_request_as_it_came`, `a_default_on_another_provider_is_cleaned_too`;
+  `adapters::router_config_tests::claude_code_keeps_treating_anthropic_keys_as_anthropics_api`.
+- **The pin, with the real CLI** (`tests/model_router_cases`; "today" is the CLI with no base URL, a TLS stand-in
+  answering as `api.anthropic.com`): `claude_code_still_honours_the_first_party_switch` (main and subagent requests,
+  every header and the whole body, equal today's);
+  `an_anthropic_default_stays_as_today_and_another_key_gets_nothing_of_anthropics` (Anthropic default + LiteLLM
+  subagent: the main request **equals** today's; the other key's has the same headers, betas, body members, cache
+  markers' scope and billing attributes as the CLI's own to LiteLLM without the switch, the credential header aside);
+  `another_default_gets_nothing_of_anthropics_and_a_second_anthropic_key_gets_all` (the mirror case).
 
 ### As built
 - **Listener and client** (`src/router/`): hyper HTTP/1.1 on `127.0.0.1` (the address is not configurable), one task
@@ -300,6 +334,10 @@ skip.
 - Adapter checks with `model_base` temporarily returning the direct URL: 6 run, **4 failed** (reverted).
 - The first-party switch test before the switch: failed (`[]` for `["1"]`). The harness-address test before `Shown`:
   failed (the text held `127.0.0.1:<port>`).
+- D-528(r): the strip tests and the widened switch test against stubs: 41 run, **7 failed** ("without the switch"
+  passed, being the behaviour as it was). With the switch's name temporarily changed (as a version that stops
+  honouring it) the pin failed; with the strip temporarily off both two-key cases failed, naming
+  `prompt-caching-scope-2026-01-05` as sent to the other provider. Both reverted.
 - The two gateway tests cover existing behaviour and pass on the unchanged gateway.
 
 ### Tests run (D-491, minimal gate)
@@ -309,6 +347,9 @@ skip.
   `wrappers`' no-`AURORA_OPENCODE_*` assertion, and `wrappers` passed 24/24 without it. A last run after the final
   edits (router, adapters, harness_env, router_turns, turns, and the claude-code, codex, goose and fake conformance):
   274/274.
+- **After D-528(r):** all of `conformance` (five real binaries, the pin and the two-key cases included), lib `router::`,
+  `adapters::`, `harness_env::`, `it` `router_turns`, `turns`: **300/300**; `-p aurora-testkit` `harness_upstream`
+  again (it gained the `DELEGATE-NOW` trigger); clippy, fmt, schema and guards again, exit 0.
 - `-p aurora-gateway --test it`: the two new tests (and `llm_key_bearer`, `multiple_providers` beside the first).
 - `-p aurora-testkit`: `harness_upstream` (it gained the `fail-529` and `fail-midstream` scenarios).
 - `cargo clippy -p aurora-supervisor -p aurora-testkit -p aurora-gateway --all-targets -- -D warnings` exit 0;
