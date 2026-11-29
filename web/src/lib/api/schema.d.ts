@@ -18478,8 +18478,11 @@ export interface components {
         };
         ToolProblemActor: {
             display_name: string;
-            /** Format: uuid */
-            id: string;
+            /**
+             * Format: uuid
+             * @description Null on an organization's dashboard, which is given the name only.
+             */
+            id: string | null;
         };
         ToolProblemBreakdown: {
             models: components["schemas"]["ToolProblemModelCount"][];

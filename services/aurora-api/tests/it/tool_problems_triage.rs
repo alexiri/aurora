@@ -1347,6 +1347,17 @@ async fn each_dashboards_history_holds_its_own_status_events_and_notes() {
         assert_eq!(kinds.last(), Some(&"first_seen"), "{base}: {kinds:?}");
         assert_eq!(kinds.len(), 3, "{base}: {kinds:?}");
         assert_eq!(v["history_more"], false);
+        // Who did it: the instance is given the person's id; an organization the name only,
+        // the instance administrator's on the merge included.
+        for e in h.iter().filter(|e| e["kind"] != "first_seen") {
+            assert!(e["by"]["display_name"].is_string(), "{base}: {e}");
+            let id = e["by"].get("id").expect("`id` is present");
+            if base == ADMIN {
+                assert!(id.is_string(), "{base}: {e}");
+            } else {
+                assert!(id.is_null(), "{base}: {e}");
+            }
+        }
     }
     // At most 100, newest first, `history_more` for the rest.
     for i in 0..101 {

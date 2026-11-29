@@ -138,7 +138,9 @@ pub struct ToolProblemHidden {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ToolProblemActor {
-    pub id: Uuid,
+    /// Null on an organization's dashboard, which is given the name only.
+    #[schema(required)]
+    pub id: Option<Uuid>,
     pub display_name: String,
 }
 

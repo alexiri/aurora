@@ -81439,8 +81439,12 @@
             "type": "string"
           },
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null on an organization's dashboard, which is given the name only."
           }
         }
       },

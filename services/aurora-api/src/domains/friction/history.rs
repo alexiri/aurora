@@ -23,7 +23,8 @@ fn part<T: serde::de::DeserializeOwned>(after: Option<&Value>, key: &str) -> Opt
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
-fn entry(e: repo::EventRow) -> ToolProblemHistoryEntry {
+/// `ids`: whether the dashboard is given the actor's user id beside the name.
+fn entry(e: repo::EventRow, ids: bool) -> ToolProblemHistoryEntry {
     let after = e.after.as_ref();
     let resolve = (e.kind == "resolved")
         .then(|| part::<Resolve>(after, "resolve"))
@@ -37,7 +38,10 @@ fn entry(e: repo::EventRow) -> ToolProblemHistoryEntry {
         by: e
             .by_user_id
             .zip(e.by_name)
-            .map(|(id, display_name)| ToolProblemActor { id, display_name }),
+            .map(|(id, display_name)| ToolProblemActor {
+                id: ids.then_some(id),
+                display_name,
+            }),
         resolve: resolve.map(|r| super::dto::ToolProblemResolveChoice {
             how: r.how,
             version: r.version,
@@ -69,7 +73,9 @@ pub async fn of(
         i64::try_from(MAX).unwrap_or(i64::MAX),
     )
     .await?;
-    let mut out: Vec<ToolProblemHistoryEntry> = rows.into_iter().map(entry).collect();
+    // An organization is shown who did something by name only (D-527, SEC-181).
+    let ids = viewer.org().is_none();
+    let mut out: Vec<ToolProblemHistoryEntry> = rows.into_iter().map(|e| entry(e, ids)).collect();
     out.push(ToolProblemHistoryEntry {
         at: first_seen_at,
         kind: "first_seen".into(),

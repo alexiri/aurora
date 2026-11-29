@@ -3537,7 +3537,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   reports, states, events, reporter rows and fingerprints go; a later report opens it again as new.
 - C-1202 **History** (P6-FRIC-1B). `ToolProblemIssue.history: [{ at, kind: "first_seen" | "resolved" | "ignored" |
   "unresolved" | "reviewed" | "regressed" | "back_from_ignore" | "undone" | "merged_from" | "merged_into" | "split" |
-  "known_issue_published" | "known_issue_removed", by: { id, display_name } | null (null = automatic), resolve?,
+  "known_issue_published" | "known_issue_removed", by: { id: Uuid | null, display_name } | null (null = automatic;
+  `id` is null on an organization's dashboard, which gets the name only), resolve?,
   ignore?, note?, other_issue?: ref }]`, newest first, at most 100 (older ones with `history_more: true`). Each dashboard
   sees its own status events and notes (an organization never sees the instance's, nor another organization's) and the
   instance-level events (merge, split, known issue) without notes.
@@ -3652,7 +3653,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
     `POST …/delete` checks `confirm_count` against the ids as sent.
   - `ToolProblemIssue` gains `history_more`. `can`: both dashboards `triage` and `export`; the instance also `edit`,
     `merge`, `split` and `delete`; `publish` false until P6-FRIC-4. An instance-level event's `by` is shown to
-    organizations too; its note never.
+    organizations too, by name (an accepted residual: owner, 2026-11-29); its note never. No actor on an
+    organization's dashboard carries a user id (amends C-1202).
   - (Security review; amends C-1202) In an organization's history `other_issue` is given only when the organization's
     dashboard has that issue (live, with a reporter of its own). So a `merged_from` entry there has none, as its
     `merged_from` list is empty (C-1196), and a `split` entry has one only when the organization sees both sides.
