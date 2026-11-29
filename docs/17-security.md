@@ -208,6 +208,12 @@ runs), configured external secret stores.
   tools); losing caching alone can multiply the tokens a long conversation bills. Readiness and the pickers say
   `translated`, a native dialect is always preferred, and an instance admin can switch translation off
   (`hosted.model_translation`). A translation error can break a turn; it cannot widen what the turn may reach.
+  (P6-MIX-4, as built) The translating library (`switchyard-translation`, pinned) runs only in the sandbox, in the
+  model router, over bodies the sandbox itself or its AI service wrote: its calls run with logging off and a caught
+  panic, and none of its error texts is logged or passed on. A panic's own message, which Rust prints to the
+  sandbox's stderr before it is caught, is not suppressed. A translated request holds in memory the parsed body
+  (several times its size) for up to 16 requests at once. A request without an output limit gets 64,000 tokens on a
+  Messages endpoint, which a model with a lower limit refuses.
 
 - (phase 6, P6-MODELMIX, D-528(d), SEC-182 (6)) **One path for model traffic.** Every hosted agent's LLM requests on a
   current sandbox image pass through the supervisor's model router, single-key agents included. A router defect or

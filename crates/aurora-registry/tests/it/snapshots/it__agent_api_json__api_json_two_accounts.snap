@@ -1,104 +1,105 @@
 ---
 source: crates/aurora-registry/tests/it/agent_api_json.rs
-assertion_line: 69
 expression: "api(Some(OPS), &a)"
 ---
 {
-  "accounts": [
-    {
-      "base_path": null,
-      "base_url": "https://api.example.test",
-      "connection_id": "c_1",
-      "grant": "full",
-      "label": "Label c_1",
-      "letter": "A"
-    },
-    {
-      "base_path": null,
-      "base_url": "https://api.example.test",
-      "connection_id": "c_2",
-      "grant": "custom",
-      "label": "Label c_2",
-      "letter": "B"
-    }
-  ],
+  "format": "aurora.app-api/1",
   "app": {
     "id": "demo-app",
     "name": "Demo app",
     "version": "1.2.3"
   },
-  "format": "aurora.app-api/1",
+  "accounts": [
+    {
+      "letter": "A",
+      "connection_id": "c_1",
+      "label": "Label c_1",
+      "base_url": "https://api.example.test",
+      "base_path": null,
+      "grant": "full"
+    },
+    {
+      "letter": "B",
+      "connection_id": "c_2",
+      "label": "Label c_2",
+      "base_url": "https://api.example.test",
+      "base_path": null,
+      "grant": "custom"
+    }
+  ],
   "operations": [
     {
+      "id": "list_things",
+      "method": "GET",
+      "path": "/v1/things",
+      "host": null,
+      "summary": "All things",
+      "tags": [
+        "things"
+      ],
+      "params": [
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "description": "Filter"
+        }
+      ],
+      "body": null,
+      "pagination": {
+        "style": "page_param",
+        "param": "page",
+        "start": 1
+      },
+      "items": "$.data",
+      "project": null,
+      "tool": "list_things",
       "access": {
         "A": "allowed",
         "B": "allowed"
       },
       "account": null,
-      "body": null,
-      "host": null,
-      "id": "list_things",
-      "items": "$.data",
-      "method": "GET",
       "notes": null,
-      "pagination": {
-        "param": "page",
-        "start": 1,
-        "style": "page_param"
-      },
-      "params": [
-        {
-          "description": "Filter",
-          "in": "query",
-          "name": "q",
-          "type": "string"
-        }
-      ],
-      "path": "/v1/things",
-      "project": null,
-      "source": "package",
-      "summary": "All things",
-      "tags": [
-        "things"
-      ],
-      "tool": "list_things"
+      "source": "package"
     },
     {
-      "access": {
-        "A": "allowed",
-        "B": "blocked"
-      },
-      "account": null,
-      "body": null,
-      "host": null,
       "id": "fetch_thing",
-      "items": null,
       "method": "GET",
-      "notes": null,
-      "pagination": null,
-      "params": [
-        {
-          "in": "path",
-          "name": "id",
-          "required": true,
-          "type": "string"
-        }
-      ],
       "path": "/v1/things/{id}",
-      "project": null,
-      "source": "package",
+      "host": null,
       "summary": "One thing",
       "tags": [
         "things"
       ],
-      "tool": "get_thing"
-    },
-    {
+      "params": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "get_thing",
       "access": {
         "A": "allowed",
         "B": "blocked"
       },
       "account": null,
+      "notes": null,
+      "source": "package"
+    },
+    {
+      "id": "poke",
+      "method": "POST",
+      "path": "/v1/poke",
+      "host": null,
+      "summary": "Not in the catalogue",
+      "tags": [],
+      "params": [],
       "body": {
         "content_type": "application/json",
         "fields": [
@@ -108,44 +109,42 @@ expression: "api(Some(OPS), &a)"
           }
         ]
       },
-      "host": null,
-      "id": "poke",
-      "items": null,
-      "method": "POST",
-      "notes": null,
       "pagination": null,
-      "params": [],
-      "path": "/v1/poke",
+      "items": null,
       "project": null,
-      "source": "package",
-      "summary": "Not in the catalogue",
-      "tags": [],
-      "tool": null
+      "tool": null,
+      "access": {
+        "A": "allowed",
+        "B": "blocked"
+      },
+      "account": null,
+      "notes": null,
+      "source": "package"
     },
     {
+      "id": "make_thing",
+      "method": "POST",
+      "path": "/v1/things",
+      "host": "api.example.test",
+      "summary": "Make a thing",
+      "tags": [],
+      "params": [],
+      "body": null,
+      "pagination": null,
+      "items": null,
+      "project": null,
+      "tool": "make_thing",
       "access": {
         "A": "allowed",
         "B": "approval"
       },
       "account": null,
-      "body": null,
-      "host": "api.example.test",
-      "id": "make_thing",
-      "items": null,
-      "method": "POST",
       "notes": null,
-      "pagination": null,
-      "params": [],
-      "path": "/v1/things",
-      "project": null,
-      "source": "catalogue",
-      "summary": "Make a thing",
-      "tags": [],
-      "tool": "make_thing"
+      "source": "catalogue"
     }
   ],
-  "recipes": [],
   "skills": [],
+  "recipes": [],
   "untooled": {
     "A": "allowed",
     "B": "blocked"

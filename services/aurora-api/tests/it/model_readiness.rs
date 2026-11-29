@@ -20,7 +20,13 @@ fn lite(id: &str) -> LlmEndpoint {
 
 /// The owner's production shape (`aigw`: only `base_url`) plus one endpoint per resolution step.
 async fn rig() -> Rig {
-    rig_with(|c| {
+    rig_of(true).await
+}
+
+/// The rig with `hosted.model_translation` set (P6-MIX-4).
+async fn rig_of(translation: bool) -> Rig {
+    rig_with(move |c| {
+        c.hosted.model_translation = translation;
         // Workspace-scoped keys are not permitted (reason `scope_not_permitted`).
         c.governance.allowed_key_scopes = vec!["organization".into()];
         c.llm.endpoints.push(lite("aigw"));
@@ -150,7 +156,9 @@ fn key<'a>(v: &'a Value, name: &str) -> &'a Value {
 
 #[tokio::test]
 async fn every_reason_and_usable() {
-    let r = rig().await;
+    // With translation off, so that a key in another format has its reason too (`model_levels` has
+    // what it is with translation on).
+    let r = rig_of(false).await;
     let ck = owner(&r).await;
     let a = r.agent("reasons", false).await;
     let mut proposed = K::on("k-not-active", "anthropic");

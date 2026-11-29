@@ -129,6 +129,10 @@ reference names them (TOML-style keys, e.g. `hosted:
 {enabled_harnesses:
 ["claude-code"]}`).
 
+Worth knowing: `config.hosted.model_translation` (default `true`, an instance setting) lets an agent
+use an AI key whose service speaks another API format than its program, at the cost of features such
+as prompt caching.
+
 ## Instance settings and Helm locks (phase 5, SET-1, D-195(c), D-236..D-238)
 
 Not built yet (SET-1 and the section briefs SET-2..SET-5, FIX-124). From then on most of the

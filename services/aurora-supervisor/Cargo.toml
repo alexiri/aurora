@@ -37,6 +37,10 @@ serde = { workspace = true }
 # `raw_value`: the router replaces one member of a request body and keeps every other byte.
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
+# The router's translation between the Messages, Chat and Responses formats (P6-MIX-4, C-1214). Pinned
+# exactly, used only by `router/translate.rs`, and upgraded only by a brief (`12 §Model router`): its
+# API moves between minor versions.
+switchyard-translation = "=0.4.0"
 thiserror = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio = { workspace = true, features = ["io-std"] }
@@ -48,6 +52,8 @@ uuid = { workspace = true }
 [dev-dependencies]
 aurora-testkit = { workspace = true }
 insta = { workspace = true }
+# The lossy-translation counter, read back in the router's tests.
+metrics-exporter-prometheus = { workspace = true }
 rcgen = { workspace = true }
 # The goose wrapper's config.yaml, parsed back in the wrapper ITs (FIX-189).
 serde_yaml = { workspace = true }

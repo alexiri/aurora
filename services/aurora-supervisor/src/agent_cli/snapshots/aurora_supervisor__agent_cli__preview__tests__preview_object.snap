@@ -6,8 +6,8 @@ HTTP 200 · application/json · 1234 bytes · 2 pages
 saved: /tmp/aurora-agent/demo-list-20260101T000000Z.json
 more pages: no
 keys:
+  total (number) 3
+  ok (boolean) true
+  name (string) "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
   items (array) [2 items]
   meta (object) {1 keys}
-  name (string) "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
-  ok (boolean) true
-  total (number) 3

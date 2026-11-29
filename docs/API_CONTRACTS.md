@@ -3976,6 +3976,43 @@ listing).
     404 `not_found_error` and `GET /v1/models` is answered from the target's list; any other path is 404.
   - The adapters' error classification (`aurora-llm::classify`) accepts every provider family's error types whatever
     the turn's provider, so a translated `insufficient_quota` is still `provider_quota`.
+  - **As built (P6-MIX-4).**
+    - **A capability of its own, `model_translation`.** A supervisor that translates reports it beside `model_router`.
+      A translated route, the default's included, is sent only to a boot that reports it: a computer on a P6-MIX-2
+      image routes but cannot translate. To any other boot such a default is `no_shared_dialect` for that turn
+      (`no_model_key` when nothing else is left, and a model override on it is dropped for the turn with the usual
+      notice), and a size on it waits with C-1208's restart notice (size, model, key). The web terminal is given no
+      translated key. Readiness and C-1210 show the setting's view, whatever the running computer can do; the
+      dispatcher's early "no key" check judges with the path that reaches the most keys, so it never fails an agent
+      before its computer exists.
+    - **`translated`.** `KeyReadiness.translated` = the harness shares no format with the key's endpoint.
+      `default.translated` and the `translated` warning follow the default key. `RoleView.warning` and the C-1210
+      group's `translated` are judged against the **turn** dialect, so a key a harness could use natively as a default
+      (`pi` with a chat-only key) is translated as a size beside a Messages default. `translated` is a role's warning
+      only when it has no other (`role_not_served` first). A dropped size on such a key with the setting off says
+      `no_shared_dialect` (the harness shares no format) or `dialect` (it does, but not the turn's).
+    - **A translated default's `client_env`** is the endpoint's (it carries `OPENAI_BASE_URL`, the API root the
+      supervisor appends the path to). The supervisor keeps it out of the harness's environment and `harness.env`.
+    - **Paths** are the target's below its API root: the Anthropic form's root is the endpoint address without a
+      `/v1` of its own, plus `/v1` (as `pi` and `goose` render it); the OpenAI form's is `OPENAI_BASE_URL` or the
+      address (as `codex` renders it). Query strings are not sent. Anything but a `POST` of the harness's inference
+      path (with or without `/v1`) or `GET …/models` is 404 `not_found_error`, `count_tokens` included.
+    - **Headers** are written anew, not filtered: only `user-agent` is passed on; `accept`, `content-type`, the
+      target's `anthropic-version` and placeholder, and the connection header are set.
+    - **Request.** From a Messages request the router removes `metadata` (account, device and session ids),
+      `diagnostics`, `context_management`, `cache_control`, `service_tier`, `container`, `inference_geo`, `speed`,
+      `fallback_credit_token`, `mcp_servers` and Claude Code's billing block, after C-1212's clean-up (a duplicated
+      member it reads is 400). A Responses target gets `store: false`, and no `name` on `function_call_output` (the
+      crate adds one the API does not define). A Chat stream gets `stream_options.include_usage`. A Messages target
+      with no output limit in the request gets the crate's `max_tokens: 64000`.
+    - **Errors.** The gateway's own refusal (`{"error":{"code","message","details"?}}`, a code of its own) passes as
+      it is. Another error body keeps `type`, `code` and `message` (the type of the status when there is none), the
+      message cut to 1 KiB and the names to 128 bytes; at most 64 KiB is read. An error inside a stream is written in
+      the harness's format with the same three. A stream that ends without its format's own end is broken off, never
+      closed as a finished answer.
+    - `classify` gained `server_error`, `server_is_overloaded`, `billing_hard_limit_reached` and `budget_exceeded`
+      (it never depended on the provider). Claude Code keeps only an error's message, so through it a spent quota is
+      `provider_quota` when the service's words say so (OpenAI's do), as with a native endpoint.
 
 | Method & path | Auth | Contract | Response | Errors |
 |---|---|---|---|---|

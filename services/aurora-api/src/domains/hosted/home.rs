@@ -174,8 +174,17 @@ async fn models_input(
         return Value::Null;
     }
     let llm = state.llm();
+    // (P6-MIX-1, C-884, C-1208) The ids the agent's computer can ask for: harness ids, and a size on
+    // another key only on a computer that can reach it.
+    let path = match super::model::TurnPath::of_boot(conn, agent).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(%agent, error = %e.message(), "models line not rendered");
+            return Value::Null;
+        }
+    };
     // (D-372) Runs inside the dispatcher's transaction: the key listings come from the cache only.
-    let r = match super::model::readiness_cached(
+    let r = match super::model::readiness_for_turn(
         state,
         &llm,
         conn,
@@ -183,6 +192,7 @@ async fn models_input(
         inputs.org_id,
         inputs.workspace_id,
         &harness,
+        path,
     )
     .await
     {
@@ -195,13 +205,10 @@ async fn models_input(
     let Some(d) = &r.default else {
         return Value::Null;
     };
-    // (P6-MIX-1, C-884, C-1208) The ids the agent's computer can ask for: harness ids, and a size on
-    // another key only on a computer that can reach it.
-    let path = super::model::TurnPath::of_boot(conn, agent).await;
     let eff = crate::domains::secrets::gov::effective_for(state, inputs.org_id).await;
-    let (path, eff) = match (path, eff) {
-        (Ok(p), Ok(e)) => (p, e),
-        (Err(e), _) | (_, Err(e)) => {
+    let eff = match eff {
+        Ok(e) => e,
+        Err(e) => {
             tracing::warn!(%agent, error = %e.message(), "models line not rendered");
             return Value::Null;
         }

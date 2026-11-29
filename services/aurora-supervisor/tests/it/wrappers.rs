@@ -202,6 +202,7 @@ fn choice(model: &str) -> ModelChoice {
         model_meta: None,
         routes: None,
         default_secret_id: None,
+        upstream_dialect: None,
     }
 }
 

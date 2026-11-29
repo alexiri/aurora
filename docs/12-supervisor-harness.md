@@ -159,6 +159,14 @@ the gateway as an ordinary request in the target dialect; the gateway still read
 Anthropic-only features (prompt caching through `cache_control`, signed thinking blocks on a Chat target,
 `count_tokens`, beta headers, server tools), so a native dialect is always preferred and readiness warns `translated`.
 
+As built (C-1214 *As built*): the supervisor reports `model_translation`; `router/translate.rs` is the only module
+that calls the crate. The crate is **pinned exactly, `switchyard-translation = "=0.4.0"`, in
+`services/aurora-supervisor/Cargo.toml` only, and upgraded only by a brief** (its API moves between minor versions;
+`docs/ops/dependencies.md`, like the harness pins). It logs raw stream events at TRACE and its errors can quote
+content, so every call runs with no logger, catches a panic, and passes no error of the crate on. It needs
+`serde_json`'s `preserve_order`, which is on for the whole workspace (D-530): a translated tool's schema and a call's
+arguments keep the order the harness wrote.
+
 ## Session purge (phase 2, RFE-010)
 
 On `session.purge { conversation_id, session_ref }` the supervisor aborts and

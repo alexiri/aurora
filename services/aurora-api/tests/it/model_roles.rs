@@ -28,7 +28,13 @@ fn lite(id: &str) -> LlmEndpoint {
 }
 
 pub(crate) async fn rig() -> Rig {
-    rig_with(|c| {
+    rig_of(true).await
+}
+
+/// The rig with `hosted.model_translation` set (P6-MIX-4).
+async fn rig_of(translation: bool) -> Rig {
+    rig_with(move |c| {
+        c.hosted.model_translation = translation;
         c.governance.allowed_key_scopes = vec!["organization".into()];
         c.hosted.enabled_harnesses = vec!["claude-code".into(), "codex".into(), "pi".into()];
         c.hosted.allow_fake_harness = true;
@@ -195,7 +201,8 @@ async fn endpoint_roles_resolve_and_unset_roles_warn_on_non_anthropic_endpoints(
 
 #[tokio::test]
 async fn an_agent_role_beats_the_endpoint_role_and_the_patch_checks_hold() {
-    let r = rig().await;
+    // With translation off: a size then needs a key in the default model's format.
+    let r = rig_of(false).await;
     let ck = owner(&r).await;
     let a = agent_on(&r, "agentroles", "listed").await;
     // the default selection's key is the one on `listed`

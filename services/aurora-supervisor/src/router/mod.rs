@@ -6,13 +6,15 @@
 //! It holds no credential, retries nothing, follows no redirect, and logs no body, header value or
 //! model id. Nothing it says to a harness names it (D-528(p)). Where the harness was told it talks
 //! to Anthropic's API, a key of another provider gets the request without what only that API takes
-//! ([`first_party`], D-528(r)).
+//! ([`first_party`], D-528(r)). A key whose endpoint speaks another format than the harness is sent
+//! the request in that format, and its answer comes back in the harness's ([`translate`], C-1214).
 
 pub mod body;
 mod first_party;
 mod shown;
 pub mod sse;
 mod table;
+pub mod translate;
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -34,7 +36,10 @@ use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
 pub use shown::Shown;
-pub use table::{Render, Selected, Table, TableError, Target, direct_choice};
+pub use table::{
+    Render, Selected, Table, TableError, Target, direct_choice, harness_choice, translated_default,
+};
+use translate::{Ask, Translation, Untranslatable};
 
 /// The header that names the key of a model request (`06` step 6).
 const CONNECTION_HEADER: &str = "x-aurora-connection-id";
@@ -240,6 +245,10 @@ enum Refusal {
     TooLarge,
     Invalid,
     Unreachable,
+    /// (C-1214) Something a translated key's endpoint has no equivalent of.
+    NotFound,
+    /// (C-1214) An answer that cannot be carried over to the harness's format.
+    Unreadable,
 }
 
 impl Refusal {
@@ -259,6 +268,16 @@ impl Refusal {
                 StatusCode::BAD_GATEWAY,
                 "upstream_unreachable",
                 "The AI service couldn't be reached.",
+            ),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found_error",
+                "The AI service has no such function for this model.",
+            ),
+            Self::Unreadable => (
+                StatusCode::BAD_GATEWAY,
+                "upstream_unreachable",
+                "The AI service's answer couldn't be read.",
             ),
         }
     }
@@ -378,10 +397,15 @@ fn forward_headers(from: &HeaderMap, key: Uuid, edits_response: bool) -> HeaderM
             out.append(name, value.clone());
         }
     }
-    if let Ok(v) = HeaderValue::from_str(&key.to_string()) {
-        out.insert(HeaderName::from_static(CONNECTION_HEADER), v);
-    }
+    name_key(&mut out, key);
     out
+}
+
+/// The header that names the key.
+fn name_key(headers: &mut HeaderMap, key: Uuid) {
+    if let Ok(v) = HeaderValue::from_str(&key.to_string()) {
+        headers.insert(HeaderName::from_static(CONNECTION_HEADER), v);
+    }
 }
 
 fn streamed(
@@ -393,11 +417,150 @@ fn streamed(
 fn upstream_chunks(
     response: reqwest::Response,
 ) -> impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static {
+    Box::pin(response.bytes_stream().map(|c| c.map_err(|_| broke_off())))
+}
+
+fn broke_off() -> std::io::Error {
+    std::io::Error::other("the AI service's answer broke off")
+}
+
+/// (C-1214) The endpoint's event stream in the harness's format, event by event as it arrives. A
+/// stream that breaks, or ends without saying it was done, breaks the harness's too.
+fn translated_events(
+    chunks: impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static,
+    stream: translate::Stream,
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static {
+    enum Next<C> {
+        Read(C, Box<translate::Stream>),
+        Break,
+        End,
+    }
+    let state = Next::Read(chunks, Box::new(stream));
     Box::pin(
-        response
-            .bytes_stream()
-            .map(|c| c.map_err(|_| std::io::Error::other("the AI service's answer broke off"))),
+        futures::stream::unfold(state, |state| async move {
+            let (mut chunks, mut stream) = match state {
+                Next::Read(chunks, stream) => (chunks, stream),
+                Next::Break => return Some((Err(broke_off()), Next::End)),
+                Next::End => return None,
+            };
+            let (out, broken, last) = match chunks.next().await {
+                Some(Ok(chunk)) => {
+                    let (out, broken) = stream.push(&chunk);
+                    (out, broken, stream.is_over())
+                }
+                Some(Err(e)) => return Some((Err(e), Next::End)),
+                None => {
+                    let (out, broken) = stream.finish();
+                    (out, broken, true)
+                }
+            };
+            let next = match broken {
+                // What was translated goes out first.
+                Some(translate::Broken) => Next::Break,
+                // Dropping the endpoint's stream cancels it.
+                None if last => Next::End,
+                None => Next::Read(chunks, stream),
+            };
+            Some((Ok(Bytes::from(out)), next))
+        })
+        .filter(|c| std::future::ready(!c.as_ref().is_ok_and(Bytes::is_empty))),
     )
+}
+
+/// Up to `max` bytes of an answer, and whether that is the whole of it.
+async fn read_up_to(
+    chunks: &mut (impl Stream<Item = std::io::Result<Bytes>> + Unpin),
+    max: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut read = Vec::new();
+    while let Some(chunk) = chunks.next().await {
+        read.extend_from_slice(&chunk?);
+        if read.len() > max {
+            return Ok((read, false));
+        }
+    }
+    Ok((read, true))
+}
+
+/// (C-1214) A translated key's answer in the harness's format: its errors, its whole answers, its
+/// streams and its model list.
+async fn translated_answer(
+    translation: Translation,
+    ask: Ask,
+    response: reqwest::Response,
+    mut headers: HeaderMap,
+    restore: Option<sse::Restore>,
+) -> Result<Answer, Refusal> {
+    let status = response.status();
+    let plain = headers
+        .get(header::CONTENT_ENCODING)
+        .is_none_or(|v| v == "identity");
+    let kind = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // The endpoint was asked for no encoding; one it used all the same cannot be read.
+    if !plain {
+        return Err(Refusal::Unreadable);
+    }
+    headers.remove(header::CONTENT_LENGTH);
+    headers.remove(header::CONTENT_ENCODING);
+    let json = HeaderValue::from_static("application/json");
+    let mut chunks = upstream_chunks(response);
+    let (status, body) = if !status.is_success() {
+        let (read, whole) = read_up_to(&mut chunks, translate::ERROR_BODY_MAX)
+            .await
+            .map_err(|_| Refusal::Unreadable)?;
+        let body = match translation.error(status, &read) {
+            Some(reshaped) => {
+                headers.insert(header::CONTENT_TYPE, json);
+                full(Bytes::from(reshaped))
+            }
+            // The gateway's own refusal, which is short.
+            None if whole => full(Bytes::from(read)),
+            None => return Err(Refusal::Unreadable),
+        };
+        (status, body)
+    } else if ask == Ask::Answer && kind.starts_with("text/event-stream") {
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        let events = translated_events(chunks, translation.stream());
+        let body = match restore {
+            Some(restore) => edited_events(events, restore),
+            None => streamed(events),
+        };
+        (status, body)
+    } else if kind.contains("json") {
+        let (read, whole) = read_up_to(&mut chunks, MODEL_ROUTER_BODY_MAX)
+            .await
+            .map_err(|_| Refusal::Unreadable)?;
+        if !whole {
+            return Err(Refusal::Unreadable);
+        }
+        let translated = match ask {
+            Ask::Answer => translation.answer(&read),
+            Ask::Models => translation.models(&read),
+        };
+        let (status, mut bytes) = match translated {
+            Ok(bytes) => (status, bytes),
+            Err(Untranslatable::Failed(error)) => (StatusCode::BAD_GATEWAY, error),
+            Err(Untranslatable::Invalid) => return Err(Refusal::Unreadable),
+        };
+        if let Some(edited) = restore.and_then(|r| sse::json_body(&r, &bytes)) {
+            bytes = edited;
+        }
+        headers.insert(header::CONTENT_TYPE, json);
+        (status, full(Bytes::from(bytes)))
+    } else {
+        return Err(Refusal::Unreadable);
+    };
+    let mut answer = Response::new(body);
+    *answer.status_mut() = status;
+    *answer.headers_mut() = headers;
+    Ok(answer)
 }
 
 /// The event stream with the harness id put back, line by line as it arrives.
@@ -490,6 +653,14 @@ impl Shared {
             harness: harness.to_owned(),
         });
         let route = if restore.is_some() { "other" } else { DEFAULT };
+        // (C-1214) A translated key is asked for an answer or its model list, and nothing else.
+        let translated = match selected.target.translation {
+            Some(t) => {
+                let ask = t.ask(&parts.method, &path);
+                Some((t, ask.ok_or((Refusal::NotFound, route))?))
+            }
+            None => None,
+        };
         let clean = selected.target.not_anthropic;
         let mut edits = if clean {
             first_party::body_edits(&sent).map_err(|_| (Refusal::Invalid, route))?
@@ -502,15 +673,35 @@ impl Shared {
         if !edits.is_empty() {
             sent = body::apply(&sent, edits).ok_or((Refusal::Invalid, route))?;
         }
-        let url = join(&selected.target.base, &path).ok_or((Refusal::Invalid, route))?;
-        let mut headers =
-            forward_headers(&parts.headers, selected.target.secret_id, restore.is_some());
-        if clean {
-            first_party::headers(&mut headers);
-        }
+        let (url, headers, body) = match translated {
+            // The path is the endpoint format's own, and the headers are written anew.
+            Some((t, ask)) => {
+                let (body, streamed) = match ask {
+                    Ask::Answer => {
+                        let (body, streamed) =
+                            t.request(&sent).map_err(|_| (Refusal::Invalid, route))?;
+                        (Some(body), streamed)
+                    }
+                    Ask::Models => (None, false),
+                };
+                let mut headers = t.headers(&parts.headers, streamed);
+                name_key(&mut headers, selected.target.secret_id);
+                (join(&selected.target.base, t.path(ask)), headers, body)
+            }
+            None => {
+                let mut headers =
+                    forward_headers(&parts.headers, selected.target.secret_id, restore.is_some());
+                if clean {
+                    first_party::headers(&mut headers);
+                }
+                let url = join(&selected.target.base, &path);
+                (url, headers, has_body.then_some(sent))
+            }
+        };
+        let url = url.ok_or((Refusal::Invalid, route))?;
         let mut upstream = self.client.request(parts.method, url).headers(headers);
-        if has_body {
-            upstream = upstream.body(sent);
+        if let Some(body) = body {
+            upstream = upstream.body(body);
         }
         // Dropped with this future when the harness goes away, which cancels the request.
         let response = upstream.send().await.map_err(|e| {
@@ -535,6 +726,12 @@ impl Shared {
             .collect();
         for name in gone {
             headers.remove(name);
+        }
+        if let Some((t, ask)) = translated {
+            let answer = translated_answer(t, ask, response, headers, restore)
+                .await
+                .map_err(|e| (e, route))?;
+            return Ok((answer, route));
         }
         let plain = headers
             .get(header::CONTENT_ENCODING)

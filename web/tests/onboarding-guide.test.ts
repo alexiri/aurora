@@ -13,6 +13,7 @@ const key = (over: Partial<ModelReadiness["keys"][number]> = {}): ModelReadiness
   endpoint_id: "litellm",
   usable: true,
   reason: null,
+  translated: false,
   ...over,
 });
 const readiness = (keys: ModelReadiness["keys"], withDefault = true): ModelReadiness => ({
@@ -23,7 +24,7 @@ const readiness = (keys: ModelReadiness["keys"], withDefault = true): ModelReadi
   default: withDefault
     ? {
         endpoint_id: "litellm", model_id: "claude-sonnet", provider: "litellm", source: "endpoint_default",
-        secret_id: "k1", key_name: "AIGW",
+        secret_id: "k1", key_name: "AIGW", translated: false,
         roles: {
           large: { model_id: null, source: "none", warning: null, default_key: false },
           medium: { model_id: null, source: "none", warning: null, default_key: false },

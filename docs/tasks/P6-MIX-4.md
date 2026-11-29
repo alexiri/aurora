@@ -144,6 +144,194 @@ Security review with an Opus reviewer before merge, against SEC-182 (5) and (2).
 - No migration.
 
 ## Completion report
-(lane: the crate version pinned and the signatures as used; how SSE is split and framed per dialect; the error-body
-mapping table; which (harness, target) pairs passed live and which only against mocks; Claude Code's behaviour with
-`count_tokens` refused; anything in C-1214 that differs as built, amended in place under "As built".)
+
+**Built (lane `p6-mix-4`, 2026-11-29). To be merged after the Opus security review.** Numbers: **D-530** (reserved for
+this lane on master). No migration, no new C or SEC numbers: C-1214 amended in place (*As built*), SEC-182's coverage
+row is now *done*.
+
+Two things were decided while building (the coordinator's, then the owner's):
+- **A `model_translation` capability** beside `model_router`: a computer on a P6-MIX-2 image routes but cannot
+  translate (C-1214 *As built*).
+- **`preserve_order` for the whole workspace (D-530), no vendoring.** See below: it is the larger half of the review.
+
+### The crate
+`switchyard-translation = "=0.4.0"` (still the newest release) from crates.io, in
+`services/aurora-supervisor/Cargo.toml` only; it brings `switchyard-protocol` 0.4.0, `async-stream`, `strum_macros`.
+`cargo deny check`: advisories, bans, licenses, sources ok. Dependabot ignores both crates
+(`docs/ops/dependencies.md`). Signatures as used, checked against the 0.4.0 source:
+- `TranslationEngine::default()`; `translate_request` / `translate_response(&self, source, target, &Value,
+  &TranslationPolicy) -> Result<TranslationOutput { body, diagnostics }>`.
+- `StreamTranslationState::new(source, target)`; `translate_event(&self, &mut state, source, target, &Value) ->
+  Result<Vec<Value>>`; `finish_stream(&self, &mut state, target) -> Result<Vec<Value>>`; `state.errored`,
+  `state.message_id`.
+- `TranslationPolicy { preservation: Disabled, ..default() }` (lossy: `AllowWithDiagnostics`).
+
+What the crate does that the brief did not know, and what was done:
+- **`preserve_order`** (both crates' `serde_json`). D-530.
+- **It logs raw Responses stream events at TRACE** (`codecs/responses/stream.rs:133`), and its error texts can quote
+  content. Every call runs under `tracing::dispatcher::with_default(Dispatch::none())` and `catch_unwind`; no error of
+  it is logged or forwarded.
+- **Its `finish_stream` completes a stream that stopped short.** The router calls it only after the endpoint's own end
+  (`message_stop`; a Chat `finish_reason`; `response.completed` / `.incomplete`); otherwise the harness's stream breaks.
+- **It keeps only the message of a stream error**, so error events are written by the router, with type and code.
+- It copies `metadata` (the harness's account, device and session ids) into OpenAI targets: removed before it is
+  called. It adds `name` to a Responses `function_call_output` (not in that API): removed.
+- Asking upstream to make `preserve_order` optional would let this be revisited; not done (not ours to contact).
+
+### SSE per format
+Split (`router/sse.rs::Events`): the `data:` lines of one event joined with `\n`, ending at a blank line; event names
+and comments dropped; one line and one event each bounded by `MODEL_ROUTER_BODY_MAX`; past it the stream breaks.
+`[DONE]` is a Chat end. Framed (`translate.rs`): Messages and Responses `event: <type>` + `data:`; Chat `data:` only,
+then `data: [DONE]` after a complete stream. P6-MIX-2's id restore runs over the translated frames and bodies.
+
+### Errors
+| Upstream | To the harness |
+|---|---|
+| The gateway's refusal (only `error.{code,message,details?}`, a code of its own) | unchanged |
+| `error: {type, code, message}` (OpenAI, Azure, LiteLLM, Anthropic) | same three, in the harness's shape; no type → the status's |
+| top-level `message` / `type` / `code` (vLLM), `detail` (FastAPI), `error: "text"` | the same words; type from the status |
+| not JSON, or past 64 KiB | the text as the message; type from the status |
+
+Messages are cut to 1 KiB, type and code to 128 bytes. Shapes: Messages `{"type":"error","error":{…}}`, OpenAI
+`{"error":{…}}`. Status and other headers (`retry-after`) kept. In a stream: Messages `error`, Chat `data:
+{"error":…}`, Responses `response.failed`; no normal end follows. A 200 `status: "failed"` is a 502 with the error.
+
+`classify` already ignored the provider. It gained `server_error`, `server_is_overloaded`,
+`billing_hard_limit_reached`, `budget_exceeded` (a native in-stream error of these names is now classified too).
+**Through the real Claude Code, a quota is `provider_quota` only by the service's words:** the CLI's final text keeps
+the message, not the type (the native Messages mock behaves the same). OpenAI's own quota message is `provider_quota`
+through both OpenAI formats; a message that names neither quota nor billing is `provider_rate_limited`.
+
+### Conformance (pinned binaries against `HarnessUpstream` mocks; `tests/translation_cases`)
+The binaries: codex, goose and opencode from the P6-MIX-2 lane's tarballs, **checked again against the Containerfile's
+SHA-256**; claude-code by `npm ci` from the repo's lockfile.
+
+| Harness → endpoint | Cases | Result |
+|---|---|---|
+| claude-code → Chat, → Responses | say, tool, 401, quota, 429, 500, 529, mid-stream | each ends as against its own format; usage counted |
+| claude-code, size on a Chat key | subagent | both keys, real ids at each; reported as `other:sub-model` |
+| codex → Messages, → Chat | say, tool, 401, quota, 429, 500, 529, mid-stream | each ends as against its own format; usage counted |
+| goose → Responses | say, tool, 401 (its backoff outlasts a test otherwise) | same |
+| goose Chat turn, size on a Messages key | subagent's first request (as P6-MIX-2) | translated request, right key |
+| opencode, size on a Chat key | subagent | translated, right key |
+| pi | none: it speaks all three and has no sizes | — |
+
+**`count_tokens`:** the CLI does ask (a `Read` of a large file; one request against the Messages mock). With a Chat
+endpoint the router answers 404, nothing is asked upstream, and the run ends `done` with the file read.
+
+**Live: none run** (no keys here). `AURORA_LIVE_TRANSLATE=1` with `AURORA_LIVE_TRANSLATE_{HARNESS,URL,KEY,MODEL,FORMAT}`
+(`translation_cases::translation_live_when_enabled`) is the run to make for Azure or vLLM (claude-code) and Anthropic
+(codex).
+
+### D-530: key order
+**The question asked: yes.** With `preserve_order` off, translation reorders both. Probed on the crate itself with the
+feature removed: a schema written `zeta, alpha` went out `alpha, zeta` (`required` kept its order), and a tool call's
+arguments `{"zeta":"1","alpha":"2"}` went out `{"alpha":"2","zeta":"1"}`. With it on they are kept, request and
+answer (`a_translated_tool_keeps_the_order_of_its_properties_and_arguments`).
+
+**Audit.** How: every hashing and signing site by search; every serialiser call by search; and every
+`Value::to_string()` **by the compiler** (a probe build of `serde_json` with a deprecated inherent `Value::to_string`,
+about 120 sites outside tests, never committed). Six places depended on sorted maps; each now writes through
+`aurora_core::canonical_json` (moved from the registry's `canonical_bytes`, same bytes as a sorted `to_vec`), with a
+two-order test seen failing first:
+
+| Place | What insertion order would have done |
+|---|---|
+| **`aurora-policy` `rule.rs`: a `body_json` condition on an object or array** | **a security bypass: moving a member in the request body slipped past a block rule (or met an allow rule)** |
+| `connectors/manifest.rs` widening (field compared as text, one side from `jsonb`) | an unchanged connector registering again waited for approval (an existing test failed) |
+| `aurora-config` `Loosening::List` | a reordered stored entry counted as a new one |
+| `aurora-template` content and part hashes (stored) | every stored template hash changed; the pinned goldens failed, and pass unchanged now |
+| `runner_plane/boot.rs` app boot hash (stored per sandbox) | every running computer marked restart-to-update |
+| supervisor `catalogue_digest` | idle sessions released for a reordering |
+
+Already sorted by their own writer: registry snapshot and claim fingerprints, connector manifest digest, the connector
+config `ETag`, the eval fingerprint, the stored-snapshot check. Not affected: hashes of raw bytes (files, request
+bodies, tokens, webhook signatures, the approval fingerprint), length-prefixed encodings, signatures verified over the
+bytes sent, sealed blobs. Order now visible but harmless: the agent's response preview (the service's order), `api.json`
+members that are nested objects, the gateway's git-trailer rewrite (keeps the agent's order), settings exports.
+
+**Golden files changed by key order only** (checked by comparing the parsed JSON with `HEAD`):
+`aurora-registry/tests/it/snapshots/it__agent_api_json__api_json_{catalogue_only,two_accounts,webhook}.snap`; the
+supervisor's `aurora_supervisor__agent_cli__preview__tests__preview_object.snap` (three lines moved);
+`web/openapi.json` and `schema.d.ts` (three example defaults, beside the new fields). `agent_files.rs` now sorts the
+keys it lists. The built-in packages' agent-file hashes did not move.
+
+**Also from the flip:** a `Value` is larger, and clippy's `result_large_err` failed the workspace (2,236 errors, all
+from `ApiError`'s inline `details`). `details` is now boxed.
+
+**The guard** `serde-json-features.sh`: `preserve_order` on in the no-dev tree of each of the 11 packages with a binary
+(read from `cargo metadata`) and in the tests' tree; `arbitrary_precision` off in both. Seen failing with the feature
+taken off the workspace line. shellcheck clean.
+
+### Files
+- Supervisor: `router/{translate.rs (new), table.rs, mod.rs, sse.rs}`, `supervisor.rs` (capability, the harness's
+  choice), `harness_env.rs` (no terminal model for a translated default), `adapters/claude_code/config.rs` (SEC-122
+  re-check of `upstream_dialect`), `home.rs`; tests `router/tests/translate_tests.rs`, `translation_cases/`,
+  `fixtures/translation/`, `it/router_turns.rs`, `sandbox_path/`.
+- API: `hosted/{model.rs, dto.rs, routes.rs, dispatch.rs, home.rs}`, `connectors/manifest.rs`,
+  `runner_plane/boot.rs`; ITs `model_levels`, `model_roles`, `model_readiness`, `harness_selection`.
+- Crates: `aurora-protocol` (`upstream_dialect`, `MODEL_TRANSLATION_CAPABILITY`; schemas), `aurora-config` (the
+  setting; `Loosening::List`), `aurora-core` (`canonical_json`, `classify`, `ApiError`), `aurora-policy`,
+  `aurora-template`, `aurora-registry`, `aurora-testkit` (`read` and `fail-openai-quota` scenarios).
+- `Cargo.toml`, `Cargo.lock`, the guard, `movable-keys.txt`, `dependabot.yml`, the web settings group and two web
+  tests, `openapi.json`, `schema.d.ts`, docs (`API_CONTRACTS`, `12`, `15`, `16`, `17`, `23`, `90`, `operator/harnesses`,
+  `ops/dependencies`, `tests/security-coverage`).
+
+**Existing tests that changed meaning.** Translation is on by default, so three tests of the format rule now run with it
+off, assertions unchanged (`model_readiness::every_reason_and_usable`,
+`harness_selection::model_readiness_follows_the_harness_dialects_…`,
+`model_roles::an_agent_role_beats_the_endpoint_role_…`), as do two in `model_levels`
+(`a_level_can_name_only_a_granted_usable_key`, `the_dialect_the_model_and_the_id_collision_are_checked`). The listing
+case now expects the chat-only key as a fourth, `translated` group.
+
+### Fail-first evidence
+- Router translation tests against a stub: 18 run, **16 failed** (the two passing assert pass-through). Wiring: **4 of
+  4 new failed**. `function_call_output.name`: failed before the removal. API: **7 of 8 new failed** (the terminal one
+  passes: such a key was never offered). `classify` rows: failed.
+- D-530: template (3), boot hash, catalogue digest (checked again with the old line put back, because its first red run
+  could have been the test's own cleanup), policy, widening and loosening tests each failed before their fix.
+- Written after the code, so with no red run: the conformance cases, the live case, the key-order translation test (its
+  "off" half is the probe above), `canonical_json`'s own two tests.
+
+### Tests run (targeted; the full pipeline is left to CI)
+- Whole crates, because the flip reaches them: `aurora-core` 107, `aurora-config` 117, `aurora-policy` 35,
+  `aurora-template` 69, `aurora-registry` 280, `aurora-channels` 15, `aurora-protocol` 45 (after the schema update),
+  `aurora-summary` 28, `aurora-sqlclass` 5, `aurora-llm` 114, `aurora-webhook` 34, `aurora-supervisor` 729 (1 order-only
+  golden, updated), `aurora-cli` 68 (2 needed a built `aurora-gateway`; pass with it).
+- Final, after the last edits: supervisor `conformance` (all, four real binaries; Pi's cases skip) plus router, turns,
+  adapters, harness_env, home, agent_cli: **486/486**.
+- `aurora-api`, filtered to what hashes, snapshots, renders or selects keys: 734 run, 1 failed (the widening bug above,
+  fixed); then the selection, settings, connectors, openapi and boot modules again after the last edits: **249/249**
+  (`aurora-testkit` `harness_upstream` 1/1). `bash scripts/guards/run-all.sh` all passed. Not run: the rest of the
+  API suite. Three `connect::` tests fail here for want of the built
+  fixture package (`plugins/fixtures/dist`), nothing of this change.
+- `aurora-gateway`, filtered to policy, approval, snapshot, transform and governance: 136 run, 135 passed.
+  `llm_bedrock_large_body_from_a_full_client_socket_is_answered` fails here ("no attempt found the client socket
+  full") **with and without** the feature: its precondition, this machine's sockets.
+- Web: `admin-settings-operational`, the five drift guards, `model-levels`, `onboarding-guide`; `pnpm typecheck`.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings` (CI's line, for the flip) exit 0; `cargo fmt
+  --all --check` exit 0; `extract-schema.py --check` up to date; `cargo deny check` ok.
+
+### Security notes (for the review)
+- **SEC-182 (5).** Translation runs only in the supervisor's router; no gateway code changed. Headers of a translated
+  request are written anew (only `user-agent` passes), so no harness header can carry a credential or name a key.
+  Messages sources lose `metadata`, `diagnostics`, the billing block and the other Anthropic-only members whether or
+  not the first-party switch is on, after C-1212's clean-up, so a duplicated member is still 400. The target path is a
+  constant per (format, ask), never the harness's; anything else is 404 with nothing sent. Proofs: the coverage row.
+- **Bounds and panics.** The 16-bodies semaphore still holds a translated request until the answer's head; the body is
+  now also parsed to a `Value` (several times its size), the largest new memory cost: **worth a look** (16 × 32 MiB of
+  tiny values). Deep nesting is refused by `serde_json`'s recursion limit; crafted bodies, answers and streams in all
+  six pairs leave the router serving. A panic inside the crate is caught, **but Rust's panic hook still prints its
+  message to the sandbox's stderr**, and such a message could quote content: not suppressed.
+- A stream unreadable from its first byte ends as a dropped connection (no response head): the harness retries it.
+- **The `preserve_order` audit is the part to check hardest**, the policy condition first. Anything that compares JSON
+  as text through `format!("{value}")` would not show in the compiler probe (it is `Display`, not `to_string`); a search
+  of the policy, SQL-class, gateway, hook-host and registry crates found only messages.
+- Residuals in `17`: a request without a limit gets `max_tokens: 64000` on a Messages endpoint (a model with a lower
+  limit refuses it; Codex sends none).
+
+### Left
+- **Administration › LLM and the AI-key form still say "No enabled harness speaks this API. Put a LiteLLM endpoint in
+  front to translate."** for an endpoint that translation now serves (`extra.endpoint_harnesses` and
+  `LlmEndpointInfo.harnesses` stay native-only). Not in this brief; a small follow-up fix.
+- The live runs.

@@ -82,9 +82,17 @@ impl HarnessEnv {
     /// A turn's session start: replaces only the section of the agent's own harness.
     pub fn apply_turn(&self, harness: &str, choice: &ModelChoice) -> std::io::Result<()> {
         // (P6-MIX-2, D-528(i)) The terminal has no router: it gets the default key's levels only.
-        let entry = Some(TerminalModel {
-            choice: Some(crate::router::direct_choice(choice)),
-            unavailable: None,
+        // (P6-MIX-4) And no model at all from a default key in another format than the harness's.
+        let entry = Some(if crate::router::translated_default(choice) {
+            TerminalModel {
+                choice: None,
+                unavailable: Some(TerminalModelUnavailable::NoKey),
+            }
+        } else {
+            TerminalModel {
+                choice: Some(crate::router::direct_choice(choice)),
+                unavailable: None,
+            }
         });
         let mut m = self.models.lock().unwrap_or_else(|e| e.into_inner());
         if !m.set(harness, entry) {
@@ -328,6 +336,7 @@ mod tests {
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         }
     }
 
@@ -369,6 +378,27 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("ANTHROPIC_MODEL"), "{t}");
+    }
+
+    /// (P6-MIX-4, C-1214) A default key in another format is reached only through the
+    /// supervisor's translation, which the terminal does not have.
+    #[test]
+    fn a_translated_default_gives_the_terminal_no_model() {
+        let dir = std::env::temp_dir().join(format!("aurora-henv-tr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = HarnessEnv::new(HarnessEnvConfig {
+            path: dir.join("harness.env"),
+            ..cfg()
+        });
+        let mut m = choice("litellm", "openai_responses");
+        m.default_secret_id = Some(uuid::Uuid::from_u128(1));
+        m.upstream_dialect = Some("anthropic_messages".into());
+        env.apply_turn("codex", &m).unwrap();
+        let t = std::fs::read_to_string(dir.join("harness.env")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(t.contains("AURORA_CODEX_UNAVAILABLE="), "{t}");
+        assert!(!t.contains("AURORA_CODEX_BASE_URL"), "{t}");
+        assert!(!t.contains("llm.example"), "{t}");
     }
 
     #[test]

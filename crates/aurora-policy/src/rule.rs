@@ -360,7 +360,9 @@ impl Condition {
                 Err(_) => return Tri::Unknown,
                 Ok(_) if node.has_whole_float() => return Tri::Unknown,
                 Ok(Value::String(s)) => Some(s),
-                Ok(v) => Some(v.to_string()),
+                // (D-530) An object or array reads with its keys sorted: the sender's order of
+                // members must decide nothing.
+                Ok(v) => String::from_utf8(aurora_core::canonical_json::to_bytes(&v)).ok(),
             },
         };
         let hit = text.is_some_and(|t| match self.op {

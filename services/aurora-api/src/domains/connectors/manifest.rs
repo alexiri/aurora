@@ -194,12 +194,15 @@ pub fn widening(base: Option<&ConnectorManifest>, new: &ConnectorManifest) -> Ve
     if new.doorbell.is_some() && base.doorbell != new.doorbell {
         out.push("New or changed doorbell address.".to_owned());
     }
-    let had: BTreeSet<(&str, String)> = setup_fields(base)
+    // (D-530) By what a field says: the approved one comes back from the database with its members
+    // in the database's order.
+    let said = aurora_core::canonical_json::to_bytes;
+    let had: BTreeSet<(&str, Vec<u8>)> = setup_fields(base)
         .into_iter()
-        .map(|(k, f)| (k, f.to_string()))
+        .map(|(k, f)| (k, said(&f)))
         .collect();
     for (kind, f) in setup_fields(new) {
-        if !had.contains(&(kind, f.to_string())) {
+        if !had.contains(&(kind, said(&f))) {
             out.push(format!(
                 "New or changed {kind} setup field: {}.",
                 field_key(&f)
@@ -397,6 +400,28 @@ mod widening_tests {
             "doorbell": doorbell
         }))
         .unwrap()
+    }
+
+    /// (D-530) The approved manifest comes back from the database with its members in the
+    /// database's order, and the announced one has the connector's: a field that says the same is
+    /// the same field, or every restart of a connector would wait for approval again.
+    #[test]
+    fn a_setup_field_written_in_another_order_is_no_widening() {
+        let with = |field: &str| {
+            let mut m = manifest(json!({}), json!({}));
+            m.integration_setup =
+                serde_json::from_str(&format!(r#"{{"fields":[{field}]}}"#)).unwrap();
+            m
+        };
+        let approved = with(
+            r#"{"name":"url","type":"url","label":"URL","options":[{"label":"A","value":"a"}]}"#,
+        );
+        let announced = with(
+            r#"{"options":[{"value":"a","label":"A"}],"label":"URL","type":"url","name":"url"}"#,
+        );
+        assert_eq!(widening(Some(&approved), &announced), Vec::<String>::new());
+        let changed = with(r#"{"name":"url","type":"secret","label":"URL"}"#);
+        assert!(!widening(Some(&approved), &changed).is_empty());
     }
 
     /// (C-1190) A doorbell's address template is a plain path that names the integration, holds

@@ -421,6 +421,11 @@ pub struct ModelChoice {
     /// the model router for this turn; sent only to a boot that reported `model_router`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_secret_id: Option<Uuid>,
+    /// (P6-MIX-4, C-1214) The format the default key's endpoint speaks, when it is not `dialect` (the
+    /// harness's): the model router translates. `base_url` and `client_env` are then the endpoint's in
+    /// this format. Sent only to a boot that reported `model_translation`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_dialect: Option<String>,
 }
 
 /// (P6-MIX-1, C-1208) One other key's route. Every field is chosen by the API; the supervisor re-checks them
@@ -444,6 +449,11 @@ pub struct ModelRoute {
 /// (P6-MIX-1, C-1208) The capability a supervisor reports (`SupervisorReady.harness.capabilities`) when it can
 /// run the model router.
 pub const MODEL_ROUTER_CAPABILITY: &str = "model_router";
+
+/// (P6-MIX-4, C-1214) The capability a supervisor reports when its model router also translates
+/// between API formats. A route in another format than the harness's, the default's included, is sent
+/// only to a boot that reported it.
+pub const MODEL_TRANSLATION_CAPABILITY: &str = "model_translation";
 
 /// (C-877) Resolved role models; every id matches `MODEL_ID_PATTERN` (the supervisor re-checks, SEC-122).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1761,6 +1771,7 @@ mod terminal_models_tests {
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         }
     }
 
@@ -1774,6 +1785,7 @@ mod terminal_models_tests {
         );
         let routed = ModelChoice {
             default_secret_id: Some(Uuid::from_u128(1)),
+            upstream_dialect: None,
             routes: Some(vec![ModelRoute {
                 prefix: "own".into(),
                 secret_id: Uuid::from_u128(2),

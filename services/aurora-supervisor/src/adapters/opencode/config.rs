@@ -477,6 +477,7 @@ pub(crate) mod tests {
                 subagent_role: Some("large".into()),
                 routes: None,
                 default_secret_id: None,
+                upstream_dialect: None,
                 model_meta: Some(vec![ModelMeta {
                     model: "claude-sonnet-4-5".into(),
                     context_window: Some(200_000),

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 mod model_router_cases;
 mod sandbox_path;
+mod translation_cases;
 use sandbox_path::SandboxPath;
 
 const T: Duration = Duration::from_secs(60);
@@ -122,6 +123,7 @@ fn opts(case: &str, resume: Option<String>) -> SessionOptions {
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
         router_url: None,
@@ -441,6 +443,7 @@ fn claude_opts(
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         },
         proxy_url: "http://127.0.0.1:9".into(),
         router_url: None,
@@ -621,6 +624,7 @@ fn codex_opts(base: &str, case: &str, resume: Option<String>) -> SessionOptions 
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         },
         // No gateway here: the proxy points at a dead port and the mock is on loopback.
         proxy_url: "http://127.0.0.1:9".into(),
@@ -817,6 +821,7 @@ fn pi_opts(
             model_meta: None,
             routes: None,
             default_secret_id: None,
+            upstream_dialect: None,
         },
         proxy_url: proxy.to_owned(),
         router_url: None,

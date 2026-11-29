@@ -44,7 +44,8 @@ impl LlmErrorClass {
 /// `insufficient_quota`, Bedrock `ThrottlingException`, Vertex `RESOURCE_EXHAUSTED`, Azure `content_filter`, …),
 /// matched case-insensitively; otherwise the status decides. A 2xx is `Other` (not an error). `provider` is part of
 /// the signature so a provider-specific row can be added without touching callers; today every provider shares the
-/// table.
+/// table, and it must stay so for names: a translated key (P6-MIX-4) or a size on another key answers with another
+/// family's names than the turn's provider has.
 pub fn classify(provider: &str, status: u16, error_type: Option<&str>) -> LlmErrorClass {
     let _ = provider;
     if (200..300).contains(&status) {
@@ -66,7 +67,11 @@ pub fn classify(provider: &str, status: u16, error_type: Option<&str>) -> LlmErr
             | "permission_denied"
             | "invalidclienttokenid"
             | "missingauthenticationtoken" => return LlmErrorClass::Auth,
-            "insufficient_quota" | "servicequotaexceededexception" | "billing_error" => {
+            "insufficient_quota"
+            | "servicequotaexceededexception"
+            | "billing_error"
+            | "billing_hard_limit_reached"
+            | "budget_exceeded" => {
                 return LlmErrorClass::Quota;
             }
             "rate_limit_exceeded"
@@ -75,6 +80,8 @@ pub fn classify(provider: &str, status: u16, error_type: Option<&str>) -> LlmErr
             | "toomanyrequestsexception"
             | "resource_exhausted" => return LlmErrorClass::RateLimited,
             "overloaded_error"
+            | "server_error"
+            | "server_is_overloaded"
             | "serviceunavailableexception"
             | "modelnotreadyexception"
             | "modeltimeoutexception"
@@ -161,6 +168,36 @@ mod tests {
         ];
         for (p, s, t, want) in rows {
             assert_eq!(classify(p, *s, *t), *want, "{p} {s} {t:?}");
+        }
+    }
+
+    /// (P6-MIX-4, C-1214) A turn's error can come from a service of another family than the turn's
+    /// provider (a translated key, a size on another key): every family's names count whatever the
+    /// provider says, with no status too (an error inside a stream).
+    #[test]
+    fn every_familys_names_count_whatever_the_provider() {
+        for (name, want) in [
+            // OpenAI's family, LiteLLM's included.
+            ("insufficient_quota", Quota),
+            ("billing_hard_limit_reached", Quota),
+            ("budget_exceeded", Quota),
+            ("rate_limit_exceeded", RateLimited),
+            ("invalid_api_key", Auth),
+            ("server_error", Overloaded),
+            ("server_is_overloaded", Overloaded),
+            ("content_policy_violation", Refusal),
+            // Anthropic's.
+            ("billing_error", Quota),
+            ("rate_limit_error", RateLimited),
+            ("authentication_error", Auth),
+            ("overloaded_error", Overloaded),
+            // Neither's own: left to the status and to the adapter.
+            ("api_error", Other),
+            ("invalid_request_error", Other),
+        ] {
+            for provider in ["", "anthropic", "openai", "azure_openai", "litellm", "x"] {
+                assert_eq!(classify(provider, 0, Some(name)), want, "{provider} {name}");
+            }
         }
     }
 
