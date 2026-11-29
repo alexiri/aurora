@@ -1,0 +1,170 @@
+# P6-MIX-1: Model sizes from several keys — the API: `model_roles` v2 and its migration, resolution, prefixes and routes, readiness per level, the grouped listing, usage through the routes (phase 6, P6-MODELMIX, D-468, D-528, C-1207..C-1211, SEC-182)
+
+## Why
+The owner wants an agent's model sizes to come from different keys, for example Strongest from an Anthropic key and
+Everyday and Fastest from LiteLLM (`docs/tasks/P6-MODELMIX.md`, D-468). Each level names a granted key and a model; a
+router in the supervisor (P6-MIX-2) sends each request to its key. This brief builds everything the API decides: what
+is stored, what the turn uses, what readiness says, what the pickers list, and how usage is attributed. The API is the
+only place a key is chosen, so this is where the security of the feature lives.
+
+Read first:
+- `P6-MODELMIX.md` (all of it), D-468, **D-528** (all of it), D-303, D-304;
+- `API_CONTRACTS` **C-1207..C-1211** (all of them) and the section's words and limits paragraphs; C-876..C-879, C-883,
+  C-884, C-1026, C-1100;
+- `08 §Model selection`, `§Model readiness`, `§Model roles` (the new v2 paragraph);
+- `03 §Planned changes` › *`agents.model_roles` v2 and `turns.model_basis` routes*; `10 §Usage and metering` (*Per key*);
+- `12 §Model router` (what the supervisor does with your routes); `16` (`ModelChoice`);
+- `17` SEC-122, SEC-123, **SEC-182**; `18 §Model sizes from several keys`.
+
+## What you will find (checked 2026-11-29)
+- `ModelRoles` is `{ endpoint_id, large?, medium?, small? }` with `deny_unknown_fields`
+  (`services/aurora-api/src/domains/agents/dto.rs` ~108, `to_json`/`from_json`). `Agent.subagent_model` is a string
+  limited to `SUBAGENT_MODELS` (`agents/service.rs` ~68). Save-time checks are `check_roles` (`agents/service.rs` ~93,
+  called from `patch` ~540): hosted only, `model_id_ok`, the endpoint stamp (`model_role_endpoint_mismatch`),
+  `eff.model_allowed` and the static list.
+- Selection is `services/aurora-api/src/domains/hosted/model.rs`: `readiness_with` (~1208) loads `granted_llm_secrets`,
+  `model_prefs`, `model_role_prefs` and runs `keys_of` (sorted by `provider_preference`, `prefer_workspace_keys` ~906);
+  `select` (~1406) builds the choice with `choice` (~1372) from one key; `resolve_roles_with` (~617) applies the stamp
+  (line ~639) and the endpoint fallback, `role_not_served` (~669); `Selection::Chosen` carries `stored_roles`, which
+  `dispatch.rs` (~345) writes back through `hosted::set_model_roles`. `basis_of` (~1494) builds `turns.model_basis`;
+  `fold_usage` (~1527) and `usage_for_turn` (~1612) apply D-304 with one endpoint's allow-list.
+- Keys: `crates/aurora-db/src/repo/hosted.rs` `LlmCandidate` (~1223) and `granted_llm_secrets` (~1240, oldest first).
+  Endpoints are instance settings, not a table; `endpoint_id` is a slug. `KeyListing` (~447) is cached per (secret,
+  value_version) for `litellm` only; `GET /v1/secrets/{id}/models` (`secrets/service.rs` ~1135 `models()`) lists any
+  provider's models with the key.
+- Routes: `GET /agents/{agent}/model-readiness` (`hosted/routes.rs` ~698, `can_own`), `GET /agents/{agent}/models`
+  (~780, `ModelOptions`, one listing per endpoint from its first usable key). DTOs in `hosted/dto.rs`.
+- Usage arrives in `hosted/reports.rs` (`idle_events` ~445, `one_event` ~898, `result` ~1008); the ledger is
+  `crates/aurora-db/src/repo/usage.rs` `record_turn` (~20), keyed by `(…, provider, endpoint_id, model)` already.
+- The ready report's harness capabilities are stored per boot by `hosted::record_harness` (`reports.rs` ~94); that is
+  where you read `model_router`.
+- `ModelChoice` (`crates/aurora-protocol/src/runner.rs` ~388) has one `endpoint_id` and `base_url`; `ModelRoleIds` (~410);
+  `harness_model_roles` (~449): `claude-code`, `goose`, `opencode` map roles, `codex` and `pi` none.
+- The v1 CHECK is in `crates/aurora-db/migrations/20261201000245_agents_model_roles.sql`; the last migration on master
+  is `000298`, with `000299` (FIX-306) and `000300`..`000302` (P6-FRICTION) taken on branches.
+- The gateway honours `x-aurora-connection-id` for LLM keys already (`services/aurora-gateway/src/apps.rs` `pick`): you
+  change nothing there.
+
+## Scope
+
+### 1. Migration and `03`
+`crates/aurora-db/migrations/20261201000303_agents_model_roles_v2.sql`, exactly as `03 §Planned changes` says: the
+rewrite of v1 rows (the key the gateway would have injected: granted `kind = 'llm'`, same `llm_endpoint_id`, workspace
+scope first, then `created_at`, `id`; none → `null`), then the replaced `agents_model_roles_check`, the widened
+`agents_subagent_model_check` and the new `agents_subagent_level_check`. Check the next-free line in `docs/PROGRESS.md`
+first; if `000303` is taken, take the next free number and update PROGRESS, `03` and C-1207 in the same commit. Move the
+rows into `§agents` and `§turns` and regenerate the fixture (`python3 scripts/extract-schema.py`).
+
+### 2. Protocol (`aurora-protocol::runner`)
+`ModelChoice.routes`, `default_secret_id`, `subagent_model` (C-1208), all `Option` with `skip_serializing_if`, so an
+older supervisor ignores them. A `ModelRoute` type. Regenerate the JSON schemas the crate exports. P6-MIX-2 consumes
+them; you only send them.
+
+### 3. Save (C-1207)
+- `ModelRoles` v2 and `ModelLevel` in `agents/dto.rs`; `subagent_model` accepts `custom`. A v1 body is 422
+  `model_roles_invalid` (not a serde 400: read the body as a value first if `deny_unknown_fields` gets in the way).
+- Replace `check_roles` with a level check that calls the **same** usability function readiness uses (one function,
+  `key_reason`, never a copy): granted, usable, dialect, pattern, allow-list and static list of that key's endpoint, the
+  collision against the default key's known ids. Every 422 of C-1207 with its `field`.
+- The turn dialect is the dialect of the current default selection (readiness's `default`), or of the PATCH's new
+  default when the same PATCH changes the model.
+
+### 4. Resolution and routes (C-1208)
+- In `model.rs`: per level, the agent's level, else (sizes only) the endpoint role on the default key, else none. The drop
+  rule with its reasons; the stored value after the drop (and `subagent_model` back to `inherit`) through the existing
+  write-back in `dispatch.rs`.
+- Prefixes: one pure function `prefixes(keys_in_dispatch_order, default_known_ids) -> Map<secret_id, prefix>`, unit-tested
+  against C-1208's rules.
+- Routes: one per other key with a used level, `models` = its level models then its allowed listing (reuse the model
+  cache; extend it from `litellm` to the providers `secrets::models()` lists, keyed the same way), at most
+  `MODEL_ROUTES_MAX` / `MODEL_ROUTE_MODELS_MAX`. `base_url` and `client_env` exactly as `choice()` computes them for that
+  key's endpoint (factor `choice()` so both use it).
+- Sent only when the harness maps roles and the conversation's boot reported `model_router`; otherwise the other-key
+  levels are left out of the turn with the notice of C-1208 and nothing is dropped.
+- `harness.env` (the terminal, C-881/C-1015): default-key levels only.
+- `turns.model_basis` gains `routes` and `subagent`; `roles` hold harness ids.
+- The eval fingerprint (C-883, `evals/fingerprint.rs`) and the Models line (C-884, `hosted/home.rs` ~160–207) use harness
+  ids. The Models line is agent-facing: it names ids only, no key, endpoint, document, section or decision id (D-483).
+
+### 5. Readiness (C-1209)
+`RoleView` and `DefaultModel` gain the C-1209 fields; the `subagent` view; `roles_dropped_reasons`. The route and the
+dispatcher stay one function.
+
+### 6. The grouped listing (C-1210)
+`GET /v1/agents/{agent}/models/by-key` in `hosted/routes.rs`, `can_own`, OpenAPI (`utoipa`). Network reads (listings) run
+outside any transaction and concurrently per key with the existing timeout; a failed key is an `error` group.
+
+### 7. Usage (C-1211)
+Replace the single-endpoint allowed set in `fold_usage`/`usage_for_turn` with a per-key one built from the basis's
+routes; the longest-prefix rule; `by_model[]` `provider?`/`endpoint_id?`; `record_turn` takes each entry's own provider and
+endpoint. Idle-run usage through the same function.
+
+### 8. OpenAPI and the web types
+Regenerate `web/openapi.json` and `web/src/lib/api/schema.d.ts`. Make the `05` `models/by-key` row a normal catalogue row
+once it is in the OpenAPI document. **Keep the web building**: the existing Instructions tab writes v1 `model_roles`.
+Change only what the new types require, with no new UI (P6-MIX-3 builds the grouped pickers):
+`web/src/components/agents/instructions-tab.tsx` `rolesPatch` writes `{ <level>: { secret_id: <readiness default.secret_id>,
+model } }`, reading levels back by `model`; `model-readiness.tsx` and `evals/fingerprint-diff.ts` if their types moved;
+the fixtures that carry `model_roles` (`web/e2e/support/mock-api.ts`, `web/e2e/support/evals.ts`, and the vitest
+files that `rg -l "model_roles|subagent_model" web/tests` lists).
+
+## Not in this brief
+The router and the adapters (P6-MIX-2); the grouped pickers and readiness lines in the web (P6-MIX-3); translation and
+`hosted.model_translation` (P6-MIX-4); any gateway change (none is needed).
+
+## Tests that fail first
+Write each test before the code and see it fail. `18 §Model sizes from several keys` › **Save**, **Selection**,
+**Migration**, **Listing**, **Usage**, in `services/aurora-api/tests/it/model_levels.rs` (beside `model_roles.rs`) and
+`crates/aurora-db/tests/` for the migration. In particular, the SEC-182 proofs:
+- a level on a key that is not granted, was revoked, is disabled, belongs to another workspace or has an unverified origin
+  is refused at save and dropped at selection with its reason;
+- a claimed usage entry `other:<id>` for a prefix not in the basis, and one whose model is outside that key's allowed set,
+  are folded with `unverified_models`; a key renamed after the turn still maps by the stored prefix;
+- the migration takes the workspace key, then the oldest, and nulls a row with no key;
+- readiness equals the dispatcher's choice for a mixed agent; routes absent for `codex`, `pi` and a boot without
+  `model_router`.
+
+## Tests move with the change
+- Every test, fixture or snapshot that sees `ModelRoles`, `ModelChoice`, `ModelReadiness`, the eval fingerprint, the
+  Models line, the OpenAPI document or `schema.d.ts` is updated in the same commit. The existing `model_roles.rs` tests
+  move to the v2 shape and keep proving what they proved (the stamp test becomes the dialect test). Grep the IT JSON pins
+  (`rg -n '"model_roles"|"subagent_model"|"roles_dropped"' services/aurora-api/tests`) and the web fixtures above.
+- Never skip, loosen or delete a test.
+
+## Security review (before merge)
+Security review with an Opus reviewer before merge, against SEC-182 (1), (3), (4). The checklist:
+- One usability function serves save, selection, readiness and the listing; no route chooses a key another way.
+- A level can name only a granted, usable key; nothing from the request or the sandbox adds a route.
+- Usage maps only through the stored basis; provider and endpoint never come from the harness; the allowed set is per key.
+- Prefixes and harness ids match their patterns before they leave the API.
+- The migration picks the key the gateway would have injected and never one of another agent, workspace or org.
+- The listing route is `can_own` and lists only the agent's own granted keys.
+
+## Placement
+- **First of the four**, size **L**. One Sonnet lane (`rust-developer`).
+- **Depends on**: this spec batch merged. The owner moved P6-MODELMIX ahead of P6-WARMPOOL (D-528(a)).
+- **Owns**: migration `000303` and its `03` rows; `aurora-protocol::runner` (`ModelChoice` additions) and its schemas;
+  `services/aurora-api/src/domains/{hosted/model.rs, hosted/dispatch.rs, hosted/reports.rs (usage), hosted/routes.rs,
+  hosted/dto.rs, hosted/home.rs (Models line), agents/**, evals/fingerprint.rs}`; `crates/aurora-db/src/repo/{hosted.rs,
+  usage.rs}`; `aurora-core::limits` (`MODEL_*` of C-1207..C-1211) and their `02` rows (constants only P6-MIX-2 reads go in
+  `scripts/guards/limits-gaps.allow` as `unread`); OpenAPI and `schema.d.ts`; the minimal web type edits of item 8;
+  `docs/tests/security-coverage.md` row for SEC-182 (status partial).
+- Do not run beside another lane that edits `hosted/model.rs`, `hosted/dispatch.rs` or `aurora-protocol::runner`.
+- P6-MIX-2 and P6-MIX-3 start after it merges, side by side.
+- **Lane gates** (D-491, owner 2026-11-27): `scripts/dev/test.sh <lane> rust -p aurora-api` filtered to `model_levels`,
+  `model_roles`, `usage`, `evals`, `home`, `openapi`; `-p aurora-db` filtered to the migration and schema tests;
+  `-p aurora-protocol`; `scripts/dev/test.sh <lane> web vitest` for the files you touched; `cargo fmt --check` and crate
+  clippy through `scripts/dev/heavy.sh`; `python3 scripts/extract-schema.py --check`, `bash scripts/guards/run-all.sh`,
+  the OpenAPI check. CI is the full gate. Use your own test Postgres through `test.sh`: never `:55432`, never the
+  `aurora-dev` stack.
+
+## Numbers
+- D-468, D-528; amends D-303, D-304's allowed set.
+- C-1207..C-1211 (amends C-876..C-879, C-883, C-884, C-1026).
+- SEC-182 (1), (3), (4).
+- Migration `20261201000303`.
+
+## Completion report
+(lane: the migration number as placed; the usability function every path calls; how the model cache was extended beyond
+`litellm`; the prefix function and its tests; the test names proving SEC-182 (1), (3), (4); the web files changed for the
+types; anything in C-1207..C-1211 that differs as built, amended in place under "As built".)

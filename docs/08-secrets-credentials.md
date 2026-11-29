@@ -696,6 +696,10 @@ one. Like all credentials, LLM secrets are used only when granted.
   injects per host, so nothing in the sandbox can move a turn to another endpoint or key. Model roles
   (§Model roles) name the other models on the same endpoint. The dashboard calls this field "Default
   model". The API field names do not change.
+  (phase 6, P6-MODELMIX, D-468, D-528, C-1208) The key this selection chose is the turn's **default key**. A
+  model level may name another granted key (§Model roles); its requests then go through the conversation's
+  model router (`12 §Model router`), whose route table the API computes for each turn. The keys are still
+  chosen only by the API and added only by the gateway.
 - Only **usable** keys count: granted, `active`, admitted by governance, and
   (where the endpoint has a key-origin rule) with a verified origin that still
   matches the effective rule (§11).
@@ -789,6 +793,11 @@ Admin › LLM endpoints.
   not contain the role's model; it is still used). It also gives `roles_dropped`, and `subagent_warning = subagent_role_unset`
   when the subagent default names a role that resolves to nothing on a non-`anthropic` endpoint.
   Warnings never fail a turn.
+- (phase 6, P6-MODELMIX, C-1209) **Readiness per level.** Each level reports its own key (`secret_id`,
+  `key_name`, `endpoint_id`, `provider`, `default_key`) and the id the harness sees; `role_not_served` is judged
+  against that key's listing, and a dropped level says why (`not_granted`, `dialect`, `not_allowed` or the key's
+  reason). `default` names the default key. (P6-MIX-4, C-1214) A key reached only through translation is
+  `translated`, and so is every level and default on it (a warning, never a failure).
 
 #### Model roles (phase 5, P5-MODELS-1, D-302, D-303)
 
@@ -796,6 +805,27 @@ A **role** names a model on the **same endpoint** as the turn's default model. T
 `medium` and `small`, and the names are harness-neutral (D-302(b)). Each adapter maps the roles to its
 harness's own aliases (`12 §Harness interface`). Roles never name another endpoint, because a harness
 process has one base URL.
+
+(phase 6, P6-MODELMIX, D-468, D-528, C-1207..C-1211; amends D-303) **A level names a key and a model; one
+router per conversation.** The agent's levels (`large`, `medium`, `small`, and `subagent` when
+`subagent_model = custom`) are `agents.model_roles` v2 = `{ <level>?: { secret_id, model } }`: a granted LLM key
+of the agent and one of that key's models, on any endpoint whose dialect is the turn dialect. This replaces the
+stamped `{ endpoint_id, … }` of source 1 below; sources 2 and 3 are unchanged, and the operator's endpoint roles
+stay single-endpoint (D-468(e2)).
+
+- **Ids.** A model of the default key keeps its real id. A model of another key is `<prefix>:<real id>` for the
+  harness, where `<prefix>` is a slug of the key's name, unique among the turn's routes (C-1208). The router looks
+  the whole id up in the turn's table and never splits it on `:`; an id it does not know goes to the default key,
+  and the gateway's allow-list still decides (D-468(e)). Usage and the request log store real ids only.
+- **Drop rule.** A level is dropped, with one notice, never re-pointed, when its key is no longer granted or
+  usable, its endpoint no longer serves the turn dialect, or its model is no longer allowed on that endpoint.
+  Renaming a key changes its prefix from the next turn; nothing stored changes.
+- **Reach.** Nothing becomes reachable that was not: both keys are granted, and code in the sandbox could already
+  send a request to either with `x-aurora-connection-id` (`06` step 6). The gateway is unchanged and checks every
+  routed request like any other (SEC-182).
+- **Translation** (Part 2, P6-MIX-4, C-1214). A key whose endpoint speaks none of the harness's dialects can serve
+  a level, or the default, through translation in the router. This amends §Wire formats and harness reach only on
+  the sandbox side: **the gateway still never translates and never reads a response body**.
 
 - **Sources.** For each role, the most specific usable source wins:
   1. **The agent.** `agents.model_roles` = `{ endpoint_id, large?, medium?, small? }`. It is stamped with
@@ -818,7 +848,9 @@ process has one base URL.
 - **Subagent default.** `agents.subagent_model` is one of `inherit` (the default), `large`, `medium` or
   `small`. It becomes `ModelChoice.subagent_role` when it names a role that resolved, or any role on an
   `anthropic` endpoint. Otherwise it is omitted, with `subagent_warning`. The harness uses it for
-  subagents whose definition names no model (`12 §Adapter claude-code`).
+  subagents whose definition names no model (`12 §Adapter claude-code`). (phase 6, P6-MODELMIX, D-528(c))
+  `custom` uses the agent's `subagent` level, a key and a model of its own, sent as `ModelChoice.subagent_model`
+  (a harness id); when that level is dropped the value becomes `inherit`.
 - **Model metadata.** `llm.endpoints[].model_info` = `{ "<model id>": { context_window?, capabilities? }
   }`, at most `MODEL_INFO_MAX` entries. It describes models the harness cannot recognise by id, such as a
   GLM model behind LiteLLM. `capabilities` ⊆ `effort`, `thinking`, `adaptive_thinking`,

@@ -1207,6 +1207,50 @@ Every database test takes its database from `aurora_testkit::TestDb`.)
   counts), the organization's sharing switch, the settings fold, the known-issue section; report text with `<script>`,
   Markdown and a link renders as text; both dashboards, both themes, 390 px, axe clean.
 
+### Model sizes from several keys (phase 6, P6-MODELMIX, P6-MIX-1..4, D-468, D-528, C-1207..C-1214, SEC-182)
+(Where it lives: `services/aurora-api/tests/it/model_levels.rs` (save, selection, readiness, listing, usage) beside the
+existing `model_roles.rs`; `crates/aurora-db/tests/` the v2 migration; `services/aurora-supervisor/src/router/` unit tests
+and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipeline.rs` for the LLM connection header;
+`web/tests/model-levels.test.tsx` and the mocked Playwright journey.)
+- **Save** (C-1207): every 422 of C-1207 with its `field`; a level on the default key and one on another key in one PATCH;
+  `custom` with and without a `subagent` level, in one PATCH and in two; null clears and turns `custom` into `inherit`; a
+  v1 body is `model_roles_invalid`; the harness's lack of roles does not refuse a save.
+- **Selection** (C-1208): resolution order (agent level, endpoint role on the default key, none); prefixes (slug, the
+  32-character cut, `key` for an empty slug, `-2` for a repeat, a collision with a default-key id); each drop reason with
+  one notice and the stored value rewritten; a level on a Bedrock or Vertex default refused and dropped; routes absent for
+  `codex` and `pi`, and for a boot without `model_router` (the levels left out with the restart notice, nothing dropped);
+  `harness.env` carries only default-key levels; readiness (C-1209) equals the dispatcher's choice; the eval
+  fingerprint and the Models line show harness ids.
+- **Migration** (`20261201000303`): a v1 row with a workspace and an organization key on its endpoint takes the workspace
+  key; one with two organization keys takes the oldest; one with none becomes null; the new CHECKs refuse each malformed
+  v2 shape and a `custom` without a `subagent` level.
+- **Listing** (C-1210): the default key first, only keys that serve the turn dialect, allowed models only, the harness ids,
+  a failed listing as `error` beside working groups, `dialect: null` with no default.
+- **Usage** (C-1211, SEC-182 (3)): a prefixed entry stored with the real id and its key's provider and endpoint in
+  `turns.usage` and `usage_daily`; an unknown prefix and a model outside the key's allowed set folded with
+  `unverified_models`; a key renamed after the turn still maps by the stored basis; idle-run usage the same.
+- **Router** (C-1212, SEC-182 (2), (4)): the whole-id lookup (an id that contains `:` but is not in the table goes to the
+  default), the `model` rewrite with every other member byte-identical, a duplicate `model` (400), 413 before any upstream
+  contact, the connection header set and a client one removed, the response's model field restored only on routed
+  requests (JSON and each dialect's SSE event), a long SSE line untouched, keep-alive across two requests, a cancelled
+  client cancelling the upstream, the table swapped at `turn.deliver`, no body or header value in a TRACE capture.
+- **Adapters** (C-1213): golden configs for `claude-code`, `goose` and `opencode` with a router (the base URL, harness ids,
+  `CLAUDE_CODE_SUBAGENT_MODEL` with a harness id, an `anthropic` default with a router), and unchanged goldens without one.
+- **Conformance** (`12 §Harness interface`, router cases): each adapter that maps roles against two mock upstreams.
+  **Live** (env-gated `AURORA_LIVE_MODELMIX=1`, a LiteLLM key and an Anthropic key): Large from one key, Medium and Small
+  from the other, a subagent and background requests; `request_log.llm_model` holds real ids and each request's
+  connection is its level's key.
+- **Gateway** (SEC-182 (2)): two LLM keys on one host, `x-aurora-connection-id` picks each and is not forwarded; an
+  ungranted id is 404 `connection_not_found`.
+- **Translation** (P6-MIX-4, C-1214): request, buffered response and stream goldens for each of the six (source, target)
+  pairs; an upstream 429 `insufficient_quota` body from an OpenAI target classified `provider_quota` by `claude-code`;
+  `count_tokens` answered 404 and Claude Code going on; `GET /v1/models` reshaped; the setting off makes the key
+  `no_shared_dialect` and drops its levels; translated keys after native ones; readiness and the listing say
+  `translated`; conformance per (harness, target) pair, live where a key exists.
+- **Dashboard** (P6-MIX-3): the grouped selects, "<key name> · <model>", the default key marked, a failed group, the
+  fourth select for "A model of its own…", each 422 at its size, the readiness lines and reasons, both themes, 390 px,
+  axe clean.
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on

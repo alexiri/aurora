@@ -2078,6 +2078,22 @@ structure for every level". Members don't see Manage, D-508(e).)
     (`GET /v1/harnesses` `model_roles = []`), the group is replaced by the note "Not used by Codex".
     Saving roles stamps the current default endpoint, and a dropped role shows the drop notice. Built
     with the shared `Field`, `Select` and `Notice` primitives only.
+    (phase 6, P6-MODELMIX, P6-MIX-3, D-468, D-528, C-1207, C-1210) **Model sizes from several keys.** The
+    sizes are labelled Strongest model, Everyday model and Fastest model (D-426), in Instructions ›
+    Advanced (Expert, D-406). Each size's select lists, from `GET /v1/agents/{a}/models/by-key`, the models
+    of every usable key that serves the agent's program, **grouped by key** (`<optgroup>` per key, its name
+    as the label, the default key first and marked "(default key)"), plus "Use the endpoint's setting
+    (<model> | none)" as before. An option of another key reads "<key name> · <model>"; the value saved
+    is `{ secret_id, model }`. A group whose listing failed shows one disabled option "Couldn't list this
+    key's models". **Subagents use** gains "A model of its own…", which shows a fourth select of the same
+    grouped list (the `subagent` level, `subagent_model = custom`). The default model select is unchanged.
+    Under a size whose key is not the default key, a quiet line says "Sent through this agent's computer
+    to <key name>." (P6-MIX-4) A key reached only through translation is listed after the others, its
+    options marked "(translated)", with the inline `Notice` "Translated between AI formats. Some features,
+    such as prompt caching, are lost, which can cost more." The 422s of C-1207 show at the size they
+    name. Access › Model readiness names each size's key ("Strongest model: claude-opus-4-5 from the
+    key personal"), the default key, a dropped size's reason in words and the `translated` warning. No
+    new primitive; both themes; no horizontal scroll at 390 px (the select may wrap its label).
   - **Access** — (phase 4, P4-GRANTS) for an app whose manifest is `custom_only` the grant
     form has no "Full access" option, shows "This app only supports custom access: choose
     the tools the agent may use" and starts with every tool on *block*; an app with

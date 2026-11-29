@@ -1,7 +1,10 @@
-# P6-MODELMIX: An agent's model sizes from more than one key — **proposal, spec batch (Opus) later — phase 6**
+# P6-MODELMIX: An agent's model sizes from more than one key — **specified 2026-11-29 — phase 6**
 
-> **Status: proposal (2026-11-22).** No D-, C-, SEC- or migration numbers are taken (the spec batch takes
-> them from PROGRESS's next-free note).
+> **Status: specified (2026-11-29).** The owner started it ahead of P6-WARMPOOL (D-528(a)). The spec batch is
+> `08 §Model roles`, `12 §Model router`, C-1207..C-1214, SEC-182, migration `20261201000303`, D-528, and the briefs
+> **P6-MIX-1** (API) → **P6-MIX-2** (router and adapters) ∥ **P6-MIX-3** (web) → **P6-MIX-4** (translation). Where
+> the spec batch differs from this proposal (the subagent level, the router only when needed, the crate's 0.4.0
+> API, translation on by default), D-528 says so; the text below is kept as the owner accepted it.
 >
 > **Owner answers, 2026-11-22 (D-468):** the recommendations of Q-P6-MIX-1..10 are all accepted as
 > written in the table below. No question is open.

@@ -1479,7 +1479,7 @@ Rule: `24-apps-for-agents.md` (normative), `09 §2`, `§3.4 agent`, `§6`, `§9`
 Rule: `08 §Model selection`, `§Model roles`, `§Model readiness`, *Error classification and usage*, `§11.5`; `10 §Agents`, `§Agent instructions`, `§Usage and metering`, `§Evals`; `12 §Harness interface`, `§Adapter claude-code`, `§Adapter codex`; `16` (`ModelChoice`); `03` (`agents`, `turns.usage`, `request_log`); `05` (agent route, `/v1/harnesses`, readiness); `15` (`llm.endpoints[]`); `14` (Instructions, Access › Model readiness, Admin › LLM endpoints, Activity); `02 §Limits`; `17` (SEC-122, SEC-123); `18 §Model roles and usage per model`. Reserved numbers C-875..C-889 (C-875..C-884 used). Everything is additive: an agent and an endpoint without roles, and a harness without a per-model report, behave exactly as before, except that `claude-code` usage now includes subagent tokens.
 
 - C-875 **Endpoint entry keys** (P5-MODELS-1, D-303; extends C-800). Every provider's entry accepts `model_roles: { large?: string, medium?: string, small?: string }` and `model_info: { [model_id]: { context_window?: u32 (1 000..10 000 000), capabilities?: ("effort"|"thinking"|"adaptive_thinking"|"interleaved_thinking")[] } }` (≤ `MODEL_INFO_MAX`). It accepts them in TOML and as the same JSON in the settings value `llm.endpoints` (C-779). Ids match `MODEL_ID_PATTERN` = `^[A-Za-z0-9._:/@-]{1,200}$`. A role must be on the entry's `allowed_models` when that is set, and on `models` when the list is static. Anything else refuses startup or the settings write with `value_invalid` and `details: { key }` (D-248(c)). The `llm` settings section returns both keys like the rest of the entry.
-- C-876 **Agent fields** (P5-MODELS-1; `GET`/`PATCH /v1/agents/{agent}`, hosted agents). The response gains `model_roles: { endpoint_id: string, large: string|null, medium: string|null, small: string|null } | null` and `subagent_model: "inherit"|"large"|"medium"|"small"` (default `"inherit"`). In a PATCH, `model_roles` is either null, which clears it, or an object with `endpoint_id` and any subset of the roles, which replaces the object. A role that is null or absent is unset. The permission is that of `model`. Errors: 422 `model_id_invalid` `{ field }`; 422 `llm_model_not_allowed` `{ field, model, allowed_models }`; 422 `model_role_endpoint_mismatch` `{ endpoint_id, default_endpoint_id }` when `endpoint_id` is not the endpoint of the agent's current default selection (C-500 `default.endpoint_id`). Changing either field is audited with the agent's other settings and is a render-input change (session released while idle).
+- C-876 **Agent fields** (P5-MODELS-1; `GET`/`PATCH /v1/agents/{agent}`, hosted agents). The response gains `model_roles: { endpoint_id: string, large: string|null, medium: string|null, small: string|null } | null` and `subagent_model: "inherit"|"large"|"medium"|"small"` (default `"inherit"`). In a PATCH, `model_roles` is either null, which clears it, or an object with `endpoint_id` and any subset of the roles, which replaces the object. A role that is null or absent is unset. The permission is that of `model`. Errors: 422 `model_id_invalid` `{ field }`; 422 `llm_model_not_allowed` `{ field, model, allowed_models }`; 422 `model_role_endpoint_mismatch` `{ endpoint_id, default_endpoint_id }` when `endpoint_id` is not the endpoint of the agent's current default selection (C-500 `default.endpoint_id`). Changing either field is audited with the agent's other settings and is a render-input change (session released while idle). (phase 6, P6-MODELMIX) The v2 shape of C-1207 replaces this one: a level names a key and a model, `subagent_model` gains `custom`, and `model_role_endpoint_mismatch` is withdrawn.
 - C-877 **`ModelChoice` additions and `claude-code` mapping** (P5-MODELS-1; `16`). `roles?: { large?: string, medium?: string, small?: string }` holds only resolved roles; `subagent_role?: "large"|"medium"|"small"`; `model_meta?: [{ model: string, context_window?: u32, capabilities?: string[] }]` covers the default and resolved roles only. The `claude-code` environment:
   - `ANTHROPIC_DEFAULT_OPUS_MODEL` ← `roles.large`, `ANTHROPIC_DEFAULT_SONNET_MODEL` ← `roles.medium`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` ← `roles.small`;
   - `CLAUDE_CODE_SUBAGENT_MODEL` ← `opus`|`sonnet`|`haiku` for `subagent_role`;
@@ -1487,8 +1487,9 @@ Rule: `08 §Model selection`, `§Model roles`, `§Model readiness`, *Error class
   - `CLAUDE_CODE_MAX_CONTEXT_TOKENS` ← the default model's `context_window`.
 
   The names are pinned with the CLI version and verified by the live suite. A per-alias context variable is used only if the pinned version has one. The supervisor re-validates every value (SEC-122). `HarnessCapabilities.model_roles`: `claude-code` declares `["large","medium","small"]`, while `codex` and `fake` declare `[]`.
-- C-878 **Readiness** (P5-MODELS-1; extends C-500). `default` (when non-null) gains `roles: { large: RoleView, medium: RoleView, small: RoleView }`, `RoleView = { model_id: string|null, source: "agent"|"endpoint"|"none", warning: null|"role_unset"|"role_not_allowed" }`. It also gains `roles_dropped: string[]` (roles dropped for the next turn), `subagent_model` and `subagent_warning: null|"subagent_role_unset"`. Same function as the dispatcher.
-- C-879 **Usage per model** (P5-MODELS-2, D-304). `HarnessEvent::Done { usage }` and the `usage` of `turn.result` (`16`) gain `by_model: [{ model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens }]`. The API stores `turns.usage` = totals (the sum of the kept entries) + `provider`, `endpoint_id` (from `ModelChoice`) + `model` (the default) + `by_model` + `unverified_models?: true`. The trust rule of `08` applies: the allowed set is the default, the resolved roles and the effective allow-list (or any pattern-valid id when no allow-list applies), and the rest is folded into the default's entry, with at most `USAGE_BY_MODEL_MAX` entries. Turn views that already return `usage` return the new fields. The workspace usage route's `by_model` (D-260(g)) sums `by_model` entries per `(provider, endpoint_id, model)`, and a turn without `by_model` counts under `model`.
+  (phase 6, P6-MODELMIX, C-1208, C-1213) `roles` now hold harness ids, `routes`, `default_secret_id` and `subagent_model` are added, and with a router the base URL is the router's.
+- C-878 **Readiness** (P5-MODELS-1; extends C-500). `default` (when non-null) gains `roles: { large: RoleView, medium: RoleView, small: RoleView }`, `RoleView = { model_id: string|null, source: "agent"|"endpoint"|"none", warning: null|"role_unset"|"role_not_allowed" }`. It also gains `roles_dropped: string[]` (roles dropped for the next turn), `subagent_model` and `subagent_warning: null|"subagent_role_unset"`. Same function as the dispatcher. (phase 6, P6-MODELMIX) C-1209 adds the key of each level and the `subagent` level.
+- C-879 **Usage per model** (P5-MODELS-2, D-304). `HarnessEvent::Done { usage }` and the `usage` of `turn.result` (`16`) gain `by_model: [{ model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens }]`. The API stores `turns.usage` = totals (the sum of the kept entries) + `provider`, `endpoint_id` (from `ModelChoice`) + `model` (the default) + `by_model` + `unverified_models?: true`. The trust rule of `08` applies: the allowed set is the default, the resolved roles and the effective allow-list (or any pattern-valid id when no allow-list applies), and the rest is folded into the default's entry, with at most `USAGE_BY_MODEL_MAX` entries. Turn views that already return `usage` return the new fields. The workspace usage route's `by_model` (D-260(g)) sums `by_model` entries per `(provider, endpoint_id, model)`, and a turn without `by_model` counts under `model`. (phase 6, P6-MODELMIX) C-1211: an entry of another key's model carries that key's `provider` and `endpoint_id`, mapped through the turn's stored routes; the allowed set is per key.
 - C-880 **`request_log.llm_model`** (P5-MODELS-2). It is a new nullable column on the partitioned parent, inherited by every partition. The migration takes the next free number when placed. The gateway fills it for every request with an injected key on a governed LLM endpoint, using `model_from_request` (`Some(id)`; null for `None`/`Unknown`; never a refusal without an allow-list). Request-log rows in `GET /v1/workspaces/{ws}/activity` and the other request-log reads gain `llm_model: string|null`.
 - C-881 **Terminal models** (P5-MODELS-1; amends C-750 (4)). `TerminalModel.choice` carries the C-877 additions. The `claude-code` section of `harness.env` sets the same variables as a turn, with every value single-quoted (SEC-122).
 - C-882 **`GET /v1/harnesses`** (P5-MODELS-1; extends C-420). `HarnessView` gains `model_roles: string[]`.
@@ -3628,6 +3629,185 @@ Rule: `11 §Homes`, `16 §W5`, `17` (SEC-180). Migration `20261201000299`.
     the agent's harness.
   - A queued turn past its deadline while that holds fails as `runner_unavailable` with a message that starts "Waiting for its
     computer to come back". A `failed` sandbox with another failure code keeps its own reason.
+
+### Phase 6 — P6-MODELMIX (an agent's model sizes from more than one key; D-468, D-528, SEC-182)
+
+Rule: `08 §Model selection`, `§Model readiness`, `§Model roles`; `12 §Model router`, the adapters' *Models* items,
+`§Harness interface` (conformance); `03` (`agents.model_roles` v2, `turns.model_basis`; migration `20261201000303`); `05`
+(agent routes); `10 §Usage and metering`; `14` (Instructions, Access › Model readiness); `16` (`ModelChoice`); `17`
+SEC-182; `18 §Model sizes from several keys`. Briefs P6-MIX-1 (API), P6-MIX-2 (router and adapters), P6-MIX-3 (web),
+P6-MIX-4 (translation, Part 2). Reserved numbers C-1207..C-1214 (all used). An agent whose levels all use its default key,
+and a harness without roles, behave exactly as before: no router, real ids, today's base URL.
+
+Words: a **level** is one of `large`, `medium`, `small` (the dashboard's Strongest, Everyday and Fastest model, D-426) or
+`subagent`. The **default key** is the key the default selection chose (`turns.model_basis.key_id`, C-1100). The **turn
+dialect** is the dialect that selection uses with the harness (`12 §Harness selection`). A **harness id** is the model id
+the harness sees: the real id for a model of the default key, `<prefix>:<real id>` for a model of any other key.
+
+Limits (constants in `aurora-core::limits`, rows in `02 §Limits` added by the lane that reads them):
+`MODEL_LEVEL_PREFIX_MAX` 32 characters, `MODEL_ROUTES_MAX` 4 (other keys per turn; one per level at most),
+`MODEL_ROUTE_MODELS_MAX` 500 (ids per route), `MODEL_ROUTER_BODY_MAX` 32 MiB (a request body the router reads),
+`MODEL_ROUTER_SSE_LINE_MAX` 1 MiB (a stream line the router may edit), `MODEL_KEY_GROUPS_MAX` 20 (keys in the grouped
+listing).
+
+- C-1207 **Agent model levels v2** (P6-MIX-1; amends C-876; D-468(b), D-528(b), (c)). `GET`/`PATCH /v1/agents/{agent}`
+  (hosted agents):
+  - `model_roles: { large: ModelLevel|null, medium: ModelLevel|null, small: ModelLevel|null, subagent: ModelLevel|null } |
+    null`, `ModelLevel = { secret_id: uuid, model: string }`; `model` is the real model id, never a prefixed one.
+  - `subagent_model: "inherit"|"large"|"medium"|"small"|"custom"`. `custom` means "the `subagent` level", and is valid
+    exactly when `model_roles.subagent` is set.
+  - In a PATCH, `model_roles` null clears every level (and a `custom` `subagent_model` becomes `inherit`); an object
+    replaces the levels, a level that is null or absent is unset. Both fields may change in one PATCH; the result is
+    validated: `custom` without a `subagent` level, or a `subagent` level with another `subagent_model`, is 422
+    `subagent_model_needs_level`.
+  - Each set level is checked at save, `field` = `model_roles.<level>`:
+    - 422 `model_level_key_unusable` `{ field, secret_id, reason }` when the key is not an LLM key granted to this agent
+      (`reason: "not_granted"`) or is not usable now (`reason` = its readiness reason, `08 §Model readiness`);
+    - 422 `model_level_dialect_mismatch` `{ field, secret_id, dialect }` when the key's endpoint does not serve the turn
+      dialect (P6-MIX-4: unless C-1214 translation applies);
+    - 422 `model_id_invalid` `{ field }`; 422 `llm_model_not_allowed` `{ field, model, allowed_models }` against that
+      key's endpoint (allow-list and static `models`);
+    - 422 `model_level_id_collision` `{ field, harness_model_id }` when the level's harness id equals a model id the
+      default key is known to serve (its default model, a level on it, its listing or static list).
+  - A v1 body (an `endpoint_id` member, or a level given as a string) is 422 `model_roles_invalid` ("Model sizes now name
+    a key and a model."). `model_role_endpoint_mismatch` is withdrawn.
+  - Permission, audit and render-input rules are C-876's. Stored as `agents.model_roles` v2 (`03`).
+- C-1208 **Resolution, prefixes and `ModelChoice.routes`** (P6-MIX-1 builds, P6-MIX-2 reads; amends C-877, C-883, C-884,
+  `16`; D-468(c)–(e), D-528(d), (e), (h), (i), (k)). One function, the dispatcher's and readiness's:
+  - **A level** set on the agent is used (source `agent`) while its key is granted and usable, its endpoint serves the
+    turn dialect and the model is allowed there. Otherwise it is **dropped**: removed from the stored value, one notice on
+    the next turn names it, never re-pointed (the override rule). An unset `large`/`medium`/`small` falls back to the
+    default endpoint's role (source `endpoint`, on the default key), then to none, as before. The `subagent` level has
+    no fallback: when it is dropped `subagent_model` becomes `inherit`.
+  - **Prefix**: per other key used by a level, a slug of the key's `name`: lower-case ASCII, every run of other
+    characters one `-`, trimmed of `-`, cut to `MODEL_LEVEL_PREFIX_MAX` (and trimmed again), `key` when empty. Keys in
+    the dispatcher's order; a repeated slug gets `-2`, `-3`, … (the base cut to fit). A prefixed id that equals a model id
+    the default key is known to serve gets the next suffix (the save-time 422 is the first guard). Every prefix matches
+    `^[a-z0-9-]{1,32}$` and every harness id `MODEL_ID_PATTERN`; a level whose harness id would not fit is dropped as not
+    allowed.
+  - **`ModelChoice`** gains `routes?: [{ prefix, secret_id, endpoint_id, provider, base_url, dialect, client_env,
+    models: [string] }]` (one per other key, at most `MODEL_ROUTES_MAX`; `models` = the real ids of that key's levels
+    first, then the key's allowed listing from the model cache, at most `MODEL_ROUTE_MODELS_MAX`; `base_url` and
+    `client_env` as the key's endpoint gives them to the harness, placeholders only), `default_secret_id?: uuid` (present
+    whenever `routes` is) and `subagent_model?: string` (the harness id of the `subagent` level; never together with
+    `subagent_role`). `roles` hold harness ids; `model_meta` entries are keyed by harness id, each from its own key's
+    endpoint `model_info`.
+  - **When routes are sent**: only when the harness maps roles (`harness_model_roles`, C-882) and the conversation's
+    sandbox boot reported the capability `model_router` in `SupervisorReady.harness.capabilities`. Otherwise the levels
+    on other keys, and a `subagent` level on another key, are left out of that turn (not dropped; the notice says "<Level>
+    needs a newer agent computer; it starts on the next restart.") and the turn runs with the rest. A default on
+    `anthropic_bedrock` or `anthropic_vertex` (the model is in the path) never gets routes; levels on other keys are
+    then refused at save (`model_level_dialect_mismatch`) and dropped at selection.
+  - **Terminal** (C-881, C-1015): `harness.env` carries only the levels on the default key.
+  - **`turns.model_basis`** gains `routes: [{ prefix, secret_id, endpoint_id, provider }]` and `subagent?: string`;
+    `roles` hold harness ids. Usage (C-1211) reads only this.
+  - **Eval fingerprint** (C-883): `model_roles` values are harness ids and gain `subagent: string|null`.
+  - **Instructions fragment** (C-884): the Models line names the harness ids (a model of another key is written
+    exactly as the harness must ask for it). It names no key, endpoint or document.
+- C-1209 **Readiness per level** (P6-MIX-1; amends C-878, C-1026). `GET /v1/agents/{agent}/model-readiness`:
+  - `default` gains `secret_id` and `key_name` (the default key).
+  - `RoleView` gains `harness_model_id: string|null`, `secret_id: uuid|null`, `key_name: string|null`, `endpoint_id:
+    string|null`, `provider: string|null` and `default_key: boolean` (all null/false when `model_id` is null).
+    `role_not_served` is judged against the level's own key's listing; `role_unset` and `role_not_allowed` as before.
+  - `default.roles` gains `subagent: RoleView` (source `agent` when `subagent_model` is `custom`, else `none`).
+  - `roles_dropped` may hold `subagent`; `roles_dropped_reasons: { [level]: "not_granted"|"dialect"|"not_allowed"|<key
+    reason> }` says why.
+  - Same function as the dispatcher, so the view equals the next turn's choice (the router capability aside, which is a
+    property of a running computer).
+- C-1210 **`GET /v1/agents/{agent}/models/by-key`** (P6-MIX-1; D-468, *Dashboard*). `can_own`. 200 `{ dialect: string|null,
+  groups: [ModelKeyGroup] }`, `ModelKeyGroup = { secret_id, key_name, scope: "organization"|"workspace", endpoint_id,
+  provider, default_key: boolean, prefix: string|null, translated: boolean, items: [{ model_id, harness_model_id,
+  display_name: string|null }], error: null|"llm_key_invalid"|"llm_endpoint_unreachable" }`.
+  - `dialect` is the turn dialect of the current default selection; null when no default resolves, and `groups` is then
+    empty.
+  - Groups: the default key first, then every other usable granted key whose endpoint serves `dialect`, in the
+    dispatcher's order, at most `MODEL_KEY_GROUPS_MAX`. `translated` is false until P6-MIX-4 (C-1214).
+  - Items: allowed models only, from the key's own listing (the model cache, the static-list fallback of `08`), at most
+    `MODEL_ROUTE_MODELS_MAX` per group; `prefix` and `harness_model_id` as the next turn would compute them (null prefix
+    on the default key). A listing that fails gives `error` and no items; the other groups are unaffected.
+  - 404 for an agent the caller cannot see; 422 `not_hosted` for a BYO agent. `GET /v1/agents/{agent}/models` (the
+    default model's picker) is unchanged.
+- C-1211 **Usage through the turn's routes** (P6-MIX-1; amends C-879, C-1001; D-468, *Usage*, D-304). For each
+  `by_model` entry the API reads the turn's `model_basis`, never the harness's claims:
+  - an id `<p>:<rest>` where `p` is a prefix of the basis's `routes` (the longest matching prefix first) is that route's:
+    `rest` must be pattern-valid and in that key's allowed set (its levels, and its endpoint's effective allow-list, or
+    any pattern-valid id when none applies); it is stored with `model = rest` and the route's `provider` and
+    `endpoint_id`;
+  - any other id is the default key's, under D-304's rule unchanged;
+  - an entry outside its key's allowed set is folded into the default model's entry with `unverified_models`, as before.
+  - `turns.usage.by_model[]` gains `provider?` and `endpoint_id?`, present only when they differ from the turn's
+    top-level ones; `model` is always a real id. The `usage_daily` ledger adds each entry under its own `(provider,
+    endpoint_id, model)`; the usage routes need no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
+    turn's basis.
+- C-1212 **The model router** (P6-MIX-2; `12 §Model router`; D-468(a), (f), D-528(d)–(g), (j)).
+  - **Lifetime.** The supervisor starts one router per conversation session when `ModelChoice.routes` is non-empty
+    (P6-MIX-4: or the default is translated), on `127.0.0.1:<ephemeral port>`, plain HTTP/1.1 with keep-alive, beside
+    the session's proxy port and dropped with it. Its table is replaced at every `turn.deliver`, before the session gets
+    the turn. Every adapter whose harness maps roles reports `model_router` in its ready capabilities (P6-MIX-4: every
+    adapter).
+  - **Per request.** The body is read whole up to `MODEL_ROUTER_BODY_MAX` (larger: 413). A JSON object with one
+    top-level string `model` is looked up whole in the table (each route's `<prefix>:<id>` for every id of its `models`):
+    a hit goes to that route with `model` set to the real id, every other top-level member kept byte for byte; a miss, a
+    body without `model`, a non-JSON body and a request without a body go to the default, unchanged. Two top-level
+    `model` members: 400. A request target that is not origin-form (an absolute URL, a path starting `//`, a `..`
+    segment): 400; the path is only ever appended to a route's base URL, never parsed as one.
+  - **Forwarding.** To the route's base URL as the adapter renders it (C-1213) joined with the request's path and query,
+    through the conversation's own proxy port, trusting the boot CA; no redirects followed, no retries, no timeout but the
+    connect timeout; a client that goes away cancels the upstream request. Hop-by-hop and `proxy-*` headers and every
+    `x-aurora-*` header the client sent are removed; `x-aurora-connection-id` is set to the route's `secret_id` (the
+    default: `default_secret_id`); `content-length` is recomputed; every other header passes unchanged.
+  - **Responses** pass with their status and headers, streamed. On a routed request only, the router puts the harness id
+    back where the response names the real id: the top-level `model` of a JSON body, and per SSE `data:` line the
+    dialect's model field (`message_start.message.model`; a Chat chunk's `model`; `response.model` of `response.*`
+    events), only where it equals the real id sent; a line over `MODEL_ROUTER_SSE_LINE_MAX` and every other byte pass
+    unchanged.
+  - **Its own refusals** carry the error body shape of `ModelChoice.dialect`: 413 `request_too_large`, 400
+    `invalid_request`, 502 `router_upstream_failed` (no connection through the proxy). It holds no credential, logs no
+    body, header value or model id (metric `aurora_supervisor_model_router_requests_total{route="default"|"other",
+    class}`), and listens on loopback only.
+- C-1213 **Adapters with a router** (P6-MIX-2; amends C-877's mapping, `12` adapters, C-1010; D-528(d)).
+  - Each adapter has one function giving the base URL it renders for an endpoint in a dialect (today's per-adapter
+    `/v1` handling and `client_env` overrides). With a router, the adapter renders `http://127.0.0.1:<router port>` in
+    its place, and the router's route URLs are that same function applied to each route, so every route keeps the path
+    convention of the harness's client.
+  - `claude-code`: `ANTHROPIC_BASE_URL` = the router, also when the default's provider is `anthropic` (where no base URL is
+    set without a router); the placeholder variables stay those of the default's provider; the alias variables carry
+    harness ids; `CLAUDE_CODE_SUBAGENT_MODEL` = `subagent_model` (a harness id) when it is set, else the alias as before.
+  - `goose`: its host variable = the router; the catalogue and `GOOSE_SUBAGENT_MODEL` use harness ids. `opencode`: its
+    provider `baseURL` = the router; the model keys, `small_model` and `agent.general.model` use harness ids.
+  - `codex` and `pi` declare no roles and get no routes (P6-MIX-4 adds a translated default for them).
+  - The supervisor re-checks before use (SEC-122): `prefix` against `^[a-z0-9-]{1,32}$`, every harness id against
+    `MODEL_ID_PATTERN`, `secret_id` as a UUID, `base_url` as an `http`/`https` URL, `dialect` in the closed set; a
+    mismatch fails the turn `harness_failed`.
+- C-1214 **Translation** (P6-MIX-4, Part 2; D-468(g), (h), D-528(m), (n)).
+  - **Setting.** `hosted.model_translation: bool`, default `true`, an instance setting in the `agents` section (Helm
+    `config.hosted.model_translation`).
+  - **Selection.** While it is on, a key whose endpoint shares no dialect with the harness but serves one of
+    `anthropic_messages`, `openai_responses`, `openai_chat` is usable **translated** (it is no longer `no_shared_dialect`).
+    Translated keys come after every natively usable key in the dispatcher's order, so a working agent keeps its path.
+    The upstream dialect is the first of the endpoint's dialects in the order `anthropic_messages`, `openai_responses`,
+    `openai_chat`. Bedrock and Vertex dialects are never translated. A level may use a translated key; the default may be
+    translated too. Turning the setting off makes those keys `no_shared_dialect` again and drops levels on them (the
+    dialect rule).
+  - **Contract additions.** `ModelChoice.upstream_dialect?` (the default's endpoint dialect, when it differs from
+    `dialect`); a route's `dialect` may differ from `ModelChoice.dialect`. Readiness: `KeyReadiness.translated: boolean`,
+    `default.translated: boolean`, `warnings` gains `"translated"`, `RoleView.warning` gains `"translated"`. C-1210 lists
+    translated keys after the native ones with `translated: true`.
+  - **The router translates** when a request's route has another dialect than `ModelChoice.dialect`: the request with
+    `switchyard-translation` (pinned exactly; lossy conversions allowed and counted, never logged), the path to the
+    target's inference path, the source dialect's own headers removed and the target's non-credential headers and
+    placeholder set (the gateway injects the key); the response, buffered or streamed (the router frames SSE itself),
+    back into the harness's dialect; an upstream error body re-shaped into the harness dialect's error shape with the
+    provider's error type and message kept, status unchanged. On an OpenAI target `POST /v1/messages/count_tokens` gets a
+    404 `not_found_error` and `GET /v1/models` is answered from the target's list; any other path is 404.
+  - The adapters' error classification (`aurora-llm::classify`) accepts every provider family's error types whatever
+    the turn's provider, so a translated `insufficient_quota` is still `provider_quota`.
+
+| Method & path | Auth | Contract | Response | Errors |
+|---|---|---|---|---|
+| GET / PATCH `/v1/agents/{agent}` `model_roles`, `subagent_model` | S/K (as `model`) | C-1207 | 200 `Agent` | 400; 403; 404; 422 `model_level_key_unusable`, `model_level_dialect_mismatch`, `model_level_id_collision`, `model_id_invalid`, `llm_model_not_allowed`, `subagent_model_needs_level`, `model_roles_invalid` |
+| GET `/v1/agents/{agent}/model-readiness` | S/K `can_own` | C-1209 (C-1214) | 200 `ModelReadiness` | 403; 404 |
+| GET `/v1/agents/{agent}/models/by-key` | S/K `can_own` | C-1210 | 200 `{ dialect, groups }` | 403; 404; 422 `not_hosted` |
 
 ## Shared schemas
 

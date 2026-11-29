@@ -1570,6 +1570,15 @@ counts no tokens; spend limits stay out of scope.
   route's `by_model` aggregate sums these entries per `(provider, endpoint_id, model)`. A turn recorded
   before this batch counts under its top-level `model`. Harness cost estimates (such as the CLI's
   `costUSD`) are dropped: Aurora records no money (D-276(b)).
+  (phase 6, P6-MODELMIX, D-468, D-528, C-1211) **Per key.** A turn whose levels use more than one key reports
+  some models as `<prefix>:<id>`. The API maps each entry through the routes stored in the turn's
+  `model_basis` (never through what the harness claims, and never through the key's current name): an id with a
+  route's prefix is that key's, stored with its real id and that key's `provider` and `endpoint_id`; any other id
+  is the default key's. The allowed set is computed per key (its levels and its endpoint's effective
+  allow-list), and an entry outside it is folded into the default model with `unverified_models`, as before.
+  `by_model[]` entries gain `provider?` and `endpoint_id?` when they differ from the turn's; the `usage_daily`
+  ledger adds each entry under its own `(provider, endpoint_id, model)`, so every usage route splits by key
+  without a change. Idle-run usage follows the same rule.
 - (phase 5, P5-USAGE-1, D-359, C-1000..C-1002) **What the usage route counts**: per workspace, agent,
   UTC day and model, the four token counters, the number of turns and their time (`finished_at −
   started_at`, control-plane clock), and sandbox awake time. Tokens and turn time are added to the
