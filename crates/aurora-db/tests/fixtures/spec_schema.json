@@ -1732,6 +1732,22 @@
       "turns",
       "workspace_id"
     ],
+    "usage_daily_keys": [
+      "agent_id",
+      "cache_read_tokens",
+      "cache_write_tokens",
+      "day",
+      "endpoint_id",
+      "input_tokens",
+      "model",
+      "org_id",
+      "output_tokens",
+      "provider",
+      "secret_id",
+      "turn_seconds",
+      "turns",
+      "workspace_id"
+    ],
     "usage_rollup_state": [
       "runtime_watermark",
       "singleton"
@@ -3619,6 +3635,22 @@
       "org_id": "uuid not null",
       "output_tokens": "bigint not null",
       "provider": "text null",
+      "turn_seconds": "bigint not null",
+      "turns": "bigint not null",
+      "workspace_id": "uuid not null"
+    },
+    "usage_daily_keys": {
+      "agent_id": "uuid not null",
+      "cache_read_tokens": "bigint not null",
+      "cache_write_tokens": "bigint not null",
+      "day": "date not null",
+      "endpoint_id": "text null",
+      "input_tokens": "bigint not null",
+      "model": "text null",
+      "org_id": "uuid not null",
+      "output_tokens": "bigint not null",
+      "provider": "text null",
+      "secret_id": "uuid not null",
       "turn_seconds": "bigint not null",
       "turns": "bigint not null",
       "workspace_id": "uuid not null"

@@ -1619,6 +1619,19 @@ A ledger of tokens and turn time, added to at turn end (the fenced terminal tran
 | unique | (workspace_id, agent_id, day, provider, endpoint_id, model) NULLS NOT DISTINCT | the upsert key |
 | index | (workspace_id, day); (org_id, day); (day) | the workspace, organization and instance views |
 
+### `usage_daily_keys` — *no FKs*
+(FIX-307, migration `20261201000305`) The part of `usage_daily` whose LLM key is known, written by the same statements at turn end and for idle usage, never decremented or deleted. For one `(workspace_id, agent_id, day, provider, endpoint_id, model)`, what `usage_daily` holds beyond these rows has no key: everything counted before the migration (no backfill: the ledger outlives the turns), turns that recorded no key, and what an older API replica writes during an upgrade. `usage_daily` itself is unchanged. The default model's key is `turns.model_basis.key_id`; an entry of another key carries its `secret_id` (C-1211). The SQL function `usage_key(text)` reads a key id, else null.
+| Column | Type | Notes |
+|---|---|---|
+| org_id, workspace_id, agent_id | uuid not null | |
+| day | date not null | as `usage_daily` |
+| provider, model, endpoint_id | text null | as `usage_daily` |
+| secret_id | uuid not null | the LLM key (`secrets.id`; the row outlives it) |
+| turns, turn_seconds | bigint not null default 0 | |
+| input_tokens, output_tokens, cache_read_tokens, cache_write_tokens | bigint not null default 0 | |
+| unique | (workspace_id, agent_id, day, provider, endpoint_id, model, secret_id) NULLS NOT DISTINCT | the upsert key |
+| index | (workspace_id, day); (org_id, day); (day) | as `usage_daily` |
+
 ### `usage_rollup_state`
 One row: the runtime rollup's watermark (phase 5, P5-USAGE-1, C-1002; migration `20261201000247`).
 | Column | Type | Notes |

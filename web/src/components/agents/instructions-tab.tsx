@@ -20,7 +20,7 @@ import { adminRoutes } from "@/lib/routes";
 import { Altitude } from "@/components/ui/altitude";
 
 import { AvatarField } from "./avatar-field";
-import { READINESS_WARNING_COPY, sizeProblemText, unusableWords } from "./model-readiness";
+import { READINESS_WARNING_COPY, sizeProblemText, unlistedSizeText, unusableWords } from "./model-readiness";
 import { ModelRolesFields, type RoleDraft, type RoleFieldErrors } from "./model-roles-fields";
 
 /**
@@ -110,12 +110,20 @@ export function InstructionsTab({
     keyName: knownKeyName(secretId ?? patch.variables?.model_roles?.[role]?.secret_id ?? "") ?? "this key",
     program,
   }));
-  // (D-385) Only a size the next turn leaves out, and only while the form still holds that choice.
+  // (D-385) Only a size the next turn leaves out, or whose key no longer lists its model, and only while the form still
+  // holds that choice.
   const sizeProblems: Partial<Record<Role, string>> = {};
   for (const r of ROLES) {
     const level = storedRoles?.[r];
-    if (!level || !defaultView?.roles_dropped.includes(r) || roles[r] !== encodeSize(level)) continue;
-    sizeProblems[r] = sizeProblemText(r, defaultView.roles_dropped_reasons?.[r], { keyName: knownKeyName(level.secret_id), model: level.model, program });
+    if (!level || !defaultView || roles[r] !== encodeSize(level)) continue;
+    const view = defaultView.roles[r];
+    if (defaultView.roles_dropped.includes(r)) {
+      const dropped = defaultView.roles_dropped_keys?.[r];
+      const keyName = (dropped?.secret_id === level.secret_id ? dropped.key_name : null) ?? knownKeyName(level.secret_id);
+      sizeProblems[r] = sizeProblemText(r, defaultView.roles_dropped_reasons?.[r], { keyName, model: level.model, program });
+    } else if (view.warning === "role_not_served" && view.source === "agent" && view.secret_id === level.secret_id && view.model_id === level.model) {
+      sizeProblems[r] = unlistedSizeText(r, { keyName: view.key_name ?? knownKeyName(level.secret_id), model: level.model });
+    }
   }
 
   /** `model_roles` of the PATCH when a size changed: null clears, an object replaces (C-1207). */

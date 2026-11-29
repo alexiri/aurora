@@ -342,10 +342,20 @@ pub struct DefaultModel {
     /// (P6-MIX-1, C-1209) Why each dropped size went: `not_granted`, `dialect`, `not_allowed` or
     /// the key's readiness reason.
     pub roles_dropped_reasons: std::collections::BTreeMap<String, String>,
+    /// The key each dropped size used.
+    pub roles_dropped_keys: std::collections::BTreeMap<String, DroppedRoleKey>,
     /// The agent's subagent default: `inherit` or a role.
     pub subagent_model: String,
     /// `subagent_role_unset` when the named role resolves to nothing on a non-`anthropic` endpoint.
     pub subagent_warning: Option<String>,
+}
+
+/// The key a size that is left out of the next turn used.
+#[derive(Serialize, ToSchema)]
+pub struct DroppedRoleKey {
+    pub secret_id: Uuid,
+    /// Null when the key is gone, or is not one of the agent's organization or workspace.
+    pub key_name: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

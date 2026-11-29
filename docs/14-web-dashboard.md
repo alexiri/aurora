@@ -2099,14 +2099,17 @@ structure for every level". Members don't see Manage, D-508(e).)
     listed after the others, its options marked "(other format)", with the inline `Notice` "This key's models
     are reached through a different API format. Some features, such as prompt caching, are lost, so long
     conversations can cost more." The 422s of C-1207 show at the size they name.
-    **One problem line per size (D-385 stays).** Only when readiness leaves a stored size out of the next
-    turn (`roles_dropped`), and while the picker still holds that choice, one pending `Notice` sits under
-    that picker, for example "Strongest model can't be used: its key personal is no longer given to this
-    agent. Pick another key or model." (the key is not named when nothing the page reads still knows its
-    name; the other reasons: the AI service no longer speaks the program's format, the model is no longer
-    allowed, or the key isn't usable and why). A size that is fine shows nothing: no ready line, no
-    readiness list and no role warnings (a model the key no longer lists is still used, C-1026, so it
-    gets no line either). Saving the agent reads readiness again.
+    **One problem line per size (D-385 stays).** Only for two problems of a stored size, and while the
+    picker still holds that choice, one pending `Notice` sits under that picker. When readiness leaves
+    the size out of the next turn (`roles_dropped`), for example "Strongest model can't be used: its key
+    personal is no longer given to this agent. Pick another key or model." (the other reasons: the AI
+    service no longer speaks the program's format, the model is no longer allowed, or the key isn't usable
+    and why). The key's name comes from `roles_dropped_keys` (FIX-307), which has it after the grant went;
+    it is not named only when nothing the page reads knows it. (FIX-307) When the agent's own size has the
+    warning `role_not_served` (it is still used, C-1209): "Strongest model: personal doesn't list
+    claude-opus-4-5 any more. Pick another model." A size that is fine shows nothing: no ready line, no
+    readiness list and no other role warnings (an endpoint's own size with a warning is not the person's
+    choice, so it gets no line). Saving the agent reads readiness again.
     The full **Model readiness** section is not shown on any page (D-385 took it off Access); its
     component names each size's key ("Strongest model: claude-opus-4-5, from the key personal"), the
     default key, a dropped size's reason in words and the other-format words.
@@ -2540,6 +2543,10 @@ tokens, the shared primitives and two new ones (C-1005); both themes; no horizon
    - **By agent** (workspace, unfiltered): agent (link to its page; a deleted agent reads "Deleted agent"
      in `muted`), Tokens in, Tokens out, Cache read, Cache write, Turns, Turn time, Awake time.
    - **By model**: provider and model (null → "Unknown model"), the four token counts, Turns, Turn time.
+     (FIX-307) One row per model **and key**. Only when the rows are of more than one key (rows with no
+     key count as one more) each row also names its key: the key's name; "Another key" when the API gives
+     no name (the viewer can't see it, or it is gone); "Key not recorded" for a row with no key. The model
+     is always its real id.
      A note under it: "Turns count under the agent's main model; a model used only by helpers shows
      tokens and no turns."
    - Administration: **By organization** and **Top workspaces**; Organization: **Top workspaces**; both
