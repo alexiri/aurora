@@ -3653,6 +3653,9 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   - `ToolProblemIssue` gains `history_more`. `can`: both dashboards `triage` and `export`; the instance also `edit`,
     `merge`, `split` and `delete`; `publish` false until P6-FRIC-4. An instance-level event's `by` is shown to
     organizations too; its note never.
+  - (Security review; amends C-1202) In an organization's history `other_issue` is given only when the organization's
+    dashboard has that issue (live, with a reporter of its own). So a `merged_from` entry there has none, as its
+    `merged_from` list is empty (C-1196), and a `split` entry has one only when the organization sees both sides.
   - Copy feedback: a line with nothing to say is left out (`documented in`, `other operations in the evidence`,
     `versions`, `error signals`). Groups are separated by an empty line. A workaround whose words (compared as groups
     are) any flagged report gave is withheld in every group. At most 20 000 readable reports are read, newest first;

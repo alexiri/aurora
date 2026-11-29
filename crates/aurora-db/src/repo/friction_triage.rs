@@ -153,7 +153,9 @@ pub struct EventRow {
 }
 
 /// The newest `limit` events of the issue the view sees. A note comes only with the view's own
-/// dashboard's status events.
+/// dashboard's status events, and an organization is given another issue's number only when its
+/// dashboard has that issue (live, with a reporter row of its own): a merged source or the other
+/// side of a split may hold only other organizations' reports.
 pub async fn events<'e, E: PgExecutor<'e>>(
     exec: E,
     view: Option<Uuid>,
@@ -165,7 +167,11 @@ pub async fn events<'e, E: PgExecutor<'e>>(
         "SELECT e.at, e.kind, e.by_user_id, u.display_name AS by_name, e.after,
                 CASE WHEN e.org_id IS NOT DISTINCT FROM $1 AND e.kind NOT IN {kinds}
                      THEN e.note END AS note,
-                o.number AS other_number
+                CASE WHEN $1::uuid IS NULL
+                       OR (o.merged_into IS NULL AND EXISTS (SELECT 1
+                             FROM friction_issue_reporters orp
+                            WHERE orp.issue_id = o.id AND orp.org_id = $1))
+                     THEN o.number END AS other_number
            FROM friction_issue_events e
            LEFT JOIN users u ON u.id = e.by_user_id
            LEFT JOIN friction_issues o ON o.id = e.other_issue_id

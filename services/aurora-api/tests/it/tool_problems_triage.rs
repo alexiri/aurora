@@ -1358,6 +1358,113 @@ async fn each_dashboards_history_holds_its_own_status_events_and_notes() {
     assert_eq!(v["history_more"], true);
 }
 
+/// The `other_issue` of every history entry of `kind` on one dashboard's issue page.
+async fn others_of(r: &Rig, c: &str, base: &str, id: &str, kind: &str) -> Vec<Value> {
+    let v = page(r, c, base, id).await;
+    let found: Vec<Value> = v["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == kind)
+        .map(|e| e["other_issue"].clone())
+        .collect();
+    assert!(!found.is_empty(), "no {kind} entry: {v}");
+    found
+}
+
+/// Splits the reports of one agent off `issue`; returns the new issue's id and ref.
+async fn split_off(r: &Rig, admin: &str, issue: &str, agent: Uuid) -> (String, Value) {
+    let reports: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM friction_reports WHERE issue_id = $1::uuid AND agent_id = $2",
+    )
+    .bind(issue)
+    .bind(agent)
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap();
+    let (st, v) = post(
+        r,
+        admin,
+        &format!("{ADMIN}/{issue}/split"),
+        json!({"report_ids": reports}),
+    )
+    .await;
+    assert_eq!(st, 201, "{v}");
+    (v["id"].as_str().unwrap().to_owned(), v["ref"].clone())
+}
+
+/// An organization's history names another issue only when its dashboard has it: never a merged
+/// source (an alias, 404 for everyone), nor the other side of a split none of its agents is on.
+#[tokio::test]
+async fn an_organizations_history_names_only_issues_it_can_see() {
+    let f = fx().await;
+    let (r, b) = (&f.w.r, &f.w.b);
+    let s = second_org(r).await;
+    let b2 = agent_in(r, &s, "two").await;
+    let (o1, o2) = (org_base(r.org), org_base(s.org));
+    // Only organization two reported the source of the merge.
+    filed(r, b, args("sandbox")).await;
+    filed(r, &b2, args("aurora-agent")).await;
+    let into = id_of(r, &f.admin, "sandbox").await;
+    let source = id_of(r, &f.admin, "aurora-agent").await;
+    let source_ref = page(r, &f.admin, ADMIN, &source).await["ref"].clone();
+    let (st, v) = post(
+        r,
+        &f.admin,
+        &format!("{ADMIN}/merge"),
+        json!({"ids": [source], "into": into}),
+    )
+    .await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(
+        others_of(r, &f.admin, ADMIN, &into, "merged_from").await,
+        [source_ref]
+    );
+    for (cookie, base) in [(&f.owner, &o1), (&s.owner, &o2)] {
+        assert_eq!(
+            others_of(r, cookie, base, &into, "merged_from").await,
+            [Value::Null],
+            "{base}"
+        );
+    }
+    // Split off a report of organization two alone: organization one cannot see the new issue,
+    // and organization two, which moved everything it had here, cannot see the old one.
+    let z = r.booted("zed").await;
+    filed(r, &z, about("sandbox", "limits")).await;
+    let shared = id_of(r, &f.admin, "limits").await;
+    let b3 = agent_in(r, &s, "three").await;
+    filed(r, &b3, about("sandbox", "limits")).await;
+    let old = shared;
+    let (new, new_ref) = split_off(r, &f.admin, &old, b3.agent).await;
+    let old_ref = page(r, &f.admin, ADMIN, &old).await["ref"].clone();
+    assert_eq!(
+        others_of(r, &f.admin, ADMIN, &old, "split").await,
+        [new_ref]
+    );
+    assert_eq!(
+        others_of(r, &f.owner, &o1, &old, "split").await,
+        [Value::Null]
+    );
+    assert_eq!(
+        others_of(r, &s.owner, &o2, &new, "split").await,
+        [Value::Null]
+    );
+    // An organization with reporters on both sides sees the number on each: organization one
+    // reports the old issue again with a second agent, and that report alone is split off.
+    let y = r.booted("yan").await;
+    filed(r, &y, about("sandbox", "limits")).await;
+    let (second, second_ref) = split_off(r, &f.admin, &old, y.agent).await;
+    assert!(
+        others_of(r, &f.owner, &o1, &old, "split")
+            .await
+            .contains(&second_ref)
+    );
+    assert_eq!(
+        others_of(r, &f.owner, &o1, &second, "split").await,
+        [old_ref]
+    );
+}
+
 /// A filing that read the route of a source before a merge committed does not leave its report on
 /// the alias.
 #[tokio::test]
