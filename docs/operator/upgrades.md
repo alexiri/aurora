@@ -258,8 +258,9 @@ nothing on the dashboard names the router.
 - **Rollout.** A sandbox uses the router only once it runs the new image (its supervisor reports the capability). A
   sandbox still on the old image keeps the direct path; model sizes set on a second key wait for its restart (the
   agent's next turn says so). Restart agents after the image roll to put everyone on one path; nothing else is needed.
-- **What to watch.** `aurora_supervisor_model_router_requests_total` (in the sandbox's metrics) and the turn error
-  `model_connection_unavailable`, which means the router could not start or stopped; the turn fails rather than
+- **What to watch.** The turn error
+  `model_connection_unavailable` (the supervisor counts requests as
+  `aurora_supervisor_model_router_requests_total`, but a sandbox serves no metrics endpoint yet), which means the router could not start or stopped; the turn fails rather than
   sending the request another way. A restart of the agent's computer starts a new router. A rise across many agents
   after an upgrade is a release defect: roll the sandbox image back (docs/15) and the agents return to the direct path
   at their next boot.

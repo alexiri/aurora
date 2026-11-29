@@ -117,6 +117,16 @@ impl HarnessAdapter for ClaudeCodeAdapter {
         "claude-code"
     }
 
+    fn rendered_base(
+        &self,
+        provider: &str,
+        dialect: &str,
+        base_url: &str,
+        client_env: &[(String, String)],
+    ) -> String {
+        config::rendered_base(provider, dialect, base_url, client_env)
+    }
+
     fn capabilities(&self) -> HarnessCapabilities {
         HarnessCapabilities {
             resume: true,

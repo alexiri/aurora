@@ -111,6 +111,11 @@ session gets the turn. Its own refusals (413, 400, 502 `upstream_unreachable`) u
 dialect so the adapters classify them. It retries nothing; the harness's own retries come back through it and are routed
 the same way. **Every adapter** reports the capability `model_router` in `supervisor.ready` (C-1208).
 
+**Harness texts (D-528(p)).** A harness may name the address it was given when the AI service fails. In a turn's
+error message, and in the harness's own "inference gateway (…)" sentence, the supervisor shows the endpoint's host
+instead (`the AI service` when the turn has a second key). `claude-code` on an `anthropic` default is also told that
+the router is the Anthropic API, so its requests and texts stay as without a router (C-1213 *As built*).
+
 **When the router fails.** A router that cannot start (bind, client or table error), or that stops during a turn, fails
 that turn with the terminal error `model_connection_unavailable` (the person reads "<Agent>'s computer couldn't reach
 its AI models. Restart the computer."), and is started again for the next turn. The supervisor **never** falls back to

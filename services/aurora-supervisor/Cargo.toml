@@ -25,11 +25,17 @@ base64 = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
+# The model router's listener (P6-MIX-2, C-1212).
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+metrics = { workspace = true }
 reqwest = { workspace = true }
 rustls = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `raw_value`: the router replaces one member of a request body and keeps every other byte.
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio-rustls = { workspace = true }

@@ -431,6 +431,9 @@ impl HarnessAdapter for Stuck {
     fn id(&self) -> &'static str {
         "fake"
     }
+    fn rendered_base(&self, p: &str, d: &str, base: &str, env: &[(String, String)]) -> String {
+        FakeHarness.rendered_base(p, d, base, env)
+    }
     fn capabilities(&self) -> HarnessCapabilities {
         FakeHarness.capabilities()
     }
@@ -640,6 +643,9 @@ struct GatedSession {
 impl HarnessAdapter for Gated {
     fn id(&self) -> &'static str {
         "fake"
+    }
+    fn rendered_base(&self, p: &str, d: &str, base: &str, env: &[(String, String)]) -> String {
+        FakeHarness.rendered_base(p, d, base, env)
     }
     fn capabilities(&self) -> HarnessCapabilities {
         FakeHarness.capabilities()

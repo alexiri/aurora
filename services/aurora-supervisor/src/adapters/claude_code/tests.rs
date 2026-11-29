@@ -189,6 +189,7 @@ fn opts(resume: Option<&str>) -> SessionOptions {
             default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:1".into(),
+        router_url: None,
         mcp_bridge: McpBridgeSpec {
             command: vec!["sup".into(), "mcp-bridge".into()],
         },

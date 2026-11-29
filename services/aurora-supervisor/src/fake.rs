@@ -48,10 +48,23 @@ impl HarnessAdapter for FakeHarness {
         }
     }
 
+    /// The fake harness asks no model: the endpoint's URL as the API sent it.
+    fn rendered_base(
+        &self,
+        _provider: &str,
+        _dialect: &str,
+        base_url: &str,
+        _client_env: &[(String, String)],
+    ) -> String {
+        base_url.to_owned()
+    }
+
     async fn start_session(
         &self,
         opts: SessionOptions,
     ) -> Result<Box<dyn HarnessSession>, HarnessError> {
+        // Renders no configuration, but holds the same rule as every adapter (C-1213).
+        crate::harness::model_base(&opts.model, opts.router_url.as_deref(), String::new)?;
         let session_ref = opts
             .resume_ref
             .clone()

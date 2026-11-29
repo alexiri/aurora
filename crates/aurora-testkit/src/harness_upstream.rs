@@ -15,6 +15,8 @@
 //! | `fail-429`     | `429` rate limit                                                                  |
 //! | `fail-quota`   | `429` with `insufficient_quota` (OpenAI) / a billing-style rate limit (Anthropic) |
 //! | `fail-500`     | `500` server error                                                                |
+//! | `fail-529`     | `529` overloaded                                                                  |
+//! | `fail-midstream` | the stream begins, then an overloaded error event ends it                       |
 //! | `fail-402`     | `402` billing error (a harness that retries every 429 and 5xx, OpenCode, ends at once) |
 //!
 //! Usage is fixed so tests can add it up: input 11, output 4, cache read 3, cache write 2 (the
@@ -115,7 +117,8 @@ fn plan(model: &str, body: &Value, tools: [&str; 3]) -> Step {
                 "instructions": "say pong",
                 "description": "say pong",
                 "prompt": "say pong",
-                "subagent_type": "general",
+                // Claude Code's `Agent` knows `general-purpose`; OpenCode's `task`, `general`.
+                "subagent_type": if delegate_tool == "Agent" { "general-purpose" } else { "general" },
             }),
         },
         "tool" | "steer" | "mcp" | "delegate" => Step::Text("done"),
@@ -129,6 +132,7 @@ fn failure(model: &str, dialect: Dialect) -> Option<Response> {
         "fail-429" => (429, "rate_limit_error"),
         "fail-quota" => (429, "insufficient_quota"),
         "fail-500" => (500, "api_error"),
+        "fail-529" => (529, "overloaded_error"),
         "fail-402" => (402, "billing_error"),
         _ => return None,
     };
@@ -157,11 +161,28 @@ fn frame(event: Option<&str>, data: &Value) -> Bytes {
 fn frames(dialect: Dialect, model: &str, step: &Step, n: usize) -> Vec<Bytes> {
     let long = model == "long";
     let (a, b) = if long { ("po", "ng") } else { ("pong", "") };
-    match dialect {
+    let mut all = match dialect {
         Dialect::Messages => messages_frames(model, step, a, b),
         Dialect::Responses => responses_frames(model, step, a, b, n),
         Dialect::Chat => chat_frames(model, step, a, b),
+    };
+    // The stream begins, then the service says it is overloaded and ends it.
+    if model == "fail-midstream" {
+        all.truncate(2);
+        let error = json!({"type": "overloaded_error", "code": "overloaded_error",
+                           "message": "mock fail-midstream"});
+        all.push(match dialect {
+            Dialect::Messages => frame(Some("error"), &json!({"type": "error", "error": error})),
+            Dialect::Responses => frame(
+                Some("response.failed"),
+                &json!({"type": "response.failed", "response": {
+                    "id": format!("resp_{n}"), "object": "response", "status": "failed",
+                    "model": model, "output": [], "error": error}}),
+            ),
+            Dialect::Chat => frame(None, &json!({"error": error})),
+        });
     }
+    all
 }
 
 fn messages_frames(model: &str, step: &Step, a: &str, b: &str) -> Vec<Bytes> {

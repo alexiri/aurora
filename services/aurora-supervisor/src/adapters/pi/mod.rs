@@ -118,6 +118,16 @@ impl HarnessAdapter for PiAdapter {
         }
     }
 
+    fn rendered_base(
+        &self,
+        provider: &str,
+        dialect: &str,
+        base_url: &str,
+        client_env: &[(String, String)],
+    ) -> String {
+        config::rendered_base(provider, dialect, base_url, client_env)
+    }
+
     async fn start_session(
         &self,
         opts: SessionOptions,

@@ -9,27 +9,28 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use aurora_protocol::runner::{
-    Code, Gate, GateOutcome, HarnessId, HarnessInfo, HomeSynced, NumberedEvent, PortsState,
-    SendNowOutcome, SendNowResult, SessionPurged, SessionReleased, SessionReport, SteerOutcome,
-    SteerResult, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents, TurnMessage, TurnRef,
-    TurnResult, TurnStatus,
+    Code, Gate, GateOutcome, HarnessId, HarnessInfo, HomeSynced, MODEL_ROUTER_CAPABILITY,
+    ModelChoice, ModelRoute, NumberedEvent, PortsState, SendNowOutcome, SendNowResult,
+    SessionPurged, SessionReleased, SessionReport, SteerOutcome, SteerResult, SupervisorReady,
+    TurnDeliver, TurnEvent, TurnEvents, TurnMessage, TurnRef, TurnResult, TurnStatus,
 };
 use aurora_protocol::supervisor::{RunnerToSupervisor, SupervisorToRunner};
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
 use tokio::time::{Instant, interval, sleep_until};
 use uuid::Uuid;
 
 use crate::channel::ChannelSender;
 use crate::harness::{
     BackgroundWork, HarnessAdapter, HarnessCapabilities, HarnessEvent, HarnessSession,
-    McpBridgeSpec, SessionOptions, SteerAck, SteerInput, TurnInput,
+    MODEL_CONNECTION_UNAVAILABLE, McpBridgeSpec, SessionOptions, SteerAck, SteerInput, TurnInput,
 };
 use crate::harvest::Harvester;
 use crate::home::{HomeConfig, HomeProjector, PartOutcome};
 use crate::inbox::Inbox;
 use crate::process::{ProcessConfig, ProcessManager};
 use crate::proxy::{Credential, GatewayUpstream, ProxyHandle, ProxyMode, spawn_proxy};
+use crate::router::{ModelRouter, Shown, Table};
 use crate::tools::{ToolHub, ToolsConfig};
 
 const ABORT_GRACE: Duration = Duration::from_secs(5);
@@ -62,11 +63,18 @@ pub struct SupervisorConfig {
     /// agent's own harness's section is rewritten at each session start (the terminal open
     /// rewrites the sections too; the state is shared with the PTY engine). `None` (tests): no file.
     pub harness_env: Option<Arc<crate::harness_env::HarnessEnv>>,
+    /// (P6-MIX-2, C-1212) What each session's model router is started with: the boot CA.
+    pub router: crate::router::RouterSettings,
 }
 
 impl SupervisorConfig {
     pub fn new(gateway_proxy: GatewayUpstream, boot_token: impl Into<String>) -> Self {
+        let router = crate::router::RouterSettings {
+            ca_pem: gateway_proxy.ca_pem().to_owned(),
+            ..Default::default()
+        };
         Self {
+            router,
             working_dir: PathBuf::from("/workspace"),
             gateway_proxy,
             boot_token: boot_token.into(),
@@ -92,7 +100,69 @@ struct SessionEntry {
     cred: Arc<Credential>,
     epoch: u64,
     reported_ref: Arc<StdMutex<Option<String>>>,
+    /// (P6-MIX-2, C-1212) The session's model router, when its turns ask for one. Declared before
+    /// the proxy it forwards through.
+    router: Option<ModelRouter>,
+    /// What the harness was told about its model when it was started.
+    told: ModelChoice,
+    /// (D-528(p)) What a person reads where the harness names the router's address.
+    shown: Option<Shown>,
     _proxy: ProxyHandle,
+}
+
+impl SessionEntry {
+    /// (P6-MIX-2, C-1212) Whether this session can take a turn with this choice. With no router on
+    /// either side, always (as before). Otherwise only while its router runs and the harness would
+    /// be told the same as it was: what only the router's table holds may change under it.
+    fn takes(&self, choice: &ModelChoice) -> bool {
+        match (&self.router, choice.default_secret_id) {
+            (None, None) => true,
+            (Some(router), Some(_)) => !router.is_down() && self.told == told(choice),
+            _ => false,
+        }
+    }
+}
+
+/// The part of a routed choice the harness's own configuration can depend on. The endpoints'
+/// addresses, the keys and each key's listing are the router's table; of the routes, the harness may
+/// be set up by which prefixes there are and whose APIs they lead to (`claude-code`).
+fn told(choice: &ModelChoice) -> ModelChoice {
+    ModelChoice {
+        endpoint_id: String::new(),
+        base_url: String::new(),
+        routes: choice.routes.as_ref().map(|routes| {
+            routes
+                .iter()
+                .map(|r| ModelRoute {
+                    secret_id: Uuid::nil(),
+                    endpoint_id: String::new(),
+                    base_url: String::new(),
+                    client_env: Vec::new(),
+                    models: Vec::new(),
+                    ..r.clone()
+                })
+                .collect()
+        }),
+        default_secret_id: None,
+        ..choice.clone()
+    }
+}
+
+/// A session or turn whose model has no way out (C-1212): the turn error is this code and nothing
+/// more; the reason is the operator's log.
+fn no_model_connection(why: &dyn std::fmt::Display) -> crate::harness::HarnessError {
+    crate::harness::HarnessError::new(MODEL_CONNECTION_UNAVAILABLE, why.to_string())
+}
+
+/// Resolves when the router stops serving; never, without one.
+async fn gone(down: &mut Option<watch::Receiver<bool>>) {
+    match down {
+        // An error means the sender went, which says the same.
+        Some(down) => {
+            let _ = down.wait_for(|d| *d).await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 struct TurnHandle {
@@ -219,6 +289,7 @@ pub fn classify_error(code: &str) -> &'static str {
         "provider_overloaded" => "provider_overloaded",
         "provider_refusal" => "provider_refusal",
         "gateway_refused" => "gateway_refused",
+        MODEL_CONNECTION_UNAVAILABLE => MODEL_CONNECTION_UNAVAILABLE,
         _ => "harness_failed",
     }
 }
@@ -366,7 +437,14 @@ impl Supervisor {
             version: self.cfg.version.clone(),
             harness: HarnessInfo {
                 id: HarnessId::from_wire(self.adapter.id()).unwrap_or(HarnessId::Fake),
-                capabilities: self.caps.names().into_iter().map(code).collect(),
+                // (C-1208, C-1212) The router is the supervisor's: every harness has it.
+                capabilities: self
+                    .caps
+                    .names()
+                    .into_iter()
+                    .chain([MODEL_ROUTER_CAPABILITY])
+                    .map(code)
+                    .collect(),
             },
         };
         self.send(SupervisorToRunner::Ready(ready)).await;
@@ -458,7 +536,10 @@ impl Supervisor {
             let mut s = entry.session.lock().await;
             // Read before the drain: a watch that was over then has nothing more to add.
             let watching = s.idle_watching();
-            let events: Vec<HarnessEvent> = s.take_idle_events();
+            let mut events: Vec<HarnessEvent> = s.take_idle_events();
+            if let Some(shown) = &entry.shown {
+                events = events.into_iter().map(|e| shown.event(e)).collect();
+            }
             let work = s.background_work();
             drop(s);
             let changed = self.reported_background.lock().is_ok_and(|mut m| {
@@ -1026,12 +1107,12 @@ impl Supervisor {
         }
     }
 
-    async fn fail_turn(&self, turn_id: Uuid, error_code: &str, message: &str) {
+    async fn fail_turn(&self, turn_id: Uuid, error_code: &str, message: Option<&str>) {
         self.send(SupervisorToRunner::TurnResult(TurnResult {
             turn_id,
             status: TurnStatus::Failed,
             error_code: Some(code(error_code)),
-            error_message: Some(message.to_owned()),
+            error_message: message.map(str::to_owned),
             usage: None,
         }))
         .await;
@@ -1094,7 +1175,7 @@ impl Supervisor {
         let inbound = self.inbox.resolve(d.turn_id, &d.attachments).await;
         if !self.ready {
             return self
-                .fail_turn(d.turn_id, "not_ready", "home sync incomplete")
+                .fail_turn(d.turn_id, "not_ready", Some("home sync incomplete"))
                 .await;
         }
         self.run_pending_purges().await;
@@ -1107,15 +1188,23 @@ impl Supervisor {
                 .fail_turn(
                     d.turn_id,
                     "turn_in_progress",
-                    "conversation already has a running turn",
+                    Some("conversation already has a running turn"),
                 )
                 .await;
         }
-        // Reuse the session unless the runner moved to a new epoch.
+        // (P6-MIX-2, SEC-122) A choice that asks for the router is checked before any of it reaches
+        // a table, an environment or a file, whether or not a session is started for it.
+        if (d.model.default_secret_id.is_some() || d.model.routes.is_some())
+            && let Err(e) = crate::adapters::claude_code::config::check_model(&d.model)
+        {
+            return self.fail_start(d.turn_id, &e).await;
+        }
+        // Reuse the session unless the runner moved to a new epoch, or it cannot take this turn's
+        // model: then it is replaced, and the new one resumes where it was (`resume_ref`).
         if self
             .sessions
             .get(&d.conversation_id)
-            .is_some_and(|e| e.epoch != d.session.epoch)
+            .is_some_and(|e| e.epoch != d.session.epoch || !e.takes(&d.model))
             && let Some(old) = self.sessions.remove(&d.conversation_id)
         {
             // (FIX-253, part B) The old session's watch dies with it.
@@ -1129,15 +1218,26 @@ impl Supervisor {
                 Ok(e) => {
                     self.sessions.insert(d.conversation_id, e);
                 }
-                Err(e) => {
-                    let c = classify_error(&e.code);
-                    return self.fail_turn(d.turn_id, c, &e.message).await;
-                }
+                Err(e) => return self.fail_start(d.turn_id, &e).await,
             }
         }
         let Some(entry) = self.sessions.get(&d.conversation_id) else {
             return;
         };
+        // (C-1212) The table is the turn's, in place before the session gets the turn.
+        let mut shown = None;
+        if let Some(router) = &entry.router {
+            match self.table(&d.model) {
+                Ok(table) => router.set_table(table),
+                Err(e) => return self.fail_start(d.turn_id, &e).await,
+            }
+            shown = Some(Shown::new(&router.url(), &d.model));
+        }
+        let Some(entry) = self.sessions.get_mut(&d.conversation_id) else {
+            return;
+        };
+        entry.shown.clone_from(&shown);
+        let router_down = entry.router.as_ref().map(ModelRouter::down);
         let handle = TurnHandle {
             conversation_id: d.conversation_id,
             session: entry.session.clone(),
@@ -1179,6 +1279,8 @@ impl Supervisor {
             db_turns: self.db_turns.clone(),
             idle_turns: self.idle_turns.clone(),
             reported_background: self.reported_background.clone(),
+            router_down,
+            shown,
             unreleased: self.has_unreleased(d.conversation_id).await,
         };
         self.hub.set_turn(d.conversation_id, Some(d.turn_id));
@@ -1208,6 +1310,16 @@ impl Supervisor {
             crate::harness::HarnessError::new("harness_failed", format!("session proxy: {e}"))
         })?;
         let url = proxy.url();
+        // (C-1212, D-528(d)) A turn that names its default key goes through the router, on every
+        // harness. One that cannot be had fails the turn: the harness is never started without it.
+        let router = match d.model.default_secret_id {
+            Some(_) => Some(
+                ModelRouter::start(&self.cfg.router, &url, self.table(&d.model)?)
+                    .await
+                    .map_err(|e| no_model_connection(&e))?,
+            ),
+            None => None,
+        };
         let mut env: Vec<(String, String)> =
             ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
                 .iter()
@@ -1251,6 +1363,7 @@ impl Supervisor {
                 resume_ref: d.session.resume_ref.clone(),
                 model: d.model.clone(),
                 proxy_url: url,
+                router_url: router.as_ref().map(ModelRouter::url),
                 mcp_bridge: McpBridgeSpec {
                     command: if self.cfg.mcp_bridge_command.is_empty() {
                         Vec::new()
@@ -1271,8 +1384,30 @@ impl Supervisor {
             cred,
             epoch: d.session.epoch,
             reported_ref: Arc::new(StdMutex::new(d.session.resume_ref.clone())),
+            router,
+            told: told(&d.model),
+            shown: None,
             _proxy: proxy,
         })
+    }
+
+    /// The router's table of a turn, each endpoint's URL as this harness renders it (C-1213).
+    fn table(&self, choice: &ModelChoice) -> Result<Table, crate::harness::HarnessError> {
+        let adapter = &self.adapter;
+        Table::build(choice, &|provider, dialect, base_url, client_env| {
+            adapter.rendered_base(provider, dialect, base_url, client_env)
+        })
+        .map_err(|e| no_model_connection(&e))
+    }
+
+    /// Fails a turn whose session could not be had.
+    async fn fail_start(&self, turn_id: Uuid, e: &crate::harness::HarnessError) {
+        let code = classify_error(&e.code);
+        if code == MODEL_CONNECTION_UNAVAILABLE {
+            tracing::warn!(reason = %e.message, "a turn has no model connection");
+            return self.fail_turn(turn_id, code, None).await;
+        }
+        self.fail_turn(turn_id, code, Some(&e.message)).await;
     }
 
     async fn steer(&self, m: TurnMessage) {
@@ -1347,12 +1482,18 @@ struct TurnTask {
     idle_turns: Arc<StdMutex<HashMap<Uuid, (Uuid, u64)>>>,
     /// (FIX-265) The supervisor's record of the lists it reported.
     reported_background: Arc<StdMutex<HashMap<Uuid, Vec<BackgroundWork>>>>,
+    /// (P6-MIX-2) Turns `true` when the session's model router stops serving.
+    router_down: Option<watch::Receiver<bool>>,
+    shown: Option<Shown>,
     /// (FIX-265) An earlier session of the conversation is not released yet, so an empty list
     /// of this one does not say that nothing runs.
     unreleased: bool,
 }
 
 impl TurnTask {
+    fn router_is_down(&self) -> bool {
+        self.router_down.as_ref().is_some_and(|d| *d.borrow())
+    }
     async fn send(&self, msg: SupervisorToRunner) {
         let _ = self.out.send(msg).await;
     }
@@ -1416,6 +1557,13 @@ impl TurnTask {
                 0u64,
             ),
             Ok(stream) => self.pump(stream, &turn_ref).await,
+        };
+        // (C-1212) What a harness says once its router is gone is only what that looked like to
+        // it: the turn failed for want of a model connection.
+        let (err_code, err_msg) = if status == TurnStatus::Failed && self.router_is_down() {
+            (Some(MODEL_CONNECTION_UNAVAILABLE), None)
+        } else {
+            (err_code, err_msg)
         };
         // (FIX-253, D-490) Nothing happens unseen: the harness child's own background work is
         // listed at turn end, while the turn still owns the event stream on the API side, so the
@@ -1496,6 +1644,7 @@ impl TurnTask {
         let mut tick = interval(self.progress);
         tick.tick().await;
         let mut abort_deadline: Option<Instant> = None;
+        let mut router_down = self.router_down.clone();
         let out = |n: u64,
                    s: TurnStatus,
                    c: Option<&'static str>,
@@ -1510,6 +1659,10 @@ impl TurnTask {
             };
             tokio::select! {
                 ev = stream.recv() => {
+                    let ev = match &self.shown {
+                        Some(shown) => ev.map(|e| shown.event(e)),
+                        None => ev,
+                    };
                     let aborted = self.aborted.load(Ordering::SeqCst);
                     match ev {
                         None => return out(n, if aborted {
@@ -1549,6 +1702,17 @@ impl TurnTask {
                 }
                 _ = tick.tick() => {
                     self.send(SupervisorToRunner::TurnProgress(turn_ref.clone())).await;
+                }
+                () = gone(&mut router_down), if abort_deadline.is_none() => {
+                    // (C-1212, SEC-182 (6)) The harness has no way to its model and is given no
+                    // other: the turn ends here. An abort already under way keeps its outcome.
+                    let aborted = self.aborted.load(Ordering::SeqCst);
+                    let _ = self.session.lock().await.abort().await;
+                    return out(n, if aborted {
+                        TurnStatus::Aborted
+                    } else {
+                        TurnStatus::Failed
+                    }, (!aborted).then_some(MODEL_CONNECTION_UNAVAILABLE), None, None);
                 }
                 _ = self.abort.notified(), if abort_deadline.is_none() => {
                     abort_deadline = Some(Instant::now() + ABORT_GRACE);

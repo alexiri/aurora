@@ -67,9 +67,34 @@ pub struct SessionOptions {
     pub model: ModelChoice,
     /// Per-session loopback proxy (`http://127.0.0.1:<port>`); carries no credentials.
     pub proxy_url: String,
+    /// (P6-MIX-2, C-1212, C-1213) The session's model router (`http://127.0.0.1:<port>`), set for every
+    /// turn whose `model` carries `default_secret_id`. Adapters read it only through [`model_base`].
+    pub router_url: Option<String>,
     pub mcp_bridge: McpBridgeSpec,
     /// App env + proxy/LLM placeholders; never secrets.
     pub env: Vec<(String, String)>,
+}
+
+/// The error code of a turn whose model requests have no way out (C-1212). The dashboard has the words.
+pub const MODEL_CONNECTION_UNAVAILABLE: &str = "model_connection_unavailable";
+
+/// (P6-MIX-2, C-1213, SEC-182 (6)) The one way an adapter gets the base URL it renders for its model.
+/// A choice with `default_secret_id` gets the router's address or the turn fails: `direct` (the
+/// endpoint's own URL) is never called for it, so no adapter can render it. A choice without one
+/// (an older API, and the web terminal) gets `direct`, and refuses a router address it did not ask for.
+pub fn model_base(
+    model: &ModelChoice,
+    router_url: Option<&str>,
+    direct: impl FnOnce() -> String,
+) -> Result<String, HarnessError> {
+    match (model.default_secret_id, router_url) {
+        (Some(_), Some(router)) => Ok(router.to_owned()),
+        (None, None) => Ok(direct()),
+        _ => Err(HarnessError::new(
+            MODEL_CONNECTION_UNAVAILABLE,
+            "the model connection of this turn is not available",
+        )),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +266,17 @@ pub type HarnessEventStream = mpsc::Receiver<HarnessEvent>;
 pub trait HarnessAdapter: Send + Sync {
     /// Display/registry only; never a branch key elsewhere.
     fn id(&self) -> &'static str;
+    /// (P6-MIX-2, C-1213) The base URL this adapter renders for an endpoint in `dialect`: its own
+    /// `/v1` handling and its `client_env` override. The adapter's direct configuration and every
+    /// route of its model router are built with it, so each keeps the path convention of the
+    /// harness's client.
+    fn rendered_base(
+        &self,
+        provider: &str,
+        dialect: &str,
+        base_url: &str,
+        client_env: &[(String, String)],
+    ) -> String;
     /// Declared, never probed.
     fn capabilities(&self) -> HarnessCapabilities;
     async fn start_session(
