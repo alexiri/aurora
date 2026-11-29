@@ -61,7 +61,7 @@ async fn the_identical_retry_is_forwarded_once_and_logged_resumed() {
     let log = log_rows(&env).await;
     let row = log.iter().find(|r| r.resumed).expect("a resumed row");
     assert_eq!(
-        (row.decision, row.approval_id, row.status),
+        (row.decision.as_str(), row.approval_id, row.status),
         ("approved", Some(id), 200)
     );
 }

@@ -21,7 +21,7 @@ use crate::pipeline::{
 use crate::plaintext::{PlaintextCache, PlaintextError};
 use crate::ratelimit::{Peeked, RuleCounters, Settled};
 use crate::refresh::{RefreshError, TokenManager};
-use crate::reqlog::{RequestLog, Row};
+use crate::reqlog::{RequestDecision, RequestLog, Row};
 use crate::resolve::{ResolvedHost, Resolver, SecretCand};
 use crate::{Body, BoxError, guidance};
 use aurora_core::ApiError;
@@ -110,7 +110,7 @@ struct Ctx {
     path: String,
     started: Instant,
     secret_id: Option<Uuid>,
-    decision: &'static str,
+    decision: RequestDecision,
     rule: Option<(Uuid, String)>,
     injected: i16,
     app_id: Option<String>,
@@ -246,7 +246,7 @@ impl PostHook for Hook {
 
     fn wire_context(&self) -> crate::wire::Decided {
         crate::wire::Decided {
-            decision: self.ctx.decision.to_owned(),
+            decision: self.ctx.decision.as_str().to_owned(),
             app_id: self.ctx.app_id.clone().unwrap_or_default(),
             tool_id: self.ctx.tool_id.clone().unwrap_or_default(),
             connection_id: self
@@ -323,7 +323,7 @@ impl PostHook for Hook {
             && ctx.injected > 0
             && let Some(err) = g.backstop(b, headers)
         {
-            ctx.decision = "governance_refused";
+            ctx.decision = RequestDecision::GovernanceRefused;
             code = Some(err.code().to_owned());
             let r = guidance::response(&err);
             self.log
@@ -431,9 +431,6 @@ impl PostHook for Hook {
             code = Some(err.code().to_owned());
             replacement = Some(guidance::response(&err));
         }
-        if ctx.decision == "allow" && ctx.injected == 0 && ctx.rule.is_none() {
-            ctx.decision = "allow";
-        }
         self.log
             .record(ctx.row(status.as_u16(), Some(status.as_u16()), code.as_deref()));
         replacement
@@ -441,7 +438,7 @@ impl PostHook for Hook {
 
     fn on_error(self: Box<Self>, err: &ApiError) {
         let mut ctx = self.ctx;
-        ctx.decision = "error";
+        ctx.decision = RequestDecision::Error;
         self.log
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
     }
@@ -862,7 +859,7 @@ impl PolicyHandler {
         });
     }
 
-    fn refuse(&self, mut ctx: Ctx, err: &ApiError, decision: &'static str) -> Response<Body> {
+    fn refuse(&self, mut ctx: Ctx, err: &ApiError, decision: RequestDecision) -> Response<Body> {
         ctx.decision = decision;
         self.log
             .record(ctx.row(err.status().as_u16(), None, Some(err.code())));
@@ -895,7 +892,7 @@ impl PolicyHandler {
                     "resume_window_secs": cfg.resume_window_secs,
                     "manage_url": self.url(rv, &format!("approvals?focus={id}")),
                 }));
-                self.refuse(ctx, &err, "approval_parked")
+                self.refuse(ctx, &err, RequestDecision::ApprovalParked)
             }
             ParkAnswer::Cooldown { id, until } => {
                 ctx.approval_id = Some(id);
@@ -908,7 +905,7 @@ impl PolicyHandler {
                     "approval_id": id,
                     "cooldown_until": until.to_rfc3339(),
                 }));
-                self.refuse(ctx, &err, "approval_denied")
+                self.refuse(ctx, &err, RequestDecision::ApprovalDenied)
             }
             ParkAnswer::Limit { limit, per } => {
                 let err = ApiError::new(
@@ -919,11 +916,11 @@ impl PolicyHandler {
                     ),
                 )
                 .with_details(json!({ "limit": limit, "per": per }));
-                self.refuse(ctx, &err, "rate_limited")
+                self.refuse(ctx, &err, RequestDecision::RateLimited)
             }
             ParkAnswer::StoreUnavailable => {
                 let err = self.approval_store_unavailable();
-                self.refuse(ctx, &err, "error")
+                self.refuse(ctx, &err, RequestDecision::Error)
             }
         }
     }
@@ -937,7 +934,7 @@ impl PolicyHandler {
         path: &str,
         host: &str,
         tool: Option<(&str, &[String])>,
-    ) -> Option<(ApiError, &'static str)> {
+    ) -> Option<(ApiError, RequestDecision)> {
         let policy_url = self.url(rv, "policy");
         match d.verdict {
             Verdict::Allow => None,
@@ -960,7 +957,7 @@ impl PolicyHandler {
                         "tool_id": tool_id, "needs": needs, "method": method, "path": path,
                         "manage_url": policy_url
                     })),
-                    "tool_scope_missing",
+                    RequestDecision::ToolScopeMissing,
                 ))
             }
             Verdict::Block {
@@ -978,7 +975,7 @@ impl PolicyHandler {
                         .with_details(json!({
                             "scope": "organization", "method": method, "path": path
                         })),
-                        "blocked",
+                        RequestDecision::Blocked,
                     ));
                 }
                 let name = d.deciding_rule().map(|r| r.name.clone()).unwrap_or_default();
@@ -991,7 +988,7 @@ impl PolicyHandler {
                     .with_details(json!({
                         "rule_name": name, "method": method, "path": path, "manage_url": policy_url
                     })),
-                    "blocked",
+                    RequestDecision::Blocked,
                 ))
             }
             // (P4-GRANTS, D-123, SEC-67) Decided before any rule: the app's manifest says only
@@ -1008,7 +1005,7 @@ impl PolicyHandler {
                     "reason": "app_untooled_blocked", "method": method, "path": path,
                     "manage_url": policy_url
                 })),
-                "app_untooled_blocked",
+                RequestDecision::AppUntooledBlocked,
             )),
             // (FIX-133, D-240) Decided before any rule: the connection is read-only.
             Verdict::Block {
@@ -1023,7 +1020,7 @@ impl PolicyHandler {
                     "reason": "read_only_connection", "method": method, "path": path,
                     "manage_url": policy_url
                 })),
-                "read_only_connection",
+                RequestDecision::ReadOnlyConnection,
             )),
             Verdict::Block {
                 reason: BlockReason::DefaultDenied,
@@ -1034,7 +1031,7 @@ impl PolicyHandler {
                     format!("No rule allows this credentialed request (default policy is block). Add an allow rule at {policy_url}"),
                 )
                 .with_details(json!({ "manage_url": policy_url })),
-                "default_denied",
+                RequestDecision::DefaultDenied,
             )),
             Verdict::Block {
                 reason: BlockReason::EgressDenied,
@@ -1047,7 +1044,7 @@ impl PolicyHandler {
                         format!("Uncredentialed requests to {host} are not allow-listed. Add the host to the egress allow-list at {url}"),
                     )
                     .with_details(json!({ "host": host, "manage_url": url })),
-                    "egress_denied",
+                    RequestDecision::EgressDenied,
                 ))
             }
             Verdict::RateLimited => {
@@ -1069,7 +1066,7 @@ impl PolicyHandler {
                     format!("Rate limit of {limit} per {per} reached. Retry after {secs} seconds."),
                 );
                 e = e.with_details(json!({ "limit": limit, "per": per }));
-                Some((e, "rate_limited"))
+                Some((e, RequestDecision::RateLimited))
             }
             Verdict::NeedsApproval => Some((
                 // Reached only without a hold store (and on the open lane, which refuses).
@@ -1077,7 +1074,7 @@ impl PolicyHandler {
                     "approval_store_unavailable",
                     "This request needs manual approval, which is not available yet.",
                 ),
-                "error",
+                RequestDecision::Error,
             )),
         }
     }
@@ -1165,7 +1162,7 @@ impl PolicyHandler {
             path: path.clone(),
             started: released.map_or_else(Instant::now, |r| r.started),
             secret_id: None,
-            decision: "allow",
+            decision: RequestDecision::Allow,
             rule: None,
             injected: 0,
             app_id: None,
@@ -1203,7 +1200,7 @@ impl PolicyHandler {
             Err(e) => {
                 tracing::warn!(error = %e, "policy resolution failed");
                 let err = policy_unavailable(&e);
-                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
         };
         let fi = facts_identity(&identity);
@@ -1269,7 +1266,7 @@ impl PolicyHandler {
                 .is_empty()
         {
             let err = guidance::host_mismatch(&host, c.instance_base_path.as_deref());
-            return Outcome::Respond(self.refuse(ctx, &err, "guard_refused"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::GuardRefused));
         }
         // Candidates serving this path; selection by allow rules (07 §Injection selection).
         let mut cands: Vec<Cand> = rv
@@ -1344,7 +1341,7 @@ impl PolicyHandler {
             )
             .increment(1);
             let err = crate::byo::context_required("/v1/agent/context-credentials");
-            return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         let mut response_headers = HeaderMap::new();
         if granted.len() > 1
@@ -1355,7 +1352,9 @@ impl PolicyHandler {
         let winner = match apps::pick(granted, aurora_headers.connection_id.as_deref()) {
             Pick::None => None,
             Pick::One(c) => Some(c),
-            Pick::Refuse(e) => return Outcome::Respond(self.refuse(ctx, &e, "error")),
+            Pick::Refuse(e) => {
+                return Outcome::Respond(self.refuse(ctx, &e, RequestDecision::Error));
+            }
         };
         let wsec: Option<&SecretCand> = winner.as_ref().and_then(Cand::secret).map(|a| &**a);
         if let Some(Cand::App(c)) = &winner {
@@ -1370,7 +1369,11 @@ impl PolicyHandler {
             } else {
                 "secret"
             };
-            return Outcome::Respond(self.refuse(ctx, &credential_unavailable(kind), "error"));
+            return Outcome::Respond(self.refuse(
+                ctx,
+                &credential_unavailable(kind),
+                RequestDecision::Error,
+            ));
         }
         if winner.is_none() && app_unavailable {
             let err = ApiError::new(
@@ -1379,7 +1382,7 @@ impl PolicyHandler {
                 "This app is not available to this workspace under the organization's app policy.",
             )
             .with_details(json!({ "app_id": ctx.app_id }));
-            return Outcome::Respond(self.refuse(ctx, &err, "blocked"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Blocked));
         }
         // 4. body prefix, only when a rule inspects the body.
         let content_type = headers
@@ -1443,7 +1446,7 @@ impl PolicyHandler {
                 "tool_body_refused",
                 format!("This request was refused: {msg}."),
             );
-            return Outcome::Respond(self.refuse(ctx, &err, "tool_body_refused"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::ToolBodyRefused));
         }
         // A tool that declares no query parameters refuses any query string before any rule,
         // approval or injection: a parameter could make the answer carry what the tool's
@@ -1454,7 +1457,7 @@ impl PolicyHandler {
                 "tool_query_refused",
                 "This tool sends no query parameters: repeat the request without the query string.",
             );
-            return Outcome::Respond(self.refuse(ctx, &err, "tool_query_refused"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::ToolQueryRefused));
         }
         // (FIX-259) The LDAP lane applies no response projection: a projected tool of an LDAP
         // app (a package stored before the linter refused it) is refused here, before any rule,
@@ -1462,7 +1465,11 @@ impl PolicyHandler {
         if app_match.as_ref().is_some_and(|m| m.app.ldap.is_some())
             && tool.is_some_and(|t| t.project.is_some())
         {
-            return Outcome::Respond(self.refuse(ctx, &lane_projection_refusal(), "blocked"));
+            return Outcome::Respond(self.refuse(
+                ctx,
+                &lane_projection_refusal(),
+                RequestDecision::Blocked,
+            ));
         }
         // (P5-MODELS-2, C-880) The model the request asks for, read the way the allow-list check reads it
         // (same body prefix); logged for every request with an injected key on a governed LLM endpoint.
@@ -1487,7 +1494,7 @@ impl PolicyHandler {
             )
         {
             ctx.secret_id = wsec.map(|c| c.id);
-            return Outcome::Respond(self.refuse(ctx, &err, "governance_refused"));
+            return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::GovernanceRefused));
         }
         // 6b. (P4-EVAL-2, C-868, SEC-114) A turn of an eval conversation cannot change the world:
         // a request whose effect is a write is refused before any rule, approval or injection:
@@ -1514,7 +1521,7 @@ impl PolicyHandler {
                     "eval_read_only",
                     "This is an evaluation run: it cannot change anything. Answer from what you can read.",
                 );
-                return Outcome::Respond(self.refuse(ctx, &err, "eval_read_only"));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::EvalReadOnly));
             }
         }
         // 7. decision (nothing decrypted yet).
@@ -1601,7 +1608,7 @@ impl PolicyHandler {
             match holds.open_grants(identity.agent_id, conversation_id).await {
                 None => {
                     let err = self.approval_store_unavailable();
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Some(rows) if !rows.is_empty() => {
                     let cap = holds.park_config().max_body_bytes;
@@ -1636,7 +1643,11 @@ impl PolicyHandler {
                             crate::park::GrantOutcome::None => {}
                             crate::park::GrantOutcome::StoreUnavailable => {
                                 let err = self.approval_store_unavailable();
-                                return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                                return Outcome::Respond(self.refuse(
+                                    ctx,
+                                    &err,
+                                    RequestDecision::Error,
+                                ));
                             }
                         }
                     }
@@ -1792,7 +1803,11 @@ impl PolicyHandler {
                         "A reviewer denied this request. Do not retry it unchanged.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "approval_denied"));
+                    return Outcome::Respond(self.refuse(
+                        ctx,
+                        &err,
+                        RequestDecision::ApprovalDenied,
+                    ));
                 }
                 HoldOutcome::Expired(id) => {
                     let err = ApiError::new(
@@ -1801,17 +1816,21 @@ impl PolicyHandler {
                         "No reviewer decided in time, so this request was not sent.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "approval_expired"));
+                    return Outcome::Respond(self.refuse(
+                        ctx,
+                        &err,
+                        RequestDecision::ApprovalExpired,
+                    ));
                 }
                 HoldOutcome::Restarting => {
-                    ctx.decision = "error";
+                    ctx.decision = RequestDecision::Error;
                     self.log
                         .record(ctx.row(503, None, Some("gateway_restarting")));
                     return Outcome::Respond(guidance::restarting());
                 }
                 HoldOutcome::StoreUnavailable => {
                     let err = self.approval_store_unavailable();
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
             }
         } else if granted
@@ -1819,7 +1838,7 @@ impl PolicyHandler {
         {
             // The approval stands: released, whatever the rules now say about asking (or a
             // parked approval's grant was consumed above: logged `approved`, `resumed = true`).
-            ctx.decision = "approved";
+            ctx.decision = RequestDecision::Approved;
         } else if let Some((err, decision)) = self.verdict_error(
             &rv,
             &d,
@@ -1849,11 +1868,15 @@ impl PolicyHandler {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &credential_unavailable("connection"),
-                    "error",
+                    RequestDecision::Error,
                 ));
             };
             let unavailable = |s: &Self, ctx: Ctx| {
-                Outcome::Respond(s.refuse(ctx, &credential_unavailable("connection"), "error"))
+                Outcome::Respond(s.refuse(
+                    ctx,
+                    &credential_unavailable("connection"),
+                    RequestDecision::Error,
+                ))
             };
             // (D-74, SEC-04/SEC-59) An instance-bound connection is injected only on its
             // instance's exact host; one that is not bound never rides on an instance host.
@@ -1869,7 +1892,7 @@ impl PolicyHandler {
                 Err(mechanisms::route::GuardError::Mismatch { expected }) => {
                     let err =
                         guidance::host_mismatch(&expected, conn.instance_base_path.as_deref());
-                    return Outcome::Respond(self.refuse(ctx, &err, "guard_refused"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::GuardRefused));
                 }
                 Err(mechanisms::route::GuardError::Unavailable) => {
                     return unavailable(self, ctx);
@@ -1885,7 +1908,11 @@ impl PolicyHandler {
                             format!("This connection is bound to {expected}; send the request to that host."),
                         )
                         .with_details(json!({ "expected_host": expected }));
-                        return Outcome::Respond(self.refuse(ctx, &err, "guard_refused"));
+                        return Outcome::Respond(self.refuse(
+                            ctx,
+                            &err,
+                            RequestDecision::GuardRefused,
+                        ));
                     }
                     Err(mechanisms::route::GuardError::Unavailable) => {
                         return unavailable(self, ctx);
@@ -1905,7 +1932,7 @@ impl PolicyHandler {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &reauth_required(&conn.app_id, conn.id, &self.links(&rv).reconnect(conn.id)),
-                    "error",
+                    RequestDecision::Error,
                 ));
             }
             let cmap = self.context_map(&identity, conn, pkg_ctx).await;
@@ -1934,7 +1961,7 @@ impl PolicyHandler {
                             return Outcome::Respond(self.refuse(
                                 ctx,
                                 &self.refresh_error(&rv, conn, e),
-                                "error",
+                                RequestDecision::Error,
                             ));
                         }
                     }
@@ -1950,11 +1977,11 @@ impl PolicyHandler {
                         "The secret store is unreachable. Retry shortly.",
                     )
                     .with_details(json!({ "store_id": store_id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Err(PlaintextError::DatabaseUnavailable) => {
                     let err = guidance::gateway_degraded("credential_store_unavailable");
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Err(PlaintextError::Unavailable) => return unavailable(self, ctx),
             };
@@ -2176,7 +2203,7 @@ impl PolicyHandler {
                         "The request body is too large to be signed for this endpoint.",
                     )
                     .with_details(json!({ "limit_bytes": limit }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Some(prefix)
             } else {
@@ -2190,15 +2217,15 @@ impl PolicyHandler {
                         "The secret store is unreachable. Retry shortly.",
                     )
                     .with_details(json!({ "store_id": store_id }));
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Err(PlaintextError::DatabaseUnavailable) => {
                     let err = guidance::gateway_degraded("credential_store_unavailable");
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
                 Err(PlaintextError::Unavailable) => {
                     let err = credential_unavailable("secret");
-                    return Outcome::Respond(self.refuse(ctx, &err, "error"));
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
                 }
             };
             let mut backstop = None;
@@ -2208,7 +2235,11 @@ impl PolicyHandler {
             {
                 // Origin preflight: verify unseen key values before injecting.
                 if let Err(err) = gov.preflight(&info, value.expose()).await {
-                    return Outcome::Respond(self.refuse(ctx, &err, "governance_refused"));
+                    return Outcome::Respond(self.refuse(
+                        ctx,
+                        &err,
+                        RequestDecision::GovernanceRefused,
+                    ));
                 }
                 backstop = Some((gov.clone(), info));
             }
@@ -2224,7 +2255,7 @@ impl PolicyHandler {
                     } else {
                         "credential_unavailable"
                     };
-                    ctx.decision = "error";
+                    ctx.decision = RequestDecision::Error;
                     self.log.record(ctx.row(502, None, Some(code)));
                     return Outcome::Respond(guidance::response(&err));
                 }
@@ -2256,7 +2287,7 @@ impl PolicyHandler {
                 return Outcome::Respond(self.refuse(
                     ctx,
                     &credential_unavailable("secret"),
-                    "error",
+                    RequestDecision::Error,
                 ));
             }
             ctx.injected = 1;
@@ -2522,7 +2553,7 @@ impl RequestHandler for PolicyHandler {
             path: "/".into(),
             started: Instant::now(),
             secret_id: None,
-            decision: "blocked",
+            decision: RequestDecision::Blocked,
             rule: None,
             injected: 0,
             app_id: None,
@@ -2554,7 +2585,7 @@ impl RequestHandler for PolicyHandler {
             path: "/".into(),
             started: Instant::now(),
             secret_id: None,
-            decision: "blocked",
+            decision: RequestDecision::Blocked,
             rule: None,
             injected: 0,
             app_id: None,
@@ -2578,7 +2609,7 @@ impl RequestHandler for PolicyHandler {
             path: "/".into(),
             started: Instant::now(),
             secret_id: None,
-            decision: "allow",
+            decision: RequestDecision::Allow,
             rule: None,
             injected: 0,
             app_id: None,
@@ -2594,7 +2625,7 @@ impl RequestHandler for PolicyHandler {
             Err(e) => {
                 tracing::warn!(error = %e, "policy resolution failed");
                 let err = policy_unavailable(&e);
-                self.refuse(ctx, &err, "error");
+                self.refuse(ctx, &err, RequestDecision::Error);
                 return OpenLaneDecision::Deny(err);
             }
         };
@@ -2652,7 +2683,7 @@ impl RequestHandler for PolicyHandler {
                     format!("{}/o/{}/governance", self.external_url, rv.org_slug)
                 };
                 let err = guidance::open_lane_disabled(&url);
-                self.refuse(ctx, &err, "blocked");
+                self.refuse(ctx, &err, RequestDecision::Blocked);
                 return OpenLaneDecision::Deny(err);
             }
             OpenLaneAdmission::NotAllowlisted => {
@@ -2663,7 +2694,7 @@ impl RequestHandler for PolicyHandler {
                     format!("Browser tunnels are limited to allow-listed hosts and {host}:{port} is not on the allow-list. Review the egress allow-list at {url}"),
                 )
                 .with_details(json!({ "host": host, "port": port, "manage_url": url, "open_lane": true }));
-                self.refuse(ctx, &err, "egress_denied");
+                self.refuse(ctx, &err, RequestDecision::EgressDenied);
                 return OpenLaneDecision::Deny(err);
             }
         }
@@ -2671,7 +2702,7 @@ impl RequestHandler for PolicyHandler {
             && rv.is_llm_host
             && let Err(err) = Governance::check_open_lane(g, &format!("{host}:{port}"))
         {
-            self.refuse(ctx, &err, "governance_refused");
+            self.refuse(ctx, &err, RequestDecision::GovernanceRefused);
             return OpenLaneDecision::Deny(err);
         }
         let pk = self.rate.peek(&rv, identity.agent_id).await;
@@ -2714,7 +2745,7 @@ impl RequestHandler for PolicyHandler {
                             "rule_name": name, "reason": "approval_required",
                             "connect_time": true, "manage_url": url
                         })),
-                        "approval_denied",
+                        RequestDecision::ApprovalDenied,
                     )
                 } else if matches!(
                     d.verdict,
@@ -2746,7 +2777,7 @@ impl RequestHandler for PolicyHandler {
             path: "/".into(),
             started: Instant::now() - r.duration,
             secret_id: None,
-            decision: "allow",
+            decision: RequestDecision::Allow,
             rule: None,
             injected: 0,
             app_id: None,
@@ -2952,7 +2983,7 @@ impl DbSession {
             path: path.clone(),
             started: released.unwrap_or_else(Instant::now),
             secret_id: None,
-            decision: "allow",
+            decision: RequestDecision::Allow,
             rule: None,
             injected: 0,
             app_id: Some(self.conn.app_id.clone()),
@@ -2968,7 +2999,7 @@ impl DbSession {
             Err(e) => {
                 tracing::warn!(error = %e, "policy resolution failed");
                 let err = policy_unavailable(&e);
-                h.refuse(ctx, &err, "error");
+                h.refuse(ctx, &err, RequestDecision::Error);
                 return DbVerdict::Unavailable(err);
             }
         };
@@ -2983,7 +3014,7 @@ impl DbSession {
                 "access_restricted",
                 "This agent is no longer granted this database connection.",
             );
-            h.refuse(ctx, &err, "blocked");
+            h.refuse(ctx, &err, RequestDecision::Blocked);
             return DbVerdict::Deny(err);
         }
         let app = rv
@@ -3016,7 +3047,7 @@ impl DbSession {
         // LDAP check in `handle_with`): the statement is refused before any rule or approval.
         if tool.is_some_and(|t| t.project.is_some()) {
             let err = lane_projection_refusal();
-            h.refuse(ctx, &err, "blocked");
+            h.refuse(ctx, &err, RequestDecision::Blocked);
             return DbVerdict::Deny(err);
         }
         let facts = RequestFacts {
@@ -3121,7 +3152,7 @@ impl DbSession {
                         "A reviewer denied this statement. Do not retry it unchanged.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    h.refuse(ctx, &err, "approval_denied");
+                    h.refuse(ctx, &err, RequestDecision::ApprovalDenied);
                     return DbVerdict::Deny(err);
                 }
                 HoldOutcome::Expired(id) => {
@@ -3131,11 +3162,11 @@ impl DbSession {
                         "No reviewer decided in time, so this statement was not sent.",
                     )
                     .with_details(json!({ "approval_id": id }));
-                    h.refuse(ctx, &err, "approval_expired");
+                    h.refuse(ctx, &err, RequestDecision::ApprovalExpired);
                     return DbVerdict::Deny(err);
                 }
                 HoldOutcome::Restarting => {
-                    ctx.decision = "error";
+                    ctx.decision = RequestDecision::Error;
                     h.log.record(ctx.row(503, None, Some("gateway_restarting")));
                     return DbVerdict::Unavailable(ApiError::unavailable(
                         "gateway_restarting",
@@ -3144,13 +3175,13 @@ impl DbSession {
                 }
                 HoldOutcome::StoreUnavailable => {
                     let err = h.approval_store_unavailable();
-                    h.refuse(ctx, &err, "error");
+                    h.refuse(ctx, &err, RequestDecision::Error);
                     return DbVerdict::Unavailable(err);
                 }
             }
         } else if released.is_some() && matches!(d.verdict, Verdict::Allow | Verdict::NeedsApproval)
         {
-            ctx.decision = "approved";
+            ctx.decision = RequestDecision::Approved;
         } else if let Some((err, decision)) =
             h.verdict_error(&rv, &d, "POST", &path, &self.host, None)
         {

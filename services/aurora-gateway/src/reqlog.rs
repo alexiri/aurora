@@ -3,12 +3,13 @@
 use crate::health::{Health, REQUEST_LOG_OUTAGE_BUFFER};
 use async_trait::async_trait;
 use aurora_db::repo::gateway::{self as repo, RequestLogRow};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
-pub use aurora_db::repo::gateway::RequestLogRow as Row;
+pub use aurora_db::repo::gateway::{RequestDecision, RequestLogRow as Row};
 
 pub const FLUSH_INTERVAL: Duration = aurora_core::limits::REQUEST_LOG_FLUSH;
 pub const FLUSH_ROWS: usize = aurora_core::limits::REQUEST_LOG_FLUSH_ROWS as usize;
@@ -16,22 +17,67 @@ pub const FLUSH_ROWS: usize = aurora_core::limits::REQUEST_LOG_FLUSH_ROWS as usi
 /// §Operation during a Postgres outage).
 const MAX_BUFFERED: usize = REQUEST_LOG_OUTAGE_BUFFER;
 
+/// Why a write failed. A write is all or nothing: on either error no row of it was saved.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum WriteError {
+    /// The database refuses the data itself, so the same rows fail again. Holds only the
+    /// SQLSTATE or violation kind and the constraint's name.
+    #[error("the database refused the data: {0}")]
+    Refused(String),
+    /// Anything a later attempt may get through (connection, pool, server).
+    #[error("{0}")]
+    Retry(String),
+}
+
 #[async_trait]
 pub trait LogWriter: Send + Sync + 'static {
-    async fn write(&self, rows: &[RequestLogRow]) -> Result<(), String>;
+    async fn write(&self, rows: &[RequestLogRow]) -> Result<(), WriteError>;
 }
 
 pub struct DbWriter(pub aurora_db::PgPool);
 
 #[async_trait]
 impl LogWriter for DbWriter {
-    async fn write(&self, rows: &[RequestLogRow]) -> Result<(), String> {
-        repo::insert_request_log(&self.0, rows)
-            .await
-            .map_err(|e| e.to_string())?;
+    async fn write(&self, rows: &[RequestLogRow]) -> Result<(), WriteError> {
+        repo::insert_request_log(&self.0, rows).await.map_err(|e| {
+            if e.refused_data() {
+                WriteError::Refused(e.refusal_kind())
+            } else {
+                WriteError::Retry(e.to_string())
+            }
+        })?;
         // (P5-REFINE-9, C-1084) One `aurora_timeline` hint per agent of the committed batch.
         aurora_db::repo::timeline::notify_requests(&self.0, rows).await;
         Ok(())
+    }
+}
+
+/// The rows one flush dropped because the database refuses them.
+#[derive(Default)]
+struct Rejected {
+    decisions: BTreeMap<&'static str, u64>,
+    reasons: BTreeSet<String>,
+}
+
+impl Rejected {
+    fn add(&mut self, row: &RequestLogRow, why: String) {
+        let decision = row.decision.as_str();
+        metrics::counter!("aurora_gateway_request_log_rejected_total", "decision" => decision)
+            .increment(1);
+        *self.decisions.entry(decision).or_default() += 1;
+        self.reasons.insert(why);
+    }
+
+    /// One line a flush: decisions, counts and reasons, never a value of a row.
+    fn report(&self) {
+        if self.decisions.is_empty() {
+            return;
+        }
+        tracing::error!(
+            decisions = ?self.decisions,
+            reasons = ?self.reasons,
+            "request-log rows dropped: the database refuses them"
+        );
     }
 }
 
@@ -72,6 +118,27 @@ pub fn redact_path(path: &str) -> String {
     out
 }
 
+/// Postgres stores no NUL in `text` and would refuse the row, and with it the record of the
+/// request: some of these values are the agent's (the model its request names).
+fn replace_nuls(row: &mut RequestLogRow) {
+    let optional = [
+        &mut row.app_id,
+        &mut row.tool_id,
+        &mut row.rule_name,
+        &mut row.error_code,
+        &mut row.context_label,
+        &mut row.llm_model,
+    ];
+    for s in [&mut row.method, &mut row.host, &mut row.path]
+        .into_iter()
+        .chain(optional.into_iter().filter_map(Option::as_mut))
+    {
+        if s.contains('\0') {
+            *s = s.replace('\0', "\u{fffd}");
+        }
+    }
+}
+
 impl RequestLog {
     pub fn new(writer: Arc<dyn LogWriter>) -> Arc<Self> {
         Self::with_cap(writer, MAX_BUFFERED)
@@ -105,10 +172,11 @@ impl RequestLog {
 
     pub fn record(&self, mut row: RequestLogRow) {
         row.path = redact_path(&row.path);
+        replace_nuls(&mut row);
         // (FIX-146, D-232 (8)) The row is the one place the outcome of a proxied request is known:
         // put the allowlisted facts on the request's `gateway` span (a no-op outside one).
         let span = tracing::Span::current();
-        span.record("aurora.decision", row.decision);
+        span.record("aurora.decision", row.decision.as_str());
         span.record("http.response.status_code", i64::from(row.status));
         if let Some(a) = &row.app_id {
             span.record("aurora.app_id", a.as_str());
@@ -142,34 +210,64 @@ impl RequestLog {
         if self.health.get().is_some_and(|h| h.db_unreachable()) {
             return;
         }
+        let mut rejected = Rejected::default();
         loop {
             let batch: Vec<RequestLogRow> = {
-                let Ok(mut b) = self.buf.lock() else { return };
+                let Ok(mut b) = self.buf.lock() else { break };
                 let n = b.len().min(1000);
                 b.drain(..n).collect()
             };
             if batch.is_empty() {
-                self.publish_buffered(self.buffered());
-                return;
+                break;
             }
-            if let Err(e) = self.writer.write(&batch).await {
-                tracing::warn!(error = %e, rows = batch.len(), "request-log flush failed; retrying later");
-                if let Ok(mut b) = self.buf.lock() {
-                    // Rows recorded meanwhile may have filled the buffer: the oldest (this
-                    // batch) yield first, counted.
-                    for row in batch.into_iter().rev() {
-                        if b.len() >= self.cap {
-                            metrics::counter!("aurora_gateway_request_log_dropped_total")
-                                .increment(1);
-                            continue;
-                        }
-                        b.push_front(row);
-                    }
-                }
-                self.publish_buffered(self.buffered());
-                return;
+            if let Err((unwritten, e)) = self.write_batch(batch, &mut rejected).await {
+                tracing::warn!(error = %e, rows = unwritten.len(), "request-log flush failed; retrying later");
+                self.put_back(unwritten);
+                break;
             }
             self.publish_buffered(self.buffered());
+        }
+        self.publish_buffered(self.buffered());
+        rejected.report();
+    }
+
+    /// Writes a batch. A write the database refuses for its data is halved until each refused
+    /// row stands alone: that row is dropped and counted, every other row is saved. On any
+    /// other error, the rows not yet written come back in order with the error.
+    async fn write_batch(
+        &self,
+        mut batch: Vec<RequestLogRow>,
+        rejected: &mut Rejected,
+    ) -> Result<(), (Vec<RequestLogRow>, String)> {
+        // The ranges still to write, the earliest on top: every row before it is settled.
+        let mut todo: Vec<Range<usize>> = std::iter::once(0..batch.len()).collect();
+        while let Some(r) = todo.pop() {
+            match self.writer.write(&batch[r.clone()]).await {
+                Ok(()) => {}
+                Err(WriteError::Refused(why)) if r.len() == 1 => {
+                    rejected.add(&batch[r.start], why);
+                }
+                Err(WriteError::Refused(_)) => {
+                    let mid = r.start + r.len() / 2;
+                    todo.push(mid..r.end);
+                    todo.push(r.start..mid);
+                }
+                Err(WriteError::Retry(e)) => return Err((batch.split_off(r.start), e)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns unwritten rows to the front of the buffer. Rows recorded meanwhile may have
+    /// filled it: the oldest (these) yield first, counted.
+    fn put_back(&self, rows: Vec<RequestLogRow>) {
+        let Ok(mut b) = self.buf.lock() else { return };
+        for row in rows.into_iter().rev() {
+            if b.len() >= self.cap {
+                metrics::counter!("aurora_gateway_request_log_dropped_total").increment(1);
+                continue;
+            }
+            b.push_front(row);
         }
     }
 
@@ -201,6 +299,7 @@ impl RequestLog {
 mod tests {
     use super::*;
     use aurora_db::repo::timeline::{HINT_MAX_BYTES, Hint, Source, request_hints};
+    use std::sync::atomic::Ordering;
     use uuid::Uuid;
 
     fn row(agent: Uuid, age_ms: i64) -> RequestLogRow {
@@ -221,7 +320,7 @@ mod tests {
             tool_id: None,
             connection_id: None,
             secret_id: None,
-            decision: "allow",
+            decision: RequestDecision::Allow,
             rule_logical_id: None,
             rule_name: None,
             upstream_status: Some(200),
@@ -236,6 +335,155 @@ mod tests {
             approval_id: None,
             resumed: false,
             llm_model: None,
+        }
+    }
+
+    /// Refuses (as the database would) any write holding a row whose host is `poison`, and
+    /// loses the connection on a write holding a row whose host is `cut` while `down`.
+    #[derive(Default)]
+    struct Picky {
+        saved: Mutex<Vec<Uuid>>,
+        down: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl LogWriter for Picky {
+        async fn write(&self, rows: &[RequestLogRow]) -> Result<(), WriteError> {
+            if rows.iter().any(|r| r.host == "poison") {
+                return Err(WriteError::Refused("check violation".into()));
+            }
+            if self.down.load(Ordering::SeqCst) && rows.iter().any(|r| r.host == "cut") {
+                return Err(WriteError::Retry("connection reset".into()));
+            }
+            self.saved.lock().unwrap().extend(rows.iter().map(|r| r.id));
+            Ok(())
+        }
+    }
+
+    /// Records `hosts`, one row each, and returns the ids.
+    fn record_hosts(log: &RequestLog, hosts: &[&str]) -> Vec<Uuid> {
+        hosts
+            .iter()
+            .map(|h| {
+                let mut r = row(Uuid::nil(), 0);
+                r.host = (*h).into();
+                let id = r.id;
+                log.record(r);
+                id
+            })
+            .collect()
+    }
+
+    fn pick(ids: &[Uuid], at: &[usize]) -> Vec<Uuid> {
+        at.iter().map(|i| ids[*i]).collect()
+    }
+
+    /// (FIX-308) A row the database will never accept costs only itself, and is counted.
+    #[tokio::test]
+    async fn a_refused_row_is_dropped_and_every_other_row_is_saved() {
+        let metrics = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let handle = metrics.handle();
+        // The test runtime has one thread, so the thread's recorder sees the whole flush.
+        let _guard = metrics::set_default_local_recorder(&metrics);
+        let writer = Arc::new(Picky::default());
+        let log = RequestLog::new(writer.clone());
+        let ids = record_hosts(&log, &["a", "b", "c", "poison", "e", "f", "g"]);
+        log.flush().await;
+        assert_eq!(
+            *writer.saved.lock().unwrap(),
+            pick(&ids, &[0, 1, 2, 4, 5, 6]),
+            "in order, once each"
+        );
+        assert_eq!(log.buffered(), 0);
+        let text = handle.render();
+        assert!(
+            text.contains("aurora_gateway_request_log_rejected_total{decision=\"allow\"} 1"),
+            "{text}"
+        );
+        // The next flush isn't blocked.
+        let later = record_hosts(&log, &["h"]);
+        log.flush().await;
+        assert_eq!(writer.saved.lock().unwrap().last(), later.first());
+    }
+
+    /// (FIX-308) Refused rows at both ends and side by side: still only they are lost.
+    #[tokio::test]
+    async fn several_refused_rows_cost_only_themselves() {
+        let writer = Arc::new(Picky::default());
+        let log = RequestLog::new(writer.clone());
+        let ids = record_hosts(&log, &["poison", "b", "poison", "poison", "e", "poison"]);
+        log.flush().await;
+        assert_eq!(*writer.saved.lock().unwrap(), pick(&ids, &[1, 4]));
+        assert_eq!(log.buffered(), 0);
+    }
+
+    /// (FIX-308) A lost connection keeps the rows for the next flush, also when it happens
+    /// while a refused batch is being taken apart: nothing is written twice.
+    #[tokio::test]
+    async fn a_connection_error_puts_the_unwritten_rows_back_in_order() {
+        let writer = Arc::new(Picky::default());
+        writer.down.store(true, Ordering::SeqCst);
+        let log = RequestLog::new(writer.clone());
+        let ids = record_hosts(&log, &["cut", "b"]);
+        log.flush().await;
+        assert!(writer.saved.lock().unwrap().is_empty());
+        assert_eq!(log.buffered(), 2, "the whole batch waits");
+        writer.down.store(false, Ordering::SeqCst);
+        log.flush().await;
+        assert_eq!(*writer.saved.lock().unwrap(), ids);
+
+        writer.saved.lock().unwrap().clear();
+        writer.down.store(true, Ordering::SeqCst);
+        let ids = record_hosts(&log, &["a", "poison", "c", "cut", "e", "f"]);
+        log.flush().await;
+        assert_eq!(*writer.saved.lock().unwrap(), pick(&ids, &[0, 2]));
+        // `cut`, `e` and `f` wait; `poison` is gone.
+        assert_eq!(log.buffered(), 3);
+        writer.down.store(false, Ordering::SeqCst);
+        log.flush().await;
+        assert_eq!(
+            *writer.saved.lock().unwrap(),
+            pick(&ids, &[0, 2, 3, 4, 5]),
+            "in order, once each"
+        );
+        assert_eq!(log.buffered(), 0);
+    }
+
+    /// (FIX-308) A NUL, which Postgres stores in no `text`, can't make a row be refused: the
+    /// agent writes some of these values (the model its request names).
+    #[tokio::test]
+    async fn a_nul_in_a_logged_value_is_replaced() {
+        let writer = Arc::new(Keep::default());
+        let log = RequestLog::new(writer.clone());
+        let mut r = row(Uuid::nil(), 0);
+        for s in [&mut r.method, &mut r.host, &mut r.path] {
+            *s = "a\0b".into();
+        }
+        for s in [
+            &mut r.app_id,
+            &mut r.tool_id,
+            &mut r.rule_name,
+            &mut r.error_code,
+            &mut r.context_label,
+            &mut r.llm_model,
+        ] {
+            *s = Some("a\0b".into());
+        }
+        log.record(r);
+        log.flush().await;
+        let kept = format!("{:?}", writer.0.lock().unwrap()[0]);
+        assert!(!kept.contains("\\0"), "{kept}");
+        assert_eq!(kept.matches("a\u{fffd}b").count(), 9, "{kept}");
+    }
+
+    #[derive(Default)]
+    struct Keep(Mutex<Vec<RequestLogRow>>);
+
+    #[async_trait]
+    impl LogWriter for Keep {
+        async fn write(&self, rows: &[RequestLogRow]) -> Result<(), WriteError> {
+            self.0.lock().unwrap().extend_from_slice(rows);
+            Ok(())
         }
     }
 

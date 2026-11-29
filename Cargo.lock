@@ -803,6 +803,7 @@ dependencies = [
  "lru",
  "md-5",
  "metrics",
+ "metrics-exporter-prometheus",
  "opentelemetry",
  "opentelemetry_sdk",
  "percent-encoding",

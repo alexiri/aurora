@@ -106,6 +106,13 @@ export const GATEWAY_DECISION = {
   approval_denied: { label: "Denied by an approver" },
   approval_expired: { label: "Approval expired" },
   guard_refused: { label: "Refused by a safety check" },
+  approval_parked: { label: "Waiting for approval" },
+  eval_read_only: { label: "Refused: evaluation run" },
+  tool_body_refused: { label: "Refused: request body" },
+  tool_query_refused: { label: "Refused: query string" },
+  tool_scope_missing: { label: "Refused: missing permission" },
+  app_untooled_blocked: { label: "Refused: not an app tool" },
+  read_only_connection: { label: "Refused: read-only connection" },
   error: { label: "Error" },
 } satisfies LabelTable;
 
