@@ -124,39 +124,30 @@ scheduling gate that the runner removes with a patch. The chart's Role has had t
 token-change release; with a Role of your own that lacks it, every start fails as `pod_refused` and
 names the permission. Upgrade the chart before, or with, the runner.
 
-**The runner Deployment now uses `Recreate`.** The old runner Pods are gone before a new one starts,
-so an older runner, which neither gates sandbox Pods nor checks for newer boots, never runs beside a
-newer one.
+**The runner Deployment now rolls without a surge** (`RollingUpdate`, `maxSurge: 0`,
+`maxUnavailable: 1`). An old runner Pod is told to stop before its replacement is created, so an
+older runner, which neither gates sandbox Pods nor checks for newer boots, takes no new work beside
+a newer one. The upgrade needs no extra step.
 
-- **With Helm 4, do this once, before the upgrade** (`<fullname>` is the release name if it contains
-  `aurora`, else `<release>-aurora`: for a release called `aurora`, the Deployment is `aurora-runner`):
+- **One runner replica** (the default): Kubernetes does not wait for the old Pod to be gone, so the
+  new one can start while the old one is still finishing what it was doing (up to about 30 s). The
+  two do not act on the same computer: until the old replica retires, the control plane gives the
+  new one no lifecycle step on the computers the old one owns.
+- **Several runner replicas** are replaced one at a time, so old and new replicas serve side by side
+  during the roll. An old one still behaves as before this release.
+- **Running sandboxes keep running** while the runner is replaced: their Pods do not belong to the
+  runner Deployment, a stopping runner stops none of them, and each supervisor reconnects to a new
+  runner by itself (it retries every few seconds, and its session stays valid). With one replica,
+  from the old Pod's shutdown until the new one has pulled its image and registered, expect **an
+  interruption of everything that goes through the runner**: computers do not start or stop, new
+  messages wait, a running agent's platform tool calls and the delivery of its output are
+  interrupted until the reconnect, and open terminal, SSH, Files and preview sessions are cut. Its
+  calls through the gateway are not affected. Keep it short (have the image pulled): a message still
+  waiting after `hosted.sandbox_ready_timeout_secs` (default 300 s) while no runner is connected
+  fails.
 
-  ```sh
-  kubectl -n aurora patch deployment <fullname>-runner --type=merge \
-    -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
-  ```
-
-  Without it, a release that Helm 4 manages with server-side apply (its default) **fails to upgrade**:
-  `spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy type is 'Recreate'`.
-  The API server filled in `rollingUpdate` when the Deployment was created, and a server-side apply
-  does not remove a field it never set. If an upgrade has already failed this way, run the patch and
-  upgrade again. (`helm upgrade --server-side=false` once also works.) Helm's client-side apply,
-  which is how Helm 3 upgrades, needs no step. Tried with Helm 4.3.1 on Kubernetes 1.37, its
-  client-side path standing in for Helm 3; Helm 3 itself was not run.
-- **Running sandboxes keep running** while the runner restarts: their Pods do not belong to the
-  runner Deployment, a stopping runner stops none of them, and each supervisor reconnects to the new
-  runner by itself (it retries every few seconds, and its session stays valid). During the gap, from
-  the old Pod's shutdown (up to about 30 s to finish what it was doing) until the new Pod has pulled
-  its image and registered, **nothing goes through the runner**: no computer starts or stops, new
-  messages wait, a running agent's platform tool calls and the delivery of its output are interrupted
-  until the reconnect, and open terminal, SSH, Files and preview sessions are cut. Its calls through the gateway
-  are not affected. Keep the gap short (have the image pulled): a message still waiting after
-  `hosted.sandbox_ready_timeout_secs` (default 300 s) while no runner is connected fails. With
-  `runner.replicas` above 1, all of them stop at once.
-
-*Release-note text:* "With Helm 4, patch the runner Deployment's strategy before this upgrade (see
-upgrades.md). The runner is replaced without overlap (`Recreate`): running sandboxes keep running, and
-their sessions pause while it restarts."
+*Release-note text:* "The runner is now replaced one Pod at a time without a surge: running sandboxes
+keep running, and their sessions through the runner are interrupted while it is replaced."
 
 *Release-note text:* "An agent whose runner is lost keeps its files: on Kubernetes another runner in the
 same namespace takes over its home volume, and otherwise the agent waits for its runner and the dashboard
@@ -182,9 +173,6 @@ says so. The runner's Role in the sandbox namespace now has `get` on that namesp
 helm upgrade aurora deploy/helm/aurora -n aurora -f my-values.yaml --set image.tag=<new>
 ```
 
-- **With Helm 4, the release that makes the runner `Recreate` needs one `kubectl patch` first**, or
-  the upgrade fails (see *The runner Deployment now uses `Recreate`* under
-  [Before you upgrade](#before-you-upgrade)).
 - The `migrate` job is a `pre-install,pre-upgrade` hook. It runs before the upgraded Deployments
   roll out.
 - The `secrets` job is also a `pre-install,pre-upgrade` hook. Its Kubernetes API egress is

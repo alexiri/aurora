@@ -83,14 +83,14 @@ for d in docs:
         bad = verbs.get("secrets", set()) & {"get", "watch", "patch", "update", "*"}
         if bad or "*" in verbs:
             fail("runner Role %s must not hold %s on secrets" % (d["metadata"]["name"], sorted(bad) or "wildcard resources"))
-# the runner never overlaps its own previous release: a surge would run an older replica, with older
-# fencing, beside the new one. `rollingUpdate: null` must be there too: on an upgrade it removes the
-# block the API server defaulted into the live Deployment, which Recreate does not allow.
+# the runner rolls without a surge: an older replica, with older fencing, is told to stop before its
+# replacement is created, so it takes no new work beside it (it may still be finishing). It stays
+# RollingUpdate: a server-side apply cannot turn a live Deployment into Recreate.
 for d in docs:
     if d["kind"] == "Deployment" and d["metadata"]["name"].endswith("-runner"):
         got = d["spec"].get("strategy")
-        if got != {"type": "Recreate", "rollingUpdate": None}:
-            fail("the runner Deployment needs strategy Recreate with rollingUpdate: null, got %s" % got)
+        if got != {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}}:
+            fail("the runner Deployment needs RollingUpdate with maxSurge 0 and maxUnavailable 1, got %s" % got)
 # the runner reads the uid of its sandbox namespace (where its homes are): `get` on that one namespace only.
 # (The `-runner` Role in the sandbox namespace; `-runner-services` is another.)
 for d in docs:
