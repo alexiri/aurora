@@ -192,6 +192,13 @@ for i in $(seq 0 $((cases - 1))); do
     "$(jq -r ".cases[$i].wiki" "$VECTORS")"
 done
 
+# Not shared: the connector's Markdown parser reads these differently.
+# A draft's backslash before a code span must not escape the opening brace written there, which
+# would leave "{color:red...}" to run as a macro.
+# shellcheck disable=SC2016  # the backticks are the Markdown under test
+case_md "a backslash before a code span"'x \`{color:red}`' $'x \\​{{\\{color:red\\}}}'
+case_md "a Markdown escape in a link address leaves no backslash in it" '[a](https://e.org/x\_y)' '[a|https://e.org/x_y]'
+
 # --issue-json
 printf 'Body with *italic* and \x60x\x60.\n' > "$WORK/draft.md"
 j=$(M --issue-json --project ABC --type Task --summary 'Disk full on demo' --label ops --label 'x_y' --priority High < "$WORK/draft.md")

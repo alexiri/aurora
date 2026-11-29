@@ -44,6 +44,25 @@
     {"name": "a macro in a link text and a heading", "markdown": "# {html}\n[{x}](https://e.org)", "wiki": "h1. \\{html\\}\n[\\{x\\}|https://e.org]"},
     {"name": "braces and pipes in a URL are encoded", "markdown": "https://e.org/a{b}|c", "wiki": "https://e.org/a%7Bb%7D%7Cc"},
     {"name": "a Markdown backslash escape stays literal", "markdown": "not \\*bold\\* here", "wiki": "not \\*bold\\* here"},
-    {"name": "backticks keep their content literal", "markdown": "`{html}` and `a|b`", "wiki": "{{\\{html\\}}} and {{a|b}}"}
+    {"name": "backticks keep their content literal", "markdown": "`{html}` and `a|b`", "wiki": "{{\\{html\\}}} and {{a|b}}"},
+    {"name": "an escaped pipe in a code span in a table cell", "markdown": "| a |\n|---|\n| `x\\|y` |", "wiki": "||a||\n|{{x\\|y}}|"},
+    {"name": "a mention in a code span", "markdown": "`[~ann]`", "wiki": "{{\\[\\~ann\\]}}"},
+    {"name": "an account-id mention in a code span", "markdown": "`[~accountid:x]`", "wiki": "{{\\[\\~accountid:x\\]}}"},
+    {"name": "a link in a code span", "markdown": "`[words|~ann]`", "wiki": "{{\\[words|\\~ann\\]}}"},
+    {"name": "a tilde pair in a code span is not a subscript", "markdown": "`a ~b~ c`", "wiki": "{{a \\~b\\~ c}}"},
+    {"name": "mentions in a code span in a table cell", "markdown": "| a | b |\n|---|---|\n| `[~ann]` | `[~accountid:x]` |", "wiki": "||a||b||\n|{{\\[\\~ann\\]}}|{{\\[\\~accountid:x\\]}}|"},
+    {"name": "mentions in a table cell", "markdown": "| a | b |\n|---|---|\n| [~ann] | [~accountid:x] |", "wiki": "||a||b||\n|\\[~ann\\]|\\[~accountid:x\\]|"},
+    {"name": "a mention as a link label", "markdown": "[[~ann]](https://e.org) [[~accountid:x]](https://e.org)", "wiki": "[\\[~ann\\]|https://e.org] [\\[~accountid:x\\]|https://e.org]"},
+    {"name": "a mention in a code span in a link label", "markdown": "[`[~ann]`](https://e.org) [`[~accountid:x]`](https://e.org)", "wiki": "[{{\\[\\~ann\\]}}|https://e.org] [{{\\[\\~accountid:x\\]}}|https://e.org]"},
+    {"name": "a pipe in a link label cannot name a mention", "markdown": "[a\\|~ann](https://e.org) [`b|~accountid:x`](https://e.org)", "wiki": "[a¦~ann|https://e.org] [{{b¦\\~accountid:x}}|https://e.org]"},
+    {"name": "an escaped macro in a code span", "markdown": "`\\{color:red\\}x{color}`", "wiki": "{{\\\u200b\\{color:red\\\u200b\\}x\\{color\\}}}"},
+    {"name": "two backslashes before a brace in a code span", "markdown": "`\\\\{color:red}`", "wiki": "{{\\\u200b\\\u200b\\{color:red\\}}}"},
+    {"name": "three backslashes before a brace in a code span", "markdown": "`\\\\\\{color:red}`", "wiki": "{{\\\u200b\\\u200b\\\u200b\\{color:red\\}}}"},
+    {"name": "four backslashes before a brace in a code span", "markdown": "`\\\\\\\\{color:red}`", "wiki": "{{\\\u200b\\\u200b\\\u200b\\\u200b\\{color:red\\}}}"},
+    {"name": "macros in a code span", "markdown": "`{color}` `{html}` `{panel:title=x}`", "wiki": "{{\\{color\\}}} {{\\{html\\}}} {{\\{panel:title=x\\}}}"},
+    {"name": "an image in a code span", "markdown": "`!http://e.org/p.png!` `a ! b`", "wiki": "{{\\!http://e.org/p.png\\!}} {{a ! b}}"},
+    {"name": "a backslash in a heading, a list item and a cell", "markdown": "# \\\\{color:red}\n- a \\ {html}\n\n| a |\n|---|\n| \\\\[~ann] |", "wiki": "h1. \\\u200b\\{color:red\\}\n* a \\\u200b \\{html\\}\n\n||a||\n|\\\u200b\\[~ann\\]|"},
+    {"name": "a backslash at the end of a link label and a cell", "markdown": "[C:\\a\\ ](https://e.org)", "wiki": "[C:\\\u200ba\\\u200b |https://e.org]"},
+    {"name": "an image marker in a bare URL", "markdown": "see https://e.org/!x!.png", "wiki": "see https://e.org/%21x%21.png"}
   ]
 }
