@@ -20,6 +20,9 @@ pub struct Note {
     pub author: User,
     #[serde(default)]
     pub created_at: String,
+    /// When it was last edited (or otherwise changed).
+    #[serde(default)]
+    pub updated_at: String,
     #[serde(default)]
     pub system: bool,
     /// An internal note (GitLab also calls it confidential): not everyone who reads the item

@@ -38,6 +38,9 @@ pub struct Target {
     pub title: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// When the item last changed.
+    #[serde(default)]
+    pub updated_at: String,
     /// A commit's message.
     #[serde(default)]
     pub message: Option<String>,

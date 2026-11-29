@@ -2,10 +2,11 @@
 //! the lookups they share (docs/26).
 
 use std::collections::{BTreeMap, HashMap};
-use std::hash::Hash;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use aurora_connector_sdk::cache::CACHE_MAX;
+pub use aurora_connector_sdk::cache::Cache;
 use aurora_connector_sdk::{CoreClient, EventSink, IntegrationHandle};
 use aurora_protocol::connector::*;
 use serde_json::Value;
@@ -23,7 +24,6 @@ const USER_TTL: Duration = Duration::from_secs(300);
 const PROJECT_TTL: Duration = Duration::from_secs(300);
 /// Whether a `@name` is a user (docs/26 §Rendering).
 const NAME_TTL: Duration = Duration::from_secs(60);
-const CACHE_MAX: usize = 2048;
 
 /// Deployment settings shared by all integrations of this process. Everything but the first two
 /// is fixed in production; tests shorten them.
@@ -92,42 +92,6 @@ impl Settings {
     pub fn today(&self) -> chrono::NaiveDate {
         self.today
             .unwrap_or_else(|| chrono::Utc::now().date_naive())
-    }
-}
-
-/// A bounded cache with one lifetime.
-#[derive(Debug)]
-pub struct Cache<K, V> {
-    ttl: Duration,
-    map: Mutex<HashMap<K, (Instant, V)>>,
-}
-
-impl<K: Hash + Eq, V: Clone> Cache<K, V> {
-    pub fn new(ttl: Duration) -> Self {
-        Self {
-            ttl,
-            map: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub fn get<Q>(&self, key: &Q) -> Option<V>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        lock(&self.map)
-            .get(key)
-            .filter(|(at, _)| at.elapsed() < self.ttl)
-            .map(|(_, v)| v.clone())
-    }
-
-    pub fn put(&self, key: K, value: V) {
-        let mut m = lock(&self.map);
-        m.retain(|_, (at, _)| at.elapsed() < self.ttl);
-        if m.len() >= CACHE_MAX && !m.contains_key(&key) {
-            m.clear();
-        }
-        m.insert(key, (Instant::now(), value));
     }
 }
 

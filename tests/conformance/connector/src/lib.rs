@@ -16,5 +16,7 @@ pub mod fake_core;
 pub mod fake_driver;
 pub mod gitlab_driver;
 pub mod gitlab_platform;
+pub mod jira_driver;
+pub mod jira_platform;
 pub mod mattermost_driver;
 pub mod target;

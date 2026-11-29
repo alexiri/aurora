@@ -38,7 +38,7 @@ pub fn settings_from_assignment(settings: &Value) -> Result<Settings, String> {
     static UNSAVED: LazyLock<Arc<UnsavedTokens>> = LazyLock::new(Arc::default);
     Ok(Settings {
         public_url,
-        net: NetPolicy::from_env(),
+        net: NetPolicy::from_env_var("AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS"),
         unsaved: UNSAVED.clone(),
         ..Settings::default()
     })

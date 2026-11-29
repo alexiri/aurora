@@ -252,6 +252,19 @@ For each to-do the connector:
    `@username` (case-insensitive, at a word boundary, outside code); otherwise it marks it done and
    sends nothing. An edit that adds a mention creates a new to-do **(CE 19.5.9)**, so it arrives as a
    new event.
+
+   **A text changed after the to-do is dropped** (SEC-177; P6-PING-3 review). The speaker is the
+   to-do's `author`, but the text is read at poll time, and meanwhile a Maintainer may edit anyone's
+   note, and a Reporter a description, and time it. The REST API names no editor, and the core
+   takes no event without a speaker, so when the note's `updated_at` (for a description tag, the
+   item's, from the same to-do list answer) is later than the to-do's `created_at`, or either
+   cannot be read, **nothing is sent**: the to-do is marked done and counted
+   (`aurora_connector_gitlab_edited_since_todo_total`). This holds even when the edit was the
+   to-do author's own, since that cannot be shown. A commit's message cannot change, so a commit's
+   own text is not checked (its notes are). The cost: any change after the to-do drops it, which for
+   a description tag includes a comment or a label added to the item before the poll (the item's
+   `updated_at` moves), and the person tags again. Not yet seen on a real GitLab: whether GitLab
+   itself moves either time after filing a to-do; the metric shows it at first use.
 4. **Sends, then marks done.** Events go to `POST /events`; **only after** the core answers `accepted`
    or `duplicate` does the connector call `POST /todos/:id/mark_as_done`. A crash between the two
    resends and the core drops the duplicate (at-least-once). A `rejected` event is marked done too:

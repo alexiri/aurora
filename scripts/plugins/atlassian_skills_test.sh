@@ -183,51 +183,14 @@ case_md() { # name markdown expected
   local got; got=$(printf '%s\n' "$2" | M)
   expect_eq "md2jira: $1" "$3" "$got"
 }
-case_md "headings" $'# One\n###### Six' $'h1. One\nh6. Six'
-case_md "bold, italic, bold inside italic" $'**b** *i* _j_ *a **b** c*' $'*b* _i_ _j_ _a *b* c_'
-case_md "strike" '~~gone~~' '-gone-'
-case_md "inline code with a brace" $'run \x60a{b}\x60 now' 'run {{a\{b\}}} now'
-case_md "fenced code with a language" $'```python\nx = {1}\n```' $'{code:python}\nx = {1}\n{code}'
-case_md "fenced code without a language" $'```\nplain\n```' $'{noformat}\nplain\n{noformat}'
-case_md "fenced bash and text are noformat" $'```bash\nls\n```\n```text\nout\n```' $'{noformat}\nls\n{noformat}\n{noformat}\nout\n{noformat}'
-case_md "an unknown language is noformat" $'```brainfuck\n+\n```' $'{noformat}\n+\n{noformat}'
-case_md "nothing is escaped in code" $'```\n*a* _b_ [c]\n```' $'{noformat}\n*a* _b_ [c]\n{noformat}'
-case_md "nested mixed lists" $'- one\n  - two\n    1. three\n1. a\n   - b\n2. c' $'* one\n** two\n**# three\n# a\n#* b\n# c'
-case_md "* and + bullets" $'* a\n+ b' $'* a\n* b'
-case_md "a link" 'see [the docs](https://example.org/a_b) now' 'see [the docs|https://example.org/a_b] now'
-case_md "a bare URL is unchanged" 'go to https://example.org/x_y_z. ok' 'go to https://example.org/x_y_z. ok'
-case_md "a table" $'| a | b |\n|---|:--:|\n| 1 | x\\|y |' $'||a||b||\n|1|x\\|y|'
-case_md "a one-line quote" '> careful' 'bq. careful'
-case_md "a multi-line quote" $'> one\n> two' $'{quote}\none\ntwo\n{quote}'
-case_md "a rule" '---' '----'
-case_md "blank lines are kept" $'a\n\nb' $'a\n\nb'
-case_md "a -b- c is escaped" 'a -b- c' 'a \-b\- c'
-case_md "file_name_here is escaped" 'file_name_here' 'file\_name\_here'
-case_md "x - y stays readable" 'x - y' 'x - y'
-case_md "2*3 stays readable" '2*3' '2*3'
-case_md "hyphenated-words stay readable" 'a well-known, non-trivial case' 'a well-known, non-trivial case'
-case_md "+ and ^ pairs" 'a +b+ c ^d^ e' 'a \+b\+ c \^d\^ e'
-case_md "??citation??" 'a ??b?? c' 'a \?\?b\?\? c'
-case_md "a lone _ stays" 'a _ b' 'a _ b'
-
-# Injection: a draft cannot add macros, links, images or headings beyond the Markdown.
-case_md "a {html} macro is escaped" 'x {html}<script>1</script>{html}' 'x \{html\}<script>1</script>\{html\}'
-case_md "a {code} macro is escaped" '{code}boom{code}' '\{code\}boom\{code\}'
-case_md "a {noformat} macro is escaped" '{noformat}' '\{noformat\}'
-case_md "{panel} and {color}" '{panel:title=x}{color:red}y{color}{panel}' '\{panel:title=x\}\{color:red\}y\{color\}\{panel\}'
-case_md "a Jira link or user mention is escaped" 'ping [~someone] and [Home|http://x]' 'ping \[~someone\] and \[Home\|http://x\]'
-case_md "a Jira image is escaped" '!attached.png!' '\!attached.png!'
-case_md "a Markdown image does not embed" '![alt](a.png)' '\!alt (a.png)'
-case_md "a javascript: link is not a link" '[x](javascript:alert(1))' 'x (javascript:alert(1))'
-case_md "heading syntax in a paragraph" 'h1. not a heading' 'h1\. not a heading'
-case_md "bq syntax in a paragraph" 'bq. not a quote' 'bq\. not a quote'
-case_md "the closing macro inside fenced code cannot break out" $'```\n{code}\n{noformat}\n```' $'{noformat}\n{​code}\n{​noformat}\n{noformat}'
-case_md "a macro in a language block cannot break out" $'```sql\nselect 1 {code} x\n```' $'{code:sql}\nselect 1 {​code} x\n{code}'
-case_md "a macro in a table cell" $'| a |\n|---|\n| {html} |' $'||a||\n|\\{html\\}|'
-case_md "a macro in a link text and a heading" $'# {html}\n[{x}](https://e.org)' $'h1. \\{html\\}\n[\\{x\\}|https://e.org]'
-case_md "braces and pipes in a URL are encoded" 'https://e.org/a{b}|c' 'https://e.org/a%7Bb%7D%7Cc'
-case_md "a Markdown backslash escape stays literal" 'not \*bold\* here' 'not \*bold\* here'
-case_md "backticks keep their content literal" $'\x60{html}\x60 and \x60a|b\x60' '{{\{html\}}} and {{a|b}}'
+# The conversion cases are shared with the Jira connector, which must write the same Jira text.
+VECTORS="$ROOT/tests/fixtures/md2jira/vectors.json"
+cases=$(jq -r '.cases | length' "$VECTORS")
+if [ "$cases" -lt 40 ]; then bad "md2jira: only $cases shared cases in $VECTORS"; fi
+for i in $(seq 0 $((cases - 1))); do
+  case_md "$(jq -r ".cases[$i].name" "$VECTORS")" "$(jq -r ".cases[$i].markdown" "$VECTORS")" \
+    "$(jq -r ".cases[$i].wiki" "$VECTORS")"
+done
 
 # --issue-json
 printf 'Body with *italic* and \x60x\x60.\n' > "$WORK/draft.md"

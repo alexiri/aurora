@@ -1,12 +1,13 @@
-//! Thin GitLab REST/GraphQL client: the address rules, the neutral error mapping and the
-//! per-account request meter (docs/26 §Posting, §Receiving; docs/20 §Transport).
+//! Thin GitLab REST/GraphQL client (docs/26 §Posting, §Receiving). The address rules, the
+//! neutral error mapping, the token type and the per-account request meter are the SDK's
+//! (docs/20 §Transport).
 
-use std::collections::VecDeque;
-use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use aurora_core::Secret;
+use aurora_connector_sdk::net;
+use aurora_connector_sdk::net::retry_after;
+pub use aurora_connector_sdk::net::{Meter, NetPolicy, is_public, normalize_server, server_label};
+pub use aurora_connector_sdk::secret::{Token, lock};
 use aurora_protocol::connector::{ErrorCode, OpError};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
@@ -15,218 +16,15 @@ pub type R<T> = Result<T, OpError>;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// An account's personal access token: never shown, never logged.
-#[derive(Clone)]
-pub struct Token(Arc<Secret<String>>);
-
-impl Token {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(Arc::new(Secret::new(value.into())))
-    }
-
-    pub fn expose(&self) -> &str {
-        self.0.expose()
-    }
-}
-
-impl PartialEq for Token {
-    fn eq(&self, other: &Self) -> bool {
-        self.expose() == other.expose()
-    }
-}
-
-impl std::fmt::Debug for Token {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Token([redacted])")
-    }
-}
-
-/// The platform requests one account made in the last window (the per-presence budget).
-#[derive(Debug)]
-pub struct Meter {
-    window: Duration,
-    sent: Mutex<VecDeque<Instant>>,
-}
-
-impl Meter {
-    pub fn new(window: Duration) -> Self {
-        Self {
-            window,
-            sent: Mutex::new(VecDeque::new()),
-        }
-    }
-
-    pub fn tick(&self) {
-        lock(&self.sent).push_back(Instant::now());
-    }
-
-    pub fn used(&self) -> usize {
-        let mut q = lock(&self.sent);
-        while q.front().is_some_and(|t| t.elapsed() >= self.window) {
-            q.pop_front();
-        }
-        q.len()
-    }
-}
-
-/// Where the connector may connect: the server URL is tenant-supplied, so by default only public
-/// addresses are allowed; an operator whose GitLab lives on a private network opts in with
-/// `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true`.
-#[derive(Debug, Clone, Default)]
-pub struct NetPolicy {
-    pub allow_private: bool,
-}
-
-impl NetPolicy {
-    pub fn from_env() -> Self {
-        Self {
-            allow_private: std::env::var("AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS")
-                .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "True")),
-        }
-    }
-
-    pub fn allow_all() -> Self {
-        Self {
-            allow_private: true,
-        }
-    }
-}
-
-/// Not loopback, private, link-local (the cloud metadata address included), shared (CGNAT),
-/// unspecified, multicast or broadcast.
-pub fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_loopback()
-                || v.is_private()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || v.is_multicast()
-                || o[0] == 0
-                || (o[0] == 100 && (o[1] & 0xc0) == 64))
-        }
-        IpAddr::V6(v) => match v.to_ipv4_mapped() {
-            Some(m) => is_public(IpAddr::V4(m)),
-            None => {
-                let s = v.segments()[0];
-                !(v.is_loopback()
-                    || v.is_unspecified()
-                    || v.is_multicast()
-                    || (s & 0xfe00) == 0xfc00
-                    || (s & 0xffc0) == 0xfe80)
-            }
-        },
-    }
-}
-
-struct PublicOnly;
-
-impl reqwest::dns::Resolve for PublicOnly {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .filter(|a| is_public(a.ip()))
-                .collect();
-            if addrs.is_empty() {
-                let e: Box<dyn std::error::Error + Send + Sync> =
-                    "the server address is not a public address".into();
-                return Err(e);
-            }
-            let it: reqwest::dns::Addrs = Box::new(addrs.into_iter());
-            Ok(it)
-        })
-    }
-}
-
-fn check_host(url: &reqwest::Url) -> Result<(), String> {
-    const NOPE: &str = "server_url must point at a public address";
-    let host = url.host_str().ok_or("server_url must be an http(s) URL")?;
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    match bare.parse::<IpAddr>() {
-        Ok(ip) if !is_public(ip) => Err(NOPE.into()),
-        Ok(_) => Ok(()),
-        Err(_) if bare.eq_ignore_ascii_case("localhost") || bare.ends_with(".localhost") => {
-            Err(NOPE.into())
-        }
-        Err(_) => Ok(()),
-    }
-}
-
-/// The server address as the core compares it: scheme and host lower-case, the default port, a
-/// trailing `/`, a query, a fragment and credentials gone; a base path is kept.
-pub fn normalize_server(url: &str) -> Result<String, String> {
-    const BAD: &str = "server_url must be an http(s) URL";
-    let u = reqwest::Url::parse(url.trim()).map_err(|_| BAD)?;
-    if !matches!(u.scheme(), "http" | "https") {
-        return Err(BAD.into());
-    }
-    let host = u.host_str().ok_or(BAD)?.to_ascii_lowercase();
-    let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-    let base = u.path().trim_end_matches('/');
-    Ok(format!("{}://{host}{port}{base}", u.scheme()))
-}
-
-/// `<host><base path>` of a normalized server address.
-pub fn server_label(server: &str) -> String {
-    server
-        .split_once("://")
-        .map_or(server, |(_, rest)| rest)
-        .to_owned()
-}
-
 /// Maps an HTTP status to the neutral error code. What the server answered is never put in the
 /// message: the server URL is tenant-supplied.
 pub fn map_status(status: u16, retry_after: Option<u32>) -> OpError {
-    let code = match status {
-        401 => ErrorCode::CredentialDead,
-        403 => ErrorCode::Forbidden,
-        404 => ErrorCode::NotFound,
-        413 => ErrorCode::TooLarge,
-        429 => ErrorCode::RateLimited,
-        408 | 500..=599 => ErrorCode::Unavailable,
-        _ => ErrorCode::Invalid,
-    };
-    let mut e = OpError::new(code, format!("GitLab answered {status}"));
-    if status == 429 {
-        e.retry_after_secs = Some(retry_after.unwrap_or(30).clamp(1, 3600));
-    }
-    e
-}
-
-/// Seconds until a rate limit resets: `Retry-After`, else `RateLimit-Reset` (a Unix time).
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u32> {
-    let num = |n: &str| {
-        headers
-            .get(n)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<i64>().ok())
-    };
-    if let Some(s) = num("retry-after") {
-        return u32::try_from(s.max(0)).ok();
-    }
-    let reset = num("ratelimit-reset")?;
-    u32::try_from((reset - chrono::Utc::now().timestamp()).max(0)).ok()
+    net::map_status("GitLab", status, retry_after)
 }
 
 /// A transport failure (connect, TLS, timeout) is `unavailable`.
 pub fn map_transport(e: &reqwest::Error) -> OpError {
-    let s = e.to_string();
-    let clean = match e.url() {
-        Some(u) => s.replace(u.as_str(), "<url>"),
-        None => s,
-    };
-    OpError::new(
-        ErrorCode::Unavailable,
-        format!("GitLab unreachable: {clean}"),
-    )
+    net::map_transport("GitLab", e)
 }
 
 /// A successful (or, for [`Session::raw`], any) answer.
@@ -247,19 +45,7 @@ pub struct Gl {
 
 impl Gl {
     pub fn new(server_url: &str, policy: &NetPolicy) -> Result<Self, String> {
-        let base = normalize_server(server_url)?;
-        let url = reqwest::Url::parse(&base).map_err(|_| "server_url is not a valid URL")?;
-        let mut builder = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none());
-        for cert in crate::tls::extra_roots() {
-            builder = builder.add_root_certificate(cert);
-        }
-        if !policy.allow_private {
-            check_host(&url)?;
-            builder = builder.dns_resolver(Arc::new(PublicOnly));
-        }
-        let http = builder.build().map_err(|e| e.to_string())?;
+        let (http, base) = net::guarded_client(server_url, policy, TIMEOUT)?;
         Ok(Self { http, base })
     }
 

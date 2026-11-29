@@ -49,6 +49,8 @@ pub struct GlItem {
     pub author: u64,
     pub web_url: String,
     pub created_at: String,
+    /// When anything about it last changed, if after it was made.
+    pub updated_at: Option<String>,
     pub awards: Vec<(u64, String, u64)>,
 }
 
@@ -58,6 +60,8 @@ pub struct GlNote {
     pub author: u64,
     pub body: String,
     pub created_at: String,
+    /// When it was last edited, if it was (anyone with the right to: not only its author).
+    pub updated_at: Option<String>,
     pub system: bool,
     /// An internal (confidential) note: only project members with the right role read it.
     pub internal: bool,
@@ -303,6 +307,7 @@ impl GlState {
             author,
             web_url: format!("{SERVER}/{path}/-/{collection}/{key}"),
             created_at,
+            updated_at: None,
             awards: Vec::new(),
         });
         self.tag(description, author, id, None);
@@ -321,6 +326,7 @@ impl GlState {
                 author,
                 body: body.to_owned(),
                 created_at,
+                updated_at: None,
                 system: false,
                 internal: false,
                 asked_internal: None,
@@ -338,6 +344,24 @@ impl GlState {
             n.internal = true;
         }
         (note, discussion)
+    }
+
+    /// Someone (a Maintainer may edit anyone's) rewrites a note. No to-do is made.
+    pub fn edit_note(&mut self, note: u64, body: &str) {
+        let at = self.now();
+        if let Some(n) = self.note_mut(note) {
+            n.body = body.to_owned();
+            n.updated_at = Some(at);
+        }
+    }
+
+    /// Someone who may edit the item changes its description (or anything else of it).
+    pub fn edit_description(&mut self, item: u64, description: &str) {
+        let at = self.now();
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == item) {
+            i.description = description.to_owned();
+            i.updated_at = Some(at);
+        }
     }
 
     pub fn note_mut(&mut self, note: u64) -> Option<&mut GlNote> {
@@ -367,6 +391,7 @@ impl GlState {
     fn note_json(&self, n: &GlNote) -> Value {
         json!({"id": n.id, "body": n.body, "author": self.user_json(n.author),
                "created_at": n.created_at, "system": n.system,
+               "updated_at": n.updated_at.as_ref().unwrap_or(&n.created_at),
                "internal": n.internal, "confidential": n.internal})
     }
 
@@ -383,7 +408,8 @@ impl GlState {
         }
         json!({"id": i.id, "iid": i.iid, "project_id": i.project, "title": i.title,
                "description": i.description, "author": self.user_json(i.author),
-               "created_at": i.created_at, "web_url": i.web_url})
+               "created_at": i.created_at, "web_url": i.web_url,
+               "updated_at": i.updated_at.as_ref().unwrap_or(&i.created_at)})
     }
 
     fn todo_json(&self, t: &GlTodo) -> Value {
@@ -757,6 +783,7 @@ fn item_route(
                     author: me,
                     body: text(),
                     created_at,
+                    updated_at: None,
                     system: false,
                     internal: !st.ignores_internal
                         && st.discussions[i].notes.first().is_some_and(|n| n.internal),

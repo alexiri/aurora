@@ -1139,12 +1139,18 @@ published REST docs; the conformance suite with the Jira capabilities.)
   write-back; the new one deleted on a conflict); token-authenticated creation refused → `manual`/`refused`; a token
   without expiry not rotated.
 - **Doorbell**, **budget** and **error mapping** as GitLab.
-- **No real check** (D-519(i): Data Center needs a licence). The fixtures are written from Atlassian's published Data
-  Center REST docs, and each row of `27 §Risks` has a fixture proving its fail-safe: no readable expiry →
+- **Risk rows**: the fixtures follow Atlassian's published Data Center REST docs and what the real check's server
+  answered, and each row of `27 §Risks` has a fixture proving its fail-safe: no readable expiry →
   `manual`/`not_supported`; creation refused → `manual`/`refused` and nothing changed; a refused delete retried, then
-  `manual`/`failed` and no further rotation; a refused `group` visibility posts nothing unrestricted; a `400` on a
-  comment is `invalid` and never retried unrestricted; no comment properties → `maybe_sent` by body equality. The
-  owner's first real use is the live check.
+  `manual`/`failed` and no further rotation; a refused `group` visibility posts nothing unrestricted; a comment stored
+  without its restriction is deleted; a `400` on a comment is `invalid` and never retried unrestricted; no comment
+  properties → `maybe_sent` by body equality.
+- **Real check** (the lane, once, recorded in `27`; D-519(i)): `connectors/jira/tests/live_dc.rs` (ignored unless
+  `JIRA_LIVE_URL` is set) against a throwaway **Jira Software Data Center container** (`scripts/dev/jira-dc.sh`,
+  Atlassian's published testing licence passed at run time), removed with its volumes afterwards. It runs the
+  connector through validation, every kind of tag, restricted answers and refusals, `maybe_sent`, a corpus of
+  hostile texts read back as Jira renders them (with positive controls), a file, a rotation and a webhook ringing
+  the doorbell. Not a CI job. The owner's first real use on their own server is the live check.
 
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).

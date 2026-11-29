@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use aurora_connector_fake::FakeConnector;
 use aurora_connector_gitlab::managed as gitlab;
+use aurora_connector_jira::managed as jira;
 use aurora_connector_mattermost::managed as mattermost;
 use aurora_connector_sdk::Connector;
 use aurora_crypto::SigningKey;
@@ -47,6 +48,7 @@ fn embedded_signature(type_id: &str) -> String {
     match type_id {
         "mattermost" => include_str!(concat!(env!("OUT_DIR"), "/mattermost.sig")),
         "gitlab" => include_str!(concat!(env!("OUT_DIR"), "/gitlab.sig")),
+        "jira" => include_str!(concat!(env!("OUT_DIR"), "/jira.sig")),
         "fake" => include_str!(concat!(env!("OUT_DIR"), "/fake.sig")),
         _ => "",
     }
@@ -77,6 +79,23 @@ fn gitlab_type() -> CompiledType {
         signature: embedded_signature(gitlab::TYPE_ID),
         build: Arc::new(|a, api_url| {
             let c = gitlab::from_assignment(&a.settings, &a.secrets, api_url)?;
+            let callbacks = c.router();
+            Ok(Built {
+                connector: Arc::new(c),
+                callbacks,
+                test_control: None,
+            })
+        }),
+    }
+}
+
+fn jira_type() -> CompiledType {
+    CompiledType {
+        type_id: jira::TYPE_ID.into(),
+        manifest: jira::manifest(),
+        signature: embedded_signature(jira::TYPE_ID),
+        build: Arc::new(|a, api_url| {
+            let c = jira::from_assignment(&a.settings, &a.secrets, api_url)?;
             let callbacks = c.router();
             Ok(Built {
                 connector: Arc::new(c),
@@ -142,16 +161,12 @@ fn fake_type() -> CompiledType {
 /// The types of this build: the production types, plus the `fake` test type only when
 /// `test_types` is set (development and e2e).
 pub fn compiled(test_types: bool) -> Vec<CompiledType> {
-    let mut v = vec![mattermost_type(), gitlab_type()];
+    let mut v = vec![mattermost_type(), gitlab_type(), jira_type()];
     if test_types {
         v.push(fake_type());
     }
     v
 }
-
-/// Types a host may already be asked for that a later build compiles in (the chart binds the
-/// host's token to them from the start).
-const PLANNED_TYPES: &[&str] = &["jira"];
 
 /// (D-519(j)) The types a host announces: those named in `connector_host.types` (every built-in
 /// type when it is not set), plus the test type under `test_types`. An unknown name is an error,
@@ -166,9 +181,10 @@ pub fn select(test_types: bool, types: Option<&[String]>) -> Result<Vec<Compiled
         .map(|t| t.type_id.clone())
         .filter(|id| !signable().iter().any(|p| p.type_id == *id))
         .collect();
-    if let Some(unknown) = types.iter().find(|name| {
-        !compiled.iter().any(|t| t.type_id == **name) && !PLANNED_TYPES.contains(&name.as_str())
-    }) {
+    if let Some(unknown) = types
+        .iter()
+        .find(|name| !compiled.iter().any(|t| t.type_id == **name))
+    {
         return Err(format!(
             "connector_host.types names an unknown connector type `{unknown}`"
         ));

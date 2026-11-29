@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 /// Types the crate compiles in (kept in step with `src/lib.rs`).
-const TYPES: &[&str] = &["mattermost", "gitlab", "fake"];
+const TYPES: &[&str] = &["mattermost", "gitlab", "jira", "fake"];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=AURORA_CONNECTOR_SIGNATURES_DIR");
