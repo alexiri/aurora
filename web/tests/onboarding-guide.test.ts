@@ -23,12 +23,13 @@ const readiness = (keys: ModelReadiness["keys"], withDefault = true): ModelReadi
   default: withDefault
     ? {
         endpoint_id: "litellm", model_id: "claude-sonnet", provider: "litellm", source: "endpoint_default",
+        secret_id: "k1", key_name: "AIGW",
         roles: {
-          large: { model_id: null, source: "none", warning: null },
-          medium: { model_id: null, source: "none", warning: null },
-          small: { model_id: null, source: "none", warning: null },
+          large: { model_id: null, source: "none", warning: null, default_key: false },
+          medium: { model_id: null, source: "none", warning: null, default_key: false },
+          small: { model_id: null, source: "none", warning: null, default_key: false },
         },
-        roles_dropped: [], subagent_model: "inherit",
+        roles_dropped: [], roles_dropped_reasons: {}, subagent_model: "inherit",
       }
     : null,
 });

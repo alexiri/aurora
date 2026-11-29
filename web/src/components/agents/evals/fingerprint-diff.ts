@@ -53,6 +53,10 @@ function flatten(fp: unknown): Map<string, string> {
         }
       } else if (path === "granted_rule_ids" && Array.isArray(val)) {
         for (const id of val) out.set(`rule:${String(id)}`, "granted");
+      } else if (path.startsWith("model_roles.") && isObj(val)) {
+        // (P6-MIX-1, C-1208) A size is one line: its model and, on another key than the default's, that key's name.
+        // A run recorded before, with the model alone, reads the same.
+        out.set(path, val.key ? `${show(val.model)} (${String(val.key)})` : show(val.model));
       } else if (isObj(val)) walk(path, val);
       else out.set(path, show(val));
     }

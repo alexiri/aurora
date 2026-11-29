@@ -134,7 +134,9 @@ pub async fn sweep_no_model_key(
                 ),
             ))
         } else {
-            model::select(s, tx, agent, a.org_id, a.workspace_id, &harness)
+            // Only the failure is read here: the turn's path changes neither.
+            let path = model::TurnPath::Direct;
+            model::select(s, tx, agent, a.org_id, a.workspace_id, &harness, path)
                 .await?
                 .failure()
         };
@@ -312,8 +314,18 @@ async fn arm6_dispatch(
             .harness
             .clone()
             .unwrap_or_else(|| s.ops().hosted.default_harness.clone());
-        let sel =
-            model::select(s, tx, agent.id, agent.org_id, agent.workspace_id, &harness).await?;
+        // (P6-MIX-1, D-528(d)) A boot that reports the router gets every request routed.
+        let path = model::TurnPath::of_boot(tx, agent.id).await?;
+        let sel = model::select(
+            s,
+            tx,
+            agent.id,
+            agent.org_id,
+            agent.workspace_id,
+            &harness,
+            path,
+        )
+        .await?;
         if let Some((code, message)) = sel.failure() {
             if lifecycle::fail(tx, turn.id, turn.conversation_id, code, &message)
                 .await?

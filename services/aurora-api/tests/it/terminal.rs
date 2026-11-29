@@ -36,7 +36,7 @@ async fn term_rig() -> Rig {
 /// A hosted agent with a running sandbox row (the rig's runner + replica), owned by the
 /// rig's workspace; `boot` names the current boot. `state` is any live schema state
 /// (`stopped` reads as parked in the admission logic — anything but starting/running).
-async fn sandbox_on(r: &Rig, handle: &str, state: &str) -> (Uuid, Uuid, Uuid) {
+pub(crate) async fn sandbox_on(r: &Rig, handle: &str, state: &str) -> (Uuid, Uuid, Uuid) {
     let agent = r.agent(handle, false).await;
     let sb = Uuid::now_v7();
     let boot = Uuid::now_v7();

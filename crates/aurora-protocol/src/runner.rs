@@ -412,7 +412,38 @@ pub struct ModelChoice {
     /// (C-877) Metadata of the default model and of the resolved roles only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_meta: Option<Vec<ModelMeta>>,
+    /// (P6-MIX-1, C-1208, C-1212) One per other key a resolved role uses. The supervisor's model router sends a
+    /// request whose model starts with a route's `<prefix>:` to that key, as what follows it. Absent (never
+    /// empty) when no role uses another key, and from an older peer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<ModelRoute>>,
+    /// (P6-MIX-1, C-1208, C-1212) The key of the default route. Its presence is what asks the supervisor to run
+    /// the model router for this turn; sent only to a boot that reported `model_router`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_secret_id: Option<Uuid>,
 }
+
+/// (P6-MIX-1, C-1208) One other key's route. Every field is chosen by the API; the supervisor re-checks them
+/// before use (SEC-122).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelRoute {
+    /// `^[a-z0-9-]{1,32}$`, unique among the turn's routes. `<prefix>:` is this route's reserved namespace.
+    pub prefix: String,
+    pub secret_id: Uuid,
+    pub endpoint_id: String,
+    pub provider: String,
+    pub base_url: String,
+    pub dialect: String,
+    /// Placeholders only.
+    pub client_env: Pairs,
+    /// The real model ids of this route, the key's roles first, then its allowed listing: what an adapter may
+    /// list for its harness. The router does not filter by it.
+    pub models: Vec<String>,
+}
+
+/// (P6-MIX-1, C-1208) The capability a supervisor reports (`SupervisorReady.harness.capabilities`) when it can
+/// run the model router.
+pub const MODEL_ROUTER_CAPABILITY: &str = "model_router";
 
 /// (C-877) Resolved role models; every id matches `MODEL_ID_PATTERN` (the supervisor re-checks, SEC-122).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1728,7 +1759,36 @@ mod terminal_models_tests {
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         }
+    }
+
+    #[test]
+    fn a_model_choice_without_routes_is_what_an_older_supervisor_reads() {
+        let c = choice();
+        let wire = serde_json::to_string(&c).unwrap();
+        assert!(
+            !wire.contains("routes") && !wire.contains("default_secret_id"),
+            "{wire}"
+        );
+        let routed = ModelChoice {
+            default_secret_id: Some(Uuid::from_u128(1)),
+            routes: Some(vec![ModelRoute {
+                prefix: "own".into(),
+                secret_id: Uuid::from_u128(2),
+                endpoint_id: "e2".into(),
+                provider: "anthropic".into(),
+                base_url: "https://api.anthropic.com".into(),
+                dialect: "anthropic_messages".into(),
+                client_env: vec![],
+                models: vec!["m2".into()],
+            }]),
+            ..c
+        };
+        let back: ModelChoice =
+            serde_json::from_str(&serde_json::to_string(&routed).unwrap()).unwrap();
+        assert_eq!(back, routed);
     }
 
     #[test]

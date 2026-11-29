@@ -48,8 +48,10 @@ pub async fn record_turn(conn: &mut PgConnection, turn: Uuid) -> Result<(), DbEr
              UNION ALL
              SELECT a.org_id, c.workspace_id, t.agent_id,
                     (t.finished_at AT TIME ZONE 'UTC')::date,
-                    NULLIF(COALESCE(t.usage ->> 'provider', t.model_basis ->> 'provider'), ''),
-                    NULLIF(COALESCE(t.usage ->> 'endpoint_id', t.model_basis ->> 'endpoint_id'), ''),
+                    -- (P6-MIX-1, C-1211) an entry of another key's model carries its own provider and endpoint
+                    NULLIF(COALESCE(e ->> 'provider', t.usage ->> 'provider', t.model_basis ->> 'provider'), ''),
+                    NULLIF(COALESCE(e ->> 'endpoint_id', t.usage ->> 'endpoint_id',
+                                    t.model_basis ->> 'endpoint_id'), ''),
                     NULLIF(e ->> 'model', ''),
                     0, 0,
                     usage_counter(e -> 'input_tokens'), usage_counter(e -> 'output_tokens'),
@@ -110,8 +112,9 @@ pub async fn record_idle(
                                   turn_seconds, input_tokens, output_tokens, cache_read_tokens,
                                   cache_write_tokens)
          SELECT a.org_id, c.workspace_id, t.agent_id, (now() AT TIME ZONE 'UTC')::date,
-                NULLIF(COALESCE($2::jsonb ->> 'provider', t.model_basis ->> 'provider'), ''),
-                NULLIF(COALESCE($2::jsonb ->> 'endpoint_id', t.model_basis ->> 'endpoint_id'), ''),
+                NULLIF(COALESCE(e ->> 'provider', $2::jsonb ->> 'provider', t.model_basis ->> 'provider'), ''),
+                NULLIF(COALESCE(e ->> 'endpoint_id', $2::jsonb ->> 'endpoint_id',
+                                t.model_basis ->> 'endpoint_id'), ''),
                 NULLIF(COALESCE(e ->> 'model', $2::jsonb ->> 'model', t.model_basis ->> 'model'), ''),
                 0, 0,
                 sum(usage_counter(e -> 'input_tokens')), sum(usage_counter(e -> 'output_tokens')),

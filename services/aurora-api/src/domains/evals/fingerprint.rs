@@ -30,6 +30,14 @@ pub struct SkillEntry {
     pub content_sha256: String,
 }
 
+/// One resolved model size: the real model id and, when it uses another key than the default model's,
+/// that key's name (so the difference between two runs shows a change of key in words).
+#[derive(Debug, Clone)]
+pub struct SizeModel {
+    pub model: String,
+    pub key: Option<String>,
+}
+
 /// The gathered inputs.
 #[derive(Debug, Clone)]
 pub struct Input {
@@ -39,8 +47,8 @@ pub struct Input {
     pub endpoint_id: Option<String>,
     pub model_id: Option<String>,
     pub effort: Option<String>,
-    /// The resolved `large`, `medium`, `small` models (C-883).
-    pub model_roles: [Option<String>; 3],
+    /// The resolved `large`, `medium`, `small` models (C-883, C-1208).
+    pub model_roles: [Option<SizeModel>; 3],
     pub subagent_model: String,
     pub skills: Vec<SkillEntry>,
     pub granted_rule_ids: Vec<Uuid>,
@@ -94,6 +102,7 @@ pub fn build(i: &Input) -> Value {
     let mut rules = i.granted_rule_ids.clone();
     rules.sort();
     rules.dedup();
+    let size = |s: &Option<SizeModel>| s.as_ref().map(|s| json!({"model": s.model, "key": s.key}));
     json!({
         "instructions_sha256": sha256_hex(i.brief.as_bytes()),
         "harness": i.harness,
@@ -104,9 +113,9 @@ pub fn build(i: &Input) -> Value {
         },
         "effort": i.effort,
         "model_roles": {
-            "large": i.model_roles[0],
-            "medium": i.model_roles[1],
-            "small": i.model_roles[2],
+            "large": size(&i.model_roles[0]),
+            "medium": size(&i.model_roles[1]),
+            "small": size(&i.model_roles[2]),
         },
         "subagent_model": i.subagent_model,
         "skills": skills.iter().map(|s| json!({
@@ -127,6 +136,13 @@ pub fn hash(fingerprint: &Value) -> String {
 mod tests {
     use super::*;
 
+    fn size_model(model: &str) -> SizeModel {
+        SizeModel {
+            model: model.into(),
+            key: None,
+        }
+    }
+
     fn base() -> Input {
         Input {
             brief: "Be brief.".into(),
@@ -135,7 +151,7 @@ mod tests {
             endpoint_id: Some("anthropic".into()),
             model_id: Some("m1".into()),
             effort: Some("medium".into()),
-            model_roles: [Some("big".into()), None, Some("tiny".into())],
+            model_roles: [Some(size_model("big")), None, Some(size_model("tiny"))],
             subagent_model: "inherit".into(),
             skills: vec![
                 SkillEntry {
@@ -212,8 +228,14 @@ mod tests {
         c.granted_rule_ids.push(Uuid::from_u128(3));
         assert_ne!(h(&c), a, "granted rules");
         let mut c = base();
-        c.model_roles[1] = Some("mid".into());
+        c.model_roles[1] = Some(size_model("mid"));
         assert_ne!(h(&c), a, "a model role (C-883)");
+        let mut c = base();
+        c.model_roles[0] = Some(SizeModel {
+            model: "big".into(),
+            key: Some("Personal".into()),
+        });
+        assert_ne!(h(&c), a, "the same model on another key (C-1208)");
         let mut c = base();
         c.subagent_model = "small".into();
         assert_ne!(h(&c), a, "subagent model (C-883)");

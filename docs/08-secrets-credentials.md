@@ -821,9 +821,12 @@ through the three sizes: the subagent default still points at a size (D-528(c), 
   keep the direct path until their image is new.
 
 - **Ids.** A model of the default key keeps its real id. A model of another key is `<prefix>:<real id>` for the
-  harness, where `<prefix>` is a slug of the key's name, unique among the turn's routes (C-1208). The router looks
-  the whole id up in the turn's table and never splits it on `:`; an id it does not know goes to the default key,
-  and the gateway's allow-list still decides (D-468(e)). Usage and the request log store real ids only.
+  harness, where `<prefix>` is a slug of the key's name, unique among the turn's routes (C-1208). Each routed
+  `<prefix>:` is a reserved namespace: the router sends **any** id that starts with it to that route's key, as what
+  follows it, and that key's gateway allow-list refuses what it may not serve. Every other id, one with another `:`
+  included, goes to the default key, and the gateway's allow-list still decides (D-468(e), C-1212). No prefix starts
+  an id the default key is known to serve, and usage is counted by the same rule. Usage and the request log store real
+  ids only.
 - **Drop rule.** A level is dropped, with one notice, never re-pointed, when its key is no longer granted or
   usable, its endpoint no longer serves the turn dialect, or its model is no longer allowed on that endpoint.
   Renaming a key changes its prefix from the next turn; nothing stored changes.

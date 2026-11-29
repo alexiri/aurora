@@ -104,39 +104,61 @@ impl From<AgentRow> for Agent {
     }
 }
 
-/// (P5-MODELS-1, C-876) The agent's role models; `endpoint_id` is the endpoint they were chosen for.
-/// A role that is null or absent is unset.
+/// (P6-MIX-1, C-1207) One model size: an LLM key granted to the agent and one of that key's models.
+#[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelLevel {
+    pub secret_id: Uuid,
+    /// The real model id.
+    pub model: String,
+}
+
+/// (P5-MODELS-1, C-1207) The agent's model sizes. A size that is null or absent is unset.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRoles {
-    pub endpoint_id: String,
     #[serde(default)]
-    pub large: Option<String>,
+    pub large: Option<ModelLevel>,
     #[serde(default)]
-    pub medium: Option<String>,
+    pub medium: Option<ModelLevel>,
     #[serde(default)]
-    pub small: Option<String>,
+    pub small: Option<ModelLevel>,
 }
 
 impl ModelRoles {
-    /// The stored JSON (`agents.model_roles`): only the set roles are written.
-    pub fn to_json(&self) -> serde_json::Value {
-        let mut m = serde_json::Map::new();
-        m.insert("endpoint_id".into(), self.endpoint_id.clone().into());
-        for (k, v) in [
-            ("large", &self.large),
-            ("medium", &self.medium),
-            ("small", &self.small),
-        ] {
-            if let Some(v) = v {
-                m.insert(k.into(), v.clone().into());
-            }
+    /// A request's object; `None` when it is not this shape (a list would otherwise be read by position).
+    pub fn from_request(v: &serde_json::Value) -> Option<Self> {
+        let object = v.as_object()?;
+        if object.values().any(|l| !l.is_null() && !l.is_object()) {
+            return None;
         }
-        serde_json::Value::Object(m)
+        serde_json::from_value(v.clone()).ok()
+    }
+
+    /// The set sizes, `(size index, level)`, strongest first.
+    pub fn set(&self) -> impl Iterator<Item = (usize, &ModelLevel)> {
+        [&self.large, &self.medium, &self.small]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, l)| l.as_ref().map(|l| (i, l)))
+    }
+
+    /// The stored JSON (`agents.model_roles`): only the set sizes are written, `None` when none is.
+    pub fn to_json(&self) -> Option<serde_json::Value> {
+        let m: serde_json::Map<String, serde_json::Value> = self
+            .set()
+            .map(|(i, l)| {
+                (
+                    crate::domains::hosted::model::ROLES[i].to_owned(),
+                    serde_json::json!({ "secret_id": l.secret_id, "model": l.model }),
+                )
+            })
+            .collect();
+        (!m.is_empty()).then_some(serde_json::Value::Object(m))
     }
 
     pub fn from_json(v: &serde_json::Value) -> Option<Self> {
-        serde_json::from_value(v.clone()).ok()
+        Self::from_request(v)
     }
 }
 
@@ -173,11 +195,12 @@ pub struct PatchAgentRequest {
     pub model_endpoint_id: Option<String>,
     pub model_id: Option<String>,
     pub effort: Option<String>,
-    /// (P5-MODELS-1, C-876) Absent = unchanged, `null` = clear, an object = replace (the roles it
-    /// names; the others become unset). Hosted agents only.
+    /// (P5-MODELS-1, C-1207) Absent = unchanged, `null` = clear, an object = replace (the sizes it
+    /// names; the others become unset). Hosted agents only. Read as a value first, so that another
+    /// shape is refused as `model_roles_invalid`.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<ModelRoles>)]
-    pub model_roles: Option<Option<ModelRoles>>,
+    pub model_roles: Option<Option<serde_json::Value>>,
     /// (P5-MODELS-1, C-876) `inherit` | `large` | `medium` | `small`.
     pub subagent_model: Option<String>,
     /// (P4-NARR, C-846) A non-boolean is refused with 422 `invalid`.

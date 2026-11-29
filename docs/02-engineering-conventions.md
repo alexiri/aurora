@@ -361,6 +361,12 @@ overridden by the named configuration key (`15`).
 | `MODEL_ID_MAX` | (phase 5, P5-MODELS-1, D-303) 200 chars per model id (default, role, `model_info` key); characters `[A-Za-z0-9._:/@-]` (`08 §Model roles`) | — | 08 |
 | `MODEL_INFO_MAX` | (phase 5, P5-MODELS-1) 64 `model_info` entries per LLM endpoint | — | 08, 15 |
 | `USAGE_BY_MODEL_MAX` | (phase 5, P5-MODELS-2, D-304) 16 `by_model` entries per turn; entries beyond the limit are folded into the default model's entry and `unverified_models` is set | — | 10 |
+| `MODEL_LEVEL_PREFIX_MAX` | (phase 6, P6-MIX-1, C-1208) 32 characters of a model route's prefix, a slug of the key's name | — | 08 |
+| `MODEL_ROUTES_MAX` | (phase 6, P6-MIX-1, C-1208) 3 other keys per turn (one per model size at most) | — | 08 |
+| `MODEL_ROUTE_MODELS_MAX` | (phase 6, P6-MIX-1, C-1208, C-1210) 500 model ids per route and per key group of the grouped listing | — | 08 |
+| `MODEL_ROUTER_BODY_MAX` | (phase 6, P6-MIX-2, C-1212) 32 MiB, a request body the model router reads; 413 above it | — | 12 |
+| `MODEL_ROUTER_SSE_LINE_MAX` | (phase 6, P6-MIX-2, C-1212) 1 MiB, a stream line the model router may edit; longer ones pass unchanged | — | 12 |
+| `MODEL_KEY_GROUPS_MAX` | (phase 6, P6-MIX-1, C-1210) 20 keys in the grouped model listing | — | 05 |
 | `USAGE_RANGE_MAX_DAYS` | (phase 5, P5-USAGE-1, C-1000) 366 days per `GET /v1/workspaces/{ws}/usage`; a longer range is 422 `usage_range_invalid` | — | 05 |
 | `USAGE_TOP_MAX` | (phase 5, P5-USAGE-1, C-1003, C-1006) 50 workspaces listed by `GET /v1/admin/usage` and `GET /v1/orgs/{org}/usage`; the rest are summed in `other_workspaces` | — | 05 |
 | `AVATAR_MAX` | 512 KiB (PNG/JPEG/WebP) | — | 10 |

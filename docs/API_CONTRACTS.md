@@ -3710,8 +3710,9 @@ listing).
     that size's key is (C-877's rule unchanged).
   - **Prefix**: per other key used by a level, a slug of the key's `name`: lower-case ASCII, every run of other
     characters one `-`, trimmed of `-`, cut to `MODEL_LEVEL_PREFIX_MAX` (and trimmed again), `key` when empty. Keys in
-    the dispatcher's order; a repeated slug gets `-2`, `-3`, … (the base cut to fit). A prefixed id that equals a model id
-    the default key is known to serve gets the next suffix (the save-time 422 is the first guard). Every prefix matches
+    the dispatcher's order; a repeated slug gets `-2`, `-3`, … (the base cut to fit). A prefix whose `<prefix>:` starts
+    a model id the default key is known to serve gets the next suffix: the namespace is the route's (C-1212; amended by
+    the pre-merge review from "a prefixed id that equals" such an id). The save-time 422 is the first guard. Every prefix matches
     `^[a-z0-9-]{1,32}$` and every harness id `MODEL_ID_PATTERN`; a level whose harness id would not fit is dropped as not
     allowed.
   - **`ModelChoice`** gains `routes?: [{ prefix, secret_id, endpoint_id, provider, base_url, dialect, client_env,
@@ -3757,7 +3758,9 @@ listing).
     dispatcher's order, at most `MODEL_KEY_GROUPS_MAX`. `translated` is false until P6-MIX-4 (C-1214).
   - Items: allowed models only, from the key's own listing (the model cache, the static-list fallback of `08`), at most
     `MODEL_ROUTE_MODELS_MAX` per group; `prefix` and `harness_model_id` as the next turn would compute them (null prefix
-    on the default key). A listing that fails gives `error` and no items; the other groups are unaffected.
+    on the default key). A listing that fails gives `error` and no items; the other groups are unaffected. A view asks no
+    provider again at once: a listing that worked is cached for the model cache's time, and (as built) one that failed
+    for 60 s per key and value, forgotten when the key's endpoint re-check reaches it.
   - 404 for an agent the caller cannot see; 422 `not_hosted` for a BYO agent. `GET /v1/agents/{agent}/models` (the
     default model's picker) is unchanged.
 - C-1211 **Usage through the turn's routes** (P6-MIX-1; amends C-879, C-1001; D-468, *Usage*, D-304). For each
@@ -3768,11 +3771,22 @@ listing).
     `endpoint_id`;
   - any other id is the default key's, under D-304's rule unchanged;
   - an entry outside its key's allowed set is folded into the default model's entry with `unverified_models`, as before.
-  - `turns.usage.by_model[]` gains `provider?` and `endpoint_id?`, present only when they differ from the turn's
-    top-level ones, and `secret_id?` with them (so a view can name the key); `model` is always a real id, never a
-    prefixed one. The `usage_daily` ledger adds each entry under its own `(provider,
-    endpoint_id, model)`; the usage routes need no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
+  - `turns.usage.by_model[]` gains `secret_id?`, present on **every** entry of a route (a key other than the default
+    one, so a view can name it, two keys of one endpoint included), and `provider?` and `endpoint_id?`, present only
+    when they differ from the turn's top-level ones. Entries are kept apart per key and merged only within one key's
+    model; `model` is always a real id, never a prefixed one. The `usage_daily` ledger has no key and adds each entry
+    under its own `(provider, endpoint_id, model)`, so two keys of one endpoint are summed there; the usage routes need
+    no change. Idle-run usage (`turn.idle.events`) uses the same rule with its
     turn's basis.
+  - **As built (P6-MIX-1)**, where C-1207..C-1211 left a case open:
+    - (C-1207) With no default selection there is no turn dialect: a save then checks the key and the model only (the
+      selection checks the rest). A size whose prefixed id would not fit `MODEL_ID_PATTERN` is `model_id_invalid` at
+      save (dropped `not_allowed` at selection). The subagent column and its CHECK are unchanged (`03`; D-528(c)).
+    - (C-1208) A size left out on a computer without
+      `model_router` is unset for that turn, so the default endpoint's role applies to it. Each dropped size has its own
+      notice. The restart notice is sent with each turn it applies to. An LLM key granted, removed, renamed or changing
+      status renders its agents' home again, so the Models line follows the prefixes.
+    - (C-1211) The default model's own id is the default's before any prefix is tried.
 - C-1212 **The model router** (P6-MIX-2; `12 §Model router`; D-468(a), (f), D-528(d)–(g), (j)).
   - **Lifetime.** The supervisor starts one router per conversation session whenever the turn's `ModelChoice` carries
     `default_secret_id` (every turn on a computer that reports `model_router`, single-key agents included), on
@@ -3786,10 +3800,18 @@ listing).
     that path would leave the key to the gateway's precedence instead of the API's choice.
   - **Retries.** The router retries nothing. A harness's own retries (a 429, 529 or a dropped stream) come back through
     the router and are routed the same way, each a new request.
-  - **Per request.** The body is read whole up to `MODEL_ROUTER_BODY_MAX` (larger: 413). A JSON object with one
-    top-level string `model` is looked up whole in the table (each route's `<prefix>:<id>` for every id of its `models`):
-    a hit goes to that route with `model` set to the real id, every other top-level member kept byte for byte; a miss, a
-    body without `model`, a non-JSON body and a request without a body go to the default, unchanged. Two top-level
+  - **Per request.** The body is read whole up to `MODEL_ROUTER_BODY_MAX` (larger: 413). **A route's `<prefix>:` is a
+    reserved namespace** (amended by P6-MIX-1's pre-merge review, 2026-11-29; it replaces the whole-id lookup over each
+    route's `models`): a JSON object whose one top-level string `model` starts with `<prefix>:` for a route of the table
+    goes to **that route**, with `model` set to everything after that `<prefix>:`, **whether or not the route's `models`
+    lists it** (that key's gateway allow-list refuses what it may not serve, and the AI service what it does not have),
+    every other top-level member kept byte for byte. A prefix holds no `:`, so at most one route matches; the id is not
+    otherwise split. Every other `model` (one that contains `:` but starts with no route's `<prefix>:` included), a
+    body without `model`, a non-JSON body and a request without a body go to the default, unchanged. So the router and
+    the usage count (C-1211, the same prefix rule) agree by construction. The default key is not affected by the
+    reservation for anything the API knows it serves: no such id starts with a route's `<prefix>:` (C-1208). An id the
+    API does not know it serves, and that starts with one, goes to the route. A route's `models` stays what it is
+    (C-1208): the ids an adapter may list for the harness, not a filter. Two top-level
     `model` members: 400. A request target that is not origin-form (an absolute URL, a path starting `//`, a `..`
     segment): 400; the path is only ever appended to a route's base URL, never parsed as one.
   - **Forwarding.** To the route's base URL as the adapter renders it (C-1213) joined with the request's path and query,

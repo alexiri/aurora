@@ -5,10 +5,9 @@ import { Notice } from "@/components/ui/notice";
 import { ROLES, ROLE_NAME, type Role } from "@/lib/model-roles";
 
 export type RoleDraft = Record<Role, string>;
-export const EMPTY_ROLES: RoleDraft = { large: "", medium: "", small: "" };
 
 export interface RoleFieldErrors {
-  /** Whole-group errors (`model_role_endpoint_mismatch`, a field the server did not name). */
+  /** Whole-group errors (a field the server did not name). */
   group?: string;
   roles: Partial<Record<Role, string>>;
   subagent?: string;
@@ -30,6 +29,7 @@ export function ModelRolesFields({
   onSubagent,
   errors,
   disabled,
+  sizesDisabled = false,
 }: {
   harnessName: string;
   /** The harness maps no roles (`GET /v1/harnesses` `model_roles = []`). */
@@ -43,6 +43,8 @@ export function ModelRolesFields({
   onSubagent: (s: string) => void;
   errors: RoleFieldErrors;
   disabled: boolean;
+  /** The size selects only: the default model's key is not known (yet), so a new size has no key to name. */
+  sizesDisabled?: boolean;
 }) {
   if (roleless) {
     return (
@@ -77,7 +79,7 @@ export function ModelRolesFields({
             error={errors.roles[role]}
             hint={unused ? `Not used by ${harnessName}.` : undefined}
           >
-            <select id={id} className={inputClass} value={roles[role]} disabled={disabled || unused} onChange={(e) => onRoles({ ...roles, [role]: e.target.value })}>
+            <select id={id} className={inputClass} value={roles[role]} disabled={disabled || sizesDisabled || unused} onChange={(e) => onRoles({ ...roles, [role]: e.target.value })}>
               <option value="">{empty}</option>
               {roles[role] && !models.some((m) => m.model_id === roles[role]) ? <option value={roles[role]}>{roles[role]}</option> : null}
               {models.map((m) => (

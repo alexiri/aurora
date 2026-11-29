@@ -15,13 +15,13 @@ import { useModelReadiness } from "@/lib/api/credential-grants";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
 import { useModels } from "@/lib/api/conversations";
 import { useMe, type Agent } from "@/lib/api/queries";
-import { errorTarget, ROLES } from "@/lib/model-roles";
+import { errorTarget, ROLES, type Role } from "@/lib/model-roles";
 import { adminRoutes } from "@/lib/routes";
 import { Altitude } from "@/components/ui/altitude";
 
 import { AvatarField } from "./avatar-field";
 import { READINESS_WARNING_COPY } from "./model-readiness";
-import { EMPTY_ROLES, ModelRolesFields, type RoleDraft, type RoleFieldErrors } from "./model-roles-fields";
+import { ModelRolesFields, type RoleDraft, type RoleFieldErrors } from "./model-roles-fields";
 
 /**
  * Behaviour › Instructions (P5-POLISH-6, C3, D-385): one card. The avatar (click it to change it) beside the Name, the
@@ -68,17 +68,16 @@ export function InstructionsTab({
     el?.focus();
   }, [modelReady]);
 
-  // (phase 5, P5-MODELS-3, D-302, D-303, C-876) Roles belong to the default model's endpoint: the one chosen here, or
-  // the one the next turn would use (readiness, owners only).
+  // (phase 5, P5-MODELS-3; P6-MIX-1, C-1207) Each size names a key and a model. This tab lists the models of the
+  // default model's endpoint: the one chosen here, or the one the next turn would use (readiness, owners only). A size
+  // chosen here is on the default model's key; a size left as it was keeps its own key.
   const readiness = useModelReadiness(agent.id, agent.kind === "hosted" && !readOnly);
   const defaultView = readiness.data?.default ?? null;
   const endpointId = model ? model.split("\u0000")[0]! : (defaultView?.endpoint_id ?? agent.model_endpoint_id ?? null);
   const storedRoles = agent.model_roles ?? null;
-  const rolesFor = (ep: string | null): RoleDraft =>
-    storedRoles && ep && storedRoles.endpoint_id === ep
-      ? { large: storedRoles.large ?? "", medium: storedRoles.medium ?? "", small: storedRoles.small ?? "" }
-      : EMPTY_ROLES;
-  const [roles, setRoles] = useState<RoleDraft>(() => rolesFor(endpointId));
+  const storedModel = (r: Role) => storedRoles?.[r]?.model ?? "";
+  const storedDraft = (): RoleDraft => ({ large: storedModel("large"), medium: storedModel("medium"), small: storedModel("small") });
+  const [roles, setRoles] = useState<RoleDraft>(storedDraft);
   const [subagent, setSubagent] = useState(agent.subagent_model);
   const roleErrors = roleFieldErrors(patch.error);
 
@@ -97,18 +96,18 @@ export function InstructionsTab({
   const roleless = agent.kind === "hosted" && harnessInfo !== undefined && harnessInfo.model_roles.length === 0;
   const endpointModels = (models.data?.items ?? []).filter((m) => m.endpoint_id === endpointId);
 
-  /** `model_roles` of the PATCH when the roles changed: null clears, an object replaces (C-876). */
-  function rolesPatch(): { model_roles: { endpoint_id: string; large?: string; medium?: string; small?: string } | null } | null {
+  /** `model_roles` of the PATCH when a size changed: null clears, an object replaces (C-1207). */
+  function rolesPatch(): { model_roles: Partial<Record<Role, { secret_id: string; model: string }>> | null } | null {
     if (agent.kind !== "hosted" || roleless) return null;
-    const set = ROLES.filter((r) => roles[r] !== "");
-    const next = set.length === 0 || !endpointId ? null : { endpoint_id: endpointId, ...Object.fromEntries(set.map((r) => [r, roles[r]])) };
-    const same =
-      next === null
-        ? storedRoles === null || (!storedRoles.large && !storedRoles.medium && !storedRoles.small)
-        : storedRoles !== null &&
-          storedRoles.endpoint_id === endpointId &&
-          ROLES.every((r) => (storedRoles[r] ?? "") === roles[r]);
-    return same ? null : { model_roles: next };
+    if (ROLES.every((r) => storedModel(r) === roles[r])) return null;
+    const next: Partial<Record<Role, { secret_id: string; model: string }>> = {};
+    for (const r of ROLES) {
+      if (roles[r] === "") continue;
+      const kept = roles[r] === storedModel(r) ? storedRoles?.[r] : null;
+      const secretId = kept?.secret_id ?? defaultView?.secret_id;
+      if (secretId) next[r] = { secret_id: secretId, model: roles[r] };
+    }
+    return { model_roles: Object.keys(next).length === 0 ? null : next };
   }
 
   // What the form holds, so "Saved" stays only while nothing was edited after the save.
@@ -135,7 +134,7 @@ export function InstructionsTab({
     setProactive(agent.proactive_messaging);
     setModel(initialModel);
     setHarness(agent.harness ?? "");
-    setRoles(rolesFor(agent.model_endpoint_id && agent.model_id ? agent.model_endpoint_id : (defaultView?.endpoint_id ?? null)));
+    setRoles(storedDraft());
     setSubagent(agent.subagent_model);
     setClientErr("");
     bar.clear();
@@ -211,7 +210,7 @@ export function InstructionsTab({
             disabled={readOnly || agent.kind !== "hosted" || !models.data?.items.length}
             onChange={(e) => {
               setModel(e.target.value);
-              setRoles(rolesFor(e.target.value ? e.target.value.split("\u0000")[0]! : (defaultView?.endpoint_id ?? null)));
+              setRoles(storedDraft());
             }}>
             <option value="">{defaultModelLabel}</option>
             {model && !models.data?.items.some((m) => `${m.endpoint_id}\u0000${m.model_id}` === model) ? (
@@ -316,6 +315,8 @@ export function InstructionsTab({
                 onSubagent={setSubagent}
                 errors={roleErrors}
                 disabled={readOnly || !endpointId}
+                // A model on another endpoint, not saved yet: its key is not known, so the sizes wait for the save.
+                sizesDisabled={!defaultView || endpointId !== defaultView.endpoint_id}
               />
             ) : null}
           </div>
@@ -356,10 +357,10 @@ function modelHint(kind: string, count: number | undefined, isError: boolean, ag
   return `The model ${agentName} starts with.`;
 }
 
-const MESSAGE_MISMATCH =
-  "These roles belong to another endpoint than the default model. Choose the roles again for this endpoint.";
+/** (C-1207) The refusals of a size whose own message names it. */
+const SIZE_CODES = ["model_level_key_unusable", "model_level_dialect_mismatch", "model_level_id_collision"];
 
-/** (C-876) Map `model_role_endpoint_mismatch`, `llm_model_not_allowed` and `model_id_invalid` onto the field that caused them. */
+/** (C-876, C-1207) Map a refused size or model onto the field that caused it. */
 function hasRoleError(e: RoleFieldErrors & { model?: string }): boolean {
   return Boolean(e.group || e.subagent || e.model || Object.keys(e.roles).length);
 }
@@ -368,8 +369,10 @@ function roleFieldErrors(err: unknown): RoleFieldErrors & { model?: string } {
   const out: RoleFieldErrors & { model?: string } = { roles: {} };
   if (!(err instanceof ApiError)) return out;
   const d = (typeof err.details === "object" && err.details !== null ? err.details : {}) as Record<string, unknown>;
-  if (err.code === "model_role_endpoint_mismatch") {
-    out.group = MESSAGE_MISMATCH;
+  if (SIZE_CODES.includes(err.code)) {
+    const target = errorTarget(d.field);
+    if (target.role) out.roles[target.role] = err.message;
+    else out.group = err.message;
   } else if (err.code === "llm_model_not_allowed" || err.code === "model_id_invalid") {
     const target = errorTarget(d.field);
     const model = typeof d.model === "string" ? `${d.model} is` : "That model is";

@@ -2,6 +2,7 @@
 mod agent_link_direction_migration;
 mod agent_template_ownership;
 mod agent_template_versions;
+mod agents_model_roles_v2_migration;
 mod app_setup_request_reason_migration;
 mod audit_actor_kind_migration;
 mod authz_groups;

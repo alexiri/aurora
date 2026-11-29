@@ -15069,6 +15069,94 @@
         ]
       }
     },
+    "/v1/agents/{agent}/models/by-key": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "(P6-MIX-1, C-1210) The models of every usable granted key that works with the default model's\nAPI format, grouped by key: the default model's key first. `can_own`.",
+        "operationId": "listAgentModelsByKey",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelKeyGroups"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "not_hosted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/agents/{agent}/peer-tasks": {
       "get": {
         "tags": [
@@ -56208,12 +56296,18 @@
           "provider",
           "model_id",
           "source",
+          "secret_id",
+          "key_name",
           "roles",
           "roles_dropped",
+          "roles_dropped_reasons",
           "subagent_model"
         ],
         "properties": {
           "endpoint_id": {
+            "type": "string"
+          },
+          "key_name": {
             "type": "string"
           },
           "model_id": {
@@ -56232,6 +56326,21 @@
               "type": "string"
             },
             "description": "Agent roles dropped for the next turn (`large` | `medium` | `small`)."
+          },
+          "roles_dropped_reasons": {
+            "type": "object",
+            "description": "(P6-MIX-1, C-1209) Why each dropped size went: `not_granted`, `dialect`, `not_allowed` or\nthe key's readiness reason.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "(P6-MIX-1, C-1209) The default model's key."
           },
           "source": {
             "type": "string",
@@ -62766,6 +62875,134 @@
           }
         }
       },
+      "ModelKeyGroup": {
+        "type": "object",
+        "description": "(P6-MIX-1, C-1210) The models of one usable key that serves the default model's format.",
+        "required": [
+          "secret_id",
+          "key_name",
+          "scope",
+          "endpoint_id",
+          "provider",
+          "default_key",
+          "translated",
+          "items"
+        ],
+        "properties": {
+          "default_key": {
+            "type": "boolean",
+            "description": "The default model's key."
+          },
+          "endpoint_id": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`llm_key_invalid` | `llm_endpoint_unreachable`; the group then has no items."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelKeyItem"
+            },
+            "description": "Allowed models only."
+          },
+          "key_name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the key's model ids are written with on the agent's computer; null for the default key."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "`organization` | `workspace`."
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "translated": {
+            "type": "boolean",
+            "description": "Reached through another API format. Always false for now."
+          }
+        }
+      },
+      "ModelKeyGroups": {
+        "type": "object",
+        "description": "(P6-MIX-1, C-1210) The models of an agent's keys, for its model sizes.",
+        "required": [
+          "groups"
+        ],
+        "properties": {
+          "dialect": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The API format of the default model; null (with no groups) when no default model resolves."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelKeyGroup"
+            },
+            "description": "The default model's key first."
+          }
+        }
+      },
+      "ModelKeyItem": {
+        "type": "object",
+        "description": "(P6-MIX-1, C-1210) One model of a key.",
+        "required": [
+          "model_id",
+          "harness_model_id"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "harness_model_id": {
+            "type": "string",
+            "description": "The id the agent's computer would ask for it by."
+          },
+          "model_id": {
+            "type": "string",
+            "description": "The real model id."
+          }
+        }
+      },
+      "ModelLevel": {
+        "type": "object",
+        "description": "(P6-MIX-1, C-1207) One model size: an LLM key granted to the agent and one of that key's models.",
+        "required": [
+          "secret_id",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "The real model id."
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "ModelOption": {
         "type": "object",
         "required": [
@@ -62857,30 +63094,36 @@
       },
       "ModelRoles": {
         "type": "object",
-        "description": "(P5-MODELS-1, C-876) The agent's role models; `endpoint_id` is the endpoint they were chosen for.\nA role that is null or absent is unset.",
-        "required": [
-          "endpoint_id"
-        ],
+        "description": "(P5-MODELS-1, C-1207) The agent's model sizes. A size that is null or absent is unset.",
         "properties": {
-          "endpoint_id": {
-            "type": "string"
-          },
           "large": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelLevel"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "medium": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelLevel"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "small": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelLevel"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -62888,7 +63131,7 @@
       },
       "ModelUsage": {
         "type": "object",
-        "description": "One model's share of a turn's usage (C-879).",
+        "description": "One model's share of a turn's usage (C-879, C-1211).",
         "required": [
           "model",
           "input_tokens",
@@ -62905,16 +63148,38 @@
             "type": "integer",
             "format": "int64"
           },
+          "endpoint_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "input_tokens": {
             "type": "integer",
             "format": "int64"
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "The real model id."
           },
           "output_tokens": {
             "type": "integer",
             "format": "int64"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(C-1211) Set, with `endpoint_id`, for a model that ran on another provider or endpoint than\nthe turn's default model."
+          },
+          "secret_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The key it ran on when that is not the default model's key, so a view can name it."
           }
         }
       },
@@ -69446,7 +69711,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ModelRoles",
-                "description": "(P5-MODELS-1, C-876) Absent = unchanged, `null` = clear, an object = replace (the roles it\nnames; the others become unset). Hosted agents only."
+                "description": "(P5-MODELS-1, C-1207) Absent = unchanged, `null` = clear, an object = replace (the sizes it\nnames; the others become unset). Hosted agents only. Read as a value first, so that another\nshape is refused as `model_roles_invalid`."
               },
               {
                 "type": "null"
@@ -74163,14 +74428,52 @@
       "RoleView": {
         "type": "object",
         "required": [
-          "source"
+          "source",
+          "default_key"
         ],
         "properties": {
-          "model_id": {
+          "default_key": {
+            "type": "boolean",
+            "description": "The size uses the default model's key."
+          },
+          "endpoint_id": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "harness_model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(P6-MIX-1, C-1209) The id the agent's computer asks for this model by. This and the key's fields\nare null (`default_key` false) when the size has no model."
+          },
+          "key_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The real model id."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "source": {
             "type": "string",

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! P5-MODELS-1 (D-302, D-303, C-875..C-878, C-882, SEC-122): model roles, the subagent default and the
-//! readiness report, which is the dispatcher's own function.
+//! readiness report, which is the dispatcher's own function. (P6-MIX-1, C-1207..C-1209) An agent's
+//! role names a key and a model; sizes on several keys are in `model_levels.rs`.
 
 use crate::common::*;
 use crate::hosted::{Rig, rig_with};
@@ -29,8 +30,13 @@ fn lite(id: &str) -> LlmEndpoint {
 pub(crate) async fn rig() -> Rig {
     rig_with(|c| {
         c.governance.allowed_key_scopes = vec!["organization".into()];
-        c.hosted.enabled_harnesses = vec!["claude-code".into(), "codex".into()];
+        c.hosted.enabled_harnesses = vec!["claude-code".into(), "codex".into(), "pi".into()];
         c.hosted.allow_fake_harness = true;
+        // serves the chat format only
+        c.llm.endpoints.push(LlmEndpoint {
+            dialects: vec!["openai_chat".into()],
+            ..lite("chat")
+        });
         // no roles at all
         c.llm.endpoints.push(lite("plain"));
         // operator roles: large and small, medium unset
@@ -47,6 +53,35 @@ pub(crate) async fn rig() -> Rig {
         });
     })
     .await
+}
+
+async fn key_of(r: &Rig, agent: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT secret_id FROM grants WHERE agent_id = $1 AND secret_id IS NOT NULL
+         ORDER BY created_at, secret_id LIMIT 1",
+    )
+    .bind(agent)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap()
+}
+
+fn level(secret: Uuid, model: &str) -> Value {
+    json!({"secret_id": secret, "model": model})
+}
+
+/// A role view with no model: unset, with its warning.
+fn no_model(warning: &str) -> Value {
+    json!({"model_id": null, "source": "none", "warning": warning, "harness_model_id": null,
+           "secret_id": null, "key_name": null, "endpoint_id": null, "provider": null,
+           "default_key": false})
+}
+
+/// A role view of a model on the default key.
+fn on_default(model: &str, source: &str, key: Uuid, name: &str, endpoint: &str) -> Value {
+    json!({"model_id": model, "source": source, "warning": null, "harness_model_id": model,
+           "secret_id": key, "key_name": name, "endpoint_id": endpoint, "provider": "litellm",
+           "default_key": true})
 }
 
 async fn grant(r: &Rig, agent: Uuid, endpoint: &str, name: &str) {
@@ -129,14 +164,12 @@ async fn endpoint_roles_resolve_and_unset_roles_warn_on_non_anthropic_endpoints(
     let v = readiness(&r, &ck, a).await;
     let d = &v["default"];
     assert_eq!(d["model_id"], "m-def");
+    let k = key_of(&r, a).await;
     assert_eq!(
         d["roles"]["large"],
-        json!({"model_id": "m-big", "source": "endpoint", "warning": null})
+        on_default("m-big", "endpoint", k, "k-roled", "roled")
     );
-    assert_eq!(
-        d["roles"]["medium"],
-        json!({"model_id": null, "source": "none", "warning": "role_unset"})
-    );
+    assert_eq!(d["roles"]["medium"], no_model("role_unset"));
     assert_eq!(d["roles"]["small"]["model_id"], "m-small");
     assert_eq!(d["roles_dropped"], json!([]));
     assert_eq!(d["subagent_model"], "inherit");
@@ -165,33 +198,28 @@ async fn an_agent_role_beats_the_endpoint_role_and_the_patch_checks_hold() {
     let r = rig().await;
     let ck = owner(&r).await;
     let a = agent_on(&r, "agentroles", "listed").await;
-    // the default selection's endpoint is `listed`
+    // the default selection's key is the one on `listed`
+    let k = key_of(&r, a).await;
     let (s, v) = patch(
         &r,
         &ck,
         a,
-        json!({"model_roles": {"endpoint_id": "listed", "large": "m-other"}, "subagent_model": "large"}),
+        json!({"model_roles": {"large": level(k, "m-other")}, "subagent_model": "large"}),
     )
     .await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(v["model_roles"]["large"], "m-other");
+    assert_eq!(v["model_roles"]["large"], level(k, "m-other"));
     assert_eq!(v["model_roles"]["medium"], Value::Null);
     assert_eq!(v["subagent_model"], "large");
     let d = readiness(&r, &ck, a).await["default"].clone();
     assert_eq!(
         d["roles"]["large"],
-        json!({"model_id": "m-other", "source": "agent", "warning": null})
+        on_default("m-other", "agent", k, "k-agentroles", "listed")
     );
     assert_eq!(d["subagent_warning"], Value::Null);
     // 422 model_id_invalid { field }
     for bad in ["a b", "$(id)", "a'b", "sk-ant-api03-x", &"a".repeat(201)] {
-        let (s, v) = patch(
-            &r,
-            &ck,
-            a,
-            json!({"model_roles": {"endpoint_id": "listed", "small": bad}}),
-        )
-        .await;
+        let (s, v) = patch(&r, &ck, a, json!({"model_roles": {"small": level(k, bad)}})).await;
         assert_eq!((s, code(&v)), (422, Some("model_id_invalid")), "{bad}: {v}");
         assert_eq!(v["error"]["details"]["field"], "model_roles.small");
     }
@@ -202,26 +230,46 @@ async fn an_agent_role_beats_the_endpoint_role_and_the_patch_checks_hold() {
         &r,
         &ck,
         a,
-        json!({"model_roles": {"endpoint_id": "listed", "small": "m-nope"}}),
+        json!({"model_roles": {"small": level(k, "m-nope")}}),
     )
     .await;
     assert_eq!((s, code(&v)), (422, Some("llm_model_not_allowed")), "{v}");
     assert_eq!(v["error"]["details"]["model"], "m-nope");
     assert_eq!(v["error"]["details"]["field"], "model_roles.small");
-    // 422 model_role_endpoint_mismatch
+    // 422 model_level_dialect_mismatch (it replaced the endpoint stamp): `pi` could use the chat-only
+    // key, but not beside a default model served in the Anthropic format
+    sqlx::query("UPDATE agents SET harness = 'pi' WHERE id = $1")
+        .bind(a)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    grant(&r, a, "chat", "k-chat").await;
+    let chat: Uuid = sqlx::query_scalar("SELECT id FROM secrets WHERE name = 'k-chat'")
+        .fetch_one(r.h.pool())
+        .await
+        .unwrap();
     let (s, v) = patch(
         &r,
         &ck,
         a,
-        json!({"model_roles": {"endpoint_id": "roled", "small": "m-small"}}),
+        json!({"model_roles": {"small": level(chat, "m-small")}}),
     )
     .await;
     assert_eq!(
         (s, code(&v)),
-        (422, Some("model_role_endpoint_mismatch")),
+        (422, Some("model_level_dialect_mismatch")),
         "{v}"
     );
-    assert_eq!(v["error"]["details"]["default_endpoint_id"], "listed");
+    assert_eq!(v["error"]["details"]["dialect"], "anthropic_messages");
+    // the withdrawn v1 shape
+    let (s, v) = patch(
+        &r,
+        &ck,
+        a,
+        json!({"model_roles": {"endpoint_id": "listed", "small": "m-other"}}),
+    )
+    .await;
+    assert_eq!((s, code(&v)), (422, Some("model_roles_invalid")), "{v}");
     // a role replaces the object; null clears it
     let (s, v) = patch(&r, &ck, a, json!({"model_roles": null})).await;
     assert_eq!(s, 200, "{v}");
@@ -236,10 +284,11 @@ async fn an_agent_role_on_another_endpoint_or_no_longer_allowed_is_dropped_never
     let r = rig().await;
     let ck = owner(&r).await;
     let a = agent_on(&r, "dropped", "listed").await;
-    // stamped for another endpoint: every agent role is dropped, the endpoint's role applies
+    let k = key_of(&r, a).await;
+    // on a key that is not the agent's: the role is dropped, the endpoint's role applies
     sqlx::query("UPDATE agents SET model_roles = $2 WHERE id = $1")
         .bind(a)
-        .bind(json!({"endpoint_id": "roled", "large": "m-other"}))
+        .bind(json!({"large": level(Uuid::now_v7(), "m-other")}))
         .execute(r.h.pool())
         .await
         .unwrap();
@@ -247,10 +296,10 @@ async fn an_agent_role_on_another_endpoint_or_no_longer_allowed_is_dropped_never
     assert_eq!(d["roles_dropped"], json!(["large"]));
     assert_eq!(d["roles"]["large"]["model_id"], "m-big");
     assert_eq!(d["roles"]["large"]["source"], "endpoint");
-    // stamped right, but one role is off the static list: only that one is dropped
+    // the right key, but one role is off the static list: only that one is dropped
     sqlx::query("UPDATE agents SET model_roles = $2 WHERE id = $1")
         .bind(a)
-        .bind(json!({"endpoint_id": "listed", "large": "m-other", "small": "m-gone"}))
+        .bind(json!({"large": level(k, "m-other"), "small": level(k, "m-gone")}))
         .execute(r.h.pool())
         .await
         .unwrap();
@@ -317,12 +366,13 @@ async fn a_role_change_bumps_the_home_sync_generation() {
             .await
             .unwrap()
     };
+    let k = key_of(&r, a).await;
     let before = gen_of().await;
     let (s, v) = patch(
         &r,
         &ck,
         a,
-        json!({"model_roles": {"endpoint_id": "listed", "large": "m-other"}}),
+        json!({"model_roles": {"large": level(k, "m-other")}}),
     )
     .await;
     assert_eq!(s, 200, "{v}");
@@ -350,10 +400,7 @@ async fn an_endpoint_role_outside_the_orgs_narrower_allow_list_is_not_sent() {
         .unwrap();
     let d = readiness(&r, &ck, a).await["default"].clone();
     assert_eq!(d["model_id"], "m-def");
-    assert_eq!(
-        d["roles"]["large"],
-        json!({"model_id": null, "source": "none", "warning": "role_not_allowed"})
-    );
+    assert_eq!(d["roles"]["large"], no_model("role_not_allowed"));
 }
 
 /// (D-303 drop rule) The dispatcher clears an agent's unusable roles in the database once, delivers only the
@@ -362,9 +409,10 @@ async fn an_endpoint_role_outside_the_orgs_narrower_allow_list_is_not_sent() {
 async fn the_dispatcher_clears_dropped_agent_roles_in_the_database() {
     let r = rig().await;
     let a = agent_on(&r, "clearing", "listed").await;
+    let k = key_of(&r, a).await;
     sqlx::query("UPDATE agents SET model_roles = $2 WHERE id = $1")
         .bind(a)
-        .bind(json!({"endpoint_id": "listed", "large": "m-other", "small": "m-gone"}))
+        .bind(json!({"large": level(k, "m-other"), "small": level(k, "m-gone")}))
         .execute(r.h.pool())
         .await
         .unwrap();
@@ -375,7 +423,7 @@ async fn the_dispatcher_clears_dropped_agent_roles_in_the_database() {
         .fetch_one(r.h.pool())
         .await
         .unwrap();
-    assert_eq!(stored, json!({"endpoint_id": "listed", "large": "m-other"}));
+    assert_eq!(stored, json!({"large": level(k, "m-other")}));
     assert_eq!(d["model"]["roles"]["large"], "m-other", "{d}");
     // `small` falls back to the endpoint, which names none: it is absent, not re-pointed
     assert!(

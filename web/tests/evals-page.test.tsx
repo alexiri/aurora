@@ -217,6 +217,14 @@ describe("fingerprint diff", () => {
     ]);
   });
 
+  it("shows a size as one line, with the key's name when it is not the default model's key (P6-MIX-1)", () => {
+    const before = { ...base, model_roles: { large: { model: "claude-big", key: null }, medium: "m-old-run", small: null } };
+    const after = { ...base, model_roles: { large: { model: "claude-big", key: "Personal Claude" }, medium: { model: "m-old-run", key: null }, small: null } };
+    expect(diffFingerprints(before, after).map((c) => [c.field, c.before, c.after])).toEqual([
+      ["Large model", "claude-big", "claude-big (Personal Claude)"],
+    ]);
+  });
+
   it("reads a field an older run did not have as not set", () => {
     const old: Record<string, unknown> = { ...base };
     delete old.model_roles;

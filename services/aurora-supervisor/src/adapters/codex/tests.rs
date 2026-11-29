@@ -77,6 +77,8 @@ fn opts(dir: &Path, resume: Option<&str>) -> SessionOptions {
             roles: None,
             subagent_role: None,
             model_meta: None,
+            routes: None,
+            default_secret_id: None,
         },
         proxy_url: "http://127.0.0.1:1".into(),
         mcp_bridge: McpBridgeSpec {

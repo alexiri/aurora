@@ -665,6 +665,18 @@ pub const MODEL_ID_MAX: usize = 200;
 pub const MODEL_INFO_MAX: usize = 64;
 /// (P5-MODELS-2, D-304, C-879) `by_model` entries per turn; the rest are folded into the default's entry.
 pub const USAGE_BY_MODEL_MAX: usize = 16;
+/// (P6-MIX-1, C-1208) characters of a model route's prefix (a slug of the key's name).
+pub const MODEL_LEVEL_PREFIX_MAX: usize = 32;
+/// (P6-MIX-1, C-1208) other keys a turn routes to (one per size at most).
+pub const MODEL_ROUTES_MAX: usize = 3;
+/// (P6-MIX-1, C-1208, C-1210) model ids per route and per key group of the grouped listing.
+pub const MODEL_ROUTE_MODELS_MAX: usize = 500;
+/// (P6-MIX-2, C-1212) a request body the supervisor's model router reads (413 above it).
+pub const MODEL_ROUTER_BODY_MAX: usize = 32 * 1024 * 1024;
+/// (P6-MIX-2, C-1212) a stream line the model router may edit; longer ones pass unchanged.
+pub const MODEL_ROUTER_SSE_LINE_MAX: usize = 1024 * 1024;
+/// (P6-MIX-1, C-1210) keys in the grouped model listing.
+pub const MODEL_KEY_GROUPS_MAX: usize = 20;
 /// (P5-USAGE-1, C-1000) Days a usage query may span (from..=to inclusive); a longer range is 422
 /// `usage_range_invalid` (`too_long`).
 pub const USAGE_RANGE_MAX_DAYS: i64 = 366;
@@ -969,6 +981,12 @@ mod tests {
         assert_eq!(MODEL_ID_MAX, 200);
         assert_eq!(MODEL_INFO_MAX, 64);
         assert_eq!(USAGE_BY_MODEL_MAX, 16);
+        assert_eq!(MODEL_LEVEL_PREFIX_MAX, 32);
+        assert_eq!(MODEL_ROUTES_MAX, 3);
+        assert_eq!(MODEL_ROUTE_MODELS_MAX, 500);
+        assert_eq!(MODEL_ROUTER_BODY_MAX, 32 * 1024 * 1024);
+        assert_eq!(MODEL_ROUTER_SSE_LINE_MAX, 1024 * 1024);
+        assert_eq!(MODEL_KEY_GROUPS_MAX, 20);
         assert_eq!(USAGE_RANGE_MAX_DAYS, 366);
         assert_eq!(USAGE_TOP_MAX, 50);
         assert_eq!(FILE_TRANSFERS_PER_USER, 4);
