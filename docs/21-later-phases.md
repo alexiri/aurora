@@ -404,6 +404,13 @@ by the owner 2026-11-15, D-318), see *S3-compatible blob store* under §Other la
   known issues go back to agents in `tools.md`, the skill and `aurora-agent`. Report text stays in the organization
   unless it shares with instance admins, and never reaches another agent. **Owner answers (D-472):** every
   recommendation accepted; Parts 1 and 2 early in phase 6, after P6-WARMPOOL Parts 1–2.
+- **Claude subscriptions as AI keys — proposed (`docs/tasks/P6-CLAUDESUB.md`; owner, 2026-11-29, D-529).** A
+  person with a Claude Team or Enterprise seat and no API key mints a token with `claude setup-token` and adds it
+  as an AI key in their personal workspace. The gateway injects it as a bearer token on Anthropic's inference paths,
+  so the agent never sees it, and only that person's Claude Code agents use it. The key shows its expiry and when the
+  plan's usage limit is reached. Anthropic's published terms forbid storing claude.ai credentials; the owner states
+  that CERN's Enterprise agreement allows it, so the feature is an instance switch, off by default. A live probe with
+  a real seat token comes first. Questions Q-P6-CSUB-1..9 are open.
 - *(The P6-MODELS proposal moved to phase 5 by the owner, D-302(f); see §The harness chooses models
   above.)*
 
