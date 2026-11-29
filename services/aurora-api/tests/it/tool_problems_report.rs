@@ -875,7 +875,9 @@ async fn the_result_carries_nothing_another_agent_wrote() {
     let v = file(r, &b2, args("sandbox")).await;
     let text = v.to_string();
     assert!(!text.contains("CANARY"), "{text}");
-    let keys: Vec<String> = ok_value(&v).as_object().unwrap().keys().cloned().collect();
+    // The set of members, not their order (serde_json keeps the order they were written in).
+    let mut keys: Vec<String> = ok_value(&v).as_object().unwrap().keys().cloned().collect();
+    keys.sort();
     assert_eq!(keys, ["agents", "issue", "status"]);
 }
 

@@ -3425,12 +3425,16 @@ async fn my_chat_platforms_lists_my_organizations_connected_platforms() {
     assert_eq!(p[0]["kind"], "fake");
     assert_eq!(p[0]["bot_handle"], "daneel");
     assert_eq!(p[0]["linked"], false);
+    // The set of members, not their order (serde_json keeps the order they were written in).
+    let mut keys = p[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    keys.sort();
     assert_eq!(
-        p[0].as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
+        keys,
         ["bot_handle", "display_name", "kind", "linked"],
         "no other data: {v}"
     );
