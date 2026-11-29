@@ -243,6 +243,53 @@ fn a_plain_allow_in_doubt_stays_not_matched() {
     assert_eq!((d.verdict, matched(&d)), (Verdict::Allow, None));
 }
 
+#[test]
+fn the_strictest_of_several_doubts_decides() {
+    let f = facts(DOUBTFUL, json!({}));
+    let d = once(
+        vec![limited(1, 5), asks(2)],
+        json!({"default_action": "allow"}),
+        &f,
+    );
+    assert_eq!(d.verdict, Verdict::NeedsApproval);
+    assert_eq!(matched(&d), Some("asks"));
+    assert_eq!(traced(&d), ["asks"]);
+    assert!(d.rate_limit_hits().is_empty());
+    // A spent limit (none left at all) says more than the approval before it.
+    let d = once(vec![asks(1), limited(2, 0)], json!({}), &f);
+    assert_eq!(d.verdict, Verdict::RateLimited);
+    assert_eq!(matched(&d), Some("limited"));
+    assert!(d.rate_limit_hits().is_empty());
+}
+
+#[test]
+fn a_doubt_in_one_scope_does_not_soften_a_block_in_the_other() {
+    let org = scope(vec![limited(1, 5)], json!({}));
+    let ws = scope(vec![block(2)], json!({}));
+    let d = evaluate(
+        &org,
+        &ws,
+        &facts(DOUBTFUL, json!({})),
+        &MemoryCounter::new(),
+    );
+    assert_eq!(d.verdict, BLOCKED);
+    assert_eq!(matched(&d), Some("block"));
+    assert!(d.rate_limit_hits().is_empty());
+}
+
+#[test]
+fn a_spent_limit_in_doubt_beats_a_rest_that_allows() {
+    let f = facts(DOUBTFUL, json!({}));
+    for (rules, extra) in [
+        (vec![limited(1, 0), rule(2, "plain", json!({}))], json!({})),
+        (vec![limited(1, 0)], json!({"default_action": "allow"})),
+    ] {
+        let d = once(rules, extra, &f);
+        assert_eq!(d.verdict, Verdict::RateLimited);
+        assert!(d.rate_limit_hits().is_empty());
+    }
+}
+
 /// A rule that matches for certain ends evaluation as ever.
 #[test]
 fn a_certain_match_is_final() {
