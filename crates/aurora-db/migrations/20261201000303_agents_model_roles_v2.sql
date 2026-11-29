@@ -3,10 +3,12 @@
 -- `agents.model_roles` v2 = { large?, medium?, small? }, each { secret_id, model } (08 §Model roles).
 -- The v1 shape `{ endpoint_id, large?, medium?, small? }` is rewritten in this transaction with the key
 -- the gateway would have injected for the agent on that endpoint: one of the agent's granted LLM keys
--- on it (of the agent's own organization, organization- or own-workspace-scoped), workspace scope before
--- organization scope, then oldest. Whatever its status: an unusable one is dropped with a notice at the
--- next turn, as a v1 role would have been. A row with no such key becomes null: its roles could never
--- apply. `subagent_model` and its CHECK are unchanged: subagents use a size, and so that size's key.
+-- on it (of the agent's own organization, organization- or own-workspace-scoped), an active one first
+-- (the gateway never injects another: a revoked key must not take the sizes that worked on a live
+-- one), then workspace scope before organization scope, then oldest. With no active key, one of the
+-- others is taken and dropped with a notice at the next turn. A row with no granted key there becomes
+-- null: its roles could never apply. `subagent_model` and its CHECK are unchanged: subagents use a size,
+-- and so that size's key.
 
 ALTER TABLE agents DROP CONSTRAINT agents_model_roles_check;
 
@@ -25,7 +27,7 @@ SET model_roles = (
     WHERE s.kind = 'llm' AND s.org_id = a.org_id
       AND (s.workspace_id IS NULL OR s.workspace_id = a.workspace_id)
       AND s.llm_endpoint_id = a.model_roles ->> 'endpoint_id'
-    ORDER BY (s.workspace_id IS NULL), s.created_at, s.id
+    ORDER BY (s.status <> 'active'), (s.workspace_id IS NULL), s.created_at, s.id
     LIMIT 1
 )
 WHERE a.model_roles IS NOT NULL;

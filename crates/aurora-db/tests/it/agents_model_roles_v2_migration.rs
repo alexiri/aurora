@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! P6-MIX-1 (D-528(b), SEC-182): `20261201000303` rewrites every v1 `agents.model_roles` row
 //! (`{ endpoint_id, large?, medium?, small? }`) to v2 (`{ <level>: { secret_id, model } }`) with
-//! the key the gateway would have injected for that agent on that endpoint: a granted LLM key,
-//! workspace scope before organization scope, then the oldest. A row with no such key becomes
+//! the key the gateway would have injected for that agent on that endpoint: a granted LLM key, an
+//! active one first, then workspace scope before organization scope, then the oldest. A row with no
+//! granted key there becomes
 //! null. Never a key of another agent, workspace or organization. `subagent_model` is untouched,
 //! and the new CHECK refuses every malformed v2 shape.
 use aurora_db::PgPool;
@@ -161,12 +162,27 @@ async fn v1_rows_take_the_key_the_gateway_would_inject() {
     s.grant(both, org_old).await;
     s.grant(both, ws_new).await;
 
-    // Two organization keys: the oldest, whatever its status (the drop rule handles it later).
+    // Two organization keys that both work: the oldest.
     let two = s.agent("two", Some(v1("ep")), "inherit").await;
     let newer = s.key(org, None, "ep", "active", 5).await;
-    let older = s.key(org, None, "ep", "rejected", 50).await;
+    let older = s.key(org, None, "ep", "active", 50).await;
     s.grant(two, newer).await;
     s.grant(two, older).await;
+
+    // A key that works comes before one that does not, whatever its scope and age: under v1 the
+    // sizes ran on it, and the first turn would drop them all from a dead one.
+    let dead_ws = s.agent("deadws", Some(v1("ep")), "inherit").await;
+    let revoked = s.key(org, Some(ws), "ep", "rejected", 100).await;
+    let working = s.key(org, None, "ep", "active", 1).await;
+    s.grant(dead_ws, revoked).await;
+    s.grant(dead_ws, working).await;
+
+    // No key works: the usual order among them (the drop rule then names the key).
+    let all_dead = s.agent("alldead", Some(v1("ep")), "inherit").await;
+    let dead_org = s.key(org, None, "ep", "rejected", 100).await;
+    let proposed_ws = s.key(org, Some(ws), "ep", "proposed", 1).await;
+    s.grant(all_dead, dead_org).await;
+    s.grant(all_dead, proposed_ws).await;
 
     // No key on the endpoint: null. Keys that are not this agent's to use never count: one
     // granted to another agent, one of another workspace, one of another organization, one on
@@ -186,6 +202,14 @@ async fn v1_rows_take_the_key_the_gateway_would_inject() {
 
     assert_eq!(s.row(both).await, (Some(v2(ws_new)), "small".to_owned()));
     assert_eq!(s.row(two).await, (Some(v2(older)), "inherit".to_owned()));
+    assert_eq!(
+        s.row(dead_ws).await,
+        (Some(v2(working)), "inherit".to_owned())
+    );
+    assert_eq!(
+        s.row(all_dead).await,
+        (Some(v2(proposed_ws)), "inherit".to_owned())
+    );
     assert_eq!(s.row(none).await, (None, "large".to_owned()));
     assert_eq!(s.row(others).await, (None, "inherit".to_owned()));
 }
