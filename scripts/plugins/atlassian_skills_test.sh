@@ -196,7 +196,7 @@ done
 # A draft's backslash before a code span must not escape the opening brace written there, which
 # would leave "{color:red...}" to run as a macro.
 # shellcheck disable=SC2016  # the backticks are the Markdown under test
-case_md "a backslash before a code span"'x \`{color:red}`' $'x \\​{{\\{color:red\\}}}'
+case_md "a backslash before a code span" 'x \`{color:red}`' $'x \\​{{\\{color:red\\}}}'
 case_md "a Markdown escape in a link address leaves no backslash in it" '[a](https://e.org/x\_y)' '[a|https://e.org/x_y]'
 
 # --issue-json
