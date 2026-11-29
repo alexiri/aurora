@@ -169,6 +169,17 @@ describe("adding a GitLab server", () => {
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Generate a new webhook secret?" })).getByRole("button", { name: "Generate" }));
     expect((await screen.findByRole("alert")).textContent).toBe("This server has no webhook to make a secret for.");
   });
+
+  it("names the refused field and the reason, even one the form doesn't have", async () => {
+    setup([], {
+      "POST /v1/orgs/o1/channel-integrations:probe": () =>
+        json(400, { error: { code: "invalid_request", message: "Invalid request.", details: { fields: [{ path: "/credentials", message: "must not be empty" }] } } }),
+    });
+    await openStepper();
+    fireEvent.change(screen.getByLabelText("Your GitLab server"), { target: { value: "https://gitlab.example.org" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Some of the values are not valid: credentials: must not be empty.");
+  });
 });
 
 describe("the sign-in-username switch on a connected platform", () => {
