@@ -9,6 +9,7 @@ pub mod graphql;
 pub mod host;
 pub mod json;
 pub mod methods;
+mod name_case;
 pub mod params;
 pub mod park;
 pub mod path;

@@ -143,25 +143,61 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   `…/info/refs?service=git-upload-pack` are `fetch`.
 - **Conditions and truncation**: a condition whose answer depends on bytes
   beyond the buffered prefix (or on an unparsable JSON body when
-  `json_pointer` is set) is **unknown**. Unknown resolves by the rule's
-  polarity: restrictive rules (block, require approval, rate limit) treat it as
-  matched; plain allow rules as not matched. Doubt only tightens.
+  `json_pointer` is set) is **unknown**. What an unknown condition does to a
+  rule that no other condition rules out depends on the rule (*Doubt*, below).
+- **Doubt** (FIX-309, D-531). Doubt never gives a more permissive verdict than
+  either answer to it ("the rule matched" or "it did not"), at request time and
+  at CONNECT time:
+  - a **block** rule in doubt **matches**;
+  - a **plain allow** rule (no approval, no rate limit) in doubt does **not**
+    match;
+  - an allow rule with **`require_approval` or `rate_limit`** in doubt both
+    restricts and permits, so it **does not end evaluation by itself**. The
+    scope is read both ways, the rule matched (hold, or count the limit) and not
+    matched (the rest of the list, then the defaults), and the stricter reading
+    decides: `block` > `rate_limited` > `needs_approval` > allow with a limit >
+    plain allow > no verdict. So a later block still blocks (and nothing is
+    held or counted); where nothing later refuses, the request is still held, or
+    still allowed under the limit and `rate_limited` once it is spent. A limit
+    is counted only when the reading that used it decides; when two readings end
+    in the same verdict, both limits count and the shorter approval deadline
+    applies (a doubtful request must not spend only the looser one), and the
+    rule in doubt is the one reported. Such a match is never the explicit allow
+    that satisfies a package's *Ask* default. The trace marks as matched only
+    the rule of the reading that decided.
 - **One reading of a JSON body** (FIX-284). A decision is made on a parsed body
   and the receiver gets the bytes, so a body two parsers may read differently is
   doubt. Member names are taken literally (`serde_json`'s private raw-value name
   included, which its own `Value` parser would unwrap). Whatever a decision reads
   must have one reading:
   - on the way to a pointer, no name is held twice, and none matches the token
-    only, or also, without case (the Kelvin sign and the long s fold to `k` and
-    `s`);
-  - the value a condition compares repeats no name at any depth, and holds no
-    whole number the bytes did not write as an integer (`1e2`, `100.0`);
+    only, or also, without case (the Kelvin sign, the long s and the dotless i
+    fold to `k`, `s` and `i`);
+  - the value a condition compares repeats no name at any depth, holds no two
+    names in one object that differ only in case (`force` beside `Force`; FIX-309),
+    and holds no whole number the bytes did not write as an integer (`1e2`,
+    `100.0`);
+  - (FIX-309) when that value is an object or an array, the case of its member
+    names does not decide. It is compared as text, with case, and what is found
+    so is found. Where it is not found so but would be with every character of a
+    member name read without case, the condition is Unknown: `contains
+    "force":true` against `{"Force":true}`, for every operator (`not_contains`
+    included). Because a name's case also moves it among its siblings, the text
+    is read without case twice: members sorted as the body spells them, and
+    sorted without case. String values and numbers keep their case and bytes. The
+    rule's value is not taken apart or changed, so it may be any fragment. A
+    compared string (not an object or array) is compared with case;
   - the GraphQL kind applies the first rule to `query` and `operationName`.
 
-  In short: a whole number written as a float (`100.0`, `1e2`, `-0`) or a name
-  that also, or only, appears in another case makes a policy condition
-  **Unknown**: a rule that requires approval holds the request, a block rule
-  blocks it, and an allow rule does not match. It never makes a rule allow.
+  In short: a whole number written as a float (`100.0`, `1e2`, `-0`), a name
+  that also, or only, appears in another case, or two names in the compared value
+  that differ only in case make a policy condition **Unknown**: a block rule
+  blocks the request, a plain allow rule does not match, and a rule that requires
+  approval holds it (or a rate limit counts it) unless the rest of the scope is
+  stricter (*Doubt*, above).
+
+  A `contains` value that spans several members depends on how they sort and on
+  no other member sorting between them: for a block rule, name one member.
 
   What is off the path decides nothing. The same reader serves every other place
   that parses a request body and lets the bytes, or a rewrite of them, go on: a
@@ -204,6 +240,9 @@ verdict(scope) =
   for rule in ordered_rules(scope):
      if rule.enabled and identity_matches and (no targets or any target matches) and conditions_match:
          return outcome(rule)          # block | allow | allow+approval | allow+ratelimit(…)
+                                       # a match only doubt supports, of an allow with approval or a
+                                       # limit, returns nothing yet: the strictest of it and what
+                                       # follows is returned (§Matching primitives, Doubt)
   if not facts.injected and uncredentialed_default(scope) == block:
      if allowlisted(scope, host, path) → no verdict          # fall through to nothing: allowed unless the other scope objects
      else → block (reported as egress_denied)
@@ -331,26 +370,38 @@ In the open lane the gateway sees only `host` and `port` when it must decide
   `app_id`/`tool_id` beyond "this host is served by app X", and GraphQL/git
   classification. **Known**: `host`, `port`, the request identity, and that
   *no credential is injected* (`winning_credential = none`, `injected = false`).
-- **Restrictive rules** (`block`, `require_approval`, `rate_limit`) treat
-  every unknowable part as **matched** (consistent with *Conditions and
-  truncation*: doubt only tightens): a `network` target matches on host/port
-  alone even if it carries `path`/`methods`; an `app` target matches when the
-  host is served by that app (its `tools` are treated as matched); body
-  conditions are treated as matched. Targets that name a *winning credential*
-  (`connection`, `app_connections`, `secret`, `secrets`) do **not** match: the
-  tunnel uses no credential, which is known.
-  - `block` → CONNECT refused, 403 `blocked_by_policy` (`details.connect_time =
-    true`, so the agent learns the rule was applied to the whole host).
-  - `require_approval` → refused (a tunnel is never held), 403
-    `blocked_by_policy` with `details.reason = "approval_required"`.
-  - `rate_limit` → the tunnel counts as **one request** against the rule.
-- **Allow rules** need a **full match on what is knowable**: an allow rule
-  matches at CONNECT time only if *every* constraint it carries is knowable and
-  satisfied (identity, host, port). A rule with a `path`, `methods`, body
-  conditions, tools or credential targets is treated as **not matched** (an
-  allow scoped to `/org/**` must not admit a tunnel that can reach every path).
-  The same holds for uncredentialed allow-list entries: an entry with a `path`
-  does not admit a tunnel.
+- **Could it match?** To ask whether a rule *could* match, every unknowable part
+  counts as matched: a `network` target matches on host/port alone even if it
+  carries `path`/`methods`; an `app` target matches when the host is served by
+  that app (its `tools` are treated as matched); body conditions are treated as
+  matched. Targets that name a *winning credential* (`connection`,
+  `app_connections`, `secret`, `secrets`) do **not** match: the tunnel uses no
+  credential, which is known.
+- **Block rules** that could match, **match**: CONNECT refused, 403
+  `blocked_by_policy` (`details.connect_time = true`, so the agent learns the
+  rule was applied to the whole host).
+- **Allow rules**, whatever else they ask for, match **for certain** only on a
+  **full match on what is knowable**: *every* constraint the rule carries is
+  knowable and satisfied (identity, host, port), so it has no `path`, `methods`,
+  body conditions, tools or credential targets.
+  - A **plain allow** that only could match is **not matched** (an allow scoped
+    to `/org/**` must not admit a tunnel that can reach every path). The same
+    holds for uncredentialed allow-list entries: an entry with a `path` does not
+    admit a tunnel.
+  - An allow with **`require_approval` or `rate_limit`** that only could match is
+    **in doubt** (*Doubt*, above; D-531): it does not end evaluation, and the
+    stricter of "matched" and "not matched" decides. So a rate-limited allow on
+    `/safe/**` never opens a tunnel that a later block or the uncredentialed
+    default refuses; a require-approval rule on `/pay/**` still refuses the
+    tunnel; and where the rest of the scope allows anyway, the tunnel still
+    counts against a limit on a path (ignoring the rule there would leave the
+    host unlimited).
+  - The outcome of an allow that matches: `require_approval` → refused (a tunnel
+    is never held), 403 `blocked_by_policy` with `details.reason =
+    "approval_required"`; `rate_limit` → the tunnel counts as **one request**
+    against the rule.
+  - The open-lane `allowlist_only` check counts only a **plain** allow that
+    matches for certain.
 - The credentialed Default Rule never applies to the open lane (nothing is
   injected). The **uncredentialed default** applies as for the MITM lane
   (`credentialed_only`, workspace `block`) using these matching rules, and the

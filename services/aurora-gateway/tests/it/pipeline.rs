@@ -1314,6 +1314,37 @@ async fn condition_body_limit_is_configurable() {
     assert_eq!(post_status(&big, &payload).await, 200, "limit 32 KiB");
 }
 
+/// A block rule on an object holds whatever case the body writes a member name in: a receiver
+/// that matches names without case acts on `Force` as `force`.
+#[tokio::test]
+async fn a_member_name_in_another_case_does_not_dodge_a_block_rule() {
+    let env = start(
+        |_, _| {
+            let mut rows = Rows::default();
+            rows.ws.rules.push(rule(
+                "no-force",
+                "block",
+                json!([{"type":"network","host":"127.0.0.1"}]),
+                json!({"conditions":[{"on":"body","op":"contains","value":"\"force\":true","json_pointer":"/target"}]}),
+            ));
+            rows
+        },
+        no_llm(),
+    )
+    .await;
+    for body in [
+        r#"{"target":{"force":true}}"#,
+        r#"{"target":{"Force":true}}"#,
+        r#"{"target":{"force":false,"Force":true}}"#,
+    ] {
+        assert_eq!(post_status(&env, body).await, 403, "{body}");
+    }
+    assert_eq!(
+        post_status(&env, r#"{"target":{"force":false}}"#).await,
+        200
+    );
+}
+
 /// SEC-03: a rate-limited request never opens the secret (only the admitted ones do).
 #[tokio::test]
 async fn sec03_rate_limited_request_never_opens_the_secret() {
