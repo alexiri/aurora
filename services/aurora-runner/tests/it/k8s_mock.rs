@@ -632,7 +632,8 @@ async fn start_removes_other_boots_first() {
     let fake = Fake::with(Behaviour::Run);
     let b = backend(&fake, 4, Duration::ZERO);
     let sbx = Uuid::now_v7();
-    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    // Boot ids order by when they were made: the leftover below is from before the new boot.
+    let (old_boot, stale_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let old = b
         .start(&request(sbx, old_boot), &Holds::default())
         .await
@@ -649,7 +650,7 @@ async fn start_removes_other_boots_first() {
     // A leftover Secret whose Pod is already gone.
     fake.put("secrets", "boot-stale", json!({
         "apiVersion": "v1", "kind": "Secret",
-        "metadata": {"name": "boot-stale", "labels": {"aurora.sandbox": sbx.to_string(), "aurora.boot": Uuid::now_v7().to_string()}}
+        "metadata": {"name": "boot-stale", "labels": {"aurora.sandbox": sbx.to_string(), "aurora.boot": stale_boot.to_string()}}
     }));
 
     let new = b
@@ -1683,6 +1684,28 @@ async fn a_late_start_never_removes_a_newer_boot_of_another_runner() {
     assert_eq!(fake.names("secrets"), [format!("boot-{new_boot}")]);
     let err = res.unwrap_err().to_string();
     assert!(err.contains("newer boot"), "{err}");
+}
+
+/// Replicas of one runner (a rolling update's surge, a takeover) are fenced against each other
+/// too: the control plane made the newer boot later, and it supersedes whoever runs it.
+#[tokio::test]
+async fn a_late_start_never_removes_a_newer_boot_of_its_own_runner() {
+    let fake = Fake::with(Behaviour::Run);
+    let (a, sbx) = (Uuid::new_v4(), Uuid::now_v7());
+    let (old_boot, new_boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let newer = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, new_boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+
+    let res = backend(&fake, 4, Duration::ZERO)
+        .start(&request_on(a, sbx, old_boot), &Holds::default())
+        .await;
+
+    assert_eq!(fake.names("pods"), std::slice::from_ref(&newer));
+    assert_eq!(fake.names("secrets"), [format!("boot-{new_boot}")]);
+    assert!(res.unwrap_err().to_string().contains("newer boot"));
 }
 
 /// The same when only B's boot Secret exists yet (B has not created its Pod).

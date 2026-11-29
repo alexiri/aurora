@@ -223,26 +223,24 @@ fn created_at(meta: &impl ResourceExt) -> DateTime<Utc> {
         .unwrap_or_else(Utc::now)
 }
 
-/// Whether `obj` (a Pod or boot Secret of the sandbox) shows that another runner has taken the
-/// sandbox over since the control plane made `req`: it carries another `aurora.runner` and a newer
-/// boot. Boot ids are UUIDv7, so they order by when the control plane made them, and two runners'
-/// boots of one sandbox are at least a lost-runner timeout apart.
-fn taken_over(obj: &impl ResourceExt, req: &StartRequest) -> bool {
-    label(obj, LABEL_RUNNER).is_some_and(|r| req.spec.labels.get(LABEL_RUNNER) != Some(r))
-        && label(obj, LABEL_BOOT)
-            .and_then(|b| b.parse::<Uuid>().ok())
-            .is_some_and(|b| b > req.boot_id)
+/// Whether `obj` (a Pod or boot Secret of the sandbox) belongs to a boot newer than `req`'s,
+/// whichever runner or replica made it. Boot ids are UUIDv7 minted by the control plane, so they
+/// order by when it made them, and a newer boot always supersedes.
+fn is_newer_boot(obj: &impl ResourceExt, req: &StartRequest) -> bool {
+    label(obj, LABEL_BOOT)
+        .and_then(|b| b.parse::<Uuid>().ok())
+        .is_some_and(|b| b > req.boot_id)
 }
 
-/// A start that finds a newer boot of another runner is a late one: it must not touch that boot.
-fn refuse_taken_over(
+/// A start that finds a newer boot is a late one: it must not touch that boot.
+fn refuse_superseded(
     pods: &[Pod],
     secrets: &[Secret],
     req: &StartRequest,
 ) -> Result<(), BackendError> {
-    if pods.iter().any(|p| taken_over(p, req)) || secrets.iter().any(|s| taken_over(s, req)) {
+    if pods.iter().any(|p| is_newer_boot(p, req)) || secrets.iter().any(|s| is_newer_boot(s, req)) {
         return Err(other(
-            "another runner has started a newer boot of this sandbox; this start leaves it alone",
+            "this sandbox has a newer boot; this start is a late one and leaves it alone",
         ));
     }
     Ok(())
@@ -642,7 +640,7 @@ impl KubernetesBackend {
         let began = tokio::time::Instant::now();
         loop {
             let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
-            refuse_taken_over(&pods, &secrets, req)?;
+            refuse_superseded(&pods, &secrets, req)?;
             let mut mine = None;
             let mut others = Vec::new();
             for p in pods {
@@ -717,7 +715,7 @@ impl KubernetesBackend {
     async fn fence_before_create(&self, req: &StartRequest) -> Result<(), BackendError> {
         let sandbox = selector(&[(LABEL_SANDBOX, req.sandbox_id.to_string())]);
         let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
-        refuse_taken_over(&pods, &secrets, req)?;
+        refuse_superseded(&pods, &secrets, req)?;
         for p in pods {
             self.remove_boot(&p.name_any(), CLEANUP_GRACE_SECS, STALE_WAIT)
                 .await?;
@@ -971,7 +969,7 @@ impl Backend for KubernetesBackend {
         // Idempotent per boot.
         let mut existing: Option<String> = None;
         let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
-        refuse_taken_over(&pods, &secrets, req)?;
+        refuse_superseded(&pods, &secrets, req)?;
         for p in pods {
             let name = p.name_any();
             let same_boot = label(&p, LABEL_BOOT).is_some_and(|b| *b == boot);
@@ -989,7 +987,7 @@ impl Backend for KubernetesBackend {
         // Boot Secrets of other boots (also those whose Pod is already gone). Listed again, as
         // removing a Pod can take a while, and only what this listing checked is deleted.
         let (pods, secrets) = self.sandbox_boots(&sandbox).await?;
-        refuse_taken_over(&pods, &secrets, req)?;
+        refuse_superseded(&pods, &secrets, req)?;
         let keep = secret_name(req.boot_id);
         for name in secrets.iter().map(ResourceExt::name_any) {
             if name != keep {

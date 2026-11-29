@@ -220,9 +220,10 @@ be `ReadWriteMany`, so the start enforces it:
   reconcile): the API would remove the object before the kubelet confirmed that the
   container stopped, and a Pod that still reads `Pending` may be running on a slow or
   cut-off node.
-- A start can arrive late, after its runner lost the sandbox. A Pod or boot Secret
-  with **another `aurora.runner` and a newer boot id** (UUIDv7: made later by the
-  control plane) shows that: the start fails and deletes nothing of that boot.
+- A start can arrive late, after its runner (or one replica of it) lost the sandbox.
+  A Pod or boot Secret with a **newer boot id** (UUIDv7: made later by the control
+  plane), **whichever runner or replica made it**, shows that: the start fails and
+  deletes nothing of that boot.
 - The check also runs immediately before every create attempt (also after a wait
   for capacity), where it removes any older Pod that appeared meanwhile.
 - **The fence is a scheduling gate** (`aurora.cern.ch/fence`, `spec.schedulingGates`,
