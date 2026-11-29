@@ -115,6 +115,16 @@ impl HarnessAdapter for GooseAdapter {
         }
     }
 
+    fn rendered_base(
+        &self,
+        provider: &str,
+        dialect: &str,
+        base_url: &str,
+        client_env: &[(String, String)],
+    ) -> String {
+        config::rendered_base(provider, dialect, base_url, client_env)
+    }
+
     async fn start_session(
         &self,
         opts: SessionOptions,
@@ -288,13 +298,19 @@ impl HarnessSession for GooseSession {
             self.running.store(false, Ordering::SeqCst);
             return Err(e);
         }
-        let spec = config::launch_spec(
+        let spec = match config::launch_spec(
             &self.opts,
             &self.root,
             &self.ref_id,
             self.started.load(Ordering::SeqCst),
             &config::render_turn(&input),
-        );
+        ) {
+            Ok(spec) => spec,
+            Err(e) => {
+                self.running.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
         let io = match self.launcher.launch(spec).await {
             Ok(io) => io,
             Err(e) => {

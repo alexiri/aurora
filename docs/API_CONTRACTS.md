@@ -3904,6 +3904,44 @@ listing).
   - The supervisor re-checks before use (SEC-122): `prefix` against `^[a-z0-9-]{1,32}$`, every harness id against
     `MODEL_ID_PATTERN`, `secret_id` as a UUID, `base_url` as an `http`/`https` URL, `dialect` in the closed set; a
     mismatch fails the turn `harness_failed`.
+  - **As built (P6-MIX-2)**, C-1212 and C-1213:
+    - (C-1212) The router keeps **no upstream connection** between requests: a `CONNECT` is authorised with the
+      credential of the moment it is made, so a kept tunnel would carry one turn's credential into the next.
+    - (C-1212) The one body edit replaces the bytes of the `model` string only; the body is never written again. The
+      refused request targets also include a backslash, encoded dots and separators in a `..` segment, and `CONNECT`;
+      the joined URL is checked to be on the route's origin and below its path.
+    - (C-1212) A routed request is sent without the client's `accept-encoding`, so the answer can be edited; an answer
+      that is encoded all the same, or not a success, passes unchanged. With claude-code 2.1.319 and opencode 1.19.6
+      the per-model usage keys by the **requested** id with or without the edit; the edit stays as specified.
+    - (C-1212) The metric goes through the `metrics` facade. The sandbox serves no metrics endpoint, so nothing
+      collects it yet.
+    - (C-1212, D-528(p)) A harness names the address it was given in its own texts about a failing service ("check
+      your inference gateway (127.0.0.1:…)"). In a turn's error message, and in that one sentence of the answer's
+      text, the supervisor puts the endpoint's host back (`the AI service` when the turn has a second key).
+    - (C-1212) A session is replaced, resuming with the same `resume_ref` (the path of a new session epoch), when its
+      router has stopped, when the router's presence changes, or when a routed turn differs in what the harness may be
+      set up by: provider, dialect, model, effort, `client_env`, `roles`, `subagent_role`, `model_meta`, or the
+      routes' prefixes, providers and dialects. Endpoint addresses, keys and listings only change the table. A turn
+      without `default_secret_id` after another such turn keeps its session, as before.
+    - (C-1212, C-1213, **D-528(r)**; established against 2.1.319) Behind a base URL that is not `api.anthropic.com`
+      `claude-code` drops what only Anthropic's API takes. With `anthropic` as the provider of the default **or of any
+      route**, the adapter sets the CLI's private switch `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1` (also beside
+      `ANTHROPIC_AUTH_TOKEN` when the default is another provider), with which a `claude-sonnet-4-5` request to an
+      Anthropic key equals today's. In such a turn the router takes out of every request to a key whose provider is
+      **not** `anthropic`, the default's included: every `anthropic-beta` entry not in the list of betas the CLI sends
+      any endpoint; the headers `x-client-request-id`, `x-claude-code-{prompt-id,request-class,sandy-plover,agent-type,
+      prev-tool-durations}`; the top-level `diagnostics` member; `scope` in every `cache_control` the Messages API
+      defines; and, of the CLI's billing block (the first system block), every attribute but `cc_version`,
+      `cc_entrypoint`, `cc_is_subagent`; and a non-empty `account_uuid` inside `metadata.user_id` (blanked). On such a
+      key a body that writes one of the members read or edited twice is 400 `invalid_request`, as two `model` members
+      are. A router holds at most 16 request bodies at once; a further request waits. This is the exception to "every
+      other header passes unchanged" and "every other top-level member byte for byte"; Anthropic keys, and every turn
+      without the switch, keep both. Left over:
+      `mid-conversation-system-clear-at-2026-08-21` on the `fable` alias, and no
+      `GET /api/claude_code/settings`. A version bump checks the switch and the list again (`12 §Model router`).
+    - (C-1213) A choice with `routes` and no `default_secret_id`, or with `default_secret_id` on a path-model dialect,
+      fails `harness_failed`. `harness.env`, which each session start rewrites, is given the default key's sizes only
+      (D-528(i)).
 - C-1214 **Translation** (P6-MIX-4, Part 2; D-468(g), (h), D-528(m), (n)).
   - **Setting.** `hosted.model_translation: bool`, default `true`, an instance setting in the `agents` section (Helm
     `config.hosted.model_translation`).

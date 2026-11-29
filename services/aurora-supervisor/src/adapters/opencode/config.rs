@@ -79,14 +79,27 @@ pub fn effort(effort: &str) -> Option<&'static str> {
 /// The endpoint base URL in the form the provider package wants: `@ai-sdk/anthropic` takes the host
 /// **with** `/v1` (it appends `/messages`), the OpenAI packages the OpenAI form (`…/v1`; the
 /// provider's own `OPENAI_BASE_URL` when it supplied one, as for `codex`).
-pub fn base_url(opts: &SessionOptions) -> String {
+/// With a router (C-1213), its address instead.
+pub fn base_url(opts: &SessionOptions) -> Result<String, HarnessError> {
     let m = &opts.model;
-    if m.dialect == "anthropic_messages" {
-        let b = m.base_url.trim_end_matches('/');
+    crate::harness::model_base(m, opts.router_url.as_deref(), || {
+        rendered_base(&m.provider, &m.dialect, &m.base_url, &m.client_env)
+    })
+}
+
+/// (P6-MIX-2, C-1213) The form above, of an endpoint.
+pub fn rendered_base(
+    provider: &str,
+    dialect: &str,
+    base_url: &str,
+    client_env: &[(String, String)],
+) -> String {
+    if dialect == "anthropic_messages" {
+        let b = base_url.trim_end_matches('/');
         let b = b.strip_suffix("/v1").unwrap_or(b);
         format!("{b}/v1")
     } else {
-        crate::adapters::codex::config::openai_base_url(m)
+        crate::adapters::codex::config::rendered_base(provider, dialect, base_url, client_env)
     }
 }
 
@@ -155,6 +168,7 @@ pub fn terminal_config(m: &aurora_protocol::runner::ModelChoice) -> Result<Strin
         resume_ref: None,
         model: m.clone(),
         proxy_url: String::new(),
+        router_url: None,
         mcp_bridge: crate::harness::McpBridgeSpec::default(),
         env: vec![],
     };
@@ -205,7 +219,7 @@ fn config_value(opts: &SessionOptions) -> Result<Value, HarnessError> {
         "provider": {PROVIDER: {
             "npm": npm,
             "name": "Aurora",
-            "options": {"baseURL": base_url(opts), "apiKey": format!("{{env:{key_var}}}")},
+            "options": {"baseURL": base_url(opts)?, "apiKey": format!("{{env:{key_var}}}")},
             "models": models,
         }},
     }))
@@ -470,6 +484,7 @@ pub(crate) mod tests {
                 }]),
             },
             proxy_url: "http://127.0.0.1:4100".into(),
+            router_url: None,
             mcp_bridge: McpBridgeSpec {
                 command: vec![
                     "/usr/local/bin/aurora-supervisor".into(),
@@ -590,7 +605,11 @@ pub(crate) mod tests {
         );
         let mut o = opts("anthropic_messages", "");
         o.model.base_url = "https://llm.example/v1/".into();
-        assert_eq!(base_url(&o), "https://llm.example/v1", "no doubled /v1");
+        assert_eq!(
+            base_url(&o).unwrap(),
+            "https://llm.example/v1",
+            "no doubled /v1"
+        );
     }
 
     #[test]

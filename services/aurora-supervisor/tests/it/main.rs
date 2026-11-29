@@ -11,6 +11,9 @@ mod previews;
 mod pty_env_probe;
 mod pty_leak;
 mod pty_shell;
+mod router_turns;
+#[path = "../sandbox_path/mod.rs"]
+mod sandbox_path;
 mod spawn_env;
 mod streams;
 mod tools;
