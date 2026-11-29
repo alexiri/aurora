@@ -292,6 +292,19 @@ async fn operations_of(
     Ok(bytes.and_then(|b| aurora_registry::operations::parse(&b).ok()))
 }
 
+/// Who maintains what a package ships: Aurora, the addon source it came from, else its
+/// publisher (`publisher` when the installed row is gone).
+pub(super) fn maintainer_of(origin: Option<friction::PackageOrigin>, publisher: &str) -> String {
+    match origin {
+        Some(o) if o.source == "builtin" => "aurora".to_owned(),
+        Some(o) if o.source == "addon" && o.source_id.is_some() => {
+            format!("addon:{}", o.source_id.unwrap_or_default())
+        }
+        Some(o) => format!("publisher:{}", o.publisher),
+        None => format!("publisher:{publisher}"),
+    }
+}
+
 /// Maintainer and version of something an app package ships (D-527(e)).
 async fn package_target(
     ctx: &ToolCallContext,
@@ -313,14 +326,7 @@ async fn package_target(
         &package.digest,
     )
     .await?;
-    let maintainer = match origin {
-        Some(o) if o.source == "builtin" => "aurora".to_owned(),
-        Some(o) if o.source == "addon" && o.source_id.is_some() => {
-            format!("addon:{}", o.source_id.unwrap_or_default())
-        }
-        Some(o) => format!("publisher:{}", o.publisher),
-        None => format!("publisher:{}", package.publisher),
-    };
+    let maintainer = maintainer_of(origin, &package.publisher);
     Ok(ResolvedTarget {
         kind,
         target,

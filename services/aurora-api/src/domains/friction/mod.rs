@@ -7,6 +7,7 @@
 //! * [`triage`] (each dashboard's states, the automatic returns, bulk and Undo), [`manage`] (the
 //!   instance's edit, merge, split and delete), [`history`].
 //! * [`export`] (the pure Copy feedback text) and [`export_load`] (what it is made of).
+//! * [`signals`]: the daily counts of the calls that failed, reported or not (no text).
 //!
 //! No report text ever reaches an agent: the filing answers with its own status, the issue's ref
 //! and a count.
@@ -20,6 +21,7 @@ pub mod history;
 pub mod issue;
 pub mod manage;
 mod routes;
+pub mod signals;
 pub mod target;
 pub mod text;
 pub mod triage;

@@ -1625,6 +1625,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/tool-problems/failed-operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The operations and platform tools whose calls failed most in the last days, reported or not:
+         *     counts only, each with the issue about it (instance admins).
+         */
+        get: operations["adminListToolProblemFailedOperations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/tool-problems/merge": {
         parameters: {
             query?: never;
@@ -18625,6 +18645,61 @@ export interface components {
             /** Format: uuid */
             turn_id: string;
         };
+        /** @description Calls that failed, and of those how many their turn got past. */
+        ToolProblemFailedCalls: {
+            /** Format: int64 */
+            days: number;
+            /** Format: int64 */
+            failed: number;
+            /**
+             * Format: int64
+             * @description A later call to the same operation in the same turn succeeded.
+             */
+            recovered: number;
+            /**
+             * Format: int64
+             * @description None did.
+             */
+            unrecovered: number;
+        };
+        /** @description The issue a row of failed calls leads to. */
+        ToolProblemFailedIssue: {
+            /** Format: uuid */
+            id: string;
+            ref: string;
+            title: string;
+        };
+        /** @description One row of "Most failed operations". */
+        ToolProblemFailedOperation: {
+            /**
+             * Format: int64
+             * @description Peak in one day: the largest number of distinct agents on any single day of the window.
+             */
+            agents: number;
+            /** Format: int64 */
+            failed: number;
+            issue: components["schemas"]["ToolProblemFailedIssue"] | null;
+            /**
+             * Format: int64
+             * @description Peak in one day: the largest number of distinct organizations on any single day.
+             */
+            organizations: number;
+            /** Format: int64 */
+            recovered: number;
+            /** @description The gateway's or the tool's error code, else `http_<status>`. */
+            signal: string;
+            target: string;
+            /** @description `app_operation` | `platform_tool`. */
+            target_kind: string;
+            /** Format: int64 */
+            unrecovered: number;
+            /** @description Left out when unknown. */
+            version?: string | null;
+        };
+        ToolProblemFailedOperations: {
+            /** @description At most 50, the most failed first. */
+            items: components["schemas"]["ToolProblemFailedOperation"][];
+        };
         /** @description The instance-wide figures, shown beside an organization's own. */
         ToolProblemGlobalCounts: {
             /** Format: int64 */
@@ -18681,6 +18756,7 @@ export interface components {
             breakdown: components["schemas"]["ToolProblemBreakdown"];
             can: components["schemas"]["ToolProblemCan"];
             description?: string | null;
+            failed_calls: components["schemas"]["ToolProblemFailedCalls"] | null;
             /**
              * @description Newest first, at most 100: this dashboard's status changes with their notes, the
              *     instance's merges and splits, and the first sighting.
@@ -26134,6 +26210,62 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListToolProblemFailedOperations: {
+        parameters: {
+            query?: {
+                /** @description The window in days, 1..=30 (default 7). */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolProblemFailedOperations"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

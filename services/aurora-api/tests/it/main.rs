@@ -154,6 +154,7 @@ mod tool_problems_common;
 mod tool_problems_export;
 mod tool_problems_read;
 mod tool_problems_report;
+mod tool_problems_signals;
 mod tool_problems_triage;
 mod tools;
 mod trace_e2e;

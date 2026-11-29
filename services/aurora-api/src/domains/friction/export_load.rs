@@ -356,7 +356,10 @@ pub async fn load(state: &AppState, viewer: Viewer, id: Uuid) -> Result<Input, A
         versions: shown.breakdown.versions.clone(),
         models: shown.breakdown.models.clone(),
         signals: shown.signals.clone(),
-        failed_calls: None,
+        failed_calls: shown
+            .failed_calls
+            .as_ref()
+            .map(|f| (f.failed, f.recovered, f.unrecovered)),
     };
     let affected = affected(state, viewer, id, &shown).await?;
     Ok(Input {

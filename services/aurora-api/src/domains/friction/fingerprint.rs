@@ -42,6 +42,15 @@ pub fn of(t: &ResolvedTarget, category: &str, signal: &str) -> Fingerprint {
     }
 }
 
+/// (P6-FRIC-2, C-1204) The fingerprint's parts without the category, hashed: what links a
+/// failed-call count to an issue of the same target and signal. The SQL twin over a
+/// `friction_fingerprints` row is `repo::friction_signals`' `ROUTE_PREFIX`.
+pub fn prefix(kind: Kind, target: &str, maintainer: &str, version: &str, signal: &str) -> String {
+    let major = major_of(kind, version);
+    let line = [kind.as_str(), target, maintainer, &major, signal].join("\n");
+    hex::encode(Sha256::digest(line.as_bytes()))
+}
+
 fn category_words(category: &str) -> String {
     category.replace('_', " ")
 }

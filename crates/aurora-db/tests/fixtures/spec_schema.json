@@ -783,6 +783,19 @@
       "workaround",
       "workspace_id"
     ],
+    "friction_signals": [
+      "agents",
+      "day",
+      "failed",
+      "fingerprint_prefix",
+      "organizations",
+      "recovered",
+      "signal",
+      "target",
+      "target_kind",
+      "unrecovered",
+      "version"
+    ],
     "gateway_credentials": [
       "agent_id",
       "boot_id",
@@ -2660,6 +2673,19 @@
       "version_at": "timestamptz null",
       "workaround": "text null",
       "workspace_id": "uuid not null"
+    },
+    "friction_signals": {
+      "agents": "int not null",
+      "day": "date not null",
+      "failed": "int not null",
+      "fingerprint_prefix": "text not null",
+      "organizations": "int not null",
+      "recovered": "int not null",
+      "signal": "text not null",
+      "target": "text not null",
+      "target_kind": "text not null",
+      "unrecovered": "int not null",
+      "version": "text not null"
     },
     "gateway_credentials": {
       "agent_id": "uuid",

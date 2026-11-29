@@ -92,5 +92,71 @@ inserted into `request_log` and `platform_tool_calls`:
 - Migration `20261201000301`.
 
 ## Completion report
-(lane: the migration number as placed; the job's query plan on a month partition; how the active version is found;
-anything in C-1204 that differs as built, amended in place.)
+Built 2026-11-29 (lane `p6-fric-2`). **Migration `20261201000301_friction_signals.sql`**, as numbered.
+
+### As built
+- `domains/friction/signals.rs` (the job's logic and the two reads) and `aurora-db` `repo/friction_signals.rs` (SQL); the
+  singleton wrapper and its timer are in `jobs.rs` (the jobs module is one file). Each replica looks every 10 minutes
+  and sweeps once for each day that falls due (start-up included). A sweep counts the due days of the last 7 that have
+  no rows; a day with no failures has none, so a later sweep counts it again, to the same result.
+- A day is computed by plain statements (one per source, aggregated with `GROUP BY` in the database); only the
+  replacement of the day's rows is a transaction (delete, then insert), so a row an earlier run left behind goes.
+- **No batching by `app_id`**: `request_log` has no index on `ts` alone, so a batch per app would scan the day's
+  partition once per app. One statement reads it once.
+- **One rule each, shared with P6-FRIC-1A**: the policy list (`evidence::POLICY` and `POLICY_REQUEST_CODES`, bound into
+  the SQL, and the same constants flag a report's evidence), `tool_failed`, and the maintainer
+  (`target::maintainer_of`). The signal's `coalesce(error_code, 'http_<status>')` is written in SQL. The fingerprint
+  prefix is `fingerprint::prefix`, with its SQL twin `route_prefix!` over `friction_fingerprints` (the link tests
+  compare the two).
+- **How the active version is found**: a stored snapshot is active from its `activated_at` to the next one's. The
+  snapshots whose interval overlaps the day give `(app, package, version, digest, publisher)` windows, and each call
+  takes the window its `ts` is in. With none, the version most of the day's reports on the app name, else empty. The
+  maintainer comes from the installed package row of that version (else the report's).
+- **Export line**: `failed calls (7 days): <n>, recovered <n>, unrecovered <n>` (replaces the wording of the empty
+  P6-FRIC-1B slot, which never printed).
+
+### The query plan (the request log's statement, a day at a month boundary)
+`EXPLAIN` from `a_day_at_a_partition_boundary_reads_its_own_day_only` (tiny tables, so costs mean nothing):
+`CTE failed -> Seq Scan on request_log_p202603` (the other partitions are pruned by the `ts` bounds); the later
+successes come by `Index Scan using request_log_p202603_turn_id_idx` for the turns that had a failure; then a
+`GroupAggregate`. The test asserts that neither the next month's partition nor the default one is in the plan. It was
+**not measured on a large partition**.
+
+### C-1204, amended in place
+- `agents` and `organizations` of the route are **the largest single day's** distinct count in the window, "peak agents
+  in one day" (asked; the coordinator chose this on 2026-11-29): daily distinct counts can't be added.
+- Also written down: a call outside a turn is neither recovered nor unrecovered; excluded calls are no success either;
+  `tool_failed`; rows live `tool_problems.report_retention_days`; the window's bounds; the organization's copy and page
+  never have the failed calls.
+
+### Known limits
+- A row's target is the **catalogue tool** a request was logged under, as C-1204 says. A report that names an
+  `operations.json` operation whose id differs from its tool is not linked, and that issue shows no failed calls. All 89
+  built-in operations have the tool's id; an addon's may not. (The golden test therefore logs its requests under the
+  issue's own operation name.)
+- A turn that passes midnight is judged on each day's part: a failure before it that succeeds after it is unrecovered.
+- Activating a stored snapshot again moves its `activated_at`, so after a rollback an earlier day can take another
+  snapshot's version (or none).
+- The platform tools' version is the release running when the day is counted.
+
+### Files
+Migration; `aurora-db` `repo/{friction_signals.rs,mod.rs}`, `spec_schema.json`; `aurora-core` `limits.rs`
+(`FRICTION_FAILED_OPERATIONS_MAX`); `aurora-api` `domains/friction/{signals,dto,evidence,export,export_load,fingerprint,
+mod,routes,target,visibility}.rs`, `jobs.rs`; tests `it/{tool_problems_signals.rs (new),tool_problems_export.rs,
+permission_matrix.rs,main.rs}`, `fixtures/tool_problems/instance_merged.txt` (one line added; the organization's golden
+file is unchanged); `web/openapi.json`, `schema.d.ts`; docs `02`, `03`, `05`, `API_CONTRACTS` (C-1203, C-1204).
+
+### Tests and checks
+- **Fail first** (stubs, migration in place): the 9 tests of `tool_problems_signals` and the export golden test, **10
+  of 10 failed** on assertions (no rows; the route parsed as `{id}`; `failed_calls` null; no export line).
+- After: `test.sh … -p aurora-api -E 'test(/tool_problem/) | test(/domains::friction/) |
+  test(permission_matrix_routes_by_principal) | test(openapi_matches_checked_in)'`: 74 run, 73 passed. The one failure
+  was the new version test's own setup (it filed a report after rewriting activation times, `target_unknown`); with the
+  filing moved first, `-E 'test(/tool_problems_signals/)'`: **9 passed**.
+- `-p aurora-db -E 'test(/schema_matches_spec/) | test(/gateway_role|grants/)'`: 6 passed.
+- `web vitest` audit-actions, arbitrary-values, ui-text, labels: 25 passed. `openapi.json` by `UPDATE_OPENAPI=1`,
+  `schema.d.ts` by `pnpm gen:api`.
+- `cargo clippy -p aurora-core -p aurora-db -p aurora-api --all-targets -- -D warnings`: clean (3 manifest warnings
+  that were there). `cargo fmt --all --check`, `python3 scripts/extract-schema.py --check` and
+  `bash scripts/guards/run-all.sh`: pass.
+- No whole-crate or whole-suite run; the full pipeline is left to CI.
