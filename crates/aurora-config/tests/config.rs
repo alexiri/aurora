@@ -1552,6 +1552,34 @@ fn connector_host_config_defaults_token_and_overrides() {
     assert!(!format!("{c:?}").contains("auh_abc123"));
 }
 
+/// (phase 6, D-519(j)) `connector_host.types`: unset means every built-in type; a list is
+/// checked for its shape here (the host knows the names).
+#[test]
+fn connector_host_types_are_a_list_of_distinct_type_ids() {
+    let host = |toml: &str| {
+        load_with(
+            &format!("{BASE}[connector_host]\n{toml}\n"),
+            &[("AURORA_CONNECTOR_HOST_TOKEN", "auh_abc123")],
+        )
+        .and_then(|raw| raw.connector_host_config())
+    };
+    assert_eq!(host("").unwrap().types, None);
+    assert_eq!(
+        host("types = [\"alpha\", \"b-2\"]").unwrap().types,
+        Some(vec!["alpha".to_owned(), "b-2".to_owned()])
+    );
+    for bad in [
+        "types = []",
+        "types = [\"alpha\", \"alpha\"]",
+        "types = [\"\"]",
+        "types = [\"Alpha\"]",
+        "types = [\"a b\"]",
+    ] {
+        let e = host(bad).unwrap_err();
+        assert!(e.has_key("connector_host.types"), "{bad}: {e}");
+    }
+}
+
 /// (P4-SSH-2) The terminator's slice: `aut_` token and host key (both formats) required, defaults
 /// from `aurora_core::limits`, positive ceilings, the key never quoted in an error.
 #[test]
@@ -1925,7 +1953,7 @@ fn skills_library_defaults_and_startup_refusals() {
     let api = load_with(BASE, &[]).unwrap().api_config().unwrap();
     assert!(api.skills_library.enabled);
     assert_eq!(api.skills_library.refresh_interval_secs, 900);
-    assert_eq!(api.skills_library.bytes_per_agent, 1024 * 1024);
+    assert_eq!(api.skills_library.bytes_per_agent, 4 * 1024 * 1024);
     assert_eq!(api.gateway_internal_url, "http://aurora-gateway:4103");
     let ok = load_with(
         &format!("{BASE}[skills.library]\nenabled = false\nrefresh_interval_secs = 300\nbytes_per_agent = 4096\n[api]\ngateway_internal_url = \"http://127.0.0.1:4103\"\n"),
@@ -1944,7 +1972,7 @@ fn skills_library_defaults_and_startup_refusals() {
             "skills.library.refresh_interval_secs",
         ),
         (
-            "[skills.library]\nbytes_per_agent = 1048577\n",
+            "[skills.library]\nbytes_per_agent = 4194305\n",
             "skills.library.bytes_per_agent",
         ),
         (
@@ -3020,4 +3048,81 @@ fn push_validation_follows_the_switch_and_the_override_rules() {
             "{h} {t}: {e}"
         );
     }
+}
+
+/// (FIX-290, SEC-170) The refused ranges reach the gateway's and the API's configuration, empty
+/// by default; an entry that is no CIDR refuses to start either.
+#[test]
+fn self_hosted_refused_ranges_reach_the_gateway_and_the_api_and_must_be_cidrs() {
+    let load = |extra: &str| load_with(&format!("{BASE}{extra}"), &[]).unwrap();
+    let empty = load("");
+    assert!(
+        empty
+            .api_config()
+            .unwrap()
+            .gateway_self_hosted_refused_ranges
+            .is_empty()
+    );
+    let set = "[gateway]\nself_hosted_refused_ranges = [\"10.244.0.0/16\", \"fd00:10::/64\"]\n";
+    let want = ["10.244.0.0/16", "fd00:10::/64"];
+    assert_eq!(
+        load(set)
+            .api_config()
+            .unwrap()
+            .gateway_self_hosted_refused_ranges,
+        want
+    );
+    assert_eq!(
+        load(set)
+            .gateway_config()
+            .unwrap()
+            .gateway
+            .self_hosted_refused_ranges,
+        want
+    );
+    for bad in ["10.244.0.1", "10.244.0.0/33", "cluster.local"] {
+        let cfg = format!("[gateway]\nself_hosted_refused_ranges = [\"{bad}\"]\n");
+        for e in [
+            load(&cfg).api_config().map(|_| ()).unwrap_err(),
+            load(&cfg).gateway_config().map(|_| ()).unwrap_err(),
+        ] {
+            assert!(
+                e.has_key("gateway.self_hosted_refused_ranges[0]"),
+                "{bad}: {e}"
+            );
+        }
+    }
+}
+
+/// (FIX-290) The services a self-hosted app's allowance must never reach are read from the
+/// configuration: the URLs given, and every configured secret store.
+#[test]
+fn own_service_hosts_cover_the_urls_and_the_secret_stores() {
+    let cfg = load_with(
+        &format!(
+            "{BASE}[[secrets.stores]]\nid = \"corp\"\nkind = \"vault\"\naddress = \"https://Vault.corp.example:8200\"\n"
+        ),
+        &[],
+    )
+    .unwrap()
+    .api_config()
+    .unwrap();
+    assert_eq!(
+        aurora_config::own_service_hosts(
+            [
+                "postgres://u:p@db.corp.example:5432/a",
+                "http://rel-api:4101",
+                "",
+                "10.96.0.1"
+            ],
+            &cfg.secrets,
+            &cfg.counters,
+        ),
+        [
+            "10.96.0.1",
+            "db.corp.example",
+            "rel-api",
+            "vault.corp.example"
+        ]
+    );
 }

@@ -6,6 +6,7 @@ use crate::domains::automations::{
     dto::ReassignCreatorRequest,
     service::{self as auto, Acting, To},
 };
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -41,6 +42,21 @@ async fn visible_agent(c: &Caller, s: &AppState, id: Uuid) -> Result<agents::Age
     Ok(row)
 }
 
+/// [`visible_agent`] for a *read* (C-1165): the emergency reader of the workspace lists the
+/// schedules. Never for a write. Returns the read authority (the origin-conversation redaction
+/// does not apply to an emergency reader: they read every conversation).
+async fn visible_agent_read(
+    c: &Caller,
+    s: &AppState,
+    id: Uuid,
+) -> Result<(agents::AgentRow, aurora_db::authz::ReadAuth), ApiError> {
+    let row = agents::get(&s.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    let read = c.workspace_read(s, row.workspace_id).await?;
+    Ok((row, read))
+}
+
 /// Load a schedule and check access through its agent.
 async fn authorized(
     c: &Caller,
@@ -50,6 +66,17 @@ async fn authorized(
     let row = service::get(&s.pool, id).await?;
     let agent = visible_agent(c, s, row.agent_id).await?;
     Ok((row, agent))
+}
+
+/// [`authorized`] for a *read* (C-1165); returns the read authority as well.
+async fn authorized_read(
+    c: &Caller,
+    s: &AppState,
+    id: Uuid,
+) -> Result<(ScheduleRow, agents::AgentRow, aurora_db::authz::ReadAuth), ApiError> {
+    let row = service::get(&s.pool, id).await?;
+    let (agent, read) = visible_agent_read(c, s, row.agent_id).await?;
+    Ok((row, agent, read))
 }
 
 fn record(c: &Caller, s: &AppState, a: &agents::AgentRow, r: &ScheduleRow, action: &str) {
@@ -65,8 +92,14 @@ fn record(c: &Caller, s: &AppState, a: &agents::AgentRow, r: &ScheduleRow, actio
 
 /// RFE-009: a reference to a direct conversation the caller cannot see is returned as `null`
 /// with `conversation_hidden: true`. (P5-REFINE-7, C-1077) Also fills `next_runs` and
-/// `last_result` (one query for the page).
-async fn redact_all(c: &Caller, s: &AppState, items: &mut [Schedule]) -> Result<(), ApiError> {
+/// `last_result` (one query for the page). An emergency reader reads every conversation
+/// (C-1165, D-478(b)): nothing is hidden from them.
+async fn redact_all(
+    c: &Caller,
+    s: &AppState,
+    emergency: bool,
+    items: &mut [Schedule],
+) -> Result<(), ApiError> {
     let now = chrono::Utc::now();
     for i in items.iter_mut().filter(|i| i.enabled) {
         i.next_runs = match &i.cron {
@@ -84,15 +117,24 @@ async fn redact_all(c: &Caller, s: &AppState, items: &mut [Schedule]) -> Result<
             i.last_result = Some(ScheduleRun::from(r).result);
         }
     }
-    redact_origins(c, s, items).await
+    redact_origins(c, s, emergency, items).await
 }
 
-async fn redact_origins(c: &Caller, s: &AppState, items: &mut [Schedule]) -> Result<(), ApiError> {
+async fn redact_origins(
+    c: &Caller,
+    s: &AppState,
+    emergency: bool,
+    items: &mut [Schedule],
+) -> Result<(), ApiError> {
     let ids: Vec<Uuid> = items
         .iter()
         .filter_map(|i| i.origin_conversation_id)
         .collect();
-    let hidden = aurora_db::authz::hidden_conversations(&s.pool, c.user_id, &ids).await?;
+    let hidden = if emergency {
+        Vec::new()
+    } else {
+        aurora_db::authz::hidden_conversations(&s.pool, c.user_id, &ids).await?
+    };
     for i in items.iter_mut() {
         if i.origin_conversation_id
             .is_some_and(|id| hidden.contains(&id))
@@ -107,17 +149,32 @@ async fn redact_origins(c: &Caller, s: &AppState, items: &mut [Schedule]) -> Res
 /// List an agent's schedules.
 #[utoipa::path(get, path = "/agents/{agent}/schedules", operation_id = "listSchedules",
     tag = "schedules", params(("agent" = Uuid, Path, description = "Agent id")),
-    responses((status = 200, body = Page<Schedule>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<Schedule>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_schedules(
     c: Caller,
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Schedule>>, ApiError> {
-    visible_agent(&c, &s, agent).await?;
+    let (_, read) = visible_agent_read(&c, &s, agent).await?;
     let items = service::list(&s.pool, agent).await?;
     let mut items: Vec<Schedule> = items.into_iter().map(Schedule::from).collect();
-    redact_all(&c, &s, &mut items).await?;
+    redact_all(
+        &c,
+        &s,
+        matches!(read, aurora_db::authz::ReadAuth::Emergency(_)),
+        &mut items,
+    )
+    .await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Schedule,
+        ReadOf::List(agent),
+    )
+    .await?;
     Ok(Json(Page {
         items,
         next_cursor: None,
@@ -154,28 +211,46 @@ async fn create_schedule(
         timezone: req.timezone,
         gate_command: req.gate_command,
         gate_description: req.gate_description,
+        // A person's own dashboard schedule is not bounded by a task.
+        ends_at: None,
     };
     let row = service::create(&s.pool, &a, create, Some(c.user_id), None).await?;
     record(&c, &s, &a, &row, "schedule.create");
     let row = service::get(&s.pool, row.id).await?;
     let mut out = vec![Schedule::from(row)];
-    redact_all(&c, &s, &mut out).await?;
+    // A write route: the caller holds `WorkspaceAuth`, never an emergency grant.
+    redact_all(&c, &s, false, &mut out).await?;
     Ok((StatusCode::CREATED, Json(out.remove(0))))
 }
 
 /// Get one schedule.
 #[utoipa::path(get, path = "/schedules/{id}", operation_id = "getSchedule", tag = "schedules",
     params(("id" = Uuid, Path, description = "Schedule id")),
-    responses((status = 200, body = Schedule), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Schedule), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn get_schedule(
     c: Caller,
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Schedule>, ApiError> {
-    let (row, _) = authorized(&c, &s, id).await?;
+    let (row, _, read) = authorized_read(&c, &s, id).await?;
     let mut out = vec![Schedule::from(row)];
-    redact_all(&c, &s, &mut out).await?;
+    redact_all(
+        &c,
+        &s,
+        matches!(read, aurora_db::authz::ReadAuth::Emergency(_)),
+        &mut out,
+    )
+    .await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Schedule,
+        ReadOf::Object(id),
+    )
+    .await?;
     Ok(Json(out.remove(0)))
 }
 
@@ -185,7 +260,8 @@ async fn get_schedule(
     request_body = UpdateScheduleRequest,
     responses((status = 200, body = Schedule), (status = 400, body = ErrorEnvelope),
         (status = 404, body = ErrorEnvelope),
-        (status = 409, description = "schedule_completed", body = ErrorEnvelope)),
+        (status = 409, description = "schedule_completed", body = ErrorEnvelope),
+        (status = 422, description = "schedule_has_end, wakeup_after_end", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn update_schedule(
     c: Caller,
@@ -236,7 +312,8 @@ async fn update_schedule(
         row = service::get(&s.pool, id).await?;
     }
     let mut out = vec![Schedule::from(row)];
-    redact_all(&c, &s, &mut out).await?;
+    // A write route: the caller holds `WorkspaceAuth`, never an emergency grant.
+    redact_all(&c, &s, false, &mut out).await?;
     Ok(Json(out.remove(0)))
 }
 
@@ -267,7 +344,8 @@ struct RunsQuery {
 /// Recent runs of a schedule, newest first.
 #[utoipa::path(get, path = "/schedules/{id}/runs", operation_id = "listScheduleRuns",
     tag = "schedules", params(("id" = Uuid, Path, description = "Schedule id"), RunsQuery),
-    responses((status = 200, body = Page<ScheduleRun>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<ScheduleRun>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_runs(
     c: Caller,
@@ -275,10 +353,18 @@ async fn list_runs(
     Path(id): Path<Uuid>,
     Query(q): Query<RunsQuery>,
 ) -> Result<Json<Page<ScheduleRun>>, ApiError> {
-    authorized(&c, &s, id).await?;
+    let (_, _, read) = authorized_read(&c, &s, id).await?;
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
     let rows = aurora_db::repo::schedules::runs_with_results(&s.pool, id, p.after_key(), p.fetch())
         .await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Schedule,
+        ReadOf::Object(id),
+    )
+    .await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
     Ok(Json(page.map(ScheduleRun::from)))
 }
@@ -389,8 +475,8 @@ async fn run_now(
 }
 
 /// Reassign the schedule's creator (fire-time authority) to an active member who can use the
-/// workspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited
-/// `automation.reassign`.
+/// workspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);
+/// `re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.
 #[utoipa::path(put, path = "/schedules/{id}/creator", operation_id = "reassignScheduleCreator",
     tag = "schedules", params(("id" = Uuid, Path, description = "Schedule id")),
     request_body = ReassignCreatorRequest,
@@ -403,13 +489,20 @@ async fn reassign_creator(
     Path(id): Path<Uuid>,
     Json(req): Json<ReassignCreatorRequest>,
 ) -> Result<Json<Schedule>, ApiError> {
-    let (row, a) = authorized(&c, &s, id).await?;
-    require_own(&c.workspace(&s, a.workspace_id).await?)?;
+    // (FIX-234 review, C-1160) `can_administer` per docs/04: an org owner/admin reassigns the
+    // creator without own access, so the load must not go through `Caller::workspace` (the
+    // agent is loaded plainly and its workspace administered instead). The new creator still
+    // needs own `can_use` — checked by the reassignment and again at every fire.
+    let row = service::get(&s.pool, id).await?;
+    let agent = agents::get(&s.pool, row.agent_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    let a = c.administer(&s, agent.workspace_id).await?;
     let actor = AuditActor::from_caller(&c);
     let acting = Acting {
         actor: &actor,
         org: a.org_id,
-        workspace: a.workspace_id,
+        workspace: agent.workspace_id,
     };
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     auto::reassign_schedule(
@@ -421,7 +514,32 @@ async fn reassign_creator(
     )
     .await?;
     tx.commit().await.map_err(DbError::from)?;
+    let own_can_use = aurora_db::authz::own_access(&s.pool, c.user_id, agent.workspace_id)
+        .await?
+        .is_some();
     let mut out = vec![Schedule::from(service::get(&s.pool, id).await?)];
-    redact_all(&c, &s, &mut out).await?;
-    Ok(Json(out.remove(0)))
+    // A write route: the caller holds `WorkspaceAuth`, never an emergency grant.
+    redact_all(&c, &s, false, &mut out).await?;
+    let out = out.remove(0);
+    // (FIX-234 review round 3, C-1160) An administerer without own access gets the response
+    // shape with the content emptied: the prompt and gate text a person wrote, the provenance
+    // conversation and the newest run's output are content, and an administer route never
+    // returns content. A caller with own `can_use` keeps everything.
+    Ok(Json(if own_can_use {
+        out
+    } else {
+        strip_schedule_content(out)
+    }))
+}
+
+/// The content fields of a `Schedule` (see `reassign_creator`): emptied for a caller without
+/// own `can_use`; the response shape is unchanged (the web discards this body anyway).
+fn strip_schedule_content(mut s: Schedule) -> Schedule {
+    s.prompt = String::new();
+    s.gate_command = None;
+    s.gate_description = None;
+    s.origin_conversation_id = None;
+    s.conversation_hidden = true;
+    s.last_result = None;
+    s
 }

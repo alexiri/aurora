@@ -132,9 +132,13 @@ secrets are discarded).
 
 What a managed connector can and cannot do:
 
-- The connector host runs only the types built into it (phase 4: **Mattermost**; the `fake` test
-  type only when `connectorHost.testTypes` is on, development and end-to-end tests). Nothing you
-  enter names an image, a binary, a URL or code (SEC-69).
+- The connector host runs only the types built into it (**Mattermost**, **GitLab** and **Jira Data
+  Center**; the `fake` test type only when `connectorHost.testTypes` is on, development and
+  end-to-end tests), and only those named in `connectorHost.types`. A GitLab server on a private
+  network needs `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` on the connector host
+  ([docs/26](../26-gitlab-connector.md)), a Jira on one
+  `AURORA_JIRA_ALLOW_PRIVATE_NETWORKS=true` ([docs/27](../27-jira-connector.md)). Nothing you enter
+  names an image, a binary, a URL or code (SEC-69).
 - The id of a managed connector is its type id, and there is one per type.
 - A newer connector host with a **widened** manifest (a new capability, setup field or public
   callback) puts the connector in `pending_approval`, as for any connector. Review and approve it

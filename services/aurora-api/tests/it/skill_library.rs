@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 use crate::common::*;
 
+mod fix278;
+mod fix291;
 mod git;
 mod instance;
 
@@ -657,7 +659,7 @@ async fn browse_is_live_stores_nothing_is_cached_and_marks_untrusted_text() {
                 b"---\nname: other\ndescription: d\n---\nb\n".to_vec(),
             ),
             put("big/SKILL.md", md("Has an oversize file", "b")),
-            put("big/data.bin", vec![b'x'; 70 * 1024]),
+            put("big/data.bin", vec![b'x'; 170 * 1024]),
             put("aurora-reserved/SKILL.md", md("Reserved prefix", "b")),
             put("notaskill/readme.md", b"just a readme".to_vec()),
         ],
@@ -1008,7 +1010,8 @@ async fn add_follows_each_tiers_write_authority_and_refuses_agent_credentials() 
     }
     let (s, v) = w.add_org(lib, "alpha", &sha).await;
     assert_eq!(s, 201, "{v}");
-    // workspace tier: can_own (a plain member cannot, an org admin can)
+    // workspace tier: can_own in their own right (FIX-234, D-477: a plain member cannot, and
+    // an org admin without own access cannot either)
     let (s, v) = w
         .call(
             &w.member,
@@ -1020,7 +1023,7 @@ async fn add_follows_each_tiers_write_authority_and_refuses_agent_credentials() 
     assert_eq!((s, code(&v)), (403, "forbidden"), "{v}");
     let (s, v) = w.add_ws(lib, "alpha", &sha).await;
     assert_eq!((s, v["tier"].as_str()), (201, Some("workspace")), "{v}");
-    let (s, _) = w
+    let (s, v) = w
         .call(
             &w.admin,
             Method::POST,
@@ -1028,7 +1031,20 @@ async fn add_follows_each_tiers_write_authority_and_refuses_agent_credentials() 
             Some(W::from_library(lib, "beta", &sha)),
         )
         .await;
-    assert_eq!(s, 201);
+    assert_eq!(
+        (s, code(&v)),
+        (403, "workspace_access_required"),
+        "the org role is no workspace right: {v}"
+    );
+    let (s, v) = w
+        .call(
+            &w.wsowner,
+            Method::POST,
+            &format!("/v1/workspaces/{}/skills", w.ws),
+            Some(W::from_library(lib, "beta", &sha)),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
     // agent tier: can_use
     let (s, v) = w.add_agent(lib, "alpha", &sha).await;
     assert_eq!((s, v["tier"].as_str()), (201, Some("agent")), "{v}");
@@ -1085,7 +1101,7 @@ async fn add_follows_each_tiers_write_authority_and_refuses_agent_credentials() 
 async fn add_validation_refuses_and_stores_nothing() {
     let w = world().await;
     w.git.add_repo("acme/skills");
-    let big_body = "x".repeat(25_000);
+    let big_body = "x".repeat(49_000);
     let sha = w.git.commit(
         "acme/skills",
         "main",
@@ -1096,7 +1112,7 @@ async fn add_validation_refuses_and_stores_nothing() {
             put("sub/SKILL.md", md("d", "b")),
             Change::Submodule("sub/vendor".into()),
             put("bigfile/SKILL.md", md("d", "b")),
-            put("bigfile/blob.bin", vec![0u8; 65 * 1024]),
+            put("bigfile/blob.bin", vec![0u8; 161 * 1024]),
             put(
                 "badname/SKILL.md",
                 b"---\nname: someone-else\ndescription: d\n---\nb\n".to_vec(),
@@ -1104,7 +1120,8 @@ async fn add_validation_refuses_and_stores_nothing() {
             put("nodesc/SKILL.md", b"---\nname: nodesc\n---\nb\n".to_vec()),
             put("bigbody/SKILL.md", md("d", &big_body)),
             put("bigtotal/SKILL.md", md("d", &"y".repeat(20_000))),
-            put("bigtotal/a.txt", "z".repeat(14_000).into_bytes()),
+            put("bigtotal/a.txt", "z".repeat(140_000).into_bytes()),
+            put("bigtotal/b.txt", "z".repeat(141_000).into_bytes()),
             put("aurora-x/SKILL.md", md("d", "b")),
             put("Caps/SKILL.md", md("d", "b")),
             put("weird/SKILL.md", md("d", "b")),
@@ -1246,6 +1263,231 @@ async fn budgets_apply_at_add_and_approve() {
     assert!(p["update"]["id"].is_string(), "still pending");
 }
 
+// ---- what a library offers and what cannot be added (P5-SKILLS-1, C-1176) --------------------
+
+fn offered(v: &Value) -> (Option<i64>, Option<i64>) {
+    (
+        v["skills_offered"].as_i64(),
+        v["skills_unavailable"].as_i64(),
+    )
+}
+
+#[tokio::test]
+async fn a_library_says_how_many_skills_it_offers_after_every_read() {
+    let w = world().await;
+    w.git.add_repo("acme/skills");
+    w.git.commit(
+        "acme/skills",
+        "main",
+        &[
+            put("alpha/SKILL.md", md("Alpha", "a")),
+            put("beta/SKILL.md", md("Beta", "b")),
+            put("nofm/SKILL.md", b"no frontmatter\n".to_vec()),
+        ],
+    );
+    // Create reads the catalogue.
+    let lib = w.library().await;
+    assert_eq!(offered(&w.library_row(lib).await), (Some(2), Some(1)));
+    // A member's picker says it too.
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/v1/orgs/{}/skill-libraries", w.org),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(offered(&v["items"][0]), (Some(2), Some(1)), "{v}");
+    assert_eq!(v["items"][0]["url"], Value::Null, "{v}");
+    // A refresh of a new head stores the new numbers.
+    let sha = w.git.commit(
+        "acme/skills",
+        "main",
+        &[put("gamma/SKILL.md", md("Gamma", "g"))],
+    );
+    w.add_org(lib, "alpha", &sha).await;
+    w.refresh(lib).await;
+    assert_eq!(offered(&w.library_row(lib).await), (Some(3), Some(1)));
+    // So does a browse (a library nobody added from is never refreshed).
+    sqlx::query("UPDATE skill_libraries SET skills_offered = NULL, skills_unavailable = NULL")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(offered(&w.library_row(lib).await), (None, None));
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &format!("/v1/skill-libraries/{lib}/skills"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(offered(&w.library_row(lib).await), (Some(3), Some(1)));
+    // A library from before the counts existed is read once by its next refresh, although its
+    // head did not move.
+    sqlx::query("UPDATE skill_libraries SET skills_offered = NULL, skills_unavailable = NULL")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.refresh(lib).await;
+    assert_eq!(offered(&w.library_row(lib).await), (Some(3), Some(1)));
+    // A change of folder re-reads and replaces them.
+    w.git.commit(
+        "acme/skills",
+        "main",
+        &[put("sub/delta/SKILL.md", md("Delta", "d"))],
+    );
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::PATCH,
+            &format!("/v1/skill-libraries/{lib}"),
+            Some(json!({"path": "sub"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(offered(&v), (Some(1), Some(0)), "{v}");
+}
+
+#[tokio::test]
+async fn browse_says_what_cannot_be_added_to_the_tier_and_its_budget() {
+    let w = world_with(|c| c.skills_library.bytes_per_agent = 3_000).await;
+    w.git.add_repo("acme/skills");
+    let sha = w.git.commit(
+        "acme/skills",
+        "main",
+        &[
+            put("added/SKILL.md", md("d", &"a".repeat(2_000))),
+            put("big/SKILL.md", md("d", &"b".repeat(1_500))),
+            put("small/SKILL.md", md("d", "c")),
+            put("taken/SKILL.md", md("d", "t")),
+            put("nofm/SKILL.md", b"no frontmatter\n".to_vec()),
+        ],
+    );
+    let lib = w.library().await;
+    let (s, v) = w.add_agent(lib, "added", &sha).await;
+    assert_eq!(s, 201, "{v}");
+    // The agent writes a skill of its own under one of the library's names.
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::POST,
+            &format!("/v1/agents/{}/skills", w.agent),
+            Some(json!({"name": "taken", "description": "d", "body": "b"})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let browse = |query: String| format!("/v1/skill-libraries/{lib}/skills{query}");
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &browse(format!("?tier=agent&agent={}", w.agent)),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let blocked = |v: &Value, p: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["path"] == p)
+            .unwrap()["blocked"]
+            .clone()
+    };
+    for (path, reason) in [
+        ("added", "name_taken"),
+        ("taken", "name_taken"),
+        ("big", "budget"),
+        ("nofm", "invalid"),
+    ] {
+        let b = blocked(&v, path);
+        assert_eq!(b["reason"], reason, "{path}: {v}");
+        assert!(
+            b["message"].as_str().is_some_and(|m| !m.is_empty()),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        blocked(&v, "taken")["message"],
+        "This agent already has a skill named taken."
+    );
+    assert_eq!(blocked(&v, "small"), Value::Null);
+    assert_eq!(v["budget"]["bytes"], 3_000, "the server's real limit: {v}");
+    let used = v["budget"]["used"].as_u64().unwrap();
+    assert!((2_000..2_100).contains(&used), "{used}");
+    // Other tiers have their own names and room.
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &browse(format!("?tier=workspace&workspace={}", w.ws)),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(blocked(&v, "taken"), Value::Null);
+    assert_eq!(v["budget"]["used"], 0, "{v}");
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &browse("?tier=organization".into()),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(blocked(&v, "added"), Value::Null);
+    // Without a tier nothing is judged.
+    let (_, v) = w
+        .call(&w.member, Method::GET, &browse(String::new()), None)
+        .await;
+    assert_eq!(v["budget"], Value::Null);
+    assert_eq!(blocked(&v, "taken"), Value::Null);
+    // The tier's parameters must match it.
+    for bad in [
+        "?tier=agent".to_owned(),
+        format!("?agent={}", w.agent),
+        format!("?tier=organization&agent={}", w.agent),
+        format!("?tier=workspace&agent={}", w.agent),
+        format!("?tier=agent&agent={}&workspace={}", w.agent, w.ws),
+        "?tier=everything".to_owned(),
+    ] {
+        let (s, v) = w
+            .call(&w.member, Method::GET, &browse(bad.clone()), None)
+            .await;
+        assert_eq!(s, 400, "{bad}: {v}");
+    }
+    // Another organization's agent or workspace is unknown here, and so are random ids.
+    let org2 = w.h.org().await;
+    let ws2 = w.h.workspace(org2).await;
+    let theirs = w.h.hosted_agent(org2, ws2, "theirs").await;
+    for q in [
+        format!("?tier=agent&agent={theirs}"),
+        format!("?tier=agent&agent={}", Uuid::now_v7()),
+        format!("?tier=workspace&workspace={ws2}"),
+    ] {
+        let (s, v) = w
+            .call(&w.member, Method::GET, &browse(q.clone()), None)
+            .await;
+        assert_eq!((s, code(&v)), (404, "not_found"), "{q}: {v}");
+    }
+    // A workspace the caller cannot use says nothing about its skills.
+    let other_ws = w.h.workspace(w.org).await;
+    let (s, v) = w
+        .call(
+            &w.member,
+            Method::GET,
+            &browse(format!("?tier=workspace&workspace={other_ws}")),
+            None,
+        )
+        .await;
+    assert_eq!(s, 404, "{v}");
+}
+
 // ---- read-only, detach, deletion ------------------------------------------------------------
 
 #[tokio::test]
@@ -1256,9 +1498,12 @@ async fn library_skills_are_read_only_through_every_route() {
     let (_, v) = w.add_org(lib, "alpha", &sha).await;
     let id = v["id"].as_str().unwrap();
     let one = format!("/v1/skills/{id}");
+    assert_eq!(v["title"], Value::Null, "a library skill has no title: {v}");
     for body in [
         json!({"body": "x"}),
         json!({"description": "x"}),
+        json!({"title": "x"}),
+        json!({"title": ""}),
         json!({"body": "x", "enabled": false}),
     ] {
         let (s, v) = w.call(&w.admin, Method::PATCH, &one, Some(body)).await;
@@ -1759,6 +2004,7 @@ async fn refresh_runs_only_for_libraries_with_skills_under_a_lease() {
         owner: r1,
         head_sha: Some("x"),
         head_epoch: 0,
+        source_epoch: 0,
         status: "active",
         error: None,
         failures: 0,
@@ -2613,8 +2859,8 @@ async fn parallel_cold_browses_share_one_read() {
     assert_eq!(w.git.count("/info/refs"), 1, "one discovery");
     assert_eq!(
         w.git.fetches(),
-        2,
-        "one tree fetch and one blob fetch for all the SKILL.md files"
+        3,
+        "one tree fetch, one blob fetch for all the SKILL.md files and one for the other files"
     );
 }
 

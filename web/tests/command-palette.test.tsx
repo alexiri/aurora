@@ -121,10 +121,19 @@ describe("the palette with Show more controls off", () => {
     const field = await open();
     await screen.findByRole("option", { name: /Operations/ });
     await userEvent.type(field, "glob");
-    // The workspace "Main" of Globex, then the organization itself.
+    // The workspace "Main" of Globex. Ada is only a member there, so no entry opens Manage Globex (D-508(e)).
     const hits = await screen.findAllByRole("option", { name: /Globex/ });
-    expect(hits.map((h) => h.textContent)).toEqual(["MainGlobex", "Globex"]);
+    expect(hits.map((h) => h.textContent)).toEqual(["MainGlobex"]);
     expect(hits[0]).toHaveAttribute("aria-selected", "true");
+    // Ada owns Acme: its Manage is a place (D-508(f)). She is not an instance admin: no Administration.
+    await userEvent.clear(field);
+    await userEvent.type(field, "manage");
+    // ("manage" also finds the open agent's Manage page.)
+    await waitFor(() => expect(screen.getAllByRole("option").map((h) => h.textContent)).toContain("Manage Acme"));
+    expect(screen.queryByRole("option", { name: /Manage Globex/ })).toBeNull();
+    await userEvent.clear(field);
+    await userEvent.type(field, "administration");
+    expect(await screen.findByText(/Nothing matches/)).toBeInTheDocument();
     await userEvent.clear(field);
     await userEvent.type(field, "o");
     await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(1));

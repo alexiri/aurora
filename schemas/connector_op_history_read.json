@@ -1,6 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "after": {
+      "description": "(phase 6, C-1181) Only messages after this one in the same thread, oldest first.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "before": {
       "type": [
         "string",

@@ -14,7 +14,7 @@ export interface TopicTab<T extends string = string> {
 }
 
 /** Query parameters that belong to one tab's dialogs and filters: switching tabs drops them. */
-const TAB_SCOPED_PARAMS = ["connect", "reconnect", "kind", "package", "client_key", "add"];
+const TAB_SCOPED_PARAMS = ["connect", "reconnect", "kind", "package", "client_key", "add", "skill"];
 
 /**
  * One topic page (`14 §Topics per level`): the header with its level badge, at most four tabs addressed by
@@ -29,14 +29,18 @@ export function TopicPage<T extends string>({
   idBase,
   actions,
   width = "",
+  tabsName = title,
   children,
 }: {
   title: string;
+  /** What the tab bar is named after, when the title says more than the topic ("People in Acme" → "People"). */
+  tabsName?: string;
   description?: ReactNode;
   level?: PageLevel;
   tabs: readonly TopicTab<T>[];
   idBase: string;
-  actions?: ReactNode;
+  /** The header's actions; a function gets the selected tab, for an action that belongs to one tab. */
+  actions?: ReactNode | ((tab: T) => ReactNode);
   width?: string;
   /** Content above the tab bar's panel, for a page without tabs. */
   children?: ReactNode;
@@ -46,14 +50,14 @@ export function TopicPage<T extends string>({
   const current = tabs.find((t) => t.id === tab) ?? tabs[0];
   return (
     <div className={`${width} space-y-4`.trim()}>
-      <PageHeader title={title} description={description} level={level} actions={actions} className="mb-2" />
+      <PageHeader title={title} description={description} level={level} actions={typeof actions === "function" ? actions(current?.id as T) : actions} className="mb-2" />
       {tabs.length > 1 ? (
         <Tabs
           items={tabs.map((t) => ({ value: t.id, label: t.label }))}
           value={current?.id ?? ""}
           onValueChange={(v) => setTab(v as T)}
           variant="underline"
-          label={`${title} sections`}
+          label={`${tabsName} sections`}
           idBase={idBase}
         />
       ) : null}

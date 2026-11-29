@@ -31,6 +31,7 @@
 pub mod config;
 pub mod launcher;
 pub mod stream;
+mod sweep;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -42,18 +43,36 @@ use tokio::sync::{Mutex, Notify, mpsc};
 use tokio::time::Instant;
 
 use crate::harness::{
-    HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent, HarnessEventStream,
-    HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
+    BackgroundWork, HarnessAdapter, HarnessCapabilities, HarnessError, HarnessEvent,
+    HarnessEventStream, HarnessSession, SessionOptions, SteerAck, SteerInput, TurnInput,
 };
-use launcher::{ChildIo, Launcher, ProcessLauncher};
+use crate::nofollow;
+use launcher::{ChildIo, ChildProcs, Launcher, ProcessLauncher};
 use stream::StreamMapper;
 
 pub const PINNED_VERSION: &str = "2.1.319";
+/// (C-1140) Where Claude Code reads skills, relative to the home folder.
+pub const SKILLS_DIR: &str = ".claude/skills";
 const DEFAULT_HOLD: Duration = Duration::from_secs(30);
 /// How long a fresh child gets to emit `system/init` before the first message is sent anyway.
 /// CLI 2.1.319 emits no init until it has a user message, so waiting the full hold costs every
 /// first turn 30 s; the init that follows the message is still validated in-turn.
 const INIT_GRACE: Duration = Duration::from_secs(2);
+/// (FIX-253, part B) How long the idle reader keeps watching a child after a turn that left
+/// background work: half an hour after the watch began, what the child did by then is what was
+/// recorded — a longer watch is the next turn's business (the supervisor restarts the watch
+/// after every turn that still leaves work).
+const IDLE_WATCH: Duration = Duration::from_secs(30 * 60);
+/// (FIX-253, part B) The idle reader's cadence: how often it re-checks its stop conditions while
+/// no line arrives, and so the worst delay a starting turn can see before the reader yields the
+/// stream (the reader also wakes on the turn's notify, so the usual delay is nil).
+const IDLE_TICK: Duration = Duration::from_millis(100);
+/// (FIX-265) With no background work left and no run open, how long the child must have been
+/// silent before the watch ends: a command's end is followed by the child's own run about it.
+const IDLE_SETTLE: Duration = Duration::from_secs(10);
+/// (FIX-253, part B) The bound on the events one watch keeps for the next drain. An idle child's
+/// own run is short; the bound only keeps a runaway child from growing the buffer without end.
+const IDLE_BUFFER: usize = 256;
 
 #[derive(Clone)]
 pub struct ClaudeCodeAdapter {
@@ -107,7 +126,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
             tool_events: true,
             platform_tools: true,
             dialects: config::DIALECTS.iter().map(|d| (*d).to_owned()).collect(),
-            skills_dir: ".claude/skills".into(),
+            skills_dir: SKILLS_DIR.into(),
             instruction_files: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
             model_roles: aurora_protocol::runner::harness_model_roles("claude-code")
                 .iter()
@@ -128,6 +147,7 @@ impl HarnessAdapter for ClaudeCodeAdapter {
             live: None,
             running: Arc::new(AtomicBool::new(false)),
             abort: None,
+            unended: Vec::new(),
         };
         s.ensure_child().await?;
         Ok(Box::new(s))
@@ -146,55 +166,46 @@ impl HarnessAdapter for ClaudeCodeAdapter {
                 "unsafe session reference",
             ));
         }
-        let mut roots = Vec::new();
+        // The homes that may hold a `.claude/`.
+        let mut homes = Vec::new();
         match &self.config_home {
-            Some(h) => roots.push(h.join(".claude")),
+            Some(h) => homes.push(h.clone()),
             None => {
                 if let Some(h) = std::env::var_os("HOME") {
-                    roots.push(std::path::PathBuf::from(h).join(".claude"));
+                    homes.push(std::path::PathBuf::from(h));
                 }
             }
         }
-        roots.push(working_dir.join(".claude"));
-        roots.dedup();
+        homes.push(working_dir.to_path_buf());
+        homes.dedup();
         let session_ref = session_ref.to_owned();
-        tokio::task::spawn_blocking(move || purge_claude_files(&roots, &session_ref))
+        tokio::task::spawn_blocking(move || purge_claude_files(&homes, &session_ref))
             .await
             .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
             .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
     }
 }
 
-fn remove_any(p: &std::path::Path) -> std::io::Result<()> {
-    let r = match std::fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
-        Ok(_) => std::fs::remove_file(p),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    match r {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
-}
-
-fn purge_claude_files(roots: &[std::path::PathBuf], session_ref: &str) -> std::io::Result<()> {
-    for root in roots {
+/// The agent's uid owns these folders, and the session reference comes from the harness's own
+/// output: everything is listed and removed from the home's descriptor, following no link.
+fn purge_claude_files(homes: &[std::path::PathBuf], session_ref: &str) -> std::io::Result<()> {
+    for home in homes {
+        let remove = |rel: &std::path::Path| nofollow::remove_tree_beneath(home, rel);
+        let root = std::path::Path::new(".claude");
         // projects/<encoded cwd>/<ref>.jsonl and projects/<encoded cwd>/<ref>/
-        if let Ok(rd) = std::fs::read_dir(root.join("projects")) {
-            for proj in rd.flatten() {
-                remove_any(&proj.path().join(format!("{session_ref}.jsonl")))?;
-                remove_any(&proj.path().join(session_ref))?;
-            }
+        let projects = root.join("projects");
+        for (project, _) in nofollow::list_beneath(home, &projects) {
+            let project = projects.join(project);
+            remove(&project.join(format!("{session_ref}.jsonl")))?;
+            remove(&project.join(session_ref))?;
         }
-        remove_any(&root.join("session-env").join(session_ref))?;
-        remove_any(&root.join("file-history").join(session_ref))?;
-        if let Ok(rd) = std::fs::read_dir(root.join("todos")) {
-            let prefix = format!("{session_ref}-");
-            for f in rd.flatten() {
-                if f.file_name().to_string_lossy().starts_with(&prefix) {
-                    remove_any(&f.path())?;
-                }
+        remove(&root.join("session-env").join(session_ref))?;
+        remove(&root.join("file-history").join(session_ref))?;
+        let todos = root.join("todos");
+        let prefix = format!("{session_ref}-");
+        for (name, _) in nofollow::list_beneath(home, &todos) {
+            if name.to_string_lossy().starts_with(&prefix) {
+                remove(&todos.join(name))?;
             }
         }
     }
@@ -205,12 +216,23 @@ struct Live {
     stdin: mpsc::Sender<String>,
     lines: Arc<Mutex<mpsc::Receiver<String>>>,
     kill: KillSlot,
+    /// (FIX-265) The child and everything it started.
+    procs: Arc<dyn ChildProcs>,
     ready: Arc<AtomicBool>,
     dead: Arc<AtomicBool>,
     /// The CLI's per-model usage report is cumulative for this child (P5-MODELS-2).
     usage_base: stream::Baseline,
     /// (FIX-225) Steers handed to this child and not yet echoed.
     steers: stream::Steers,
+    /// (FIX-253, D-490) The child's own background commands, as mapped from the turn's tool calls.
+    backgrounds: stream::BackgroundSink,
+    /// (FIX-253, part B) The idle reader's events since the last drain.
+    idle_buf: Arc<StdMutex<Vec<HarnessEvent>>>,
+    /// (FIX-253, part B) Wakes the idle reader when a turn starts, so it yields the stream at
+    /// once instead of at the tick.
+    turn_start: Arc<Notify>,
+    /// (FIX-253, part B) Whether the idle reader is watching this child.
+    idle_active: Arc<AtomicBool>,
 }
 
 type KillSlot = Arc<StdMutex<Option<Box<dyn FnOnce() + Send>>>>;
@@ -238,11 +260,109 @@ pub struct ClaudeSession {
     live: Option<Live>,
     running: Arc<AtomicBool>,
     abort: Option<Arc<Notify>>,
+    /// (FIX-265) Replaced children of which something may still run: a release ends them too.
+    unended: Vec<Arc<dyn ChildProcs>>,
 }
 
 impl ClaudeSession {
     fn current_ref(&self) -> Option<String> {
         self.session_ref.lock().ok().and_then(|r| r.clone())
+    }
+
+    /// (FIX-253, part B) Watch the idle child: while its background work lasts, read the lines it
+    /// writes after the turn — its own runs' text and tool calls — into the drain buffer. The
+    /// turn's stream and the watch share one receiver behind a mutex, and the watch never holds
+    /// the mutex across a turn: a starting turn takes the lock (it writes the turn's message only
+    /// once it holds it), the reader re-checks the running flag every tick and wakes on the
+    /// turn's notify, so every line is read by exactly one of them and the turn is never blocked
+    /// by more than the tick. The watch ends when the work is gone and the child has said what
+    /// it had to say about it ([`IDLE_SETTLE`]), when the child dies, or when [`IDLE_WATCH`]
+    /// runs out.
+    fn start_idle_reader(&mut self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        if self.running.load(Ordering::SeqCst) || live.dead.load(Ordering::SeqCst) {
+            return;
+        }
+        if live.idle_active.swap(true, Ordering::SeqCst) {
+            return; // already watching
+        }
+        let lines = live.lines.clone();
+        let backgrounds = live.backgrounds.clone();
+        let usage_base = live.usage_base.clone();
+        let steers = live.steers.clone();
+        let buf = live.idle_buf.clone();
+        let turn_start = live.turn_start.clone();
+        let dead = live.dead.clone();
+        let active = live.idle_active.clone();
+        let running = self.running.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let mut mapper = StreamMapper::with_baseline(usage_base, steers)
+                .with_backgrounds(backgrounds.clone());
+            let left = |b: &stream::BackgroundSink| {
+                b.lock()
+                    .map(|b| (b.running.is_empty(), b.ended))
+                    .unwrap_or((true, 0))
+            };
+            // A run of the child is open, or one is due about a command that just ended.
+            let mut run_open = false;
+            let mut ended = left(&backgrounds).1;
+            let mut heard = Instant::now();
+            loop {
+                if running.load(Ordering::SeqCst)
+                    || dead.load(Ordering::SeqCst)
+                    || started.elapsed() >= IDLE_WATCH
+                    || (!run_open && left(&backgrounds).0 && heard.elapsed() >= IDLE_SETTLE)
+                {
+                    break;
+                }
+                let mut lines = lines.lock().await;
+                if running.load(Ordering::SeqCst) || dead.load(Ordering::SeqCst) {
+                    break;
+                }
+                let line = tokio::select! {
+                    biased;
+                    () = turn_start.notified() => break,
+                    l = tokio::time::timeout(IDLE_TICK, lines.recv()) => match l {
+                        Ok(Some(l)) => l,
+                        Ok(None) => break, // the child's stream closed
+                        Err(_) => continue, // the tick: re-check the stop conditions
+                    },
+                };
+                // A `result` here is the idle run's own end: it ends nothing of ours — another
+                // run may follow while the background work lasts.
+                let m = mapper.map_line(&line);
+                drop(lines);
+                heard = Instant::now();
+                let now_ended = left(&backgrounds).1;
+                if now_ended != ended
+                    || m.events
+                        .iter()
+                        .any(|e| !matches!(e, HarnessEvent::SessionRef { .. }))
+                {
+                    run_open = true;
+                }
+                ended = now_ended;
+                if m.terminal.is_some() {
+                    run_open = false;
+                }
+                let mut b = buf.lock().unwrap_or_else(|e| e.into_inner());
+                for e in m.events {
+                    // The per-message usage reports of the stream would count a run twice.
+                    if !matches!(e, HarnessEvent::Usage { .. }) && b.len() < IDLE_BUFFER {
+                        b.push(e);
+                    }
+                }
+                // (FIX-253 review, medium 5) The run's usage is its `result`'s, in a turn's
+                // shape. It is never dropped by the bound: those tokens were spent.
+                if let Some(HarnessEvent::Done { usage: Some(usage) }) = m.terminal {
+                    b.push(HarnessEvent::Usage { usage });
+                }
+            }
+            active.store(false, Ordering::SeqCst);
+        });
     }
 
     async fn ensure_child(&mut self) -> Result<(), HarnessError> {
@@ -253,16 +373,31 @@ impl ClaudeSession {
         {
             return Ok(());
         }
+        if let Some(mut old) = self.live.take() {
+            old.kill();
+            self.unended.push(old.procs);
+        }
+        self.unended.retain(|p| !p.ended());
         let spec = config::launch_spec(&self.opts, self.current_ref().as_deref())?;
-        let ChildIo { stdin, lines, kill } = self.launcher.launch(spec).await?;
+        let ChildIo {
+            stdin,
+            lines,
+            kill,
+            procs,
+        } = self.launcher.launch(spec).await?;
         self.live = Some(Live {
             stdin,
             lines: Arc::new(Mutex::new(lines)),
             kill: Arc::new(StdMutex::new(Some(kill))),
+            procs,
             ready: Arc::default(),
             dead: Arc::default(),
             usage_base: Arc::default(),
             steers: Arc::default(),
+            backgrounds: Arc::default(),
+            idle_buf: Arc::default(),
+            turn_start: Arc::new(Notify::new()),
+            idle_active: Arc::new(AtomicBool::new(false)),
         });
         Ok(())
     }
@@ -280,6 +415,7 @@ struct Pump {
     user_line: String,
     usage_base: stream::Baseline,
     steers: stream::Steers,
+    backgrounds: stream::BackgroundSink,
     kill: KillSlot,
 }
 
@@ -295,7 +431,8 @@ impl Pump {
     async fn drive(&self) -> HarnessEvent {
         let aborted = || err("aborted", "turn aborted");
         let mut lines = self.lines.lock().await;
-        let mut mapper = StreamMapper::with_baseline(self.usage_base.clone(), self.steers.clone());
+        let mut mapper = StreamMapper::with_baseline(self.usage_base.clone(), self.steers.clone())
+            .with_backgrounds(self.backgrounds.clone());
         if !self.ready.load(Ordering::SeqCst) {
             let started = Instant::now();
             let mut deadline = started + self.hold_timeout.min(INIT_GRACE);
@@ -418,6 +555,13 @@ impl HarnessSession for ClaudeSession {
                 "a turn is already running",
             ));
         }
+        // (FIX-253, part B) A turn is starting: the idle reader (if any) yields the stream. It
+        // re-checks the flag every tick besides, so even a reader between ticks is never in the
+        // way for more than `IDLE_TICK`, and the turn's message is written only once it holds
+        // the stream: nothing is read twice, nothing is lost.
+        if let Some(live) = &self.live {
+            live.turn_start.notify_waiters();
+        }
         if let Err(e) = self.ensure_child().await {
             self.running.store(false, Ordering::SeqCst);
             return Err(e);
@@ -441,6 +585,7 @@ impl HarnessSession for ClaudeSession {
             user_line: config::user_message_line(&config::render_turn(&input)),
             usage_base: live.usage_base.clone(),
             steers: live.steers.clone(),
+            backgrounds: live.backgrounds.clone(),
             kill: live.kill.clone(),
         };
         let running = self.running.clone();
@@ -509,16 +654,97 @@ impl HarnessSession for ClaudeSession {
         Ok(())
     }
 
-    async fn release(mut self: Box<Self>) -> Result<(), HarnessError> {
+    /// (FIX-265) `Ok` only once the child, every replaced one and everything they started is
+    /// gone. After an error the session keeps what is left, so a release can be tried again.
+    async fn release(&mut self) -> Result<(), HarnessError> {
         if let Some(a) = &self.abort
             && self.running.load(Ordering::SeqCst)
         {
             a.notify_one();
         }
-        if let Some(l) = &mut self.live {
-            l.kill();
+        if let Some(l) = &self.live {
+            l.dead.store(true, Ordering::SeqCst);
         }
-        Ok(())
+        // All at once, so that one child that will not end does not hold up the others.
+        let live = self.live.as_ref().map(|l| l.procs.clone());
+        let ends = live.iter().chain(&self.unended).map(|p| p.end());
+        let mut results = futures::future::join_all(ends).await.into_iter();
+        let mut failed = live
+            .as_ref()
+            .and_then(|_| results.next())
+            .and_then(Result::err);
+        let mut left = Vec::new();
+        for (p, result) in std::mem::take(&mut self.unended).into_iter().zip(results) {
+            if let Err(e) = result {
+                left.push(p);
+                failed = Some(e);
+            }
+        }
+        self.unended = left;
+        failed.map_or(Ok(()), Err)
+    }
+
+    /// (FIX-253, part B) Watch the idle child after a turn that left background work. See
+    /// [`ClaudeSession::start_idle_reader`].
+    fn start_idle_reader(&mut self) {
+        ClaudeSession::start_idle_reader(self);
+    }
+
+    /// (FIX-253, part B) What the watched idle child did since the last drain. While a turn runs
+    /// the watch is stopped, so there is nothing new; the supervisor drains between turns.
+    fn take_idle_events(&mut self) -> Vec<HarnessEvent> {
+        let Some(live) = &self.live else {
+            return Vec::new();
+        };
+        if self.running.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        live.idle_buf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect()
+    }
+
+    fn idle_watching(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.idle_active.load(Ordering::SeqCst))
+    }
+
+    fn wants_idle_watch(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| {
+            !l.dead.load(Ordering::SeqCst) && l.backgrounds.lock().is_ok_and(|b| b.any)
+        })
+    }
+
+    fn still_ending(&self) -> bool {
+        self.unended.iter().any(|p| !p.ended())
+            || self.live.as_ref().is_some_and(|l| {
+                !l.procs.ended() && (l.dead.load(Ordering::SeqCst) || l.procs.ending())
+            })
+    }
+
+    /// (FIX-253, D-490) The child's own background commands that have not ended. A child of
+    /// which nothing is left running has none; one that is being ended keeps its list until
+    /// that is so.
+    fn background_work(&self) -> Vec<BackgroundWork> {
+        let Some(live) = &self.live else {
+            return Vec::new();
+        };
+        if live.procs.ended() {
+            return Vec::new();
+        }
+        live.backgrounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running
+            .iter()
+            .map(|c| BackgroundWork {
+                command: c.command.clone(),
+                started_at: c.started_at,
+            })
+            .collect()
     }
 }
 

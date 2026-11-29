@@ -229,6 +229,9 @@ pub struct ApiConfig {
     /// `gateway.allowed_private`: private destinations the operator opened. The API honours it
     /// for connect/probe requests to a registered app instance only (D-74).
     pub gateway_allowed_private: Vec<String>,
+    /// (FIX-290, SEC-170) `gateway.self_hosted_refused_ranges`: no self-hosted app's allowance
+    /// reaches these CIDRs.
+    pub gateway_self_hosted_refused_ranges: Vec<String>,
     /// (phase 1, RFE-002) `true` when `gateway.proxy_tls.cert_file` is set: the proxy listener
     /// presents an operator certificate, so BYO clients verify the outer leg with system roots.
     pub gateway_proxy_operator_cert: bool,
@@ -255,6 +258,30 @@ pub struct ApiConfig {
     pub counters: CountersConfig,
     pub tls: TlsSection,
     pub telemetry: TelemetrySection,
+}
+
+/// (FIX-290, D-511) The hosts of the other services a process's configuration names (`urls`,
+/// the configured secret stores and the counters Redis): a self-hosted app's host that resolves
+/// to one of their addresses is never opened by the app's own allowance.
+pub fn own_service_hosts<'a>(
+    urls: impl IntoIterator<Item = &'a str>,
+    secrets: &'a SecretsSection,
+    counters: &'a CountersConfig,
+) -> Vec<String> {
+    let stores = secrets
+        .stores
+        .iter()
+        .filter_map(|s| s.settings.expose().get("address")?.as_str());
+    let redis = counters.redis.iter().map(|r| r.address.as_str());
+    let mut hosts: Vec<String> = urls
+        .into_iter()
+        .chain(stores)
+        .chain(redis)
+        .filter_map(aurora_core::ranges::service_host)
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
 }
 
 /// Counter backend (`ratelimit.counters.backend`).
@@ -385,6 +412,8 @@ pub struct ConnectorHostConfig {
     pub api_url: String,
     pub listen: String,
     pub ops_port: u16,
+    /// The built-in types to announce; `None`: every one.
+    pub types: Option<Vec<String>>,
     pub test_types: bool,
     pub tls: TlsSection,
     pub telemetry: TelemetrySection,
@@ -554,6 +583,7 @@ impl RawConfig {
             self.gateway.advertised_proxy_url.as_deref(),
         );
         check_sandbox_proxy_url(&mut c, self.gateway.sandbox_proxy_url.as_deref());
+        check_refused_ranges(&mut c, &self.gateway.self_hosted_refused_ranges);
         check_url(&mut c, "api.hookhost_url", Some(&self.api.hookhost_url));
         check_url(
             &mut c,
@@ -567,11 +597,11 @@ impl RawConfig {
             );
         }
         if self.skills.library.bytes_per_agent == 0
-            || self.skills.library.bytes_per_agent > 1024 * 1024
+            || self.skills.library.bytes_per_agent > 4 * 1024 * 1024
         {
             c.err(
                 "skills.library.bytes_per_agent",
-                "must be between 1 and 1048576 (an operator may only lower LIBRARY_BYTES_PER_AGENT)",
+                "must be between 1 and 4194304 (an operator may only lower LIBRARY_BYTES_PER_AGENT)",
             );
         }
         // (P4-GRP-2, D-132) SCIM limits; domains are validated for every service that reads
@@ -761,6 +791,7 @@ impl RawConfig {
             sandbox_proxy_url,
             gateway_ca_dir: self.gateway.ca_dir.clone(),
             gateway_allowed_private: self.gateway.allowed_private.clone(),
+            gateway_self_hosted_refused_ranges: self.gateway.self_hosted_refused_ranges.clone(),
             gateway_proxy_operator_cert: self.gateway.proxy_tls.cert_file.is_some(),
             hookhost_url: self.api.hookhost_url.clone(),
             gateway_internal_url: self.api.gateway_internal_url.clone(),
@@ -850,6 +881,7 @@ impl RawConfig {
             g.advertised_proxy_url.as_deref(),
         );
         check_sandbox_proxy_url(&mut c, g.sandbox_proxy_url.as_deref());
+        check_refused_ranges(&mut c, &g.self_hosted_refused_ranges);
         check_proxy_tls(&mut c, &g.proxy_tls);
         check_url(&mut c, "gateway.hookhost_url", Some(&g.hookhost_url));
         if let Some(p) = &g.egress_proxy {
@@ -1110,6 +1142,22 @@ impl RawConfig {
         {
             c.err("connector_host.listen", "must be host:port");
         }
+        if let Some(types) = &h.types {
+            let id = |t: &String| {
+                (1..=64).contains(&t.len())
+                    && t.starts_with(|c: char| c.is_ascii_lowercase())
+                    && t.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                    })
+            };
+            let distinct: std::collections::BTreeSet<&String> = types.iter().collect();
+            if types.is_empty() || !types.iter().all(id) || distinct.len() != types.len() {
+                c.err(
+                    "connector_host.types",
+                    "must be a list of distinct connector type ids",
+                );
+            }
+        }
         check_common(&mut c, &self.tls, &self.telemetry);
         c.finish()?;
         Ok(ConnectorHostConfig {
@@ -1117,6 +1165,7 @@ impl RawConfig {
             api_url: h.api_url.trim_end_matches('/').to_owned(),
             listen: h.listen.clone(),
             ops_port: h.ops_port,
+            types: h.types.clone(),
             test_types: h.test_types,
             tls: self.tls.clone(),
             telemetry: self.telemetry.clone(),
@@ -2134,6 +2183,18 @@ fn check_ssh(
     }
 }
 
+/// (FIX-290, SEC-170) A typo must never leave a range open: every entry is a CIDR.
+fn check_refused_ranges(c: &mut Ctx, entries: &[String]) {
+    for (i, e) in entries.iter().enumerate() {
+        if aurora_core::ranges::RefusedRanges::parse(std::slice::from_ref(e)).is_err() {
+            c.err(
+                format!("gateway.self_hosted_refused_ranges[{i}]"),
+                format!("`{e}` is not a CIDR"),
+            );
+        }
+    }
+}
+
 fn check_server(c: &mut Ctx, s: &ServerSection, need_external: bool) -> Option<String> {
     if !is_bind_addr(&s.bind) {
         c.err("server.bind", format!("`{}` is not an IP address", s.bind));
@@ -2377,6 +2438,18 @@ fn check_role_mappings(c: &mut Ctx, prefix: &str, p: &OidcProvider) {
     }
     if !matches!(p.group_claim_source.as_str(), "" | "id_token" | "userinfo") {
         c.err(k("group_claim_source"), "must be id_token or userinfo");
+    }
+    // (P6-PINGS, D-519(g)) The SSO username's claim follows the same path rule.
+    if let Some(uc) = &p.username_claim
+        && (uc.is_empty()
+            || uc.len() > 200
+            || uc.split('.').any(str::is_empty)
+            || uc.contains(char::is_whitespace))
+    {
+        c.err(
+            k("username_claim"),
+            "must be a claim name such as `preferred_username` or `cern_upn`",
+        );
     }
     if !p.role_mappings.is_empty() && p.role_claim.is_none() {
         c.err(k("role_claim"), "required when role_mappings is set");

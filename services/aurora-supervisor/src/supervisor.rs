@@ -9,19 +9,21 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use aurora_protocol::runner::{
-    Code, Gate, GateOutcome, HarnessId, HarnessInfo, HomeSynced, PortsState, SendNowOutcome,
-    SendNowResult, SessionPurged, SessionReport, SteerOutcome, SteerResult, SupervisorReady,
-    TurnDeliver, TurnEvent, TurnMessage, TurnRef, TurnResult, TurnStatus,
+    Code, Gate, GateOutcome, HarnessId, HarnessInfo, HomeSynced, NumberedEvent, PortsState,
+    SendNowOutcome, SendNowResult, SessionPurged, SessionReleased, SessionReport, SteerOutcome,
+    SteerResult, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents, TurnMessage, TurnRef,
+    TurnResult, TurnStatus,
 };
 use aurora_protocol::supervisor::{RunnerToSupervisor, SupervisorToRunner};
+use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, Notify, mpsc};
 use tokio::time::{Instant, interval, sleep_until};
 use uuid::Uuid;
 
 use crate::channel::ChannelSender;
 use crate::harness::{
-    HarnessAdapter, HarnessCapabilities, HarnessEvent, HarnessSession, McpBridgeSpec,
-    SessionOptions, SteerAck, SteerInput, TurnInput,
+    BackgroundWork, HarnessAdapter, HarnessCapabilities, HarnessEvent, HarnessSession,
+    McpBridgeSpec, SessionOptions, SteerAck, SteerInput, TurnInput,
 };
 use crate::harvest::Harvester;
 use crate::home::{HomeConfig, HomeProjector, PartOutcome};
@@ -42,6 +44,10 @@ pub struct SupervisorConfig {
     pub proxy_ip: IpAddr,
     pub progress_interval: Duration,
     pub shutdown_grace: Duration,
+    /// (FIX-265) The longest one release request holds the supervisor's loop, however many
+    /// sessions it covers. What is not released by then is reported as not stopped and goes on
+    /// in its own task. Longer than the grace a process that ignores HUP is given.
+    pub release_deadline: Duration,
     pub version: String,
     /// Base bridge command (e.g. `[exe, "mcp-bridge"]`); `--session <conversation id>` is appended.
     pub mcp_bridge_command: Vec<String>,
@@ -67,6 +73,7 @@ impl SupervisorConfig {
             proxy_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
             progress_interval: Duration::from_secs(10),
             shutdown_grace: Duration::from_secs(5),
+            release_deadline: Duration::from_secs(4),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             mcp_bridge_command: Vec::new(),
             harvest_interval: Duration::from_secs(10),
@@ -128,6 +135,44 @@ pub struct Supervisor {
     ptys: crate::pty::PtyHandle,
     /// (P4-PRV-2) Last reported listening loopback ports (`ports.state`); sent only on change.
     reported_ports: BTreeSet<u16>,
+    /// (FIX-253, part B) Conversations whose idle child is being watched, with the turn the
+    /// watch follows: `conversation -> anchor turn`. The drain reports the watch's events
+    /// against that anchor (`turn.idle.events`); the entry goes when the watch is done. With
+    /// the turn: the number of the watch's next event.
+    idle_turns: Arc<StdMutex<HashMap<Uuid, (Uuid, u64)>>>,
+    /// (FIX-265) The background list last reported for each conversation that ever had one:
+    /// from then on every change is reported, the empty list too.
+    reported_background: Arc<StdMutex<HashMap<Uuid, Vec<BackgroundWork>>>>,
+    /// (FIX-265) Sessions that are not released yet, because their release failed or takes
+    /// longer than [`SupervisorConfig::release_deadline`]: the conversation's next
+    /// `session.release` goes on with them.
+    unreleased: Vec<(Uuid, Unreleased)>,
+    /// (FIX-258) Conversations with a session that was not released within the deadline (a
+    /// release that answered `ok: false`, or a replaced session) and that were not told
+    /// since: once nothing of theirs runs, `session.released { ok: true }` is sent unasked.
+    owes_released: HashSet<Uuid>,
+    /// (FIX-258) Conversations whose release task died: nothing can say any more that all of
+    /// theirs ended, so they are not told unasked until a request was answered `ok: true`.
+    lost_releases: HashSet<Uuid>,
+}
+
+/// How often the supervisor looks whether an unfinished release has finished.
+const LATE_RELEASE_TICK: Duration = Duration::from_millis(250);
+
+/// A session the supervisor is done with but has not seen released.
+enum Unreleased {
+    /// Its release is still running, in a task that gives the session back if it fails.
+    Running(Releasing),
+    /// Its release failed.
+    Failed(SharedSession),
+}
+
+/// [`release_shared`] in its own task, so that nobody has to wait for it to the end:
+/// `None` once released.
+type Releasing = tokio::task::JoinHandle<Option<SharedSession>>;
+
+fn start_release(session: SharedSession) -> Releasing {
+    tokio::spawn(async move { release_shared(session).await.1 })
 }
 
 /// One share of the in-memory allow-list.
@@ -198,18 +243,33 @@ impl Supervisor {
         ptys: crate::pty::PtyHandle,
     ) -> Self {
         let caps = adapter.capabilities();
+        let mut projector = HomeProjector::new(HomeConfig {
+            root: cfg.working_dir.clone(),
+            skills_dir: Some(caps.skills_dir.clone()),
+            instruction_files: caps.instruction_files.clone(),
+            pg: cfg.pg,
+            // (C-653) A supervisor-local fact, computed once at start: the wrapper is there.
+            agent_cli: crate::agent_cli::agent_cli_available(std::path::Path::new(
+                crate::agent_cli::WRAPPER,
+            )),
+        });
+        // (FIX-258) The same rule as for its processes: a root supervisor runs them as this uid.
+        let own_uid = rustix::process::getuid();
+        let agent_uid = cfg
+            .process
+            .uid
+            .filter(|_| own_uid.is_root())
+            .unwrap_or_else(|| own_uid.as_raw());
+        projector.set_agent_uid(agent_uid);
+        // (D-517) The same test as the wrapper's: an older or custom image says nothing.
+        projector.set_pixi(crate::agent_cli::agent_cli_available(std::path::Path::new(
+            crate::instructions::PIXI_BIN,
+        )));
+        let mut harvester = Harvester::new(&cfg.working_dir);
+        harvester.set_agent_uid(agent_uid);
         let home = Arc::new(StdMutex::new(HomeCtl {
-            projector: HomeProjector::new(HomeConfig {
-                root: cfg.working_dir.clone(),
-                skills_dir: Some(caps.skills_dir.clone()),
-                instruction_files: caps.instruction_files.clone(),
-                pg: cfg.pg,
-                // (C-653) A supervisor-local fact, computed once at start: the wrapper is there.
-                agent_cli: crate::agent_cli::agent_cli_available(std::path::Path::new(
-                    crate::agent_cli::WRAPPER,
-                )),
-            }),
-            harvester: Harvester::new(&cfg.working_dir),
+            projector,
+            harvester,
         }));
         let mut process = cfg.process.clone();
         // (P5-SKILLDIR, D-454) Set last, so it wins over an image or profile value.
@@ -224,6 +284,7 @@ impl Supervisor {
         let procs = ProcessManager::new(process, out.clone());
         let mut tools = cfg.tools.clone();
         tools.home = cfg.working_dir.clone();
+        tools.agent_uid = agent_uid;
         let hub = ToolHub::new(
             tools,
             cfg.working_dir.join(".aurora/tools.json"),
@@ -250,6 +311,11 @@ impl Supervisor {
             streams,
             ptys,
             reported_ports: BTreeSet::new(),
+            idle_turns: Arc::new(StdMutex::new(HashMap::new())),
+            reported_background: Arc::default(),
+            unreleased: Vec::new(),
+            owes_released: HashSet::new(),
+            lost_releases: HashSet::new(),
         }
     }
 
@@ -264,10 +330,8 @@ impl Supervisor {
     /// when none remain (boot and after every committed sync).
     async fn sync_db_relay(&mut self) {
         let Some(port) = self.cfg.pg else { return };
-        let path = self.cfg.working_dir.join(".aurora/render_inputs.json");
-        let any = std::fs::read(path)
-            .map(|b| !crate::home::installed_databases(&b).is_empty())
-            .unwrap_or(false);
+        // From the bytes the projector rendered: nothing in the home is read here.
+        let any = self.home.lock().is_ok_and(|h| h.projector.has_databases());
         if !any {
             self.db_relay = None;
         } else if self.db_relay.is_none() {
@@ -319,7 +383,7 @@ impl Supervisor {
         // Instruction files are a projection re-rendered on every boot.
         let home = self.home.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(h) = home.lock()
+            if let Ok(mut h) = home.lock()
                 && let Err(e) = h.projector.render_installed()
             {
                 tracing::warn!(error = %e, "boot render of instruction files failed");
@@ -329,14 +393,22 @@ impl Supervisor {
         self.sync_db_relay().await;
         let mut harvest_tick = interval(self.cfg.harvest_interval);
         harvest_tick.tick().await;
+        // Its own interval: it keeps its beat however busy the other arms are.
+        let mut late_tick = interval(LATE_RELEASE_TICK);
+        late_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = late_tick.tick(), if !self.owes_released.is_empty() => {
+                    self.acknowledge_late_releases().await;
+                }
                 // (P4-PRV-2) The harvest tick also drives port discovery (`ports.state`): the
                 // first tick fires immediately, so a boot's listeners are reported without
                 // waiting a full interval (`11 §Port discovery`).
                 _ = harvest_tick.tick() => {
                     self.harvest().await;
                     self.send_ports().await;
+                    // (FIX-253, part B) What the watched idle children did since the last tick.
+                    self.drain_idle().await;
                 }
                 msg = inbound.recv() => {
                     let Some(msg) = msg else { break };
@@ -355,6 +427,75 @@ impl Supervisor {
     fn finish_turn(&mut self, turn_id: Uuid) {
         if let Some(t) = self.turns.remove(&turn_id) {
             self.hub.set_turn(t.conversation_id, None);
+        }
+    }
+
+    /// (FIX-253, part B) Reports what the watched idle children did since the last drain, as
+    /// `turn.idle.events` anchored on the turn each watch follows, with a `background` entry
+    /// when the list changed (FIX-265). A watch whose reader stopped, whose background work is
+    /// gone and that has nothing left to report is dropped.
+    async fn drain_idle(&mut self) {
+        let anchors: Vec<(Uuid, (Uuid, u64))> = self
+            .idle_turns
+            .lock()
+            .map(|m| m.iter().map(|(c, w)| (*c, *w)).collect())
+            .unwrap_or_default();
+        for (conversation_id, (turn_id, mut next)) in anchors {
+            // A running turn reports for itself, at its end.
+            if self
+                .turns
+                .values()
+                .any(|t| t.conversation_id == conversation_id)
+            {
+                continue;
+            }
+            let Some(entry) = self.sessions.get(&conversation_id) else {
+                if let Ok(mut m) = self.idle_turns.lock() {
+                    m.remove(&conversation_id);
+                }
+                continue;
+            };
+            let mut s = entry.session.lock().await;
+            // Read before the drain: a watch that was over then has nothing more to add.
+            let watching = s.idle_watching();
+            let events: Vec<HarnessEvent> = s.take_idle_events();
+            let work = s.background_work();
+            drop(s);
+            let changed = self.reported_background.lock().is_ok_and(|mut m| {
+                m.get_mut(&conversation_id).is_some_and(|reported| {
+                    let changed = *reported != work;
+                    reported.clone_from(&work);
+                    changed
+                })
+            });
+            let mut wire = number_idle(&events, &mut next);
+            if changed {
+                wire.push(NumberedEvent {
+                    n: next,
+                    event: background_wire(&work),
+                });
+                next += 1;
+            }
+            if wire.is_empty() {
+                if work.is_empty()
+                    && !watching
+                    && let Ok(mut m) = self.idle_turns.lock()
+                {
+                    m.remove(&conversation_id);
+                }
+                continue;
+            }
+            if let Ok(mut m) = self.idle_turns.lock()
+                && let Some(watch) = m.get_mut(&conversation_id)
+                && watch.0 == turn_id
+            {
+                watch.1 = next;
+            }
+            self.send(SupervisorToRunner::TurnIdleEvents(TurnEvents {
+                turn_id,
+                events: wire,
+            }))
+            .await;
         }
     }
 
@@ -380,26 +521,207 @@ impl Supervisor {
                 _ = sleep_until(deadline) => break,
             }
         }
-        for (_, entry) in self.sessions.drain() {
-            if let Ok(m) = Arc::try_unwrap(entry.session) {
-                let _ = m.into_inner().release().await;
-            }
-        }
+        // All at once: each release waits for what its harness started to end.
+        let rest: Vec<Releasing> = self
+            .sessions
+            .drain()
+            .map(|(_, e)| start_release(e.session))
+            .chain(self.unreleased.drain(..).map(|(_, u)| match u {
+                Unreleased::Running(r) => r,
+                Unreleased::Failed(s) => start_release(s),
+            }))
+            .collect();
+        let _ =
+            tokio::time::timeout(self.cfg.release_deadline, futures::future::join_all(rest)).await;
     }
 
-    /// Releases one conversation's harness session; one with a running turn is never interrupted.
+    /// Waits for releases until `deadline`, all of them against that one instant; each that
+    /// has not released its session by then is kept for the conversation's next
+    /// `session.release`. `true` when none is.
+    async fn settle(
+        &mut self,
+        conversation_id: Uuid,
+        releases: Vec<Releasing>,
+        deadline: Instant,
+    ) -> bool {
+        let mut released = true;
+        for mut release in releases {
+            let kept = match tokio::time::timeout_at(deadline, &mut release).await {
+                Ok(Ok(None)) => continue,
+                Ok(Ok(Some(session))) => Some(Unreleased::Failed(session)),
+                // The task died and its session with it: nothing is left to try again, and
+                // nothing says that it was released.
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, "a release task failed");
+                    self.lost_releases.insert(conversation_id);
+                    None
+                }
+                Err(_) => Some(Unreleased::Running(release)),
+            };
+            released = false;
+            if let Some(kept) = kept {
+                self.owes_released.insert(conversation_id);
+                self.unreleased.push((conversation_id, kept));
+            }
+        }
+        released
+    }
+
+    /// Releases a session that is no longer used, waiting no longer than the release
+    /// deadline.
+    async fn release_replaced(&mut self, conversation_id: Uuid, session: SharedSession) {
+        let deadline = Instant::now() + self.cfg.release_deadline;
+        self.settle(conversation_id, vec![start_release(session)], deadline)
+            .await;
+    }
+
+    /// Whether a session of the conversation is still not released, after dropping those
+    /// whose release has finished meanwhile.
+    async fn has_unreleased(&mut self, conversation_id: Uuid) -> bool {
+        let mut left = false;
+        for (c, u) in std::mem::take(&mut self.unreleased) {
+            let u = match u {
+                Unreleased::Running(r) if r.is_finished() => match r.await {
+                    Ok(Some(session)) => Unreleased::Failed(session),
+                    Ok(None) => continue,
+                    Err(e) => {
+                        tracing::error!(error = %e, "a release task failed");
+                        self.lost_releases.insert(c);
+                        continue;
+                    }
+                },
+                u => u,
+            };
+            left |= c == conversation_id;
+            self.unreleased.push((c, u));
+        }
+        left
+    }
+
+    /// Releases one conversation's harness session; one with a running turn is never interrupted
+    /// (the release waits for it — the request comes again). The outcome is reported
+    /// (`session.released`): the API records the **Background activity stopped** notice only on
+    /// an acknowledged release (FIX-253 review), and `ok` says that nothing the conversation's
+    /// harness started is left (FIX-265). What did not end is kept, and the request, sent again,
+    /// goes on with it.
     async fn release_session(&mut self, conversation_id: Uuid) {
+        let deadline = Instant::now() + self.cfg.release_deadline;
+        let releases = self.begin_release(conversation_id).await;
+        self.finish_release(conversation_id, releases, deadline)
+            .await;
+    }
+
+    /// Starts every release the conversation needs, so that they all run at once; `None`
+    /// while one of its turns runs (a running turn is never interrupted).
+    async fn begin_release(&mut self, conversation_id: Uuid) -> Option<Vec<Releasing>> {
+        // A failed release that is still running counts as such once it has finished.
+        self.has_unreleased(conversation_id).await;
         if self
             .turns
             .values()
             .any(|t| t.conversation_id == conversation_id)
         {
-            return;
+            return None;
         }
-        if let Some(e) = self.sessions.remove(&conversation_id)
-            && let Ok(m) = Arc::try_unwrap(e.session)
-        {
-            let _ = m.into_inner().release().await;
+        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unreleased)
+            .into_iter()
+            .partition(|(c, _)| *c == conversation_id);
+        self.unreleased = others;
+        let mut releases: Vec<Releasing> = mine
+            .into_iter()
+            .map(|(_, u)| match u {
+                Unreleased::Running(r) => r,
+                Unreleased::Failed(s) => start_release(s),
+            })
+            .collect();
+        if let Some(e) = self.sessions.remove(&conversation_id) {
+            releases.push(start_release(e.session));
+        }
+        Some(releases)
+    }
+
+    /// Waits for what [`Self::begin_release`] started, until `deadline`, and reports the
+    /// outcome (`None`: not released, a turn runs).
+    async fn finish_release(
+        &mut self,
+        conversation_id: Uuid,
+        releases: Option<Vec<Releasing>>,
+        deadline: Instant,
+    ) {
+        // (FIX-253 fixes2) `ok` only when every release really ran and succeeded. No
+        // session: nothing of it to release.
+        let ok = match releases {
+            None => false,
+            Some(releases) => self.settle(conversation_id, releases, deadline).await,
+        };
+        if ok {
+            // The API has it from this answer: nothing is owed, and a release task that
+            // died earlier no longer says anything about a later one.
+            self.owes_released.remove(&conversation_id);
+            self.lost_releases.remove(&conversation_id);
+            self.forget_watch(conversation_id);
+        }
+        self.send_released(conversation_id, ok).await;
+    }
+
+    /// (FIX-253, part B) The watch dies with the session, and what was reported of it.
+    fn forget_watch(&self, conversation_id: Uuid) {
+        if let Ok(mut m) = self.idle_turns.lock() {
+            m.remove(&conversation_id);
+        }
+        if let Ok(mut m) = self.reported_background.lock() {
+            m.remove(&conversation_id);
+        }
+    }
+
+    async fn send_released(&self, conversation_id: Uuid, ok: bool) {
+        self.send(SupervisorToRunner::SessionReleased(SessionReleased {
+            conversation_id,
+            ok,
+        }))
+        .await;
+    }
+
+    /// (FIX-258) Says `session.released { ok: true }` unasked for each conversation that is
+    /// owed it, once, as soon as that is true and not before: every unfinished release of it
+    /// has ended well, none of its turns runs, and its live session, if it has one, lists no
+    /// background work and has no child that is still ending.
+    async fn acknowledge_late_releases(&mut self) {
+        let owed: Vec<Uuid> = self.owes_released.iter().copied().collect();
+        for conversation_id in owed {
+            // A failed release stays unreleased: only a `session.release` tries it again.
+            if self.has_unreleased(conversation_id).await
+                || self
+                    .turns
+                    .values()
+                    .any(|t| t.conversation_id == conversation_id)
+            {
+                continue;
+            }
+            if self.lost_releases.contains(&conversation_id) {
+                self.owes_released.remove(&conversation_id);
+                continue;
+            }
+            let live = match self.sessions.get(&conversation_id) {
+                Some(e) => {
+                    let s = e.session.lock().await;
+                    if !s.background_work().is_empty() || s.still_ending() {
+                        continue;
+                    }
+                    true
+                }
+                None => false,
+            };
+            self.owes_released.remove(&conversation_id);
+            if !live {
+                self.forget_watch(conversation_id);
+            } else if let Ok(mut m) = self.reported_background.lock()
+                && let Some(reported) = m.get_mut(&conversation_id)
+            {
+                // The live session's watch goes on, and reports what it starts from here.
+                reported.clear();
+            }
+            self.send_released(conversation_id, true).await;
         }
     }
 
@@ -408,8 +730,15 @@ impl Supervisor {
     /// message; a session with a turn running keeps its own until then.
     async fn release_idle_sessions(&mut self) {
         let ids: Vec<Uuid> = self.sessions.keys().copied().collect();
+        // One deadline for them all, so all are started before any is waited for: a slow one
+        // uses up the wait, never the time the others have to finish.
+        let deadline = Instant::now() + self.cfg.release_deadline;
+        let mut started = Vec::new();
         for id in ids {
-            self.release_session(id).await;
+            started.push((id, self.begin_release(id).await));
+        }
+        for (id, releases) in started {
+            self.finish_release(id, releases, deadline).await;
         }
     }
 
@@ -557,9 +886,8 @@ impl Supervisor {
         }
         if foreign.is_none()
             && let Some(e) = self.sessions.remove(&conversation_id)
-            && let Ok(m) = Arc::try_unwrap(e.session)
         {
-            let _ = m.into_inner().release().await;
+            self.release_replaced(conversation_id, e.session).await;
         }
         let done = match adapter {
             Ok(a) => a.purge_session(&self.cfg.working_dir, &session_ref).await,
@@ -624,7 +952,8 @@ impl Supervisor {
                 shares = self.preview_shares.len(),
                 "preview share list applied"
             );
-            return;
+            // No return: the projector counts every part of a generation, and writes nothing
+            // for this kind. A part it is not given leaves a gap, and the generation is refused.
         }
         if h.part.kind == aurora_protocol::runner::HomeSyncKind::RenderInputs {
             for e in &h.part.entries {
@@ -788,9 +1117,12 @@ impl Supervisor {
             .get(&d.conversation_id)
             .is_some_and(|e| e.epoch != d.session.epoch)
             && let Some(old) = self.sessions.remove(&d.conversation_id)
-            && let Ok(m) = Arc::try_unwrap(old.session)
         {
-            let _ = m.into_inner().release().await;
+            // (FIX-253, part B) The old session's watch dies with it.
+            if let Ok(mut m) = self.idle_turns.lock() {
+                m.remove(&d.conversation_id);
+            }
+            self.release_replaced(d.conversation_id, old.session).await;
         }
         if !self.sessions.contains_key(&d.conversation_id) {
             match self.start_session(&d).await {
@@ -845,6 +1177,9 @@ impl Supervisor {
             gate: d.gate,
             procs: self.procs.clone(),
             db_turns: self.db_turns.clone(),
+            idle_turns: self.idle_turns.clone(),
+            reported_background: self.reported_background.clone(),
+            unreleased: self.has_unreleased(d.conversation_id).await,
         };
         self.hub.set_turn(d.conversation_id, Some(d.turn_id));
         self.turns.insert(d.turn_id, handle);
@@ -1007,6 +1342,14 @@ struct TurnTask {
     gate: Option<Gate>,
     procs: Arc<ProcessManager>,
     db_turns: Arc<crate::pgrelay::DbTurns>,
+    /// (FIX-253, part B) The supervisor's `idle_turns` map, so the watch started here is known
+    /// to the drain.
+    idle_turns: Arc<StdMutex<HashMap<Uuid, (Uuid, u64)>>>,
+    /// (FIX-265) The supervisor's record of the lists it reported.
+    reported_background: Arc<StdMutex<HashMap<Uuid, Vec<BackgroundWork>>>>,
+    /// (FIX-265) An earlier session of the conversation is not released yet, so an empty list
+    /// of this one does not say that nothing runs.
+    unreleased: bool,
 }
 
 impl TurnTask {
@@ -1064,15 +1407,52 @@ impl TurnTask {
             let mut s = self.session.lock().await;
             s.run_turn(self.input.clone()).await
         };
-        let (status, err_code, err_msg, usage) = match started {
+        let (status, err_code, err_msg, usage, n) = match started {
             Err(e) => (
                 TurnStatus::Failed,
                 Some(classify_error(&e.code)),
                 Some(e.message),
                 None,
+                0u64,
             ),
             Ok(stream) => self.pump(stream, &turn_ref).await,
         };
+        // (FIX-253, D-490) Nothing happens unseen: the harness child's own background work is
+        // listed at turn end, while the turn still owns the event stream on the API side, so the
+        // conversation gets one visible entry (with Stop) for what keeps running after the reply.
+        let (backgrounds, may_say_more) = {
+            let s = self.session.lock().await;
+            (s.background_work(), s.wants_idle_watch())
+        };
+        // (FIX-265) Once a conversation has had a list, every turn's end says what it is now,
+        // the empty list too.
+        let reported = self.reported_background.lock().is_ok_and(|mut m| {
+            let had = m.contains_key(&self.conversation_id);
+            if !backgrounds.is_empty() || (had && !self.unreleased) {
+                m.insert(self.conversation_id, backgrounds.clone());
+                return true;
+            }
+            false
+        });
+        if reported {
+            self.send(SupervisorToRunner::TurnEvent(TurnEvent {
+                turn_id: self.turn_id,
+                n: n + 1,
+                event: background_wire(&backgrounds),
+            }))
+            .await;
+        }
+        if reported || may_say_more {
+            // (FIX-253, part B) The watch begins: what the child does while nobody holds its
+            // stream is reported as `turn.idle.events` against this turn until the work, the
+            // child or the watch budget ends it.
+            let mut s = self.session.lock().await;
+            s.start_idle_reader();
+            drop(s);
+            if let Ok(mut m) = self.idle_turns.lock() {
+                m.insert(self.conversation_id, (self.turn_id, 1));
+            }
+        }
         self.cred.set_context(None);
         self.db_turns.end(self.turn_id);
 
@@ -1110,11 +1490,17 @@ impl TurnTask {
         Option<&'static str>,
         Option<String>,
         Option<serde_json::Value>,
+        u64,
     ) {
         let mut n = 0u64;
         let mut tick = interval(self.progress);
         tick.tick().await;
         let mut abort_deadline: Option<Instant> = None;
+        let out = |n: u64,
+                   s: TurnStatus,
+                   c: Option<&'static str>,
+                   m: Option<String>,
+                   u: Option<serde_json::Value>| (s, c, m, u, n);
         loop {
             let deadline = async {
                 match abort_deadline {
@@ -1126,21 +1512,21 @@ impl TurnTask {
                 ev = stream.recv() => {
                     let aborted = self.aborted.load(Ordering::SeqCst);
                     match ev {
-                        None => return if aborted {
-                            (TurnStatus::Aborted, None, None, None)
+                        None => return out(n, if aborted {
+                            TurnStatus::Aborted
                         } else {
-                            (TurnStatus::Failed, Some("harness_failed"), Some("harness ended without a result".into()), None)
-                        },
-                        Some(HarnessEvent::Done { usage }) => return if aborted {
-                            (TurnStatus::Aborted, None, None, usage)
+                            TurnStatus::Failed
+                        }, if aborted { None } else { Some("harness_failed") }, if aborted { None } else { Some("harness ended without a result".into()) }, None),
+                        Some(HarnessEvent::Done { usage }) => return out(n, if aborted {
+                            TurnStatus::Aborted
                         } else {
-                            (TurnStatus::Done, None, None, usage)
-                        },
-                        Some(HarnessEvent::Error { code: c, message }) => return if aborted {
-                            (TurnStatus::Aborted, None, None, None)
+                            TurnStatus::Done
+                        }, None, None, usage),
+                        Some(HarnessEvent::Error { code: c, message }) => return out(n, if aborted {
+                            TurnStatus::Aborted
                         } else {
-                            (TurnStatus::Failed, Some(classify_error(&c)), Some(message), None)
-                        },
+                            TurnStatus::Failed
+                        }, if aborted { None } else { Some(classify_error(&c)) }, if aborted { None } else { Some(message) }, None),
                         Some(HarnessEvent::SessionRef { session_ref }) => {
                             self.report_session(Some(session_ref)).await;
                         }
@@ -1167,8 +1553,158 @@ impl TurnTask {
                 _ = self.abort.notified(), if abort_deadline.is_none() => {
                     abort_deadline = Some(Instant::now() + ABORT_GRACE);
                 }
-                _ = deadline => return (TurnStatus::Aborted, None, None, None),
+                _ = deadline => return out(n, TurnStatus::Aborted, None, None, None),
             }
         }
+    }
+}
+
+/// (FIX-253 fixes2) One shared session's release: `true` only when the release really ran and
+/// succeeded. A session another live clone still holds was not released, and neither was one
+/// whose release failed (FIX-265): it comes back, so the caller can keep it and the next Stop
+/// can try again.
+async fn release_shared(session: SharedSession) -> (bool, Option<SharedSession>) {
+    match Arc::try_unwrap(session) {
+        Ok(m) => {
+            let mut s = m.into_inner();
+            match s.release().await {
+                Ok(()) => (true, None),
+                Err(e) => {
+                    tracing::warn!(code = %e.code, message = %e.message, "release failed");
+                    (false, Some(Arc::new(Mutex::new(s))))
+                }
+            }
+        }
+        Err(arc) => (false, Some(arc)),
+    }
+}
+
+/// (FIX-253, D-490) The `background` event: what still runs, oldest first.
+fn background_wire(work: &[BackgroundWork]) -> aurora_protocol::runner::HarnessEventWire {
+    let items: Vec<Value> = work
+        .iter()
+        .map(|w| json!({ "command": w.command, "started_at": w.started_at }))
+        .collect();
+    aurora_protocol::runner::HarnessEventWire {
+        kind: code("background"),
+        data: Map::from_iter([("items".to_owned(), json!(items))]),
+    }
+}
+
+/// (FIX-253) Numbers one drain of a watched idle child's events from `next`, which it advances:
+/// the numbers are the events' places in the whole watch, so the API can tell a redelivered
+/// event from a new one even when it carries no id of its own.
+fn number_idle(events: &[HarnessEvent], next: &mut u64) -> Vec<NumberedEvent> {
+    events
+        .iter()
+        .filter_map(HarnessEvent::to_wire)
+        .map(|event| {
+            let n = *next;
+            *next += 1;
+            NumberedEvent { n, event }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    #[test]
+    fn idle_numbers_run_on_across_drains() {
+        let activity = || HarnessEvent::Activity { line: "x".into() };
+        let mut next = 1;
+        let first = number_idle(&[activity(), activity()], &mut next);
+        let second = number_idle(&[activity()], &mut next);
+        let ns: Vec<u64> = first.iter().chain(&second).map(|e| e.n).collect();
+        assert_eq!(ns, [1, 2, 3]);
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use crate::harness::{BackgroundWork, HarnessError, HarnessEventStream};
+    use aurora_protocol::runner::SendNowOutcome;
+    use std::path::Path;
+
+    /// A session whose release fails, and one whose release succeeds: the two failure and the
+    /// success paths of [`release_shared`].
+    struct StubSession {
+        fails: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl HarnessSession for StubSession {
+        fn session_ref(&self) -> Option<String> {
+            None
+        }
+        async fn run_turn(&mut self, _: TurnInput) -> Result<HarnessEventStream, HarnessError> {
+            Err(HarnessError::new("stub", "no turns"))
+        }
+        async fn steer(&mut self, _: SteerInput) -> Result<SteerAck, HarnessError> {
+            Ok(SteerAck::Refused)
+        }
+        async fn background_running_tool(&mut self) -> Result<SendNowOutcome, HarnessError> {
+            Ok(SendNowOutcome::Unsupported)
+        }
+        async fn abort(&mut self) -> Result<(), HarnessError> {
+            Ok(())
+        }
+        /// Fails once, then succeeds.
+        async fn release(&mut self) -> Result<(), HarnessError> {
+            if std::mem::take(&mut self.fails) {
+                Err(HarnessError::new("stub", "release failed"))
+            } else {
+                Ok(())
+            }
+        }
+        fn background_work(&self) -> Vec<BackgroundWork> {
+            Vec::new()
+        }
+    }
+
+    fn stub(fails: bool) -> SharedSession {
+        Arc::new(Mutex::new(
+            Box::new(StubSession { fails }) as Box<dyn HarnessSession>
+        ))
+    }
+
+    fn _unused(_: &Path) {}
+
+    /// A release that failed is not an acknowledgement: `ok` stays false, and (FIX-265) the
+    /// session comes back, so that the next Stop tries again.
+    #[tokio::test]
+    async fn a_failed_release_is_not_reported_as_released() {
+        let (ok, back) = release_shared(stub(true)).await;
+        assert!(!ok, "a release that errored must not report ok");
+        let Some(back) = back else {
+            panic!("an errored release must be retried");
+        };
+        let (ok, back) = release_shared(back).await;
+        assert!(ok, "the retry released it");
+        assert!(back.is_none());
+    }
+
+    /// A session another clone still holds was not released: the clone comes back for the entry.
+    #[tokio::test]
+    async fn a_session_still_held_by_another_clone_is_not_released_and_comes_back() {
+        let session = stub(false);
+        let held = Arc::clone(&session);
+        let (ok, back) = release_shared(session).await;
+        assert!(!ok, "an unreleased session must not report ok");
+        let Some(back) = back else {
+            panic!("the still-held session must come back");
+        };
+        // The returned session is the same live one, not a fresh failure.
+        assert!(Arc::ptr_eq(&held, &back));
+    }
+
+    /// The success path: the release ran and succeeded.
+    #[tokio::test]
+    async fn a_successful_release_is_reported() {
+        let (ok, back) = release_shared(stub(false)).await;
+        assert!(ok);
+        assert!(back.is_none());
     }
 }

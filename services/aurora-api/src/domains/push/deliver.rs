@@ -76,6 +76,24 @@ pub enum Kind {
     AppSetupDeclined,
     /// (P5-SCHED-ONCE, C-1095) A one-time schedule's answer is ready in its creator's chat.
     ScheduleAnswer,
+    /// (FIX-234, C-1161) An administrator gave themselves workspace access; the owners are told.
+    SelfGrant,
+    /// (FIX-236, D-478(c), C-1165) An org owner opened emergency read access to a workspace.
+    EmergencyAccess,
+    /// (FIX-244, D-486) A workspace was deleted, frozen or unfrozen; its owners are told.
+    WorkspaceLifecycle,
+    /// (FIX-244, D-486) An organization was deleted, frozen or unfrozen; its owners are told.
+    OrgLifecycle,
+    /// (FIX-244, D-486) The instance's default secret store changed; the orgs' owners are told.
+    DefaultStore,
+    /// (FIX-252) A delegated task's approval wait, told to the person who asked for the task.
+    PeerApproval,
+    /// (FIX-251, D-488(a)) A new agent template version is offered; the people who can apply
+    /// an update to an agent made from it are told.
+    TemplateUpdate,
+    /// (P6-PINGS, D-495(c)) Someone without access tagged an agent where nothing can be said to
+    /// them; the workspace's owners are told.
+    ReachRequest,
 }
 
 impl Kind {
@@ -90,6 +108,14 @@ impl Kind {
             Self::Test => "test",
             Self::AdminAttention => "admin_attention",
             Self::ScheduleAnswer => "schedule_answer",
+            Self::SelfGrant => "self_grant",
+            Self::EmergencyAccess => "emergency_access",
+            Self::WorkspaceLifecycle => "workspace_lifecycle",
+            Self::OrgLifecycle => "org_lifecycle",
+            Self::DefaultStore => "default_store",
+            Self::PeerApproval => "peer_approval",
+            Self::TemplateUpdate => "template_update",
+            Self::ReachRequest => "reach_request",
         }
     }
 }
@@ -135,6 +161,32 @@ pub fn approval_message(kind: Kind, sub: &SubRow, w: &Waiting) -> Result<Message
         "expires_at": w.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
         "parked": w.parked,
         "url": path_of(w, true),
+    });
+    if sub.show_details {
+        v["agent"] = json!(sanitize::one_line(&w.agent_name, NAME_MAX));
+        v["workspace"] = json!(sanitize::one_line(&w.workspace_name, NAME_MAX));
+    }
+    let remaining = (w.expires_at - Utc::now()).num_seconds().max(0) as u64;
+    finish_message(
+        v,
+        remaining.min(PUSH_TTL_MAX.as_secs()).max(TTL_MIN_SECS),
+        "high",
+        topic(sub.id, w.id.as_bytes()),
+    )
+}
+
+/// (FIX-252) The push to the person who asked for a peer task: its type, the approvals page of
+/// the workspace that must decide and, only on a device that turned names on, the agent and the
+/// workspace. The notification text itself is fixed in the service worker (C-835): a lock
+/// screen never shows a request's fields.
+pub fn peer_approval_message(sub: &SubRow, w: &repo::RequesterWaiting) -> Result<Message, String> {
+    let mut v = json!({
+        "v": 1,
+        "type": Kind::PeerApproval.type_str(),
+        "approval_id": w.id,
+        "workspace_id": w.workspace_id,
+        "expires_at": w.expires_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        "url": format!("/o/{}/w/{}/approvals?focus={}", w.org_slug, w.workspace_slug, w.id),
     });
     if sub.show_details {
         v["agent"] = json!(sanitize::one_line(&w.agent_name, NAME_MAX));
@@ -212,6 +264,139 @@ pub fn schedule_answer_message(
         "normal",
         topic(sub.id, format!("schedule_answer\n{run}").as_bytes()),
     )
+}
+
+/// (FIX-234, C-1161) The push of a self-grant notice to a workspace's owners: the workspace's
+/// People page and, only on a device that turned names on, the fixed sentence (names and the
+/// role, never content).
+pub fn self_grant_message(sub: &SubRow, title: &str, href: &str) -> Result<Message, String> {
+    let mut v = json!({ "v": 1, "type": Kind::SelfGrant.type_str(), "url": href });
+    if sub.show_details {
+        v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
+    }
+    finish_message(
+        v,
+        PUSH_TTL_MAX.as_secs(),
+        "normal",
+        topic(sub.id, href.as_bytes()),
+    )
+}
+
+/// (FIX-234, C-1161) One push per device of `user` for a self-grant notice. Returns the pushes
+/// attempted; does nothing with push off.
+pub async fn notify_self_grant(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| self_grant_message(s, title, href)).await
+}
+
+/// (FIX-236, D-478(c), C-1165) One push per device of `user` for an emergency-access notice.
+pub async fn notify_emergency_access(
+    state: &AppState,
+    user: Uuid,
+    title: &str,
+    href: &str,
+) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| {
+        emergency_access_message(s, title, href)
+    })
+    .await
+}
+
+/// (FIX-236) The payload of one emergency-access notice push.
+pub fn emergency_access_message(sub: &SubRow, title: &str, href: &str) -> Result<Message, String> {
+    let mut v = json!({ "v": 1, "type": Kind::EmergencyAccess.type_str(), "url": href });
+    if sub.show_details {
+        v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
+    }
+    finish_message(
+        v,
+        PUSH_TTL_MAX.as_secs(),
+        "normal",
+        topic(sub.id, href.as_bytes()),
+    )
+}
+
+/// (FIX-244, D-486) One push per device of `user` for a lifecycle notice (a workspace or
+/// organization was deleted, frozen or unfrozen).
+pub async fn notify_lifecycle(
+    state: &AppState,
+    kind: Kind,
+    user: Uuid,
+    title: &str,
+    href: &str,
+) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| lifecycle_message(s, kind, title, href)).await
+}
+
+/// (FIX-244, D-486) The payload of one lifecycle notice push.
+pub fn lifecycle_message(
+    sub: &SubRow,
+    kind: Kind,
+    title: &str,
+    href: &str,
+) -> Result<Message, String> {
+    let mut v = json!({ "v": 1, "type": kind.type_str(), "url": href });
+    if sub.show_details {
+        v["title"] = json!(sanitize::one_line(title, 2 * NAME_MAX));
+    }
+    // The kind is part of the subject: a deleted organization and a changed default store both
+    // open "/", and one must not replace the other while it waits at the push service.
+    finish_message(
+        v,
+        PUSH_TTL_MAX.as_secs(),
+        "normal",
+        topic(sub.id, format!("{}\n{href}", kind.type_str()).as_bytes()),
+    )
+}
+
+/// (FIX-251, D-488(a)) One push per device of `user` for a template update notice.
+pub async fn notify_template_update(
+    state: &AppState,
+    user: Uuid,
+    title: &str,
+    href: &str,
+) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| {
+        lifecycle_message(s, Kind::TemplateUpdate, title, href)
+    })
+    .await
+}
+
+/// (P6-PINGS, D-495(c)) One push per device of `user` for a reach request.
+pub async fn notify_reach_request(state: &AppState, user: Uuid, title: &str, href: &str) -> usize {
+    if !state.push.enabled {
+        return 0;
+    }
+    let Ok(devices) = deliverable(state, user).await else {
+        return 0;
+    };
+    send_all(state, &devices, |s| {
+        lifecycle_message(s, Kind::ReachRequest, title, href)
+    })
+    .await
 }
 
 /// The dashboard path of a conversation: the agent page with `?c=` (D-102).
@@ -665,6 +850,63 @@ pub async fn sweep_once(state: &AppState) -> Result<usize, ApiError> {
     // The reminder stage of a parked approval (C-828 timing), its own claim per (approval, user).
     for w in &repo::reminders(&state.pool, ttl, SWEEP_LIMIT).await? {
         sent += serve(state, w, true).await?;
+    }
+    // (FIX-252) The person who asked for a peer task hears about the approval wait.
+    sent += serve_requesters(state).await?;
+    Ok(sent)
+}
+
+/// (FIX-252) One push per device of the person who asked for a peer task whose approval is
+/// waiting, after the same delay as every approval push and under the deciders' rule (a watcher
+/// row of their own keeps them quiet); the hourly cap folds the rest (the dashboard and the
+/// origin conversation still show the card). The shared `(approval, user, stage)` claim serves
+/// a requester who is also a decider once. Returns the pushes attempted.
+async fn serve_requesters(state: &AppState) -> Result<usize, ApiError> {
+    let mut sent = 0;
+    for w in &repo::waiting_for_requesters(
+        &state.pool,
+        APPROVAL_PUSH_DELAY.as_secs_f64(),
+        APPROVAL_WATCHER_TTL.as_secs_f64(),
+        SWEEP_LIMIT,
+    )
+    .await?
+    {
+        if repo::claimed(&state.pool, w.id, w.requester_user_id, "initial").await? {
+            continue; // served as a decider, or another replica won
+        }
+        let devices = deliverable(state, w.requester_user_id).await?;
+        if devices.is_empty() {
+            continue;
+        }
+        // Decided, expired or gone since the sweep read it: nothing is sent (C-834).
+        if !repo::still_pending(&state.pool, w.id, "gateway").await? {
+            continue;
+        }
+        let (pushes, _digest_sent) = repo::hourly(&state.pool, w.requester_user_id).await?;
+        if pushes >= i64::from(PUSH_PER_USER_HOUR) {
+            repo::claim(
+                &state.pool,
+                w.id,
+                w.requester_user_id,
+                "gateway",
+                "initial",
+                "digest",
+            )
+            .await?;
+            continue;
+        }
+        if repo::claim(
+            &state.pool,
+            w.id,
+            w.requester_user_id,
+            "gateway",
+            "initial",
+            "push",
+        )
+        .await?
+        {
+            sent += send_all(state, &devices, |s| peer_approval_message(s, w)).await;
+        }
     }
     Ok(sent)
 }

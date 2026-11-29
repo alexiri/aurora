@@ -24,6 +24,9 @@ pub struct PresenceRow {
     pub connector_id: String,
     pub tenant_label: String,
     pub org_id: Uuid,
+    /// (phase 6, C-1185) The app connection whose token a connection-backed presence uses.
+    pub connection_id: Option<Uuid>,
+    pub setup: Option<serde_json::Value>,
 }
 
 impl std::fmt::Debug for PresenceRow {
@@ -42,7 +45,7 @@ impl std::fmt::Debug for PresenceRow {
 const SELECT: &str =
     "SELECT p.id, p.agent_id, p.integration_id, p.mode, p.platform_user_ref, p.handle,
         p.credentials_ref, p.credentials_version, p.status, p.status_reason, p.created_at,
-        i.connector_id, i.tenant_label, i.org_id
+        i.connector_id, i.tenant_label, i.org_id, p.connection_id, p.setup
     FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id";
 
 pub async fn get<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<PresenceRow>, DbError> {
@@ -121,6 +124,68 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewPresence<'_>) -> Resu
     Ok(())
 }
 
+/// (C-1185) Point a presence at the app connection that holds its token, with its setup fields.
+pub async fn set_connection<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    connection_id: Uuid,
+    setup: Option<&serde_json::Value>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_presences SET connection_id=$2, setup=$3, updated_at=now() WHERE id=$1",
+    )
+    .bind(id)
+    .bind(connection_id)
+    .bind(setup)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_setup<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    setup: Option<&serde_json::Value>,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE channel_presences SET setup=$2, updated_at=now() WHERE id=$1")
+        .bind(id)
+        .bind(setup)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
+/// (C-1185, C-1187) A presence that points at a connection, with what a person reads of it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct BackingPresence {
+    pub presence_id: Uuid,
+    pub connection_id: Uuid,
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    /// The agent's workspace: who may be told its name.
+    pub workspace_id: Uuid,
+    pub integration_label: String,
+}
+
+/// The presences backed by any of `connections`, oldest first.
+pub async fn backed_by<'e, E: PgExecutor<'e>>(
+    exec: E,
+    connections: &[Uuid],
+) -> Result<Vec<BackingPresence>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT p.id AS presence_id, p.connection_id, a.id AS agent_id, a.name AS agent_name,
+                a.workspace_id, i.tenant_label AS integration_label
+           FROM channel_presences p
+           JOIN agents a ON a.id = p.agent_id
+           JOIN channel_integrations i ON i.id = p.integration_id
+          WHERE p.connection_id = ANY($1)
+          ORDER BY p.created_at, p.id",
+    )
+    .bind(connections)
+    .fetch_all(exec)
+    .await?)
+}
+
 pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query("DELETE FROM channel_presences WHERE id=$1")
         .bind(id)
@@ -128,6 +193,15 @@ pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, Db
         .await?
         .rows_affected()
         > 0)
+}
+
+/// (C-1180) The presence was re-attached now.
+pub async fn set_attached_now<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("UPDATE channel_presences SET attached_at=now(), updated_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(exec)
+        .await?;
+    Ok(())
 }
 
 pub async fn set_status<'e, E: PgExecutor<'e>>(
@@ -205,11 +279,14 @@ pub struct DeprovisionTarget {
     pub config: serde_json::Value,
     /// Sealed platform credentials of the integration (never decrypted here).
     pub integration_credentials_ref: String,
+    /// (C-1185) Backed by an app connection: its deprovision carries no credential.
+    pub connection_backed: bool,
 }
 
 const TARGETS: &str = "SELECT p.id AS presence_id, p.integration_id, i.connector_id, p.agent_id,
         p.handle, i.org_id, p.platform_user_ref, i.tenant_ref, i.tenant_label, i.config,
-        i.credentials_ref AS integration_credentials_ref
+        i.credentials_ref AS integration_credentials_ref,
+        p.connection_id IS NOT NULL AS connection_backed
     FROM channel_presences p
     JOIN channel_integrations i ON i.id = p.integration_id
     JOIN agents a ON a.id = p.agent_id
@@ -352,7 +429,11 @@ pub async fn active_with_agents<'e, E: PgExecutor<'e>>(
                 w.name AS workspace_name
            FROM channel_presences p JOIN agents a ON a.id = p.agent_id
            JOIN workspaces w ON w.id = a.workspace_id
-          WHERE p.integration_id=$1 AND p.status='active'
+          WHERE p.integration_id=$1
+            AND (p.status='active'
+                 -- A slowed poll (C-1187) still receives what it polls.
+                 OR (p.connection_id IS NOT NULL AND p.status='needs_attention'
+                     AND p.status_reason='poll_slowed'))
           ORDER BY p.created_at, p.id",
     )
     .bind(integration)

@@ -1,5 +1,17 @@
 {
   "$defs": {
+    "MentionSpeaker": {
+      "description": "(C-1181) The platform handle (with sigil) of the person a reply is for.",
+      "properties": {
+        "handle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle"
+      ],
+      "type": "object"
+    },
     "OutFile": {
       "properties": {
         "attachment_id": {
@@ -125,8 +137,26 @@
       },
       "type": "array"
     },
+    "mention_speaker": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MentionSpeaker"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "(phase 6, C-1181) Whom a connector without reply threads mentions first when it cannot\nreply inside a discussion (set with `reply_to` in a group thread)."
+    },
     "op_marker": {
       "type": "string"
+    },
+    "reply_to": {
+      "description": "(phase 6, C-1181) Set by the core on a turn's answer, failure line and frozen line: the\nmessage that started the turn, in the same thread. A connector refuses one outside\n`target.thread_ref` with `invalid`.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "sender": {
       "$ref": "#/$defs/Sender"

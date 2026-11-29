@@ -18,9 +18,9 @@ use crate::runner::{
     Code, ExecEof, ExecExit, ExecOpen, ExecOpened, ExecRefused, GateResult, HomeSync, HomeSynced,
     MemoryWrite, PortsState, PreviewStartFrame, ProcessStates, PtyClose, PtyCredit, PtyOpen,
     PtyOpened, PtyRefused, PtyResize, SandboxStatus, SendNowResult, SessionPurge, SessionPurged,
-    SessionRelease, SessionReport, SteerResult, StreamClose, StreamCredit, StreamOpen,
-    StreamOpened, StreamRefused, SupervisorReady, TurnDeliver, TurnEvent, TurnMessage, TurnNotice,
-    TurnRef, TurnResult, WatchFired,
+    SessionRelease, SessionReleased, SessionReport, SteerResult, StreamClose, StreamCredit,
+    StreamOpen, StreamOpened, StreamRefused, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents,
+    TurnMessage, TurnNotice, TurnRef, TurnResult, WatchFired,
 };
 use crate::tools::{ToolCallBody, ToolError, ToolResult};
 
@@ -214,12 +214,16 @@ tagged_open! {
         HomeSynced(HomeSynced) = "home.synced",
         TurnStarted(TurnRef) = "turn.started",
         TurnEvent(TurnEvent) = "turn.event",
+        // (FIX-253, part B) What the idle harness child did after the turn: anchored on the turn
+        // that ended, its own numbering.
+        TurnIdleEvents(TurnEvents) = "turn.idle.events",
         TurnProgress(TurnRef) = "turn.progress",
         TurnResult(TurnResult) = "turn.result",
         SteerResult(SteerResult) = "steer.result",
         SendNowResult(SendNowResult) = "send_now.result",
         Session(SessionReport) = "session",
         SessionPurged(SessionPurged) = "session.purged",
+        SessionReleased(SessionReleased) = "session.released",
         // (phase 4, P4-HAR, D-153) boot refusal before `ready`: `{ state: "failed", reason_code:
         // "harness_unsupported", message }`; the runner forwards it as the sandbox's status.
         SandboxStatus(SandboxStatus) = "sandbox.status",

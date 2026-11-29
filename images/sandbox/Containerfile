@@ -65,7 +65,14 @@ RUN dnf -y install --setopt=install_weak_deps=False shadow-utils glibc-common po
 # (FIX-138) One PATH for both shells, a turn and the terminal (`12 §Terminal`): the image ENV,
 # /etc/profile.d/aurora.sh (bash login + interactive defaults) and /etc/zshenv + /etc/zshrc (zsh).
 # System files, never the agent's home: a person's own ~/.bashrc / ~/.zshrc still wins.
-ENV PATH=/workspace/.local/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin
+# (FIX-298, D-516) Gems install into the home: `gem install` and `bundle install` write to GEM_HOME,
+# whose bin is on PATH. GEM_PATH stays unset, so RubyGems still finds the system's default gems.
+# (D-517) pixi's tools install into PIXI_HOME, whose bin is on PATH; its package cache and one-off
+# environments are in PIXI_CACHE_DIR, which the supervisor prunes at boot when it grows too big.
+ENV PATH=/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin \
+    GEM_HOME=/workspace/.local/share/gem \
+    PIXI_HOME=/workspace/.pixi \
+    PIXI_CACHE_DIR=/workspace/.cache/pixi
 COPY images/sandbox/etc/profile.d/aurora.sh /etc/profile.d/aurora.sh
 COPY images/sandbox/etc/zshenv /etc/zshenv
 COPY images/sandbox/etc/zshrc /etc/zshrc
@@ -82,6 +89,12 @@ RUN dnf -y install --setopt=install_weak_deps=False epel-release \
     && dnf -y install --setopt=install_weak_deps=False \
          git curl jq ripgrep fd-find less openssh-clients python3 python3-pip \
          nodejs nodejs-full-i18n npm gcc gcc-c++ make unzip zip procps-ng chromium \
+         ruby ruby-devel rubygems rubygem-bundler redhat-rpm-config \
+         rubygem-bigdecimal rubygem-json rubygem-psych \
+    # (FIX-298, D-516) Ruby, its headers and (`redhat-rpm-config`) the compiler spec files its
+    # `rbconfig` names, so gems with C extensions build. AlmaLinux splits bigdecimal, json and psych
+    # out of Ruby. The build fails if Ruby is broken.
+    && ruby -ropenssl -rpsych -rjson -rbigdecimal -e 'exit 0' && gem --version && bundle --version \
     # (FIX-103) Chromium is required, not best-effort: the `sandbox` target declares the `browser`
     # capability below, and the runner schedules browser boots from that label. A build where the
     # package is unavailable fails here instead of shipping an image that advertises a browser it lacks.
@@ -93,8 +106,66 @@ RUN dnf -y install --setopt=install_weak_deps=False epel-release \
     && dnf clean all && rm -rf /var/cache/dnf \
     && pip3 install --no-cache-dir uv==0.13.8 \
     && npm config set prefix /workspace/.local --global \
-    # No privilege escalation or package management for the agent.
-    && rm -f /usr/bin/sudo /usr/bin/su /usr/bin/dnf* /usr/bin/yum /usr/bin/rpm* 2>/dev/null; true
+    # No privilege escalation or package management for the agent. Last, and part of the `&&` chain:
+    # nothing after it may turn a failed check above into a successful build.
+    && rm -f /usr/bin/sudo /usr/bin/su /usr/bin/dnf* /usr/bin/yum /usr/bin/rpm*
+# (D-517) pixi: agents add command-line tools from conda-forge into their home, as themselves, with
+# no root. The static musl build of release v${PIXI_VERSION}, verified against the checksum below
+# before it is unpacked; a mismatch fails the build. The configuration is the image's, in /etc/pixi
+# (the agent cannot write it). These are defaults, not controls: the gateway's egress policy is
+# what decides where packages may come from.
+# The pin: the newest release published at least 14 days before it is taken (bump both digests with it).
+ARG PIXI_VERSION=0.84.2
+ARG PIXI_SHA256_X86_64=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae
+ARG PIXI_SHA256_AARCH64=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110
+# A deployment's mirror of https://conda.anaconda.org/conda-forge (docs/15); empty: no mirror. A
+# plain https URL (packages are code: never over plain http) without credentials: the agent can
+# read it.
+ARG SANDBOX_CONDA_MIRROR=""
+RUN arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) sha="${PIXI_SHA256_X86_64}" ;; \
+      aarch64) sha="${PIXI_SHA256_AARCH64}" ;; \
+      *) echo "no pinned pixi build for $arch" >&2; exit 1 ;; \
+    esac; \
+    name="pixi-${arch}-unknown-linux-musl"; \
+    mkdir -p /tmp/pixi-dl \
+    && curl -fsSL --retry 3 -o "/tmp/pixi-dl/${name}.tar.gz" \
+      "https://github.com/prefix-dev/pixi/releases/download/v${PIXI_VERSION}/${name}.tar.gz" \
+    && echo "${sha}  /tmp/pixi-dl/${name}.tar.gz" | sha256sum -c - \
+    && tar -xzf "/tmp/pixi-dl/${name}.tar.gz" -C /tmp/pixi-dl \
+    && install -m 0755 /tmp/pixi-dl/pixi /usr/local/bin/pixi \
+    && rm -rf /tmp/pixi-dl \
+    && test "$(/usr/local/bin/pixi --version)" = "pixi ${PIXI_VERSION}" \
+    # BuildKit gives a directory that COPY --chmod creates the file's mode too: /etc/pixi would be 0644,
+    # which the agent cannot enter. So it exists before the COPY.
+    && install -d -m 0755 /etc/pixi
+COPY --chmod=0644 images/sandbox/etc/pixi/config.toml /etc/pixi/config.toml
+# The mirror is added, then pixi reads the whole file back. `pixi config list` exits 0 even when it
+# cannot parse the file or ignores a key, so its output is what is checked. The check runs as root,
+# which can read anything, so the modes the agent needs are checked on their own.
+RUN if [ -n "${SANDBOX_CONDA_MIRROR}" ]; then \
+      case "${SANDBOX_CONDA_MIRROR}" in \
+        https://*) ;; \
+        *) echo "SANDBOX_CONDA_MIRROR must be an https URL" >&2; exit 1 ;; \
+      esac; \
+      test -z "$(printf '%s' "${SANDBOX_CONDA_MIRROR}" | tr -d 'A-Za-z0-9._~:/%+-')" \
+        || { echo "SANDBOX_CONDA_MIRROR has characters a mirror URL may not have here" >&2; exit 1; }; \
+      printf '\n[mirrors]\n"https://conda.anaconda.org/conda-forge" = ["%s"]\n' "${SANDBOX_CONDA_MIRROR}" \
+        >> /etc/pixi/config.toml; \
+    fi \
+    && test "$(stat -c '%a %U' /etc/pixi)" = "755 root" \
+    && test "$(stat -c '%a %U' /etc/pixi/config.toml)" = "644 root" \
+    && out="$(PIXI_HOME=/tmp/pixi-check pixi config list 2>&1)" \
+    && printf '%s\n' "$out" \
+    && ! printf '%s\n' "$out" | grep -Eq 'WARN|ERROR' \
+    && printf '%s\n' "$out" | grep -qxF 'default-channels = ["conda-forge"]' \
+    && printf '%s\n' "$out" | grep -qxF 'exclude-newer = "7d"' \
+    && printf '%s\n' "$out" | grep -qxF 'run-post-link-scripts = "false"' \
+    && printf '%s\n' "$out" | grep -qxF 'netfs-redirect = "never"' \
+    && { [ -z "${SANDBOX_CONDA_MIRROR}" ] \
+         || printf '%s\n' "$out" | grep -qxF "\"https://conda.anaconda.org/conda-forge\" = [\"${SANDBOX_CONDA_MIRROR}\"]"; } \
+    && rm -rf /tmp/pixi-check
 # Chromium wrapper: browsers go through the open proxy 127.0.0.1:3129, which exists only when the
 # sandbox booted with the `browser` capability (RFE-003).
 COPY images/sandbox/chromium-wrapper.sh /usr/local/bin/chromium-browser

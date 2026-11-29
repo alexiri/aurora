@@ -566,6 +566,965 @@ async fn turn_events(r: &Rig, turn: &str) -> Vec<(String, Value)> {
     .unwrap()
 }
 
+/// The `background_*` notices of the test conversation, in order.
+async fn background_notices(r: &Rig) -> Vec<(String, Value)> {
+    sqlx::query_as::<_, (String, Value)>(
+        "SELECT payload->>'code', payload FROM transcript_events
+         WHERE type = 'notice' AND payload->>'code' IN
+           ('background_activity','background_stop_requested','background_stopped')
+         ORDER BY seq",
+    )
+    .fetch_all(r.h.pool())
+    .await
+    .unwrap()
+}
+
+/// (FIX-253 review) The commands in the **Background activity** entry are masked like every
+/// other displayed text (tokens, `Authorization:` values, `KEY=value` env assignments) and
+/// capped: at most 10 items, each at most 200 characters.
+#[tokio::test]
+async fn background_activity_commands_are_masked_and_capped() {
+    let r = rig().await;
+    let lv = r.boot("bgmask").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    let mut items: Vec<Value> = vec![
+        json!({"command": "curl -H 'Authorization: aub_secret123' https://x", "started_at": 1700000000u64}),
+        json!({"command": "API_KEY=hunter2 ./deploy.sh", "started_at": 1700000000u64}),
+        json!({"command": format!("long-{}", "x".repeat(300)), "started_at": 1700000000u64}),
+    ];
+    for i in 0..12 {
+        items.push(json!({"command": format!("job{i}"), "started_at": 1700000000u64}));
+    }
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [ev(1, "background", json!({"items": items}))]}),
+    )
+    .await;
+    let evs = background_notices(&r).await;
+    assert_eq!(evs.len(), 1, "{evs:?}");
+    let items = evs[0].1["items"].as_array().unwrap();
+    assert_eq!(items.len(), 10, "at most 10 items: {items:?}");
+    assert_eq!(
+        // (FIX-253 fixes2 F) The whole `Authorization:` value is masked, not just its tail.
+        items[0]["command"],
+        "curl -H 'Authorization: *** https://x",
+        "{items:?}"
+    );
+    assert_eq!(items[1]["command"], "API_KEY=*** ./deploy.sh", "{items:?}");
+    let long = items[2]["command"].as_str().unwrap();
+    assert!(
+        long.chars().count() <= 200,
+        "each command is capped: {}",
+        long.chars().count()
+    );
+}
+
+/// (FIX-253 review) A turn's own Stop ends at the terminal transition: an aborted turn's
+/// `abort_requested_at` is cleared at finish, so the answer-Stop never turns into a
+/// background-stop request — the **Background activity** entry stands with its Stop, no release
+/// is dispatched and no stopped notice appears by itself.
+#[tokio::test]
+async fn an_aborted_turns_stop_does_not_release_the_background_activity() {
+    let r = rig().await;
+    let lv = r.boot("bgnostop").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [ev(
+            1, "background",
+            json!({"items": [{"command": "npm run e2e:full", "started_at": 1700000000u64}]}),
+        )]}),
+    )
+    .await;
+    // The person stops the answer while it runs.
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 202, "{v}");
+    // The turn ends aborted.
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "aborted"}),
+    )
+    .await;
+    let (armed,): (bool,) =
+        sqlx::query_as("SELECT abort_requested_at IS NOT NULL FROM turns WHERE id = $1::uuid")
+            .bind(&turn)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+    assert!(!armed, "the answer-Stop is cleared at finish");
+    assert!(
+        r.work()
+            .await
+            .iter()
+            .all(|i| i["kind"] != "session.release"),
+        "no background-stop release is dispatched"
+    );
+    let codes: Vec<String> = background_notices(&r)
+        .await
+        .iter()
+        .map(|n| n.0.clone())
+        .collect();
+    assert_eq!(
+        codes,
+        ["background_activity"],
+        "no stop request, no stopped notice: {codes:?}"
+    );
+}
+
+/// (FIX-253, part B) What the idle child did after the turn (`12 §The idle reader`) becomes the
+/// conversation's durable **after the turn** entries: text and tool calls, masked like every
+/// displayed text, anchored on the finished turn — and a redelivered report duplicates nothing.
+#[tokio::test]
+async fn turn_idle_events_become_after_the_turn_entries() {
+    let r = rig().await;
+    let lv = r.boot("idlewatch").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    assert_eq!(r.turn_status(&turn).await.0, "done");
+
+    let idle = json!({"kind": "turn.idle.events", "turn_id": turn, "events": [
+        ev(1, "text.delta", json!({"message_id": "m1",
+            "delta": "The e2e run failed; I pushed a fix and started it again."})),
+        ev(2, "tool.started", json!({"call_id": "c1", "name": "Bash",
+            "summary": "Bash: curl -H 'Authorization: aub_secret123' https://x"})),
+        ev(3, "tool.finished", json!({"call_id": "c1", "ok": true, "summary": "exit 0"})),
+        ev(4, "usage", json!({"usage": {"input_tokens": 5}})),
+    ]});
+    r.report(&lv, idle.clone()).await;
+    let evs = r.events(lv.conv).await;
+    let after: Vec<&(String, Value)> = evs
+        .iter()
+        .filter(|(t, _)| t.starts_with("after_turn."))
+        .collect();
+    assert_eq!(
+        after.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+        ["after_turn.text", "after_turn.tool", "after_turn.tool_end"],
+        "the idle run's text and tool calls, in order; `usage` is not an entry: {after:?}"
+    );
+    assert_eq!(
+        after[0].1["text"],
+        "The e2e run failed; I pushed a fix and started it again."
+    );
+    assert_eq!(
+        after[0].1["turn_id"], turn,
+        "anchored on the turn that ended"
+    );
+    assert_eq!(after[0].1["message_id"], "m1");
+    assert!(
+        !after[1].1["summary"]
+            .as_str()
+            .unwrap()
+            .contains("aub_secret123"),
+        "masked: {}",
+        after[1].1["summary"]
+    );
+    assert_eq!(after[2].1["ok"], true);
+
+    // A redelivered report (the wire replays on a reconnect) records nothing again.
+    r.report(&lv, idle).await;
+    let evs2 = r.events(lv.conv).await;
+    assert_eq!(
+        evs2.iter()
+            .filter(|(t, _)| t.starts_with("after_turn."))
+            .count(),
+        3
+    );
+
+    // Not the reporting sandbox's turn: refused.
+    let st = r
+        .report(
+            &lv,
+            json!({"kind": "turn.idle.events", "turn_id": Uuid::now_v7().to_string(), "events": []}),
+        )
+        .await;
+    assert_eq!(st, "invalid", "an unknown anchor turn is refused");
+}
+
+/// A booted agent whose first turn ran and ended `done`: `(lv, turn)`.
+async fn idle_after_one_turn(r: &Rig, handle: &str) -> (Live, String) {
+    let lv = r.boot(handle).await;
+    let turn = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    run_turn_to_done(r, &lv, &turn).await;
+    (lv, turn)
+}
+
+async fn run_turn_to_done(r: &Rig, lv: &Live, turn: &str) {
+    r.report(lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+}
+
+/// `count` idle tool calls with ids from `from`, anchored on `turn`.
+fn idle_calls(turn: &str, from: usize, count: usize) -> Value {
+    let events: Vec<Value> = (from..from + count)
+        .enumerate()
+        .map(|(i, c)| {
+            ev(
+                i as u64 + 1,
+                "tool.started",
+                json!({"call_id": format!("c{c}"), "name": "Bash", "summary": "Bash: true"}),
+            )
+        })
+        .collect();
+    json!({"kind": "turn.idle.events", "turn_id": turn, "events": events})
+}
+
+async fn after_turn_entries(r: &Rig, conv: Uuid) -> (usize, Vec<Value>) {
+    let evs = r.events(conv).await;
+    let entries = evs
+        .iter()
+        .filter(|(t, _)| t.starts_with("after_turn."))
+        .count();
+    let capped = evs
+        .into_iter()
+        .filter(|(t, p)| t == "notice" && p["code"] == "after_turn_capped")
+        .map(|(_, p)| p)
+        .collect();
+    (entries, capped)
+}
+
+/// (FIX-253 review, medium 4) Only the conversation's latest finished turn can be the anchor of
+/// idle work: an earlier one is refused and records nothing.
+#[tokio::test]
+async fn idle_events_anchor_only_on_the_latest_finished_turn() {
+    let r = rig().await;
+    let (lv, first) = idle_after_one_turn(&r, "idlestale").await;
+    r.say(lv.conv, "again").await;
+    let second = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    run_turn_to_done(&r, &lv, &second).await;
+
+    assert_eq!(r.report(&lv, idle_calls(&first, 0, 1)).await, "invalid");
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 0);
+    assert_eq!(r.report(&lv, idle_calls(&second, 0, 1)).await, "applied");
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 1);
+}
+
+/// (FIX-253 review, medium 4) The anchor must have run on the sandbox's current boot, and a
+/// report of another boot is fenced: an older boot's turn anchors nothing.
+#[tokio::test]
+async fn idle_events_of_another_boot_are_fenced() {
+    let r = rig().await;
+    let (mut lv, turn) = idle_after_one_turn(&r, "idleboot").await;
+
+    sqlx::query("UPDATE turns SET boot_id = $2 WHERE id = $1::uuid")
+        .bind(&turn)
+        .bind(Uuid::now_v7())
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(r.report(&lv, idle_calls(&turn, 0, 1)).await, "fenced");
+
+    lv.boot = Uuid::now_v7().to_string();
+    assert_eq!(r.report(&lv, idle_calls(&turn, 0, 1)).await, "fenced");
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 0);
+}
+
+/// (FIX-253 review, medium 4) At most 500 after-the-turn entries per anchor turn: then one line
+/// says more was not recorded, and nothing else is added.
+#[tokio::test]
+async fn idle_events_are_capped_per_anchor_turn() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idlecap").await;
+    for batch in 0..7 {
+        r.report(&lv, idle_calls(&turn, batch * 100, 100)).await;
+    }
+    let (entries, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(entries, 500);
+    assert_eq!(capped.len(), 1, "{capped:?}");
+    assert!(
+        capped[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("was not recorded"),
+        "{}",
+        capped[0]
+    );
+}
+
+/// (FIX-253 review, medium 4) At most 2,000 after-the-turn entries per conversation, whatever
+/// the anchors: then one line says so, once.
+#[tokio::test]
+async fn idle_events_are_capped_per_conversation() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idleconvcap").await;
+    let mut conn = r.h.pool().acquire().await.unwrap();
+    for i in 0..1990 {
+        aurora_api::domains::conversations::service::append_event(
+            &mut conn,
+            lv.conv,
+            None,
+            "after_turn.tool",
+            &json!({"call_id": format!("earlier{i}")}),
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    r.report(&lv, idle_calls(&turn, 0, 20)).await;
+    r.report(&lv, idle_calls(&turn, 20, 20)).await;
+    let (entries, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(entries, 2000);
+    assert_eq!(capped.len(), 1, "{capped:?}");
+}
+
+/// (FIX-253 review 2, item 6) A report with more entries than one report may add says so, with
+/// the same one line the caps use: nothing is left out silently.
+#[tokio::test]
+async fn idle_events_beyond_one_reports_limit_are_said_to_be_unrecorded() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idleflood").await;
+    r.report(&lv, idle_calls(&turn, 0, 100)).await;
+    assert_eq!(after_turn_entries(&r, lv.conv).await.1.len(), 0, "all fit");
+    r.report(&lv, idle_calls(&turn, 100, 101)).await;
+    r.report(&lv, idle_calls(&turn, 300, 101)).await;
+    let (entries, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(entries, 300);
+    assert_eq!(capped.len(), 1, "{capped:?}");
+    assert_eq!(capped[0]["text"], "More activity was not recorded.");
+}
+
+/// (FIX-253 review, low 8) An idle event without a call or message id is still recorded once:
+/// its place in the watch's numbering is its key, so a redelivery adds nothing and a later
+/// event does.
+#[tokio::test]
+async fn idle_events_without_ids_are_deduplicated_by_their_number() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idlenoid").await;
+    let batch = |from: u64| {
+        json!({"kind": "turn.idle.events", "turn_id": turn, "events": [
+            ev(from, "text.delta", json!({"message_id": "", "delta": "still watching"})),
+            ev(from + 1, "tool.started", json!({"call_id": "", "name": "Bash",
+                "summary": "Bash: true"})),
+            ev(from + 2, "tool.finished", json!({"call_id": "", "ok": true})),
+        ]})
+    };
+    r.report(&lv, batch(1)).await;
+    r.report(&lv, batch(1)).await;
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 3, "redelivery");
+    r.report(&lv, batch(4)).await;
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 6, "later events");
+}
+
+/// `(turns, input tokens, output tokens)` of the agent in the usage ledger.
+async fn ledger(r: &Rig, agent: Uuid) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT COALESCE(sum(turns), 0)::bigint, COALESCE(sum(input_tokens), 0)::bigint,
+                COALESCE(sum(output_tokens), 0)::bigint
+         FROM usage_daily WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .fetch_one(r.h.pool())
+    .await
+    .unwrap()
+}
+
+/// One idle run's usage event, numbered `n`.
+fn idle_usage(n: u64) -> Value {
+    ev(
+        n,
+        "usage",
+        json!({"usage": {"input_tokens": 100, "output_tokens": 10}}),
+    )
+}
+
+/// (FIX-253 review, medium 5) An idle run's tokens are counted like a turn's: added to the usage
+/// ledger (no extra turn), once however often the report is redelivered — also when the anchor
+/// is no longer the latest turn and nothing else of the report is recorded.
+#[tokio::test]
+async fn idle_usage_is_added_to_the_usage_ledger_once() {
+    let r = rig().await;
+    let (lv, first) = idle_after_one_turn(&r, "idleusage").await;
+    let (turns, input, output) = ledger(&r, lv.agent).await;
+    assert_eq!((turns, input, output), (1, 0, 0));
+
+    let report = |turn: &str, n: u64| {
+        json!({"kind": "turn.idle.events", "turn_id": turn,
+        "events": [idle_usage(n)]})
+    };
+    r.report(&lv, report(&first, 1)).await;
+    r.report(&lv, report(&first, 1)).await;
+    assert_eq!(ledger(&r, lv.agent).await, (1, 100, 10), "redelivery");
+    r.report(&lv, report(&first, 2)).await;
+    assert_eq!(ledger(&r, lv.agent).await, (1, 200, 20));
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 0, "no entry");
+
+    r.say(lv.conv, "again").await;
+    let second = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    run_turn_to_done(&r, &lv, &second).await;
+    assert_eq!(r.report(&lv, report(&first, 3)).await, "invalid");
+    assert_eq!(ledger(&r, lv.agent).await, (2, 300, 30), "spent is spent");
+}
+
+/// (FIX-257) Each idle run is counted by its own event, not by a high-water number: a report that
+/// arrives after a later one is still counted, and a repeat of either one is not.
+#[tokio::test]
+async fn idle_usage_delivered_later_first_is_counted_once_each() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idleorder").await;
+    let report =
+        |n: u64| json!({"kind": "turn.idle.events", "turn_id": turn, "events": [idle_usage(n)]});
+    r.report(&lv, report(7)).await;
+    r.report(&lv, report(3)).await;
+    assert_eq!(ledger(&r, lv.agent).await, (1, 200, 20), "both counted");
+    r.report(&lv, report(7)).await;
+    r.report(&lv, report(3)).await;
+    assert_eq!(ledger(&r, lv.agent).await, (1, 200, 20), "no repeat");
+}
+
+/// How many background-list rows the idle watch of the test conversation added.
+async fn idle_list_rows(r: &Rig) -> usize {
+    background_notices(r)
+        .await
+        .iter()
+        .filter(|(_, p)| p.get("event").is_some())
+        .count()
+}
+
+/// (FIX-257) The idle watch's background lists are bounded per anchor turn: a child that toggles
+/// short commands adds at most the cap's rows, then the one line the other caps use.
+#[tokio::test]
+async fn idle_background_lists_are_capped_per_anchor_turn() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idlebgcap").await;
+    let events: Vec<Value> = (1..=80u64)
+        .map(|n| {
+            if n % 2 == 1 {
+                bg_event(n, &["sleep 1"])
+            } else {
+                bg_event(n, &[])
+            }
+        })
+        .collect();
+    let report = json!({"kind": "turn.idle.events", "turn_id": turn, "events": events});
+    r.report(&lv, report.clone()).await;
+    r.report(&lv, report).await;
+    assert_eq!(idle_list_rows(&r).await, 50);
+    let (_, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(capped.len(), 1, "{capped:?}");
+    assert_eq!(capped[0]["text"], "More activity was not recorded.");
+
+    // The after-the-turn entries have their own room, and add no second line.
+    r.report(&lv, idle_calls(&turn, 0, 101)).await;
+    let (entries, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(entries, 100);
+    assert_eq!(capped.len(), 1, "{capped:?}");
+}
+
+/// (FIX-257) At the cap, the end of the list that stands is still recorded (nothing claims to run
+/// after it ended); no further list is.
+#[tokio::test]
+async fn idle_background_cap_still_records_the_end_of_the_standing_list() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idlebgend").await;
+    let mut events: Vec<Value> = (1..=60u64)
+        .map(|n| bg_event(n, &[format!("job {n}").as_str()]))
+        .collect();
+    events.push(bg_event(61, &[]));
+    events.push(bg_event(62, &["job 62"]));
+    events.push(bg_event(63, &[]));
+    r.report(
+        &lv,
+        json!({"kind": "turn.idle.events", "turn_id": turn, "events": events}),
+    )
+    .await;
+    let lines = background_lines(&r).await;
+    assert_eq!(lines.len(), 51, "{lines:?}");
+    assert_eq!(lines[49], line("background_activity", &turn, &["job 50"]));
+    assert_eq!(lines[50], line("background_stopped", &turn, &[]));
+    assert_eq!(after_turn_entries(&r, lv.conv).await.1.len(), 1);
+}
+
+/// (FIX-257) The duplicate check of an idle list is served by an index on the event's name.
+#[tokio::test]
+async fn the_idle_list_duplicate_check_uses_an_index() {
+    let r = rig().await;
+    let mut tx = r.h.pool().begin().await.unwrap();
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT EXISTS (SELECT 1 FROM transcript_events
+           WHERE conversation_id = '00000000-0000-0000-0000-000000000000'
+             AND type = 'notice' AND payload->>'event' = 'x')",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert!(
+        plan.iter()
+            .any(|l| l.contains("transcript_events_notice_event_idx")),
+        "{plan:#?}"
+    );
+}
+
+/// (FIX-253 review, medium 5) In a peer task's conversation whose message budget is used up,
+/// nothing more is recorded and one line says so; the idle run's tokens are still counted.
+#[tokio::test]
+async fn idle_work_of_a_task_over_budget_is_counted_but_not_recorded() {
+    let r = rig().await;
+    let (lv, turn) = idle_after_one_turn(&r, "idlebudget").await;
+    let sender = r.agent("idlesender", false).await;
+    let origin = r.direct(sender).await;
+    let mut conn = r.h.pool().acquire().await.unwrap();
+    let (link, _) =
+        aurora_db::repo::agent_links::get_or_create(&mut conn, sender, lv.agent, "allow")
+            .await
+            .unwrap();
+    let task = aurora_db::repo::peer_tasks::insert(
+        &mut conn,
+        &aurora_db::repo::peer_tasks::NewPeerTask {
+            id: Uuid::now_v7(),
+            link_id: link.id,
+            from_agent_id: sender,
+            to_agent_id: lv.agent,
+            requester_user_id: None,
+            origin_conversation_id: origin,
+            task_conversation_id: lv.conv,
+            status: "open",
+            message_budget: 20,
+            ttl_secs: 3600.0,
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    // Under budget: recorded as anywhere.
+    r.report(&lv, idle_calls(&turn, 0, 1)).await;
+    assert_eq!(after_turn_entries(&r, lv.conv).await.0, 1);
+
+    sqlx::query("UPDATE peer_tasks SET messages_used = message_budget WHERE id = $1")
+        .bind(task.id)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    for n in [10, 20] {
+        r.report(
+            &lv,
+            json!({"kind": "turn.idle.events", "turn_id": turn, "events": [
+                ev(n, "tool.started", json!({"call_id": format!("late{n}"), "name": "Bash",
+                    "summary": "Bash: true"})),
+                idle_usage(n + 1),
+            ]}),
+        )
+        .await;
+    }
+    let (entries, capped) = after_turn_entries(&r, lv.conv).await;
+    assert_eq!(entries, 1, "nothing more is recorded");
+    assert_eq!(capped.len(), 1, "{capped:?}");
+    assert_eq!(
+        capped[0]["text"],
+        "More background activity happened but was not recorded: this task has used its message \
+         budget."
+    );
+    assert_eq!(ledger(&r, lv.agent).await, (1, 200, 20), "still counted");
+}
+
+/// (FIX-253, D-490) The harness child's own background work, reported by the supervisor as a
+/// `background` turn event: one visible **Background activity** notice (deduped while it keeps
+/// running), and Stop on a finished turn records **Stop requested** and dispatches one
+/// `session.release` (re-sent on its lease until acknowledged) — the durable **stopped** notice
+/// is written only when the supervisor acknowledges the release (FIX-253 review).
+#[tokio::test]
+async fn background_activity_is_visible_deduped_and_stoppable() {
+    let r = rig().await;
+    let lv = r.boot("bg").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+
+    let bg = |n: u64| {
+        ev(
+            n,
+            "background",
+            json!({"items": [{"command": "npm run e2e:full", "started_at": 1700000000u64}]}),
+        )
+    };
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [bg(1)]}),
+    )
+    .await;
+    let notices = background_notices(&r).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, "background_activity");
+    assert_eq!(
+        notices[0].1["text"],
+        "Background activity, still running: `npm run e2e:full`"
+    );
+    assert_eq!(notices[0].1["items"][0]["command"], "npm run e2e:full");
+
+    // Still running at the next turn end: one entry, not two.
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [bg(2)]}),
+    )
+    .await;
+    assert_eq!(background_notices(&r).await.len(), 1);
+
+    // Stop on the finished turn: the request mark, then one session.release (sent once per
+    // lease until acknowledged).
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 202, "{v}");
+    let evs = background_notices(&r).await;
+    assert_eq!(evs.len(), 2, "{evs:?}");
+    assert_eq!(evs[1].0, "background_stop_requested", "{evs:?}");
+    assert_eq!(evs[1].1["text"], "Stop requested.");
+    let items = r.work().await;
+    let rel = items
+        .iter()
+        .find(|i| i["kind"] == "session.release")
+        .unwrap();
+    assert_eq!(
+        rel["conversation_id"],
+        json!(lv.conv),
+        "the idle session of the conversation is released"
+    );
+    assert!(
+        r.work()
+            .await
+            .iter()
+            .all(|i| i["kind"] != "session.release"),
+        "sent once per lease, not every poll"
+    );
+
+    // Not acknowledged yet: the entry still stands, only **Stop requested**.
+    assert_eq!(background_notices(&r).await.len(), 2);
+
+    // The supervisor acknowledges the release: the durable **stopped** notice, once.
+    let st = r
+        .report(
+            &lv,
+            json!({"kind": "session.released", "conversation_id": lv.conv, "ok": true}),
+        )
+        .await;
+    assert_eq!(st, "applied", "{st}");
+    r.report(
+        &lv,
+        json!({"kind": "session.released", "conversation_id": lv.conv, "ok": true}),
+    )
+    .await;
+    let evs = background_notices(&r).await;
+    assert_eq!(evs.len(), 3, "{evs:?}");
+    assert_eq!(evs[2].0, "background_stopped");
+    assert_eq!(evs[2].1["text"], "Background activity stopped.");
+    assert!(
+        r.work()
+            .await
+            .iter()
+            .all(|i| i["kind"] != "session.release"),
+        "the acknowledged request is closed"
+    );
+
+    // Without an unstopped entry the same right is the ordinary finished-turn refusal.
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 409, "{v}");
+}
+
+/// (FIX-253 review) A deferred background stop (the supervisor could not release yet — a turn
+/// was running) stays **requested**: no stopped notice, the request stays armed, and only the
+/// later acknowledgement writes the **stopped** notice.
+#[tokio::test]
+async fn a_deferred_background_stop_stays_requested_until_acknowledged() {
+    let r = rig().await;
+    let lv = r.boot("bgdefer").await;
+    let d = r.deliver().await;
+    let turn = d["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [ev(
+            1, "background",
+            json!({"items": [{"command": "npm run e2e:full", "started_at": 1700000000u64}]}),
+        )]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 202, "{v}");
+    assert_eq!(
+        background_notices(&r)
+            .await
+            .iter()
+            .map(|n| n.0.as_str())
+            .collect::<Vec<_>>(),
+        ["background_activity", "background_stop_requested"]
+    );
+    // The release is claimed but deferred: the request stays armed.
+    let (armed,): (bool,) =
+        sqlx::query_as("SELECT abort_requested_at IS NOT NULL FROM turns WHERE id = $1::uuid")
+            .bind(&turn)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+    assert!(armed, "the request stays armed while in flight");
+    let st = r
+        .report(
+            &lv,
+            json!({"kind": "session.released", "conversation_id": lv.conv, "ok": false}),
+        )
+        .await;
+    assert_eq!(
+        st, "duplicate",
+        "the deferral changed nothing (like a purge)"
+    );
+    assert_eq!(
+        background_notices(&r)
+            .await
+            .iter()
+            .map(|n| n.0.as_str())
+            .collect::<Vec<_>>(),
+        ["background_activity", "background_stop_requested"],
+        "a deferral writes no stopped notice"
+    );
+    // The release finally happens (the turn ended): the acknowledgement closes the request.
+    r.report(
+        &lv,
+        json!({"kind": "session.released", "conversation_id": lv.conv, "ok": true}),
+    )
+    .await;
+    let evs = background_notices(&r).await;
+    assert_eq!(evs.last().unwrap().0, "background_stopped", "{evs:?}");
+}
+
+/// A `background` event listing `commands` (the supervisor's report of what still runs).
+fn bg_event(n: u64, commands: &[&str]) -> Value {
+    let items: Vec<Value> = commands
+        .iter()
+        .map(|c| json!({"command": c, "started_at": 1700000000u64}))
+        .collect();
+    ev(n, "background", json!({"items": items}))
+}
+
+/// `(code, turn, commands)` of every background notice, in order.
+async fn background_lines(r: &Rig) -> Vec<(String, String, Vec<String>)> {
+    background_notices(r)
+        .await
+        .into_iter()
+        .map(|(code, p)| {
+            let commands = p["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| i["command"].as_str().unwrap().to_owned())
+                .collect();
+            (code, p["turn_id"].as_str().unwrap().to_owned(), commands)
+        })
+        .collect()
+}
+
+fn line(code: &str, turn: &str, commands: &[&str]) -> (String, String, Vec<String>) {
+    (
+        code.to_owned(),
+        turn.to_owned(),
+        commands.iter().map(|c| (*c).to_owned()).collect(),
+    )
+}
+
+/// (FIX-265) The list shows what still runs: a newer report replaces the **Background
+/// activity** entry (also after the turn, from the idle child's watch), the same list adds
+/// nothing, an empty one records that the activity stopped — and Stop belongs to the newest
+/// entry only.
+#[tokio::test]
+async fn a_newer_background_report_replaces_the_entry_and_an_empty_one_ends_it() {
+    let r = rig().await;
+    let lv = r.boot("bgshrink").await;
+    let first = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": first}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": first, "events": [bg_event(1, &["cmd-a"])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": first, "status": "done"}),
+    )
+    .await;
+
+    // The next turn: the first command ended, another one runs.
+    r.say(lv.conv, "again").await;
+    let second = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": second}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": second,
+            "events": [bg_event(1, &["cmd-b"])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": second,
+            "events": [bg_event(2, &["cmd-b"])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": second, "status": "done"}),
+    )
+    .await;
+    assert_eq!(
+        background_lines(&r).await,
+        [
+            line("background_activity", &first, &["cmd-a"]),
+            line("background_activity", &second, &["cmd-b"]),
+        ]
+    );
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{first}/abort"), None)
+        .await;
+    assert_eq!(s, 409, "a replaced entry has no Stop: {v}");
+
+    // The idle child's watch reports the change too.
+    let st = r
+        .report(
+            &lv,
+            json!({"kind": "turn.idle.events", "turn_id": second,
+                "events": [bg_event(1, &["cmd-b", "cmd-c"])]}),
+        )
+        .await;
+    assert_eq!(st, "applied");
+    r.report(
+        &lv,
+        json!({"kind": "turn.idle.events", "turn_id": second, "events": [bg_event(2, &[])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.idle.events", "turn_id": second, "events": [bg_event(3, &[])]}),
+    )
+    .await;
+    let lines = background_lines(&r).await;
+    assert_eq!(
+        lines[2..],
+        [
+            line("background_activity", &second, &["cmd-b", "cmd-c"]),
+            line("background_stopped", &second, &[]),
+        ]
+    );
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{second}/abort"), None)
+        .await;
+    assert_eq!(s, 409, "nothing runs, nothing to stop: {v}");
+}
+
+/// (FIX-265) While a Stop is in flight no report replaces or ends the entry — only the
+/// supervisor's acknowledgement says "stopped". And a session the supervisor released by itself
+/// (a new tool list) ends the entry too: its background work is gone.
+#[tokio::test]
+async fn only_the_acknowledgement_ends_a_requested_stop() {
+    let r = rig().await;
+    let lv = r.boot("bgack").await;
+    let turn = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": turn, "events": [bg_event(1, &["cmd-a"])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": turn, "status": "done"}),
+    )
+    .await;
+    let (s, v) = r
+        .user_call(Method::POST, &format!("/v1/turns/{turn}/abort"), None)
+        .await;
+    assert_eq!(s, 202, "{v}");
+    for (n, commands) in [(1, &[][..]), (2, &["cmd-z"][..])] {
+        r.report(
+            &lv,
+            json!({"kind": "turn.idle.events", "turn_id": turn,
+                "events": [bg_event(n, commands)]}),
+        )
+        .await;
+    }
+    let codes = || async {
+        background_notices(&r)
+            .await
+            .into_iter()
+            .map(|n| n.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes().await,
+        ["background_activity", "background_stop_requested"]
+    );
+    let released =
+        |ok: bool| json!({"kind": "session.released", "conversation_id": lv.conv, "ok": ok});
+    assert_eq!(r.report(&lv, released(true)).await, "applied");
+    assert_eq!(
+        codes().await,
+        [
+            "background_activity",
+            "background_stop_requested",
+            "background_stopped"
+        ]
+    );
+
+    // Released with nobody's Stop: a failure says nothing, success ends the entry.
+    r.say(lv.conv, "again").await;
+    let second = r.deliver().await["turn_id"].as_str().unwrap().to_owned();
+    r.report(&lv, json!({"kind": "turn.started", "turn_id": second}))
+        .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.events", "turn_id": second, "events": [bg_event(1, &["cmd-b"])]}),
+    )
+    .await;
+    r.report(
+        &lv,
+        json!({"kind": "turn.result", "turn_id": second, "status": "done"}),
+    )
+    .await;
+    r.report(&lv, released(false)).await;
+    assert_eq!(codes().await.len(), 4);
+    assert_eq!(r.report(&lv, released(true)).await, "applied");
+    assert_eq!(codes().await.last().unwrap(), "background_stopped");
+    assert_eq!(codes().await.len(), 5);
+    assert_eq!(r.report(&lv, released(true)).await, "duplicate");
+}
+
 /// (P5-REFINE-7, C-1075) Stop keeps what was written (`partial: true`) and leaves the
 /// `turn_stopped` mark before `turn.finished`; a queued turn stopped before it ran gets the
 /// mark alone.

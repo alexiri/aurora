@@ -15,7 +15,7 @@ export const later = new Date(Date.now() + 3_600_000).toISOString();
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 export const org = { id: id(1), slug: "acme", name: "Acme Labs", my_role: "owner", app_posture: "open", external_id: "x", settings: { previews_enabled: true }, created_at: now };
-export const ws = { id: id(2), org_id: id(1), slug: "main", name: "Main workspace", my_role: "owner", memory_language: "en", timezone: "UTC", created_at: now, updated_at: now };
+export const ws = { id: id(2), org_id: id(1), slug: "main", name: "Main workspace", my_role: "owner", administers: true, memory_language: "en", timezone: "UTC", created_at: now, updated_at: now, emergency_reader: false, audience: { people: 2, owners: [{ id: id(99), display_name: "Ada Lovelace" }], owners_total: 1, emergency: null } };
 export const agent = {
   id: id(11), org_id: id(1), workspace_id: id(2), handle: "daneel", name: "Daneel", kind: "hosted", is_default: true,
   avatar_url: null, brief: "Triage the team's pull requests and issues.", harness: null, model_provider: null, model_endpoint_id: null, model_id: null,
@@ -397,6 +397,7 @@ export async function mockApi(
           next_cursor: null,
         });
       }
+      // The group's bindings (`GroupBinding`): the workspace, the group's role there, when bound.
       if (grp[2] === "/workspaces") return json({ items: [{ workspace: { id: id(2), name: "Main workspace", slug: "main" }, role: "member", created_at: now }], next_cursor: null });
       if (grp[2] === "/impact") return json({ workspaces: [] });
     }
@@ -522,6 +523,8 @@ export async function mockApi(
     // provide, and limits with a Helm rate class and the allowed-private list.
     // (P5-SKLIB-3) The instance's own skill libraries: none until a spec (e2e/support/skill-libraries.ts) adds some.
     if (p === "/v1/admin/skill-libraries") return json({ items: [], next_cursor: null });
+    // (P5-SKILLS-3) The agent's Skills page is its effective set: none until a spec (e2e/support/skills.ts) adds some.
+    if (/^\/v1\/agents\/[^/]+\/skills\/effective$/.test(p)) return json({ items: [], shadowed: [] });
     if (p === "/v1/admin/settings/agents" || p === "/v1/admin/settings/terminal" || p === "/v1/admin/settings/limits" || p === "/v1/admin/settings/skills") {
       const sch = (kind: string, o: Record<string, unknown> = {}) => ({ kind, min: null, max: null, max_len: null, options: null, item_kind: null, ...o });
       const k = { locked: false, helm_key: "config.x", list: null, id_field: null, entries: null, source: "default", default: null, secret: null };
@@ -544,11 +547,11 @@ export async function mockApi(
         });
       }
       if (p.endsWith("/skills")) {
-        // Defaults › Skill libraries: the group's settings; its first row (the libraries' count and Manage) is not a setting.
+        // Administration › Skills: the library settings under the instance's libraries.
         return sec("skills", "Skill libraries", [
           { ...k, key: "skills.library.enabled", value: true, default: true, schema: sch("bool") },
           { ...k, key: "skills.library.refresh_interval_secs", value: 900, default: 900, schema: sch("int") },
-          { ...k, key: "skills.library.bytes_per_agent", value: 1048576, default: 1048576, schema: sch("int") },
+          { ...k, key: "skills.library.bytes_per_agent", value: 4194304, default: 4194304, schema: sch("int") },
         ], null);
       }
       if (p.endsWith("/terminal")) {
@@ -960,7 +963,7 @@ const PRE_IA_ROUTES: RouteEntry[] = [
 const KEPT = new Set([
   "root", "sign-in", "cli-login", "join", "link-channel", "setup-error", "account", "account-security", "account-api-keys",
   "account-channels", "account-delete", "admin-settings", "org-workspaces", "org-settings", "ws-overview", "ws-welcome",
-  "ws-activity", "ws-agents", "ws-agent", "ws-approvals", "ws-skills", "ws-settings",
+  "ws-activity", "ws-agents", "ws-agent", "ws-approvals", "ws-skills", "ws-settings", "org-skills",
 ]);
 
 /** Every old address of a page that moved (C-960): it must still open, on its new page. */
@@ -980,10 +983,10 @@ const TOPIC_ROUTES: RouteEntry[] = [
   { name: "admin-chat-platforms", path: "/admin/chat-platforms" },
   ...tab("/admin/data", ["retention", "storage", "audit", "usage"], "admin-data"),
   ...tab("/admin/platform", ["health", "runners", "computers", "secret-stores", "email", "limits"], "admin-platform"),
-  ...tab("/o/acme/agents", ["agents", "byo", "skills"], "org-agents"),
-  { name: "org-skill-libraries", path: "/o/acme/agents/skills/libraries" },
-  // (P5-SKLIB-3, D-450(b)) A sub-page of What agents may do › Defaults.
-  { name: "admin-skill-libraries", path: "/admin/skill-libraries" },
+  ...tab("/o/acme/agents", ["agents", "byo"], "org-agents"),
+  // (D-506) Manage <org> › Skills (the Skills tab is `ws-skills`'s organization twin, kept as `org-skills`) and Administration › Skills.
+  { name: "org-skills-libraries", path: "/o/acme/skills?tab=libraries" },
+  { name: "admin-skills", path: "/admin/skills" },
   ...tab("/o/acme/apps", ["accounts", "apps", "oauth-clients", "self-hosted"], "org-apps"),
   { name: "org-ai-models", path: "/o/acme/ai-models" },
   { name: "org-internet-access", path: "/o/acme/internet-access" },
@@ -1004,6 +1007,8 @@ const TOPIC_ROUTES: RouteEntry[] = [
   { name: "ws-app-setup", path: "/o/acme/w/main/apps/linear" },
   { name: "org-app-setup", path: "/o/acme/apps/aws-keys" },
   { name: "ws-internet-access", path: "/o/acme/w/main/internet-access" },
+  // (D-508(c)) Manage <org> › Workspaces (`org-workspaces` above is the organization's Overview, its older name).
+  { name: "org-workspace-list", path: "/o/acme/workspaces" },
   { name: "ws-people", path: "/o/acme/w/main/people" },
   ...tab("/o/acme/w/main/settings", ["general", "api-keys", "audit", "danger"], "ws-settings"),
 ];

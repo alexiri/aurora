@@ -123,6 +123,12 @@ pub struct OrgSettings {
 }
 
 impl OrgSettings {
+    /// May an active member with this effective role create a workspace? The one rule of
+    /// `POST /v1/orgs/{org}/workspaces` and `Me.memberships[].can_create_workspaces`.
+    pub fn may_create_workspace(&self, role: aurora_db::authz::OrgRole) -> bool {
+        role.is_admin() || self.members_can_create_workspaces
+    }
+
     pub fn from_json(v: &serde_json::Value) -> Self {
         Self {
             members_can_create_workspaces: v
@@ -234,8 +240,28 @@ pub struct Workspace {
     /// (phase 2, RFE-025) The effective BYO posture and the layer that decided it; `null` in
     /// list and create responses.
     pub effective_byo_posture: Option<crate::domains::agents::byo::ByoPostureView>,
-    /// Org owner/admin => `owner`.
-    pub my_role: WorkspaceRole,
+    /// (FIX-234, C-1160) The caller's own workspace role; `null` when they hold none — an
+    /// organization role grants no workspace right (D-477). An administrator without own
+    /// access has `administers: true` instead.
+    pub my_role: Option<WorkspaceRole>,
+    /// (FIX-234, C-1160) The caller manages this workspace through their organization role
+    /// (own-right `owner` there or an active org owner/admin) but may hold no own access.
+    pub administers: bool,
+    /// (FIX-236, C-1165) True while the caller holds an active emergency read access here.
+    pub emergency_reader: bool,
+    /// (FIX-236, C-1165, review HIGH-3) The caller's OWN active emergency grant here — the id
+    /// their reader banner's "End now" ends, never another owner's newest grant; `null` when
+    /// they hold no active grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency_reader_id: Option<Uuid>,
+    /// (FIX-236, verify LOW-2) The caller's OWN active grant's expiry — what their reader
+    /// banner counts down (`audience.emergency` may be another owner's newest grant); `null`
+    /// when they hold no active grant. Never set for an API key: keys cannot use a grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency_reader_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// (FIX-234, C-1162) Who the workspace's people are; present on `GET /v1/workspaces/{ws}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audience: Option<WorkspaceAudience>,
     /// (phase 2, RFE-006) The freeze that stops this workspace's agents (its own or its
     /// organization's; the broadest wins), `level` = where it is set; `null` when not frozen.
     pub frozen: Option<crate::domains::freeze::dto::Frozen>,
@@ -252,7 +278,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(w: WorkspaceRow, my_role: WorkspaceRole) -> Self {
+    pub fn new(w: WorkspaceRow, my_role: Option<WorkspaceRole>, administers: bool) -> Self {
         Self {
             id: w.id,
             org_id: w.org_id,
@@ -263,6 +289,11 @@ impl Workspace {
             byo_posture: w.byo_posture,
             effective_byo_posture: None,
             my_role,
+            administers,
+            emergency_reader: false,
+            emergency_reader_id: None,
+            emergency_reader_expires_at: None,
+            audience: None,
             frozen: None,
             contacts: None,
             personal_of: None,
@@ -270,6 +301,46 @@ impl Workspace {
             updated_at: w.updated_at,
         }
     }
+}
+
+/// (FIX-234, C-1162) `Workspace.audience`: the workspace's people in their own right and its
+/// own-right owners. Names only; never content.
+#[derive(Serialize, ToSchema)]
+pub struct WorkspaceAudience {
+    /// Distinct active people with access in their own right.
+    pub people: i64,
+    /// The own-right owners: at most 5, the caller first if an owner, then by display name.
+    pub owners: Vec<WorkspaceAudienceOwner>,
+    /// How many own-right owners the workspace has.
+    pub owners_total: i64,
+    /// (FIX-236, C-1165) The newest **active** emergency access when any is active (review
+    /// HIGH-1: an owner's open access is never hidden behind another owner's newer, ended one),
+    /// else the newest that ended within the last 7 days — the workspace's banner for its
+    /// people; `null` when there is none to show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency: Option<WorkspaceAudienceEmergency>,
+    /// (FIX-236, review HIGH-1) How many **other** emergency grants are active right now besides
+    /// `emergency` — two simultaneous openers are both announced.
+    pub emergency_active_more: i64,
+}
+
+/// (FIX-236, C-1165) `audience.emergency`: who opened emergency read access, why and until
+/// when. Metadata only; the reason is the opener's own sanitized words.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WorkspaceAudienceEmergency {
+    pub id: Uuid,
+    pub by: WorkspaceAudienceOwner,
+    pub reason: String,
+    pub opened_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub active: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WorkspaceAudienceOwner {
+    pub id: Uuid,
+    pub display_name: String,
 }
 
 /// (P4-GRP-2) The SCIM projection of the Members page: `directory` is present only with a
@@ -303,16 +374,16 @@ pub struct AccessBinding {
     pub email: String,
     pub display_name: String,
     pub role: WorkspaceRole,
-    /// True for org owners/admins (no row).
+    /// Always `false` since FIX-234 (D-477): an organization role grants no workspace right, so
+    /// no implicit rows are returned. Kept one release for older dashboards (FIX-235 stops
+    /// reading it).
     pub implicit: bool,
     /// (phase 4, P4-IDP-1, C-514) The IdP role value behind this binding; `null` when manual.
     pub idp_value: Option<String>,
-    /// (phase 5, P5-APIGAP-4, C-1050) When the direct binding was created; `null` for an implicit
-    /// row without one (the org role's start is not recorded).
+    /// (phase 5, P5-APIGAP-4, C-1050) When the direct binding was created.
     pub joined_at: Option<DateTime<Utc>>,
     /// (phase 5, P5-APIGAP-4, C-1051) `suspended`: the person has no access to this workspace
-    /// (direct or through a group) until restored. An `implicit` row's access comes from the org
-    /// role and is not affected.
+    /// (direct or through a group) until restored.
     pub status: AccessStatus,
     /// (P5-REFINE-6, C-1086) The person has signed in at least once ("Not signed in yet").
     pub signed_in: bool,

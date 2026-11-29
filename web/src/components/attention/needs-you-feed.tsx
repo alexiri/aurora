@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AttentionChip } from "@/components/ui/attention-chip";
+import { attentionActionHref } from "@/lib/channels";
 import { formatWhen } from "@/lib/format-date";
 import { useAttentionFeed, type AttentionFeedState, type AttentionItem, type AttentionLevel } from "@/lib/api/attention";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,7 @@ export function AttentionRow({
       <span className="flex shrink-0 flex-wrap items-center gap-2">
         {item.action ? (
           <Link
-            href={item.action.href}
+            href={attentionActionHref(item, item.action)}
             aria-label={`${item.action.label}: ${item.title}`}
             className={cn(buttonVariants({ variant: item.decision ? "primary" : "outline", size: "sm" }), item.decision && "text-on-primary!")}
           >

@@ -3,13 +3,13 @@
 //! is a person's act with the tier's write authority (agent `can_use`, workspace `can_own`, org
 //! owner/admin: SEC-56 unchanged); approve, reject and detach are session-only.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use aurora_core::ApiError;
 use aurora_core::limits;
 use aurora_core::sanitize::one_line;
 use aurora_db::DbError;
-use aurora_db::repo::skill_libraries::{self as repo, Source, UpdateRow};
+use aurora_db::repo::skill_libraries::{self as repo, LibraryRow, Source, UpdateRow};
 use aurora_db::repo::skills::{self as skills_repo, SkillRow};
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
@@ -25,8 +25,11 @@ use super::routes::authorize;
 use super::service::{self, Owner, SkillView};
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
+use crate::domains::skill_libraries::content as lib_content;
 use crate::domains::skill_libraries::content::{self, LoadedFile, LoadedSkill};
-use crate::domains::skill_libraries::dto::TierRef;
+use crate::domains::skill_libraries::dto::{
+    BlockedReason, BlockedSkill, LibraryBudget, SkillInvalidReason, TierRef,
+};
 use crate::domains::skill_libraries::service as lib_service;
 use crate::http::auth::{Caller, SessionCaller};
 use crate::http::error::ErrorEnvelope;
@@ -161,18 +164,121 @@ async fn lock_budget(conn: &mut PgConnection, org: Uuid, owner: Owner) -> Result
     Ok(())
 }
 
+// ---- what cannot be added (C-1176) ----------------------------------------------------------
+
+/// What one tier holds, as far as adding a library skill to it goes: the folder names taken and
+/// the room left in its budget.
+pub struct TierRoom {
+    owner: Owner,
+    names: HashSet<String>,
+    used_bytes: usize,
+    skills: usize,
+    limits: Limits,
+}
+
+/// Reads the room of the tier `owner` of `org`. The caller has established that the person may
+/// see that tier's skills.
+pub async fn tier_room(state: &AppState, org: Uuid, owner: Owner) -> Result<TierRoom, ApiError> {
+    let mut c = state.pool.acquire().await.map_err(DbError::from)?;
+    let rows = match (owner.agent, owner.workspace) {
+        (Some(a), _) => skills_repo::list_agent(&mut c, a).await?,
+        (None, Some(w)) => skills_repo::list_workspace(&mut c, w).await?,
+        (None, None) => skills_repo::list_org(&mut c, org).await?,
+    };
+    let (used_bytes, skills) = usage(&mut c, org, owner, None).await?;
+    Ok(TierRoom {
+        owner,
+        names: rows.into_iter().map(|r| r.name).collect(),
+        used_bytes,
+        skills,
+        limits: limits_of(state, owner),
+    })
+}
+
+impl TierRoom {
+    #[must_use]
+    pub fn budget(&self) -> LibraryBudget {
+        LibraryBudget {
+            bytes: self.limits.bytes,
+            used: self.used_bytes,
+        }
+    }
+
+    /// Why the listed skill cannot be added to this tier, if it cannot: broken, then its name
+    /// taken, then over the budget. The size is the listing's (what the add counts; zero is
+    /// never used, because a skill without a size is not valid); the add checks again.
+    #[must_use]
+    pub fn blocked(
+        &self,
+        name: &str,
+        valid: bool,
+        reason: Option<&str>,
+        size: u64,
+    ) -> Option<BlockedSkill> {
+        let blocked = |reason, message: String| Some(BlockedSkill { reason, message });
+        if !valid {
+            return blocked(
+                BlockedReason::Invalid,
+                reason.unwrap_or("this skill cannot be added").to_owned(),
+            );
+        }
+        if self.names.contains(name) {
+            let holder = match tier_name(self.owner) {
+                "agent" => "This agent",
+                "workspace" => "This workspace",
+                _ => "The organization",
+            };
+            return blocked(
+                BlockedReason::NameTaken,
+                format!("{holder} already has a skill named {name}."),
+            );
+        }
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        if self.used_bytes.saturating_add(size) > self.limits.bytes {
+            return blocked(
+                BlockedReason::Budget,
+                format!(
+                    "Too large for the room left for library skills here ({} of {} characters \
+                     used).",
+                    self.used_bytes, self.limits.bytes
+                ),
+            );
+        }
+        if self.skills + 1 > self.limits.skills {
+            return blocked(
+                BlockedReason::Budget,
+                format!(
+                    "No more library skills fit here ({} of {} used).",
+                    self.skills, self.limits.skills
+                ),
+            );
+        }
+        None
+    }
+}
+
 // ---- add ------------------------------------------------------------------------------------
 
-/// Adds a library skill to a tier. The caller has already been authorized for that tier's write
-/// authority. Reads **exactly** `from.commit_sha`; stores the skill pinned and read-only.
-pub async fn add(
+/// What the fetch step of the library add path read and validated (C-572): everything the
+/// write step needs, with the network IO already done (P6-TPL-3 calls the write inside its
+/// transaction, never the fetch).
+pub(crate) struct PreparedAdd {
+    pub lib: LibraryRow,
+    pub path: String,
+    pub commit: String,
+    pub loaded: lib_content::LoadedSkill,
+    pub blobs: serde_json::Value,
+}
+
+/// The fetch-and-validate step of [`add`] (C-572): the commit rules, the library's visibility
+/// and the content read at exactly `from.commit_sha` — every step that touches the network.
+/// The caller has already authorized the tier's write authority.
+pub(crate) async fn prepare_add(
     state: &AppState,
     caller: &Caller,
     org: Uuid,
-    owner: Owner,
-    workspace: Option<Uuid>,
     from: &FromLibrary,
-) -> Result<SkillView, ApiError> {
+) -> Result<PreparedAdd, ApiError> {
     lib_service::ensure_enabled(state)?;
     let commit = from.commit_sha.as_deref().ok_or_else(|| {
         ApiError::unprocessable(
@@ -218,26 +324,51 @@ pub async fn add(
     let loaded = lib_service::load_for_add(state, &lib, &from.path, commit).await?;
     let blobs =
         serde_json::to_value(&loaded.blobs).map_err(|e| ApiError::internal(e.to_string()))?;
-    let mut tx = audit::begin(state).await?;
-    lock_budget(&mut tx, org, owner).await?;
-    check_budget(state, &mut tx, org, owner, loaded.size, None).await?;
+    Ok(PreparedAdd {
+        lib,
+        path: from.path.clone(),
+        commit: commit.to_owned(),
+        loaded,
+        blobs,
+    })
+}
+
+/// The write step of [`add`] (C-572) inside the caller's transaction: the tier's budget, the
+/// pinned read-only insert, the files, the sync bump and the `skill.library.add` audit event —
+/// which the caller commits with the transaction (it is security-critical). P6-TPL-3 calls it
+/// inside its own bigger transaction (C-1111, C-1142).
+pub(crate) async fn write_add_in_tx(
+    tx: &mut PgConnection,
+    state: &AppState,
+    caller: &Caller,
+    org: Uuid,
+    owner: Owner,
+    workspace: Option<Uuid>,
+    p: &PreparedAdd,
+) -> Result<(SkillRow, AuditEvent), ApiError> {
+    // The agent's row comes before the budget lock: a template apply holds it when it gets here.
+    if let Some(agent) = owner.agent {
+        aurora_db::repo::agents::lock_for_write(&mut *tx, agent).await?;
+    }
+    lock_budget(tx, org, owner).await?;
+    check_budget(state, tx, org, owner, p.loaded.size, None).await?;
     let src = Source {
-        library_id: lib.id,
-        label: &lib.label,
-        repo: lib.repo.as_deref().unwrap_or(""),
-        path: &from.path,
-        commit_sha: commit,
-        blobs: &blobs,
-        content_sha256: &loaded.content_sha256,
+        library_id: p.lib.id,
+        label: &p.lib.label,
+        repo: p.lib.repo.as_deref().unwrap_or(""),
+        path: &p.path,
+        commit_sha: &p.commit,
+        blobs: &p.blobs,
+        content_sha256: &p.loaded.content_sha256,
         pinned_by: caller.user_id,
     };
     let row = repo::insert_library_skill(
-        &mut tx,
+        tx,
         org,
         owner,
-        &loaded.name,
-        &loaded.description,
-        &loaded.body,
+        &p.loaded.name,
+        &p.loaded.description,
+        &p.loaded.body,
         &src,
     )
     .await
@@ -248,22 +379,38 @@ pub async fn add(
         ),
         e => e.into(),
     })?;
-    for f in &loaded.files {
-        skills_repo::upsert_file(&mut tx, row.id, &f.path, &f.content, Some(f.executable)).await?;
+    for f in &p.loaded.files {
+        skills_repo::upsert_file(tx, row.id, &f.path, &f.content, Some(f.executable)).await?;
     }
-    service::bump(&mut tx, &row).await?;
-    repo::forget_head(&mut tx, lib.id, commit).await?;
+    service::bump(tx, &row).await?;
+    repo::forget_head(tx, p.lib.id, &p.commit).await?;
     let mut ev = AuditEvent::by(caller, "skill.library.add")
         .org(org)
         .target("skill", row.id)
         .metadata(
-            json!({"name": row.name, "tier": service::tier_of(&row), "library_id": lib.id,
-            "repo": lib.repo, "path": from.path, "commit_sha": commit,
-            "content_sha256": content::hex(loaded.content_sha256)}),
+            json!({"name": row.name, "tier": service::tier_of(&row), "library_id": p.lib.id,
+            "repo": p.lib.repo, "path": p.path, "commit_sha": p.commit,
+            "content_sha256": content::hex(p.loaded.content_sha256)}),
         );
     if let Some(w) = workspace {
         ev = ev.workspace(w);
     }
+    Ok((row, ev))
+}
+
+/// Adds a library skill to a tier. The caller has already been authorized for that tier's write
+/// authority. Reads **exactly** `from.commit_sha`; stores the skill pinned and read-only.
+pub async fn add(
+    state: &AppState,
+    caller: &Caller,
+    org: Uuid,
+    owner: Owner,
+    workspace: Option<Uuid>,
+    from: &FromLibrary,
+) -> Result<SkillView, ApiError> {
+    let p = prepare_add(state, caller, org, from).await?;
+    let mut tx = audit::begin(state).await?;
+    let (row, ev) = write_add_in_tx(&mut tx, state, caller, org, owner, workspace, &p).await?;
     audit::commit_critical(tx, &ev).await?;
     let mut c = state.pool.acquire().await.map_err(DbError::from)?;
     service::view(&mut c, row).await
@@ -370,6 +517,8 @@ pub struct UpdateView {
     pub over_budget: bool,
     /// Why an `invalid` proposal cannot be applied (repository text: untrusted).
     pub reason: Option<String>,
+    /// The same as a code; non-null exactly for an `invalid` proposal.
+    pub reason_code: Option<SkillInvalidReason>,
     pub diff: Option<Diff>,
 }
 
@@ -573,7 +722,9 @@ async fn update_view(
         ),
         _ => (None, false, u.reason.as_deref().map(|r| one_line(r, 300))),
     };
+    let reason_code = u.reason_code.as_deref().and_then(SkillInvalidReason::parse);
     Ok(UpdateView {
+        reason_code,
         id: u.id,
         kind: u.kind,
         commit_sha: u.commit_sha,
@@ -641,9 +792,7 @@ async fn lock_pending(
     skill: Uuid,
     uid: Uuid,
 ) -> Result<(SkillRow, UpdateRow), ApiError> {
-    let row = skills_repo::get_for_update(conn, skill)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Skill not found."))?;
+    let row = service::lock_for_edit(conn, skill).await?;
     let u = repo::get_update_for_update(conn, uid)
         .await?
         .filter(|u| u.skill_id == skill)
@@ -728,9 +877,12 @@ async fn approve_update(
             let loaded: LoadedSkill =
                 content::finish(row.name.clone(), description, body, files, blobs).map_err(
                     |e| match e {
-                        content::LoadError::Invalid(r) => ApiError::unprocessable(
+                        content::LoadError::Invalid(i) => ApiError::unprocessable(
                             "library_skill_invalid",
-                            format!("This update cannot be applied: {}.", one_line(&r, 200)),
+                            format!(
+                                "This update cannot be applied: {}.",
+                                one_line(&i.reason, 200)
+                            ),
                         ),
                         content::LoadError::Read(_) => ApiError::internal("unreachable"),
                     },
@@ -832,16 +984,21 @@ async fn detach_skill(
     let cur = service::row(&s.pool, id).await?;
     authorize(&c, &s, &cur, true).await?;
     let mut tx = audit::begin(&s).await?;
-    let row = skills_repo::get_for_update(&mut tx, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Skill not found."))?;
+    let row = service::lock_for_edit(&mut tx, id).await?;
     if row.library_id.is_none() {
         return Err(ApiError::conflict(
             "not_a_library_skill",
             "This skill is not linked to a library.",
         ));
     }
+    // (D-513) It becomes one of the tier's own skills, and must fit their budget.
+    let owner = Owner {
+        agent: row.agent_id,
+        workspace: row.workspace_id,
+    };
+    let before = service::own_before(&mut tx, row.org_id, owner).await?;
     repo::detach_skill(&mut tx, id).await?;
+    service::check_own_budget(&mut tx, row.org_id, owner, before).await?;
     let ev = AuditEvent::by(&c, "skill.library.detach")
         .org(row.org_id)
         .target("skill", id)

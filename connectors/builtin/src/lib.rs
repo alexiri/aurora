@@ -10,6 +10,8 @@ pub mod signing;
 use std::sync::{Arc, OnceLock};
 
 use aurora_connector_fake::FakeConnector;
+use aurora_connector_gitlab::managed as gitlab;
+use aurora_connector_jira::managed as jira;
 use aurora_connector_mattermost::managed as mattermost;
 use aurora_connector_sdk::Connector;
 use aurora_crypto::SigningKey;
@@ -45,6 +47,8 @@ pub struct CompiledType {
 fn embedded_signature(type_id: &str) -> String {
     match type_id {
         "mattermost" => include_str!(concat!(env!("OUT_DIR"), "/mattermost.sig")),
+        "gitlab" => include_str!(concat!(env!("OUT_DIR"), "/gitlab.sig")),
+        "jira" => include_str!(concat!(env!("OUT_DIR"), "/jira.sig")),
         "fake" => include_str!(concat!(env!("OUT_DIR"), "/fake.sig")),
         _ => "",
     }
@@ -58,6 +62,40 @@ fn mattermost_type() -> CompiledType {
         signature: embedded_signature(mattermost::TYPE_ID),
         build: Arc::new(|a, api_url| {
             let c = mattermost::from_assignment(&a.settings, &a.secrets, api_url)?;
+            let callbacks = c.router();
+            Ok(Built {
+                connector: Arc::new(c),
+                callbacks,
+                test_control: None,
+            })
+        }),
+    }
+}
+
+fn gitlab_type() -> CompiledType {
+    CompiledType {
+        type_id: gitlab::TYPE_ID.into(),
+        manifest: gitlab::manifest(),
+        signature: embedded_signature(gitlab::TYPE_ID),
+        build: Arc::new(|a, api_url| {
+            let c = gitlab::from_assignment(&a.settings, &a.secrets, api_url)?;
+            let callbacks = c.router();
+            Ok(Built {
+                connector: Arc::new(c),
+                callbacks,
+                test_control: None,
+            })
+        }),
+    }
+}
+
+fn jira_type() -> CompiledType {
+    CompiledType {
+        type_id: jira::TYPE_ID.into(),
+        manifest: jira::manifest(),
+        signature: embedded_signature(jira::TYPE_ID),
+        build: Arc::new(|a, api_url| {
+            let c = jira::from_assignment(&a.settings, &a.secrets, api_url)?;
             let callbacks = c.router();
             Ok(Built {
                 connector: Arc::new(c),
@@ -123,11 +161,38 @@ fn fake_type() -> CompiledType {
 /// The types of this build: the production types, plus the `fake` test type only when
 /// `test_types` is set (development and e2e).
 pub fn compiled(test_types: bool) -> Vec<CompiledType> {
-    let mut v = vec![mattermost_type()];
+    let mut v = vec![mattermost_type(), gitlab_type(), jira_type()];
     if test_types {
         v.push(fake_type());
     }
     v
+}
+
+/// (D-519(j)) The types a host announces: those named in `connector_host.types` (every built-in
+/// type when it is not set), plus the test type under `test_types`. An unknown name is an error,
+/// so a typo fails startup instead of silently leaving a platform unserved.
+pub fn select(test_types: bool, types: Option<&[String]>) -> Result<Vec<CompiledType>, String> {
+    let compiled = compiled(test_types);
+    let Some(types) = types else {
+        return Ok(compiled);
+    };
+    let test_only: Vec<String> = compiled
+        .iter()
+        .map(|t| t.type_id.clone())
+        .filter(|id| !signable().iter().any(|p| p.type_id == *id))
+        .collect();
+    if let Some(unknown) = types
+        .iter()
+        .find(|name| !compiled.iter().any(|t| t.type_id == **name))
+    {
+        return Err(format!(
+            "connector_host.types names an unknown connector type `{unknown}`"
+        ));
+    }
+    Ok(compiled
+        .into_iter()
+        .filter(|t| types.contains(&t.type_id) || test_only.contains(&t.type_id))
+        .collect())
 }
 
 /// Types that production images sign with the project key (never the test types).

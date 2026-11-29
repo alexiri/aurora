@@ -1,16 +1,18 @@
 //! Home projection rendering (docs/12 §Home projection / §Sync protocol). Produces exactly the
 //! entry shapes documented in `services/aurora-supervisor/src/home.rs`:
 //! `skills {path, content, exec?}`, `memory {path, content}`, `render_inputs` objects keyed by
-//! the supervisor's `RenderInputs` fields, `tools` (catalogue entries), `manifest {path}`.
+//! the supervisor's `RenderInputs` fields, `tools` (catalogue entries), `helpers {path, content,
+//! exec}` at `.aurora/helpers/<path>` (C-1143), `manifest {path}`.
 //! No credential is ever rendered (SEC-01).
 
 use crate::app::AppState;
-use aurora_core::{ApiError, limits};
+use aurora_core::{ApiError, limits, memory_index::index_line};
 use aurora_db::{
     DbError,
     repo::hosted::{self, HomeSyncClaim},
 };
 use aurora_protocol::runner::{HomeSync, HomeSyncKind, HomeSyncPart};
+use base64::Engine as _;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
@@ -41,30 +43,18 @@ fn yaml_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-fn index_line(m: &hosted::MemoryRow) -> String {
-    let line = m
-        .description
-        .as_deref()
-        .filter(|d| !d.trim().is_empty())
-        .or(m.title.as_deref().filter(|t| !t.trim().is_empty()))
-        .or_else(|| m.content.lines().find(|l| !l.trim().is_empty()))
-        .unwrap_or("");
-    let one: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    // (P6-MEMLOCK, C-1149) A locked memory's line ends with ` (locked)` after the clamped line —
-    // the same rule as the memory service's index line, so the recall index, `memory_list` and
-    // `memory/index.md` agree. The suffix is inside the `MEMORY_INDEX_MAX` bound.
-    let mut out = format!("{}: {}", m.key, clamp(&one, 120));
-    if m.locked {
-        out.push_str(" (locked)");
-    }
-    out
-}
-
-/// `key: line` per memory, bounded by `MEMORY_INDEX_MAX` (also the turn-start recall index).
+/// One [`index_line`] per memory, bounded by `MEMORY_INDEX_MAX` (also the turn-start recall
+/// index).
 pub fn memory_index(rows: &[hosted::MemoryRow]) -> String {
     let mut out = String::new();
     for r in rows {
-        let l = index_line(r);
+        let l = index_line(
+            &r.key,
+            r.title.as_deref(),
+            r.description.as_deref(),
+            &r.content,
+            r.locked,
+        );
         if out.chars().count() + l.chars().count() + 1 > limits::MEMORY_INDEX_MAX {
             break;
         }
@@ -93,6 +83,21 @@ fn memory_file(m: &hosted::MemoryRow) -> String {
     }
 }
 
+/// A skill file's sync entry: UTF-8 travels as `content`; anything else as `content_base64`
+/// beside a null `content` (FIX-292), which an older supervisor refuses rather than writing the
+/// file wrong.
+fn skill_file_entry(path: &str, content: Vec<u8>, executable: bool) -> Value {
+    match String::from_utf8(content) {
+        Ok(text) => json!({"path": path, "content": text, "exec": executable}),
+        Err(binary) => json!({
+            "path": path,
+            "content": null,
+            "content_base64": base64::engine::general_purpose::STANDARD.encode(binary.as_bytes()),
+            "exec": executable,
+        }),
+    }
+}
+
 /// Greedy packing of entries into parts of one kind.
 fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) {
     let mut cur: Vec<Value> = Vec::new();
@@ -101,7 +106,8 @@ fn pack(kind: HomeSyncKind, entries: Vec<Value>, out: &mut Vec<HomeSyncPart>) {
         let n = e.to_string().len() + 1;
         if n > PACK_MAX {
             // Unreachable for validated content (S-13: memory writes are bounded by
-            // MEMORY_CONTENT_JSON_MAX, skills by SKILL_TOTAL_MAX); loud if it ever happens.
+            // MEMORY_CONTENT_JSON_MAX, skill texts by SKILL_ENTRY_JSON_MAX); loud if it ever
+            // happens.
             tracing::error!(kind = %kind.as_str(), "home sync entry exceeds the part size; skipped");
             continue;
         }
@@ -650,15 +656,40 @@ async fn render_inputs(
         }
     }
     folders.sort_by(|a, b| a.app_id.cmp(&b.app_id));
-    let channels: Vec<Value> = hosted::home_presences(conn, agent)
-        .await?
-        .into_iter()
-        .map(|p| {
-            json!({"platform": p.platform,
-                   "label": aurora_core::sanitize::label(&p.tenant_label),
-                   "mode": p.mode, "handle": p.handle})
-        })
-        .collect();
+    let mut channels: Vec<Value> = Vec::new();
+    for p in hosted::home_presences(conn, agent).await? {
+        // (C-1181) Where people can tag the account without writing to it, one line says so.
+        let manifest = aurora_db::repo::connectors::get(&mut *conn, &p.platform)
+            .await?
+            .and_then(|r| crate::domains::connectors::effective_manifest(&r));
+        let pinged = p.handle.as_deref().and_then(|h| {
+            crate::domains::channels::agent_text::pinged_line(
+                h,
+                &p.tenant_ref,
+                &crate::domains::channels::addressed_reasons(manifest.as_ref()),
+            )
+        });
+        let mut v = json!({"platform": p.platform,
+               "label": aurora_core::sanitize::label(&p.tenant_label),
+               "mode": p.mode, "handle": p.handle});
+        if let Some(line) = pinged {
+            v["pinged"] = json!(line);
+        }
+        channels.push(v);
+    }
+    // The page where a person connects the agent's accounts (it can say what is missing).
+    let chat_settings_url = match aurora_db::repo::agents::get(&mut *conn, agent).await? {
+        Some(a) => Some(
+            crate::domains::channels::cards::workspace_page_url_for(
+                conn,
+                &state.config.external_url,
+                a.workspace_id,
+                &format!("agents/{}?tab=channels", a.handle),
+            )
+            .await?,
+        ),
+        None => None,
+    };
     let peers: Vec<Value> = hosted::home_peers(conn, agent)
         .await?
         .into_iter()
@@ -690,6 +721,7 @@ async fn render_inputs(
             "brief": if inputs.brief.trim().is_empty() { Value::Null } else { json!(inputs.brief) },
             "models": models,
             "apps": apps, "databases": databases, "links": links, "servers": servers, "channels": channels,
+            "chat_settings_url": chat_settings_url,
             "peers": peers,
             "memory_language": inputs.memory_language,
             "schedules": schedules,
@@ -726,6 +758,10 @@ fn projectable(sk: &AppSkill) -> Option<Vec<&aurora_registry::snapshot::SkillFil
 /// Home-relative root of the app folders (C-643).
 const APPS_ROOT: &str = ".aurora/apps";
 
+/// Home-relative root of the helper files (P6-TPL-6, C-1143): a managed root, read-only to the
+/// agent, pruned to the manifest at commit.
+const HELPERS_ROOT: &str = ".aurora/helpers";
+
 /// The one line the instruction file shows for an app: `agent.summary`, else `about.description`,
 /// clamped to one line (`24 §3.1`). Null when the app has neither.
 fn agent_summary(app: &aurora_registry::snapshot::AppEntry) -> Value {
@@ -754,27 +790,37 @@ pub async fn render(
     let mut skill_entries = Vec::new();
     let db_skills =
         hosted::skills(conn, inputs.org_id, inputs.workspace_id, claim.agent_id).await?;
+    let taken = taken_of(&db_skills);
+    let (mut render_inputs, folders) =
+        render_inputs(state, conn, claim.agent_id, &inputs, &taken, skills_root).await?;
+    // (D-513) The harness lists every projected skill's description: together they are held to
+    // the index's size, the long ones folded.
+    let lengths: Vec<usize> = db_skills
+        .iter()
+        .map(|s| s.description.as_str())
+        .chain(
+            folders
+                .iter()
+                .flat_map(|f| f.skills.iter().map(|s| s.skill.description.as_str())),
+        )
+        .map(|d| d.chars().count())
+        .collect();
+    let index_cap = aurora_registry::skill_format::index_cap(&lengths);
     for s in &db_skills {
         let path = format!("{skills_root}/{}/SKILL.md", s.name);
-        let content = format!(
-            "---\nname: {}\ndescription: {}\n---\n\n{}",
-            s.name,
-            yaml_str(&s.description),
-            s.body
+        let content = aurora_registry::skill_format::projected_skill_md(
+            &s.name,
+            &aurora_registry::skill_format::fold_description(&s.description, index_cap),
+            &s.body,
         );
         manifest.push(json!({"path": path}));
         skill_entries.push(json!({"path": path, "content": content}));
         for f in hosted::skill_files(conn, s.id).await? {
-            let Ok(text) = String::from_utf8(f.content) else {
-                tracing::warn!(skill = %s.name, "non-UTF-8 skill file not projected");
-                continue;
-            };
             let path = format!("{skills_root}/{}/{}", s.name, f.path);
             manifest.push(json!({"path": path}));
-            skill_entries.push(json!({"path": path, "content": text, "exec": f.executable}));
+            skill_entries.push(skill_file_entry(&path, f.content, f.executable));
         }
     }
-    let taken = taken_of(&db_skills);
 
     let mems = hosted::memories(conn, claim.agent_id).await?;
     let mut memory_entries = Vec::new();
@@ -791,9 +837,6 @@ pub async fn render(
     }
     manifest.push(json!({"path": "memory/index.md"}));
     memory_entries.push(json!({"path": "memory/index.md", "content": memory_index(&mems)}));
-
-    let (mut render_inputs, folders) =
-        render_inputs(state, conn, claim.agent_id, &inputs, &taken, skills_root).await?;
 
     // (P6-MEMLOCK, C-1151) The instruction fragment about locked memories renders only when the
     // agent holds at least one locked memory.
@@ -824,11 +867,12 @@ pub async fn render(
                 tracing::warn!(app = %sk.app_id, skill = %sk.skill.name, "app skill blob missing; not projected");
                 continue;
             };
-            let Some(text) = aurora_registry::app_folder::project_skill_md(
+            let Some(text) = aurora_registry::app_folder::project_skill_md_capped(
                 &sk.app_name,
                 &sk.version,
                 &sk.skill.name,
                 &md,
+                index_cap,
             ) else {
                 tracing::warn!(app = %sk.app_id, skill = %sk.skill.name, "app skill is not a valid SKILL.md; not projected");
                 continue;
@@ -850,6 +894,32 @@ pub async fn render(
                 skill_entries.push(json!({"path": path, "content": text, "exec": file.executable}));
             }
         }
+    }
+    // (P6-TPL-6, C-1143) The `helpers` part: the agent's template helper files at
+    // `.aurora/helpers/<path>`, in the skills file-entry shape (content encoding and
+    // executable bit as there). Content travels as UTF-8 text exactly as skills carry it.
+    // Owner decision 2026-11-24: every helper file is UTF-8 text — the writer
+    // (`agent_helpers::replace_all`) refuses anything else, so a non-UTF-8 entry cannot be
+    // stored any more and the defensive skip below is unreachable. The `render_inputs.helpers`
+    // fragment names the dir and the projected count, so the supervisor's instruction file
+    // mentions the root only when there is something in it.
+    let mut helper_entries: Vec<Value> = Vec::new();
+    for h in aurora_db::repo::agent_helpers::list(&mut *conn, claim.agent_id).await? {
+        let Ok(text) = String::from_utf8(h.content) else {
+            tracing::warn!(path = %h.path, "non-UTF-8 helper file not projected");
+            continue;
+        };
+        let path = format!("{HELPERS_ROOT}/{}", h.path);
+        manifest.push(json!({"path": path}));
+        helper_entries.push(json!({"path": path, "content": text, "exec": h.executable}));
+    }
+    if !helper_entries.is_empty()
+        && let Some(o) = render_inputs.as_object_mut()
+    {
+        o.insert(
+            "helpers".into(),
+            json!({"dir": HELPERS_ROOT, "count": helper_entries.len()}),
+        );
     }
     // (P5-GUIDE-7, C-654) The catalogue of the agent's available tools, and from it the family
     // index of the instruction file.
@@ -930,6 +1000,9 @@ pub async fn render(
     });
     pack(HomeSyncKind::Tools, tools, &mut parts);
     pack(HomeSyncKind::Apps, app_entries, &mut parts);
+    // (P6-TPL-6, C-1143) Between `apps` and `previews`, as the contract places the kind. Empty
+    // when the agent has no helper files (no part at all, like the other file kinds).
+    pack(HomeSyncKind::Helpers, helper_entries, &mut parts);
     // Always present when the instance runs previews (even with no shares, org-off, frozen or
     // not — FIX-042): the single entry replaces the supervisor's in-memory list as a whole, so a
     // pause/delete/off switch reaches it on the next sync. When the instance is off the part

@@ -20,9 +20,12 @@ platform's agent inside the agent's computer. It:
 
 1. Runs as PID 1 (uid 1000), reaps children, forwards SIGTERM to process groups.
    (FIX-114) Tokio reaps the children it spawned; a SIGCHLD/1 s loop reaps the zombie
-   children of PID 1 that are still there on the next scan (orphans reparented to it:
-   tool subprocesses of an aborted turn, `sh -c 'server &'`), so they cannot eat the
-   sandbox's pid budget; shutdown (the runner's `shutdown` frame or SIGTERM) sends
+   children of PID 1 that nobody owns (orphans reparented to it: tool subprocesses of
+   an aborted turn, `sh -c 'server &'`), so they cannot eat the sandbox's pid budget.
+   (FIX-265) Every child is started through `spawn::spawn`, which marks it as owned
+   for as long as its handle lives (clippy refuses tokio's own `spawn`); the loop
+   never waits for an owned child, however late its owner does, and reaps any other
+   zombie child once it has been one for 1 s of real time; shutdown (the runner's `shutdown` frame or SIGTERM) sends
    SIGTERM to every registered process group first.
 2. Reads `AURORA_BOOT`, makes the process non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`) so
    `/proc/<pid>/environ` is unreadable to the agent, and never passes the variable to a
@@ -39,6 +42,18 @@ platform's agent inside the agent's computer. It:
    in-flight cap (32; over it `tools_unavailable`) and a request-line bound (1 MiB).
 3. Writes boot `files` (`only_if_absent_or_sentinel` honoured: never overwrite a
    file lacking the `aurora-managed` sentinel), writes `/run/aurora/ca.pem`.
+   (D-517, SEC-174) Then, before anything of the agent's starts (a turn, a terminal, a process),
+   it bounds the cache of one-off tool runs, `/workspace/.cache/pixi`: it measures the apparent
+   size (`metadata.len()`, so sparse files count; a file with several names counted once) and the
+   entries, and stops as soon as it is over `TOOL_CACHE_MAX` (2 GiB, a constant, no setting) or
+   200,000 entries (a tree more than 64 folders deep, which cannot be measured, is over too). An
+   over-budget cache is renamed to `.cache/pixi.old-<last 8 characters of the boot id>`, which
+   the boot waits for, and deleted in the background, as are `pixi.old-*` leftovers of earlier
+   boots. Everything runs beneath the home's descriptor without following a link or opening
+   anything but a folder; a linked `.cache/pixi` is removed as a link, its target untouched,
+   and a linked `.cache` stays, with nothing behind it measured or deleted. The walk stops at a
+   mount boundary. An error is logged and skipped: it never fails a boot. Installed tools
+   (`/workspace/.pixi`) are never pruned.
 4. Starts the loopback proxies (the open proxy only with the `browser` capability, `11`).
 5. Dials the runner with the bootstrap token; on success stores the session
    credential for reconnects; sends `ready { harness_capabilities, version }`.
@@ -124,7 +139,9 @@ pub trait HarnessSession: Send {
     async fn steer(&mut self, input: SteerInput) -> Result<SteerAck, HarnessError>;   // only if capability; MUST refuse between turns
     async fn background_running_tool(&mut self) -> Result<SendNowResult, HarnessError>; // "moved" only when confirmed
     async fn abort(&mut self) -> Result<(), HarnessError>;
-    async fn release(self: Box<Self>) -> Result<(), HarnessError>; // let go without ending; a later start with the same ref resumes
+    // let go without ending; a later start with the same ref resumes. Ok only when nothing the
+    // session started is left running; after an error the session is kept and release is retried
+    async fn release(&mut self) -> Result<(), HarnessError>;
 }
 ```
 
@@ -134,6 +151,20 @@ pub trait HarnessSession: Send {
   follow-up id), thinking delta, activity line, tool started/finished,
   correction (retract/replace a streamed message), message joined, sent-now
   confirmation, session ref update, usage, `Done`, `Error{code, message}`.
+  (FIX-253, D-490) `HarnessSession::background_work()` reports the child's own
+  background commands that outlive the turn (claude-code: the model's `Bash`
+  calls with `run_in_background`, tracked while mapping); the supervisor lists
+  them at turn end as a `background` turn event (nothing happens unseen).
+  (FIX-265) **The list shrinks.** An entry is known by its tool-use id (never
+  by its command text) and leaves when the CLI says that its task ended:
+  `system/task_notification` or a `system/task_updated` with an ended status
+  (`completed`, `failed`, `killed`, `stopped`; `system/task_started` ties the
+  task id to the tool-use id). The call's own successful tool result only
+  acknowledges the launch; an error result removes the entry. Once a
+  conversation has reported background work, the supervisor reports the list
+  at every turn end, and during the idle watch whenever it changes — the empty
+  list too. A child reports none only once nothing it started is left; until
+  then a dead child's list stands.
 - **Steer** must refuse between turns (never queue for a future turn).
   Consumption is confirmed later by `message joined`; a steer that resolves but
   never joins before the turn ends is reported *missed* (the API promotes it).
@@ -141,7 +172,100 @@ pub trait HarnessSession: Send {
   channel presences, instruction inputs) while idle: the next message starts the
   session again with the same `resume_ref`, so conversation memory is kept and
   tools/instructions refresh together. A running turn is never interrupted for
-  this.
+  running. (FIX-253, D-490) The same release is what a Stop of a finished turn's
+  **Background activity** dispatches (`session.release`): the idle child is
+  killed and its background work dies with it.
+  (FIX-265) **Stop reaches orphans, and stopped means stopped (claude-code).**
+  Every harness child gets its own value of `AURORA_HARNESS_CHILD` in its
+  environment (the sandbox has no delegated cgroup). A kill takes every process
+  that is in the child's process group, carries that value
+  (`/proc/<pid>/environ`) or descends from such a process, whatever its parent
+  is now, each signalled through a pidfd (where the kernel has them) and only
+  while its pid still has the start time the scan saw; the supervisor itself is
+  never signalled: HUP to the group, up to 2 s of grace, then KILL, repeated
+  until two scans in a row find nothing. The whole end has one deadline of
+  7 s, and only a scan that began after it and still finds a process fails the
+  end; (FIX-258) the scans that confirm a tree that emptied just before it may
+  run up to 500 ms past it. Scans run on a blocking thread and read at most
+  128 KiB of a process's environment. A scan that was given up runs on, so the
+  group is signalled only while a process the scan saw in it is, right then,
+  still that process and still in it (the child may have been waited for and
+  its number taken again). Only after that does `release` succeed and
+  `session.released { ok: true }` leave. One release request waits at most
+  4 s (`release_deadline`) for all the conversation's sessions together, which
+  are released at once; what is not released by then goes on in its own task,
+  the answer is `ok: false`, and the next `session.release` goes on with it (a
+  failed one is tried again). A changed tool list releases every idle session
+  under one such deadline, and (FIX-258) starts all the releases before it
+  waits for any, so a slow one does not fail the others. While an unreleased
+  session exists, a newer session's empty background list is not reported. A
+  supervisor that is not PID 1 makes itself the child subreaper, so orphans are
+  still reaped.
+  **Telling the API later.** The API re-sends the `session.release` of a Stop
+  every 30 s until it gets `ok: true`. (FIX-258) A release nobody pressed Stop
+  for is not re-sent, so the supervisor also says
+  `session.released { ok: true }` unasked: once for a conversation that had a
+  session not released within the deadline (an `ok: false` answer, or a
+  replaced or purged session), as soon as every such release has ended well,
+  no turn of the conversation runs, and its live session, if it has one, lists
+  no background work and has no child that is still ending. It looks every
+  250 ms. A release that **failed** is not acknowledged this way: only a later
+  `session.release` tries it again. A release that was put off because a turn
+  was running ended nothing and is not acknowledged either. A Stop's re-sent
+  request after the late acknowledgement is answered `ok: true` again, which
+  the API takes as a duplicate.
+  **Known edges** (accepted): a session whose release did not finish in time is
+  not put back, so the next turn starts a fresh child while the old processes
+  may still be ending (the new child has its own group and tag, so the old end
+  does not touch it); and dropping a child handle that was never waited for (an
+  end that failed with nobody left to ask) drops the reaper's ownership mark
+  while tokio still reaps that child in the background. Whichever waits first
+  collects it and the other finds no child; only a pid reused between the two
+  could lose a new child's exit status. **Limit:** a process
+  that left the group and the parent tree **and** dropped the variable
+  (`env -i`, an overwritten environment, a process that hides its environment,
+  like `ssh-agent`, or one whose environment holds the variable only past the
+  first 128 KiB) is not found; the end of the sandbox ends it.
+- (FIX-253, part B) **The idle reader.** After a turn that leaves background
+  work, the supervisor starts the session's idle reader
+  (`HarnessSession::start_idle_reader`): while the work lasts, the adapter
+  keeps reading the idle child's stdout — the turn is over, so its stream is
+  otherwise unread — and keeps what it maps for
+  `HarnessSession::take_idle_events`. The turn's stream and the watch are one
+  receiver behind a mutex, and the turn's message is written only once it
+  holds that mutex: every line is read by exactly one of them, so a following
+  turn takes the stream back with nothing lost and nothing duplicated (the
+  reader re-checks the running flag every 100 ms tick and wakes on the turn's
+  notify). The watch ends when the background work is gone, no run of the
+  child is open and the child has been silent for 10 s (FIX-265: a command's
+  end is followed by the child's own run about it), when the child dies, or
+  when 30 minutes have passed since it began (`IDLE_WATCH`; a longer watch is
+  the next turn's business — the supervisor restarts it after every turn of a
+  child that has started background work); it keeps at most 256 events for the
+  next drain. The
+  supervisor drains on the harvest tick and reports what it got as
+  `turn.idle.events` anchored on the turn that ended (`16 §W5`). The reader
+  forwards text, tool calls and each idle run's usage (the usage of its
+  `result`, in a turn's shape; the per-message reports of the stream are
+  dropped, and usage is never dropped by the buffer bound); a `result` of an
+  idle run ends nothing. The API adds that usage to the usage ledger by the
+  same trust rule as a turn's (tokens only, no turn and no seconds, once per
+  event). In a peer task's conversation whose message budget is used up it
+  records nothing more and says so once. **Only the recording stops: the idle
+  work itself is not stopped by a budget** (stopping it by a token budget
+  needs usage limits, which do not exist yet).
+  The API records them only against the conversation's latest finished turn
+  run on the current boot, at most 500 entries per such turn and 2,000 per
+  conversation; beyond that one notice says more activity was not recorded and
+  nothing further is added (the supervisor keeps reading the child's stream, so
+  a following turn never finds stale lines).
+- (FIX-253, part B) **Governance of idle work does not widen with the reader.**
+  The idle child's own harness tools (e.g. `Bash`) run in its sandbox — the
+  same rights the turn had; they are what the reader now makes visible. The
+  platform tools go through the tools socket, and with no turn open the API
+  refuses every call `no_active_turn` (`10`): an idle child cannot raise an
+  approval, can never bypass one, and cannot spend a grant while nobody is
+  watching. The reader only records; it never answers the child.
 
 A **conformance suite** (`tests/conformance/harness`) runs against every adapter:
 terminal-event guarantee, abort, resume, steer refusal between turns, missed
@@ -748,6 +872,30 @@ adapter changes. Harness-level tool-failure counters
 (`TOOL_CONSECUTIVE_FAILURES`) apply to platform tools only and do not see it. Resuming is a new
 turn, so no harness needs a "suspend" capability and none is added to the adapter contract.
 
+## Skill use
+
+(P5-SKILLS-1, D-505, C-1175.) Each adapter names the skill a tool call loads in
+`HarnessEvent::ToolStarted.skill` (`tool.started.skill`, `16`); only the folder name leaves the
+supervisor. `adapters::skill_use` is the one rule: the harness's own skill tool (its argument), a
+file-read tool whose path is `<name>/SKILL.md` directly under the harness's skills folder
+(`/workspace/…`, `~/…`, `$HOME/…`, `$SKILLS_DIR/…` or relative to the home folder; a skills folder
+inside another directory, such as a cloned repository, is not the agent's), or a shell command one of
+whose simple commands only reads files (`cat`, `head`, `tail`, `sed` without `-i`, `less`, `bat`,
+`nl`) and reads such a path.
+
+| Adapter | Own skill tool | Read tool | Shell read |
+|---|---|---|---|
+| `claude-code` | `Skill` (`skill`) | `Read` | `Bash` |
+| `codex` | none | none | `command_execution` (how Codex reads a skill) |
+| `pi` | none | `read` | `bash` |
+| `goose` | not recognised | `developer__text_editor` `view` | `shell` / `developer__shell` |
+| `opencode` | `skill` (`name`) | `read` | `bash` |
+
+Not visible, so not counted: a load the harness does inside itself without a tool call in its stream
+(a harness that puts a skill's text into the prompt by itself), goose's skill extension tools if a
+version has them (none in the recorded fixtures), a script or other program that reads the file, and
+a read through a pipeline or variable the rule cannot see. `skill_get` is counted by the API itself.
+
 ## Platform tools
 
 ### Path
@@ -795,7 +943,9 @@ instruction files change (C-654).
   authenticated facts (runner-stamped sandbox → agent; API-validated turn ∈
   agent's active turns).
 - Results are bounded (≤ 64 KiB serialized; larger results are truncated with
-  a note).
+  a note). `skill_get` cuts its one long text itself (D-513): the result stays JSON,
+  with `truncated: true` and a `note` naming the whole file under `$SKILLS_DIR`.
+  `skill_list` folds long descriptions to the skill index's size (`SKILL_INDEX_SHARE`).
 - Bridge ⇄ supervisor socket protocol (spec fix S-09): newline-delimited JSON.
   Requests `{ "id": u64, "session": string, "method": "list" }` or
   `{ "id", "session", "method": "call", "tool": string, "arguments": object }`;
@@ -854,6 +1004,8 @@ The home (`/workspace`) holds:
    paths the harness declares, `.aurora/` (tool catalogue cache, inbox
    attachments), (phase 5, P5-GUIDE-2) `.aurora/apps/<app_id>/` (the files Aurora writes for each
    connected app: `app.md`, `tools.md`, `api.json`, 0444 in 0555 directories; `24 §5`, `§7`);
+   (phase 6, P6-TPL-6, C-1143) `.aurora/helpers/<path>` (a template's helper files, read-only to
+   the agent: files `0555` when executable, else `0444`, in `0555` directories);
    (P5-APPSKILL-2, C-1134) the app skills of the agent are ordinary entries of the `skills`
    projection (lowest tier, `0555` for a script, else `0444`).
    (P5-SKILLDIR, D-454, C-1140) The skills folder is exported as `SKILLS_DIR`
@@ -861,6 +1013,20 @@ The home (`/workspace`) holds:
    processes, terminal shells and SSH execs (`§Process manager`, `§Terminal`, `§SSH channels`);
    the projection itself is unchanged.
 3. **Ephemeral** `/run/aurora`: CA, tools socket, boot-time stubs outside home.
+
+**Instruction files: the *Adding tools* section (D-517).** Where the sandbox has pixi
+(`/usr/local/bin/pixi` is an executable file, looked at once when the supervisor starts, like the
+`aurora-agent` wrapper), the rendered instructions carry a section **Adding tools**, before
+*Machine*; an older or custom image without it says nothing, and the rest of the file is the same
+byte for byte. It says: there is no root and no system package manager, and tools can be added if
+the network allows it (pixi fails where the gateway does not allow `conda.anaconda.org`, which no
+default does); run a tool once with
+`pixi exec --spec <package> -- <command>` (downloaded the first time, cached for a while);
+`pixi global install <package>` only for a tool that will be needed again in later sessions
+(installed tools stay on `PATH` and use the home's disk; `pixi global uninstall`); package names
+are conda-forge's, found with `pixi search '*<word>*'`; and `uvx` /
+`uv tool install`, `npx` / `npm install -g` and `gem install` for Python, Node.js and Ruby tools.
+The text is pinned by a golden test.
 
 ### Sync protocol
 
@@ -873,7 +1039,9 @@ The home (`/workspace`) holds:
   (preamble data, brief, capability fragment inputs: apps with snippets and
   docs links, presences, peers, memory language, (P6-MEMLOCK, C-1151) `memory_locked` when the
   agent holds at least one locked memory, schedules summary, timezone),
-  `tools` (catalogue), (phase 5, P5-GUIDE-2) `apps` (the app folders' generated files, below), (phase 4, P4-PRV-1) `previews` (the active preview shares, held in memory only, `§Previews`), `manifest` (the complete list of managed paths), `final`.
+  `tools` (catalogue), (phase 5, P5-GUIDE-2) `apps` (the app folders' generated files, below),
+  (phase 6, P6-TPL-6, C-1143) `helpers` (the agent's template helper files, below, between `apps`
+  and `previews`), (phase 4, P4-PRV-1) `previews` (the active preview shares, held in memory only, `§Previews`), `manifest` (the complete list of managed paths), `final`.
 - (phase 5, P5-GUIDE-2, D-171, SEC-117, `24 §7`) **`apps` parts** carry file entries
   `{ path, content }` (the entry shape of `skills`) for `.aurora/apps/<app_id>/<file>`: the
   files the API renders per connected app (`app.md`, `tools.md`, and from P5-GUIDE-6
@@ -889,10 +1057,104 @@ The home (`/workspace`) holds:
   supervisor that gets no `guide_path` (an older API) renders as before. A sync that changes
   only files under `.aurora/apps/` leaves the instruction files byte-identical and therefore
   releases no idle session.
+- (phase 6, P6-TPL-6, C-1143) **`helpers` parts** carry file entries in the shape of `skills`
+  (`{ path, content, exec? }`) for `.aurora/helpers/<path>`: the template helper files stored
+  with the agent (`agent_helper_files`, written only by the API's template create/update and
+  the remove route — no agent tool exists). `.aurora/helpers/` is a **managed root**: an entry
+  is accepted only below it, with the C-1141 helper path rules (at most 4 segments below the
+  root, no `..`, no hidden or empty segment); a refused entry is a warning, never a write
+  elsewhere. Files are installed `0555` when executable and `0444` otherwise, in `0555`
+  directories, and the root is pruned to the manifest at commit, so a removed helper
+  disappears. When the agent has any, `render_inputs` carries
+  `helpers: { dir: ".aurora/helpers", count }` and the capability fragment says: "Helper files
+  from your template are in `.aurora/helpers/` (read-only). Run or read them from there." A
+  sync that changes only helper files leaves the instruction files byte-identical when the
+  count is unchanged. An older supervisor skips the kind, which only means no helper files; an
+  older API sends no part and no fragment, and the supervisor renders as before.
 - The supervisor applies each part idempotently without buffering; only the
   **final** part prunes managed roots to the manifest, re-renders instruction
   files, and acks `home.synced { generation }`. A crash mid-generation leaves
   stale bytes and no ack; the next boot starts at generation 0 with a full sync.
+  A supervisor process commits only a generation it staged itself, from part 0
+  with no part missing (a replayed part is fine). What the staging needs to
+  remember, the locked memories among it, is held by that process and never read
+  back from the home, which the agent can write. Any other part is refused, the
+  generation is not acked, and the API sends it again from part 0. Every part of
+  a generation counts, the `previews` part too, which writes nothing to the home.
+- (FIX-294, SEC-171) The staging area is in the agent's home, so only what the
+  API sent is installed. The supervisor keeps in memory, for the generation being
+  staged, the SHA-256 and executable bit of every staged file (by destination)
+  and the SHA-256 of each merged document (`render_inputs.json`, `tools.json`,
+  `manifest.json`), never their content. A merged document is checked before the
+  next part is merged into it. The commit checks the whole staging area before it
+  touches anything installed (every entry present with its bytes, nothing else
+  there), and writes each file from the same buffer it checked; the instruction
+  files are rendered from the checked bytes, not from the installed
+  `render_inputs.json`. A difference makes the generation incomplete: the
+  installed one stays, there is no ack, and the API sends the whole generation
+  again when its sync lease lapses. A file that changes while the commit runs is
+  not written and the commit stops there, so the home can hold files of both
+  generations (each as sent) until the resend. A commit that stops for any reason
+  after its first check locks the managed trees again, and the harvest protects
+  the memories as they were installed, a newly locked one included.
+- (FIX-297, SEC-173) The supervisor may run as root while the agent owns the
+  home, so nothing it writes or removes under `.aurora/` (the staging area, the
+  `.aurora` documents, the app and helper roots, `pg/`, `links.json`,
+  `servers.json`, `inbox/`, `terminal/` with its owner and mode, and
+  `harness/`) is reached by a joined path. Links on the way are removed (from
+  the parent's descriptor, never followed), every folder is opened from its
+  parent's descriptor with no-follow, and files are created, renamed and removed
+  relative to those descriptors. A link at `.aurora` before part 0 is removed
+  and the generation installs into a real `.aurora`; one planted while a
+  generation is staged loses the staged files, so the generation is refused and
+  sent again. Nothing is read back from the home to decide anything: the
+  database relay, the bridge's core-only mode and the catalogue digest come from
+  the bytes this process installed (a generation without render inputs renders
+  the last ones again). The digest is empty until the process has committed a
+  generation. The one read of an earlier process's `render_inputs.json`, at
+  boot, is bounded and follows no link; a link, a FIFO or a larger file counts
+  as none (no databases). The other reads of files in the home (memory harvest,
+  tool catalogue, outbound files, boot files kept unless managed) follow no link
+  in the last component and never wait on a FIFO; what is not a regular file is
+  not opened at all. The same descriptor rule covers what the supervisor lists,
+  writes and removes elsewhere in the home (the Claude Code and Codex session
+  purges, Codex's `config.toml`, the fake harness's markers, boot files) and
+  `/run/aurora/harness.env`, whose folder the agent can write. A boot file is
+  replaced by a temp file and a rename, never opened for writing, and keeps the
+  owner of the file it replaces (a regular file with one name); a folder linked
+  to another folder of the home is resolved first and stays a link.
+  Restoring a locked memory changes the mode only of a file that is the agent's
+  and has one name; any other is replaced. The harvest uploads only such a file
+  too (a hard link may be a file only the supervisor can read); the agent is
+  told once about one it leaves. The tools socket's mode is set without
+  following its name, and only on a socket the supervisor's uid owns.
+- (FIX-258) The skills and helpers roots are pruned **before** the staged files
+  are installed, so a path may turn from a file into a folder, or back, between
+  two generations. A skill file the home cannot hold (a file where a folder is
+  needed or the reverse, a name too long) is skipped with a warning in the
+  sandbox log, like a helper; the rest of the generation is installed and acked.
+  The previous version of a skipped skill or helper file is removed, so the
+  file is missing, never stale beside the new rest. No report tells the API, so the skill is simply incomplete in the
+  sandbox.
+  Any other error on a skill file (a full disk) still fails the generation.
+- (FIX-292) A skill file that isn't UTF-8 travels in the `skills` part as
+  `{ path, content: null, content_base64, exec }` (standard base64 with
+  padding). The supervisor writes the decoded bytes exactly, with the same modes
+  as a text file. One that does not decode is skipped like a file the home
+  cannot hold. Only the `skills` part may be binary: such an entry in `memory`,
+  `apps` or `helpers` is refused. Skill files are never harvested, text or not.
+  A supervisor that predates the field refuses the entry (its `content` is
+  null), so the file is missing there, never written wrong. Each entry fits a
+  part: the API refuses such a file over `SKILL_BINARY_FILE_MAX` when it is
+  written (`02 §Limits`). One stored before that limit and over it is left out
+  of the sync with an error in the API's log.
+- (FIX-258) Folder modes under the managed roots, and the file modes of a
+  locked tree, are set on descriptors opened from the parent's descriptor
+  without following links, from the home down. The lock changes the mode of a
+  file only when it has one name and the agent's uid owns it; any other keeps
+  its mode, with a warning if it differs. An installed file's folders are
+  made and opened the same way, and its temp file and rename are relative to
+  them.
 - Paths outside managed roots are refused (warning), although traversal is
   already unrepresentable on the wire.
 - Desired generation = `agents.home_sync_generation` + workspace generation +
@@ -1040,9 +1302,12 @@ file is logged and does not fail the sync. The sandbox image ships the `psql` cl
   sweep has no exception, which is why the name has no prefix) — the shell has
   exactly the privilege a `process_start` command already has, in a PTY.
 - **`PATH` and interactive defaults (FIX-138).** One `PATH` for both shells, a turn and the
-  terminal: `/workspace/.local/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin` (the image's
-  `ENV PATH`, `/etc/profile.d/aurora.sh` for bash login shells, `/etc/zsh/zshenv` for zsh, the PTY
-  spawn's environment and the supervisor's spawn default `spawn::IMAGE_PATH`). `/opt/aurora/bin`
+  terminal: `/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin`
+  (the image's `ENV PATH`, `/etc/profile.d/aurora.sh` for bash login shells, `/etc/zshenv` for zsh,
+  the PTY spawn's environment and the supervisor's spawn default `spawn::IMAGE_PATH`; the second
+  entry holds the executables of installed gems, under the image's `GEM_HOME`, and the third those
+  of `pixi global install`, under `PIXI_HOME` (D-517); every child inherits `GEM_HOME`,
+  `PIXI_HOME` and `PIXI_CACHE_DIR`, `11 §Sandbox image`). `/opt/aurora/bin`
   is the directory of the `claude` and `codex` wrappers (below). System-wide **interactive** defaults (aliases `ls`,
   `ll`, `la`, `l`, `grep`, colours, a prompt `user@<agent handle>:cwd`, history size and
   de-duplication, zsh `compinit`) live only in the image's system files — `/etc/profile.d/aurora.sh`
@@ -1227,6 +1492,11 @@ treats both identically.
 (tool catalogue cache, inbox attachments, home projection state), size ≤
 `ATTACH_OUT_FILE_MAX`, then uploads in `file.part` chunks (≤ 144 KiB (S-06)) with a
 final `file.commit`; the API enforces per-turn and per-conversation caps.
+(FIX-297, SEC-173) It opens the file along the resolved path from the home's
+descriptor, and sends it only when the open file is the agent uid's. When the
+supervisor runs as another uid (root mode) the file must also have one name (no
+other hard link), since the supervisor reads more than the agent may; with one
+uid, hard links are sent. The tool's error tells the agent to send a copy.
 
 ## Logging
 

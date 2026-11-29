@@ -1,5 +1,5 @@
 use super::dto::*;
-use super::{bindings, integrations, links, presences, reach};
+use super::{bindings, doorbell, integrations, links, presences, reach};
 use crate::app::AppState;
 use crate::http::auth::{Caller, SessionCaller};
 use crate::http::error::ErrorEnvelope;
@@ -8,7 +8,7 @@ use crate::http::pagination::{Page, PageParams};
 use aurora_core::ApiError;
 use axum::body::Bytes;
 use axum::extract::State;
-use http::StatusCode;
+use http::{HeaderName, StatusCode, header};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -16,6 +16,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_integrations, create_integration))
         .routes(routes!(probe_integration))
+        .routes(routes!(regenerate_doorbell_secret))
         .routes(routes!(
             get_integration,
             patch_integration,
@@ -27,6 +28,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(presence_options))
         .routes(routes!(detach_presence))
         .routes(routes!(reattach_presence))
+        .routes(routes!(probe_presence))
+        .routes(routes!(patch_presence))
         .routes(routes!(list_bindings, create_binding))
         .routes(routes!(my_integration_spaces))
         .routes(routes!(patch_binding, delete_binding))
@@ -60,12 +63,13 @@ async fn list_integrations(
 }
 
 /// Create an integration: credentials are sealed and validated synchronously by the connector
-/// (C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
+/// (C-33). `doorbell` is the platform webhook to set up (shown only here), or null.
+/// 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
 #[utoipa::path(post, path = "/orgs/{org}/channel-integrations", operation_id = "createChannelIntegration",
     tag = "channels",
     params(("org" = Uuid, Path, description = "Organization id")),
     request_body = CreateIntegrationRequest,
-    responses((status = 201, body = ChannelIntegration), (status = 403, body = ErrorEnvelope),
+    responses((status = 201, body = CreatedChannelIntegration), (status = 403, body = ErrorEnvelope),
         (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
         (status = 422, body = ErrorEnvelope), (status = 502, body = ErrorEnvelope),
         (status = 503, body = ErrorEnvelope)),
@@ -75,11 +79,39 @@ async fn create_integration(
     State(s): State<AppState>,
     Path(org): Path<Uuid>,
     Json(req): Json<CreateIntegrationRequest>,
-) -> Result<(StatusCode, Json<ChannelIntegration>), ApiError> {
+) -> Result<
+    (
+        StatusCode,
+        [(HeaderName, &'static str); 1],
+        Json<CreatedChannelIntegration>,
+    ),
+    ApiError,
+> {
     Ok((
         StatusCode::CREATED,
+        NO_STORE,
         Json(integrations::create(&s, &c, org, req).await?),
     ))
+}
+
+/// A shown-once secret is never kept by a cache.
+const NO_STORE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+
+/// Make a new doorbell secret (org owner/admin). The old one stops being served at once; the
+/// answer is the only read of the new one. 422 `doorbell_unsupported`.
+#[utoipa::path(post, path = "/channel-integrations/{id}/doorbell-secret",
+    operation_id = "regenerateChannelIntegrationDoorbellSecret", tag = "channels",
+    params(("id" = Uuid, Path, description = "Integration id")),
+    responses((status = 200, body = Doorbell), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn regenerate_doorbell_secret(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<([(HeaderName, &'static str); 1], Json<Doorbell>), ApiError> {
+    Ok((NO_STORE, Json(doorbell::regenerate(&s, &c, id).await?)))
 }
 
 /// Probe credentials before creating an integration (C-711): returns the choices a connector
@@ -241,7 +273,8 @@ async fn presence_options(
 #[utoipa::path(post, path = "/agents/{agent}/presences", operation_id = "attachAgentPresence", tag = "channels",
     params(("agent" = Uuid, Path, description = "Agent id")),
     request_body = AttachPresenceRequest,
-    responses((status = 201, body = Presence), (status = 404, body = ErrorEnvelope),
+    responses((status = 201, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope),
         (status = 409, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
         (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
@@ -275,7 +308,8 @@ async fn detach_presence(
 #[utoipa::path(post, path = "/presences/{id}/reattach", operation_id = "reattachPresence", tag = "channels",
     params(("id" = Uuid, Path, description = "Presence id")),
     request_body(content = ReattachRequest, description = "Optional"),
-    responses((status = 200, body = Presence), (status = 404, body = ErrorEnvelope),
+    responses((status = 200, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope),
         (status = 422, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn reattach_presence(
@@ -292,6 +326,40 @@ async fn reattach_presence(
         })?
     };
     Ok(Json(presences::reattach(&s, &c, id, req.fields).await?))
+}
+
+/// The account a token reads, before the agent's own account is attached (C-1185; `can_own`).
+/// Stores nothing and never echoes the token.
+#[utoipa::path(post, path = "/agents/{agent}/presences:probe", operation_id = "probeAgentPresence", tag = "channels",
+    params(("agent" = Uuid, Path, description = "Agent id")),
+    request_body = ProbePresenceRequest,
+    responses((status = 200, body = PresenceProbe), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
+        (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn probe_presence(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(agent): Path<Uuid>,
+    Json(req): Json<ProbePresenceRequest>,
+) -> Result<Json<PresenceProbe>, ApiError> {
+    Ok(Json(presences::probe(&s, &c, agent, req).await?))
+}
+
+/// Change a connection-backed presence's settings (the attach rule).
+#[utoipa::path(patch, path = "/presences/{id}", operation_id = "patchPresence", tag = "channels",
+    params(("id" = Uuid, Path, description = "Presence id")),
+    request_body = PatchPresenceRequest,
+    responses((status = 200, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn patch_presence(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<PatchPresenceRequest>,
+) -> Result<Json<Presence>, ApiError> {
+    Ok(Json(presences::patch(&s, &c, id, req).await?))
 }
 
 // --------------------------------------------------------------------- bindings

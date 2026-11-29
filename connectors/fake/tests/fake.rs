@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aurora_channels::{Block, ButtonItem, ButtonStyle, Card, Content};
+use aurora_connector_fake::platform::FakeItem;
 use aurora_connector_fake::{FakeConnector, control};
 use aurora_connector_sdk::{Connector, RetryPolicy, RuntimeConfig};
 use aurora_protocol::connector::*;
@@ -145,6 +146,93 @@ async fn maybe_sent_reclaim_does_not_duplicate() -> R {
     let second = f.execute(again).await;
     assert_eq!(posted(&f).len(), 1);
     assert_eq!(first.data, second.data);
+    Ok(())
+}
+
+/// A "Working…" comment that answers a restricted comment is restricted the same way, and keeps
+/// that restriction when it is edited into the answer.
+#[tokio::test]
+async fn a_restricted_comments_placeholder_keeps_its_visibility_as_the_answer() -> R {
+    let f = FakeConnector::open_spaces(&["edits", "history", "presence_dedicated"]);
+    seed(&f);
+    let restricted = json!({"type": "role", "value": "Developers"});
+    {
+        let mut p = f.platform.lock().unwrap_or_else(|e| e.into_inner());
+        p.put_item(
+            FakeItem {
+                reference: "C1#1".into(),
+                space_ref: "C1".into(),
+                kind: "issue".into(),
+                title: "t".into(),
+                url: "https://tracker.test/C1/1".into(),
+            },
+            "U1",
+            "description",
+        );
+        let mut comment = p.messages[0].clone();
+        comment.message_ref = "n1".into();
+        comment.visibility = Some(restricted.clone());
+        p.messages.push(comment);
+    }
+    let placeholder = f
+        .execute(op(
+            "message.post",
+            json!({
+                "target": {"space_ref": "C1", "thread_ref": "C1#1"}, "sender": "shared",
+                "content": {"text": "Working…"}, "op_marker": "m1", "reply_to": "n1",
+                "mention_speaker": {"handle": "@u1"}
+            }),
+        ))
+        .await;
+    assert_eq!(placeholder.outcome, Outcome::Ok, "{placeholder:?}");
+    let reference = placeholder.data.ok_or("no data")?["message_ref"].clone();
+    let edited = f
+        .execute(op(
+            "message.update",
+            json!({"space_ref": "C1", "message_ref": reference, "sender": "shared",
+                   "content": {"text": "the answer"}}),
+        ))
+        .await;
+    assert_eq!(edited.outcome, Outcome::Ok, "{edited:?}");
+    let all = posted(&f);
+    let answer = all.last().ok_or("no answer")?;
+    assert!(answer.text.contains("the answer"), "{}", answer.text);
+    assert_eq!(answer.visibility, Some(restricted));
+    // A question that is gone takes no answer: nothing can say who may see one.
+    f.platform
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .find("n1")
+        .ok_or("no comment")?
+        .deleted = true;
+    let before = posted(&f).len();
+    let orphan = f
+        .execute(op(
+            "message.post",
+            json!({
+                "target": {"space_ref": "C1", "thread_ref": "C1#1"}, "sender": "shared",
+                "content": {"text": "the answer"}, "op_marker": "m3", "reply_to": "n1"
+            }),
+        ))
+        .await;
+    assert_eq!(
+        orphan.error.map(|e| e.code),
+        Some(ErrorCode::Invalid),
+        "a reply to a deleted comment is refused"
+    );
+    assert_eq!(posted(&f).len(), before);
+    // An answer to an unrestricted message is unrestricted.
+    let open = f
+        .execute(op(
+            "message.post",
+            json!({
+                "target": {"space_ref": "C1", "thread_ref": "C1#1"}, "sender": "shared",
+                "content": {"text": "hello"}, "op_marker": "m2", "reply_to": "C1#1"
+            }),
+        ))
+        .await;
+    assert_eq!(open.outcome, Outcome::Ok);
+    assert_eq!(posted(&f).last().ok_or("no post")?.visibility, None);
     Ok(())
 }
 

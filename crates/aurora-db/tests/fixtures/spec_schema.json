@@ -68,6 +68,14 @@
       "turn_id",
       "workspace_id"
     ],
+    "agent_helper_files": [
+      "agent_id",
+      "content",
+      "executable",
+      "path",
+      "sha256",
+      "size"
+    ],
     "agent_links": [
       "agent_a_id",
       "agent_b_id",
@@ -78,6 +86,18 @@
       "policy_a",
       "policy_b",
       "revision"
+    ],
+    "agent_skills_off": [
+      "agent_id",
+      "set_at",
+      "set_by",
+      "skill_id"
+    ],
+    "agent_template_parts": [
+      "agent_id",
+      "content_sha256",
+      "key",
+      "kind"
     ],
     "agent_template_sources": [
       "check_failed_at",
@@ -101,6 +121,11 @@
       "token_updated_at",
       "update_interval",
       "url"
+    ],
+    "agent_template_update_notices": [
+      "template_id",
+      "version",
+      "workspace_id"
     ],
     "agent_template_versions": [
       "agent_template_id",
@@ -166,6 +191,10 @@
       "proactive_messaging",
       "resource_overrides",
       "subagent_model",
+      "template_id",
+      "template_inputs",
+      "template_name",
+      "template_version",
       "workspace_id"
     ],
     "api_keys": [
@@ -215,6 +244,12 @@
       "status",
       "status_reason",
       "tenant_host",
+      "token_expires_at",
+      "token_expiry_notified_for",
+      "token_renewal",
+      "token_renewal_reason",
+      "token_unsaved_at",
+      "token_unsaved_notified_at",
       "workspace_id"
     ],
     "app_instances": [
@@ -454,6 +489,8 @@
     ],
     "channel_presences": [
       "agent_id",
+      "attached_at",
+      "connection_id",
       "credentials_ref",
       "credentials_version",
       "handle",
@@ -461,6 +498,7 @@
       "integration_id",
       "mode",
       "platform_user_ref",
+      "setup",
       "status",
       "status_reason"
     ],
@@ -724,6 +762,10 @@
       "winner_app_id",
       "winner_package_id"
     ],
+    "idle_usage_events": [
+      "n",
+      "turn_id"
+    ],
     "instance_placement": [
       "default_org_id",
       "default_org_role",
@@ -773,11 +815,16 @@
       "user_id"
     ],
     "memories": [
+      "added_by",
       "agent_id",
+      "changed_by",
       "content",
       "description",
       "id",
       "key",
+      "last_used_at",
+      "last_used_conversation_id",
+      "last_used_marks",
       "locked",
       "locked_at",
       "locked_by",
@@ -785,6 +832,7 @@
       "title"
     ],
     "memory_revisions": [
+      "author_api_key_id",
       "author_kind",
       "author_label",
       "author_user_id",
@@ -813,7 +861,6 @@
       "workspace_id"
     ],
     "org_disabled_agent_templates": [
-      "created_at",
       "disabled_by",
       "org_id",
       "template_id"
@@ -850,6 +897,12 @@
       "settings",
       "slug"
     ],
+    "peer_held_wakes": [
+      "about_task",
+      "source",
+      "task_id",
+      "text"
+    ],
     "peer_tasks": [
       "expires_at",
       "from_agent_id",
@@ -862,7 +915,8 @@
       "requester_user_id",
       "status",
       "task_conversation_id",
-      "to_agent_id"
+      "to_agent_id",
+      "wakes_used"
     ],
     "plugin_blobs": [
       "content",
@@ -1186,6 +1240,7 @@
       "disabled_by",
       "disabled_reason",
       "enabled",
+      "ends_at",
       "fire_lease_until",
       "gate_command",
       "gate_description",
@@ -1283,6 +1338,7 @@
       "check_requested_at",
       "connection_id",
       "created_by_user_id",
+      "default_branch",
       "head_epoch",
       "id",
       "label",
@@ -1297,6 +1353,9 @@
       "refresh_failures",
       "refresh_lease_until",
       "repo",
+      "skills_offered",
+      "skills_unavailable",
+      "source_epoch",
       "status",
       "token_ref",
       "token_updated_at",
@@ -1323,8 +1382,16 @@
       "library_id",
       "proposed",
       "reason",
+      "reason_code",
       "skill_id",
       "status"
+    ],
+    "skill_uses": [
+      "agent_id",
+      "at",
+      "conversation_id",
+      "skill_id",
+      "turn_id"
     ],
     "skills": [
       "agent_id",
@@ -1344,6 +1411,7 @@
       "library_repo",
       "name",
       "org_id",
+      "title",
       "workspace_id"
     ],
     "space_bindings": [
@@ -1437,6 +1505,7 @@
     "thread_links": [
       "agent_id",
       "conversation_id",
+      "history_after",
       "id",
       "integration_id",
       "kind",
@@ -1501,6 +1570,7 @@
       "error_message",
       "finished_at",
       "id",
+      "idle_usage_n",
       "last_event_n",
       "last_progress_at",
       "model_basis",
@@ -1547,7 +1617,8 @@
       "id",
       "provider_id",
       "subject",
-      "user_id"
+      "user_id",
+      "username"
     ],
     "user_idp_roles": [
       "claim_values",
@@ -1657,6 +1728,18 @@
       "user_id",
       "workspace_id"
     ],
+    "workspace_emergency_access": [
+      "end_reason",
+      "ended_at",
+      "ended_by",
+      "expires_at",
+      "id",
+      "opened_at",
+      "org_id",
+      "reason",
+      "user_id",
+      "workspace_id"
+    ],
     "workspace_pending_access": [
       "email_normalized",
       "expires_at",
@@ -1752,6 +1835,14 @@
       "turn_id": "uuid null",
       "workspace_id": "uuid"
     },
+    "agent_helper_files": {
+      "agent_id": "uuid not null",
+      "content": "bytea not null",
+      "executable": "boolean not null",
+      "path": "text not null",
+      "sha256": "text not null",
+      "size": "integer not null"
+    },
     "agent_links": {
       "agent_a_id": "uuid",
       "agent_b_id": "uuid",
@@ -1762,6 +1853,18 @@
       "policy_a": "text",
       "policy_b": "text",
       "revision": "bigint not null"
+    },
+    "agent_skills_off": {
+      "agent_id": "uuid",
+      "set_at": "timestamptz not null",
+      "set_by": "uuid null",
+      "skill_id": "uuid"
+    },
+    "agent_template_parts": {
+      "agent_id": "uuid not null",
+      "content_sha256": "text not null",
+      "key": "text not null",
+      "kind": "text not null"
     },
     "agent_template_sources": {
       "check_failed_at": "timestamptz null",
@@ -1785,6 +1888,11 @@
       "token_updated_at": "timestamptz null",
       "update_interval": "text not null",
       "url": "text not null"
+    },
+    "agent_template_update_notices": {
+      "template_id": "text not null",
+      "version": "text not null",
+      "workspace_id": "uuid not null"
     },
     "agent_template_versions": {
       "agent_template_id": "uuid not null",
@@ -1850,6 +1958,10 @@
       "proactive_messaging": "text",
       "resource_overrides": "jsonb null",
       "subagent_model": "text not null",
+      "template_id": "text null",
+      "template_inputs": "jsonb null",
+      "template_name": "text null",
+      "template_version": "text null",
       "workspace_id": "uuid"
     },
     "api_keys": {
@@ -1899,6 +2011,12 @@
       "status": "text",
       "status_reason": "text null",
       "tenant_host": "text null",
+      "token_expires_at": "timestamptz null",
+      "token_expiry_notified_for": "timestamptz null",
+      "token_renewal": "text null",
+      "token_renewal_reason": "text null",
+      "token_unsaved_at": "timestamptz null",
+      "token_unsaved_notified_at": "timestamptz null",
       "workspace_id": "uuid null"
     },
     "app_instances": {
@@ -2138,6 +2256,8 @@
     },
     "channel_presences": {
       "agent_id": "uuid",
+      "attached_at": "timestamptz null",
+      "connection_id": "uuid null",
       "credentials_ref": "text null",
       "credentials_version": "bigint not null",
       "handle": "text null",
@@ -2145,6 +2265,7 @@
       "integration_id": "uuid",
       "mode": "text",
       "platform_user_ref": "text null",
+      "setup": "jsonb null",
       "status": "text",
       "status_reason": "text null"
     },
@@ -2408,6 +2529,10 @@
       "winner_app_id": "text not null",
       "winner_package_id": "text not null"
     },
+    "idle_usage_events": {
+      "n": "bigint",
+      "turn_id": "uuid"
+    },
     "instance_placement": {
       "default_org_id": "uuid null",
       "default_org_role": "text",
@@ -2457,11 +2582,16 @@
       "user_id": "uuid null"
     },
     "memories": {
+      "added_by": "jsonb not null",
       "agent_id": "uuid",
+      "changed_by": "jsonb not null",
       "content": "text not null",
       "description": "text null",
       "id": "uuid not null",
       "key": "text not null",
+      "last_used_at": "timestamptz null",
+      "last_used_conversation_id": "uuid null",
+      "last_used_marks": "jsonb not null",
       "locked": "boolean not null",
       "locked_at": "timestamptz null",
       "locked_by": "uuid null",
@@ -2469,6 +2599,7 @@
       "title": "text null"
     },
     "memory_revisions": {
+      "author_api_key_id": "uuid null",
       "author_kind": "text",
       "author_label": "text not null",
       "author_user_id": "uuid null",
@@ -2497,7 +2628,6 @@
       "workspace_id": "uuid null"
     },
     "org_disabled_agent_templates": {
-      "created_at": "timestamptz not null",
       "disabled_by": "uuid null",
       "org_id": "uuid not null",
       "template_id": "text not null"
@@ -2534,6 +2664,12 @@
       "settings": "jsonb not null",
       "slug": "text not null"
     },
+    "peer_held_wakes": {
+      "about_task": "uuid not null",
+      "source": "text not null",
+      "task_id": "uuid",
+      "text": "text not null"
+    },
     "peer_tasks": {
       "expires_at": "timestamptz not null",
       "from_agent_id": "uuid",
@@ -2546,7 +2682,8 @@
       "requester_user_id": "uuid null",
       "status": "text",
       "task_conversation_id": "uuid",
-      "to_agent_id": "uuid"
+      "to_agent_id": "uuid",
+      "wakes_used": "int not null"
     },
     "plugin_blobs": {
       "content": "bytea not null",
@@ -2870,6 +3007,7 @@
       "disabled_by": "uuid null",
       "disabled_reason": "text null",
       "enabled": "bool not null",
+      "ends_at": "timestamptz null",
       "fire_lease_until": "timestamptz null",
       "gate_command": "text null",
       "gate_description": "text null",
@@ -2967,6 +3105,7 @@
       "check_requested_at": "timestamptz null",
       "connection_id": "uuid null",
       "created_by_user_id": "uuid null",
+      "default_branch": "text null",
       "head_epoch": "integer not null",
       "id": "uuid not null",
       "label": "text not null",
@@ -2981,6 +3120,9 @@
       "refresh_failures": "integer not null",
       "refresh_lease_until": "timestamptz null",
       "repo": "text null",
+      "skills_offered": "integer null",
+      "skills_unavailable": "integer null",
+      "source_epoch": "integer not null",
       "status": "text not null",
       "token_ref": "text null",
       "token_updated_at": "timestamptz null",
@@ -3007,8 +3149,16 @@
       "library_id": "uuid null",
       "proposed": "jsonb null",
       "reason": "text null",
+      "reason_code": "text null",
       "skill_id": "uuid",
       "status": "text"
+    },
+    "skill_uses": {
+      "agent_id": "uuid not null",
+      "at": "timestamptz not null",
+      "conversation_id": "uuid null",
+      "skill_id": "uuid not null",
+      "turn_id": "uuid null"
     },
     "skills": {
       "agent_id": "uuid null",
@@ -3028,6 +3178,7 @@
       "library_repo": "text null",
       "name": "text not null",
       "org_id": "uuid",
+      "title": "text null",
       "workspace_id": "uuid null"
     },
     "space_bindings": {
@@ -3121,6 +3272,7 @@
     "thread_links": {
       "agent_id": "uuid",
       "conversation_id": "uuid",
+      "history_after": "text null",
       "id": "uuid not null",
       "integration_id": "uuid",
       "kind": "text",
@@ -3185,6 +3337,7 @@
       "error_message": "text null",
       "finished_at": "timestamptz null",
       "id": "uuid not null",
+      "idle_usage_n": "bigint not null",
       "last_event_n": "int not null",
       "last_progress_at": "timestamptz null",
       "model_basis": "jsonb null",
@@ -3231,7 +3384,8 @@
       "id": "uuid not null",
       "provider_id": "text not null",
       "subject": "text not null",
-      "user_id": "uuid"
+      "user_id": "uuid",
+      "username": "text null"
     },
     "user_idp_roles": {
       "claim_values": "text[] not null",
@@ -3340,6 +3494,18 @@
       "status": "text not null",
       "user_id": "uuid",
       "workspace_id": "uuid"
+    },
+    "workspace_emergency_access": {
+      "end_reason": "text null",
+      "ended_at": "timestamptz null",
+      "ended_by": "uuid null",
+      "expires_at": "timestamptz not null",
+      "id": "uuid not null",
+      "opened_at": "timestamptz not null",
+      "org_id": "uuid not null",
+      "reason": "text not null",
+      "user_id": "uuid not null",
+      "workspace_id": "uuid not null"
     },
     "workspace_pending_access": {
       "email_normalized": "text not null",

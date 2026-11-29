@@ -162,8 +162,9 @@ pub async fn claim_settle<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bo
         > 0)
 }
 
-/// Pending gateway approvals that name a conversation with at least one thread link and have no
-/// card yet.
+/// Pending gateway approvals that name a conversation with at least one thread link (their own,
+/// or — FIX-252, FIX-288 — the conversation a peer task's approval is reported to,
+/// `peer_task_card_home`) and have no card yet.
 pub async fn approvals_without_card<'e, E: PgExecutor<'e>>(
     exec: E,
     limit: i64,
@@ -171,12 +172,17 @@ pub async fn approvals_without_card<'e, E: PgExecutor<'e>>(
     Ok(sqlx::query_scalar(
         "SELECT a.id FROM approvals a
           WHERE a.status='pending' AND a.conversation_id IS NOT NULL
-            AND EXISTS (SELECT 1 FROM thread_links t WHERE t.conversation_id=a.conversation_id)
+            AND (EXISTS (SELECT 1 FROM thread_links t WHERE t.conversation_id=a.conversation_id)
+              OR EXISTS (SELECT 1 FROM peer_tasks pt
+                          JOIN thread_links t2
+                            ON t2.conversation_id=peer_task_card_home(pt.id, $2)
+                          WHERE pt.task_conversation_id=a.conversation_id))
             AND NOT EXISTS (SELECT 1 FROM channel_cards c
                              WHERE c.subject_kind='approval' AND c.subject_id=a.id)
           ORDER BY a.created_at LIMIT $1",
     )
     .bind(limit)
+    .bind(aurora_core::limits::PEER_CHAIN_DEPTH_MAX)
     .fetch_all(exec)
     .await?)
 }
@@ -206,7 +212,7 @@ pub async fn latest_thread_link<'e, E: PgExecutor<'e>>(
 ) -> Result<Option<crate::repo::thread_links::ThreadLinkRow>, DbError> {
     Ok(sqlx::query_as(
         "SELECT id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref,
-                sender, revision, created_at
+                sender, revision, created_at, history_after
            FROM thread_links WHERE conversation_id=$1
           ORDER BY updated_at DESC, id DESC LIMIT 1",
     )

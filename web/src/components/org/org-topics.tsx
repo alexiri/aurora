@@ -20,12 +20,13 @@ import { OrgDangerSections, GeneralForm, PreviewsForm } from "@/components/org/s
 import { OrgRetentionForm } from "@/components/org/retention-form";
 import { OrgStorageView } from "@/components/org/storage-view";
 import { OrgInternet } from "@/components/internet/org-internet";
-import { OrgSkills } from "@/components/skills/org-skills";
+import { OrgTemplates, ORG_TEMPLATES_SENTENCE } from "@/components/templates/org-templates";
 import { TopicPage, type TopicTab } from "@/components/topic-page";
 import { EmbeddedPage, PageHeader } from "@/components/ui/page-header";
 import { Section } from "@/components/ui/section";
 import { AskAdmin } from "@/components/ask-admin";
 import { AltitudeScope, MoreControlsLine } from "@/components/ui/altitude";
+import { WhoCan } from "@/components/ui/who-can";
 import { useAltitude, useHiddenControls } from "@/lib/altitude";
 import { ALTITUDE_REGISTRY, type AltitudeId } from "@/lib/altitude-registry";
 import { useScimSettings } from "@/lib/api/scim";
@@ -65,8 +66,10 @@ export function OrgAgentsPage() {
           <AdminOrgAgents org={org} slug={slug} />
         ) : (
           <div className="max-w-page-narrow space-y-4" data-testid="member-org-agents">
-            <PageHeader title="Agents" description="These rules apply to your organization. Only owners and admins can change them." className="mb-2" />
+            <PageHeader title={`Agents in ${org.name}`} description="These rules apply to your organization. Only owners and admins can change them." className="mb-2" />
             <OrgByo org={org} />
+            {/* (P6-TPL-4, C-1115) A member reads the templates' sentence and who turns one off. */}
+            <MemberTemplates org={org} />
           </div>
         )
       }
@@ -74,15 +77,24 @@ export function OrgAgentsPage() {
   );
 }
 
+/** (P6-TPL-4, C-1115) Templates for a member: the tab's sentence and who turns a template off — never a refusal. */
+function MemberTemplates({ org }: { org: Org }) {
+  return (
+    <div className="space-y-3" data-testid="member-org-templates">
+      <p className="text-base text-ink">{ORG_TEMPLATES_SENTENCE}</p>
+      <WhoCan value={whoCanFromContacts("org_admin", org.contacts, "change_this")} lead />
+    </div>
+  );
+}
+
 /**
  * (P5-REFINE-17, org-6) Agents opens on the list of every agent in the organization; Bring your own (with Previews as a
- * second section) and Skills are Expert, behind "Show more controls".
+ * second section) is Expert, behind "Show more controls". Skills has its own page (D-506(a)).
  */
 function AdminOrgAgents({ org, slug }: { org: Org; slug: string }) {
   const alt = useAltitude();
   const showByo = alt.allows(ALTITUDE_REGISTRY["org.byo"].altitude);
-  const showSkills = alt.allows(ALTITUDE_REGISTRY["org.skills"].altitude);
-  const hidden = (showByo ? 0 : 1) + (showSkills ? 0 : 1);
+  const hidden = showByo ? 0 : 1;
   const tabs: TopicTab<Tabs<"orgAgents">>[] = [
     { id: "agents", label: "Agents", content: <OrgAgentsList orgId={org.id} orgSlug={slug} /> },
     ...(showByo
@@ -101,12 +113,13 @@ function AdminOrgAgents({ org, slug }: { org: Org; slug: string }) {
           },
         ]
       : []),
-    ...(showSkills ? [{ id: "skills" as const, label: "Skills", content: <OrgSkills /> }] : []),
+    // (P6-TPL-4, C-1115) The organization's offered templates, one switch each.
+    { id: "templates", label: "Templates", content: <OrgTemplates orgId={org.id} orgName={org.name} /> },
   ];
   return (
     <AltitudeScope>
       <ReportHidden n={hidden} />
-      <TopicPage idBase="org-agents" title="Agents" description={`Every agent in ${org.name}, by workspace.`} tabs={tabs} />
+      <TopicPage idBase="org-agents" title={`Agents in ${org.name}`} tabsName="Agents" description={`Every agent in ${org.name}, by workspace.`} tabs={tabs} />
       <MoreControlsLine className="pt-4" />
     </AltitudeScope>
   );
@@ -118,7 +131,8 @@ export function OrgAppsPage() {
       {(org, slug) => (
         <TopicPage<Tabs<"orgApps">>
           idBase="org-apps"
-          title="Apps & accounts"
+          title={`Apps & accounts in ${org.name}`}
+          tabsName="Apps & accounts"
           description="The accounts shared with the whole organization, and the apps people can connect."
           tabs={[
             {
@@ -161,7 +175,7 @@ export function OrgAiModelsPage() {
       {(org) => (
         <div className="max-w-page-narrow space-y-4">
           <PageHeader
-            title="AI models"
+            title={`AI models in ${org.name}`}
             description={
               isAdmin(org)
                 ? "Which AI models the agents of this organization may use."
@@ -225,7 +239,7 @@ function DirectoryAwareTopic({ org, slug }: { org: Org; slug: string }) {
   return (
     <AltitudeScope>
       <ReportHidden n={hidden} />
-      <TopicPage idBase="org-people" title="People" description="Who can use this organization, and the groups they belong to." tabs={tabs} />
+      <TopicPage idBase="org-people" title={`People in ${org.name}`} tabsName="People" description="Who can use this organization, and the groups they belong to." tabs={tabs} />
       <MoreControlsLine className="pt-4" />
     </AltitudeScope>
   );
@@ -247,7 +261,7 @@ function MemberChatPlatforms({ org }: { org: Org }) {
   return (
     <div className="max-w-page-narrow space-y-4" data-testid="member-chat-platforms">
       <PageHeader
-        title="Chat platforms"
+        title={`Chat platforms in ${org.name}`}
         description={`Owners and admins connect ${org.name} to a chat platform; once they have, agents can be added to its channels.`}
         className="mb-2"
       />
@@ -266,7 +280,8 @@ export function OrgDataPage() {
       {(org) => (
         <TopicPage<Tabs<"orgData">>
           idBase="org-data"
-          title="Data"
+          title={`Data in ${org.name}`}
+          tabsName="Data"
           description="How long conversations and files are kept, how much the organization stores, and its audit log."
           tabs={[
             {
@@ -292,7 +307,8 @@ export function OrgSettingsPage() {
       {(org) => (
         <TopicPage<Tabs<"orgSettings">>
           idBase="org-settings"
-          title="Settings"
+          title={`Settings in ${org.name}`}
+          tabsName="Settings"
           description="The organization's name and limits, its API keys, and deletion."
           tabs={[
             {

@@ -1,7 +1,9 @@
 //! Single integration-test binary for this crate (OPS-016): one link instead of one per file.
 mod agent_link_direction_migration;
+mod agent_template_ownership;
 mod agent_template_versions;
 mod app_setup_request_reason_migration;
+mod audit_actor_kind_migration;
 mod authz_groups;
 mod avatar_blob_refs_migration;
 mod conversations_threads_migration;
@@ -12,11 +14,14 @@ mod display_name_edited_migration;
 mod followup_controls_migration;
 mod gateway_grants;
 mod membership_queries;
+mod memory_provenance_migration;
 mod migration_order;
 mod own_workspace_access;
 mod schema_6_11;
 mod schema_matches_spec;
 mod skill_library_git_url_migration;
 mod skill_library_instance_migration;
+mod skill_library_source_migration;
+mod skill_titles_uses_migration;
 mod usage_ledger_migration;
 mod usage_per_model_migration;

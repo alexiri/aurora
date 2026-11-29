@@ -229,6 +229,28 @@ async fn list(
         _ => None,
     };
 
+    // (C-1185, C-1187) The chat presences each app account backs.
+    let connection_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| r.account.reference.kind == AccountRefType::Connection)
+        .map(|r| r.account.reference.id)
+        .collect();
+    let backed = crate::domains::connections::service::visible_backing(
+        state,
+        caller,
+        scope.org,
+        &connection_ids,
+    )
+    .await?;
+    for p in backed {
+        for r in rows.iter_mut().filter(|r| {
+            r.account.reference.kind == AccountRefType::Connection
+                && r.account.reference.id == p.connection_id
+        }) {
+            r.account.backs_presences.push(p.clone().into());
+        }
+    }
+
     let mut items = Vec::with_capacity(rows.len());
     for mut r in rows {
         let id = r.account.reference.id;
@@ -399,6 +421,8 @@ fn connection_row(
         default_model: None,
         starter: None,
         verification: None,
+        token: crate::domains::connections::dto::ConnectionToken::of(c),
+        backs_presences: Vec::new(),
     };
     Row {
         account,
@@ -455,6 +479,8 @@ fn secret_row(
             given: None,
             default_model: None,
             starter: None,
+            token: None,
+            backs_presences: Vec::new(),
             verification: (kind == AccountKind::AiKey).then(|| {
                 // (C-1065) From the stored origin, what was recorded and the replica's queue.
                 let origin = s

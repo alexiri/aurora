@@ -200,6 +200,9 @@ impl W {
         h.member(org, plain, "member", "active").await;
         h.bind_ws(ws, wso, "owner").await;
         h.bind_ws(ws, wsm, "member").await;
+        // (FIX-234, D-477) The org owner's workspace reach is an own-right owner binding: an org
+        // role grants no workspace right, and the presence/binding routes are workspace acts.
+        h.bind_ws(ws, owner, "owner").await;
         let ck = |u: Uuid| {
             let h = &h;
             async move { cookie(&h.good_session(u).await.1) }
@@ -861,6 +864,207 @@ async fn presence_shared_attach_detach() {
     );
 }
 
+/// (P6-PINGS, D-519(e), C-1182, SEC-175) An attach that widens who can give the agent work needs
+/// `can_own`, on every platform (this is a chat platform with direct messages): a dedicated
+/// attach or re-attach with only `can_use` is refused with its reason; a shared one stays
+/// `can_use`; a presence attached before keeps working; detach stays `can_use`.
+#[tokio::test]
+async fn a_dedicated_attach_needs_can_own_and_a_shared_one_does_not() {
+    let w = W::new().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let agent = w.agent("a1").await;
+    let refused = |v: &Value| {
+        assert_eq!(v["error"]["code"], "presence_attach_owner_only", "{v}");
+        assert_eq!(
+            v["error"]["message"], "Only owners of w can connect a1 to fake.",
+            "{v}"
+        );
+    };
+    let (s, v) = w.attach(&w.wsmember, agent, integ, "dedicated").await;
+    assert_eq!(s, 403, "{v}");
+    refused(&v);
+    assert_eq!(w.count("SELECT count(*) FROM channel_presences").await, 0);
+    let options = w
+        .call(
+            &w.wsmember,
+            Method::GET,
+            &format!("/v1/agents/{agent}/presence-options"),
+            None,
+        )
+        .await
+        .1;
+    assert_eq!(
+        options["items"][0]["can_attach"],
+        json!(["shared"]),
+        "{options}"
+    );
+    // The workspace's owner may, and the member may still detach it.
+    let p = w.dedicated(agent, integ, "BD1").await;
+    let path = format!("/v1/presences/{p}/reattach");
+    let (s, v) = w.call(&w.wsmember, Method::POST, &path, None).await;
+    assert_eq!(s, 403, "{v}");
+    refused(&v);
+    // The presence that exists is untouched.
+    let status: String = sqlx::query_scalar("SELECT status FROM channel_presences WHERE id=$1")
+        .bind(p)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(status, "active");
+    let (s, v) = w
+        .call(
+            &w.wsmember,
+            Method::DELETE,
+            &format!("/v1/presences/{p}"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    // The shared bot stays `can_use`.
+    let (s, v) = w.attach(&w.wsmember, agent, integ, "shared").await;
+    assert_eq!(s, 201, "{v}");
+}
+
+/// (C-1183) The SSO-username switch: a boolean with a configured sign-in service, on any
+/// platform, audited (critical) when it changes.
+#[tokio::test]
+async fn the_sso_username_switch_is_validated_and_audited() {
+    let w = W::new().await;
+    let id = w.integration(&w.fake, "T1").await;
+    let path = format!("/v1/channel-integrations/{id}");
+    let bad = json!({"config": {"sso_username_autolink": "yes"}});
+    let (s, v) = w.call(&w.owner, Method::PATCH, &path, Some(bad)).await;
+    assert_eq!(s, 400, "{v}");
+    for provider in [json!({}), json!({"identity_provider": "nope"})] {
+        let mut config = json!({"sso_username_autolink": true});
+        for (k, x) in provider.as_object().unwrap() {
+            config[k] = x.clone();
+        }
+        let (s, v) = w
+            .call(
+                &w.owner,
+                Method::PATCH,
+                &path,
+                Some(json!({"config": config})),
+            )
+            .await;
+        assert_eq!(
+            (s, v["error"]["code"].as_str()),
+            (422, Some("identity_provider_unknown")),
+            "{v}"
+        );
+    }
+    for (config, action) in [
+        (
+            json!({"sso_username_autolink": true, "identity_provider": "dev"}),
+            "channel_integration.username_autolink_enable",
+        ),
+        (
+            json!({"sso_username_autolink": false}),
+            "channel_integration.username_autolink_disable",
+        ),
+    ] {
+        let ((s, v), _) = tokio::join!(
+            w.call(
+                &w.owner,
+                Method::PATCH,
+                &path,
+                Some(json!({ "config": config }))
+            ),
+            w.serve(&w.fake, 1, |_| validate_ok("T1"))
+        );
+        assert_eq!(s, 200, "{v}");
+        // Critical: the row is there as soon as the change is.
+        let rows: Vec<(Value,)> = sqlx::query_as("SELECT metadata FROM audit_log WHERE action=$1")
+            .bind(action)
+            .fetch_all(w.h.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{action}");
+        assert_eq!(rows[0].0["identity_provider"], "dev", "{action}");
+    }
+}
+
+/// (C-1183) `sso_username_seen` says whether the switch can link anyone: absent while it is off,
+/// else whether an active member of this organization has a username from the chosen sign-in
+/// service.
+#[tokio::test]
+async fn the_integration_says_whether_a_member_has_a_username() {
+    let w = W::new().await;
+    let id = w.integration(&w.fake, "T1").await;
+    let path = format!("/v1/channel-integrations/{id}");
+    let seen = async || {
+        let (s, v) = w.call(&w.owner, Method::GET, &path, None).await;
+        assert_eq!(s, 200, "{v}");
+        let org = v["org_id"].as_str().unwrap().to_owned();
+        let (s, list) = w
+            .call(
+                &w.owner,
+                Method::GET,
+                &format!("/v1/orgs/{org}/channel-integrations"),
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{list}");
+        assert_eq!(
+            list["items"][0].get("sso_username_seen"),
+            v.get("sso_username_seen"),
+            "the list says what the item says"
+        );
+        v.get("sso_username_seen").cloned()
+    };
+    assert_eq!(seen().await, None);
+    let on = json!({"config": {"sso_username_autolink": true, "identity_provider": "dev"}});
+    let ((s, v), _) = tokio::join!(
+        w.call(&w.owner, Method::PATCH, &path, Some(on)),
+        w.serve(&w.fake, 1, |_| validate_ok("T1"))
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["sso_username_seen"], false, "{v}");
+    assert_eq!(seen().await, Some(json!(false)));
+    // A username from another sign-in service, and one of somebody outside the organization, do
+    // not count.
+    let identity = async |user: Uuid, provider: &str| {
+        sqlx::query(
+            "INSERT INTO user_identities (id, user_id, provider_id, subject, email_at_link, username) \
+             VALUES ($1, $2, $3, $4, 'j@x.test', 'jdoe')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user)
+        .bind(provider)
+        .bind(Uuid::now_v7().to_string())
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    };
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM org_members WHERE org_id = \
+         (SELECT org_id FROM channel_integrations WHERE id = $1) AND role = 'owner' LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let outsider: Uuid = Uuid::now_v7();
+    sqlx::query("INSERT INTO users (id, email, display_name) VALUES ($1, 'o@x.test', 'O')")
+        .bind(outsider)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    identity(owner, "other").await;
+    identity(outsider, "dev").await;
+    assert_eq!(seen().await, Some(json!(false)));
+    identity(owner, "dev").await;
+    assert_eq!(seen().await, Some(json!(true)));
+    let off = json!({"config": {"sso_username_autolink": false}});
+    let ((s, v), _) = tokio::join!(
+        w.call(&w.owner, Method::PATCH, &path, Some(off)),
+        w.serve(&w.fake, 1, |_| validate_ok("T1"))
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(seen().await, None);
+}
+
 #[tokio::test]
 async fn presence_no_shared_bot_and_unsupported_mode() {
     let w = W::new().await;
@@ -1301,6 +1505,8 @@ async fn workspace_and_integration_delete_enqueue_deprovision() {
 
     // Integration delete: the ops outlive the integration (no integration id).
     let ws2 = w.h.workspace(w.org).await;
+    // (FIX-234, D-477) The org owner reaches ws2's agents through an own-right owner binding.
+    w.h.bind_ws(ws2, w.users.owner, "owner").await;
     let a2 = Uuid::now_v7();
     sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness) VALUES ($1,$2,$3,'b1','b1','hosted','fake')")
         .bind(a2).bind(w.org).bind(ws2).execute(w.h.pool()).await.unwrap();
@@ -2524,6 +2730,8 @@ async fn deprovision_ops_commit_with_agent_workspace_org_integration_and_detach(
     let p1 = w.dedicated(a1, integ, "BOT-1").await;
     assert_eq!(w.attach(&w.owner, shared, integ, "shared").await.0, 201);
     let ws2 = w.h.workspace(w.org).await;
+    // (FIX-234, D-477) The org owner reaches ws2's agents through an own-right owner binding.
+    w.h.bind_ws(ws2, w.users.owner, "owner").await;
     let b1 = w.agent_in(ws2, "b1").await;
     let p2 = w.dedicated(b1, integ, "BOT-2").await;
     let c1 = w.agent("c1").await;
@@ -3466,12 +3674,10 @@ async fn dashboard_binding_requires_membership_and_the_bot() {
     assert_eq!(v["space_label"], "general");
     assert_eq!(v["bound_by"]["id"], json!(w.users.wsowner));
     assert!(ops.iter().any(|o| o["kind"] == "message.post"), "announced");
-    let audits: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action='space_binding.create'")
-            .fetch_one(w.h.pool())
-            .await
-            .unwrap();
-    assert_eq!(audits, 1);
+    // The row's target is the bound agent; the refused attempts above wrote none.
+    w.h.wait_audit_rows("space_binding.create", Some(agent), 1)
+        .await;
+    assert_eq!(w.h.audit_rows("space_binding.create", Some(agent)).await, 1);
     // Again: already bound.
     let ((s, v), _) = tokio::join!(
         w.call(&w.wsowner, Method::POST, &url, Some(body("C1"))),
@@ -3585,16 +3791,20 @@ async fn shared_presences_enqueue_nothing_on_org_delete() {
     assert!(w.ops_of("presence.deprovision").await.is_empty());
 }
 
-/// FIX-230 (D-473, C-1157): an org owner/admin has the implicit owner role on every workspace, but
-/// the DM-default options, the PUT and the confirm offer and accept only agents of workspaces the
-/// person is in in their own right (or reaches through an approved person grant).
+/// FIX-230 (D-473, C-1157) and FIX-234 (D-477): the DM-default options, the PUT and the confirm
+/// offer and accept only agents of workspaces the person is in in their own right (or reaches
+/// through an approved person grant) — an org role grants no reach.
 #[tokio::test]
-async fn dm_default_options_put_and_confirm_exclude_an_admins_implicit_access() {
+async fn dm_default_options_put_and_confirm_follow_own_reach_only() {
     let w = W::new().await;
     let integ = w.integration(&w.fake, "T1").await;
-    let theirs = w.agent("a1").await; // the world's workspace: the org owner has no binding there
-    w.attach(&w.owner, theirs, integ, "shared").await;
-    let other = w.agent("a2").await; // unattached
+    // Their agents live in a workspace the org owner is not bound to (FIX-234, D-477: the world's
+    // own workspace is theirs by an own-right binding).
+    let theirs_ws = w.h.workspace(w.org).await;
+    let theirs = w.agent_in(theirs_ws, "a1").await;
+    w.h.bind_ws(theirs_ws, w.users.wsowner, "owner").await;
+    w.attach(&w.wsowner, theirs, integ, "shared").await;
+    let other = w.agent_in(theirs_ws, "a2").await; // unattached
     // The org owner's own workspace with an agent.
     let own_ws = w.h.workspace(w.org).await;
     w.h.bind_ws(own_ws, w.users.owner, "owner").await;

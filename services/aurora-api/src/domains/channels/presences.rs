@@ -4,6 +4,7 @@
 use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
+use super::presence_connection::{self as backed, Platform};
 use super::{capability_enabled, map_correlated};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
@@ -11,8 +12,8 @@ use crate::domains::connect::fields;
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, NewOp};
 use crate::domains::connectors::presence_seal_ctx;
 use crate::domains::conversations::service::load_agent;
-use crate::http::auth::Caller;
-use aurora_core::{ApiError, Secret};
+use crate::http::auth::{Caller, require_own};
+use aurora_core::{ApiError, Secret, sanitize};
 use aurora_db::repo::channel_integrations as integ_repo;
 use aurora_db::repo::channel_ops;
 use aurora_db::repo::channel_presences::{self as repo, NewPresence, PresenceRow};
@@ -25,8 +26,67 @@ use sqlx::PgConnection;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const AGENT_INTEGRATION_CONSTRAINT: &str = "channel_presences_agent_id_integration_id_key";
-const IDENTITY_CONSTRAINT: &str = "channel_presences_integration_id_platform_user_ref_key";
+pub(super) const AGENT_INTEGRATION_CONSTRAINT: &str =
+    "channel_presences_agent_id_integration_id_key";
+pub(super) const IDENTITY_CONSTRAINT: &str =
+    "channel_presences_integration_id_platform_user_ref_key";
+
+/// The right an attach needs (C-1182, D-519(e)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachRole {
+    Use,
+    Own,
+}
+
+/// **The rule: an attach that widens who can give the agent work needs `can_own`**, the same on
+/// every platform. A dedicated presence (the agent's own bot or tracker account) widens it: anyone
+/// who can reach it can ask. A shared one does not: through the shared bot an agent reaches only
+/// people whose own agent it is, and spaces an owner bound, so it stays `can_use`. Attach,
+/// re-attach and a change of a presence's settings all ask this one function; detach is
+/// `can_use`.
+pub fn attach_role(mode: PresenceMode) -> AttachRole {
+    match mode {
+        PresenceMode::Dedicated => AttachRole::Own,
+        PresenceMode::Shared => AttachRole::Use,
+    }
+}
+
+/// The platform's display name.
+fn platform_label(connector: Option<&connectors::ConnectorRow>, connector_id: &str) -> String {
+    connector
+        .map(|r| r.display_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| connector_id.to_owned())
+}
+
+/// [`attach_role`] of `mode` for the caller on the agent's workspace: 403
+/// `presence_attach_owner_only` otherwise.
+async fn require_attach(
+    s: &AppState,
+    c: &Caller,
+    agent: &agents::AgentRow,
+    mode: PresenceMode,
+    platform: &str,
+) -> Result<(), ApiError> {
+    let auth = c.workspace(s, agent.workspace_id).await?;
+    if attach_role(mode) == AttachRole::Use || auth.can_own() {
+        return Ok(());
+    }
+    let workspace = aurora_db::repo::workspaces::get(&s.pool, agent.workspace_id)
+        .await?
+        .map(|w| w.name)
+        .unwrap_or_else(|| "this workspace".to_owned());
+    Err(ApiError::new(
+        http::StatusCode::FORBIDDEN,
+        "presence_attach_owner_only",
+        format!(
+            "Only owners of {} can connect {} to {}.",
+            sanitize::label(&workspace),
+            sanitize::label(&agent.name),
+            sanitize::label(platform)
+        ),
+    ))
+}
 
 pub fn view(r: &PresenceRow) -> Presence {
     Presence {
@@ -40,7 +100,22 @@ pub fn view(r: &PresenceRow) -> Presence {
         status: PresenceStatus::parse(&r.status),
         status_reason: r.status_reason.clone(),
         created_at: r.created_at,
+        connection: None,
+        setup: r.setup.clone(),
+        poll: if r.status_reason.as_deref() == Some(backed::POLL_SLOWED) {
+            PresencePoll::Slowed
+        } else {
+            PresencePoll::Normal
+        },
     }
+}
+
+/// One presence as the API shows it.
+async fn view_of(s: &AppState, row: PresenceRow) -> Result<Presence, ApiError> {
+    backed::views(s, std::slice::from_ref(&row))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::internal("Presence vanished."))
 }
 
 pub async fn bump_integration_agents(
@@ -112,11 +187,8 @@ pub async fn on_avatar_changed(
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<Presence>, ApiError> {
     load_agent(s, c, agent).await?;
-    Ok(repo::list_for_agent(&s.pool, agent)
-        .await?
-        .iter()
-        .map(view)
-        .collect())
+    let rows = repo::list_for_agent(&s.pool, agent).await?;
+    backed::views(s, &rows).await
 }
 
 /// Modes an integration offers, shared by C-34 attach validation and C-39 options.
@@ -132,7 +204,11 @@ fn offered_modes(
     if capability_enabled(manifest, &integ.config, "presence_dedicated") {
         out.push(PresenceMode::Dedicated);
     }
-    if capability_enabled(manifest, &integ.config, "presence_shared") && integ.shared_bot.is_some()
+    // (C-1182) A space of an open-spaces platform is not a room someone invites a bot into:
+    // no shared presence there.
+    if capability_enabled(manifest, &integ.config, "presence_shared")
+        && !capability_enabled(manifest, &integ.config, "open_spaces")
+        && integ.shared_bot.is_some()
     {
         out.push(PresenceMode::Shared);
     }
@@ -147,6 +223,8 @@ pub async fn options(
     agent_id: Uuid,
 ) -> Result<Vec<PresenceOption>, ApiError> {
     let agent = load_agent(s, c, agent_id).await?;
+    let can_own = c.workspace(s, agent.workspace_id).await?.can_own();
+    let snap = crate::domains::plugins::registry::active_typed(s).await?;
     let attached: std::collections::BTreeSet<Uuid> = repo::list_for_agent(&s.pool, agent_id)
         .await?
         .iter()
@@ -174,7 +252,20 @@ pub async fn options(
                 }
                 _ => json!({}),
             };
+            let can_attach: Vec<PresenceMode> = modes
+                .iter()
+                .copied()
+                .filter(|m| can_own || attach_role(*m) == AttachRole::Use)
+                .collect();
+            let connection = match &connector {
+                Some(row) if modes.contains(&PresenceMode::Dedicated) => {
+                    backed::option_spec(s, c, &agent, integ, row, snap.as_ref()).await?
+                }
+                _ => None,
+            };
             out.push(PresenceOption {
+                can_attach,
+                connection,
                 integration_id: integ.id,
                 connector_id: integ.connector_id.clone(),
                 connector_name: connector
@@ -225,6 +316,39 @@ fn manual_fields(manifest: Option<&Value>) -> Vec<FormField> {
         .unwrap_or_default()
 }
 
+/// The active integration of the agent's organization an attach or probe names, with its
+/// connector, after the caller passed [`attach_role`] for `mode` (checked first: someone who
+/// may not attach learns nothing about the integration they named).
+async fn integration_for_attach(
+    s: &AppState,
+    c: &Caller,
+    agent: &agents::AgentRow,
+    integration: Uuid,
+    mode: PresenceMode,
+) -> Result<(integ_repo::IntegrationRow, Option<connectors::ConnectorRow>), ApiError> {
+    let integ = integ_repo::get(&s.pool, integration)
+        .await?
+        .filter(|i| i.org_id == agent.org_id);
+    let connector = match &integ {
+        Some(i) => connectors::get(&s.pool, &i.connector_id).await?,
+        None => None,
+    };
+    let platform = integ.as_ref().map_or_else(
+        || "this platform".to_owned(),
+        |i| platform_label(connector.as_ref(), &i.connector_id),
+    );
+    require_attach(s, c, agent, mode, &platform).await?;
+    let integ =
+        integ.ok_or_else(|| unprocessable_field("/integration_id", "unknown integration"))?;
+    if integ.status != "active" {
+        return Err(ApiError::conflict(
+            "conflict",
+            "The integration is not active.",
+        ));
+    }
+    Ok((integ, connector))
+}
+
 pub async fn attach(
     s: &AppState,
     c: &Caller,
@@ -232,19 +356,9 @@ pub async fn attach(
     req: AttachPresenceRequest,
 ) -> Result<Presence, ApiError> {
     let agent = load_agent(s, c, agent_id).await?;
-    let integ = integ_repo::get(&s.pool, req.integration_id)
-        .await?
-        .filter(|i| i.org_id == agent.org_id)
-        .ok_or_else(|| unprocessable_field("/integration_id", "unknown integration"))?;
-    if integ.status != "active" {
-        return Err(ApiError::conflict(
-            "conflict",
-            "The integration is not active.",
-        ));
-    }
-    let connector = connectors::get(&s.pool, &integ.connector_id)
-        .await?
-        .filter(|r| r.status == "active");
+    let (integ, connector) =
+        integration_for_attach(s, c, &agent, req.integration_id, req.mode).await?;
+    let connector = connector.filter(|r| r.status == "active");
     let manifest = connector
         .as_ref()
         .and_then(crate::domains::connectors::effective_manifest_ref);
@@ -256,6 +370,27 @@ pub async fn attach(
         return Err(ApiError::unprocessable(
             "mode_unsupported",
             "This connector does not offer that presence mode.",
+        ));
+    }
+    // (C-1185) A presence backed by an app connection has its own flow and its own audit rows.
+    let spec = connector.as_ref().and_then(backed::connection_spec);
+    if let (Some(spec), Some(connector), PresenceMode::Dedicated) = (spec, &connector, req.mode) {
+        let p = Platform {
+            integration: &integ,
+            connector,
+            spec,
+        };
+        let id = backed::attach(s, c, &agent, &p, manifest, &req).await?;
+        let row = repo::get(&s.pool, id)
+            .await?
+            .ok_or_else(|| ApiError::internal("Presence vanished."))?;
+        return view_of(s, row).await;
+    }
+    if req.connection.is_some() || req.grant.is_some() || req.setup.is_some() {
+        return Err(ApiError::invalid_field(
+            "Invalid request.",
+            "/connection",
+            "this platform does not take an app connection",
         ));
     }
     let id = Uuid::now_v7();
@@ -337,7 +472,79 @@ pub async fn attach(
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Presence vanished."))?;
-    Ok(view(&row))
+    view_of(s, row).await
+}
+
+/// `POST /v1/agents/{agent}/presences:probe` (C-1185): the account a token reads, for an
+/// integration whose presences are backed by an app connection. `can_own`; stores nothing.
+pub async fn probe(
+    s: &AppState,
+    c: &Caller,
+    agent_id: Uuid,
+    req: ProbePresenceRequest,
+) -> Result<PresenceProbe, ApiError> {
+    let agent = load_agent(s, c, agent_id).await?;
+    // A probe prepares a dedicated attach: the right that rule asks for, refused as any
+    // owner-only route.
+    if attach_role(PresenceMode::Dedicated) == AttachRole::Own {
+        require_own(&c.workspace(s, agent.workspace_id).await?)?;
+    }
+    let (integ, connector) =
+        integration_for_attach(s, c, &agent, req.integration_id, PresenceMode::Dedicated).await?;
+    let connector = connector.filter(|r| r.status == "active").ok_or_else(|| {
+        ApiError::unavailable("connector_unavailable", "The connector is not active.")
+    })?;
+    let spec = backed::connection_spec(&connector).ok_or_else(|| {
+        ApiError::unprocessable(
+            "mode_unsupported",
+            "This platform does not take an app connection.",
+        )
+    })?;
+    let p = Platform {
+        integration: &integ,
+        connector: &connector,
+        spec,
+    };
+    backed::probe(s, c, &agent, &p, &req.connection).await
+}
+
+/// `PATCH /v1/presences/{id}` (C-1185): the non-secret settings, under the attach rule.
+pub async fn patch(
+    s: &AppState,
+    c: &Caller,
+    id: Uuid,
+    req: PatchPresenceRequest,
+) -> Result<Presence, ApiError> {
+    let (row, agent) = load_presence(s, c, id).await?;
+    let connector = connectors::get(&s.pool, &row.connector_id).await?;
+    let platform = platform_label(connector.as_ref(), &row.connector_id);
+    require_attach(s, c, &agent, PresenceMode::parse(&row.mode), &platform).await?;
+    if row.connection_id.is_none() {
+        return Err(
+            ApiError::unprocessable("setup_invalid", "This presence has no settings.")
+                .with_details(json!({"fields": ["setup"]})),
+        );
+    }
+    let manifest = connector
+        .as_ref()
+        .and_then(crate::domains::connectors::effective_manifest_ref);
+    let setup = backed::check_setup(manifest, Some(&req.setup))?;
+    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    repo::set_setup(&mut *tx, id, setup.as_ref()).await?;
+    memory::bump_agent_sync(&mut tx, row.agent_id).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    audit_presence(
+        s,
+        c,
+        &agent,
+        "channel_presence.update",
+        id,
+        json!({"integration_id": row.integration_id}),
+    );
+    let row = repo::get(&s.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Presence not found."))?;
+    view_of(s, row).await
 }
 
 /// (FIX-220, C-34, C-37, C-36) The shared attach, inside the caller's transaction: checks the
@@ -606,6 +813,13 @@ pub async fn reattach(
     let integ = integ_repo::get(&s.pool, row.integration_id)
         .await?
         .ok_or_else(|| ApiError::not_found("Presence not found."))?;
+    let platform = platform_label(
+        connectors::get(&s.pool, &integ.connector_id)
+            .await?
+            .as_ref(),
+        &integ.connector_id,
+    );
+    require_attach(s, c, &agent, PresenceMode::parse(&row.mode), &platform).await?;
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -630,7 +844,21 @@ pub async fn reattach(
         let defs = manual_fields(crate::domains::connectors::effective_manifest_ref(
             &connector,
         ));
-        if defs.is_empty() {
+        // (C-1187) A backed presence is checked again with the connection's current token.
+        if row.connection_id.is_some() {
+            let spec = backed::connection_spec(&connector).ok_or_else(|| {
+                ApiError::unprocessable(
+                    backed::CONNECTION_UNAVAILABLE,
+                    "This platform no longer takes an app connection.",
+                )
+            })?;
+            let p = Platform {
+                integration: &integ,
+                connector: &connector,
+                spec,
+            };
+            backed::reattach(s, &row, &p).await?;
+        } else if defs.is_empty() {
             let mut tx = s.pool.begin().await.map_err(DbError::from)?;
             repo::set_status(&mut *tx, id, "pending_setup", None).await?;
             enqueue_provision(
@@ -649,13 +877,15 @@ pub async fn reattach(
         }
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    // (C-1180) Tags from before now are not this attach's.
+    repo::set_attached_now(&mut *conn, id).await?;
     memory::bump_agent_sync(&mut conn, row.agent_id).await?;
     drop(conn);
     audit_presence(s, c, &agent, "channel_presence.reattach", id, json!({}));
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Presence not found."))?;
-    Ok(view(&row))
+    view_of(s, row).await
 }
 
 // ------------------------------------------------- connector-plane result hooks

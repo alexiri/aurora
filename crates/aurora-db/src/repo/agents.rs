@@ -34,13 +34,20 @@ pub struct AgentRow {
     pub byo_source_cidrs: Option<Vec<String>>,
     /// (RFE-025) BYO only: credentialed requests must use a context credential.
     pub byo_require_context: bool,
+    /// (P6-TPL-3, C-1112) The template this agent was created from (none when not from a
+    /// template); the inputs as given. All keyed by the template id's text — no FK: deleting a
+    /// template changes no agent (agents made from templates are copies).
+    pub template_id: Option<String>,
+    pub template_name: Option<String>,
+    pub template_version: Option<String>,
+    pub template_inputs: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const COLS: &str = "id, org_id, workspace_id, handle, name, kind, is_default, harness, model_provider, \
     model_endpoint_id, model_id, effort, model_roles, subagent_model, narration_cards, proactive_messaging, brief, avatar_blob_key, avatar_public_key, \
-    byo_source_cidrs, byo_require_context, created_at, updated_at";
+    byo_source_cidrs, byo_require_context, template_id, template_name, template_version, template_inputs, created_at, updated_at";
 
 pub struct NewDefaultAgent<'a> {
     pub id: Uuid,
@@ -78,6 +85,26 @@ pub async fn insert_default<'e, E: PgExecutor<'e>>(
 pub async fn get<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<AgentRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM agents WHERE id = $1"
+    )))
+    .bind(id)
+    .fetch_optional(exec)
+    .await?)
+}
+
+/// [`get`] with the row locked for writing until the transaction ends. A template apply holds
+/// it while it compares and writes an agent's parts, and every manual writer of such a part
+/// takes it **first**, before any row of the part itself, so the two serialize and cannot
+/// deadlock. `FOR NO KEY UPDATE`, never `FOR UPDATE`: it conflicts with itself, with
+/// `FOR UPDATE` and with an `UPDATE` of the row, but not with the `FOR KEY SHARE` of a
+/// foreign-key check, so the agent's turns, conversations, events and memories are inserted
+/// while it is held (an apply may hold it across slow reads). Not for deleting the row or
+/// changing a key column.
+pub async fn lock_for_write<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+) -> Result<Option<AgentRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM agents WHERE id = $1 FOR NO KEY UPDATE"
     )))
     .bind(id)
     .fetch_optional(exec)
@@ -388,6 +415,57 @@ pub async fn avatar_blob_by_public_key<'e, E: PgExecutor<'e>>(
     .bind(key)
     .fetch_optional(exec)
     .await?)
+}
+
+/// (P6-TPL-3, C-1112) Stamp template provenance on a freshly created agent (written inside the
+/// creating transaction, before anything else reads the row). The template id, name and version
+/// are the rendered version's; `inputs` is the checked input values as given.
+pub async fn set_template<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    template_id: &str,
+    template_name: &str,
+    template_version: &str,
+    template_inputs: &serde_json::Value,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE agents SET template_id = $2, template_name = $3, template_version = $4,
+            template_inputs = $5, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(template_id)
+    .bind(template_name)
+    .bind(template_version)
+    .bind(template_inputs)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// (P6-TPL-3, C-1112) Forget the template provenance (the detach): all four columns go null;
+/// the `agent_template_parts` rows are deleted by [`crate::repo::agent_templates::delete_parts`].
+pub async fn clear_template<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE agents SET template_id = NULL, template_name = NULL, template_version = NULL,
+            template_inputs = NULL, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// (P6-TPL-3, C-1112) The agent's creator: the offer and the apply render with the creator's
+/// display name so the recorded part hashes stay comparable (see `updates.rs`).
+pub async fn created_by<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<Uuid>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT created_by FROM agents WHERE id = $1")
+            .bind(id)
+            .fetch_optional(exec)
+            .await?,
+    )
 }
 
 /// (RFE-025) Replaces a BYO agent's source list and require-context flag; `false` when the agent

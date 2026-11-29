@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "AddressReason": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "Author": {
+      "properties": {
+        "display_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email_verified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "handle": {
+          "description": "(phase 6, C-1183) The author's platform username with its sigil (`@ann`); the\nSSO-username link reads it. A connector that sends none links nobody that way.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/AuthorKind"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "display_name"
+      ],
+      "type": "object"
+    },
+    "AuthorKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "Item": {
+      "description": "(C-1180) The item of an `item.addressed` event. Untrusted.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "description": "`https`, on the integration's server.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ItemKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "Space": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SpaceKind"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "SpaceKind": {
+      "maxLength": 64,
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "(C-1180) Payload of `item.addressed`: a person tagged the agent's account without writing a\nmessage. The actor is the speaker.",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Author"
+    },
+    "addressed_bot_ref": {
+      "type": "string"
+    },
+    "item": {
+      "$ref": "#/$defs/Item"
+    },
+    "message_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reason": {
+      "$ref": "#/$defs/AddressReason"
+    },
+    "space": {
+      "$ref": "#/$defs/Space"
+    },
+    "thread_ref": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "space",
+    "thread_ref",
+    "item",
+    "actor",
+    "reason",
+    "addressed_bot_ref"
+  ],
+  "title": "ItemAddressed",
+  "type": "object"
+}

@@ -10,6 +10,7 @@
 use aurora_core::limits;
 use aurora_core::sanitize::{is_stripped, one_line};
 use base64::Engine as _;
+use std::borrow::Cow;
 
 /// More files than this in one skill directory is refused (bounds the blob reads of an add).
 pub const FILES_PER_SKILL_MAX: usize = 50;
@@ -101,52 +102,11 @@ struct Frontmatter {
     description: Option<serde_yaml::Value>,
 }
 
-/// Whether any YAML token starts with `&` (anchor) or `*` (alias): at the start of a line (after
-/// block-sequence dashes), after `:`/`,`/`[`/`{` and spaces. Conservative on purpose: a plain
-/// scalar that merely *contains* `*emphasis*` is fine, one that *starts* with `*` is an alias.
-fn has_anchor_or_alias(fm: &str) -> bool {
-    fm.lines().any(|line| {
-        let mut l = line.trim_start();
-        while let Some(r) = l.strip_prefix("- ") {
-            l = r.trim_start();
-        }
-        // A token can start here, or after an indicator (`: `, `,`, `[`, `{`, `? `) outside quotes.
-        let chars: Vec<char> = l.chars().collect();
-        let mut quote: Option<char> = None;
-        let mut token_start = true;
-        let mut flow = false;
-        for (i, &ch) in chars.iter().enumerate() {
-            if let Some(q) = quote {
-                if ch == q {
-                    quote = None;
-                }
-                continue;
-            }
-            let next_blank = chars.get(i + 1).is_none_or(|n| matches!(n, ' ' | '\t'));
-            match ch {
-                '&' | '*' if token_start => return true,
-                '"' | '\'' if token_start => quote = Some(ch),
-                ' ' | '\t' => continue,
-                '[' | '{' if token_start => flow = true,
-                '[' | '{' => {}
-                ':' | '?' if next_blank => {
-                    token_start = true;
-                    continue;
-                }
-                ',' if flow => {
-                    token_start = true;
-                    continue;
-                }
-                _ => {}
-            }
-            token_start = false;
-            if matches!(ch, '[' | '{') {
-                // a flow collection opens a value position
-                token_start = true;
-            }
-        }
-        false
-    })
+/// Whether any YAML token starts with `&` (anchor) or `*` (alias); the shared pre-check
+/// ([`aurora_core::yaml_guard`]) with this format's two indicators.
+#[must_use]
+pub fn has_anchor_or_alias(fm: &str) -> bool {
+    aurora_core::yaml_guard::has_indicator_token(fm, &['&', '*'])
 }
 
 /// Which rule a skill broke; the linter maps it to its `app_skill_*` code, the API ignores it and
@@ -155,6 +115,8 @@ fn has_anchor_or_alias(fm: &str) -> bool {
 pub enum Kind {
     /// `SKILL.md` frontmatter or description.
     Frontmatter,
+    /// A description longer than `SKILL_DESCRIPTION_MAX`.
+    DescriptionTooLong,
     /// Body longer than `SKILL_BODY_MAX`.
     BodyTooLarge,
     /// A file path outside the grammar, or a path twice.
@@ -244,10 +206,13 @@ pub fn parse_skill_md_typed(raw: &[u8], dir: &str) -> Result<(String, String), S
         return bad("the description must not be empty");
     }
     if desc.chars().count() > limits::SKILL_DESCRIPTION_MAX {
-        return bad(&format!(
-            "the description is longer than {} characters",
-            limits::SKILL_DESCRIPTION_MAX
-        ));
+        return err(
+            Kind::DescriptionTooLong,
+            format!(
+                "the description is longer than {} characters",
+                limits::SKILL_DESCRIPTION_MAX
+            ),
+        );
     }
     // A description is one line in the projected frontmatter.
     let description = one_line(&desc, limits::SKILL_DESCRIPTION_MAX);
@@ -265,11 +230,83 @@ pub fn parse_skill_md_typed(raw: &[u8], dir: &str) -> Result<(String, String), S
     Ok((description, body))
 }
 
+/// The length the descriptions of one skill index are cut to (see
+/// [`limits::SKILL_INDEX_SHARE`]), from their lengths in characters: the largest common cap
+/// with which they take at most `SKILL_INDEX_SHARE` each together.
+#[must_use]
+pub fn index_cap(lengths: &[usize]) -> usize {
+    let mut sorted = lengths.to_vec();
+    sorted.sort_unstable();
+    let mut room = sorted.len() * limits::SKILL_INDEX_SHARE;
+    for (i, len) in sorted.iter().enumerate() {
+        let share = room / (sorted.len() - i);
+        if *len > share {
+            return share;
+        }
+        room -= len;
+    }
+    limits::SKILL_DESCRIPTION_MAX
+}
+
+/// `description` as the index lists it: cut to `cap` characters, ending in "…", when longer.
+#[must_use]
+pub fn fold_description(description: &str, cap: usize) -> Cow<'_, str> {
+    if description.chars().count() <= cap {
+        return Cow::Borrowed(description);
+    }
+    let kept: String = description.chars().take(cap.saturating_sub(1)).collect();
+    Cow::Owned(format!("{}…", kept.trim_end()))
+}
+
+/// The `SKILL.md` projected into an agent's home for a stored skill.
+#[must_use]
+pub fn projected_skill_md(name: &str, description: &str, body: &str) -> String {
+    let description = serde_json::to_string(description).unwrap_or_else(|_| "\"\"".into());
+    format!("---\nname: {name}\ndescription: {description}\n---\n\n{body}")
+}
+
+/// Whether `text` fits one home-sync entry (`SKILL_ENTRY_JSON_MAX`, measured as a JSON
+/// string); `what` names it in the message.
+pub fn check_entry(what: &str, text: &str) -> Result<(), SkillError> {
+    let fits = serde_json::to_string(text).is_ok_and(|j| j.len() <= limits::SKILL_ENTRY_JSON_MAX);
+    if fits {
+        return Ok(());
+    }
+    err(
+        Kind::FileTooLarge,
+        format!(
+            "{what} is too large to send to an agent: written as JSON it may take at most {} \
+             bytes, and line breaks, quotes and control characters take extra space",
+            limits::SKILL_ENTRY_JSON_MAX
+        ),
+    )
+}
+
+/// [`check_entry`] for a skill's file. A file that is not UTF-8 travels as base64, which is
+/// held to the same entry size.
+pub fn check_file_entry(path: &str, content: &[u8]) -> Result<(), SkillError> {
+    if let Ok(text) = std::str::from_utf8(content) {
+        return check_entry(&format!("the file {path}"), text);
+    }
+    if content.len() <= limits::SKILL_BINARY_FILE_MAX {
+        return Ok(());
+    }
+    err(
+        Kind::FileTooLarge,
+        format!(
+            "the file {path} is too large to send to an agent: it isn't text, so it is sent as \
+             base64, and a file that isn't text may be at most {} bytes",
+            limits::SKILL_BINARY_FILE_MAX
+        ),
+    )
+}
+
 /// The checks on an already-parsed skill (description, body, files as `(path, content)`): what a
 /// library approval re-runs on a stored proposal and what the linter runs on a package skill.
 /// Returns the size in the budget unit (`body` characters plus [`content_size`] of the files).
 /// `max_file` is the per-file byte limit.
 pub fn check_content(
+    name: &str,
     description: &str,
     body: &str,
     files: &[(&str, &[u8])],
@@ -280,7 +317,7 @@ pub fn check_content(
     }
     if description.chars().count() > limits::SKILL_DESCRIPTION_MAX {
         return err(
-            Kind::Frontmatter,
+            Kind::DescriptionTooLong,
             format!(
                 "the description is longer than {} characters",
                 limits::SKILL_DESCRIPTION_MAX
@@ -336,12 +373,55 @@ pub fn check_content(
             ),
         );
     }
+    check_entry("SKILL.md", &projected_skill_md(name, description, body))?;
+    for (path, content) in files {
+        check_file_entry(path, content)?;
+    }
     Ok(size)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An anchor or alias on a continuation line of a flow collection is refused like one on
+    /// the collection's first line.
+    #[test]
+    fn frontmatter_aliases_on_a_flow_continuation_line_are_refused() {
+        for fm in [
+            "description: d\nx: [a,\n  b, &z c]",
+            "description: d\nx: &z c\ny: [a,\n  b, *z]",
+            "description: d\nx: [a,\n  b, *z]",
+        ] {
+            let md = format!("---\n{fm}\n---\nbody\n");
+            assert_eq!(
+                parse_skill_md(md.as_bytes(), "s"),
+                Err("SKILL.md frontmatter must not use YAML anchors or aliases".to_owned()),
+                "{fm}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_index_cap_shares_the_room_and_never_cuts_a_short_description() {
+        let share = limits::SKILL_INDEX_SHARE;
+        // Room to spare: nothing is cut.
+        assert_eq!(index_cap(&[]), limits::SKILL_DESCRIPTION_MAX);
+        assert_eq!(index_cap(&[10, 10, 1_024]), limits::SKILL_DESCRIPTION_MAX);
+        // All long: back to a share each.
+        assert_eq!(index_cap(&[1_024, 1_024]), share);
+        // The long ones split what the short ones leave.
+        assert_eq!(index_cap(&[10, 1_024, 1_024]), (3 * share - 10) / 2);
+        for lengths in [vec![500; 40], vec![1, 700, 800, 900, 1_024, 1_024]] {
+            let cap = index_cap(&lengths);
+            assert!(cap >= share, "{cap}");
+            let total: usize = lengths.iter().map(|l| (*l).min(cap)).sum();
+            assert!(total <= lengths.len() * share, "{total}");
+        }
+        assert_eq!(fold_description("abc", 3), "abc");
+        assert_eq!(fold_description("ab cd", 4), "ab…");
+        assert_eq!(fold_description("éééé", 3), "éé…");
+    }
 
     #[test]
     fn names() {

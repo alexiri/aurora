@@ -14,21 +14,52 @@ export const DialogClose = DialogPrimitive.Close;
 /**
  * Dialog widths (docs/14 §Visual design): the width is capped at the viewport minus a 1 rem gutter.
  * `sm` (28 rem) is the default for confirms and short forms, `md` for pickers, `lg` for editors,
- * `xl` and `2xl` for previews and diffs.
+ * `xl` and `2xl` for previews and diffs; `3xl` (80 rem) for a review of several diffs.
  */
-export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl";
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl" | "3xl";
 const SIZE: Record<DialogSize, string> = {
   sm: "w-[min(28rem,calc(100vw-2rem))]",
   md: "w-[min(34rem,calc(100vw-2rem))]",
   lg: "w-[min(40rem,calc(100vw-2rem))]",
   xl: "w-[min(48rem,calc(100vw-2rem))]",
   "2xl": "w-[min(56rem,calc(100vw-2rem))]",
+  "3xl": "w-[min(80rem,calc(100vw-2rem))]",
 };
 
 /** `sheet` is a full-screen panel below 640 px and the same as `centered` above it. */
 export type DialogVariant = "centered" | "sheet";
 const SHEET =
   "max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0";
+
+/**
+ * (P5-NAV-3, nav-3d) A sheet from the foot of a phone's screen for a list of places: a grab handle, then the content,
+ * which scrolls. `title` names it for assistive technology; Escape, a tap outside and the close button (shown on
+ * keyboard focus, there for screen readers) close it, and the focus returns to what opened it.
+ */
+export function BottomSheetContent({ title, children, className, ...props }: { title: string } & ComponentProps<typeof DialogPrimitive.Content>) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-scrim" />
+      <DialogPrimitive.Content
+        aria-describedby={undefined}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-card border-t border-line bg-surface text-ink shadow-pop outline-none",
+          className,
+        )}
+        {...props}
+      >
+        <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
+        <span aria-hidden="true" className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-line-strong" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">{children}</div>
+        <DialogPrimitive.Close asChild>
+          <button type="button" className="sr-only focus-visible:not-sr-only focus-visible:m-2 focus-visible:min-h-11 focus-visible:rounded-control">
+            Close
+          </button>
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+  );
+}
 
 /**
  * (P5-POLISH-1, D-393) Three rows in a flex column that never scrolls as a whole: a header (title, description, the
@@ -47,8 +78,11 @@ export function DialogContent({
   back,
   variant = "centered",
   fixedHeight,
+  bodyClassName,
   ...props
 }: {
+  /** For a body laid out as columns that scroll on their own: it replaces the body's padding and scrolling. */
+  bodyClassName?: string;
   title: string;
   description?: string;
   children: ReactNode;
@@ -62,7 +96,7 @@ export function DialogContent({
   // Set through the CSSOM: a `style` attribute is not allowed by the CSP guard, a property set from script is.
   const heightRef = useCallback(
     (el: HTMLDivElement | null) => {
-      if (el && fixedHeight && window.matchMedia("(min-width: 640px)").matches) el.style.height = fixedHeight;
+      if (el && fixedHeight && window.matchMedia?.("(min-width: 640px)").matches) el.style.height = fixedHeight;
     },
     [fixedHeight],
   );
@@ -120,7 +154,7 @@ export function DialogContent({
           </div>
           {header ? <div className="mt-3">{header}</div> : null}
         </div>
-        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-4", bodyClassName)}>
           {children}
         </div>
         {footer ? <div className="shrink-0 border-t border-line px-6 py-3">{footer}</div> : null}

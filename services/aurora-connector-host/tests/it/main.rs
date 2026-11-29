@@ -138,7 +138,7 @@ async fn registers_its_catalogue_and_names_itself_when_polling() {
         .collect();
     assert_eq!(
         types,
-        ["mattermost"],
+        ["mattermost", "gitlab", "jira"],
         "fake is announced only with test_types"
     );
     // C-456: the host passes its own instance id on every assignments call.
@@ -317,14 +317,14 @@ async fn only_compiled_types_run() {
             .iter()
             .map(|t| t.type_id.as_str())
             .collect::<Vec<_>>(),
-        ["mattermost"]
+        ["mattermost", "gitlab", "jira"]
     );
     assert_eq!(
         compiled(true)
             .iter()
             .map(|t| t.type_id.as_str())
             .collect::<Vec<_>>(),
-        ["mattermost", "fake"]
+        ["mattermost", "gitlab", "jira", "fake"]
     );
     let stub = Stub::start().await;
     let run = start(&stub, compiled(false));
@@ -357,6 +357,142 @@ async fn only_compiled_types_run() {
             .unwrap_or_default()
             .contains("not available")
     );
+    run.shutdown().await;
+}
+
+/// (D-519(j)) `connector_host.types` limits what the host announces; an unknown name fails
+/// startup, and `fake` stays under `test_types`.
+#[test]
+fn connector_host_types_limit_what_is_announced() {
+    use aurora_connector_host::select;
+    let names = |test_types, types: Option<&[&str]>| -> Result<Vec<String>, String> {
+        let types: Option<Vec<String>> = types.map(|t| t.iter().map(|s| (*s).to_owned()).collect());
+        select(test_types, types.as_deref()).map(|v| v.into_iter().map(|t| t.type_id).collect())
+    };
+    let all = ["mattermost", "gitlab", "jira"];
+    assert_eq!(names(false, None).unwrap(), all);
+    assert_eq!(
+        names(true, None).unwrap(),
+        ["mattermost", "gitlab", "jira", "fake"]
+    );
+    assert_eq!(names(false, Some(&["mattermost"])).unwrap(), ["mattermost"]);
+    assert_eq!(names(false, Some(&["gitlab"])).unwrap(), ["gitlab"]);
+    assert_eq!(names(false, Some(&["jira"])).unwrap(), ["jira"]);
+    // The chart's default list.
+    assert_eq!(
+        names(false, Some(&["mattermost", "gitlab", "jira"])).unwrap(),
+        all
+    );
+    assert_eq!(
+        names(true, Some(&["mattermost"])).unwrap(),
+        ["mattermost", "fake"]
+    );
+    for bad in [&["mattermost", "gitlib"][..], &["fake"], &["evil"]] {
+        let e = names(false, Some(bad)).unwrap_err();
+        assert!(e.contains("connector_host.types"), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn a_host_limited_to_one_type_announces_only_it() {
+    let stub = Stub::start().await;
+    let run = start(
+        &stub,
+        aurora_connector_host::select(false, Some(&["mattermost".to_owned()])).expect("known"),
+    );
+    eventually("assignments poll", || stub.assignment_polls() > 0).await;
+    let announced: Vec<_> = stub.registrations()[0]["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .map(|t| t["type_id"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(announced, ["mattermost"]);
+    // A type that is not announced is not run, whatever an assignment says.
+    stub.set_assignments(vec![assignment("gitlab", "gitlab", json!({}), &[])]);
+    eventually("reported", || {
+        stub.last_state("gitlab").as_deref() == Some("error")
+    })
+    .await;
+    assert!(stub.connector_registrations("gitlab").is_empty());
+    run.shutdown().await;
+}
+
+#[tokio::test]
+async fn gitlab_runs_from_its_assignment_and_serves_its_doorbell() {
+    let stub = Stub::start().await;
+    let run = start(&stub, compiled(false));
+    stub.set_assignments(vec![assignment("gitlab", "gitlab", json!({}), &[])]);
+    eventually("gitlab registers", || {
+        !stub.connector_registrations("gitlab").is_empty()
+    })
+    .await;
+    let m = &stub.connector_registrations("gitlab")[0].body["manifest"];
+    assert_eq!(m["package"]["id"], "gitlab");
+    assert_eq!(m["capabilities"]["open_spaces"], true);
+    assert_eq!(m["capabilities"]["dm"], false);
+    assert_eq!(
+        m["presence_setup"]["dedicated"]["connection"],
+        json!({"app_id": "gitlab", "method_id": "token",
+               "credential_field": "access_token", "account_metadata": "username"})
+    );
+    assert_eq!(m["public_callbacks"], json!(["doorbell"]));
+    // (C-1190) The path is the one the connector serves; the secret is GitLab's header.
+    assert_eq!(
+        m["doorbell"],
+        json!({"path": "/gl/doorbell/{integration_id}", "secret_in": "header"})
+    );
+    let router = run.host.callback_router();
+    let response = tower::ServiceExt::oneshot(
+        router,
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/connectors/gitlab/gl/doorbell/00000000-0000-0000-0000-000000000000")
+            .body(axum::body::Body::empty())
+            .expect("request"),
+    )
+    .await
+    .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    run.shutdown().await;
+}
+
+#[tokio::test]
+async fn jira_runs_from_its_assignment_and_serves_its_doorbell() {
+    let stub = Stub::start().await;
+    let run = start(&stub, compiled(false));
+    stub.set_assignments(vec![assignment("jira", "jira", json!({}), &[])]);
+    eventually("jira registers", || {
+        !stub.connector_registrations("jira").is_empty()
+    })
+    .await;
+    let m = &stub.connector_registrations("jira")[0].body["manifest"];
+    assert_eq!(m["package"]["id"], "jira");
+    assert_eq!(m["capabilities"]["open_spaces"], true);
+    assert_eq!(m["capabilities"]["threads"], false);
+    assert_eq!(m["capabilities"]["reactions"], false);
+    assert_eq!(
+        m["presence_setup"]["dedicated"]["connection"],
+        json!({"app_id": "jira-dc", "method_id": "token",
+               "credential_field": "access_token", "account_metadata": "account"})
+    );
+    // (C-1190) The secret is the path's last part: Data Center sends no custom header.
+    assert_eq!(
+        m["doorbell"],
+        json!({"path": "/jira/doorbell/{integration_id}/{secret}", "secret_in": "path"})
+    );
+    let router = run.host.callback_router();
+    let response = tower::ServiceExt::oneshot(
+        router,
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/connectors/jira/jira/doorbell/00000000-0000-0000-0000-000000000000/guess")
+            .body(axum::body::Body::empty())
+            .expect("request"),
+    )
+    .await
+    .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     run.shutdown().await;
 }
 
@@ -422,8 +558,10 @@ async fn invalid_mattermost_settings_report_an_error_naming_the_setting_not_the_
 fn the_fake_test_type_is_signed_with_the_ephemeral_test_key_and_never_by_the_project_key() {
     use aurora_connector_host::{catalogue, signing};
     use aurora_registry::signature::{Signature, TrustStore, verify_digest};
-    let t = compiled(true).remove(1);
-    assert_eq!(t.type_id, "fake");
+    let t = compiled(true)
+        .into_iter()
+        .find(|t| t.type_id == "fake")
+        .expect("the test type");
     assert_eq!(t.manifest.package.publisher, catalogue::TEST_PUBLISHER);
     let info = catalogue::test_key_info();
     assert_eq!(info["publisher"], catalogue::TEST_PUBLISHER);
@@ -474,8 +612,14 @@ fn signed_manifests_verify_against_the_project_key_and_cover_production_types_on
     let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
     let dir = std::env::temp_dir().join(format!("p4-mcon-2-sig-{}", uuid::Uuid::new_v4()));
     let done = signing::sign_all(&key, &dir).expect("sign");
-    assert_eq!(done, ["mattermost"], "the fake test type is never signed");
+    assert_eq!(
+        done,
+        ["mattermost", "gitlab", "jira"],
+        "the fake test type is never signed"
+    );
     assert!(!dir.join("fake.sig").exists());
+    assert!(dir.join("gitlab.sig").exists());
+    assert!(dir.join("jira.sig").exists());
     let sig = std::fs::read_to_string(dir.join("mattermost.sig")).expect("sig file");
     let t = compiled(false).remove(0);
     let trust = TrustStore {

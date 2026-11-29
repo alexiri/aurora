@@ -205,7 +205,9 @@ impl PolicyHandler {
                 "error",
             ));
         };
-        let values: serde_json::Value = match serde_json::from_slice(&bytes) {
+        // The rules read these bytes and the message is rendered from the parsed values: a
+        // body with more than one reading is refused.
+        let values = match aurora_policy::json::read_unrepeated(&bytes) {
             Ok(v) => v,
             Err(_) => return self.wh_refuse(ctx, &invalid("", "type"), "blocked"),
         };
@@ -231,6 +233,11 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
+        // This lane relays the receiver's answer without any response projection (see the LDAP
+        // check in `handle_with`): refused before the dry run, the approval and the send.
+        if tool.is_some_and(|t| t.project.is_some()) {
+            return self.wh_refuse(ctx, &lane_projection_refusal(), "blocked");
+        }
         let facts = RequestFacts {
             host: host.clone(),
             port: 443,
@@ -531,6 +538,7 @@ impl PolicyHandler {
             response_headers: HeaderMap::new(),
             retry: None,
             ldap: None,
+            app_host: None,
             link: Some(LinkFetch {
                 url,
                 connection_id: conn_id,

@@ -12,7 +12,7 @@ use aurora_db::repo::members::{self, MemberRow};
 use aurora_db::repo::orgs::{self, OrgRow};
 use aurora_db::repo::workspaces::{self, WorkspaceRow};
 use aurora_db::repo::{notify_auth_revoked, policy, scim};
-use aurora_db::{PgPool, conflict_code};
+use aurora_db::{DbError, PgPool, conflict_code};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -519,6 +519,15 @@ pub async fn delete_org(
     let mut dep = deprovision::prepare(state, Scope::Org(org_id)).await?;
     let mut refs = Vec::new();
     let mut token_discards = crate::domains::user_tokens::custody::Discards::default();
+    // (FIX-244) The org's owners are read before the cascade removes their rows; the notice goes
+    // after the commit. A failing lookup means no notice, never a failed delete.
+    let notice = crate::domains::lifecycle_notices::prepare_org(
+        state,
+        org_id,
+        &ev.actor,
+        crate::domains::lifecycle_notices::Action::Deleted,
+    )
+    .await;
     let done = async {
         let mut tx = state.pool.begin().await.map_err(aurora_db::DbError::from)?;
         dep.enqueue(&mut tx).await?;
@@ -543,6 +552,10 @@ pub async fn delete_org(
         dep.rollback(state).await;
         return Err(e);
     }
+    // Before any other await: a request dropped from here on still sends it.
+    if let Some(n) = notice {
+        n.dispatch(state);
+    }
     dep.committed(state).await;
     token_discards.run(state).await;
     discard_managed(state, refs).await;
@@ -559,6 +572,16 @@ pub async fn delete_workspace(
     ev: &crate::audit::AuditEvent,
 ) -> Result<(), ApiError> {
     let mut del = WorkspaceDeletion::prepare(state, ws).await?;
+    // (FIX-244) The workspace's owners are read before the cascade removes their rows; the
+    // notice goes after the commit. A failing lookup means no notice, never a failed delete.
+    let notice = crate::domains::lifecycle_notices::prepare_workspace(
+        state,
+        org_id,
+        ws,
+        &ev.actor,
+        crate::domains::lifecycle_notices::Action::Deleted,
+    )
+    .await;
     let done = async {
         let mut tx = state.pool.begin().await.map_err(aurora_db::DbError::from)?;
         del.run(&mut tx, org_id, ws).await?;
@@ -568,6 +591,10 @@ pub async fn delete_workspace(
     if let Err(e) = done {
         del.rollback(state).await;
         return Err(e);
+    }
+    // Before any other await: a request dropped from here on still sends it.
+    if let Some(n) = notice {
+        n.dispatch(state);
     }
     del.committed(state).await;
     Ok(())
@@ -580,6 +607,90 @@ fn last_owner() -> ApiError {
     )
 }
 
+/// (FIX-234, C-1161) The person's first name for the `personal_workspace_owner_only` sentence
+/// ("<First> can add people to their personal workspace").
+pub async fn person_first_name(s: &AppState, user: Uuid) -> Result<String, ApiError> {
+    let (display_name,): (String,) = sqlx::query_as("SELECT display_name FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(DbError::from)?;
+    Ok(display_name
+        .split_whitespace()
+        .next()
+        .unwrap_or("the workspace's person")
+        .to_owned())
+}
+
+/// (FIX-234, D-480, C-1161) Nobody — the person included — lowers, suspends or removes a
+/// personal workspace's person there; they leave by deleting the workspace.
+pub fn personal_workspace_person() -> ApiError {
+    ApiError::conflict(
+        "personal_workspace_person",
+        "A personal workspace's person cannot be lowered, suspended or removed there; they leave by deleting the workspace.",
+    )
+}
+
+/// (FIX-234, C-1161) In a personal workspace only its person adds people or raises roles.
+pub fn personal_workspace_owner_only(first: &str) -> ApiError {
+    ApiError::new(
+        http::StatusCode::FORBIDDEN,
+        "personal_workspace_owner_only",
+        format!("Only {first} can add people to their personal workspace."),
+    )
+}
+
+/// (FIX-261, D-501, SEC-161) The rules of an act that **lifts a suspension** of `target` in the
+/// workspace: restoring the binding, or removing it (the person's group access then applies
+/// again). In a personal workspace only its person may; lifting one's own without own `can_own`
+/// is a self-grant, which needs a session. `Ok(true)` for a self-grant: the caller then writes
+/// the `self_grant` row in `tx` and sends the notice after the commit.
+///
+/// Call it with the binding row already locked in `tx`. The caller's access is read here, not
+/// taken from `a.own`: that was read before the lock, so a suspension committed in between would
+/// still show the caller the access they are about to give back.
+pub async fn lifting_suspension(
+    state: &AppState,
+    tx: &mut sqlx::PgConnection,
+    c: &crate::http::auth::Caller,
+    a: &crate::http::auth::AdminAuth,
+    target: Uuid,
+) -> Result<bool, ApiError> {
+    let caller_owns = aurora_db::authz::workspace_access(&mut *tx, c.user_id, a.workspace_id)
+        .await?
+        .is_some_and(|o| o.can_own());
+    if let Some(person) = a.personal_of
+        && (c.user_id != person || !caller_owns)
+    {
+        return Err(personal_workspace_owner_only(
+            &person_first_name(state, person).await?,
+        ));
+    }
+    let self_grant = target == c.user_id && !caller_owns;
+    if self_grant {
+        super::self_grant::require_session(c)?;
+    }
+    Ok(self_grant)
+}
+
+pub fn binding_not_found() -> ApiError {
+    ApiError::not_found("Binding not found.")
+}
+
+// (FIX-256) **Lock order: the membership row, then the binding row.** A transaction that takes
+// both for one person takes `org_members` first, so no two of these paths can deadlock:
+// - the binding `PATCH` and `DELETE` routes: `members::lock_if_active` (`FOR SHARE`), then
+//   `workspaces::lock_binding`;
+// - removing a member (`members::remove`, `members::strip_keeping_membership`: administrator,
+//   SCIM, claim sync) locks the membership `FOR UPDATE` before it deletes a binding;
+// - the sign-in claim sync takes `idp_roles::org_row` before `idp_roles::ws_row`;
+// - suspending or reactivating a member writes the membership before any binding.
+//
+// (D-492) A binding is addressable only while its person is an active member of the
+// organization: the row kept for somebody who left (or is suspended in the organization)
+// answers like an unknown one, before any change. So the routes lock the membership first and
+// decide only once they know that a binding exists.
+
 /// The turn end of a workspace suspension (P5-APIGAP-4, C-1051).
 const SUSPENDED_IN_WORKSPACE: crate::domains::scim::deprovision::TurnEnd =
     crate::domains::scim::deprovision::TurnEnd {
@@ -588,43 +699,52 @@ const SUSPENDED_IN_WORKSPACE: crate::domains::scim::deprovision::TurnEnd =
         message: "The speaker was suspended in this workspace.",
     };
 
-/// (P5-APIGAP-4, D-399, C-1051, SEC-138) Suspend or restore `target`'s direct binding in `ws`.
-/// The caller holds `can_own` (checked by the route). One transaction: the refusals, the status,
-/// on suspension the person's speaker turns in this workspace, the invalidations (gateway
-/// identities of the person, open streams) and the critical audit row. The same status again
-/// is a no-op without audit.
+/// (P5-APIGAP-4, D-399, C-1051, SEC-138; FIX-234 C-1161) Suspend or restore `target`'s direct
+/// binding in `ws`. The caller holds `can_administer` (checked by the route). One transaction:
+/// the refusals, the status, on suspension the person's speaker turns in this workspace, the
+/// invalidations (gateway identities of the person, open streams) and the critical audit row.
+/// The same status again is a no-op without audit. A personal workspace's person can never be
+/// suspended there — the person included (D-480).
+///
+/// (FIX-261, D-501, SEC-161) Restoring is a **grant**, under the rules of adding: in a personal
+/// workspace only its person restores anyone, and restoring oneself without own `can_own` is a
+/// self-grant (session only, the critical `self_grant` row, the other owners told).
 pub async fn set_access_status(
     state: &AppState,
-    auth: &aurora_db::authz::WorkspaceAuth,
-    caller: Uuid,
+    c: &crate::http::auth::Caller,
+    a: &crate::http::auth::AdminAuth,
     target: Uuid,
     status: super::dto::AccessStatus,
     mut ev: crate::audit::AuditEvent,
 ) -> Result<(), ApiError> {
     use super::dto::AccessStatus;
-    let ws = auth.workspace_id;
+    let (org, ws, personal_of, caller) = (a.org_id, a.workspace_id, a.personal_of, c.user_id);
     let mut tx = state.pool.begin().await.map_err(aurora_db::DbError::from)?;
-    let Some((_role, cur, idp_role)) = workspaces::lock_binding(&mut tx, ws, target).await? else {
-        return Err(ApiError::not_found("Binding not found."));
+    // Membership before binding (the lock order above).
+    let addressable = members::lock_if_active(&mut tx, org, target).await?;
+    let Some((role, cur, idp_role)) = workspaces::lock_binding(&mut tx, ws, target).await? else {
+        return Err(binding_not_found());
     };
+    if !addressable {
+        return Err(binding_not_found());
+    }
     if cur == status.as_str() {
         return Ok(());
     }
-    if status == AccessStatus::Suspended {
+    let mut self_grant = false;
+    if status == AccessStatus::Active {
+        self_grant = lifting_suspension(state, &mut tx, c, a, target).await?;
+    } else {
         if target == caller {
             return Err(ApiError::conflict(
                 "cannot_suspend_self",
                 "You cannot suspend yourself.",
             ));
         }
-        if aurora_db::authz::effective_org_role(&mut *tx, target, auth.org_id)
-            .await?
-            .is_some_and(aurora_db::authz::OrgRole::is_admin)
-        {
-            return Err(ApiError::conflict(
-                "implicit_access",
-                "Organization owners and admins have access to every workspace; change their organization role instead.",
-            ));
+        // (FIX-234, D-480, C-1161) A person's own workspace never suspends them. An org role is
+        // no longer a refusal: an admin's real binding is suspended like anyone's.
+        if personal_of == Some(target) {
+            return Err(personal_workspace_person());
         }
         if idp_role.is_some() {
             return Err(crate::domains::admin::service::managed_by_idp());
@@ -633,17 +753,14 @@ pub async fn set_access_status(
             .await?
             .is_some_and(|a| a.can_own());
         if target_owns && workspaces::other_active_owners(&mut tx, ws, target).await? == 0 {
-            return Err(ApiError::conflict(
-                "last_owner",
-                "A workspace needs at least one active owner.",
-            ));
+            return Err(last_owner());
         }
     }
     workspaces::set_binding_status(&mut tx, ws, target, status.as_str()).await?;
     let flush = if status == AccessStatus::Suspended {
         crate::domains::scim::deprovision::abort_speaker_turns(
             &mut tx,
-            auth.org_id,
+            org,
             Some(ws),
             target,
             &SUSPENDED_IN_WORKSPACE,
@@ -655,12 +772,18 @@ pub async fn set_access_status(
     // Both directions change effective access: gateways drop the person's cached identities
     // (their speaker binding, RFE-005), the API's auth cache drops their rows, and open streams
     // of the person re-authorize (`aurora_auth_revoked { kind: "access" }`).
-    aurora_db::repo::groups::notify_member_changed(&mut tx, auth.org_id, target).await?;
+    aurora_db::repo::groups::notify_member_changed(&mut tx, org, target).await?;
     notify_auth_revoked(&mut *tx, "user", target).await?;
     ev.metadata["change"] = serde_json::json!({"status": format!("{cur} → {}", status.as_str())});
+    if self_grant {
+        super::self_grant::audit_tx(&mut tx, c, org, ws, &role, "restore").await?;
+    }
     crate::audit::commit_critical(tx, &ev).await?;
-    for (c, t) in flush {
-        crate::domains::hosted::lifecycle::flush_deltas(state, c, t).await;
+    for (conv, turn) in flush {
+        crate::domains::hosted::lifecycle::flush_deltas(state, conv, turn).await;
+    }
+    if self_grant {
+        super::self_grant::notify_committed(state, org, ws, c, &role).await;
     }
     Ok(())
 }
@@ -748,6 +871,18 @@ pub async fn patch_member(
         req.status.map(MemberStatus::as_str),
     )
     .await?;
+    // (FIX-236, C-1164) An active owner losing owner status (role lowered or suspended) ends
+    // the emergency read access they opened, in this transaction, with one audit row per grant.
+    if cur.role == "owner" && cur.status == "active" && loses_owner {
+        crate::domains::emergency_access::service::end_lost_in_tx(&mut tx, actor, org_id, target)
+            .await?;
+    }
+    // (FIX-234 review 4, D-480) The person is back: bind them as owner of their personal
+    // workspace again when the binding is missing, so the workspace is never left ownerless
+    // while its person was suspended (their access stays gated by the active membership).
+    if req.status == Some(MemberStatus::Active) && cur.status != "active" {
+        aurora_db::repo::placement::rebind_personal_owner(&mut tx, org_id, target).await?;
+    }
     // (FIX-083) A membership leaving `active` ends the access the IdP's group claim granted,
     // in this transaction; a reactivation does not bring it back, the next sign-in re-syncs.
     if req.status == Some(MemberStatus::Suspended) && cur.status == "active" {
@@ -846,6 +981,12 @@ pub async fn remove_member(
         reassign_org_member(&mut tx, actor, org_id, target, to).await?;
     }
     members::remove(&mut tx, org_id, target).await?;
+    // (FIX-236, C-1164) A removed active owner loses the emergency read access they opened,
+    // in this transaction, with one audit row per grant.
+    if cur.role == "owner" && cur.status == "active" {
+        crate::domains::emergency_access::service::end_lost_in_tx(&mut tx, actor, org_id, target)
+            .await?;
+    }
     // (FIX-108) The removal is remembered, so JIT provisioning never restores the membership.
     members::record_removal(&mut *tx, org_id, target).await?;
     // (FIX-037) A human removal of a SCIM-linked member tombstones the link in the same

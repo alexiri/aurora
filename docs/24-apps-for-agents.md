@@ -176,8 +176,9 @@ validate` and the API's library reader all call (so the two cannot drift):
   (`app_skill_body_too_large`); body plus files at most `SKILL_TOTAL_MAX` (`app_skill_too_large`).
 - Files: paths of `[A-Za-z0-9._/-]`, at most 4 segments and 200 characters, no empty, `.` or
   `..` segment, and no segment named `skill.md` in any case (`app_skill_path`); at most
-  `SKILL_FILES_MAX` files per skill (`app_skill_too_many_files`); each at most 64 KiB
-  (`app_skill_file_too_large`).
+  `SKILL_FILES_MAX` files per skill (`app_skill_too_many_files`); each at most
+  `LIBRARY_FILE_MAX` (160 KiB), and `SKILL.md` and each text at most `SKILL_ENTRY_JSON_MAX`
+  as JSON (`app_skill_file_too_large`).
 - **Files are UTF-8 text** (valid UTF-8, no NUL, no byte-order mark; `app_skill_not_text`): the
   home projection sends text only. A script is a text file.
 - Per app at most `APP_SKILLS_MAX` skills (`app_skills_too_many`) and `APP_SKILLS_APP_MAX` bytes
@@ -285,6 +286,12 @@ Rules (linter, violation codes `agent_operations_*`; the file is rejected as a w
   restricted grammar of `09 §3.4 library` (anchored, no recursive descent, no filters).
 - **`items`** (optional): the JSON path of the list in a response (`$` for a top-level array),
   used for previews and for joining pages (§10a).
+- **`project`** (optional, 1 to 8 `$`-paths of plain `.name` segments, `agent_operations_project`):
+  response projection. The agent's `call` answer — printed preview and saved file — keeps only the
+  values these paths select from every item at `items_path` (or from the response itself when
+  there is none), so an operation that reads objects with settings returns only identifying
+  fields; a nested path makes nested keys. An answer that does not fit this shape fails with an
+  upstream error instead of passing through, and a path an item lacks is simply absent.
 - **`tool`** (optional): the catalogue tool id the operation belongs to, when the author wants to
   state it; it MUST exist in the app's catalogue (`agent_operations_tool`). Absent → the
   renderer computes it (§5.4).
@@ -391,6 +398,8 @@ workspace and organization policy can be stricter than this list, never looser.
   (`grants.mode`, `allow_tools`, `ask_tools`): `full` → every tool `allowed`; `custom` → `allowed`
   if in `allow_tools`, `approval` if in `ask_tools`, else `blocked`. The last section is
   `allowed` only for a `full` grant of an app without `grants.block_untooled` (`09 §3.4 grants`).
+  Built-in `microsoft-365` has it (D-504), so its agents see that section as `blocked` under every
+  grant, and its skills say that mail goes out only through `send_mail`.
 - It is **not** the effective view (`07 §Effective views`): hand-written rules, conditions,
   rate limits and the speaker are not evaluated, because the effective view depends on who is
   speaking and policy publication does not resync homes. The header says so. The table can
@@ -595,7 +604,7 @@ files) does not change the instruction file, so idle sessions are **not** releas
 | `APP_SKILLS_MAX` | 16 | skills per app (D-453) |
 | `APP_SKILLS_APP_MAX` | 256 KiB | `SKILL.md` and files of all skills of one app (UTF-8 bytes) |
 | `APP_SKILLS_SYNC_MAX` | 2 MiB | app skills projected into one agent's home |
-| `SKILL_*` (`SKILL_NAME_MAX`, `SKILL_DESCRIPTION_MAX`, `SKILL_BODY_MAX`, `SKILL_TOTAL_MAX`, `SKILL_FILES_MAX`) | as `10 §Skills` | the same limits as any skill; each file at most 64 KiB |
+| `SKILL_*` (`SKILL_NAME_MAX`, `SKILL_DESCRIPTION_MAX`, `SKILL_BODY_MAX`, `SKILL_TOTAL_MAX`, `SKILL_FILES_MAX`) | as `10 §Skills` | the same limits as any skill; each file at most `LIBRARY_FILE_MAX` |
 | `AGENT_OPERATIONS_MAX` | 2 000 | operations in one operations file (P5-GUIDE-6) |
 | `AGENT_OPERATIONS_FILE_MAX` | 512 KiB | one operations file (P5-GUIDE-6) |
 | `AGENT_API_JSON_MAX` | 512 KiB | one rendered `api.json` (P5-GUIDE-6) |
@@ -715,7 +724,11 @@ aurora-agent call <app> --path <path> [--method M] [--account …] [name=value �
   type, required, enum, default, description), body fields, pagination, access per account, the
   catalogue tool it maps to; for a platform tool, its description and its input schema as a
   parameter table. Both end with one example `aurora-agent call` line built from the required
-  parameters, and stay under `AGENT_CLI_PREVIEW_MAX`, truncating descriptions first.
+  parameters, and stay under `AGENT_CLI_PREVIEW_MAX`, truncating descriptions first. (FIX-239,
+  D-483) The example is always a command `call` accepts: a **catalogue entry** (no name `call`
+  takes) shows `aurora-agent call <app> --method <M> --path <path>` with each `*` as `<id>`, and
+  a write whose body no field describes adds `--body @<file.json>`. Calling a catalogue entry by
+  name is refused (exit 2) with that same command.
 - **Options that do not apply** to the target (`--account`, `--all`, `--max-pages`, `--path`,
   `--method` with `aurora`) are refused with exit 2 before anything is sent.
 - **Exit codes** (both kinds): 0 success; 1 upstream HTTP error or a tool's error result; 2 usage,
@@ -770,6 +783,10 @@ through the proxy environment it inherits, exactly like `curl`.
     or expired, `egress` posture) is printed in full with its reason and exits 3; an upstream
     HTTP error prints the status and the first lines of the body and exits 1. A request held for
     approval waits as `curl` would (`07 §Approvals`), printing one line that it is waiting.
+    (FIX-239, D-483) The line says what a hold is and refers to the instruction file's
+    **Approvals** section (`10 §Agent instructions`). Nothing an agent reads (output of this
+    command, the instruction file, rendered app files, built-in skills, files written into the
+    sandbox) cites a document, section or task id the agent cannot open.
 - **Account-bound operations (P5-WEBHOOK-3, C-911)**: an operation with `account` (an outgoing
   webhook) is called on that account without `--account`; `--account` naming another is refused
   (exit 2) and other accounts of the app are no ambiguity. A `json` field takes only

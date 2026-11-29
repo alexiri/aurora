@@ -4,29 +4,30 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 
 import { api } from "./client";
 import type { components } from "./schema";
-import type { SkillScope } from "./skills";
 import { unwrap } from "./unwrap";
 
-export type SkillLibrary = components["schemas"]["SkillLibrary"];
-export type CreateSkillLibraryRequest = components["schemas"]["CreateSkillLibraryRequest"];
-export type PatchSkillLibraryRequest = components["schemas"]["PatchSkillLibraryRequest"];
-export type LibraryCatalogue = components["schemas"]["LibraryCatalogue"];
-export type LibrarySkillItem = components["schemas"]["LibrarySkillItem"];
-export type LibrarySkillContent = components["schemas"]["LibrarySkillContent"];
-export type SkillLibraryInfo = components["schemas"]["SkillLibraryInfo"];
-export type LibraryUpdate = components["schemas"]["LibraryUpdateView"];
-export type LibraryDiff = components["schemas"]["LibraryDiff"];
-export type PendingUpdate = components["schemas"]["PendingLibraryUpdate"];
+type Schemas = components["schemas"];
 
-/** `LIBRARY_BYTES_PER_*` and `LIBRARY_SKILLS_PER_*` (docs/02 §Limits); the API stays authoritative. */
-export const LIBRARY_BUDGET = {
-  agent: { bytes: 1_048_576, skills: 25 },
-  workspace: { bytes: 2_097_152, skills: 50 },
-  org: { bytes: 4_194_304, skills: 100 },
-} as const;
+/** Why a library skill is invalid, or couldn't be judged; the words are in `lib/labels.ts`. */
+export type SkillInvalidReason = Schemas["SkillInvalidReason"];
+/** `default_branch` is the branch a library with no `ref` follows; null when the server doesn't know it yet. */
+export type SkillLibrary = Schemas["SkillLibrary"];
+export type CreateSkillLibraryRequest = Schemas["CreateSkillLibraryRequest"];
+export type PatchSkillLibraryRequest = Schemas["PatchSkillLibraryRequest"];
+/** `size` is null only for a skill the server couldn't judge within its fetch caps. */
+export type LibrarySkillItem = Schemas["LibrarySkillItem"];
+export type LibraryCatalogue = Schemas["LibraryCatalogue"];
+export type LibrarySkillContent = Schemas["LibrarySkillContent"];
+export type LibraryUpdate = Schemas["LibraryUpdateView"];
+export type SkillLibraryInfo = Schemas["SkillLibraryInfo"];
+export type LibraryDiff = Schemas["LibraryDiff"];
 
-/** The tiers that have a library budget. */
-export type BudgetTier = keyof typeof LIBRARY_BUDGET;
+/** The tiers that keep skills, each with its own library budget (the server says how large, C-1176). */
+export type BudgetTier = "agent" | "workspace" | "org";
+export type LibraryBudget = components["schemas"]["LibraryBudget"];
+
+/** (C-1176) Where a browsed skill would go, so that the listing says what can't be added there and the room left. */
+export type BrowseFor = { tier: "agent"; agent: string } | { tier: "workspace"; workspace: string } | { tier: "organization" };
 
 export type CheckLibraryRequest = components["schemas"]["CheckSkillLibraryRequest"];
 export type LibraryCheck = components["schemas"]["LibraryCheck"];
@@ -38,11 +39,24 @@ export const libraryKeys = {
   list: (org: string) => ["orgs", org, "skill-libraries"] as const,
   instance: () => ["admin", "skill-libraries"] as const,
   one: (id: string) => ["skill-libraries", id] as const,
-  catalogue: (id: string, q: string, org: string) => ["skill-libraries", id, "skills", q, org] as const,
+  catalogue: (id: string, q: string, org: string, target: BrowseFor | null) => ["skill-libraries", id, "skills", q, org, target] as const,
   content: (id: string, path: string, commit: string, org: string) => ["skill-libraries", id, "skill", path, commit, org] as const,
   info: (skill: string) => ["skills", skill, "library"] as const,
-  pending: (scope: SkillScope) => ["skill-library-updates", scope.kind, scope.id] as const,
 };
+
+/**
+ * A library that has added skills and whose head the server has not compared them with: right after its source changed
+ * (the server clears `last_head_sha` until the next refresh), when whether an update waits is not known yet.
+ */
+export function awaitsCheck(l: SkillLibrary): boolean {
+  const counts = l.skill_counts;
+  const used = (l.orgs_using ?? 0) > 0 || (!!counts && counts.agent + counts.workspace + counts.org > 0);
+  return l.status === "active" && l.last_head_sha === null && used;
+}
+
+/** How often a list with a library that awaits its check is read again. */
+const AWAITING_REFETCH_MS = 5_000;
+const awaitingInterval = (data: { items: SkillLibrary[] } | undefined) => (data?.items.some(awaitsCheck) ? AWAITING_REFETCH_MS : false);
 
 /** Admins get every field; other members who can use a workspace get `id`, `label` and `status` of active libraries. */
 export function useSkillLibraries(org: string | undefined) {
@@ -51,6 +65,7 @@ export function useSkillLibraries(org: string | undefined) {
     queryFn: () => unwrap(api.GET("/v1/orgs/{org}/skill-libraries", { params: { path: { org: org! } } })),
     enabled: !!org,
     retry: false,
+    refetchInterval: (q) => awaitingInterval(q.state.data),
   });
 }
 
@@ -60,6 +75,7 @@ export function useInstanceSkillLibraries() {
     queryKey: libraryKeys.instance(),
     queryFn: () => unwrap(api.GET("/v1/admin/skill-libraries")),
     retry: false,
+    refetchInterval: (q) => awaitingInterval(q.state.data),
   });
 }
 
@@ -124,14 +140,14 @@ export function useCheckLibraryNow(org: LibraryOwner) {
  * The library's current head, live (cached 5 minutes server-side). Nothing is stored by browsing. `org` is the
  * organization to browse as: required for an instance library (C-1128), harmless for an organization's own.
  */
-export function useLibraryCatalogue(id: string | undefined, q: string, org: string | undefined) {
+export function useLibraryCatalogue(id: string | undefined, q: string, org: string | undefined, target?: BrowseFor) {
   return useInfiniteQuery({
-    queryKey: libraryKeys.catalogue(id ?? "", q, org ?? ""),
+    queryKey: libraryKeys.catalogue(id ?? "", q, org ?? "", target ?? null),
     initialPageParam: "",
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam }): Promise<LibraryCatalogue> =>
       unwrap(
         api.GET("/v1/skill-libraries/{id}/skills", {
-          params: { path: { id: id! }, query: { q: q || undefined, cursor: pageParam || undefined, org } },
+          params: { path: { id: id! }, query: { q: q || undefined, cursor: pageParam || undefined, org, ...target } },
         }),
       ),
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -145,7 +161,7 @@ export function useLibraryCatalogue(id: string | undefined, q: string, org: stri
 export function useLibrarySkill(id: string | undefined, path: string | undefined, commit: string | undefined, org: string | undefined) {
   return useQuery({
     queryKey: libraryKeys.content(id ?? "", path ?? "", commit ?? "", org ?? ""),
-    queryFn: () =>
+    queryFn: (): Promise<LibrarySkillContent> =>
       unwrap(
         api.GET("/v1/skill-libraries/{id}/skills/{path}", {
           params: { path: { id: id!, path: path! }, query: { commit_sha: commit, org } },
@@ -160,23 +176,8 @@ export function useLibrarySkill(id: string | undefined, path: string | undefined
 export function useSkillLibraryInfo(skill: string | undefined) {
   return useQuery({
     queryKey: libraryKeys.info(skill ?? ""),
-    queryFn: () => unwrap(api.GET("/v1/skills/{id}/library", { params: { path: { id: skill! } } })),
+    queryFn: (): Promise<SkillLibraryInfo> => unwrap(api.GET("/v1/skills/{id}/library", { params: { path: { id: skill! } } })),
     enabled: !!skill,
-    retry: false,
-  });
-}
-
-/** Pending proposed updates the caller may decide at one scope (badges, "Update available"). */
-export function usePendingLibraryUpdates(scope: SkillScope, enabled = true) {
-  return useQuery({
-    queryKey: libraryKeys.pending(scope),
-    queryFn: () =>
-      scope.kind === "agent"
-        ? unwrap(api.GET("/v1/agents/{agent}/skill-library-updates", { params: { path: { agent: scope.id } } }))
-        : scope.kind === "workspace"
-          ? unwrap(api.GET("/v1/workspaces/{ws}/skill-library-updates", { params: { path: { ws: scope.id } } }))
-          : unwrap(api.GET("/v1/orgs/{org}/skill-library-updates", { params: { path: { org: scope.id } } })),
-    enabled,
     retry: false,
   });
 }
@@ -185,7 +186,6 @@ function useRefreshAfterDecision(skill: string) {
   const qc = useQueryClient();
   return async () => {
     await qc.invalidateQueries({ queryKey: libraryKeys.info(skill) });
-    await qc.invalidateQueries({ queryKey: ["skill-library-updates"] });
     await qc.invalidateQueries({ predicate: (q) => q.queryKey.includes("skills") });
     await qc.invalidateQueries({ queryKey: ["orgs"] });
   };

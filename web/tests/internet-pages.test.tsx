@@ -286,7 +286,7 @@ describe("an organization's Internet access page (one bar, two steps)", () => {
     expect(screen.getByRole("heading", { name: "Your rules" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Set above you" })).toBeInTheDocument();
     // (P5-REFINE-20, org-8) The page heading is the first thing: the preset card sits under it, and there is one h1.
-    const h1 = screen.getAllByRole("heading", { level: 1, name: "Internet access" });
+    const h1 = screen.getAllByRole("heading", { level: 1, name: "Internet access in Acme" });
     expect(h1).toHaveLength(1);
     const presets = await screen.findByTestId("policy-presets");
     expect(h1[0]!.compareDocumentPosition(presets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -301,7 +301,7 @@ describe("an organization's Internet access page (one bar, two steps)", () => {
     const calls = routes();
     const member = { id: "o1", slug: "acme", name: "Acme", my_role: "member", contacts: null } as never;
     wrap(<OrgInternet org={member} slug="acme" />);
-    expect(await screen.findByRole("heading", { name: "Internet access" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Internet access in Acme" })).toBeInTheDocument();
     // The sentence comes from the effective governance, a read any organization member may make (05).
     expect((await screen.findByTestId("internet-summary")).textContent).toBe(
       "In Acme, requests without an account can reach any website unless a rule or a workspace blocks them.",
@@ -327,6 +327,36 @@ describe("an organization's Internet access page (one bar, two steps)", () => {
     expect((await screen.findByTestId("internet-summary")).textContent).toBe(
       "In Acme, requests without an account reach only the 2 websites on the allow-list and those a rule allows.",
     );
+  });
+
+  it("asks for the activity only of workspaces the viewer is in or reads under emergency access", async () => {
+    const asked: string[] = [];
+    const activity = (id: string) => () => {
+      asked.push(id);
+      return id === "w2"
+        ? json(403, { error: { code: "forbidden", message: "no" } })
+        : json(200, { items: [{ host: `${id}.blocked.example` }], next_cursor: null });
+    };
+    routes({
+      "GET /v1/orgs/o1/workspaces": () =>
+        json(200, {
+          items: [
+            { id: "w1", slug: "release", name: "Release", my_role: "owner", emergency_reader: false },
+            { id: "w2", slug: "theirs", name: "Theirs", my_role: null, emergency_reader: false },
+            { id: "w3", slug: "review", name: "Review", my_role: null, emergency_reader: true },
+          ],
+          next_cursor: null,
+        }),
+      "GET /v1/workspaces/w1/activity": activity("w1"),
+      "GET /v1/workspaces/w2/activity": activity("w2"),
+      "GET /v1/workspaces/w3/activity": activity("w3"),
+    });
+    wrap(<OrgInternet org={org} slug="acme" />);
+    expect(await screen.findByText("w1.blocked.example")).toBeInTheDocument();
+    expect(screen.getByText("w3.blocked.example")).toBeInTheDocument();
+    expect(asked.sort()).toEqual(["w1", "w3"]);
+    // The list is not the whole organization's, and says so.
+    expect(screen.getByText("From the workspaces you can read.")).toBeInTheDocument();
   });
 
   it("lists the workspaces that tightened, with a link to each", async () => {

@@ -6,12 +6,16 @@
 
 pub mod admin;
 pub mod check;
+pub mod create;
 pub mod dto;
 pub mod fetch;
 pub mod git;
+pub(crate) mod merge;
+pub mod notify;
 pub mod org;
 pub mod poll;
 pub(crate) mod routes;
+pub(crate) mod updates;
 pub(crate) mod workspace;
 pub use routes::router;
 
@@ -432,6 +436,7 @@ async fn preview_of(
         manifest: ManifestRepoView {
             name: sanitize::one_line(&m.repo.name, 80),
             description: sanitize::one_line(&m.repo.description, 280),
+            packages_url: m.packages.url.clone(),
         },
         templates,
         truncated: read.truncated,
@@ -555,6 +560,17 @@ enum TokenChange {
     Set(Token),
 }
 
+/// How often a patch reads the repository again because another change moved the part of the
+/// address it keeps, before it gives up.
+const PATCH_READS: usize = 3;
+
+fn source_changed() -> ApiError {
+    ApiError::conflict(
+        "template_source_changed",
+        "The source kept changing while the repository was read; nothing was saved. Try again.",
+    )
+}
+
 /// Patch a source (C-1107): the schedule, the address parts and the token. A change of ref,
 /// path or token re-reads the repository first (422 keeps the old values); stored versions are
 /// never touched.
@@ -573,21 +589,25 @@ pub async fn update(
         return Err(bad_interval());
     }
     // The new address parts (`ref: ""` clears; absent keeps).
-    let reference = match &req.reference {
+    let new_reference = match &req.reference {
         Some(r) => {
             let r = r.trim();
             if r.is_empty() {
-                None
+                Some(None)
             } else {
                 check_ref(r)?;
-                Some(r.to_owned())
+                Some(Some(r.to_owned()))
             }
         }
-        None => row.reference.clone(),
+        None => None,
     };
-    let path = match &req.path {
-        Some(p) => normalize_path(p)?,
-        None => row.path.clone(),
+    let new_path = req.path.as_deref().map(normalize_path).transpose()?;
+    // The address a source gets: what the patch sets, and the source's own for the rest.
+    let address_on = |r: &SourceRow| {
+        (
+            new_reference.clone().unwrap_or_else(|| r.reference.clone()),
+            new_path.clone().unwrap_or_else(|| r.path.clone()),
+        )
     };
     let token_change = match &req.token {
         None => TokenChange::Keep,
@@ -600,36 +620,60 @@ pub async fn update(
     let revalidate = req.reference.is_some() || req.path.is_some();
     let token_touched = !matches!(token_change, TokenChange::Keep);
     // Seal a new token first; a failed write deletes it again and the old token stays.
-    let new_token_ref = match &token_change {
-        TokenChange::Keep => row.token_ref.clone(),
-        TokenChange::Remove => None,
+    let sealed = match &token_change {
+        TokenChange::Keep | TokenChange::Remove => None,
         TokenChange::Set(t) => Some(seal_token(state, id, t).await?),
     };
-    // A change of ref, path or token re-reads the repository first (C-1107). The read uses the
-    // new values; the old token stays when it fails, because nothing was written.
-    let read = if revalidate || token_touched {
-        let opened;
-        let tok: Option<&Token> = match &token_change {
-            TokenChange::Set(t) => Some(t),
-            TokenChange::Remove => None,
-            TokenChange::Keep => {
-                opened = open_source_token(state, &row).await?;
-                opened.as_ref()
-            }
-        };
-        let read = git::read_source(state, &row.url, reference.as_deref(), &path, tok).await;
-        if read.is_err()
-            && matches!(token_change, TokenChange::Set(_))
-            && let Some(r) = &new_token_ref
-        {
-            discard_token(state, id, r).await;
-        }
-        Some(read?)
-    } else {
-        None
-    };
     let result = async {
-        let mut tx = audit::begin(state).await?;
+        // What the address is merged with: first the unlocked row, then a locked read that
+        // turned out to differ.
+        let mut seen = row;
+        let mut reads = 0;
+        // A change of ref, path or token re-reads the repository first (C-1107), outside any
+        // row lock. The read uses the new values; the old token stays when it fails, because
+        // nothing was written.
+        let (mut tx, row, reference, path, read) = loop {
+            let (reference, path) = address_on(&seen);
+            let read = if revalidate || token_touched {
+                if reads == PATCH_READS {
+                    return Err(source_changed());
+                }
+                reads += 1;
+                let opened;
+                let tok: Option<&Token> = match &token_change {
+                    TokenChange::Set(t) => Some(t),
+                    TokenChange::Remove => None,
+                    TokenChange::Keep => {
+                        opened = open_source_token(state, &seen).await?;
+                        opened.as_ref()
+                    }
+                };
+                let read =
+                    git::read_source(state, &seen.url, reference.as_deref(), &path, tok).await?;
+                Some(read)
+            } else {
+                None
+            };
+            let mut tx = audit::begin(state).await?;
+            // `seen` is not locked: another patch or a removal may have changed the row since.
+            // What is kept, replaced and discarded comes from this locked read, the address
+            // parts too (FIX-285): if they differ from the ones just read from the repository,
+            // the new address is read before it is stored.
+            let locked = repo::lock_source(&mut tx, id)
+                .await?
+                .ok_or_else(|| ApiError::not_found("Template source not found."))?;
+            if read.is_some() && address_on(&locked) != (reference.clone(), path.clone()) {
+                drop(tx);
+                seen = locked;
+                continue;
+            }
+            break (tx, locked, reference, path, read);
+        };
+        let new_token_ref = match &token_change {
+            TokenChange::Keep => row.token_ref.clone(),
+            TokenChange::Remove => None,
+            TokenChange::Set(_) => sealed.clone(),
+        };
         if let Some(iv) = &req.update_interval {
             repo::update_interval(&mut tx, id, iv, next_in_secs(iv, id)).await?;
         }
@@ -677,18 +721,17 @@ pub async fn update(
         .target("agent_template_source", id)
         .metadata(meta);
         audit::commit_critical(tx, &ev).await?;
-        Ok::<_, ApiError>(())
+        Ok::<_, ApiError>(row.token_ref)
     }
     .await;
     if result.is_err()
-        && matches!(token_change, TokenChange::Set(_))
-        && let Some(r) = &new_token_ref
+        && let Some(r) = &sealed
     {
         discard_token(state, id, r).await;
     }
-    result?;
+    let replaced = result?;
     // The replaced or removed old token is discarded best effort after the write.
-    if token_touched && let Some(old) = &row.token_ref {
+    if token_touched && let Some(old) = &replaced {
         discard_token(state, id, old).await;
     }
     repo::get_source(&state.pool, id)
@@ -700,11 +743,12 @@ pub async fn update(
 /// the organizations' switches stay (they are keyed by the template id). Agents made from the
 /// templates do not change: they are copies.
 pub async fn remove(state: &AppState, actor: &AuditActor, id: Uuid) -> Result<(), ApiError> {
-    let row = repo::get_source(&state.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Template source not found."))?;
     let count = repo::templates_of(&state.pool, id).await?.len();
     let mut tx = audit::begin(state).await?;
+    // Locked, so the token discarded below is the one the deleted row held.
+    let row = repo::lock_source(&mut tx, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Template source not found."))?;
     repo::delete_source(&mut tx, id).await?;
     let ev = AuditEvent::new(
         actor.clone(),
@@ -787,12 +831,13 @@ pub async fn check_now(
             )
         })?;
     drop(c);
-    let out = check::check_source(state, &source, actor).await;
-    if out.is_err() {
-        // The check died without writing its outcome: free the lease.
-        release(state, &source).await;
-    }
-    Ok(result_dto(id, out?))
+    let out = match check::check_source(state, &source, actor).await {
+        Ok(out) => out,
+        // The check died without writing its outcome: write the failed outcome (which
+        // releases the lease and applies the failure backoff) and answer with it.
+        Err(e) => check::fail(state, &source, e.message()).await?,
+    };
+    Ok(result_dto(id, out))
 }
 
 /// Manual check of every source (C-1107): sequential; a failing or busy source never blocks
@@ -824,20 +869,15 @@ pub async fn check_all(
             });
             continue;
         };
-        let out = check::check_source(state, &source, actor).await;
-        if out.is_err() {
-            release(state, &source).await;
-        }
-        items.push(result_dto(r.id, out?));
+        let out = match check::check_source(state, &source, actor).await {
+            Ok(out) => out,
+            // The check died without writing its outcome: write the failed outcome (which
+            // releases the lease and applies the failure backoff) and answer with it.
+            Err(e) => check::fail(state, &source, e.message()).await?,
+        };
+        items.push(result_dto(r.id, out));
     }
     Ok(dto::TemplateSourceCheckAll { items })
-}
-
-/// Free the lease of a check that ended without writing its outcome.
-pub(crate) async fn release(state: &AppState, source: &SourceRow) {
-    if let (Some(owner), Ok(mut c)) = (source.lease_owner, state.pool.acquire().await) {
-        let _ = repo::release_lease(&mut c, source.id, owner).await;
-    }
 }
 
 // ---- the stored views -------------------------------------------------------------------------

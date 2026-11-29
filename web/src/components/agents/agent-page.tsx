@@ -14,10 +14,13 @@ import { Altitude, AltitudeScope, MoreControlsLine } from "@/components/ui/altit
 import { Button } from "@/components/ui/button";
 import { useAltitude, useHiddenControls } from "@/lib/altitude";
 import { ChevronLeftIcon, SettingsIcon } from "@/components/ui/icons";
+import { SubTabs } from "@/components/ui/sub-tabs";
 import { Tabs, tabId, tabPanelId } from "@/components/ui/tabs";
 import { useCanApprove } from "@/lib/api/approvals";
-import { useAgents, useResolve, useWorkspace } from "@/lib/api/queries";
+import { useAgents, useMe, useResolve, useWorkspace } from "@/lib/api/queries";
 import { useTabParam } from "@/lib/use-tab-param";
+import { isEmergencyReader } from "@/lib/emergency";
+import { cn } from "@/lib/utils";
 
 import { AccessTab } from "./access-tab";
 import { ChatTab } from "./chat-tab";
@@ -36,6 +39,7 @@ import { useLeaveGate } from "./files/leave-gate";
 import { useSaveBar } from "@/components/ui/save-bar";
 import { InstructionsTab } from "./instructions-tab";
 import { PreviewsTab } from "./previews-tab";
+import { ReviewAgentUpdate } from "./review-updates";
 import { AGENT_PAGE_IDS, availableSections, hiddenPageCount, LEGACY_AUTOMATION_TAB, resolvePage, sectionLanding, SECTION_OF, type AgentPageId, type PageAllows, type PageAvailability, type SectionId } from "./sections";
 import { AgentState } from "./agent-state";
 import { ManagePage } from "./manage-page";
@@ -61,6 +65,8 @@ export function AgentPage() {
   const wsId = resolved.data?.workspace?.id;
   const agents = useAgents(wsId);
   const workspace = useWorkspace(wsId);
+  // (FIX-235, D-479) The visibility line names the reader only to exclude them from the owners.
+  const me = useMe();
   const canApprove = useCanApprove(wsId);
   // (P4-PRV-1) The Previews tab exists only for hosted agents when the instance runs previews AND
   // the organization has switched Port previews on (docs/14 §Previews): without the org switch the
@@ -80,10 +86,18 @@ export function AgentPage() {
   const [requestedTab, setTab] = useTabParam<AgentPageId>(AGENT_PAGE_IDS, "chat", {
     initial: (p) => (p.has("c") ? "chat" : null),
     // `c` belongs to Chat and `path` to Files (P5-FILES-2): leaving a page takes its own parameter along.
-    drop: (t) => [...(t === "chat" ? [] : ["c"]), ...(t === "files" ? [] : ["path"])],
+    // `memory` and `history` belong to Memory, `skill` to Skills (C-1177).
+    drop: (t) => [
+      ...(t === "chat" ? [] : ["c"]),
+      ...(t === "files" ? [] : ["path"]),
+      ...(t === "memory" ? [] : ["memory", "history"]),
+      ...(t === "skills" ? [] : ["skill"]),
+    ],
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  // (D-520) The agent whose template update is being reviewed from the header's mark.
+  const [reviewingUpdate, setReviewingUpdate] = useState<string | null>(null);
   // (behaviour-6) The Instructions form remounts when a save refreshes `updated_at`; its "Saved" flash lives here so it survives.
   const instructionsBar = useSaveBar();
   const [instructionsSig, setInstructionsSig] = useState<string | null>(null);
@@ -98,7 +112,9 @@ export function AgentPage() {
     if (byIdHandle) router.replace(`/o/${org}/w/${ws}/agents/${byIdHandle}${window.location.search}`);
   }, [byIdHandle, org, ws, router]);
 
-  if (resolved.isPending || (wsId && agents.isPending)) return <Loading />;
+  // (FIX-277) The workspace answer too: it says whether the viewer only reads (`emergency_reader`), so until it is
+  // here no part of the page may be drawn as writable or ask for what a reader may not read.
+  if (resolved.isPending || (wsId && (agents.isPending || workspace.isPending))) return <Loading />;
   if (resolved.isError) return <ErrorState error={resolved.error} onRetry={() => resolved.refetch()} />;
   if (agents.isError) return <ErrorState error={agents.error} onRetry={() => agents.refetch()} />;
   const agent = agents.data?.items.find((a) => a.handle === handle);
@@ -107,7 +123,9 @@ export function AgentPage() {
 
   const byo = agent.kind === "byo";
   const chip = agentChip(agent);
-  const availability = { byo, previews: previewsEnabled, terminal: terminalEnabled, ssh: sshEnabled, owner: workspace.data?.my_role === "owner" };
+  // (FIX-236, C-1165) Emergency read access: the pages narrow to what may be read, and nothing acts.
+  const emergency = isEmergencyReader(workspace.data);
+  const availability = { byo, previews: previewsEnabled, terminal: terminalEnabled, ssh: sshEnabled, owner: workspace.data?.my_role === "owner", emergency };
   const tab = resolvePage(requestedTab, availability);
   // The viewer's altitude leaves pages out of the navigation; the open page stays listed (a direct `?tab=` still opens).
   const sections = availableSections(availability, altitude.allows, tab);
@@ -136,23 +154,20 @@ export function AgentPage() {
       }
     : null;
   const chatPage = tab === "chat" && !byo;
-  // (P5-REFINE-11, D-408) Settings is configuration behind a labelled button, not a tab: on a Settings page no tab is selected and
-  // the button shows the accent outline. Pause and Delete are the danger zone at the bottom of the Settings page.
   const isConfig = sectionId === "settings";
-  const barSections = sections.filter((s) => s.id !== "settings");
-  const triggerClass = isConfig ? "outline outline-2 outline-accent" : "";
-  const backPage: AgentPageId = byo ? "connect" : "chat";
+  // The phone's Status button belongs to Chat: a hosted agent has one, an emergency reader doesn't.
+  const hasStatus = !byo && !emergency;
 
   return (
     // The agent page uses the full content width (FIX-129); long-form panels keep a readable width inside themselves.
     <AltitudeScope>
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-3">
       <HiddenPages availability={availability} allows={altitude.allows} />
-      {/* One line at xl (1280) and up (the longest state does not fit beside the tabs at 1024) (breadcrumb above the name beside the avatar · section switcher · Agent actions); below it
-          the name, state and Settings are one row and the section switcher the row under it, so the name is never squeezed out
-          (on a phone: back, avatar, name + status, actions, then the switcher; 14 §Agent page). */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 md:gap-x-4">
-        <div className="order-1 flex min-w-0 flex-1 items-center gap-2 md:gap-3">
+      {/* (D-507, 14 §Agent page) One header on every section: the breadcrumb above the name beside the avatar, with the
+          handle and state on the name's line (on a phone: back, avatar, name with the state under it), then the one row
+          of tabs. It takes the same room on every section, so the tabs never move. */}
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 md:gap-y-3">
+        <div className="order-1 flex min-h-11 min-w-0 flex-1 items-center gap-2 md:gap-3.5">
           <Link href={`${base}/agents`} aria-label="Back to agents" className="-ml-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:text-ink md:hidden">
             <ChevronLeftIcon className="size-5" />
           </Link>
@@ -160,7 +175,7 @@ export function AgentPage() {
             <Avatar name={agent.name} url={agent.avatar_url} tintKey={agent.id} size={32} />
           </span>
           <span className="hidden shrink-0 md:block">
-            <Avatar name={agent.name} url={agent.avatar_url} tintKey={agent.id} size={40} />
+            <Avatar name={agent.name} url={agent.avatar_url} tintKey={agent.id} size={44} />
           </span>
           <div className="min-w-0">
             <nav aria-label="Breadcrumb" className="hidden text-xs leading-4 text-muted md:block">
@@ -169,17 +184,19 @@ export function AgentPage() {
               </Link>{" "}
               <span aria-hidden="true">/</span>
             </nav>
-            <div className="flex min-w-0 flex-col xl:flex-row xl:items-center xl:gap-x-3">
-              <h1 className="min-w-0 truncate font-display text-base font-semibold leading-5 text-ink md:text-xl md:leading-7">{agent.name}</h1>
+            <div className="flex min-w-0 flex-col md:flex-row md:flex-wrap md:items-baseline md:gap-x-2.5">
+              <h1 className="min-w-0 max-w-full truncate font-display text-base font-semibold leading-5 text-ink md:text-xl md:leading-7">{agent.name}</h1>
               {/* Each item keeps its words on one line, except a state with a reason ("Can't answer: no AI key"): it wraps inside the
-                  name column so all of it shows and nothing runs under the buttons (one line from xl, where the tabs share the row). */}
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-nowrap text-sm text-ink-2 xl:shrink-0 xl:flex-nowrap">
+                  name column so all of it shows and nothing runs under the Status button. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 whitespace-nowrap text-sm text-ink-2">
                 <Altitude id="agent.handle" level="expert">
                   <span className="hidden font-mono text-muted md:inline">@{agent.handle}</span>
                 </Altitude>
                 {/* The kind and Default badges live in the rail's About part; a BYO agent has no rail. */}
                 {byo && chip ? <Badge tone={chip.tone}>{chip.text}</Badge> : null}
-                {byo || !wsId ? null : (
+                {/* (FIX-277) A reader gets no state line, attention chip or update mark: the first two read the agent's
+                    computer, readiness and accounts, which the grant doesn't cover, and the third leads to Manage. */}
+                {byo || !wsId || emergency ? null : (
                   <AgentState
                     agentId={agent.id}
                     wsId={wsId}
@@ -188,45 +205,70 @@ export function AgentPage() {
                     hosted
                   />
                 )}
-                {wsId ? <AgentAttentionChip workspaceId={wsId} agentId={agent.id} accessHref={`${base}/agents/${agent.handle}?tab=access`} /> : null}
+                {wsId && !emergency ? <AgentAttentionChip workspaceId={wsId} agentId={agent.id} accessHref={`${base}/agents/${agent.handle}?tab=access`} /> : null}
+                {/* (FIX-251, D-488(a); D-520) The Update available mark opens the review over the page. On touch the
+                    target is 44 px; the negative margin keeps the header's height. */}
+                {!byo && !emergency && agent.needs_update ? (
+                  <button
+                    type="button"
+                    onClick={() => setReviewingUpdate(agent.id)}
+                    className="inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:-my-3 pointer-coarse:min-h-11"
+                    aria-label={`Update available: review the update for ${agent.name}`}
+                  >
+                    <Badge tone="accent" data-testid="agent-header-needs-update">
+                      Update available
+                    </Badge>
+                  </button>
+                ) : null}
               </span>
             </div>
           </div>
         </div>
-        <div className="order-2 flex shrink-0 items-center gap-2 xl:order-3">
-          {chatPage ? (
-            <Button type="button" variant="outline" size="sm" className="min-h-11 md:hidden" onClick={() => setStatusOpen(true)}>
-              Status
-            </Button>
-          ) : null}
+        {hasStatus ? (
           <Button
             type="button"
             variant="outline"
             size="sm"
-            aria-current={isConfig ? "page" : undefined}
-            className={`min-h-11 md:min-h-9 ${triggerClass}`}
-            onClick={() => choosePage(lastPage.current.settings ?? "instructions")}>
-            <SettingsIcon width={16} height={16} />
-            Settings
+            // Off Chat it keeps its place, hidden from sight and from assistive technology: without it a long state would
+            // wrap differently and the tabs would move between sections.
+            {...(chatPage ? {} : { "aria-hidden": true, tabIndex: -1 })}
+            className={cn("order-2 min-h-11 shrink-0 md:hidden", !chatPage && "invisible")}
+            onClick={() => setStatusOpen(true)}>
+            Status
           </Button>
-        </div>
+        ) : null}
         {/* (access-3) The one action for "Can't answer: no AI key" (give it the Company key, add a key, or ask an admin) on its
             own row under the name and state, so the name is never pushed out at 1256 and nothing runs under Status at 390.
             Empty (no row) unless the agent cannot answer. */}
-        {byo || !wsId ? null : (
-          <div className="order-3 w-full min-w-0 max-w-full basis-full empty:hidden xl:order-4">
+        {byo || !wsId || emergency ? null : (
+          <div className="order-3 w-full min-w-0 max-w-full basis-full empty:hidden">
             <AnswerFixAction agentId={agent.id} agentName={agent.name} wsId={wsId} base={base} />
           </div>
         )}
-        <div className="order-3 w-full min-w-0 xl:order-2 xl:w-auto xl:shrink-0">
+        {/* This box draws the line and the strip overlaps it by 1 px: the strip clips what leaves it, so a tab's 2 px
+            underline stays whole only inside it. */}
+        <div className="order-4 w-full min-w-0 basis-full border-b border-line">
           <Tabs
-            items={barSections.map((s) => ({ value: s.id, label: s.label }))}
-            value={isConfig ? "" : sectionId}
+            variant="underline"
+            current
+            items={sections.map((s) => ({
+              value: s.id,
+              label:
+                s.id === "settings" ? (
+                  <>
+                    <SettingsIcon width={16} height={16} aria-hidden="true" />
+                    {s.label}
+                  </>
+                ) : (
+                  s.label
+                ),
+            }))}
+            value={sectionId}
             onValueChange={goSection}
             label="Agent sections"
             idBase="agent-section"
-            className="flex w-fit max-md:w-full"
-            tabClassName="max-md:min-h-11 max-md:flex-1 max-md:justify-center max-md:px-1.5"
+            className="-mb-px gap-5 border-b-0 md:gap-6"
+            tabClassName="mb-0 min-h-11 px-0 focus-visible:-outline-offset-2 md:min-h-10"
           />
         </div>
       </header>
@@ -243,36 +285,21 @@ export function AgentPage() {
           onDeleted={() => router.replace(`${base}/agents`)}
         />
       ) : null}
-      <div
-        {...(isConfig ? {} : { role: "tabpanel", id: tabPanelId("agent-section", sectionId), "aria-labelledby": tabId("agent-section", sectionId) })}
-        className="space-y-3">
-        <SettingsFrame
-          shell={
-            isConfig
-              ? {
-                  agentName: agent.name,
-                  page: tab,
-                  pages: section.pages,
-                  onPage: choosePage,
-                  onBack: () => choosePage(backPage),
-                  backLabel: backPage === "chat" ? "Chat" : "Computer",
-                }
-              : null
-          }>
+      <div role="tabpanel" id={tabPanelId("agent-section", sectionId)} aria-labelledby={tabId("agent-section", sectionId)} className="space-y-5">
+        <SettingsFrame shell={isConfig ? { agentName: agent.name, page: tab, pages: section.pages, onPage: choosePage } : null}>
         {section.pages.length > 1 && !isConfig ? (
-          <Tabs
+          <SubTabs
             items={section.pages.map((p) => ({ value: p.id, label: p.label }))}
             value={tab}
             onValueChange={(v) => choosePage(v as AgentPageId)}
             label={`${section.label} pages`}
             idBase="agent"
-            // What does not fit at 390 px goes into a More menu: never a strip that scrolls sideways (docs/14 §Tabs).
-            overflow="menu"
           />
         ) : null}
         <div
           {...(section.pages.length > 1 ? { role: "tabpanel", id: tabPanelId("agent", tab), "aria-labelledby": tabId("agent", tab) } : {})}
-          className="pt-1"
+          // Under the second row the gap is the panel's own; without one the page starts a little below the tab row.
+          className={section.pages.length > 1 && !isConfig ? undefined : "pt-1"}
         >
           {/* (P5-REFINE-15, D-408) One line of state above every Computer sub-page, the one the header shows. */}
           {sectionId === "computer" && !byo ? (
@@ -289,6 +316,10 @@ export function AgentPage() {
               agent={{ id: agent.id, name: agent.name, handle: agent.handle, avatarUrl: agent.avatar_url, brief: agent.brief, frozen: agent.frozen !== null }}
               agentKind={agent.kind}
               isDefault={agent.is_default}
+              audience={workspace.data?.audience ?? null}
+              myRole={workspace.data?.my_role ?? null}
+              readerId={me.data?.user.id ?? null}
+              emergency={emergency}
               terminalAvailable={terminalEnabled}
               sshAvailable={sshEnabled && !byo}
               onNavigate={choosePage}
@@ -296,8 +327,10 @@ export function AgentPage() {
               onStatusSheetOpenChange={setStatusOpen}
             />
           ) : null}
-          {tab === "memory" && !byo ? <MemoryTab agentId={agent.id} agentName={agent.name} memoryLanguage={workspace.data?.memory_language} /> : null}
-          {tab === "skills" && !byo && workspace.data ? <SkillsTab agentId={agent.id} orgId={workspace.data.org_id} agentName={agent.name} /> : null}
+          {tab === "memory" && !byo ? <MemoryTab agentId={agent.id} agentName={agent.name} readOnly={emergency} /> : null}
+          {tab === "skills" && !byo && workspace.data ? (
+            <SkillsTab agentId={agent.id} orgId={workspace.data.org_id} wsId={workspace.data.id} handle={agent.handle} agentName={agent.name} readOnly={emergency} />
+          ) : null}
           {tab === "evals" && !byo ? <EvalsTab agentId={agent.id} frozen={agent.frozen !== null} canOwn={canOwn} defaultTimezone={workspace.data?.timezone} /> : null}
           {/* (P5-REFINE-14) Schedules, Webhooks and Channels are one page; the old ids open it filtered to their kind. */}
           {tab === "automations" && !byo && workspace.data ? (
@@ -314,6 +347,7 @@ export function AgentPage() {
               workspaceName={workspace.data.name}
               narrationCards={agent.narration_cards}
               initialFilter={(requestedTab && LEGACY_AUTOMATION_TAB[requestedTab]) || "all"}
+              readOnly={emergency}
             />
           ) : null}
           {tab === "automations" && !byo && workspace.isPending ? <Loading /> : null}
@@ -332,17 +366,22 @@ export function AgentPage() {
               agent={agent}
               wsId={wsId!}
               saveState={{ bar: instructionsBar, sig: instructionsSig, setSig: setInstructionsSig }}
+              readOnly={emergency}
             /> : null}
           {tab === "access" && workspace.data ? (
             <AccessTab agentId={agent.id} agentName={agent.name} wsId={wsId!} orgId={workspace.data.org_id} canOwn={canOwn} hosted={!byo} base={base} agentBase={`${base}/agents/${agent.handle}`} />
           ) : null}
           {tab === "access" && workspace.isPending ? <Loading /> : null}
-          {tab === "manage" && workspace.data ? <ManagePage agent={agent} orgId={workspace.data.org_id} byo={byo} onDelete={() => setDeleteOpen(true)} /> : null}
+          {tab === "manage" && workspace.data ? <ManagePage agent={agent} orgId={workspace.data.org_id} byo={byo} agentBase={`${base}/agents/${agent.handle}`} onDelete={() => setDeleteOpen(true)} /> : null}
           {tab === "connect" && byo ?<ConnectTab agent={agent} wsId={wsId} canOwn={canOwn} /> : null}
         </div>
         </SettingsFrame>
       </div>
       {leave.dialog}
+      {/* Not under the mark's own condition: applying removes the mark while the review is still closing. */}
+      {reviewingUpdate === agent.id && !emergency ? (
+        <ReviewAgentUpdate agent={{ id: agent.id, name: agent.name }} agentBase={`${base}/agents/${agent.handle}`} onClose={() => setReviewingUpdate(null)} />
+      ) : null}
       {chatPage ? null : <MoreControlsLine className="pt-2" />}
     </div>
     </AltitudeScope>

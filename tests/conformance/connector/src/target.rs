@@ -40,6 +40,8 @@ pub enum ConnectorUnderTest {
 pub struct StartOptions {
     /// Capabilities the fake connector declares (`None` = its default set).
     pub capabilities: Option<Vec<String>>,
+    /// (phase 6) The fake connector as an issue tracker (`open_spaces`).
+    pub open_spaces: bool,
 }
 
 /// A running fake core + connector under test + platform driver.
@@ -48,6 +50,8 @@ pub struct Harness {
     pub driver: Arc<dyn PlatformDriver>,
     /// The integration the core serves the connector.
     pub integration: Uuid,
+    /// The fake connector's control API (`/fake/*`); `None` for another platform.
+    pub control: Option<String>,
     stop: Stopper,
 }
 
@@ -85,6 +89,7 @@ impl Harness {
         }
         let core = FakeCore::start(TOKEN).await?;
         let integration = core.add_integration(BOT_REF);
+        let control_url;
         let (cut, driver): (ConnectorUnderTest, Arc<dyn PlatformDriver>) =
             match std::env::var(BIN_ENV).ok().filter(|b| !b.is_empty()) {
                 Some(path) => {
@@ -96,7 +101,11 @@ impl Harness {
                     if let Some(c) = &opts.capabilities {
                         env.push(("AURORA_FAKE_CAPABILITIES".into(), c.join(",")));
                     }
-                    let driver = FakeDriver::new(&format!("http://127.0.0.1:{port}"));
+                    if opts.open_spaces {
+                        env.push(("AURORA_FAKE_OPEN_SPACES".into(), "true".into()));
+                    }
+                    control_url = format!("http://127.0.0.1:{port}");
+                    let driver = FakeDriver::new(&control_url);
                     (
                         ConnectorUnderTest::Binary {
                             path,
@@ -107,12 +116,18 @@ impl Harness {
                     )
                 }
                 None => {
-                    let fake = Arc::new(match &opts.capabilities {
-                        Some(c) => {
-                            let names: Vec<&str> = c.iter().map(String::as_str).collect();
-                            FakeConnector::new(&names)
-                        }
-                        None => FakeConnector::default(),
+                    let names: Option<Vec<&str>> = opts
+                        .capabilities
+                        .as_ref()
+                        .map(|c| c.iter().map(String::as_str).collect());
+                    let fake = Arc::new(match (&names, opts.open_spaces) {
+                        (names, true) => FakeConnector::open_spaces(
+                            names
+                                .as_deref()
+                                .unwrap_or(aurora_connector_fake::tracker::OPEN_CAPABILITIES),
+                        ),
+                        (Some(names), false) => FakeConnector::new(names),
+                        (None, false) => FakeConnector::default(),
                     });
                     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
                     let addr = l.local_addr()?;
@@ -120,13 +135,16 @@ impl Harness {
                     tokio::spawn(async move {
                         let _ = axum::serve(l, app).await;
                     });
+                    control_url = format!("http://{addr}");
                     (
                         ConnectorUnderTest::InProcess(fake),
-                        Arc::new(FakeDriver::new(&format!("http://{addr}"))),
+                        Arc::new(FakeDriver::new(&control_url)),
                     )
                 }
             };
-        Self::start(core, integration, cut, driver).await
+        let mut h = Self::start(core, integration, cut, driver).await?;
+        h.control = Some(control_url);
+        Ok(h)
     }
 
     /// Starts any connector against `core`. `driver` is the platform driver for
@@ -163,6 +181,7 @@ impl Harness {
             core,
             driver,
             integration,
+            control: None,
             stop,
         };
         if eventually(Duration::from_secs(20), || h.core.replica_id().map(|_| ()))

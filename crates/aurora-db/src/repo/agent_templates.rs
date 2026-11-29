@@ -128,6 +128,17 @@ pub async fn get_source<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// [`get_source`] with the row locked until the transaction ends: what a writer reads before it
+/// replaces or discards the stored token.
+pub async fn lock_source(conn: &mut PgConnection, id: Uuid) -> Result<Option<SourceRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {SEL} FROM agent_template_sources WHERE id = $1 FOR UPDATE"
+    )))
+    .bind(id)
+    .fetch_optional(conn)
+    .await?)
+}
+
 /// Whether this exact address (url + ref + path) is already a source (C-1107's 409).
 pub async fn addr_taken<'e, E: PgExecutor<'e>>(
     exec: E,
@@ -365,6 +376,29 @@ pub async fn release_lease(conn: &mut PgConnection, id: Uuid, owner: Uuid) -> Re
     Ok(())
 }
 
+/// A still-running check extends its own lease (the 5-minute lease does not cover a source
+/// with many templates downloading packages). Only the current owner succeeds: `false`
+/// means the lease was lost — another replica claimed the source — and the caller aborts.
+pub async fn extend_lease(
+    conn: &mut PgConnection,
+    id: Uuid,
+    owner: Uuid,
+    lease_secs: f64,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query(
+        "UPDATE agent_template_sources SET check_lease_until = now() + make_interval(secs => $3),
+            updated_at = now()
+         WHERE id = $1 AND lease_owner = $2",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(lease_secs)
+    .execute(conn)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
 /// Outcome of one check (the lease owner writes it). The templates and versions are written
 /// by the check itself; this only records the source's own state.
 pub struct CheckDone {
@@ -378,8 +412,10 @@ pub struct CheckDone {
     pub next_in_secs: i64,
 }
 
-pub async fn finish_check(conn: &mut PgConnection, d: &CheckDone) -> Result<(), DbError> {
-    sqlx::query(
+/// Writes the check's outcome and releases the lease. `false`: nothing was written, because
+/// `owner` no longer holds the lease.
+pub async fn finish_check(conn: &mut PgConnection, d: &CheckDone) -> Result<bool, DbError> {
+    let done = sqlx::query(
         "UPDATE agent_template_sources SET
             status = $3,
             check_failed_at = CASE WHEN $3 = 'ok' THEN NULL ELSE now() END,
@@ -398,12 +434,17 @@ pub async fn finish_check(conn: &mut PgConnection, d: &CheckDone) -> Result<(), 
     .bind(d.next_in_secs)
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 /// Set the head commit the last completed check read (C-1108 step 7, written with the check
-/// outcome).
-pub async fn set_head_sha(conn: &mut PgConnection, id: Uuid, sha: &str) -> Result<(), DbError> {
+/// outcome), or forget it (`None`) so the next check reads the head again. No lease guard of
+/// its own: the check's transaction locks the source row under its lease first.
+pub async fn set_head_sha(
+    conn: &mut PgConnection,
+    id: Uuid,
+    sha: Option<&str>,
+) -> Result<(), DbError> {
     sqlx::query(
         "UPDATE agent_template_sources SET last_head_sha = $2, updated_at = now() WHERE id = $1",
     )
@@ -412,6 +453,24 @@ pub async fn set_head_sha(conn: &mut PgConnection, id: Uuid, sha: &str) -> Resul
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Whether a version has waited past `wait_secs` since its `created_at`. The comparison runs
+/// against the database's `now()`: the row's `created_at` is the database's clock, and a
+/// replica's clock skew must not move the package-wait expiry.
+pub async fn package_wait_expired<'e, E: PgExecutor<'e>>(
+    exec: E,
+    version_id: Uuid,
+    wait_secs: i64,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT created_at + make_interval(secs => $2) <= now()
+         FROM agent_template_versions WHERE id = $1",
+    )
+    .bind(version_id)
+    .bind(wait_secs)
+    .fetch_one(exec)
+    .await?)
 }
 
 // ---- the templates of a source ---------------------------------------------------------------
@@ -463,18 +522,25 @@ pub struct NewTemplate<'a> {
 /// Store a template the head read found (a new one, or a stored one whose head is `ok` or
 /// `needs_newer_aurora`): the head's description replaces the stored one and the directory
 /// is back (`removed_upstream` cleared).
+///
+/// The upsert never changes the row's owner: another source may have taken the template id
+/// between the caller's unlocked `id_taken_elsewhere` read and this write (the ownership
+/// race), and the `DO UPDATE ... WHERE` refuses to hand the template — with all its stored
+/// versions — over to the newcomer. `None` means the caller must report `id_taken`, exactly
+/// like the pre-check branch.
 pub async fn upsert_template(
     conn: &mut PgConnection,
     t: &NewTemplate<'_>,
-) -> Result<TemplateRow, DbError> {
+) -> Result<Option<TemplateRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(
         "INSERT INTO agent_templates (id, template_id, source_id, dir, name, summary,
             head_version, head_state, removed_upstream)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false)
-         ON CONFLICT (template_id) DO UPDATE SET source_id = EXCLUDED.source_id,
-            dir = EXCLUDED.dir, name = EXCLUDED.name, summary = EXCLUDED.summary,
+         ON CONFLICT (template_id) DO UPDATE SET dir = EXCLUDED.dir,
+            name = EXCLUDED.name, summary = EXCLUDED.summary,
             head_version = EXCLUDED.head_version, head_state = EXCLUDED.head_state,
             head_problems = NULL, removed_upstream = false, updated_at = now()
+         WHERE agent_templates.source_id = EXCLUDED.source_id
          RETURNING id, template_id, source_id, dir, name, summary, head_version, head_state,
             head_problems, offered, removed_upstream, created_at, updated_at"
             .to_owned(),
@@ -487,7 +553,7 @@ pub async fn upsert_template(
     .bind(t.summary)
     .bind(t.head_version)
     .bind(t.head_state)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await?)
 }
 
@@ -741,6 +807,23 @@ pub async fn template_by_template_id<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// [`template_by_template_id`] with FOR SHARE on the row (SEC-146 B): the create's transaction
+/// pins the template row (its `offered` flag included) before re-reading the offer, so a
+/// concurrent withdrawal or approval is either seen or waits behind the lock.
+pub async fn template_by_template_id_share<'e, E: PgExecutor<'e>>(
+    exec: E,
+    template_id: &str,
+) -> Result<Option<TemplateRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, template_id, source_id, dir, name, summary, head_version, head_state,
+            head_problems, offered, removed_upstream, created_at, updated_at
+         FROM agent_templates WHERE template_id = $1 FOR SHARE",
+    )
+    .bind(template_id)
+    .fetch_optional(exec)
+    .await?)
+}
+
 /// A version with its decider's display name (the admin list's `decided_by`).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct VersionWithDeciderRow {
@@ -780,6 +863,50 @@ pub async fn approved_versions<'e, E: PgExecutor<'e>>(
          ORDER BY v.created_at DESC, v.id DESC"
     )))
     .bind(agent_template_id)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// [`approved_versions`] with FOR SHARE on the version rows (SEC-146 B): the create's
+/// transaction re-reads the offer under the row lock, so a concurrent approval of a newer
+/// version is either seen by the re-read or waits behind it.
+pub async fn approved_versions_share<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent_template_id: Uuid,
+) -> Result<Vec<VersionRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {VSELQ}
+         FROM agent_template_versions v
+         JOIN agent_templates t ON t.id = v.agent_template_id
+         WHERE v.agent_template_id = $1 AND t.offered AND v.status = 'approved'
+         ORDER BY v.created_at DESC, v.id DESC
+         FOR SHARE OF v"
+    )))
+    .bind(agent_template_id)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (FIX-251, D-488(a)) The approved version strings of the given templates (the templates'
+/// business id as `agents.template_id` stores it, and the version), newest stored first: one
+/// small read the agents list marks every agent whose template offers a semver-newer version
+/// than the agent's stored one with (the offered version is the semver-newest approved one,
+/// C-1108 — the caller picks it, not the row order).
+pub async fn approved_version_strings<'e, E: PgExecutor<'e>>(
+    exec: E,
+    template_ids: &[String],
+) -> Result<Vec<(String, String)>, DbError> {
+    if template_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as(
+        "SELECT t.template_id, v.version \
+         FROM agent_template_versions v \
+         JOIN agent_templates t ON t.id = v.agent_template_id \
+         WHERE t.offered AND v.status = 'approved' AND t.template_id = ANY($1) \
+         ORDER BY v.created_at DESC, v.id DESC",
+    )
+    .bind(template_ids)
     .fetch_all(exec)
     .await?)
 }
@@ -886,4 +1013,176 @@ pub async fn set_org_enabled<'e, E: PgExecutor<'e>>(
         .execute(exec)
         .await?;
     Ok(())
+}
+
+// ---- the per-agent parts (P6-TPL-3, C-1112) ----------------------------------------------------
+
+/// One part an agent last took from a template (`03 §agent_template_parts`): `kind` is
+/// `instructions` | `skill` | `helpers` | `library_skill`, `key` is `''` for the singleton
+/// kinds and the skill key / helper path / ref key otherwise, and `content_sha256` is the
+/// C-1104 part hash of what was last written (for `library_skill`, the hash of the ref key —
+/// a library skill's content is never compared).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PartRow {
+    pub agent_id: Uuid,
+    pub kind: String,
+    pub key: String,
+    pub content_sha256: String,
+}
+
+pub async fn insert_part(conn: &mut PgConnection, p: &PartRow) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO agent_template_parts (agent_id, kind, key, content_sha256)
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT (agent_id, kind, key) DO UPDATE SET content_sha256 = $4",
+    )
+    .bind(p.agent_id)
+    .bind(&p.kind)
+    .bind(&p.key)
+    .bind(&p.content_sha256)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The parts of one agent (the apply route's diff base and the detach's rows).
+pub async fn parts_of<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent: Uuid,
+) -> Result<Vec<PartRow>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT agent_id, kind, key, content_sha256 FROM agent_template_parts
+         WHERE agent_id = $1 ORDER BY kind, key",
+    )
+    .bind(agent)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// Drop the parts of one agent (the detach; its provenance columns go with them).
+pub async fn delete_parts(conn: &mut PgConnection, agent: Uuid) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM agent_template_parts WHERE agent_id = $1")
+        .bind(agent)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// (P6-TPL-3, C-1112) Drop one recorded part (an apply that takes a `removed_upstream` part
+/// deletes the agent's copy and the recorded hash with it).
+pub async fn delete_part(
+    conn: &mut PgConnection,
+    agent: Uuid,
+    kind: &str,
+    key: &str,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM agent_template_parts WHERE agent_id = $1 AND kind = $2 AND key = $3")
+        .bind(agent)
+        .bind(kind)
+        .bind(key)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// (FIX-251, D-488(a)) The update notices: one per workspace and version, the row is the dedup.
+// ---------------------------------------------------------------------------------------------
+
+/// One update notice a workspace's people were told (FIX-251, D-488(a)).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct UpdateNoticeRow {
+    pub workspace_id: Uuid,
+    /// The `<id>` of `template.yaml` (no FK, like the provenance).
+    pub template_id: String,
+    /// The template's display name (joined at read time).
+    pub template_name: String,
+    pub version: String,
+    pub created_at: DateTime<Utc>,
+    /// The workspace's display name (joined at read time).
+    pub workspace_name: String,
+    /// How many of the workspace's agents made from the template are behind this version
+    /// (computed at read time, never stored).
+    pub behind: i64,
+}
+
+/// Record that `version` of `template_id` was announced to `workspace_id`'s people. `true` when
+/// this run inserted the row (the caller tells the people); `false` when it was already told —
+/// the one-notice-per-workspace-and-version dedup (D-488(a)).
+pub async fn record_update_notice<'e, E: PgExecutor<'e>>(
+    exec: E,
+    workspace_id: Uuid,
+    template_id: &str,
+    version: &str,
+) -> Result<bool, DbError> {
+    let r = sqlx::query(
+        "INSERT INTO agent_template_update_notices (workspace_id, template_id, version) \
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(workspace_id)
+    .bind(template_id)
+    .bind(version)
+    .execute(exec)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// The templates one workspace was ever told an update of: what the caller works out the
+/// offered versions for before [`update_notices_for_workspace`].
+pub async fn update_notice_template_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    workspace_id: Uuid,
+) -> Result<Vec<String>, DbError> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT template_id FROM agent_template_update_notices WHERE workspace_id = $1",
+    )
+    .bind(workspace_id)
+    .fetch_all(exec)
+    .await
+    .map_err(DbError::from)
+}
+
+/// The update notices of one workspace whose offer still stands and that still concern at least
+/// one of its agents (D-488(a)): the template is offered, the notice is for its offered
+/// version, the organization has not turned the template off, and at least one agent made from
+/// the template is behind. Which version is offered is a semver rule SQL does not have, so the
+/// caller passes it: `offered` is `(template_id, version)`, one pair per offered template.
+/// Oldest first (the notice's `created_at` is when it was first told).
+pub async fn update_notices_for_workspace<'e, E: PgExecutor<'e>>(
+    exec: E,
+    workspace_id: Uuid,
+    offered: &[(String, String)],
+    limit: i64,
+) -> Result<Vec<UpdateNoticeRow>, DbError> {
+    let (ids, versions): (Vec<&str>, Vec<&str>) = offered
+        .iter()
+        .map(|(id, v)| (id.as_str(), v.as_str()))
+        .unzip();
+    sqlx::query_as(
+        "SELECT n.workspace_id, n.template_id, t.name AS template_name, n.version, n.created_at, \
+                w.name AS workspace_name, \
+                (SELECT count(*) FROM agents a \
+                  WHERE a.workspace_id = n.workspace_id AND a.template_id = n.template_id \
+                    AND (a.template_version IS NULL OR a.template_version <> n.version)) AS behind \
+         FROM agent_template_update_notices n \
+         JOIN unnest($2::text[], $3::text[]) AS o(template_id, version) \
+              ON o.template_id = n.template_id AND o.version = n.version \
+         JOIN agent_templates t ON t.template_id = n.template_id AND t.offered \
+         JOIN workspaces w ON w.id = n.workspace_id \
+         WHERE n.workspace_id = $1 \
+           AND NOT EXISTS (SELECT 1 FROM org_disabled_agent_templates d \
+                            WHERE d.org_id = (SELECT org_id FROM workspaces WHERE id = n.workspace_id) \
+                              AND d.template_id = n.template_id) \
+           AND EXISTS (SELECT 1 FROM agents a \
+                        WHERE a.workspace_id = n.workspace_id AND a.template_id = n.template_id \
+                          AND (a.template_version IS NULL OR a.template_version <> n.version)) \
+         ORDER BY n.created_at, n.template_id, n.version LIMIT $4",
+    )
+    .bind(workspace_id)
+    .bind(ids)
+    .bind(versions)
+    .bind(limit)
+    .fetch_all(exec)
+    .await
+    .map_err(DbError::from)
 }

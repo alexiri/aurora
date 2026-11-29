@@ -7,7 +7,8 @@
 //!
 //! - Workspace: approvals the caller may decide, access requests (`can_own`), broken accounts, and the
 //!   caller's own requests (`own: true`, never counted).
-//! - Organization: setup requests whose level ([`level::of`]) is `organization`.
+//! - Organization: setup requests whose level ([`level::of`]) is `organization`, library updates the
+//!   caller can decide (organization skills) and the organization's accounts that stopped working.
 //! - Administration: the six C-1022 kinds (`admin::attention`) plus requests of level `administration`.
 
 use super::text;
@@ -23,13 +24,16 @@ use crate::domains::app_setup_requests::service::{
     self as requests, REQUEST_HISTORY_DAYS, needs_of, thing_in,
 };
 use crate::domains::hosted::answer::{self, AnswerReason};
+use crate::domains::skill_libraries::service as skill_libraries;
 use crate::http::auth::Caller;
 use aurora_core::{ApiError, dash_paths};
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::action_approvals::{self, ActionApprovalRow};
 use aurora_db::repo::app_setup_requests::{self as repo, AskerRow, MineDone, RequestRow};
 use aurora_db::repo::approvals::{self, ApprovalRow};
-use aurora_db::repo::attention::{self as arepo, AccessRow, AccountHealthRow, HostedAgentRow};
+use aurora_db::repo::attention::{
+    self as arepo, AccessRow, AccountHealthRow, ExpiringTokenRow, HostedAgentRow, LibraryUpdatesRow,
+};
 use aurora_db::repo::contacts;
 use aurora_registry::snapshot::Snapshot;
 use serde::Serialize;
@@ -49,6 +53,9 @@ pub const TOPIC_PEOPLE: &str = "people";
 pub const TOPIC_APPROVALS: &str = "approvals";
 pub const TOPIC_ACCOUNTS: &str = "accounts";
 pub const TOPIC_AGENTS: &str = "agents";
+pub const TOPIC_SKILLS: &str = "skills";
+/// What agents may do (`/admin/internet-access`), the page that resolves a template version.
+pub const TOPIC_AGENT_POLICY: &str = "internet-access";
 
 /// `open` (default) or `done`; 400 otherwise.
 pub fn parse_state(state: Option<&str>) -> Result<bool, ApiError> {
@@ -225,10 +232,10 @@ fn request_item(
     let (label, href) = match (r.subject.as_str(), at, org_slug) {
         ("chat_platform", RequestLevel::Administration, _) => (
             "Connect a chat platform",
-            "/admin/chat-platforms".to_owned(),
+            dash_paths::admin_chat_platforms(),
         ),
         ("chat_platform", _, Some(o)) => {
-            ("Connect a chat platform", format!("/o/{o}/chat-platforms"))
+            ("Connect a chat platform", dash_paths::org_chat_platforms(o))
         }
         ("ai_key", _, Some(o)) => ("Add an AI key", dash_paths::org_ai_models(o)),
         ("ai_key", _, None) => ("Add an AI key", dash_paths::admin_ai_models()),
@@ -292,7 +299,127 @@ fn request_item(
     item
 }
 
-/// `GET /orgs/{org}/attention` (organization owners and admins).
+/// What the organization's open feed is made of (the counts count this).
+struct OrgOpen {
+    requests: Vec<RequestRow>,
+    /// Libraries with updates the caller can decide.
+    library_updates: Vec<LibraryUpdatesRow>,
+    /// The organization's own accounts that stopped working.
+    accounts: Vec<(AccountHealthRow, HealthState)>,
+    /// (C-1187) The organization's account tokens that expire soon.
+    expiring: Vec<ExpiringTokenRow>,
+}
+
+/// The action of an expiring token for who can replace it, else who to ask.
+fn expiring_item(
+    kind: AttentionKind,
+    level: AttentionLevel,
+    topic: &str,
+    e: &ExpiringTokenRow,
+    accounts: String,
+    manages: bool,
+    ask: &str,
+) -> AttentionItem {
+    let (title, mut detail) = text::token_text(e);
+    if !manages {
+        detail = format!("{detail} {ask}");
+    }
+    // Waiting since the rotation was lost, else since the warning window opened.
+    let warning = chrono::Duration::days(i64::from(aurora_db::repo::attention::TOKEN_WARNING_DAYS));
+    let since = e
+        .replace_since
+        .or_else(|| e.expires_at.map(|at| at - warning))
+        .unwrap_or_else(chrono::Utc::now);
+    let item = AttentionItem::new(
+        kind,
+        level,
+        topic,
+        e.id.to_string(),
+        (title, detail),
+        since,
+        accounts.clone(),
+    );
+    if manages {
+        item.action("Replace token", accounts)
+    } else {
+        item
+    }
+}
+
+/// The organization's open items. The caller must already be known to be an owner or admin of
+/// `org`: both callers check it first.
+async fn org_open(s: &AppState, c: &Caller, org: Uuid) -> Result<OrgOpen, ApiError> {
+    let requests = open_requests_at(s, Some(org), RequestLevel::Organization).await?;
+    // Deciding a library update takes a signed-in session (an API key never can) and the
+    // feature switched on.
+    let library_updates = if c.is_session() && skill_libraries::ensure_enabled(s).is_ok() {
+        arepo::org_library_updates(&s.pool, org, FEED_LIMIT).await?
+    } else {
+        Vec::new()
+    };
+    let accounts = broken(arepo::org_accounts_needing_attention(&s.pool, org, FEED_LIMIT).await?);
+    let expiring = arepo::expiring_tokens(&s.pool, org, None, FEED_LIMIT).await?;
+    Ok(OrgOpen {
+        requests,
+        library_updates,
+        accounts,
+        expiring,
+    })
+}
+
+/// The candidates that are failing or must sign in again.
+fn broken(rows: Vec<AccountHealthRow>) -> Vec<(AccountHealthRow, HealthState)> {
+    rows.into_iter()
+        .filter_map(|a| {
+            let st = health::state_of(a.status.as_deref(), a.last_ok_at, a.last_error_at);
+            matches!(st, HealthState::Failing | HealthState::SignInExpired).then_some((a, st))
+        })
+        .collect()
+}
+
+fn library_update_item(l: &LibraryUpdatesRow, org_name: &str, slug: &str) -> AttentionItem {
+    let href = dash_paths::org_skills(slug);
+    AttentionItem::new(
+        AttentionKind::LibraryUpdate,
+        AttentionLevel::Organization,
+        TOPIC_SKILLS,
+        l.library_id.to_string(),
+        text::library_update_text(&l.label, l.updates, org_name),
+        l.since,
+        href.clone(),
+    )
+    .action("Review", href)
+}
+
+fn org_account_item(
+    a: &AccountHealthRow,
+    st: HealthState,
+    org_name: &str,
+    slug: &str,
+) -> AttentionItem {
+    let expired = st == HealthState::SignInExpired;
+    let accounts = dash_paths::org_accounts(slug);
+    let (label, href) = if expired && a.is_connection {
+        (
+            "Sign in again",
+            dash_paths::org_reconnect(slug, &a.id.to_string()),
+        )
+    } else {
+        ("Fix", accounts.clone())
+    };
+    AttentionItem::new(
+        AttentionKind::OrgAccountBroken,
+        AttentionLevel::Organization,
+        TOPIC_APPS,
+        a.id.to_string(),
+        text::org_account_text(&a.name, org_name, expired, a.last_error.as_deref()),
+        a.since,
+        accounts,
+    )
+    .action(label, href)
+}
+
+/// `GET /orgs/{org}/attention` (organization owners and admins). `done` lists requests only.
 pub async fn org_feed(
     s: &AppState,
     c: &Caller,
@@ -300,12 +427,43 @@ pub async fn org_feed(
     done: bool,
 ) -> Result<AttentionList, ApiError> {
     c.org(s, org).await?.require_admin()?;
-    let rows = if done {
-        closed_requests_at(s, Some(org), RequestLevel::Organization).await?
-    } else {
-        open_requests_at(s, Some(org), RequestLevel::Organization).await?
-    };
-    let items = render_requests(s, rows, RequestLevel::Organization, done).await?;
+    if done {
+        let rows = closed_requests_at(s, Some(org), RequestLevel::Organization).await?;
+        let items = render_requests(s, rows, RequestLevel::Organization, done).await?;
+        return Ok(list_of(items, done));
+    }
+    let o = org_open(s, c, org).await?;
+    let mut items = render_requests(s, o.requests, RequestLevel::Organization, done).await?;
+    if !o.library_updates.is_empty() || !o.accounts.is_empty() || !o.expiring.is_empty() {
+        let not_found = || ApiError::not_found("Organization not found.");
+        let (slug, _) = contacts::slugs(&s.pool, org, None)
+            .await?
+            .ok_or_else(not_found)?;
+        let name = aurora_db::repo::orgs::name_of(&s.pool, org)
+            .await?
+            .ok_or_else(not_found)?;
+        items.extend(
+            o.library_updates
+                .iter()
+                .map(|l| library_update_item(l, &name, &slug)),
+        );
+        items.extend(
+            o.accounts
+                .iter()
+                .map(|(a, st)| org_account_item(a, *st, &name, &slug)),
+        );
+        items.extend(o.expiring.iter().map(|e| {
+            expiring_item(
+                AttentionKind::OrgAccountExpiring,
+                AttentionLevel::Organization,
+                TOPIC_APPS,
+                e,
+                dash_paths::org_accounts(&slug),
+                true,
+                "Ask an organization admin.",
+            )
+        }));
+    }
     Ok(list_of(items, done))
 }
 
@@ -329,9 +487,14 @@ struct WsOpen {
     actions: Vec<ActionApprovalRow>,
     access: Vec<AccessRow>,
     accounts: Vec<(AccountHealthRow, HealthState)>,
+    /// (C-1187) The workspace's account tokens that expire soon.
+    expiring: Vec<ExpiringTokenRow>,
     /// (C-1080 `agent_cannot_answer`) Hosted agents with no usable AI key or model; workspace owners only.
     cannot_answer: Vec<(HostedAgentRow, AnswerReason)>,
     mine: Vec<RequestRow>,
+    /// (FIX-251, D-488(a)) The template update notices whose offer still stands; every active
+    /// member (the people who can apply the update).
+    template_updates: Vec<aurora_db::repo::agent_templates::UpdateNoticeRow>,
 }
 
 /// Most agents checked per call (C-1080): the check is a few queries per agent and the counts are polled.
@@ -413,28 +576,45 @@ async fn ws_open(s: &AppState, c: &Caller, auth: &WorkspaceAuth) -> Result<WsOpe
     } else {
         Vec::new()
     };
-    let accounts = arepo::accounts_needing_attention(&s.pool, auth.org_id, ws, FEED_LIMIT)
-        .await?
-        .into_iter()
-        .filter_map(|a| {
-            let st = health::state_of(a.status.as_deref(), a.last_ok_at, a.last_error_at);
-            matches!(st, HealthState::Failing | HealthState::SignInExpired).then_some((a, st))
-        })
-        .collect();
+    let accounts =
+        broken(arepo::accounts_needing_attention(&s.pool, auth.org_id, ws, FEED_LIMIT).await?);
     let cannot_answer = if auth.can_own() {
         cannot_answer_of(s, auth).await?
     } else {
         Vec::new()
     };
     let mine = repo::open_of_asker(&s.pool, auth.org_id, c.user_id).await?;
+    let template_updates = template_updates_of(s, ws).await?;
+    let expiring = arepo::expiring_tokens(&s.pool, auth.org_id, Some(ws), FEED_LIMIT).await?;
     Ok(WsOpen {
         approvals,
         actions,
         access,
         accounts,
+        expiring,
         cannot_answer,
         mine,
+        template_updates,
     })
+}
+
+/// The workspace's template update notices that are for the version offered now.
+async fn template_updates_of(
+    s: &AppState,
+    ws: Uuid,
+) -> Result<Vec<aurora_db::repo::agent_templates::UpdateNoticeRow>, ApiError> {
+    use aurora_db::repo::agent_templates as trepo;
+
+    let told = trepo::update_notice_template_ids(&s.pool, ws).await?;
+    if told.is_empty() {
+        return Ok(Vec::new());
+    }
+    let offered: Vec<(String, String)> =
+        crate::domains::agent_templates::updates::offered_version_strings(&s.pool, &told)
+            .await?
+            .into_iter()
+            .collect();
+    Ok(trepo::update_notices_for_workspace(&s.pool, ws, &offered, FEED_LIMIT).await?)
 }
 
 struct Slugs {
@@ -690,15 +870,70 @@ pub async fn workspace_feed(
                 .iter()
                 .map(|(a, r)| cannot_answer_item(a, *r, &sl)),
         );
+        items.extend(o.expiring.iter().map(|e| {
+            expiring_item(
+                AttentionKind::AccountExpiring,
+                AttentionLevel::Workspace,
+                TOPIC_ACCOUNTS,
+                e,
+                dash_paths::ws_accounts(&sl.org, &sl.ws),
+                auth.can_own(),
+                "Ask a workspace owner.",
+            )
+        }));
         items.extend(o.mine.iter().map(|r| {
             let ask = my_asks
                 .iter()
                 .find(|a| a.request_id == r.id && a.user_id == c.user_id);
             mine_item(r, ask, (me.0, &me.1), None, snap.as_ref(), &sl)
         }));
+        // (FIX-251, D-488(a)) The update notices: the in-app notice with its link to the Agents
+        // page filtered to the agents that are behind.
+        items.extend(
+            o.template_updates
+                .iter()
+                .map(|n| template_update_item(n, &sl)),
+        );
         items
     };
     Ok(list_of(items, done))
+}
+
+/// (FIX-251, D-488(a)) One template update notice: "<Template> <version> is available for N
+/// agents in <Workspace>", the Agents page filtered to the agents that are behind, with their
+/// review walkthrough started. Informational
+/// (never a decision), counted, shown to every active member — the people who can apply it.
+fn template_update_item(
+    n: &aurora_db::repo::agent_templates::UpdateNoticeRow,
+    sl: &Slugs,
+) -> AttentionItem {
+    // `review=1`: the page starts the walkthrough of the agents that are behind.
+    let href = format!("/o/{}/w/{}/agents?needs_update=1&review=1", sl.org, sl.ws);
+    let agents = if n.behind == 1 {
+        "1 agent".to_owned()
+    } else {
+        format!("{} agents", n.behind)
+    };
+    AttentionItem::new(
+        AttentionKind::TemplateUpdate,
+        AttentionLevel::Workspace,
+        TOPIC_AGENTS,
+        format!("{}:{}", n.template_id, n.version),
+        (
+            format!(
+                "{} {} is available for {} in {}",
+                text::name(&n.template_name),
+                n.version,
+                agents,
+                text::name(&n.workspace_name),
+            ),
+            "Your changes are kept where they can be merged; memories are never changed."
+                .to_owned(),
+        ),
+        n.created_at,
+        href.clone(),
+    )
+    .action("Review updates", href)
 }
 
 async fn workspace_done(
@@ -836,8 +1071,15 @@ pub async fn counts(
     };
     let organization = match org {
         Some(o) if c.org(s, o).await.is_ok_and(|a| a.role.is_admin()) => {
-            let reqs = open_requests_at(s, Some(o), RequestLevel::Organization).await?;
-            let (count, topics) = topics_of(reqs.iter().map(|r| subject_topic(&r.subject)));
+            let open = org_open(s, c, o).await?;
+            let (count, topics) = topics_of(
+                open.requests
+                    .iter()
+                    .map(|r| subject_topic(&r.subject))
+                    .chain(open.library_updates.iter().map(|_| TOPIC_SKILLS))
+                    .chain(open.accounts.iter().map(|_| TOPIC_APPS))
+                    .chain(open.expiring.iter().map(|_| TOPIC_APPS)),
+            );
             Some(OrgCount {
                 org_id: o,
                 count,
@@ -857,7 +1099,9 @@ pub async fn counts(
                         .chain(o.actions.iter().map(|_| TOPIC_APPROVALS))
                         .chain(o.access.iter().map(|_| TOPIC_ACCOUNTS))
                         .chain(o.accounts.iter().map(|_| TOPIC_ACCOUNTS))
-                        .chain(o.cannot_answer.iter().map(|_| TOPIC_AGENTS)),
+                        .chain(o.expiring.iter().map(|_| TOPIC_ACCOUNTS))
+                        .chain(o.cannot_answer.iter().map(|_| TOPIC_AGENTS))
+                        .chain(o.template_updates.iter().map(|_| TOPIC_AGENTS)),
                 );
                 Some(WorkspaceCount {
                     workspace_id: w,

@@ -10,13 +10,26 @@
 //! Enforcement against bypass: `clippy.toml` (this crate) lists `Command::new` as a disallowed
 //! method, and the `no_direct_spawn` test below greps the sources.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// (FIX-138) The one `PATH` of the image: the agent's own tools (`npm -g`, `/workspace/.local`),
-/// the harness wrappers (`/opt/aurora/bin`), then the system. Same in the image's `ENV PATH`,
-/// `/etc/profile.d/aurora.sh` (bash), `/etc/zsh/zshenv` (zsh), a turn and the terminal.
-pub const IMAGE_PATH: &str = "/workspace/.local/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
+/// (FIX-138) The one `PATH` of the image: the agent's own tools (`npm -g`, `/workspace/.local`;
+/// then the executables of its gems and of `pixi global install`), the harness wrappers
+/// (`/opt/aurora/bin`), then the system.
+/// Keep identical to the image's `ENV PATH`, `/etc/profile.d/aurora.sh` (bash) and `/etc/zshenv`
+/// (zsh); a turn and the terminal use it too.
+pub const IMAGE_PATH: &str = "/workspace/.local/bin:/workspace/.local/share/gem/bin:\
+                              /workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
 const DEFAULT_PATH: &str = IMAGE_PATH;
+/// (FIX-298) Where `gem install` and `bundle install` write: the home, so gems need no root and
+/// persist with it. The image's `ENV GEM_HOME`; its `bin` is on [`IMAGE_PATH`].
+const DEFAULT_GEM_HOME: &str = "/workspace/.local/share/gem";
+/// (D-517) pixi's installed tools (`PIXI_HOME`, whose `bin` is on [`IMAGE_PATH`]) and its cache
+/// (`PIXI_CACHE_DIR`, `crate::tool_cache` prunes it at boot). The image's `ENV`.
+const DEFAULT_PIXI_HOME: &str = "/workspace/.pixi";
+const DEFAULT_PIXI_CACHE_DIR: &str = "/workspace/.cache/pixi";
 /// Credential stand-in that is safe to pass (`adapters::claude_code::config::PLACEHOLDER`).
 const PLACEHOLDER: &str = "aurora-placeholder";
 
@@ -80,8 +93,15 @@ where
             _ => false,
         })
         .collect();
-    if !env.iter().any(|(k, _)| k == "PATH") {
-        env.push(("PATH".into(), DEFAULT_PATH.into()));
+    for (name, default) in [
+        ("PATH", DEFAULT_PATH),
+        ("GEM_HOME", DEFAULT_GEM_HOME),
+        ("PIXI_HOME", DEFAULT_PIXI_HOME),
+        ("PIXI_CACHE_DIR", DEFAULT_PIXI_CACHE_DIR),
+    ] {
+        if !env.iter().any(|(k, _)| k == name) {
+            env.push((name.into(), default.into()));
+        }
     }
     for (k, v) in extra {
         let (Some(ks), Some(vs)) = (k.as_ref().to_str(), v.as_ref().to_str()) else {
@@ -124,6 +144,93 @@ where
     let mut c = tokio::process::Command::new(program);
     c.env_clear().envs(child_env(extra));
     c
+}
+
+/// The pids of the children a handle of this process owns, each with how many handles hold it
+/// (a pid is reused once its child was waited for, maybe before that handle is dropped).
+fn owned() -> MutexGuard<'static, HashMap<u32, usize>> {
+    static OWNED: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
+    OWNED
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// A child of this process and the mark that it has an owner: while this lives, the orphan
+/// reaper ([`crate::process::spawn_reaper`]) leaves the pid alone, so that the exit status
+/// reaches the owner and the pid stays the child's until the owner waits for it.
+#[derive(Debug)]
+pub struct OwnedChild {
+    // (Declared first: the handle is dropped before the mark.)
+    child: tokio::process::Child,
+    _mark: Mark,
+}
+
+#[derive(Debug)]
+struct Mark(Option<u32>);
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let mut g = owned();
+            if let Some(n) = g.get_mut(&pid) {
+                *n -= 1;
+                if *n == 0 {
+                    g.remove(&pid);
+                }
+            }
+        }
+    }
+}
+
+impl Deref for OwnedChild {
+    type Target = tokio::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl DerefMut for OwnedChild {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
+}
+
+impl OwnedChild {
+    /// [`tokio::process::Child::wait_with_output`].
+    pub async fn wait_with_output(self) -> std::io::Result<std::process::Output> {
+        let Self { child, _mark } = self;
+        child.wait_with_output().await
+    }
+}
+
+/// The only way a tokio child is started: spawned and marked as owned in one step, so that the
+/// reaper never sees it unmarked.
+#[allow(clippy::disallowed_methods)]
+pub fn spawn(cmd: &mut tokio::process::Command) -> std::io::Result<OwnedChild> {
+    let mut g = owned();
+    let child = cmd.spawn()?;
+    let pid = child.id();
+    if let Some(pid) = pid {
+        *g.entry(pid).or_insert(0) += 1;
+    }
+    drop(g);
+    Ok(OwnedChild {
+        child,
+        _mark: Mark(pid),
+    })
+}
+
+/// Reaps the zombie child `pid` if no handle owns it (the orphan reaper's only wait).
+pub(crate) fn reap_unowned(pid: i32) {
+    // Held across the wait: no child can be spawned with this pid in between.
+    let g = owned();
+    if u32::try_from(pid).is_ok_and(|p| g.contains_key(&p)) {
+        return;
+    }
+    if let Some(p) = rustix::process::Pid::from_raw(pid) {
+        let _ = rustix::process::waitpid(Some(p), rustix::process::WaitOptions::NOHANG);
+    }
 }
 
 /// Replaces this process with `program` under a fully scrubbed environment (FIX-054): the
@@ -180,6 +287,45 @@ mod tests {
             env.iter()
                 .any(|(k, v)| k == "CLAUDE_CODE_SKIP_BEDROCK_AUTH" && v == "1")
         );
+    }
+
+    /// (FIX-298, D-517) A child gets a gem home and pixi's two folders inside the agent's home,
+    /// and the one `PATH` finds the gems' executables and then the tools `pixi global install`
+    /// put there, right after the agent's own `~/.local/bin`.
+    #[test]
+    fn a_child_gets_the_tool_homes_and_the_path_that_finds_their_executables() {
+        let env = child_env([("PATH", IMAGE_PATH)]);
+        let get = |name: &str| {
+            env.iter()
+                .find(|(k, _)| k == name)
+                .and_then(|(_, v)| v.to_str())
+                .map(str::to_owned)
+        };
+        // The supervisor's own value (the image's `ENV`) wins; without one, the image's.
+        let want =
+            std::env::var("GEM_HOME").unwrap_or_else(|_| "/workspace/.local/share/gem".to_owned());
+        assert_eq!(get("GEM_HOME"), Some(want));
+        for (name, default) in [
+            ("PIXI_HOME", "/workspace/.pixi"),
+            ("PIXI_CACHE_DIR", "/workspace/.cache/pixi"),
+        ] {
+            let want = std::env::var(name).unwrap_or_else(|_| default.to_owned());
+            assert_eq!(get(name), Some(want), "{name}");
+        }
+        // The cache the boot prunes is the one the children use.
+        assert_eq!(
+            format!("/workspace/{}", crate::tool_cache::CACHE_DIR),
+            "/workspace/.cache/pixi"
+        );
+        assert_eq!(
+            get("PATH").as_deref(),
+            Some(
+                "/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:\
+                 /opt/aurora/bin:/usr/local/bin:/usr/bin:/bin"
+            )
+        );
+        // `GEM_PATH` stays unset, so RubyGems still finds the system's default gems.
+        assert_eq!(get("GEM_PATH"), std::env::var("GEM_PATH").ok());
     }
 
     /// (FIX-114) Every added name suffix and every platform token prefix is refused.

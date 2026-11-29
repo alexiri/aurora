@@ -1,13 +1,16 @@
 use super::app_skills;
 use super::dto::*;
 use super::service::{self, NewSkill, Owner, Patch};
+use super::usage;
 use crate::app::AppState;
-use crate::audit::{self, AuditEvent};
+use crate::audit::{self, AuditActor, AuditEvent};
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
 use crate::http::pagination::Page;
 use aurora_core::ApiError;
+use aurora_db::authz::ReadAuth;
 use aurora_db::repo::{agents, skills::SkillRow};
 use axum::body::Bytes;
 use axum::extract::State;
@@ -21,6 +24,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_agent_skills, create_agent_skill))
         .routes(routes!(effective_agent_skills))
+        .routes(routes!(turn_skill_off, turn_skill_on))
         .routes(routes!(list_org_skills, create_org_skill))
         .routes(routes!(list_workspace_skills, create_workspace_skill))
         .routes(routes!(get_skill, update_skill, delete_skill))
@@ -41,14 +45,18 @@ pub(super) async fn visible_agent(
     Ok(row)
 }
 
-/// Workspace skills: membership reads (404 invisible), `can_own` writes (403 for a member).
+/// Workspace skills by access in the caller's own right (`c.workspace`, so an emergency reader
+/// does not pass; their reads go through [`authorize_read`]): 404 invisible, `can_own` writes
+/// (403 for a member).
 async fn workspace_auth(c: &Caller, s: &AppState, ws: Uuid, write: bool) -> Result<(), ApiError> {
     let a = c.workspace(s, ws).await?;
     if write { require_own(&a) } else { Ok(()) }
 }
 
-/// Agent skills follow the agent's workspace; workspace skills: `can_use` reads, `can_own`
-/// writes; org skills: any active member reads, owner/admin writes.
+/// Agent skills follow the agent's workspace; workspace skills: [`workspace_auth`]; org skills:
+/// any active member reads, owner/admin writes. The list and the detail reads take `ReadAuth`
+/// instead ([`authorize_read`], review LOW-9); the skill FILE routes keep own access (that
+/// review names the two reads only).
 pub(super) async fn authorize(
     c: &Caller,
     s: &AppState,
@@ -68,6 +76,37 @@ pub(super) async fn authorize(
             Ok(())
         }
     }
+}
+
+/// [`authorize`] for a *read* (C-1165): the emergency reader of the workspace reads the agent's
+/// and the workspace's skills. Never for a write. Org-tier skills are unchanged: an emergency
+/// reader is an active org owner, so the org read already passes.
+///
+/// Returns the workspace read authority, which the caller records with the content it returns
+/// ([`record_read`]); `None` for an org-tier skill, which membership reads, not the grant.
+async fn authorize_read(
+    c: &Caller,
+    s: &AppState,
+    sk: &SkillRow,
+) -> Result<Option<ReadAuth>, ApiError> {
+    if let Some(ws) = sk.workspace_id {
+        return c.workspace_read(s, ws).await.map(Some);
+    }
+    match sk.agent_id {
+        Some(a) => visible_agent_read(c, s, a).await.map(Some),
+        None => {
+            c.org(s, sk.org_id).await?;
+            Ok(None)
+        }
+    }
+}
+
+/// [`visible_agent`] for a *read* (C-1165).
+async fn visible_agent_read(c: &Caller, s: &AppState, id: Uuid) -> Result<ReadAuth, ApiError> {
+    let row = agents::get(&s.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    c.workspace_read(s, row.workspace_id).await
 }
 
 fn record(c: &Caller, s: &AppState, sk: &SkillRow, action: &str, ws: Option<Uuid>) {
@@ -105,15 +144,25 @@ async fn page(s: &AppState, items: Vec<service::SkillView>) -> Result<Json<Page<
 /// List an agent's own skills.
 #[utoipa::path(get, path = "/agents/{agent}/skills", operation_id = "listAgentSkills",
     tag = "skills", params(("agent" = Uuid, Path, description = "Agent id")),
-    responses((status = 200, body = Page<Skill>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<Skill>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_agent_skills(
     c: Caller,
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Skill>>, ApiError> {
-    visible_agent(&c, &s, agent).await?;
-    page(&s, service::list_agent(&s.pool, agent).await?).await
+    let read = visible_agent_read(&c, &s, agent).await?;
+    let out = page(&s, service::list_agent(&s.pool, agent).await?).await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Skill,
+        ReadOf::List(agent),
+    )
+    .await?;
+    Ok(out)
 }
 
 /// Create an agent-tier skill; 409 `skill_exists`.
@@ -142,6 +191,7 @@ async fn create_agent_skill(
     let (name, description, body) = req.manual()?;
     let n = NewSkill {
         name,
+        title: req.title.as_deref(),
         description,
         body,
         enabled: req.enabled.unwrap_or(true),
@@ -188,28 +238,40 @@ async fn create_org_skill(
     let (name, description, body) = req.manual()?;
     let n = NewSkill {
         name,
+        title: req.title.as_deref(),
         description,
         body,
         enabled: req.enabled.unwrap_or(true),
     };
     let v = service::create(&s.pool, org, Owner::default(), &n, "user").await?;
     record(&c, &s, &v.row, "skill.create", None);
-    Ok((StatusCode::CREATED, Json(v.into())))
+    Ok((StatusCode::CREATED, Json(service::dto(&s.pool, v).await?)))
 }
 
-/// List a workspace's skills (workspace tier).
+/// List a workspace's skills (workspace tier). The list is a C-1165 read (review LOW-9):
+/// `ReadAuth` — the emergency reader reads it too; the create stays `can_own`.
 #[utoipa::path(get, path = "/workspaces/{ws}/skills", operation_id = "listWorkspaceSkills",
     tag = "skills", params(("ws" = Uuid, Path, description = "Workspace id")),
     responses((status = 200, body = Page<Skill>), (status = 403, body = ErrorEnvelope),
-        (status = 404, body = ErrorEnvelope)),
+        (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_workspace_skills(
     c: Caller,
     State(s): State<AppState>,
     Path(ws): Path<Uuid>,
 ) -> Result<Json<Page<Skill>>, ApiError> {
-    workspace_auth(&c, &s, ws, false).await?;
-    page(&s, service::list_workspace(&s.pool, ws).await?).await
+    let read = c.workspace_read(&s, ws).await?;
+    let out = page(&s, service::list_workspace(&s.pool, ws).await?).await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Skill,
+        ReadOf::List(ws),
+    )
+    .await?;
+    Ok(out)
 }
 
 /// Create a workspace-tier skill (`can_own`, org owners/admins included); 409 `skill_exists`.
@@ -243,6 +305,7 @@ async fn create_workspace_skill(
     let (name, description, body) = req.manual()?;
     let n = NewSkill {
         name,
+        title: req.title.as_deref(),
         description,
         body,
         enabled: req.enabled.unwrap_or(true),
@@ -278,6 +341,16 @@ async fn effective_agent_skills(
         tier,
         app_id: None,
     };
+    // (C-1175) This agent's use of every stored skill that reaches it; a skill never used says
+    // so (`last: null`).
+    let ids: Vec<Uuid> = e
+        .items
+        .iter()
+        .map(|i| i.view.row.id)
+        .chain(e.shadowed.iter().map(|i| i.view.row.id))
+        .collect();
+    let usage = usage::of_agent(&s, &c, agent, &ids).await?;
+    let usage_of = |id: Uuid| Some(usage.get(&id).cloned().unwrap_or_default());
     let mut items = Vec::with_capacity(e.items.len() + apps.items.len());
     for i in e.items {
         let skill = service::dto(&s.pool, i.view).await?;
@@ -296,17 +369,29 @@ async fn effective_agent_skills(
             enabled: true,
             shadows,
             app: None,
+            off_for_agent: false,
+            usage: usage_of(skill.id),
             skill: skill.into(),
         });
     }
     let mut shadowed = Vec::with_capacity(e.shadowed.len());
     for i in e.shadowed {
         let skill = service::dto(&s.pool, i.view).await?;
+        let reason = if !i.enabled {
+            NotAppliedReason::Disabled
+        } else if i.off_for_agent {
+            NotAppliedReason::OffForAgent
+        } else {
+            NotAppliedReason::Replaced
+        };
         shadowed.push(ShadowedSkill {
             tier: skill.tier,
             enabled: i.enabled,
             shadowed_by: i.shadowed_by.map(tier_ref),
             app: None,
+            off_for_agent: i.off_for_agent,
+            reason,
+            usage: usage_of(skill.id),
             skill: skill.into(),
         });
     }
@@ -322,9 +407,11 @@ async fn effective_agent_skills(
         workspace_id: None,
         org_id: None,
         name: sk.skill.name.clone(),
+        title: None,
         description: sk.skill.description.clone(),
         body,
         enabled,
+        used_by_agents: None,
         files: sk
             .skill
             .files
@@ -348,6 +435,8 @@ async fn effective_agent_skills(
             enabled: true,
             shadows: Vec::new(),
             app: Some(app_names_of(sk)),
+            off_for_agent: false,
+            usage: None,
             skill: app_body(sk, body, true),
         });
     }
@@ -369,6 +458,9 @@ async fn effective_agent_skills(
                 },
             }),
             app: Some(app_names_of(sk)),
+            off_for_agent: false,
+            reason: NotAppliedReason::Replaced,
+            usage: None,
             skill: app_body(sk, body, true),
         });
     }
@@ -376,10 +468,77 @@ async fn effective_agent_skills(
     Ok(Json(EffectiveSkills { items, shadowed }))
 }
 
+/// The per-agent switch (C-1174): anyone who may edit the agent.
+async fn switch(
+    c: &Caller,
+    s: &AppState,
+    agent: Uuid,
+    skill: Uuid,
+    off: bool,
+) -> Result<StatusCode, ApiError> {
+    let a = visible_agent(c, s, agent).await?;
+    let mut tx = audit::begin(s).await?;
+    match service::switch_for_agent(&mut tx, &a, skill, off, c.user_id).await? {
+        service::SwitchOutcome::Unchanged => {}
+        service::SwitchOutcome::Changed(row) => {
+            let action = if off {
+                "skill.agent_off"
+            } else {
+                "skill.agent_on"
+            };
+            let ev = AuditEvent::by(c, action)
+                .org(a.org_id)
+                .workspace(a.workspace_id)
+                .target("skill", row.id)
+                .metadata(json!({"name": row.name, "scope": service::tier_of(&row),
+                    "agent_id": a.id}));
+            audit::commit_critical(tx, &ev).await?;
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Turn an inherited (workspace or organization) skill off for this agent only; idempotent.
+#[utoipa::path(put, path = "/agents/{agent}/skills/{skill_id}/off",
+    operation_id = "turnAgentSkillOff", tag = "skills",
+    params(("agent" = Uuid, Path, description = "Agent id"),
+        ("skill_id" = Uuid, Path, description = "Skill id")),
+    responses((status = 204, description = "Off for this agent"),
+        (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope),
+        (status = 409, description = "skill_not_inherited", body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn turn_skill_off(
+    c: Caller,
+    State(s): State<AppState>,
+    Path((agent, skill)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    switch(&c, &s, agent, skill, true).await
+}
+
+/// Undo turning an inherited skill off for this agent; idempotent.
+#[utoipa::path(delete, path = "/agents/{agent}/skills/{skill_id}/off",
+    operation_id = "turnAgentSkillOn", tag = "skills",
+    params(("agent" = Uuid, Path, description = "Agent id"),
+        ("skill_id" = Uuid, Path, description = "Skill id")),
+    responses((status = 204, description = "No longer off for this agent"),
+        (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope),
+        (status = 409, description = "skill_not_inherited", body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn turn_skill_on(
+    c: Caller,
+    State(s): State<AppState>,
+    Path((agent, skill)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    switch(&c, &s, agent, skill, false).await
+}
+
 /// Get one skill with its file metadata.
 #[utoipa::path(get, path = "/skills/{id}", operation_id = "getSkill", tag = "skills",
     params(("id" = Uuid, Path, description = "Skill id")),
-    responses((status = 200, body = Skill), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Skill), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn get_skill(
     c: Caller,
@@ -387,8 +546,13 @@ async fn get_skill(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Skill>, ApiError> {
     let v = service::get(&s.pool, id).await?;
-    authorize(&c, &s, &v.row, false).await?;
-    Ok(Json(service::dto(&s.pool, v).await?))
+    let read = authorize_read(&c, &s, &v.row).await?;
+    let out = service::dto(&s.pool, v).await?;
+    if let Some(read) = &read {
+        let actor = AuditActor::from_caller(&c);
+        record_read(&s, &actor, read, ReadKind::Skill, ReadOf::Object(id)).await?;
+    }
+    Ok(Json(out))
 }
 
 /// Update description, body or enabled. The name is immutable.
@@ -408,6 +572,7 @@ async fn update_skill(
     let cur = service::row(&s.pool, id).await?;
     authorize(&c, &s, &cur, true).await?;
     let p = Patch {
+        title: req.title.as_deref(),
         description: req.description.as_deref(),
         body: req.body.as_deref(),
         enabled: req.enabled,

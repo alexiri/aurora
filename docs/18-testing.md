@@ -8,7 +8,7 @@ done when its tests exist, pass in CI, and the security invariants it touches
 
 | Layer | Scope | Tooling | Runs |
 |-------|-------|---------|------|
-| **Unit** | pure logic per crate (matchers, evaluator, sanitizers, templates, envelopes, cron, state machines) | `cargo test`, `cargo nextest` (the documented fast path, `just test-nextest`), `proptest`, `insta` | every PR |
+| **Unit** | pure logic per crate (matchers, evaluator, sanitizers, templates, envelopes, cron, state machines) | `cargo test`, `cargo nextest` (on a development machine only through `scripts/dev/test.sh`), `proptest`, `insta` | every PR |
 | **Database** | repositories, claims, partial-unique races, migrations up from empty and from the previous release's schema | ephemeral Postgres from `aurora-testkit` (podman), one database per test | every PR |
 | **Service** | one service in-process with real Postgres and mocks for its neighbours (API with fake runner/connector clients; gateway with mock upstreams and a stub hook host) | `aurora-testkit`, `wiremock` | every PR |
 | **Contract** | OpenAPI document vs handlers; JSON Schemas of every wire type vs checked-in schemas; dashboard client regenerated without drift | schema diff | every PR |
@@ -816,7 +816,7 @@ The tests that replace the guide ones:
   **unchanged** and are the proof the API's behaviour did not move.
 - **Registry** (`tests/it/app_skills_lint.rs`): one case per `app_skill_*` / `app_skills_*` code
   (unknown app, name and prefix, the longest matching app id, frontmatter, body, total, path
-  grammar with `Skill.md` as a file name and depth 5, not text with NUL / BOM, file size 64 KiB + 1,
+  grammar with `Skill.md` as a file name and depth 5, not text with NUL / BOM, file size `LIBRARY_FILE_MAX` + 1,
   51 files, 17 skills, per-app size), a legacy `agent.guide` package that is valid with exactly one
   `agent_guide_ignored` warning, the operations-file codes, archive paths. `tests/it/app_skills_package.rs`:
   the digest of a package without `skills/` equals the value recorded on master, an executable
@@ -1057,6 +1057,101 @@ personal access token, against the live server; the dashboard is `web/tests/user
 - **Audit**: one `user_token.send` row per send (no text, no token, no platform user id by value); the `user_token.revoke` row is critical; the cascade rows (deletion of owner, agent, integration) each appear once.
 - **e2e (live, gated)**: against the pinned Mattermost dev server: add a personal token, grant an agent, the owner's DM turn asks for a post in a channel, the owner approves in the dashboard, the post appears under the owner's account with the footer; a second person's turn in the same channel cannot trigger it; revoke, then the same request is refused.
 
+### Issue trackers as channels (phase 6, P6-PINGS, P6-PING-1, D-493..D-495, D-519, C-1180..C-1187, SEC-175, SEC-176)
+(Where it lives: `services/aurora-api/tests/it/channels_open_spaces.rs` (inbox, linking, refusal, context, reply) and
+`…/channel_presence_connection.rs` (attach, host access, write-back, expiry), both playing the connector over the real
+connector plane with the fake connector's new `open_spaces` mode; `crates/aurora-gateway/tests/it` for the re-read;
+the conformance scenarios in `tests/conformance/connector`. No GitLab or Jira server runs in CI (D-519(i)).)
+- **Contract** (`aurora-protocol`): `item.addressed` round-trips; an undeclared reason, a title over 300 characters and
+  a URL on another host are `rejected`; `history.read` `after` and `message.post` `reply_to` serialize; a manifest with
+  `presence_setup.dedicated.connection` from a self-hosted `register` is refused, from the host catalogue accepted.
+- **Inbox** (SEC-175): the cases of `17` SEC-175's proof; plus one conversation per item across three tags by two
+  people; context on the first tag (description first) and on later tags (`after` = the previous tag, at most 20,
+  the tagging message left out); a failed `history.read` still runs the turn with the fixed line; the answer, the
+  failure line and the frozen line carry `reply_to`, a doorless post carries none; no narration card on `open_spaces`
+  with `narration_cards` on; the receipt and its removal.
+- **The standardized rules on Mattermost** (D-519(e); `api/it/channels.rs` with the fake connector's default `dm`
+  capabilities, plus the Mattermost connector's own tests): a **dedicated** attach with only `can_use` is refused 403
+  `presence_attach_owner_only` with its message, and with `can_own` it is 201; a **shared** attach with `can_use` is
+  201, and the DM-default PUT and the link confirm still attach an own agent to the shared bot for a member (the
+  FIX-220 tests unchanged); a presence attached before stays and works; context since the last answer on a
+  Mattermost-like thread (a second mention brings the posts written in between, at most 20, the tagging post left
+  out; a direct conversation reads none, and a later turn in a space bound with `listen: all` queues no
+  `history.read`); the
+  SSO-username link on a Mattermost-like integration (on, one match → linked before any sign-in link; off → the
+  sign-in link as before); the sign-in link and the refusal line still go privately with `dm`. Existing `channels.rs`
+  tests that assumed a `can_use` dedicated attach are updated in the same commit, never loosened. Connector:
+  `connectors/mattermost` sends `author.handle` and answers `history.read` with `after`.
+- **Linking** (C-1183): `username_claim` written at sign-in (default and a custom claim; missing claim → null);
+  the opt-in's 422s, its critical audit rows, a link row with `method = sso_username`.
+- **Presence connection** (SEC-176): the cases of SEC-176's proof; plus attach with a pasted token creates the
+  connection, grant and presence in one transaction and nothing when any step fails (a forced failure after the
+  connection insert leaves no row and discards the seal); an existing connection: another app, another server, OAuth,
+  not givable, a different account — each its 422; detach leaves the connection; agent and workspace delete pass with
+  the "no action" FK.
+- **Expiry** (C-1187): `presence-report` writes on a change only; `account_expiring` appears 14 days before for a
+  `manual` token and never for `automatic`; one e-mail per expiry date across two sweeps and two replicas.
+- **Dashboard** (P6-PING-4): `web/tests/tracker-*.test.tsx` and `web/e2e/tracker-pings.spec.ts` (mocked): the server
+  stepper (probe, the warning text always visible, advanced collapsed), the attach dialog (paste and existing account,
+  Jira projects, the access step defaulting to "Only answer tags", every 422 in words), the owner-only message for a
+  member's dedicated attach on every platform including Mattermost (the shared bot still offered), the SSO-username
+  switch with its single-sign-on help text on a Mattermost integration, the presence row states, the renewal line's wordings, the disabled Remove, the expiry item; 390 px and both
+  themes; axe clean.
+
+### GitLab connector (phase 6, P6-PING-2, `26`, C-1188, SEC-177)
+(Where it lives: `connectors/gitlab/tests` with a wiremock GitLab built from recorded fixtures; the conformance suite
+with the GitLab capabilities.)
+- **To-dos**: each row of `26`'s action table (event or none, the speaker), unsupported targets marked done and
+  counted, group mentions without the account's own `@username` dropped, an edit-added mention as a new event;
+  mark-done only after `accepted`/`duplicate` and also after `rejected`; a crash between send and mark-done resends
+  and the core's duplicate check holds.
+- **Notes**: the note read and the discussion lookup; `reply_to` into the discussion; a description tag and an
+  `item.addressed` post a new note starting with `@speaker`; a `reply_to` of another item is `invalid`; the op marker
+  and `maybe_sent`.
+- **Rendering** (SEC-177): every quick-action and mass-mention fixture of `26 §Rendering`; native constructs byte for
+  byte; the output re-check.
+- **Token and rotation**: `credentials.validate` (scope `api` required, expiry read); rotation at the threshold with
+  `expires_at`; the write-back retried until stored; `409 stale_version` revokes the new token; `403`/`404` report
+  `manual` with the reason; a `401` after a lost write-back gives `credential_dead`.
+- **Doorbell**: right token → an immediate poll, at most once per 5 s per presence; wrong or missing token 401; the
+  body never parsed.
+- **Error mapping** and **budget** (60 requests a minute per presence; the slowed report).
+- **Real check** (the lane, once, recorded in `26`; D-519(i)): against a throwaway **GitLab CE container** run with
+  podman, pinned by digest, through `scripts/dev/heavy.sh` on the lane's own label, removed with its volumes
+  afterwards. It answers the *(verify)* items CE can: to-dos for bot and service accounts, the group-mention action,
+  self-rotate and its errors, the quick-action escape (an escaped `/close` and `/merge` shown and not run), the emoji
+  names, the GraphQL global-id lookup and work items through the issues API. What CE cannot do (paid-tier features)
+  is recorded as such. Not a CI job. The owner's first real use on gitlab.cern.ch is the live check.
+
+### Jira connector (phase 6, P6-PING-3, `27`, C-1189, SEC-178)
+(Where it lives: `connectors/jira/tests` with a wiremock Jira Data Center whose fixtures are written from Atlassian's
+published REST docs; the conformance suite with the Jira capabilities.)
+- **Mentions**: in a new comment, in an edited comment (new event id), in a description edit (changelog), the
+  account's own name only (case-insensitive), the account's own comments dropped; JQL dates in the account's time
+  zone with the two-minute margin; the catch-up window after a start; overlap deduplicated.
+- **Assignments**: a person's changelog assignment → `item.addressed` `assigned`; the account's own change ignored.
+- **Posting**: the "Working…" placeholder edited into the answer; long answers in several comments; `[~speaker]`
+  first; restricted visibility copied to the placeholder, answer and failure line, and a refused visibility posts
+  nothing unrestricted (SEC-178).
+- **Rendering** (SEC-178): the shared `md2jira` vectors; every macro-escaping fixture of `27 §Rendering`; mentions of
+  strangers as text; the output re-check.
+- **Token and rotation**: `myself`; the token list's expiry; create-first rotation (old deleted only after the
+  write-back; the new one deleted on a conflict); token-authenticated creation refused → `manual`/`refused`; a token
+  without expiry not rotated.
+- **Doorbell**, **budget** and **error mapping** as GitLab.
+- **Risk rows**: the fixtures follow Atlassian's published Data Center REST docs and what the real check's server
+  answered, and each row of `27 §Risks` has a fixture proving its fail-safe: no readable expiry →
+  `manual`/`not_supported`; creation refused → `manual`/`refused` and nothing changed; a refused delete retried, then
+  `manual`/`failed` and no further rotation; a refused `group` visibility posts nothing unrestricted; a comment stored
+  without its restriction is deleted; a `400` on a comment is `invalid` and never retried unrestricted; no comment
+  properties → `maybe_sent` by body equality.
+- **Real check** (the lane, once, recorded in `27`; D-519(i)): `connectors/jira/tests/live_dc.rs` (ignored unless
+  `JIRA_LIVE_URL` is set) against a throwaway **Jira Software Data Center container** (`scripts/dev/jira-dc.sh`,
+  Atlassian's published testing licence passed at run time), removed with its volumes afterwards. It runs the
+  connector through validation, every kind of tag, restricted answers and refusals, `maybe_sent`, a corpus of
+  hostile texts read back as Jira renders them (with positive controls), a file, a rotation and a webhook ringing
+  the doorbell. Not a CI job. The owner's first real use on their own server is the live check.
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on
@@ -1104,11 +1199,53 @@ personal access token, against the live server; the dashboard is `web/tests/user
   scoped tracing subscriber, which must not race other tests' callsite registration), `services/aurora-supervisor/tests/conformance.rs`
   (live-gated), and the e2e crates (`tests/e2e-gateway`, `tests/e2e-hosted`, `tests/conformance/connector`).
 - **Test ids**: a test in `tests/it/foo.rs` is `foo::name`. Run one with
-  `cargo test -p aurora-api --test it -- foo::name`, a file with `-- foo::`, the schema check with
-  `cargo test -p aurora-db --test it schema_matches_spec`. `docs/tests/*-coverage.md` refer to files as `api/it/foo.rs::name`.
-- **Whole workspace without the gated e2e crates**: `just test` (= `cargo test --workspace --exclude aurora-e2e-gateway --exclude aurora-e2e-hosted`).
-  `just test-nextest` runs the same set under cargo-nextest when installed (`.config/nextest.toml`; no retries; 10 min per-test kill).
+  `scripts/dev/test.sh <lane> rust -p aurora-api --test it foo::name`, a file with the filter `foo::`, the schema
+  check with `scripts/dev/test.sh <lane> rust -p aurora-db --test it schema_matches_spec`.
+  `docs/tests/*-coverage.md` refer to files as `api/it/foo.rs::name`.
+- **How to run tests** on a development machine: see §[Running tests](#running-tests-on-a-development-machine-fix-255-d-491).
+  The whole workspace is CI's job.
 - **Build speed and disk**: see `docs/ops/build-performance.md` (linker, `dev-fast` profile, optional sccache, lane clean-up).
+
+## Running tests on a development machine (FIX-255, D-491)
+
+The development machine is shared by many lanes, so tests run only through one script, which does the safe thing
+by itself. CI does not use it (CI has its own Postgres service and runners).
+
+```sh
+scripts/dev/test.sh <lane> rust -p aurora-db [nextest filters/args]   # one crate
+scripts/dev/test.sh <lane> rust --crates aurora-db,aurora-api         # one after another (--keep-going)
+scripts/dev/test.sh <lane> rust --all-crates                          # every member but the two e2e crates, one at a time
+scripts/dev/test.sh <lane> web vitest [files]
+scripts/dev/test.sh <lane> web playwright e2e/<spec> --project=mocked # the spec before the flags
+```
+
+- **One shared test Postgres** for the whole machine: the container `aurora-test-pg` (`postgres:16`, data on a
+  tmpfs, no volume, `127.0.0.1:55990`, `AURORA_TEST_PG_PORT` to change it, `max_connections` 300), managed by
+  `scripts/dev/test-pg.sh up|url|status|down` and started on first use. Every test makes its own scratch database
+  on it, so lanes do not collide. Don't run `down` while others may be testing, and never `podman run` a database
+  for tests.
+- **`aurora-testkit` fails closed.** It uses `AURORA_TEST_DATABASE_URL`, then `DATABASE_URL` (environment, then the
+  repo-root `.env`), and otherwise the shared server; it never starts a container per test process. It refuses a URL
+  on port 55432 (the owner's dev database). `test.sh` sets both variables on the command itself, so a `.env` has no
+  say there.
+- **Tests take their database from the test kit:** `let (_db, pool) = TestDb::with_pool().await;` (a fresh migrated
+  database, dropped when `_db` goes out of scope), or `TestDb::unmigrated_with_pool()` for an empty one.
+  **`#[sqlx::test]` is banned** (`scripts/guards/no-sqlx-test.py`): it reads `DATABASE_URL` and `.env` itself, past
+  the rules above, so it could run a test against the owner's dev database.
+- **e2e scripts** (`scripts/e2e/*.sh`) are not run by `test.sh`: run them through `scripts/dev/heavy.sh`. Naming an
+  e2e crate (`-p aurora-e2e-gateway`) works, with a warning that it starts its own stack.
+- **Slots and load.** Each crate or suite runs in its own slot of `scripts/dev/heavy.sh` (two slots for the whole
+  machine, given out first come, first served; don't wrap `test.sh` in it). Before it starts one, `test.sh` waits while the 1-minute load is above
+  2 × cores or more than 10 podman containers are running, and gives up after 30 minutes (exit 3).
+- **Caps.** Rust: `AURORA_TEST_THREADS` test threads (default 4, at most 8). vitest: 4 workers. Playwright: 2.
+- **Refused** (exit 2): no crate named, `--workspace`, a crate glob, more threads than the cap, a URL on port 55432
+  in the environment or the arguments, watch/UI modes.
+- Never run `cargo test` or `cargo nextest run` across the workspace by hand. `just test` (every crate but the e2e
+  ones, then doctests) and `just test-nextest` (no doctests) go through `test.sh --all-crates`. Other heavy commands (build, clippy, e2e scripts, `podman build`) go through
+  `scripts/dev/heavy.sh <lane> <command>`.
+- nextest skips doctests: `scripts/dev/heavy.sh <lane> cargo test -p <crate> --doc` runs them (no database).
+- The scripts have their own test, `bash scripts/dev/test_test-runner.sh` (stubbed podman and cargo), run by
+  `scripts/guards/run-all.sh`.
 
 ## Velocity: fast local commands (VTL-001)
 
@@ -1119,7 +1256,7 @@ starts a container or binds fixed host addresses belongs in the excluded e2e
 crates (`tests/e2e-gateway`, `tests/e2e-hosted`) and runs in CI's serial jobs,
 env-gated so a bare local invocation skips gracefully
 (`AURORA_E2E_DB_TARGET` pattern). When a spec adds tests, it names the tier
-and the measured wall-clock delta for `just test`. Applied by TEST-021
+and the measured wall-clock delta for the crates' test runs. Applied by TEST-021
 (gateway wire conformance: tier-1 oracles < 5 s local; nginx/haproxy
 front-door containers CI-only).
 
@@ -1131,11 +1268,10 @@ lanes, so absolute times vary):
    excepted, as always with nextest); each test runs in its own process with
    its own `aurora-testkit` database, so parallel processes are isolated.
    Install once (`cargo install cargo-nextest --locked`, or the prebuilt
-   binary from <https://nexte.st>), then `just test-nextest` / `cargo nextest
-   run`. `.config/nextest.toml` caps parallelism at 8 processes (the shared
-   dev Postgres has `max_connections = 100` and every lane's tests share it;
-   16 parallel processes hit "too many clients"), keeps `retries = 0` — a
-   flaky test is a bug, not noise — and kills a hung test at 10 minutes.
+   binary from <https://nexte.st>), then run it through
+   `scripts/dev/test.sh` (4 test threads by default, at most 8; one shared
+   test Postgres). `.config/nextest.toml` keeps `retries = 0` — a flaky
+   test is a bug, not noise — and kills a hung test at 10 minutes.
 2. **Keep sccache warm.** `scripts/dev/rustc-wrapper.sh` routes every rustc
    call through sccache when it is installed; a fresh worktree with a warm
    cache compiles its dependency graph in roughly half the time. Leave the
@@ -1177,7 +1313,8 @@ it detects which crates a change touches (working tree + index + untracked
 files vs HEAD; on a clean lane, the commits since the merge-base with
 `origin/master`), prints a plan, and runs only what that scope needs —
 `cargo fmt --all --check`, `cargo clippy -p <crate> --all-targets
---all-features -- -D warnings` and `cargo test -p <crate>` per affected crate,
+--all-features -- -D warnings` and the affected crates' tests (through
+`scripts/dev/test.sh`, one crate at a time),
 plus `npx tsc --noEmit` and `npx vitest` for `web/` changes. Workspace-wide
 files (`Cargo.lock`, toolchain, lint config) widen clippy and tests to the
 whole workspace minus the e2e crates; a data-model change adds the schema
@@ -1187,12 +1324,13 @@ master) still runs a core set — clippy on `aurora-db` and `aurora-protocol`
 pre-commit suite: workspace clippy, all non-e2e cargo tests, web lint +
 typecheck + full vitest, architecture guards), `--clippy-only`,
 `--tests-only`, `--web`; `AURORA_QUICK_GATE_VERBOSE=1` lists every changed
-file before running. Tests and clippy find Postgres through the repo
-convention (I-05: `.env`, else the environment, else the documented
-aurora-dev-pg URL); sqlx::test uses scratch databases only. Every cargo
+file before running. Tests run through `scripts/dev/test.sh` (§[Running
+tests](#running-tests-on-a-development-machine-fix-255-d-491)); the gate
+neither sets nor guesses a database URL. Every cargo
 command runs from the repo root (no `--manifest-path`), so
 `.cargo/config.toml` — the lld linker and the sccache rustc-wrapper — stays
-in effect, and heavy commands run under `nice -10` with a load gate for the
+in effect, and heavy commands take a `scripts/dev/heavy.sh` slot (don't wrap
+the gate itself in one) with a load gate for the
 shared host. This vitest is 4.x, where `related` is a subcommand
 (`vitest related <files>`), not a `--related` flag; changed test files run
 directly. When the test scope includes `aurora-api` (or the whole workspace)
@@ -1217,9 +1355,10 @@ everywhere); `plugins/**` and `scripts/fixtures/**` select `aurora-api` (the
 `connect::` tests run against built fixtures); a change under `deploy/`,
 `images/`, `.github/`, `scripts/` or `justfile` runs
 `bash scripts/guards/run-all.sh` (the guards read the chart, the images and the
-workflows; FIX-103). Tests run under `cargo nextest` when it is installed
-(same tests as `cargo test`, one process each; **doctests are skipped** —
-run `cargo test --doc -p <crate>` or `just test` for them), else `cargo test`.
+workflows; FIX-103). Tests run under `cargo nextest` through `test.sh`
+(it must be installed; same tests as `cargo test`, one process each;
+**doctests are skipped** — `--all` runs them, or
+`scripts/dev/heavy.sh <lane> cargo test -p <crate> --doc`).
 Inner-loop clippy drops `--all-features` unless a touched crate defines
 feature flags; `--all` and workspace-wide changes keep it. Not CI-parity:
 code behind features of an *untouched* dependent crate is not linted, and

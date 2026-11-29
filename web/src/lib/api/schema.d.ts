@@ -1790,6 +1790,28 @@ export interface paths {
         patch: operations["updateAgent"];
         trace?: never;
     };
+    "/v1/agents/{agent}/ai-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The AI keys this agent does **not** have yet that exist in its organization or workspace
+         *     (`can_own` on the agent's workspace, the grant route's refusal for everyone else; FIX-249,
+         *     C-1168). The starter key first, then the dispatcher's order; a key the dispatcher cannot use
+         *     is listed with its reason instead of being dropped. Metadata only, at most 50.
+         */
+        get: operations["getAgentAiKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/answer-readiness": {
         parameters: {
             query?: never;
@@ -2208,7 +2230,10 @@ export interface paths {
         /** Grant a connection to an agent, replacing any previous grant (`can_own`). */
         put: operations["grantConnection"];
         post?: never;
-        /** Revoke a connection grant (`can_own`). */
+        /**
+         * Revoke a connection grant (`can_own`; for an organization's account also its org owners and
+         *     admins — FIX-234, C-1160).
+         */
         delete: operations["revokeConnectionGrant"];
         options?: never;
         head?: never;
@@ -2228,6 +2253,52 @@ export interface paths {
         post?: never;
         /** Revoke a secret grant (`can_own`). */
         delete: operations["revokeSecretGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/helpers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's helper files (C-1143): `{ items: [{ path, size, executable, sha256 }] }`,
+         *     by path. The bytes travel only through the content route.
+         */
+        get: operations["listAgentHelpers"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove one helper file (`?path=`) or every helper file of the agent (C-1143) → 204. Audited
+         *     `agent.helpers_remove` (ordinary) with the removed paths, only when something was removed: a
+         *     delete that removes nothing (an unknown path, a repeat call, an empty set) stays unaudited.
+         */
+        delete: operations["deleteAgentHelper"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/helpers/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one helper file's bytes (C-1143): the C-903 content-safety headers — always an
+         *     attachment of `application/octet-stream`, never rendered inline — plus
+         *     `X-Helper-Executable: true|false`. A missing `?path=` is 400 `invalid_request`.
+         */
+        get: operations["getAgentHelper"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2493,6 +2564,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/presences:probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The account a token reads, before the agent's own account is attached (C-1185; `can_own`).
+         *     Stores nothing and never echoes the token.
+         */
+        post: operations["probeAgentPresence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/previews": {
         parameters: {
             query?: never;
@@ -2723,6 +2814,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/skills/{skill_id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn an inherited (workspace or organization) skill off for this agent only; idempotent. */
+        put: operations["turnAgentSkillOff"];
+        post?: never;
+        /** Undo turning an inherited skill off for this agent; idempotent. */
+        delete: operations["turnAgentSkillOn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/space-bindings": {
         parameters: {
             query?: never;
@@ -2792,6 +2901,44 @@ export interface paths {
         get: operations["agentStartFailures"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agent's template provenance and its update offer (C-1112). */
+        get: operations["getAgentTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Detach the agent from its template (C-1112): the provenance is forgotten; helper files and
+         *     library skills stay.
+         */
+        delete: operations["detachAgentTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/template/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply the listed parts of the offered version (C-1112). */
+        post: operations["applyAgentTemplate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2994,6 +3141,28 @@ export interface paths {
         get: operations["streamApprovals"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/approvals/{id}/ask-approver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (FIX-252) The web origin card's **Ask an approver**: the stored requester of the peer task
+         *     the approval was raised in e-mails the people with `can_approve` in the approval's
+         *     workspace (the channel card's button does the same). Sessions only, the stored requester
+         *     only — nobody else's task is revealed (404); the ask grants nobody a right.
+         */
+        post: operations["askApprovalApprovers"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3400,6 +3569,26 @@ export interface paths {
         patch: operations["patchChannelIntegration"];
         trace?: never;
     };
+    "/v1/channel-integrations/{id}/doorbell-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new doorbell secret (org owner/admin). The old one stops being served at once; the
+         *     answer is the only read of the new one. 422 `doorbell_unsupported`.
+         */
+        post: operations["regenerateChannelIntegrationDoorbellSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/channel-integrations/{id}/user-links": {
         parameters: {
             query?: never;
@@ -3776,6 +3965,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/reminder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (FIX-253, D-490) The "Remind it in 15 minutes" action on the `no_wakeup` notice: one one-time
+         *     schedule 15 minutes ahead in this conversation, attributed to the caller; a second press
+         *     returns the already-set time.
+         */
+        post: operations["remindConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/stream": {
         parameters: {
             query?: never;
@@ -3808,6 +4018,26 @@ export interface paths {
         put?: never;
         /** Unarchive a conversation. */
         post: operations["unarchiveConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emergency-access/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End emergency read access early (C-1164): the opener, or any active org owner of the
+         *     organization, in a session. Idempotent: a grant that already ended answers 200 with the row.
+         */
+        post: operations["endEmergencyAccess"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4920,8 +5150,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * (C-1080) The requests the organization's owners and admins can resolve. Owners and admins; 404 for a
-         *     non-member, 403 for a member.
+         * (C-1080) What the organization's owners and admins can act on: setup requests, skill library
+         *     updates to organization skills (signed-in sessions only) and organization accounts that stopped
+         *     working; `state=done` lists requests. Owners and admins; 404 for a non-member, 403 for a member.
          */
         get: operations["orgAttention"];
         put?: never;
@@ -4961,7 +5192,8 @@ export interface paths {
         put?: never;
         /**
          * Create an integration: credentials are sealed and validated synchronously by the connector
-         *     (C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
+         *     (C-33). `doorbell` is the platform webhook to set up (shown only here), or null.
+         *     409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
          */
         post: operations["createChannelIntegration"];
         delete?: never;
@@ -5003,6 +5235,26 @@ export interface paths {
          *     so that org connections can be granted; metadata only; I-27).
          */
         get: operations["listOrgConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/emergency-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's emergency access history (`GET /v1/orgs/{org}/emergency-access`): org
+         *     owners and admins (C-1164). Metadata only, newest first, paged.
+         */
+        get: operations["listOrgEmergencyAccess"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5574,6 +5826,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/peer-tasks/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * (FIX-252) The person who asked for a peer task cancels it (the origin card's button and the
+         *     web card): sessions only, the stored requester only — nobody else's task is revealed (404).
+         */
+        post: operations["cancelPeerTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy/approval-limits": {
         parameters: {
             query?: never;
@@ -5608,7 +5880,8 @@ export interface paths {
         delete: operations["detachPresence"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change a connection-backed presence's settings (the attach rule). */
+        patch: operations["patchPresence"];
         trace?: never;
     };
     "/v1/presences/{id}/reattach": {
@@ -5761,8 +6034,8 @@ export interface paths {
         get?: never;
         /**
          * Reassign the schedule's creator (fire-time authority) to an active member who can use the
-         *     workspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited
-         *     `automation.reassign`.
+         *     workspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);
+         *     `re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.
          */
         put: operations["reassignScheduleCreator"];
         post?: never;
@@ -6334,8 +6607,8 @@ export interface paths {
         get?: never;
         /**
          * Reassign the webhook's creator (fire-time authority) to an active member who can use the
-         *     workspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited
-         *     `automation.reassign`.
+         *     workspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);
+         *     `re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.
          */
         put: operations["reassignWebhookCreator"];
         post?: never;
@@ -6403,11 +6676,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a workspace. */
+        /**
+         * Get a workspace: the caller's own access answers in full; an emergency reader (C-1165) and
+         *     an administrator without own access (C-1160, C-1162) get the metadata, `contacts` and
+         *     `audience` — the emergency reader with `emergency_reader: true` and their own-right role
+         *     (usually none).
+         */
         get: operations["getWorkspace"];
         put?: never;
         post?: never;
-        /** Delete a workspace (`can_own`, typed confirmation). */
+        /** Delete a workspace (own `can_own` or `can_administer`, C-1160; typed confirmation). */
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
@@ -6422,7 +6700,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List workspace access bindings, including implicit org owners/admins (`can_own`; I-27). */
+        /**
+         * List the workspace's access bindings (`can_administer`, C-1160; the rows are the bindings in
+         *     one's own right — since FIX-234 there are no implicit rows). Emergency read access (C-1165)
+         *     also reads the workspace's people.
+         */
         get: operations["listAccess"];
         put?: never;
         post?: never;
@@ -6461,7 +6743,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add one person to the workspace by e-mail (`can_own`; C-919). */
+        /**
+         * Add one person to the workspace by e-mail (`can_administer`, FIX-234 C-1160; C-919). In a
+         *     personal workspace only its person adds people or raises roles, and its person is never
+         *     lowered there (C-1161). Giving *oneself* access is a self-grant (C-1161).
+         */
         post: operations["addAccessByEmail"];
         delete?: never;
         options?: never;
@@ -6497,7 +6783,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's people waiting for their first sign-in (`can_own`; C-920). */
+        /**
+         * The workspace's people waiting for their first sign-in (`can_administer`, FIX-234 C-1160;
+         *     C-920).
+         */
         get: operations["listPendingAccess"];
         put?: never;
         post?: never;
@@ -6517,7 +6806,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove one waiting person (`can_own`; C-920). A row of another workspace is a 404. */
+        /**
+         * Remove one waiting person (`can_administer`, FIX-234 C-1160; C-920). A row of another
+         *     workspace is a 404.
+         */
         delete: operations["deletePendingAccess"];
         options?: never;
         head?: never;
@@ -6532,16 +6824,25 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Bind an org member to the workspace (`can_own`). */
+        /**
+         * Bind an org member to the workspace (`can_administer`, C-1160). In a personal workspace only
+         *     its person adds people or raises a role, and the person themselves can never be lowered
+         *     there (C-1161). An administrator giving *themselves* access is a self-grant: session only,
+         *     audited critical, the other owners are told.
+         */
         put: operations["putAccess"];
         post?: never;
-        /** Remove a user's workspace binding (`can_own`). */
+        /**
+         * Remove a user's workspace binding (`can_administer`, C-1160; a personal workspace's person
+         *     is never removed there, C-1161).
+         */
         delete: operations["deleteAccess"];
         options?: never;
         head?: never;
         /**
-         * Suspend or restore a person's direct binding in this workspace only (`can_own`; P5-APIGAP-4,
-         *     C-1051, SEC-138). A suspended binding grants nothing here, direct or through a group.
+         * Suspend or restore a person's direct binding in this workspace only (`can_administer`,
+         *     C-1160; P5-APIGAP-4, C-1051, SEC-138). A suspended binding grants nothing here, direct or
+         *     through a group. A personal workspace's person is never suspended there (C-1161).
          */
         patch: operations["patchAccess"];
         trace?: never;
@@ -6662,7 +6963,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Live BYO agent tokens of a workspace with expiry and use (workspace owner). */
+        /**
+         * Live BYO agent tokens of a workspace with expiry and use (`can_administer`, FIX-234 C-1160:
+         *     metadata, not content).
+         */
         get: operations["listWorkspaceAgentTokens"];
         put?: never;
         post?: never;
@@ -6684,6 +6988,23 @@ export interface paths {
         put?: never;
         /** Create an agent (`can_use`). BYO agents return their `aug_` token once. */
         post: operations["createAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{ws}/agents/from-template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `POST /v1/workspaces/{ws}/agents/from-template` (C-1111). */
+        post: operations["createAgentFromTemplate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6797,7 +7118,8 @@ export interface paths {
         put?: never;
         /**
          * Reassign every schedule/webhook of one creator in the workspace (or just `ids`) to another
-         *     member or to the workspace, in one transaction with one audit row per item (`can_own`).
+         *     member or to the workspace, in one transaction with one audit row per item
+         *     (`can_administer`, FIX-234 C-1160; `"workspace"` needs an own-right active owner).
          */
         post: operations["bulkReassignAutomations"];
         delete?: never;
@@ -6817,6 +7139,32 @@ export interface paths {
         get: operations["listWorkspaceConnections"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{ws}/emergency-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The workspace's emergency access history (`GET /v1/workspaces/{ws}/emergency-access`): any
+         *     caller with own access or `can_administer` (C-1164). Metadata only, newest first, paged.
+         */
+        get: operations["listWorkspaceEmergencyAccess"];
+        put?: never;
+        /**
+         * Open emergency read access on a workspace (C-1164): a **session** of an active effective org
+         *     owner of the workspace's organization, with a reason (10–500 characters) and 1–24 hours
+         *     (default 4). The critical audit row `workspace.emergency_access.open` commits with the grant;
+         *     the notices (C-1165) go out after the commit and never fail it.
+         */
+        post: operations["openEmergencyAccess"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6868,9 +7216,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What removing a person's binding on this workspace would disable (`can_own`). Org
-         *     owners/admins have implicit access that a binding removal cannot take away, so their list
-         *     is empty.
+         * What removing a person's binding on this workspace would disable (`can_administer`, FIX-234
+         *     C-1160). Since an org role grants no workspace right, an admin's binding is removed like
+         *     anyone's and their list is computed the same way.
          */
         get: operations["workspaceMemberOffboarding"];
         put?: never;
@@ -7122,7 +7470,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a workspace's skills (workspace tier). */
+        /**
+         * List a workspace's skills (workspace tier). The list is a C-1165 read (review LOW-9):
+         *     `ReadAuth` — the emergency reader reads it too; the create stays `can_own`.
+         */
         get: operations["listWorkspaceSkills"];
         put?: never;
         /** Create a workspace-tier skill (`can_own`, org owners/admins included); 409 `skill_exists`. */
@@ -7162,7 +7513,8 @@ export interface paths {
         };
         /**
          * Usage of a workspace: turns, turn time, awake time and tokens per day, agent and model (aggregates
-         *     only: invisible direct conversations are counted). No cost.
+         *     only: invisible direct conversations are counted). No cost. Aggregates are metadata, so
+         *     `can_administer` is enough (FIX-234, C-1160) — never a conversation's content.
          */
         get: operations["getWorkspaceUsage"];
         put?: never;
@@ -7192,12 +7544,15 @@ export interface components {
             email: string;
             /** @description (phase 4, P4-IDP-1, C-514) The IdP role value behind this binding; `null` when manual. */
             idp_value?: string | null;
-            /** @description True for org owners/admins (no row). */
+            /**
+             * @description Always `false` since FIX-234 (D-477): an organization role grants no workspace right, so
+             *     no implicit rows are returned. Kept one release for older dashboards (FIX-235 stops
+             *     reading it).
+             */
             implicit: boolean;
             /**
              * Format: date-time
-             * @description (phase 5, P5-APIGAP-4, C-1050) When the direct binding was created; `null` for an implicit
-             *     row without one (the org role's start is not recorded).
+             * @description (phase 5, P5-APIGAP-4, C-1050) When the direct binding was created.
              */
             joined_at?: string | null;
             role: components["schemas"]["WorkspaceRole"];
@@ -7205,8 +7560,7 @@ export interface components {
             signed_in: boolean;
             /**
              * @description (phase 5, P5-APIGAP-4, C-1051) `suspended`: the person has no access to this workspace
-             *     (direct or through a group) until restored. An `implicit` row's access comes from the org
-             *     role and is not affected.
+             *     (direct or through a group) until restored.
              */
             status: components["schemas"]["AccessStatus"];
             /** Format: uuid */
@@ -7260,7 +7614,7 @@ export interface components {
         /** @description Why a person has access: informational only (`04 §Groups`). */
         AccessSourceView: {
             group?: components["schemas"]["GroupName"] | null;
-            /** @description `direct` | `idp_claim` | `group` | `org_role` | `org_role_via_group`. */
+            /** @description `direct` | `idp_claim` | `group` (only own-right sources appear: D-477). */
             kind: string;
             /** @description The `idp:<provider>:<value>` source, for `idp_claim`. */
             value?: string | null;
@@ -7274,6 +7628,8 @@ export interface components {
         Account: {
             agents: components["schemas"]["AgentAccess"][];
             app?: components["schemas"]["AccountApp"] | null;
+            /** @description (C-1185) The chat presences that use this account. */
+            backs_presences: components["schemas"]["BackedPresence"][];
             can: components["schemas"]["AccountCan"];
             connected_by?: components["schemas"]["PersonName"] | null;
             /**
@@ -7303,6 +7659,7 @@ export interface components {
              *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
              */
             status_reason?: string | null;
+            token?: components["schemas"]["ConnectionToken"] | null;
             verification?: components["schemas"]["Verification"] | null;
         };
         AccountAgent: {
@@ -7327,6 +7684,20 @@ export interface components {
             change_access: boolean;
             give_access: boolean;
             manage: boolean;
+        };
+        /**
+         * @description One app entry's account (C-1111's `accounts` item): the entry, which of its apps, which
+         *     account, and optionally the person's own access choice (default the plan's level).
+         */
+        AccountChoice: {
+            app_id: string;
+            /** Format: uuid */
+            connection_id: string;
+            custom?: components["schemas"]["CustomAccess"] | null;
+            /** @description The `apps:` entry's index. */
+            entry: number;
+            /** @description `read` | `ask` | `act`; default the plan's level for this app. */
+            level?: string | null;
         };
         /** @enum {string} */
         AccountKind: "app" | "website" | "ai_key";
@@ -7412,6 +7783,26 @@ export interface components {
         ActionDecision: "approve" | "deny";
         ActionDecisionBody: {
             decision: components["schemas"]["ActionDecision"];
+        };
+        ActorAgent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        ActorApiKey: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        ActorPerson: {
+            /** @description Never an e-mail address. */
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        ActorTemplate: {
+            name: string;
+            version: string;
         };
         AddByEmailRequest: {
             email: string;
@@ -7702,6 +8093,13 @@ export interface components {
              *     edit messages; default `false`.
              */
             narration_cards: boolean;
+            /**
+             * @description (FIX-251, D-488(a)) The agent's template offers a semver-newer version than the agent's
+             *     stored one — the **Update available** mark. Computed on the workspace agents list and
+             *     the routes that read one agent fresh (`with_byo`); `false` where it is not computed
+             *     (a fresh create, a default agent), and for an agent without a template.
+             */
+            needs_update: boolean;
             /** Format: uuid */
             org_id: string;
             /** @description `ask` | `allow` | `off`. */
@@ -7711,6 +8109,7 @@ export interface components {
              *     definition names none.
              */
             subagent_model: string;
+            template?: components["schemas"]["AgentTemplateRef"] | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: uuid */
@@ -7734,6 +8133,30 @@ export interface components {
          * @enum {string}
          */
         AgentAccessLevel: "read" | "ask" | "act" | "custom" | "use";
+        /**
+         * @description (FIX-249, C-1168) One AI key that exists in the agent's organization or workspace and is not
+         *     granted to the agent yet. Metadata only: never the value, never an endpoint address.
+         */
+        AgentAiKey: {
+            name: string;
+            /** @description Why not, in short plain words (the dispatcher's own reason); `null` when usable. */
+            reason?: string | null;
+            /** @description `organization` | `workspace`. */
+            scope: string;
+            /** Format: uuid */
+            secret_id: string;
+            /** @description One of the organization's starter keys. */
+            starter: boolean;
+            /** @description Whether the dispatcher could use this key for the agent now. */
+            usable: boolean;
+        };
+        /**
+         * @description The answer of `GET /v1/agents/{agent}/ai-keys`: the starter key first, then the dispatcher's
+         *     order, at most 50.
+         */
+        AgentAiKeys: {
+            items: components["schemas"]["AgentAiKey"][];
+        };
         /** @description A link seen from one of its two agents. */
         AgentLink: {
             /** Format: date-time */
@@ -7795,6 +8218,21 @@ export interface components {
         AgentStartFailures: {
             items: components["schemas"]["AgentStartFailure"][];
         };
+        /** @description (P6-TPL-3, C-1112) The template provenance shown on `Agent.template`. */
+        AgentTemplateRef: {
+            name: string;
+            template_id: string;
+            version: string;
+        };
+        /**
+         * @description (C-1112) The provenance shown on the agent's Template section: plain text — deleting the
+         *     source or the template changes no agent.
+         */
+        AgentTemplateRefView: {
+            name: string;
+            template_id: string;
+            version: string;
+        };
         /** @description A template source (C-1107): the stored rows, never a live read. */
         AgentTemplateSource: {
             /** Format: date-time */
@@ -7844,6 +8282,21 @@ export interface components {
             truncated: boolean;
             /** @description The normalized address. */
             url: string;
+        };
+        /**
+         * @description (C-1112) Answer of `GET /v1/agents/{agent}/template`: the provenance, whether the template
+         *     is still available, and the update offer when a newer version is offered.
+         */
+        AgentTemplateStatus: {
+            available: boolean;
+            /**
+             * @description (C-1112) What the apply left alone: `skill_kept` when a `removed_upstream` library
+             *     skill was not deleted (it is no longer sourced from the matching library, or it is an
+             *     ordinary skill of the same name). Empty on the GET.
+             */
+            notes: components["schemas"]["ApplyNote"][];
+            template?: components["schemas"]["AgentTemplateRefView"] | null;
+            update?: components["schemas"]["TemplateUpdateOffer"] | null;
         };
         AgentToken: {
             container_config: components["schemas"]["ContainerConfig"];
@@ -8228,6 +8681,59 @@ export interface components {
              */
             summary?: string | null;
         };
+        /** @description (C-1112) One note of an apply. */
+        ApplyNote: {
+            /** @description `skill_kept`. */
+            code: string;
+            detail: string;
+        };
+        /**
+         * @description (C-1112) One part to take. A part whose offer carries a merge (FIX-251) also echoes the
+         *     merge's hash the review showed and, for a `conflict` part, one resolution per conflict
+         *     hunk in the offer's order.
+         */
+        ApplyPart: {
+            key: string;
+            kind: string;
+            /** @description The part's `merge.merge_sha256` from the offer (`merged` and `conflict` parts). */
+            merge_sha256?: string | null;
+            /** @description One resolution per conflict hunk of this part, in the offer's order. */
+            resolutions?: components["schemas"]["ApplyResolution"][];
+        };
+        /** @description (FIX-251) The person's choice for one conflict hunk. */
+        ApplyResolution: {
+            /** @description `keep_mine` | `take_theirs` | `text`. */
+            choice: string;
+            /** @description The person's own edit of the hunk (`choice` = `text`), size-limited. */
+            text?: string | null;
+            /** @description The hunk's unit, as the offer's `conflicts[].unit`. */
+            unit: string;
+        };
+        /** @description (C-1112) One library skill reference of an apply (the create's shape). */
+        ApplySkillRef: {
+            /** @description The commit the person reviewed (the fetch pins to it). */
+            commit_sha: string;
+            /** @description The `skill_refs:` entry's index. */
+            index: number;
+            /** Format: uuid */
+            library_id: string;
+        };
+        /**
+         * @description (C-1112) Body of `POST /v1/agents/{agent}/template/apply`: which offered version, which
+         *     parts of it. An empty `parts` is "skip this version" (the provenance still moves).
+         */
+        ApplyTemplateRequest: {
+            /** @description The offered version's content hash the offer showed. */
+            content_sha256: string;
+            /** @description Supplies `inputs_needed`; stored inputs that still pass are kept. */
+            inputs?: {
+                [key: string]: string;
+            };
+            parts: components["schemas"]["ApplyPart"][];
+            /** @description Required for every `new` `library_skill` part taken. */
+            skill_refs?: components["schemas"]["ApplySkillRef"][];
+            version: string;
+        };
         Approval: {
             agent?: components["schemas"]["ApprovalAgent"] | null;
             always_applied?: components["schemas"]["AlwaysApplied"] | null;
@@ -8394,8 +8900,21 @@ export interface components {
             content_sha256: string;
         };
         ApproveRequest: {
+            user_code: string;
+            /** Format: uuid */
+            workspace_id: string;
+        };
+        ApproveTemplateVersionRequest: {
             /** @description The hash the review showed; it must still be the stored one. */
             content_sha256: string;
+        };
+        /**
+         * @description (FIX-252) The answer of the origin card's **Ask an approver**: how many deciders were
+         *     e-mailed (a second ask mails nobody — the claim keeps the notifier from repeating it).
+         */
+        AskApprovers: {
+            /** Format: int32 */
+            asked: number;
         };
         /** @description (C-1081) The optional body of `POST /workspaces/{ws}/apps/{app}/setup-request`. */
         AskBody: {
@@ -8441,13 +8960,17 @@ export interface components {
             workspace_id: string;
         };
         AttachPresenceRequest: {
+            connection?: components["schemas"]["PresenceConnectionInput"] | null;
             /** @description Values for the connector's `presence_setup.dedicated.fields` (manual setup). */
             fields?: {
                 [key: string]: string;
             } | null;
+            grant?: components["schemas"]["PresenceGrant"] | null;
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /** @description (C-1185) The non-secret presence settings (e.g. the projects to watch). */
+            setup?: Record<string, never> | null;
         };
         /** @description One attachment (API_CONTRACTS C-30). */
         Attachment: {
@@ -8548,7 +9071,7 @@ export interface components {
          * @description (FIX-167 Part B, C-1022) What an item of `GET /v1/admin/attention` is about.
          * @enum {string}
          */
-        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request";
+        AttentionKind: "connector_approval" | "package_approval" | "agent_template_version" | "addon_key_changed" | "host_claim_conflict" | "connector_down" | "ownerless_org" | "app_request" | "chat_platform_request" | "ai_key_request" | "library_update" | "org_account_broken" | "approval" | "access_request" | "broken_account" | "agent_cannot_answer" | "my_request" | "template_update" | "account_expiring" | "org_account_expiring";
         /**
          * @description (C-1080) The level an item belongs to.
          * @enum {string}
@@ -8625,6 +9148,21 @@ export interface components {
             kind: string;
             name: string;
         };
+        AutomationChoice: {
+            enabled?: boolean;
+            kind: string;
+            /** @description The template's automation name. */
+            name: string;
+            /** @description Default the workspace's time zone (as a schedule create). */
+            timezone?: string | null;
+        };
+        /** @description (C-1187) A chat presence that uses this connection's token. */
+        BackedPresence: {
+            agent: components["schemas"]["BackingAgent"];
+            /** Format: uuid */
+            id: string;
+            integration_label: string;
+        };
         /**
          * @description What a backfill did: grants written, and grants that already existed or were refused
          *     (an unusable credential, or an app that allows only custom access).
@@ -8643,6 +9181,11 @@ export interface components {
              */
             credential_ids?: string[] | null;
         };
+        BackingAgent: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         BatchDecided: {
             /** Format: int32 */
             decided: number;
@@ -8651,6 +9194,13 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             decision: components["schemas"]["Decision"];
+        };
+        /** @enum {string} */
+        BlockedReason: "name_taken" | "budget" | "invalid";
+        BlockedSkill: {
+            /** @description A plain sentence saying why. */
+            message: string;
+            reason: components["schemas"]["BlockedReason"];
         };
         BulkConnectionGrantItem: {
             /** Format: uuid */
@@ -8754,6 +9304,11 @@ export interface components {
             /** @description `library` | `organization`. */
             kind: string;
             name: string;
+            /**
+             * @description The reference's own library address in display form (`host/path`, C-1123's
+             *     normalization); null for an `organization` reference.
+             */
+            repo?: string | null;
             required: boolean;
         };
         ChangeActor: {
@@ -8773,6 +9328,11 @@ export interface components {
             /** Format: uuid */
             org_id: string;
             shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+            /**
+             * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+             *     member of the organization has a username from the chosen sign-in service.
+             */
+            sso_username_seen?: boolean;
             status: components["schemas"]["IntegrationStatus"];
             status_reason?: string | null;
             tenant_label: string;
@@ -9026,6 +9586,9 @@ export interface components {
              * @description (FIX-136, D-241) For a `fields` method that declares scopes: the scopes the pasted token
              *     has ("Which scopes did you give this token?"). Absent = prefilled by the method's read
              *     probes. Each must be one of the method's scopes.
+             *     (C-1166, D-481) For an `oauth2` method: the scopes the sign-in asks the provider for (the
+             *     level's `scope_presets` or the person's choice); each declared, at least one. Absent = the
+             *     reconnected connection's requested scopes, else the method's `default_scopes`.
              */
             scopes?: string[] | null;
             webhook?: components["schemas"]["WebhookConnectBody"] | null;
@@ -9065,6 +9628,11 @@ export interface components {
             app_id: string;
             app_version: string;
             /**
+             * @description (C-1185) The chat presences that use this connection: it cannot be removed while any
+             *     does.
+             */
+            backs_presences: components["schemas"]["BackedPresence"][];
+            /**
              * @description (FIX-123, D-214) The `connect[]` method id the connection was made with; `null` when
              *     unknown (rows older than the column of an app with several methods).
              */
@@ -9100,6 +9668,7 @@ export interface components {
             status: string;
             status_reason?: string | null;
             tenant_host?: string | null;
+            token?: components["schemas"]["ConnectionToken"] | null;
             /** Format: date-time */
             updated_at: string;
             /** Format: uuid */
@@ -9134,6 +9703,24 @@ export interface components {
             /** Format: uuid */
             workspace_id: string;
             workspace_name: string;
+        };
+        /** @enum {string} */
+        ConnectionScope: "workspace" | "organization";
+        /**
+         * @description (P6-PINGS, C-1187) What the connector of a presence this connection backs reported about its
+         *     token.
+         */
+        ConnectionToken: {
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** @description `automatic` | `manual`; null when not known. */
+            renewal?: string | null;
+            renewal_reason?: string | null;
+            /**
+             * Format: date-time
+             * @description (C-1190) When an automatically renewed token is next renewed; null otherwise.
+             */
+            renews_at?: string | null;
         };
         ConnectorAdmin: {
             /** Format: date-time */
@@ -9462,6 +10049,13 @@ export interface components {
             /** Format: int64 */
             thread_count: number;
         };
+        /** @description A conversation the caller may read. */
+        ConversationRef: {
+            /** Format: uuid */
+            id: string;
+            /** @description Null for a conversation nobody has titled. */
+            title?: string | null;
+        };
         /** @description `counters` of `GET /v1/admin/overview` (C-402). */
         CountersInfo: {
             /** @description `memory` | `postgres` | `redis`. */
@@ -9564,6 +10158,24 @@ export interface components {
             name: string;
             timezone: string;
         };
+        CreateFromTemplateRequest: {
+            /** @description One account per app entry (required entries must have exactly one). */
+            accounts?: components["schemas"]["AccountChoice"][];
+            /** @description The schedules to create (a left-out one is created with its template `enabled`). */
+            automations?: components["schemas"]["AutomationChoice"][];
+            /** @description The offered version's content hash the plan showed. */
+            content_sha256: string;
+            handle?: string | null;
+            inputs?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description The library skill references to add (required ones must be here). */
+            skill_refs?: components["schemas"]["SkillRefChoice"][];
+            template_id: string;
+            /** @description The offered version the person planned against. */
+            version: string;
+        };
         CreateGroupRequest: {
             description?: string | null;
             /** @description (D-156) Required for `source = idp`: a configured OIDC provider id with a `group_claim`. */
@@ -9617,6 +10229,13 @@ export interface components {
              */
             locked?: boolean | null;
             title?: string | null;
+        };
+        /** @description (C-1111) One note: `tools_dropped`, `access_not_given` or `skill_skipped`. */
+        CreateNote: {
+            code: string;
+            detail: string;
+            entry?: number | null;
+            index?: number | null;
         };
         CreateOAuthClientRequest: {
             client_key: string;
@@ -9725,7 +10344,7 @@ export interface components {
         CreateSkillRequest: {
             /** @description Required unless `from_library` is given. */
             body?: string | null;
-            /** @description Single line, at most 500 characters. Required unless `from_library` is given. */
+            /** @description Single line, at most 1,024 characters. Required unless `from_library` is given. */
             description?: string | null;
             enabled?: boolean | null;
             from_library?: components["schemas"]["FromLibrary"] | null;
@@ -9734,6 +10353,11 @@ export interface components {
              *     Required unless `from_library` is given.
              */
             name?: string | null;
+            /**
+             * @description The display name: one line of plain text, at most 80 characters; blank or absent means
+             *     none.
+             */
+            title?: string | null;
         };
         CreateSshKeyRequest: {
             /** @description At most 80 characters; default: the key's comment, else "SSH key". */
@@ -9803,6 +10427,24 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /**
+         * @description The answer to creating an integration: the only read of its doorbell besides making a new
+         *     secret.
+         */
+        CreatedChannelIntegration: components["schemas"]["ChannelIntegration"] & {
+            doorbell?: components["schemas"]["Doorbell"] | null;
+        };
+        /**
+         * @description (C-1111) The 201 answer: the new agent and everything that was created with it; each
+         *     webhook's secret is shown once.
+         */
+        CreatedFromTemplate: {
+            agent: components["schemas"]["Agent"];
+            grants: components["schemas"]["ConnectionGrant"][];
+            notes: components["schemas"]["CreateNote"][];
+            skills: components["schemas"]["Skill"][];
+            webhooks: components["schemas"]["WebhookWithUrl"][];
+        };
         CreatedKey: {
             api_key: components["schemas"]["ApiKey"];
             /** @description The token; shown only in this response. */
@@ -9835,6 +10477,10 @@ export interface components {
             source: string;
             /** @description The value in words; a secret reads only "Set" or "Not set". */
             value_display: string;
+        };
+        CustomAccess: {
+            allow_tools?: string[];
+            ask_tools?: string[];
         };
         CustomChoice: {
             /** @description The nearest level. */
@@ -9960,6 +10606,16 @@ export interface components {
             org_id: string;
             shared_bot?: components["schemas"]["SharedBotRef"] | null;
         };
+        /**
+         * @description (C-1190) The webhook a person sets up on the platform so that it rings the connector. Shown
+         *     once, so it has no `Debug`.
+         */
+        Doorbell: {
+            /** @description The secret to enter beside the address; null when the address holds it. */
+            secret?: string | null;
+            /** @description The address to call. When `secret` is null it holds the secret and is secret itself. */
+            url: string;
+        };
         DraftRequest: {
             default_action: components["schemas"]["DefaultAction"];
             open_lane_posture?: components["schemas"]["OpenLanePosture"] | null;
@@ -10015,9 +10671,12 @@ export interface components {
             source?: components["schemas"]["SkillSource"] | null;
             /** @description `agent` | `workspace` | `org` | `app`. */
             tier: string;
+            title?: string | null;
             total_size: number;
             /** Format: date-time */
             updated_at?: string | null;
+            /** Format: int64 */
+            used_by_agents?: number | null;
             /** Format: uuid */
             workspace_id?: string | null;
         };
@@ -10095,10 +10754,16 @@ export interface components {
             app?: components["schemas"]["AppRef"] | null;
             /** @description Always true: a disabled skill never wins. */
             enabled: boolean;
+            /**
+             * @description (C-1174) Always false: a skill turned off for the agent is never in effect (it is in
+             *     `shadowed`).
+             */
+            off_for_agent: boolean;
             /** @description Every lower-tier skill of this name (enabled or not), app skills included. */
             shadows: components["schemas"]["TierRef"][];
             skill: components["schemas"]["EffectiveBody"];
             tier: string;
+            usage?: components["schemas"]["SkillUsage"] | null;
         };
         EffectiveSkills: {
             items: components["schemas"]["EffectiveSkill"][];
@@ -10147,6 +10812,35 @@ export interface components {
             /** @description `connect`, `tls`, `auth`, `rejected`, `timeout` or `log_only`. */
             error_code?: string | null;
             sent: boolean;
+        };
+        /**
+         * @description One emergency access row (C-1164). `active` is `ended_at IS NULL AND expires_at > now()`,
+         *     evaluated at answer time.
+         */
+        EmergencyAccess: {
+            active: boolean;
+            by: components["schemas"]["EmergencyAccessBy"];
+            end_reason?: string | null;
+            /** Format: date-time */
+            ended_at?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            opened_at: string;
+            reason: string;
+            workspace: components["schemas"]["EmergencyAccessWorkspace"];
+        };
+        EmergencyAccessBy: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
+        };
+        EmergencyAccessWorkspace: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /**
          * @description (P5-POLISH-3, D-385, C-1034) A role an endpoint leaves unset (or not allowed), for the endpoint's row in
@@ -10846,6 +11540,23 @@ export interface components {
             /** @description `ok` | `rejected` | `unreachable` | `unexpected`. */
             result: string;
         };
+        /** @description One helper file of an agent, as the list route reports it (C-1143). */
+        HelperFile: {
+            executable: boolean;
+            /** @description The C-1141 helper path below `helpers/` (projected at `.aurora/helpers/<path>`). */
+            path: string;
+            /** @description Hex SHA-256 digest of the content. */
+            sha256: string;
+            /**
+             * Format: int32
+             * @description Byte count.
+             */
+            size: number;
+        };
+        /** @description The list route's body: `{ items: [...] }` (C-1143). */
+        HelperList: {
+            items: components["schemas"]["HelperFile"][];
+        };
         HookAccepted: {
             /** Format: uuid */
             delivery_id: string;
@@ -11044,6 +11755,20 @@ export interface components {
             kind: "path_regex";
             pattern: string;
             replacement: string;
+        };
+        /** @description (C-1112) An input the agent's stored inputs do not cover. */
+        InputNeededView: {
+            default?: string | null;
+            help?: string | null;
+            id: string;
+            /** @description `text` | `choice`. */
+            kind: string;
+            label: string;
+            /** Format: int32 */
+            max_length?: number | null;
+            options?: string[];
+            pattern?: string | null;
+            required: boolean;
         };
         InstanceAdminName: {
             name: string;
@@ -11265,7 +11990,13 @@ export interface components {
             /** @description The access level's id (`read` | `write` for a token method). */
             level: string;
         };
+        /** @description (C-1176) The tier's budget for library skills, in characters of body and files. */
+        LibraryBudget: {
+            bytes: number;
+            used: number;
+        };
         LibraryCatalogue: {
+            budget?: components["schemas"]["LibraryBudget"] | null;
             /** @description The commit the listing was read at: quote it when adding. */
             commit_sha: string;
             items: components["schemas"]["LibrarySkillItem"][];
@@ -11331,6 +12062,7 @@ export interface components {
             name: string;
             path: string;
             reason?: string | null;
+            reason_code?: components["schemas"]["SkillInvalidReason"] | null;
             /** @description Characters of body and files (binary as base64 length): the budget unit. */
             size: number;
             valid: boolean;
@@ -11338,6 +12070,7 @@ export interface components {
         LibrarySkillItem: {
             /** @description Where this library's version of the skill is already added. */
             added: components["schemas"]["LibrarySkillPlacement"][];
+            blocked?: components["schemas"]["BlockedSkill"] | null;
             description?: string | null;
             files: number;
             name: string;
@@ -11345,11 +12078,13 @@ export interface components {
             path: string;
             /** @description Why an invalid skill cannot be added (sanitized fixed texts). */
             reason?: string | null;
+            reason_code?: components["schemas"]["SkillInvalidReason"] | null;
             /**
              * Format: int64
-             * @description Characters of body and files (an estimate before the files are read).
+             * @description Characters of body and files (binary as base64 length), what an add counts; null only
+             *     for a skill that could not be judged (`unknown_size`).
              */
-            size: number;
+            size: number | null;
             valid: boolean;
         };
         /** @description Where a library skill is already added (the same `{ id, tier }` shape as the skills' `TierRef`). */
@@ -11378,6 +12113,7 @@ export interface components {
             over_budget: boolean;
             /** @description Why an `invalid` proposal cannot be applied (repository text: untrusted). */
             reason?: string | null;
+            reason_code?: components["schemas"]["SkillInvalidReason"] | null;
         };
         LimitPreview: {
             lowered: components["schemas"]["LoweredAgentView"][];
@@ -11526,10 +12262,15 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description The repository part of a manifest (C-1103). */
+        /**
+         * @description The repository part of a manifest (C-1103), with where its packages come from: the URL
+         *     template is plain text for the dialog (never fetched by the browser).
+         */
         ManifestRepoView: {
             description: string;
             name: string;
+            /** @description The manifest's `packages.url` pattern, as text. */
+            packages_url: string;
         };
         Me: {
             /**
@@ -11580,6 +12321,12 @@ export interface components {
             name: string;
         };
         MeMembership: {
+            /**
+             * @description (C-1179) The caller may create a workspace in this organization: owners and admins, and
+             *     members while `members_can_create_workspaces` is on; `false` while suspended. A hint for
+             *     what to offer: `POST /v1/orgs/{org}/workspaces` checks it again.
+             */
+            can_create_workspaces: boolean;
             effective_role?: components["schemas"]["OrgRole"] | null;
             org: components["schemas"]["OrgSummary"];
             role: components["schemas"]["OrgRole"];
@@ -11667,6 +12414,10 @@ export interface components {
             removed: string[];
         };
         Memory: {
+            /** @description (P5-MEMORY-1, C-1169) Who created the memory. */
+            added_by: components["schemas"]["MemoryActor"];
+            /** @description Who wrote its current content. */
+            changed_by: components["schemas"]["MemoryActor"];
             content: string;
             /** Format: date-time */
             created_at: string;
@@ -11674,6 +12425,7 @@ export interface components {
             /** @description `key: line` as shown in the memory index. */
             index_line: string;
             key: string;
+            last_used?: components["schemas"]["MemoryLastUsed"] | null;
             /** @description (P6-MEMLOCK, C-1148) The agent can read but not change or delete a locked memory. */
             locked: boolean;
             /**
@@ -11688,36 +12440,97 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description (P5-MEMORY-1, C-1169, D-497) Who added, changed or wrote a memory. The fields that do not
+         *     apply to `kind` are null: `person` for `person`, `api_key` (the key's person) and `template`
+         *     (who created or applied it); `api_key` for `api_key`, null when an older record did not keep
+         *     which key; `agent` for `agent`.
+         */
+        MemoryActor: {
+            agent?: components["schemas"]["ActorAgent"] | null;
+            api_key?: components["schemas"]["ActorApiKey"] | null;
+            conversation?: components["schemas"]["ConversationRef"] | null;
+            kind: components["schemas"]["MemoryActorKind"];
+            person?: components["schemas"]["ActorPerson"] | null;
+            template?: components["schemas"]["ActorTemplate"] | null;
+        };
+        /**
+         * @description (P5-MEMORY-1, C-1169) What kind of writer a [`MemoryActor`] is.
+         * @enum {string}
+         */
+        MemoryActorKind: "person" | "api_key" | "agent" | "template" | "import" | "unknown";
+        /** @description (P5-MEMORY-1, C-1169, D-497(b)) The agent's latest recorded use of a memory. */
+        MemoryLastUsed: {
+            /** Format: date-time */
+            at: string;
+            conversation?: components["schemas"]["ConversationRef"] | null;
+        };
         MemoryLockedBy: {
             display_name: string;
             /** Format: uuid */
             id: string;
         };
         MemoryRevision: {
+            /** @description (P5-MEMORY-1, C-1170) Who wrote this revision. */
+            author: components["schemas"]["MemoryActor"];
             /** @description `user` | `agent` | `system`. */
             author_kind: string;
+            /**
+             * @description Deprecated: use `author`. The author's display name (an agent's name), never an e-mail
+             *     address.
+             */
             author_label: string;
             /** @description Null when redacted. */
             content?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description `dashboard` | `api` | `tool` | `harvest` | `restore`. */
+            /** @description `dashboard` | `api` | `tool` | `harvest` | `template` | `restore`. */
             provenance: string;
             redacted: boolean;
+            /**
+             * Format: int32
+             * @description (C-1170) For a restore: the revision whose content was brought back.
+             */
+            restored_from?: number | null;
             /** Format: int32 */
             revision: number;
+            /** @description (C-1170) How it was written. */
+            via: components["schemas"]["MemoryVia"];
         };
         MemorySearchHit: {
+            /** @description `[start, end)` offsets into `snippet`, in UTF-16 code units. */
+            highlights: number[][];
             key: string;
             /** @description (P6-MEMLOCK, C-1149) The hit's memory is locked. */
             locked: boolean;
             /** Format: float */
             score: number;
+            /** @description (P5-MEMORY-1, C-1171) Plain text on one line (at most 800 characters), never markup. */
             snippet: string;
             title?: string | null;
+            /** @description The same offsets into `title`, or into `key` when the memory has no title. */
+            title_highlights: number[][];
         };
         MemorySearchResponse: {
             items: components["schemas"]["MemorySearchHit"][];
+        };
+        /**
+         * @description (P5-MEMORY-1, C-1170) How a revision was written.
+         * @enum {string}
+         */
+        MemoryVia: "dashboard" | "api" | "conversation" | "harvest" | "template" | "restore" | "import";
+        /** @description (FIX-251) One conflict hunk of a part's merge. */
+        MergeConflict: {
+            /** @description The agent's current text of the hunk (Keep mine). */
+            ours: string;
+            /** @description The new version's text of the hunk (Take the new one). */
+            theirs: string;
+            /**
+             * @description Which text of the part the hunk is in: `description` or `body` (a skill's), or
+             *     `file:<path>` (a skill file, a helper file). Instructions have no unit prefix: the
+             *     part's whole text is one unit, named `text`.
+             */
+            unit: string;
         };
         /** @description Exactly one of `turn` / `followup` is non-null (C-25). */
         MessageAccepted: {
@@ -11879,6 +12692,11 @@ export interface components {
             /** Format: uuid */
             workspace_id?: string | null;
         };
+        /**
+         * @description Why a skill of the agent's tiers is not in effect.
+         * @enum {string}
+         */
+        NotAppliedReason: "replaced" | "disabled" | "off_for_agent";
         /** @description An OAuth client. `fields` carries non-secret fields only; secret values are sealed. */
         OAuthClient: {
             client_key: string;
@@ -11977,6 +12795,34 @@ export interface components {
             /** @description Always true here: the list holds exactly what the removal would disable. */
             would_disable: boolean;
         };
+        /**
+         * @description (C-1112) One part of the offer. Only parts that differ are listed. `current` and
+         *     `proposed` are the full texts, rendered with the stored inputs (a needed input renders as
+         *     `{input.<id>}`). A library skill's content is never a part.
+         */
+        OfferPart: {
+            current?: string | null;
+            /** @description Empty for `instructions` and `helpers`; the skill name; the C-1104 `skill_ref_key`. */
+            key: string;
+            /** @description `instructions` | `skill` | `helpers` | `library_skill`. */
+            kind: string;
+            merge?: components["schemas"]["PartMerge"] | null;
+            /**
+             * @description Why the part has no merge: the agent's starting text is not stored (the version
+             *     content is gone, or the part is not in it), so the offer fell back to the
+             *     all-or-nothing `edited_here`.
+             */
+            merge_note?: string | null;
+            proposed?: string | null;
+            skill_ref?: components["schemas"]["SkillRefPlan"] | null;
+            /**
+             * @description `unchanged_here` | `edited_here` | `merged` | `conflict` | `removed_here` | `new` |
+             *     `removed_upstream`. `merged` and `conflict` (FIX-251, D-488(b)) replace
+             *     `edited_here` wherever the agent's starting text is stored: the part is offered as a
+             *     three-way merge of that base, the agent's current text and the new version's text.
+             */
+            state: string;
+        };
         OidcProviderInfo: {
             display_name: string;
             /**
@@ -11985,6 +12831,16 @@ export interface components {
              */
             groups?: boolean;
             id: string;
+        };
+        OpenEmergencyAccessRequest: {
+            /**
+             * Format: int64
+             * @description How long it stays open, in hours: 1–24 (default 4). It can never be extended (D-478(d)):
+             *     a new grant is opened instead, and that notifies again.
+             */
+            hours?: number | null;
+            /** @description Why the access is needed; 10–500 characters (C-1164). */
+            reason: string;
         };
         /**
          * @description Open-lane posture (RFE-003), ordered by strictness
@@ -12431,6 +13287,8 @@ export interface components {
             items: {
                 agents: components["schemas"]["AgentAccess"][];
                 app?: components["schemas"]["AccountApp"] | null;
+                /** @description (C-1185) The chat presences that use this account. */
+                backs_presences: components["schemas"]["BackedPresence"][];
                 can: components["schemas"]["AccountCan"];
                 connected_by?: components["schemas"]["PersonName"] | null;
                 /**
@@ -12460,6 +13318,7 @@ export interface components {
                  *     off: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again).
                  */
                 status_reason?: string | null;
+                token?: components["schemas"]["ConnectionToken"] | null;
                 verification?: components["schemas"]["Verification"] | null;
             }[];
             next_cursor?: string | null;
@@ -12582,6 +13441,13 @@ export interface components {
                  *     edit messages; default `false`.
                  */
                 narration_cards: boolean;
+                /**
+                 * @description (FIX-251, D-488(a)) The agent's template offers a semver-newer version than the agent's
+                 *     stored one — the **Update available** mark. Computed on the workspace agents list and
+                 *     the routes that read one agent fresh (`with_byo`); `false` where it is not computed
+                 *     (a fresh create, a default agent), and for an agent without a template.
+                 */
+                needs_update: boolean;
                 /** Format: uuid */
                 org_id: string;
                 /** @description `ask` | `allow` | `off`. */
@@ -12591,6 +13457,7 @@ export interface components {
                  *     definition names none.
                  */
                 subagent_model: string;
+                template?: components["schemas"]["AgentTemplateRef"] | null;
                 /** Format: date-time */
                 updated_at: string;
                 /** Format: uuid */
@@ -12760,6 +13627,11 @@ export interface components {
                 /** Format: uuid */
                 org_id: string;
                 shared_bot?: components["schemas"]["SharedBotInfo"] | null;
+                /**
+                 * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
+                 *     member of the organization has a username from the chosen sign-in service.
+                 */
+                sso_username_seen?: boolean;
                 status: components["schemas"]["IntegrationStatus"];
                 status_reason?: string | null;
                 tenant_label: string;
@@ -12778,6 +13650,11 @@ export interface components {
                 access: string;
                 app_id: string;
                 app_version: string;
+                /**
+                 * @description (C-1185) The chat presences that use this connection: it cannot be removed while any
+                 *     does.
+                 */
+                backs_presences: components["schemas"]["BackedPresence"][];
                 /**
                  * @description (FIX-123, D-214) The `connect[]` method id the connection was made with; `null` when
                  *     unknown (rows older than the column of an app with several methods).
@@ -12814,6 +13691,7 @@ export interface components {
                 status: string;
                 status_reason?: string | null;
                 tenant_host?: string | null;
+                token?: components["schemas"]["ConnectionToken"] | null;
                 /** Format: date-time */
                 updated_at: string;
                 /** Format: uuid */
@@ -12900,6 +13778,24 @@ export interface components {
                 /** @description (P5-APIGAP-4, C-1051) Always `active`: a person suspended in the workspace derives nothing. */
                 status: components["schemas"]["AccessStatus"];
                 user: components["schemas"]["UserRef"];
+            }[];
+            next_cursor?: string | null;
+        };
+        Page_EmergencyAccess: {
+            items: {
+                active: boolean;
+                by: components["schemas"]["EmergencyAccessBy"];
+                end_reason?: string | null;
+                /** Format: date-time */
+                ended_at?: string | null;
+                /** Format: date-time */
+                expires_at: string;
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                opened_at: string;
+                reason: string;
+                workspace: components["schemas"]["EmergencyAccessWorkspace"];
             }[];
             next_cursor?: string | null;
         };
@@ -13030,6 +13926,10 @@ export interface components {
         };
         Page_Memory: {
             items: {
+                /** @description (P5-MEMORY-1, C-1169) Who created the memory. */
+                added_by: components["schemas"]["MemoryActor"];
+                /** @description Who wrote its current content. */
+                changed_by: components["schemas"]["MemoryActor"];
                 content: string;
                 /** Format: date-time */
                 created_at: string;
@@ -13037,6 +13937,7 @@ export interface components {
                 /** @description `key: line` as shown in the memory index. */
                 index_line: string;
                 key: string;
+                last_used?: components["schemas"]["MemoryLastUsed"] | null;
                 /** @description (P6-MEMLOCK, C-1148) The agent can read but not change or delete a locked memory. */
                 locked: boolean;
                 /**
@@ -13055,18 +13956,31 @@ export interface components {
         };
         Page_MemoryRevision: {
             items: {
+                /** @description (P5-MEMORY-1, C-1170) Who wrote this revision. */
+                author: components["schemas"]["MemoryActor"];
                 /** @description `user` | `agent` | `system`. */
                 author_kind: string;
+                /**
+                 * @description Deprecated: use `author`. The author's display name (an agent's name), never an e-mail
+                 *     address.
+                 */
                 author_label: string;
                 /** @description Null when redacted. */
                 content?: string | null;
                 /** Format: date-time */
                 created_at: string;
-                /** @description `dashboard` | `api` | `tool` | `harvest` | `restore`. */
+                /** @description `dashboard` | `api` | `tool` | `harvest` | `template` | `restore`. */
                 provenance: string;
                 redacted: boolean;
+                /**
+                 * Format: int32
+                 * @description (C-1170) For a restore: the revision whose content was brought back.
+                 */
+                restored_from?: number | null;
                 /** Format: int32 */
                 revision: number;
+                /** @description (C-1170) How it was written. */
+                via: components["schemas"]["MemoryVia"];
             }[];
             next_cursor?: string | null;
         };
@@ -13193,7 +14107,7 @@ export interface components {
                 origin_conversation_id?: string | null;
                 report?: string | null;
                 requester?: components["schemas"]["PeerTaskRequester"] | null;
-                /** @description `queued` | `open` | `completed` | `cancelled` | `expired` */
+                /** @description `queued` | `open` | `waiting` | `completed` | `cancelled` | `expired` */
                 status: string;
                 /** Format: uuid */
                 task_conversation_id: string;
@@ -13539,6 +14453,7 @@ export interface components {
                 files: components["schemas"]["SkillFile"][];
                 /** Format: uuid */
                 id: string;
+                /** @description The folder name (immutable). */
                 name: string;
                 /** Format: uuid */
                 org_id: string;
@@ -13552,10 +14467,21 @@ export interface components {
                 source?: components["schemas"]["SkillSource"] | null;
                 /** @description `agent` | `workspace` | `org`. */
                 tier: string;
+                /**
+                 * @description (C-1173) The display name, at most 80 characters of plain text; null for a skill
+                 *     without one (library and app skills have none).
+                 */
+                title?: string | null;
                 /** @description Body plus files, in characters (binary counted as base64 length). */
                 total_size: number;
                 /** Format: date-time */
                 updated_at: string;
+                /**
+                 * Format: int64
+                 * @description (C-1175) Workspace and organization skills: how many distinct agents used it in the last
+                 *     30 days; null for an agent's own skill.
+                 */
+                used_by_agents?: number | null;
                 /** Format: uuid */
                 workspace_id?: string | null;
             }[];
@@ -13565,6 +14491,11 @@ export interface components {
             items: {
                 /** Format: date-time */
                 created_at?: string | null;
+                /**
+                 * @description The name of the repository's default branch, for a library that sets no branch (null with
+                 *     a `ref`, before the first read that learned it, and for members).
+                 */
+                default_branch?: string | null;
                 /** Format: uuid */
                 id: string;
                 label: string;
@@ -13593,6 +14524,17 @@ export interface components {
                 /** @description `org` | `instance`. */
                 scope: string;
                 skill_counts?: components["schemas"]["SkillCounts"] | null;
+                /**
+                 * Format: int32
+                 * @description (C-1176) Skill folders that can be added, at the last read of the repository (create,
+                 *     address change, browse or refresh); null before the first. Members see it too.
+                 */
+                skills_offered?: number | null;
+                /**
+                 * Format: int32
+                 * @description (C-1176) Skill folders that cannot be added (broken), at the same read.
+                 */
+                skills_unavailable?: number | null;
                 /** @description `active` | `paused` | `error` | `over_budget`. */
                 status: string;
                 /** @description Whether an access token is saved (never the token). */
@@ -13699,18 +14641,39 @@ export interface components {
         };
         Page_Workspace: {
             items: {
+                /**
+                 * @description (FIX-234, C-1160) The caller manages this workspace through their organization role
+                 *     (own-right `owner` there or an active org owner/admin) but may hold no own access.
+                 */
+                administers: boolean;
+                audience?: components["schemas"]["WorkspaceAudience"] | null;
                 /** @description (phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit). */
                 byo_posture?: string | null;
                 contacts?: components["schemas"]["Contacts"] | null;
                 /** Format: date-time */
                 created_at: string;
                 effective_byo_posture?: components["schemas"]["ByoPostureView"] | null;
+                /** @description (FIX-236, C-1165) True while the caller holds an active emergency read access here. */
+                emergency_reader: boolean;
+                /**
+                 * Format: date-time
+                 * @description (FIX-236, verify LOW-2) The caller's OWN active grant's expiry — what their reader
+                 *     banner counts down (`audience.emergency` may be another owner's newest grant); `null`
+                 *     when they hold no active grant. Never set for an API key: keys cannot use a grant.
+                 */
+                emergency_reader_expires_at?: string | null;
+                /**
+                 * Format: uuid
+                 * @description (FIX-236, C-1165, review HIGH-3) The caller's OWN active emergency grant here — the id
+                 *     their reader banner's "End now" ends, never another owner's newest grant; `null` when
+                 *     they hold no active grant.
+                 */
+                emergency_reader_id?: string | null;
                 frozen?: components["schemas"]["Frozen"] | null;
                 /** Format: uuid */
                 id: string;
                 memory_language: string;
-                /** @description Org owner/admin => `owner`. */
-                my_role: components["schemas"]["WorkspaceRole"];
+                my_role?: components["schemas"]["WorkspaceRole"] | null;
                 name: string;
                 /** Format: uuid */
                 org_id: string;
@@ -13735,6 +14698,33 @@ export interface components {
                 workspace: components["schemas"]["OverrideWorkspace"];
             }[];
             next_cursor?: string | null;
+        };
+        /**
+         * @description (FIX-251, D-488(b)) The three-way merge of one part: what the merge decided on its own and
+         *     which hunks the person must resolve. The merge is computed from the agent's recorded
+         *     starting text (the stored version content), the agent's current text and the new version's
+         *     text rendered for this agent — all server-side; the apply recomputes it and takes nothing
+         *     else.
+         */
+        PartMerge: {
+            /**
+             * @description The conflict hunks in order (a `conflict` part): one resolution per hunk, in this
+             *     order, goes back with the apply.
+             */
+            conflicts?: components["schemas"]["MergeConflict"][];
+            /**
+             * @description The merge's hash as the review showed it: the apply echoes it and the server refuses
+             *     a stale review with `template_version_changed`.
+             */
+            merge_sha256: string;
+            /** @description The merged part text of a clean merge. */
+            result?: string | null;
+            /**
+             * @description `merged`: a clean merge; `result` is the merged part text, shown diffed against
+             *     `current`, applied as it is. `conflict`: at least one hunk needs the person's choice;
+             *     nothing is applied to the part until every hunk is resolved.
+             */
+            state: string;
         };
         /** @description (phase 5, P5-APIGAP-4, C-1051) `PATCH /workspaces/{ws}/access/{user}`: suspend or restore. */
         PatchAccessRequest: {
@@ -13891,6 +14881,10 @@ export interface components {
             settings?: components["schemas"]["OrgSettingsPatch"] | null;
             slug?: string | null;
         };
+        /** @description `PATCH /v1/presences/{id}`. */
+        PatchPresenceRequest: {
+            setup: Record<string, never>;
+        };
         PatchPreviewShareRequest: {
             cwd?: string | null;
             start_command?: string | null;
@@ -13956,7 +14950,7 @@ export interface components {
             origin_conversation_id?: string | null;
             report?: string | null;
             requester?: components["schemas"]["PeerTaskRequester"] | null;
-            /** @description `queued` | `open` | `completed` | `cancelled` | `expired` */
+            /** @description `queued` | `open` | `waiting` | `completed` | `cancelled` | `expired` */
             status: string;
             /** Format: uuid */
             task_conversation_id: string;
@@ -14467,6 +15461,7 @@ export interface components {
         Presence: {
             /** Format: uuid */
             agent_id: string;
+            connection?: components["schemas"]["PresenceConnectionRef"] | null;
             connector_id: string;
             /** Format: date-time */
             created_at: string;
@@ -14476,9 +15471,44 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
+            poll: components["schemas"]["PresencePoll"];
+            /** @description (C-1185) Its non-secret settings. */
+            setup?: Record<string, never> | null;
             status: components["schemas"]["PresenceStatus"];
             status_reason?: string | null;
             tenant_label: string;
+        };
+        PresenceCandidate: {
+            account?: string | null;
+            /** Format: uuid */
+            id: string;
+            label: string;
+            scope: components["schemas"]["ConnectionScope"];
+        };
+        /** @description `{ "token": … }` or `{ "connection_id": … }`. The token is never returned or logged. */
+        PresenceConnectionInput: {
+            token: string;
+        } | {
+            /** Format: uuid */
+            connection_id: string;
+        };
+        PresenceConnectionRef: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            scope: components["schemas"]["ConnectionScope"];
+        };
+        /** @description (C-1182) The app connection a dedicated presence on this integration is backed by. */
+        PresenceConnectionSpec: {
+            app_id: string;
+            app_name: string;
+            /** @description Existing connections the caller may give for this server. */
+            candidates: components["schemas"]["PresenceCandidate"][];
+            method_id: string;
+        };
+        PresenceGrant: {
+            level: components["schemas"]["Level"];
         };
         PresenceList: {
             items: components["schemas"]["Presence"][];
@@ -14489,6 +15519,9 @@ export interface components {
         PresenceOption: {
             /** @description The agent already has a presence on this integration. */
             attached: boolean;
+            /** @description (C-1182) The modes the caller may attach: a dedicated presence needs `can_own`. */
+            can_attach: components["schemas"]["PresenceMode"][];
+            connection?: components["schemas"]["PresenceConnectionSpec"] | null;
             connector_id: string;
             connector_name: string;
             /** Format: uuid */
@@ -14500,6 +15533,16 @@ export interface components {
         };
         PresenceOptionList: {
             items: components["schemas"]["PresenceOption"][];
+        };
+        /** @enum {string} */
+        PresencePoll: "normal" | "slowed";
+        PresenceProbe: {
+            account: components["schemas"]["ProbedAccount"];
+            /** @description Per setup field that declares `choices: "from_validate"` (e.g. `projects`). */
+            choices: Record<string, never>;
+            /** Format: date-time */
+            token_expires_at?: string | null;
+            warnings: string[];
         };
         /** @enum {string} */
         PresenceStatus: "pending_setup" | "active" | "disabled" | "needs_attention";
@@ -14629,6 +15672,16 @@ export interface components {
             };
             tenant_label?: string | null;
             warnings: string[];
+        };
+        /** @description `POST /v1/agents/{agent}/presences:probe`. */
+        ProbePresenceRequest: {
+            connection: components["schemas"]["PresenceConnectionInput"];
+            /** Format: uuid */
+            integration_id: string;
+        };
+        ProbedAccount: {
+            display_name: string;
+            handle: string;
         };
         /** @description `POST /v1/admin/settings/sign_in/provider-test` body (C-780). */
         ProviderTestRequest: {
@@ -14968,6 +16021,19 @@ export interface components {
             /** Format: int32 */
             streams_open: number;
             version: string;
+        };
+        /**
+         * @description (FIX-253, D-490) `POST /conversations/{id}/reminder` body: the turn whose "nothing is set to
+         *     wake it" notice the button sits on.
+         */
+        ReminderRequest: {
+            /** Format: uuid */
+            turn_id: string;
+        };
+        /** @description (FIX-253, D-490) The reminder the notice's action set (or already had set). */
+        ReminderSet: {
+            /** @description The local wall time the reminder fires at ("HH:MM"). */
+            reminder_for: string;
         };
         /** @description A version this instance ingested from the source that the manifest no longer lists. */
         RemovedUpstream: {
@@ -16029,9 +17095,14 @@ export interface components {
         ShadowedSkill: {
             app?: components["schemas"]["AppRef"] | null;
             enabled: boolean;
+            /** @description (C-1174) Turned off for this agent (it may also be switched off by its owners: `enabled`). */
+            off_for_agent: boolean;
+            /** @description `disabled` when its owners switched it off, else `off_for_agent`, else `replaced`. */
+            reason: components["schemas"]["NotAppliedReason"];
             shadowed_by?: components["schemas"]["TierRef"] | null;
             skill: components["schemas"]["EffectiveBody"];
             tier: string;
+            usage?: components["schemas"]["SkillUsage"] | null;
         };
         SharedBotInfo: {
             display_name: string;
@@ -16144,6 +17215,7 @@ export interface components {
             files: components["schemas"]["SkillFile"][];
             /** Format: uuid */
             id: string;
+            /** @description The folder name (immutable). */
             name: string;
             /** Format: uuid */
             org_id: string;
@@ -16157,10 +17229,21 @@ export interface components {
             source?: components["schemas"]["SkillSource"] | null;
             /** @description `agent` | `workspace` | `org`. */
             tier: string;
+            /**
+             * @description (C-1173) The display name, at most 80 characters of plain text; null for a skill
+             *     without one (library and app skills have none).
+             */
+            title?: string | null;
             /** @description Body plus files, in characters (binary counted as base64 length). */
             total_size: number;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description (C-1175) Workspace and organization skills: how many distinct agents used it in the last
+             *     30 days; null for an agent's own skill.
+             */
+            used_by_agents?: number | null;
             /** Format: uuid */
             workspace_id?: string | null;
         };
@@ -16185,6 +17268,17 @@ export interface components {
             size: number;
         };
         /**
+         * @description Why a skill of a repository cannot be added, as a stable code (the free-text `reason` beside
+         *     it is for logs and older clients).
+         * @enum {string}
+         */
+        SkillInvalidReason: "too_large" | "body_too_large" | "file_too_large" | "too_many_files" | "unsupported_path" | "unsupported_entry" | "skill_md" | "description_too_long" | "bad_name" | "unknown_size";
+        SkillLastUse: {
+            /** Format: date-time */
+            at: string;
+            conversation?: components["schemas"]["ConversationRef"] | null;
+        };
+        /**
          * @description A skill library (C-1122). Managers see every field; other members who can use a workspace of
          *     the org get `id`, `label`, `status` and `scope` of the active libraries (the browse picker).
          *     The access token is never returned: only whether one is set and when.
@@ -16192,6 +17286,11 @@ export interface components {
         SkillLibrary: {
             /** Format: date-time */
             created_at?: string | null;
+            /**
+             * @description The name of the repository's default branch, for a library that sets no branch (null with
+             *     a `ref`, before the first read that learned it, and for members).
+             */
+            default_branch?: string | null;
             /** Format: uuid */
             id: string;
             label: string;
@@ -16220,6 +17319,17 @@ export interface components {
             /** @description `org` | `instance`. */
             scope: string;
             skill_counts?: components["schemas"]["SkillCounts"] | null;
+            /**
+             * Format: int32
+             * @description (C-1176) Skill folders that can be added, at the last read of the repository (create,
+             *     address change, browse or refresh); null before the first. Members see it too.
+             */
+            skills_offered?: number | null;
+            /**
+             * Format: int32
+             * @description (C-1176) Skill folders that cannot be added (broken), at the same read.
+             */
+            skills_unavailable?: number | null;
             /** @description `active` | `paused` | `error` | `over_budget`. */
             status: string;
             /** @description Whether an access token is saved (never the token). */
@@ -16240,6 +17350,14 @@ export interface components {
             pinned_by?: string | null;
             update?: components["schemas"]["LibraryUpdateView"] | null;
         };
+        SkillRefChoice: {
+            /** @description The commit the person reviewed on the four steps (the fetch pins to it). */
+            commit_sha: string;
+            /** @description The `skill_refs:` entry's index. */
+            index: number;
+            /** Format: uuid */
+            library_id: string;
+        };
         /** @description One skill reference, resolved for the workspace (C-1142's `SkillRefPlan`). */
         SkillRefPlan: {
             available: boolean;
@@ -16249,6 +17367,11 @@ export interface components {
             kind: string;
             library?: components["schemas"]["ResolvedLibraryView"] | null;
             name: string;
+            /**
+             * @description The reference's own library address in display form (`host/path`, C-1123's
+             *     normalization); null for an `organization` reference.
+             */
+            repo?: string | null;
             required: boolean;
             /**
              * @description `library_not_added` | `skill_not_in_library` | `library_unreadable` |
@@ -16278,6 +17401,15 @@ export interface components {
             pinned_at?: string | null;
             repo?: string | null;
             update_pending: boolean;
+        };
+        /** @description (C-1175) An agent's use of one skill. */
+        SkillUsage: {
+            last?: components["schemas"]["SkillLastUse"] | null;
+            /**
+             * Format: int64
+             * @description How many turns used it in the last 7 days.
+             */
+            week: number;
         };
         /** @description One typed blank of the template that the agent fills in. */
         Slot: {
@@ -16687,6 +17819,8 @@ export interface components {
              */
             ready: boolean;
             skill_refs: components["schemas"]["CardSkillRef"][];
+            /** @description The source's display name, as the admin sources list shows it (display only, C-1110). */
+            source_name: string;
             summary: string;
             template_id: string;
             version: string;
@@ -16734,6 +17868,8 @@ export interface components {
             readme: string;
             ready: boolean;
             skill_refs: components["schemas"]["SkillRefPlan"][];
+            /** @description The source's display name, as the admin sources list shows it (display only, C-1110). */
+            source_name: string;
             summary: string;
             template_id: string;
             version: string;
@@ -16758,6 +17894,24 @@ export interface components {
             /** @description `updated` | `up_to_date` | `failed`. */
             status: string;
             waiting: components["schemas"]["CheckWaitingView"][];
+        };
+        /**
+         * @description (C-1112) The update offer: what the offered (semver-newer) version would change. Until the
+         *     person applies it, the agent does not change.
+         */
+        TemplateUpdateOffer: {
+            /** @description The offered version's app entries the agent has no access for yet. */
+            apps_added: components["schemas"]["UpdateAppEntry"][];
+            /** @description Format 1 keeps `CHANGELOG.md` out of the content: always null. */
+            changelog?: string | null;
+            content_sha256: string;
+            /** @description The inputs the stored inputs do not cover (the apply supplies them). */
+            inputs_needed: components["schemas"]["InputNeededView"][];
+            /** @description Only the parts that differ, each with its state. */
+            parts: components["schemas"]["OfferPart"][];
+            /** @description The new version's `README.md`: shown, never applied, not a part. */
+            readme: string;
+            version: string;
         };
         /** @description One version of a template, everything the review shows (C-1108). */
         TemplateVersionDetail: {
@@ -17105,6 +18259,18 @@ export interface components {
             /** @description `6h|12h|1d|1w|2w|1mo|never`. */
             update_interval: string;
         };
+        /**
+         * @description (C-1112) One app entry of the offered version the agent has no access for yet: given on the
+         *     Access tab as usual, never by the apply.
+         */
+        UpdateAppEntry: {
+            /** @description The entry's app ids (`app`, or every id of `any_of`). */
+            app_ids: string[];
+            /** @description The template's level, capped to `ask` on a `custom_only` app (as the plan's). */
+            level?: string | null;
+            required: boolean;
+            why: string;
+        };
         /** @description (P5-REFINE-7, C-1073) `PATCH /conversations/{id}` body. */
         UpdateConversation: {
             /** @description 1–200 characters after trimming; `null` goes back to the automatic title. */
@@ -17138,6 +18304,8 @@ export interface components {
             body?: string | null;
             description?: string | null;
             enabled?: boolean | null;
+            /** @description The display name; `""` clears it, absent keeps it. */
+            title?: string | null;
         };
         UpdateTemplateRequest: {
             /** @description Withdraw (`false`) or offer again (`true`). */
@@ -17562,18 +18730,39 @@ export interface components {
             name: string;
         };
         Workspace: {
+            /**
+             * @description (FIX-234, C-1160) The caller manages this workspace through their organization role
+             *     (own-right `owner` there or an active org owner/admin) but may hold no own access.
+             */
+            administers: boolean;
+            audience?: components["schemas"]["WorkspaceAudience"] | null;
             /** @description (phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit). */
             byo_posture?: string | null;
             contacts?: components["schemas"]["Contacts"] | null;
             /** Format: date-time */
             created_at: string;
             effective_byo_posture?: components["schemas"]["ByoPostureView"] | null;
+            /** @description (FIX-236, C-1165) True while the caller holds an active emergency read access here. */
+            emergency_reader: boolean;
+            /**
+             * Format: date-time
+             * @description (FIX-236, verify LOW-2) The caller's OWN active grant's expiry — what their reader
+             *     banner counts down (`audience.emergency` may be another owner's newest grant); `null`
+             *     when they hold no active grant. Never set for an API key: keys cannot use a grant.
+             */
+            emergency_reader_expires_at?: string | null;
+            /**
+             * Format: uuid
+             * @description (FIX-236, C-1165, review HIGH-3) The caller's OWN active emergency grant here — the id
+             *     their reader banner's "End now" ends, never another owner's newest grant; `null` when
+             *     they hold no active grant.
+             */
+            emergency_reader_id?: string | null;
             frozen?: components["schemas"]["Frozen"] | null;
             /** Format: uuid */
             id: string;
             memory_language: string;
-            /** @description Org owner/admin => `owner`. */
-            my_role: components["schemas"]["WorkspaceRole"];
+            my_role?: components["schemas"]["WorkspaceRole"] | null;
             name: string;
             /** Format: uuid */
             org_id: string;
@@ -17582,6 +18771,53 @@ export interface components {
             timezone: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description (FIX-234, C-1162) `Workspace.audience`: the workspace's people in their own right and its
+         *     own-right owners. Names only; never content.
+         */
+        WorkspaceAudience: {
+            emergency?: components["schemas"]["WorkspaceAudienceEmergency"] | null;
+            /**
+             * Format: int64
+             * @description (FIX-236, review HIGH-1) How many **other** emergency grants are active right now besides
+             *     `emergency` — two simultaneous openers are both announced.
+             */
+            emergency_active_more: number;
+            /** @description The own-right owners: at most 5, the caller first if an owner, then by display name. */
+            owners: components["schemas"]["WorkspaceAudienceOwner"][];
+            /**
+             * Format: int64
+             * @description How many own-right owners the workspace has.
+             */
+            owners_total: number;
+            /**
+             * Format: int64
+             * @description Distinct active people with access in their own right.
+             */
+            people: number;
+        };
+        /**
+         * @description (FIX-236, C-1165) `audience.emergency`: who opened emergency read access, why and until
+         *     when. Metadata only; the reason is the opener's own sanitized words.
+         */
+        WorkspaceAudienceEmergency: {
+            active: boolean;
+            by: components["schemas"]["WorkspaceAudienceOwner"];
+            /** Format: date-time */
+            ended_at?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            opened_at: string;
+            reason: string;
+        };
+        WorkspaceAudienceOwner: {
+            display_name: string;
+            /** Format: uuid */
+            id: string;
         };
         WorkspaceCount: {
             /** Format: int64 */
@@ -19109,7 +20345,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ApproveRequest"];
+                "application/json": components["schemas"]["ApproveTemplateVersionRequest"];
             };
         };
         responses: {
@@ -24817,6 +26053,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     deleteAgent: {
@@ -24920,6 +26165,64 @@ export interface operations {
                 };
             };
             /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAgentAiKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAiKeys"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not found, not hosted, or not visible */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25388,6 +26691,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27282,6 +28594,179 @@ export interface operations {
             };
         };
     };
+    listAgentHelpers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelperList"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteAgentHelper: {
+        parameters: {
+            query?: {
+                /** @description The helper path below `helpers/`. Absent on the delete route = every helper file. */
+                path?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAgentHelper: {
+        parameters: {
+            query: {
+                /** @description The helper path below `helpers/`. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Helper bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listLinkableAgents: {
         parameters: {
             query?: never;
@@ -27511,6 +28996,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     createMemory: {
@@ -27646,6 +29140,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     getMemory: {
@@ -27689,6 +29192,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27989,6 +29501,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     redactMemoryRevision: {
@@ -28158,7 +29679,7 @@ export interface operations {
     listPeerTasks: {
         parameters: {
             query?: {
-                /** @description `queued` | `open` | `completed` | `cancelled` | `expired` */
+                /** @description `queued` | `open` | `waiting` | `completed` | `cancelled` | `expired` */
                 status?: string;
                 limit?: number;
                 cursor?: string;
@@ -28345,6 +29866,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -28354,6 +29883,90 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    probeAgentPresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbePresenceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceProbe"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28913,6 +30526,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     createSchedule: {
@@ -29146,6 +30768,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     createAgentSkill: {
@@ -29263,6 +30894,156 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    turnAgentSkillOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+                /** @description Skill id */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off for this agent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_not_inherited */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    turnAgentSkillOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+                /** @description Skill id */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer off for this agent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description skill_not_inherited */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29582,6 +31363,192 @@ export interface operations {
             };
         };
     };
+    getAgentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTemplateStatus"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    detachAgentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    applyAgentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyTemplateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTemplateStatus"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getTerminalShell: {
         parameters: {
             query?: never;
@@ -29776,6 +31743,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29996,6 +31972,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30374,6 +32359,62 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    askApprovalApprovers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approval id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskApprovers"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31739,6 +33780,78 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    regenerateChannelIntegrationDoorbellSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Doorbell"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -33458,6 +35571,84 @@ export interface operations {
             };
         };
     };
+    remindConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Conversation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReminderSet"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description reminder_not_offered, conversation_archived, schedule_limit_reached, task_wakeup_cap */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description frozen */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     streamConversation: {
         parameters: {
             query?: {
@@ -33555,6 +35746,70 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    endEmergencyAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Emergency access id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmergencyAccess"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -38703,7 +40958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelIntegration"];
+                    "application/json": components["schemas"]["CreatedChannelIntegration"];
                 };
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */
@@ -38904,6 +41159,75 @@ export interface operations {
                 };
             };
             /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgEmergencyAccess: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor`. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_EmergencyAccess"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -41759,6 +44083,70 @@ export interface operations {
             };
         };
     };
+    cancelPeerTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Peer task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeerTask"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getApprovalLimits: {
         parameters: {
             query?: never;
@@ -41843,6 +44231,74 @@ export interface operations {
             };
         };
     };
+    patchPresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Presence id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPresenceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Presence"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     reattachPresence: {
         parameters: {
             query?: never;
@@ -41870,6 +44326,14 @@ export interface operations {
             };
             /** @description Unauthenticated: no credential, or an invalid or expired one */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42393,6 +44857,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     deleteSchedule: {
@@ -42493,6 +44966,15 @@ export interface operations {
             };
             /** @description schedule_completed */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description schedule_has_end, wakeup_after_end */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42679,6 +45161,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43754,6 +46245,13 @@ export interface operations {
                  *     that organization's skills the caller can see), optional for an organization library.
                  */
                 org?: string;
+                /**
+                 * @description (C-1176) Say what cannot be added to this tier: `agent` (with `agent`), `workspace`
+                 *     (with `workspace`) or `organization`. The tier must be of the organization browsed as.
+                 */
+                tier?: "agent" | "workspace" | "organization";
+                agent?: string;
+                workspace?: string;
             };
             header?: never;
             path: {
@@ -43950,6 +46448,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45099,6 +47606,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     deleteWebhook: {
@@ -45320,6 +47836,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -45796,6 +48321,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -46105,6 +48638,14 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -46169,6 +48710,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46459,6 +49008,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46768,6 +49326,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description audit_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     createAgent: {
@@ -46841,6 +49408,82 @@ export interface operations {
                 };
             };
             /** @description hosted_disabled | agent_limit_reached */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createAgentFromTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFromTemplateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedFromTemplate"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -47441,6 +50084,166 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listWorkspaceEmergencyAccess: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor`. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_EmergencyAccess"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    openEmergencyAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenEmergencyAccessRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmergencyAccess"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -48796,6 +51599,15 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description audit_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

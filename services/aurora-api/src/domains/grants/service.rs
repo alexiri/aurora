@@ -31,6 +31,49 @@ pub async fn visible_agent(
     Ok((row, auth))
 }
 
+/// The agent of a connection-grant change (SEC-77). Own access keeps its old errors (404
+/// invisible, `workspace_mismatch`, 403 `workspace_access_required`) — except (FIX-234 review,
+/// C-1160) an organization-scope connection's grants are administered by its org's owners and
+/// admins without own access to the agent's workspace (the incident-response path). Returns the
+/// agent, the caller's own access when it has one, and whether the connection is
+/// organization-scoped. `administer` says the route may use that exception; a workspace key
+/// keeps its own error (`Caller::org` never speaks for it).
+pub async fn agent_for_connection_grant(
+    caller: &Caller,
+    state: &AppState,
+    agent_id: Uuid,
+    connection_id: Uuid,
+    administer: bool,
+) -> Result<(AgentRow, Option<aurora_db::authz::WorkspaceAuth>, bool), ApiError> {
+    let agent = agents::get(&state.pool, agent_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    let org_scope = connections::get(&state.pool, connection_id)
+        .await?
+        .is_some_and(|c| c.workspace_id.is_none() && c.org_id == agent.org_id);
+    match caller.workspace(state, agent.workspace_id).await {
+        Ok(auth) => Ok((agent, Some(auth), org_scope)),
+        Err(e)
+            if administer
+                && org_scope
+                && !matches!(
+                    &caller.principal,
+                    crate::http::auth::Principal::ApiKey {
+                        workspace_id: Some(_),
+                        ..
+                    }
+                ) =>
+        {
+            if caller.org(state, agent.org_id).await?.role.is_admin() {
+                Ok((agent, None, org_scope))
+            } else {
+                Err(e)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Where a grant write comes from (FIX-020, D-137, SEC-77). Both go through the same function
 /// and the same checks; they differ only in what happens to a grant that already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +92,9 @@ pub enum Origin {
     /// (P5-UX-11, C-990, SEC-131) The limit of an organization's account was lowered: replaces
     /// the agent's grant with what fits; audited with `details.via = "limit"`.
     Limit,
+    /// (P6-TPL-3, C-1111, SEC-146) A template's account entry at creation: the person chose
+    /// this account for the new agent; audited with `details.via = "template"`.
+    Template,
 }
 
 impl Origin {
@@ -75,6 +121,7 @@ fn with_via(origin: Origin, mut meta: serde_json::Value) -> serde_json::Value {
             meta["approval_id"] = json!(id);
         }
         Origin::Limit => meta["via"] = json!("limit"),
+        Origin::Template => meta["via"] = json!("template"),
         Origin::Agent => {}
     }
     meta
@@ -300,6 +347,13 @@ pub async fn list_connection_grants(
     caller: &Caller,
     connection_id: Uuid,
 ) -> Result<Vec<ConnectionGrantView>, ApiError> {
+    // (FIX-234, C-1160) An organization's account is administered by its org owners and admins:
+    // they see all of its grants. Everyone else sees only the agents of workspaces they can own
+    // in their own right (FIX-020).
+    let all = match connections::get(&state.pool, connection_id).await? {
+        Some(c) if c.workspace_id.is_none() => caller.org(state, c.org_id).await?.role.is_admin(),
+        _ => false,
+    };
     let rows = grants::list_views_for_connection(&state.pool, connection_id).await?;
     let ids = rows.iter().map(|r| r.workspace_id).collect();
     let own = owned_workspaces(state, caller, ids).await?;
@@ -309,7 +363,7 @@ pub async fn list_connection_grants(
         .unwrap_or_default();
     Ok(rows
         .into_iter()
-        .filter(|r| own.contains(&r.workspace_id))
+        .filter(|r| all || own.contains(&r.workspace_id))
         .map(|r| ConnectionGrantView {
             grant: ConnectionGrant::from(grants::ConnectionGrantRow {
                 id: r.id,
@@ -423,6 +477,14 @@ pub async fn bulk_grant_connection(
     req: BulkConnectionGrantRequest,
 ) -> Result<Vec<BulkConnectionGrantItem>, ApiError> {
     bulk_check(&req.agent_ids)?;
+    // (FIX-234, C-1160) An organization's account is administered by its org owners and admins:
+    // they grant it to agents of workspaces they have no own binding in. A workspace's
+    // connection needs own `can_own` on each agent's workspace, as before.
+    let conn = connections::get(&state.pool, connection_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Connection not found."))?;
+    let administer =
+        conn.workspace_id.is_none() && caller.org(state, conn.org_id).await?.role.is_admin();
     let one = PutConnectionGrant {
         mode: req.mode,
         allow_tools: req.allow_tools,
@@ -441,6 +503,7 @@ pub async fn bulk_grant_connection(
             connection_id,
             one.clone(),
             Origin::Credential,
+            administer,
         )
         .await
         .map_err(|e| at_agent(e, agent_id))?;
@@ -575,6 +638,7 @@ pub async fn grant_connection_access(
         connection_id,
         req,
         Origin::Agent,
+        false,
     )
     .await?;
     if let Some(ev) = &w.event {
@@ -719,6 +783,7 @@ fn app_not_found() -> ApiError {
 /// THE authorization path of a connection grant (SEC-77; see [`grant_secret_in_tx`]): agent
 /// visible and `can_own`, connection live in the agent's workspace or org, the grant body
 /// valid (07 §Grants), then write, compile and invalidate in `tx`.
+#[allow(clippy::too_many_arguments)]
 pub async fn grant_connection_in_tx(
     tx: &mut audit::Tx,
     state: &AppState,
@@ -727,13 +792,50 @@ pub async fn grant_connection_in_tx(
     connection_id: Uuid,
     req: PutConnectionGrant,
     origin: Origin,
+    administer: bool,
 ) -> Result<Written<ConnectionGrant>, ApiError> {
-    let (agent, auth) = visible_agent(caller, state, agent_id).await?;
-    crate::http::auth::require_own(&auth)?;
-    write_connection_grant(
+    let (agent, auth, _) =
+        agent_for_connection_grant(caller, state, agent_id, connection_id, administer).await?;
+    grant_connection_in_tx_for_agent(
         tx,
         state,
         &agent,
+        auth.as_ref(),
+        caller,
+        connection_id,
+        req,
+        origin,
+        administer,
+    )
+    .await
+}
+
+/// [`grant_connection_in_tx`] for an agent the caller has already loaded and authorized for
+/// this transaction (P6-TPL-3's from-template route: the agent is being created inside it, so
+/// a pool read could not see it). Same authorization (`require_own`, the C-504 check) and the
+/// same one writer underneath; nothing else differs.
+#[allow(clippy::too_many_arguments)]
+pub async fn grant_connection_in_tx_for_agent(
+    tx: &mut audit::Tx,
+    state: &AppState,
+    agent: &AgentRow,
+    auth: Option<&aurora_db::authz::WorkspaceAuth>,
+    caller: &Caller,
+    connection_id: Uuid,
+    req: PutConnectionGrant,
+    origin: Origin,
+    administer: bool,
+) -> Result<Written<ConnectionGrant>, ApiError> {
+    // (FIX-234, C-1160) `administer` is passed only for an org-scope connection granted by its
+    // org owners/admins (the credential-side bulk route); every other path needs own `can_own`.
+    if !administer {
+        let auth = auth.ok_or_else(|| ApiError::internal("own access missing"))?;
+        crate::http::auth::require_own(auth)?;
+    }
+    write_connection_grant(
+        tx,
+        state,
+        agent,
         connection_id,
         req,
         origin,
@@ -1268,6 +1370,8 @@ pub async fn set_limit_in_tx(
     connections::set_limit(&mut **tx, conn.id, limit.as_str()).await?;
     let tools = app_tools_of(tx, &conn.app_id).await?;
     let rows = grants::list_views_for_connection(&mut **tx, conn.id).await?;
+    // Each agent lowered below revokes for itself: every conversation first, once.
+    approvals::lock_connection_revocations(tx, &[conn.id]).await?;
     let mut events = Vec::new();
     for l in plan_lowering(rows, limit, &tools) {
         let agent = agents::get(&mut **tx, l.agent_id)

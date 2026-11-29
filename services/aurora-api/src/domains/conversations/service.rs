@@ -2,12 +2,13 @@ use super::dto::{
     Conversation, EventsPage, MessageAccepted, PurgedAttachment, TranscriptEvent, Turn,
 };
 use crate::app::AppState;
-use crate::audit::{AuditActor, Outcome};
+use crate::audit::{AuditActor, AuditEvent, Outcome};
+use crate::domains::schedules::once;
 use crate::http::auth::Caller;
 use aurora_core::ApiError;
 use aurora_core::limits::{ATTACH_IN_COUNT, TURN_TEXT_MAX};
 use aurora_db::DbError;
-use aurora_db::authz::{self, WorkspaceAuth};
+use aurora_db::authz::{self, EmergencyGrant, ReadAuth, WorkspaceAuth};
 use aurora_db::bus::{self, Channel};
 use aurora_db::repo::agents::{self, AgentRow};
 use aurora_db::repo::audit::{self as audit_repo, NewAudit};
@@ -17,6 +18,7 @@ use aurora_db::repo::transcript;
 use aurora_db::repo::turns::{self, Created, NewTurn, TurnRow};
 use aurora_db::repo::users;
 use aurora_db::repo::workspaces;
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -45,6 +47,26 @@ pub async fn load_agent(state: &AppState, c: &Caller, id: Uuid) -> Result<AgentR
     Ok(a)
 }
 
+/// [`load_agent`] for a *read* (C-1165): the emergency reader of the agent's workspace sees the
+/// agent too. Never for a write: those resolve [`WorkspaceAuth`] through [`Caller::workspace`].
+pub async fn load_agent_read(state: &AppState, c: &Caller, id: Uuid) -> Result<AgentRow, ApiError> {
+    load_agent_read_auth(state, c, id).await.map(|(a, _)| a)
+}
+
+/// [`load_agent_read`] with the read authority, for routes whose response carries conversation
+/// content the emergency recording must cover (review LOW-12: the conversation list).
+pub async fn load_agent_read_auth(
+    state: &AppState,
+    c: &Caller,
+    id: Uuid,
+) -> Result<(AgentRow, ReadAuth), ApiError> {
+    let a = agents::get(&state.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    let read = c.workspace_read(state, a.workspace_id).await?;
+    Ok((a, read))
+}
+
 /// Conversation visible to the caller (`can_see_conversation`, docs/04; RFE-009). A direct
 /// conversation is visible to its user and to workspace owners; anyone else gets 404. This is
 /// the predicate for reading, abort and send-now; writing needs [`load_conversation_for_write`].
@@ -69,19 +91,204 @@ pub async fn load_conversation_auth(
     Ok((row, auth))
 }
 
+/// Like [`load_conversation_auth`] for a *read* (C-1165): the authority is a [`ReadAuth`] — the
+/// caller's own access, or an active emergency grant (session callers only, evaluated on every
+/// request). A direct conversation is visible to the emergency reader like to an owner.
+pub async fn load_conversation_read(
+    state: &AppState,
+    c: &Caller,
+    id: Uuid,
+) -> Result<(ConversationRow, ReadAuth), ApiError> {
+    let row = convs::get(&state.pool, id).await?.ok_or_else(conv_404)?;
+    let read = c.workspace_read(state, row.workspace_id).await?;
+    if !read.can_see_conversation(c.user_id, &row.kind, row.direct_user_id) {
+        return Err(conv_404());
+    }
+    Ok((row, read))
+}
+
 /// Like [`load_conversation`] for a *read* (transcript, events, stream, attachment bytes): an
 /// owner who is not the direct user also writes the best-effort `conversation.owner_view` audit
-/// row (once per actor, conversation and hour).
+/// row (once per actor, conversation and hour); a caller reading through an active emergency
+/// grant writes `conversation.emergency_view` **before any content is returned** (C-1165) —
+/// that write is not best-effort: a failed audit row refuses the read (503).
 pub async fn read_conversation(
     state: &AppState,
     c: &Caller,
     id: Uuid,
 ) -> Result<ConversationRow, ApiError> {
-    let (row, _) = load_conversation_auth(state, c, id).await?;
-    if row.kind == "direct" && row.direct_user_id != Some(c.user_id) {
-        note_owner_view(state, c, &row).await;
+    let (row, read) = load_conversation_read(state, c, id).await?;
+    match read {
+        ReadAuth::Emergency(g) => record_emergency_view(state, c, &row, &g).await?,
+        ReadAuth::Own(_) if row.kind == "direct" && row.direct_user_id != Some(c.user_id) => {
+            note_owner_view(state, c, &row).await;
+        }
+        ReadAuth::Own(_) => {}
     }
     Ok(row)
+}
+
+/// The emergency reader's record (C-1165): once per actor, conversation and hour (the same
+/// advisory-lock dedupe as [`try_note_owner_view`]); a failed write is a 503, never a read.
+pub async fn record_emergency_view(
+    state: &AppState,
+    c: &Caller,
+    row: &ConversationRow,
+    grant: &EmergencyGrant,
+) -> Result<(), ApiError> {
+    record_emergency_view_actor(state, &AuditActor::from_caller(c), row, grant).await
+}
+
+/// [`record_emergency_view`] for a caller known only as an audit actor (the timeline's feed).
+/// Every failure here is the record failing — the read is refused with 503
+/// `audit_unavailable` (C-1165: not best-effort like `conversation.owner_view`).
+pub async fn record_emergency_view_actor(
+    state: &AppState,
+    actor: &AuditActor,
+    row: &ConversationRow,
+    grant: &EmergencyGrant,
+) -> Result<(), ApiError> {
+    let refuse = |_| crate::audit::unavailable();
+    let mut tx = state.pool.begin().await.map_err(refuse)?;
+    let actor_id = actor.id.unwrap_or(Uuid::nil());
+    // (Review MEDIUM-4) The dedup key includes the grant: after end-and-reopen within the hour,
+    // reads under the new grant record again, attributed to the new grant.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!(
+            "emergency_view:{}:{}:{}",
+            actor_id,
+            row.id,
+            grant.id()
+        ))
+        .execute(&mut *tx)
+        .await
+        .map_err(refuse)?;
+    let seen: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_log WHERE workspace_id = $1 AND actor_id = $2
+           AND action = 'conversation.emergency_view' AND target_id = $3
+           AND metadata->>'emergency_access' = $4
+           AND created_at > now() - interval '1 hour')",
+    )
+    .bind(row.workspace_id)
+    .bind(actor.id)
+    .bind(row.id.to_string())
+    .bind(grant.id().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(refuse)?;
+    if !seen {
+        let ev = AuditEvent::new(
+            actor.clone(),
+            "conversation.emergency_view",
+            Outcome::Success,
+        )
+        .org(grant.org_id())
+        .workspace(row.workspace_id)
+        .target("conversation", row.id)
+        .metadata(json!({
+            "agent_id": row.agent_id,
+            "emergency_access": grant.id(),
+            "direct_user_id": row.direct_user_id,
+        }));
+        crate::audit::insert_tx(&mut tx, &ev)
+            .await
+            .map_err(|_| crate::audit::unavailable())?;
+    }
+    tx.commit().await.map_err(refuse)?;
+    Ok(())
+}
+
+/// [`record_emergency_view`] for a conversation known only by id (the timeline's rows): a
+/// conversation that disappeared in between has nothing left to record.
+pub async fn record_emergency_view_id(
+    state: &AppState,
+    actor: &AuditActor,
+    id: Uuid,
+    grant: &EmergencyGrant,
+) -> Result<(), ApiError> {
+    if let Some(row) = convs::get(&state.pool, id).await? {
+        return record_emergency_view_actor(state, actor, &row, grant).await;
+    }
+    Ok(())
+}
+
+/// (FIX-236, review MEDIUM-4) The conversation stream's resync tick: re-record the emergency
+/// view so a long-lived stream keeps a fresh audit row (24 hours of live reading leave more
+/// than the one row from the open). The dedup makes this a no-op within the hour under the
+/// same grant; a viewer who no longer reads through a grant (or at all) records nothing.
+pub async fn refresh_emergency_view(
+    state: &AppState,
+    user: Uuid,
+    conv: Uuid,
+) -> Result<(), ApiError> {
+    let Some(row) = convs::get(&state.pool, conv).await? else {
+        return Ok(());
+    };
+    // The same check the open used: only an active grant records (a session-only right).
+    let Some(grant) = authz::emergency_reader(&state.pool, user, row.workspace_id).await? else {
+        return Ok(());
+    };
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(DbError::from)?;
+    let actor = AuditActor {
+        kind: "user",
+        id: Some(user),
+        label: email.unwrap_or_default(),
+        source: "dashboard",
+        ip: None,
+    };
+    record_emergency_view_actor(state, &actor, &row, &grant).await
+}
+
+/// (FIX-236, verify LOW-3) Where the caller's emergency-view dedup hour for one conversation
+/// stands. The conversation stream gates every content frame on this: content may flow while
+/// the window is open; once it has rolled over the fresh row must be written first.
+pub enum EmergencyViewWindow {
+    /// The caller is not reading through a grant: content is never gated (the stream closes at
+    /// the next re-authorization tick instead).
+    NotReader,
+    /// An emergency reader whose dedup window has rolled over: no `conversation.emergency_view`
+    /// row under the active grant within the last hour — record before any content.
+    Rolled,
+    /// Inside the dedup window until this instant (the newest row's `created_at` + 1 hour).
+    Open(chrono::DateTime<chrono::Utc>),
+}
+
+/// (FIX-236, verify LOW-3) The stream's dedup-window check — the same law as the dedup inside
+/// [`record_emergency_view_actor`], read without writing: for an emergency reader, the newest
+/// `conversation.emergency_view` row under their active grant for this conversation closes the
+/// window one hour after its `created_at`; none within the hour means the window has rolled.
+pub async fn emergency_view_window(
+    state: &AppState,
+    user: Uuid,
+    conv: Uuid,
+) -> Result<EmergencyViewWindow, DbError> {
+    let Some(row) = convs::get(&state.pool, conv).await? else {
+        return Ok(EmergencyViewWindow::NotReader);
+    };
+    let Some(grant) = authz::emergency_reader(&state.pool, user, row.workspace_id).await? else {
+        return Ok(EmergencyViewWindow::NotReader);
+    };
+    let until: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT max(created_at) + interval '1 hour' FROM audit_log \
+         WHERE workspace_id = $1 AND actor_id = $2 \
+           AND action = 'conversation.emergency_view' AND target_id = $3 \
+           AND metadata->>'emergency_access' = $4 \
+           AND created_at > now() - interval '1 hour'",
+    )
+    .bind(row.workspace_id)
+    .bind(user)
+    .bind(row.id.to_string())
+    .bind(grant.id().to_string())
+    .fetch_one(&state.pool)
+    .await
+    .map_err(DbError::from)?;
+    Ok(until
+        .map(EmergencyViewWindow::Open)
+        .unwrap_or(EmergencyViewWindow::Rolled))
 }
 
 async fn note_owner_view(state: &AppState, c: &Caller, row: &ConversationRow) {
@@ -803,9 +1010,10 @@ pub async fn finish_turn(
     aurora_db::repo::usage::record_turn(&mut *conn, turn_id).await?;
     // (P5-REFINE-7, C-1075) A person's Stop leaves a mark, after the partial answer the answer
     // rule already wrote. Endings with their own notice (freeze, deprovision: an error code) and
-    // turns nobody asked to stop get none.
+    // turns nobody asked to stop get none. Read from the pre-finish row: the terminal transition
+    // clears the flag (FIX-253 review), the mark still says that the answer was stopped.
     if status == "aborted"
-        && row.abort_requested_at.is_some()
+        && t.abort_requested_at.is_some()
         && matches!(row.error_code.as_deref(), None | Some("aborted"))
     {
         transcript::append_durable_event(
@@ -1157,7 +1365,26 @@ pub async fn abort(state: &AppState, c: &Caller, id: Uuid) -> Result<Turn, ApiEr
     let mut tx = state.pool.begin().await.map_err(DbError::from)?;
     convs::lock(&mut tx, t.conversation_id).await?;
     let Some(row) = turns::request_abort(&mut tx, id).await? else {
-        return Err(finished());
+        // (FIX-253, D-490) The same right, one more meaning: stopping a finished turn whose
+        // Background activity entry still stands releases the conversation's idle harness
+        // session, and the child's background work with it.
+        let Some(row) = turns::request_background_stop(&mut tx, id).await? else {
+            return Err(finished());
+        };
+        // (FIX-253 review) The release has not happened yet: the entry says **Stop requested**
+        // until the supervisor's acknowledged release writes the **stopped** notice.
+        transcript::append_durable_event(
+            &mut tx,
+            row.conversation_id,
+            Some(row.id),
+            "notice",
+            &json!({"code": "background_stop_requested", "turn_id": row.id,
+                "text": "Stop requested."}),
+        )
+        .await?;
+        let out = turns::get(&mut *tx, row.id).await?.unwrap_or(row);
+        tx.commit().await.map_err(DbError::from)?;
+        return Ok(out.into());
     };
     let row = if row.status == "queued" {
         finish_turn(&mut tx, id, "aborted", None, None, None)
@@ -1201,6 +1428,110 @@ pub async fn send_now(state: &AppState, c: &Caller, id: Uuid) -> Result<Turn, Ap
     notify_work(&mut tx).await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(row.into())
+}
+
+/// (FIX-253, D-490) The "Remind it in 15 minutes" action on the `no_wakeup` notice: one one-time
+/// schedule 15 minutes ahead in this conversation for the same agent, attributed to the person
+/// who pressed it (the same right as sending a message there). Idempotent per turn: the durable
+/// `no_wakeup_set` notice records the time, and a second press — by anyone — returns it without
+/// creating another schedule.
+pub async fn remind_in_15_minutes(
+    state: &AppState,
+    c: &Caller,
+    id: Uuid,
+    turn_id: Uuid,
+) -> Result<super::dto::ReminderSet, ApiError> {
+    let conv = load_conversation_for_write(state, c, id).await?;
+    // (FIX-253 fixes2 E) The press writes into the conversation: an archived one is refused, the
+    // same way the web thread blocks writing until it is restored.
+    if conv.archived_at.is_some() {
+        return Err(ApiError::conflict(
+            "conversation_archived",
+            "This conversation is archived. Restore it to write again.",
+        ));
+    }
+    let mut tx = state.pool.begin().await.map_err(DbError::from)?;
+    convs::lock(&mut tx, id).await?;
+    if let Some(when) = sqlx::query_scalar::<_, String>(
+        "SELECT payload->>'reminder_for' FROM transcript_events
+          WHERE conversation_id = $1 AND type = 'notice'
+            AND payload->>'code' = 'no_wakeup_set' AND payload->>'turn_id' = $2
+          ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(turn_id.to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(DbError::from)?
+    {
+        return Ok(super::dto::ReminderSet { reminder_for: when });
+    }
+    let t = turns::get(&mut *tx, turn_id)
+        .await?
+        .filter(|t| t.role == "turn" && t.conversation_id == id)
+        .ok_or_else(|| ApiError::not_found("Turn not found."))?;
+    // The action exists only on the self-check notice; anything else is a client bug.
+    let offered = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+            SELECT 1 FROM transcript_events
+             WHERE conversation_id = $1 AND type = 'notice'
+               AND payload->>'code' = 'no_wakeup' AND payload->>'turn_id' = $2
+         )",
+    )
+    .bind(id)
+    .bind(turn_id.to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(DbError::from)?;
+    if !offered {
+        return Err(ApiError::conflict(
+            "reminder_not_offered",
+            "This turn has no reminder notice.",
+        ));
+    }
+    let agent = agents::get(&mut *tx, t.agent_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    // (FIX-253 fixes2 E) The reminder wakes the agent: it must not start work while frozen
+    // (the same gate every other agent-work entry point takes).
+    crate::domains::freeze::service::ensure_agent_active(&mut tx, agent.id).await?;
+    let tz = users::timezone(&mut *tx, c.user_id)
+        .await?
+        .unwrap_or_else(|| "UTC".to_owned());
+    let at = Utc::now() + chrono::Duration::minutes(15);
+    let run_at = once::local_of(at, &tz);
+    let when = run_at[11..16].to_owned();
+    crate::domains::schedules::service::create_in_tx(
+        &mut tx,
+        &agent,
+        crate::domains::schedules::service::Create {
+            name: "Reminder".to_owned(),
+            prompt: "Reminder: you said you would continue, but nothing was set to wake you. \
+                     Pick up where you left off."
+                .to_owned(),
+            cron: None,
+            run_at: Some(run_at),
+            timezone: Some(tz),
+            gate_command: None,
+            gate_description: None,
+            anchor: "creator",
+            ends_at: None,
+        },
+        Some(c.user_id),
+        Some(id),
+    )
+    .await?;
+    transcript::append_durable_event(
+        &mut tx,
+        id,
+        Some(t.id),
+        "notice",
+        &json!({"code": "no_wakeup_set", "turn_id": t.id, "reminder_for": when,
+            "text": format!("A reminder is set for {when}.")}),
+    )
+    .await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(super::dto::ReminderSet { reminder_for: when })
 }
 
 /// `POST /conversations/{id}/continue` (C-27): reset the app-turn streak and append the durable

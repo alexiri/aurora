@@ -449,6 +449,14 @@ impl Harness {
             .unwrap();
         id
     }
+    /// (FIX-234, D-477) A workspace plus an own `owner` binding for `user`, as the API's
+    /// creation path does: an org role grants no workspace right, so a test whose subject is
+    /// ordinary owner behaviour needs a real owner binding.
+    pub async fn workspace_owned_by(&self, org: Uuid, user: Uuid) -> Uuid {
+        let ws = self.workspace(org).await;
+        self.bind_ws(ws, user, "owner").await;
+        ws
+    }
     /// A hosted agent on the fake harness named like its handle (replaces the per-file `INSERT INTO
     /// agents … 'hosted','fake'` helpers).
     pub async fn hosted_agent(&self, org: Uuid, ws: Uuid, handle: &str) -> Uuid {
@@ -465,6 +473,32 @@ impl Harness {
         sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, effort, brief) VALUES ($1,$2,$3,$4,$5,'byo','medium','')")
             .bind(id).bind(org).bind(ws).bind(handle).bind(name).execute(self.pool()).await.unwrap();
         id
+    }
+
+    /// How many audit rows `action` has; only those on `target` (`target_id`) when one is given.
+    pub async fn audit_rows(&self, action: &str, target: Option<Uuid>) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM audit_log WHERE action = $1
+              AND ($2::text IS NULL OR target_id = $2)",
+        )
+        .bind(action)
+        .bind(target.map(|t| t.to_string()))
+        .fetch_one(self.pool())
+        .await
+        .unwrap()
+    }
+
+    /// A best-effort audit row (`audit::record`) is written by a spawned task, so it can land
+    /// after the answer: wait, bounded, until `n` rows exist. A security-critical row commits
+    /// with its change and needs no wait.
+    pub async fn wait_audit_rows(&self, action: &str, target: Option<Uuid>, n: i64) {
+        for _ in 0..100 {
+            if self.audit_rows(action, target).await >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{action} on {target:?}: fewer than {n} audit rows");
     }
 
     pub async fn bind_ws(&self, ws: Uuid, user: Uuid, role: &str) {
@@ -503,6 +537,66 @@ impl Harness {
         .unwrap();
         (id, tok)
     }
+    /// (FIX-256) The lock order, membership before binding: while another transaction holds
+    /// `user`'s membership row of `org`, `act` waits, and nothing holds a lock on the
+    /// person's binding in `ws`. Releases the membership and returns what `act` returned.
+    pub async fn while_membership_is_held<T>(
+        &self,
+        org: Uuid,
+        ws: Uuid,
+        user: Uuid,
+        act: impl std::future::Future<Output = T>,
+    ) -> T {
+        let mut held = self.pool().begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 FOR UPDATE")
+            .bind(org)
+            .bind(user)
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+        let probe = async {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .fetch_one(self.pool())
+                .await
+                .unwrap();
+                if waiting > 0 {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "nothing waited for the held membership"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            let mut other = self.pool().begin().await.unwrap();
+            let binding = sqlx::query(
+                "SELECT 1 FROM workspace_access WHERE workspace_id = $1 AND user_id = $2 \
+                 FOR UPDATE NOWAIT",
+            )
+            .bind(ws)
+            .bind(user)
+            .fetch_one(&mut *other)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+            other.rollback().await.unwrap();
+            held.commit().await.unwrap();
+            binding
+        };
+        let (out, binding) = tokio::join!(act, probe);
+        assert_eq!(
+            binding,
+            Ok(()),
+            "the waiter holds the binding while it waits for the membership"
+        );
+        out
+    }
+
     pub async fn good_session(&self, user: Uuid) -> (Uuid, String) {
         self.session(user, 0, 3600, false).await
     }

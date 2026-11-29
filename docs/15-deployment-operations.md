@@ -231,10 +231,11 @@ NetworkPolicy and its key is a secret root.
 | `server.trusted_proxies` | `[]` | api | CIDRs whose `X-Forwarded-For` is trusted |
 | `connector_host.api_url` | `http://127.0.0.1:4101` | connector-host | (phase 4, P4-MCON) the API the host registers with; the token comes from `AURORA_CONNECTOR_HOST_TOKEN` (`auh_`) |
 | `connector_host.listen` / `connector_host.ops_port` | `0.0.0.0:4110` / `4192` | connector-host | (phase 4, P4-MCON) platform callbacks (`/connectors/<id>/…`) / health and metrics |
+| `connector_host.types` | `["mattermost", "gitlab", "jira"]` | connector-host | (phase 6, P6-PINGS, D-519(j)) the built-in types this host announces (`fake` stays under `test_types`); an unknown name fails startup; the chart renders it from `connectorHost.types` and binds the host token to the same list |
 | `connector_host.test_types` | `false` | connector-host | (phase 4, P4-MCON) also announce the `fake` type (development and e2e only; startup warns); **development-only key**: refused unless `server.external_url` is loopback (FIX-116) |
 | `skills.library.enabled` | `true` | api | (phase 4, P4-GSL) kill-switch of the git skill library; invisible until an org admin adds a repository; no new infrastructure (`§Git skill library`) |
 | `api.gateway_internal_url` | `http://aurora-gateway:4103` | api | (phase 4, P4-GSL, D-154) the gateway's internal listener as the API reaches it for `POST /internal/v1/account-test` (`06`; the library-fetch route it first served was removed, P5-SKLIB-1); the internal secret ring authenticates; must be an `http(s)` URL (startup refusal naming the key otherwise) |
-| `skills.library.refresh_interval_secs`, `skills.library.bytes_per_agent` | 900 (≥ 300), 1 MiB (lower only) | api | (phase 4, P4-GSL) `LIBRARY_REFRESH_INTERVAL`, `LIBRARY_BYTES_PER_AGENT` (`02 §Limits`) |
+| `skills.library.refresh_interval_secs`, `skills.library.bytes_per_agent` | 900 (≥ 300), 4 MiB (lower only) | api | (phase 4, P4-GSL) `LIBRARY_REFRESH_INTERVAL`, `LIBRARY_BYTES_PER_AGENT` (`02 §Limits`) |
 | `plugins.addon_sources.update_interval` | `1d` | api | (phase 5, P5-ASRC, D-250) how often every addon source is re-checked: one of `6h`, `12h`, `1d`, `1w`, `2w`, `1mo`, `never` (`never` = manual checks only); anything else refuses startup. The poll shares the per-source lease with the manual "Check now" (`02 §Limits` `ADDON_*`, `22-addon-repos.md`) |
 | `previews.enabled` | `false` | api, relay | (phase 4, P4-PRV-1) master switch for port previews; **off unless configured**; when `true` the API refuses to start without a valid `previews.domain` (`§Port previews`). Helm: the chart value `relay.enabled` is the single switch — it mirrors `config.previews.enabled` (FIX-056), so `helm upgrade --set relay.enabled=true --set relay.domain=…` wires everything; set the config key only to agree explicitly, never alone |
 | `previews.domain` | — | api, relay | (phase 4, P4-PRV-1) the DNS suffix of preview hostnames, e.g. `preview.example.org`; needs a wildcard DNS record and a wildcard TLS certificate; must not be, contain or sit under the dashboard host (startup validation, `§Port previews`) |
@@ -267,7 +268,7 @@ NetworkPolicy and its key is a secret root.
 | `auth.trusted_origins` | `[]` | api | extra origins for CSRF checks |
 | `auth.session_idle_secs` / `auth.session_absolute_secs` | 1209600 / 2592000 | api | |
 | `auth.cli_key_ttl_days` | 90 | api | (FIX-108, D-178) lifetime of an API key minted by the CLI device login (`04 §CLI login`); `0` = never expires, at most 3650; earlier keys are not changed |
-| `auth.oidc_providers[]` | — | api | `04 §OIDC`; (phase 1, RFE-004) **at least one required** (or `auth.dev_idp.enabled`), `require_email_verified` removed; (D-118) `trusted_email_domains` (default `[]`): exact domains whose addresses count as verified without the `email_verified` claim; (FIX-108, D-178) `link_existing_users` (default: `true`, `false` for a provider with `trusted_email_domains`): may a first sign-in link to an account created through another provider with the same e-mail (`email_linked_elsewhere` when not); (phase 4, P4-IDP-1, D-139) `role_claim` (dot path), `role_claim_source` (`id_token` \| `userinfo`), `require_role` (default `false`), `role_mappings[]` (`value` → `instance_admin`, `org {slug, role}`, `workspaces [{slug, role}]`), `04 §OIDC role claims`; (phase 4, P4-GRP-1, D-156) `group_claim` (dot path, e.g. `cern_roles` or `groups`) and `group_claim_source` (`id_token` \| `userinfo`): the claim whose values feed IdP-linked groups (`04 §IdP-linked groups`); unset = no IdP-linked groups for this provider. (phase 5, SET-4, D-235(b), D-237) A keyed list (by `id`): providers defined here are locked ("Managed by Helm"), more are added on Admin › Sign-in with the client secret sealed (`client_secret`, never returned); "at least one provider" then counts both sources |
+| `auth.oidc_providers[]` | — | api | `04 §OIDC`; (phase 1, RFE-004) **at least one required** (or `auth.dev_idp.enabled`), `require_email_verified` removed; (D-118) `trusted_email_domains` (default `[]`): exact domains whose addresses count as verified without the `email_verified` claim; (FIX-108, D-178) `link_existing_users` (default: `true`, `false` for a provider with `trusted_email_domains`): may a first sign-in link to an account created through another provider with the same e-mail (`email_linked_elsewhere` when not); (phase 4, P4-IDP-1, D-139) `role_claim` (dot path), `role_claim_source` (`id_token` \| `userinfo`), `require_role` (default `false`), `role_mappings[]` (`value` → `instance_admin`, `org {slug, role}`, `workspaces [{slug, role}]`), `04 §OIDC role claims`; (phase 4, P4-GRP-1, D-156) `group_claim` (dot path, e.g. `cern_roles` or `groups`) and `group_claim_source` (`id_token` \| `userinfo`): the claim whose values feed IdP-linked groups (`04 §IdP-linked groups`); unset = no IdP-linked groups for this provider. (phase 6, P6-PINGS, C-1183) `username_claim` (dot path in the ID token, default `preferred_username`): the sign-in name kept with the identity, used only by an integration's SSO-username link (`04 §OIDC`). (phase 5, SET-4, D-235(b), D-237) A keyed list (by `id`): providers defined here are locked ("Managed by Helm"), more are added on Admin › Sign-in with the client secret sealed (`client_secret`, never returned); "at least one provider" then counts both sources |
 | `auth.dev_idp.enabled`, `auth.dev_idp.issuer`, `auth.dev_idp.internal_url` | `false`, —, `issuer` | api | (phase 1, RFE-004) registers the development provider `dev` served by `aurora-dev-idp`; `issuer` is the URL the browser reaches, `internal_url` (optional) where the API itself reaches the IdP (discovery, token, JWKS; the chart sets it to the Service); refused unless `server.external_url` is on `localhost`, `*.localhost`, `127.0.0.1` or `[::1]` (`04 §Development and end-to-end sign-in`) |
 | `email.smtp_url`, `email.from`, `email.smtp_username`, `email.log_links` | —, —, —, `false` | api | unset ⇒ log-only mode; used for invitations and (phase 2, RFE-011a) approval notifications. `email.from` (an e-mail address) is required when `email.smtp_url` is set, or startup fails. `smtp_url` is `smtp(s)://host:port` with **no userinfo**; `smtp_username` and `AURORA_SMTP_PASSWORD` go together (FIX-116). Log-only mode logs recipient and subject; the sign-in/invitation **link** (a token) only when `email.log_links = true` (development; the dev and kind values set it). (phase 5, SET-4, D-237(f)) `smtp_url`, `from` and `smtp_username` are movable settings, and the dashboard's sealed `email.smtp_password` replaces `AURORA_SMTP_PASSWORD` when that variable is unset (when it is set, the password is locked); `email.log_links` is a development switch and stays configuration-only |
 | `secrets.default_store`, `secrets.stores[]` | `inline` | api, gateway | `08 §2` |
@@ -313,7 +314,7 @@ NetworkPolicy and its key is a secret root.
 | `gateway.proxy_tls.names` | `[]` | gateway | (phase 1, RFE-002) extra DNS names/IPs for the CA-issued proxy certificate (LoadBalancer hostname, extra service names) |
 | `gateway.proxy_tls.cert_file`, `gateway.proxy_tls.key_file` | — | gateway | (phase 1, RFE-002) optional operator-supplied proxy certificate chain + key (both or neither); replaces the CA-issued leaf for the outer leg |
 | `governance.agent_tokens.max_age_days` | unset (never expire) | api | (phase 3, RFE-013) optional maximum age of BYO agent tokens (1…3 650 days); orgs may set a smaller value; applied at mint and, with a 7-day grace, to existing tokens when introduced or tightened (`08 §7`) |
-| `gateway.allowed_private` | `[]` | gateway (and the API, for app-instance probes and connect requests only, D-74) | private destinations allowed. (FIX-217) Proxy environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`) do not apply to the API's guarded clients; outbound proxying for apps is the gateway's `egress_proxy`. (FIX-200, D-437) The chart value `privateHosts.names` adds host names here and opens them, by name, in a Cilium policy for the gateway, API and hook host (`23 §NetworkPolicy`) |
+| `gateway.allowed_private` | `[]` | gateway (and the API, for app-instance probes and connect requests only, D-74) | private destinations allowed. (FIX-217) Proxy environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`) do not apply to the API's guarded clients; outbound proxying for apps is the gateway's `egress_proxy`. (FIX-200, D-437) The chart value `privateHosts.names` adds host names here and opens them, by name, in a Cilium policy for the gateway, API and hook host (`23 §NetworkPolicy`). (FIX-290, D-511) A self-hosted app server an instance administrator registers for all organizations needs no entry here: Aurora's own check lets that app's connected accounts reach it on port 443 (`06` §Destination guard). **The network does not follow:** with the chart's NetworkPolicies on (the default, Cilium included) the gateway and API still cannot send packets to a private address unless `privateHosts.names` or `networkPolicy.gatewayExtraEgress` and `apiExtraEgress` open it, so there the server stays unreachable until Helm says so. Hooks and a token the app mints through the hook host get no allowance |
 | `gateway.resolve_cache_ttl_secs` | 60 | gateway | resolution-cache TTL (`02 §Limits`); (phase 3, RFE-014: also the **outage tolerance** and the revocation-lag bound while the database or listener is down; above 300 the gateway logs a warning at start; `06 §Operation during a Postgres outage`) |
 | `gateway.trusted_proxies` | `[]` | gateway | (phase 2, RFE-025) CIDRs of layer-4 load balancers / NAT hops that send a PROXY protocol v1/v2 header on the proxy port; the client address for BYO source restriction is taken from that header only for peers in this list (`06 §BYO admission`). Not the same as `server.trusted_proxies` (API, `X-Forwarded-For`) |
 | `llm.dev_upstream_overrides` | `{}` | api, gateway | (phase 5, P4-LLM spec batch, D-260(e)) **Tests and development only.** A table from a fixed provider origin or mint endpoint (`https://api.openai.com`, `https://api.anthropic.com`, `https://oauth2.googleapis.com`, `https://login.microsoftonline.com`, `https://sts.<region>.amazonaws.com`, `https://bedrock.<region>.amazonaws.com`, `https://bedrock-runtime.<region>.amazonaws.com`, `https://<location>-aiplatform.googleapis.com`) to a loopback URL of a mock upstream. Accepted only when every target is a loopback URL **and** `gateway.insecure_loopback_injection` is `true`; refused otherwise naming the key. Not an instance setting (never in the registry, ignored in a stored row), never rendered by the chart (the `no-deployment-defaults` guard checks it), and the services refuse to start with it inside a Kubernetes cluster, like `insecure_loopback_injection` |
@@ -323,6 +324,7 @@ NetworkPolicy and its key is a secret root.
 | `byo.default_source_cidrs` | `[]` | api, gateway | (phase 2, RFE-025) default source CIDR list of every BYO agent without its own or an org list (e.g. corporate networks and CI runners); orgs and agents may only narrow it. Empty = unrestricted |
 | `byo.require_context_credentials` | `false` | api, gateway | (phase 2, RFE-025) when `true` every BYO agent must use context credentials for credentialed requests (`08 §11.9`) |
 | `gateway.egress_proxy` | — | gateway | upstream forward proxy |
+| `gateway.self_hosted_refused_ranges` | `[]` | gateway and API (restart to change) | (FIX-290, SEC-170) CIDRs that the automatic allowance of a self-hosted app's host (`06` §Destination guard) never reaches, whatever the host resolves to: set the cluster's pod and Service CIDRs and, on a managed cluster, the range of its private Kubernetes API endpoint. An entry that is no CIDR refuses to start. It does not narrow `allowed_private` |
 | `gateway.condition_body_bytes` | 262144 | gateway | 4 KiB–8 MiB |
 | `gateway.upstream_header_timeout_secs` | 300 | gateway | |
 | `gateway.ca_dir` | `/var/lib/aurora/ca` | gateway | `ca.pem`, `ca.key` |
@@ -345,7 +347,7 @@ NetworkPolicy and its key is a secret root.
 | `runner.capacity_wait_secs` | 300 | runner | |
 | `runner.podman_socket`, `runner.sandbox_network`, `runner.sandbox_hosts` | — | runner (podman) | `11` |
 | `runner.k8s.namespace`, `runner.k8s.core_namespace` (namespace holding the gateway/runner Services; default: the runner pod's own namespace, else `default`), `runner.k8s.storage_class`, `runner.k8s.runtime_class`, `runner.k8s.node_selector`, `runner.k8s.tolerations`, `runner.k8s.gateway_service`, `runner.k8s.runner_service`, `runner.k8s.image_pull_secrets` (Secret names in the sandbox namespace for `spec.imagePullSecrets` of sandbox Pods; DNS-1123 subdomains; the runner never reads or creates them) | — | runner (kubernetes) | `11` |
-| `tls.extra_ca_bundle` | — | api, gateway, hookhost, runner, connectors | PEM file of additional trusted CAs for all outbound TLS (e.g. an organization CA for internal LLM endpoints, OIDC, Vault, a self-hosted app server such as Jira Data Center). It only adds trust anchors. (FIX-144 follow-up) Who reads it: the **gateway** (upstream TLS for agent requests and the skill-library fetch), the **API** (every outbound client: the self-hosted app registration check and connect probes/OAuth exchanges to registered instances — a private-CA instance that the gateway reaches no longer fails the check with `tls` —, OIDC discovery and token calls, LLM endpoint listing and origin checks, the secret stores, and the internal hops to the hook host and the gateway), the **hook host**, the **runner**, and the **connectors** (Mattermost, via `AURORA_TLS_EXTRA_CA_BUNDLE`). An unreadable or empty bundle refuses the API's startup naming the key |
+| `tls.extra_ca_bundle` | — | api, gateway, hookhost, runner, connectors | PEM file of additional trusted CAs for all outbound TLS (e.g. an organization CA for internal LLM endpoints, OIDC, Vault, a self-hosted app server such as Jira Data Center). It only adds trust anchors. (FIX-144 follow-up) Who reads it: the **gateway** (upstream TLS for agent requests and the skill-library fetch), the **API** (every outbound client: the self-hosted app registration check and connect probes/OAuth exchanges to registered instances — a private-CA instance that the gateway reaches no longer fails the check with `tls` —, OIDC discovery and token calls, LLM endpoint listing and origin checks, the secret stores, and the internal hops to the hook host and the gateway), the **runner**, and the **connectors** (Mattermost, via `AURORA_TLS_EXTRA_CA_BUNDLE`). (FIX-295) The gateway's OAuth token refresh reads it too. The **hook host does not read it**: a hook's `fetch` (`token.mint` and `connect.exchange` included) verifies against the container's system roots only, and reaches public addresses only (`gateway.allowed_private` and the self-hosted app allowance do not apply to it), so an app whose hook must call a private or privately signed server does not work. An unreadable or empty bundle refuses the API's startup naming the key |
 | `events.delta_bus` | `notify` | api | (phase 1, RFE-016) `DeltaBus` implementation id; unknown id fails startup |
 | `events.delta_coalesce_ms` | 100 | api | (phase 1, RFE-016) delta coalescing window, 100–500 |
 | `ratelimit.api.enabled`, `ratelimit.api.multiplier` | `true`, `1.0` | api | (phase 2, RFE-017) management-API token buckets and a global multiplier (0.1–100). `enabled = false` removes every `/v1` limit, anonymous and rejected-bearer buckets included, so it is a **development-only setting**: refused unless `server.external_url` is loopback (FIX-116). The development-only keys are `runner.dev_allow_external_network`, `plugins.allow_unsigned`, `hosted.allow_fake_harness`, `connector_host.test_types` and `ratelimit.api.enabled = false`; the chart refuses them on a non-loopback `externalUrl` too |
@@ -421,8 +423,12 @@ require_key_origin = true
 [governance.egress]
 minimum_posture = "credentialed_only"
 baseline_allowlist = [ { host = "pypi.org" }, { host = "files.pythonhosted.org" },
-                       { host = "registry.npmjs.org" }, { host = "github.com" },
-                       { host = "codeload.github.com" }, { host = "*.githubusercontent.com" } ]
+                       { host = "registry.npmjs.org" }, { host = "rubygems.org" },
+                       { host = "index.rubygems.org" }, { host = "github.com" },
+                       { host = "codeload.github.com" }, { host = "*.githubusercontent.com" },
+                       # conda-forge only, for pixi (11 §Sandbox image): without the path,
+                       # every channel on the host passes, Anaconda's licensed ones too
+                       { host = "conda.anaconda.org", path = "/conda-forge/**" } ]
 ```
 
 Built-in `known_llm_hosts` (maintained with releases): `api.openai.com`,
@@ -468,6 +474,19 @@ default of `11 §Sandbox image`). This deployment sets
 `SANDBOX_BASE_IMAGE=gitlab-registry.cern.ch/linuxsupport/alma10-base:<tag>`. The
 override changes nothing else (same package list, same labels, same tag scheme
 — the content-hash tag includes the resolved base digest).
+
+(D-517) A second optional build argument, `SANDBOX_CONDA_MIRROR` (empty by default;
+`podman build --build-arg SANDBOX_CONDA_MIRROR=https://<mirror>/conda-forge`), points pixi at an
+internal mirror of `https://conda.anaconda.org/conda-forge` (Artifactory, Nexus or a prefix.dev
+mirror). It takes a plain `https` URL without credentials (the agent can read the file; anything
+else, `http` included, fails the build), is
+rendered into the image's `/etc/pixi/config.toml` under `[mirrors]`, and changes nothing else.
+The mirror's host then belongs on the egress allow-list in place of `conda.anaconda.org`, with a
+path that covers only the mirrored channel. pixi
+uses the sharded index of a mirror that has one and the full `repodata.json` of one that has none.
+At scale a nearby mirror saves the gateway's download and TLS-interception cost of every first use.
+The mirror is a default like the channel list: an agent's own configuration can replace it, and the
+gateway's egress policy is what decides which hosts can be reached.
 
 ## Networking: one URL
 
@@ -599,7 +618,25 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   backend api and gateway also reach the configured Redis peers
   (`counters.redis.networkPolicy`) on its port; nothing else changes. (phase 6 (D-318, moved from phase 5), P4-S3)
   With the `s3` blob backend the **api** (only) also reaches the configured bucket
-  endpoint (`blobs.s3.networkPolicy`).
+  endpoint (`blobs.s3.networkPolicy`). (FIX-296, D-515) "External egress" leaves the private
+  ranges out. `networkPolicy.selfHostedPrivateEgress` (**off by default**) adds one egress rule to
+  the **gateway's** and the **API's** policies, and to no other: TCP `ports` (`[443]`) to `cidrs`
+  (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), so a self-hosted app that an
+  instance administrator registers needs no per-host `privateHosts` or `*ExtraEgress` entry
+  (`06 §Destination guard`). One `ipBlock` per entry; each block's `except` holds the entries of
+  `except`, of `config.gateway.self_hosted_refused_ranges` and the cloud metadata addresses that
+  lie inside it (same family, strictly smaller); a block one of them covers entirely is left out.
+  Only ranges inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and
+  `fc00::/7` can be listed: link-local, loopback, metadata and wider ranges such as `0.0.0.0/0`
+  fail the render, as do a malformed CIDR, a bad or empty `ports`, empty `cidrs`, and a
+  configuration that leaves no block. The network layer cannot tell requests apart: it is open
+  to all of the gateway's and API's traffic, so **Aurora's own destination check is then the
+  main control** (it opens a self-hosted app's host to that app's own requests only, besides what
+  `gateway.allowed_private` and configured LLM endpoints already open). Set the refused ranges
+  to the pod and Service CIDRs and a private Kubernetes API endpoint's range. `except` narrows
+  this rule only (NetworkPolicy rules add up). The hook host gets no such rule: `token.mint`
+  hooks run there, and its own fetch check refuses every private address. `NOTES.txt` says what
+  is open while the value is on.
 - (phase 4, P4-MCON) **Connector host** (`connectorHost.enabled`, default `true`; replicas
   default 1, `connectorHost.testTypes` default `false`): Deployment `aurora-connector-host`,
   Service on 4110 (callbacks) routed by the edge rule `/connectors/` (Ingress and HTTPRoute;
@@ -609,6 +646,15 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   edge entities) on 4110, egress to api:4101, DNS and external egress (`externalEgress`, plus
   `networkPolicy.connectorHostExtraEgress` for platforms on private ranges). The `connectors`
   list (self-hosted connectors run by the chart) stays for types Aurora does not ship.
+  (phase 6, P6-PINGS, D-519(j)) **Built-in types**: `mattermost`, `gitlab` (`26`) and `jira`
+  (`27`). The host announces the types listed in `connector_host.types` (default all three; the
+  chart value `connectorHost.types`), and the chart's hook binds the host's token to the same
+  list, so a type is never announced without being bound. The GitLab and Jira connectors call the
+  tracker servers from the host with the agents' tokens: a tracker on a private range needs
+  `networkPolicy.connectorHostExtraEgress`, and the GitLab connector also needs
+  `AURORA_GITLAB_ALLOW_PRIVATE_NETWORKS=true` on the host (`connectorHost.extraEnv`): by default it
+  connects only to public addresses (`26`, as Mattermost, `20 §Transport`). Their doorbell callbacks are served under
+  `/connectors/gitlab/gl/doorbell/…` and `/connectors/jira/jira/doorbell/…` by the existing edge rule.
 - **Sandboxes namespace**: ResourceQuota, LimitRange, PSA `restricted`, runner
   ServiceAccount + Role (`11 §kubernetes`).
 - **Postgres**: external database expected in production (values: URL secret,
@@ -635,6 +681,41 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
 - Migrations are forward-only and run before any new API replica serves;
   every migration MUST be compatible with the previous API and gateway version
   still running (expand → migrate → contract across two releases).
+- (FIX-290, D-511) **Self-hosted app hosts open on private addresses after this
+  upgrade.** Every instance-wide registration that already exists, including an
+  organization's registration that was promoted earlier, lets that app's
+  connected accounts reach its host on a private address (HTTPS, port 443),
+  with no `privateHosts` entry. **Check Administration › Apps & accounts ›
+  Self-hosted apps before or right after upgrading**, and remove or turn off any
+  you would not open (Administration › Limits then lists the ones that count). Set
+  `gateway.self_hosted_refused_ranges` to your pod and Service CIDRs. Package
+  presets and organizations' own registrations get nothing, and the
+  NetworkPolicies are unchanged. The chart's notes repeat this on `helm upgrade`.
+- (FIX-295) **Token refreshes no longer follow proxy environment variables.**
+  The gateway's OAuth refresh used to honour `HTTPS_PROXY`, `HTTP_PROXY` and
+  `ALL_PROXY`; like every other upstream request it now uses only
+  `gateway.egress_proxy`. **If the gateway reaches a token endpoint only through
+  one of those variables, set `gateway.egress_proxy` before upgrading.** The
+  refresh is also judged by the destination guard: a token endpoint on a private
+  address needs `gateway.allowed_private`, unless it is on the host of an
+  instance-wide self-hosted registration (port 443) that the account is bound
+  to. The chart's notes repeat this on `helm upgrade`.
+- (FIX-234, C-1163) **Run the access report before upgrading to a release with
+  C-1160.** `aurora-api access-report` (JSON, or `--text`) lists, per
+  organization, the workspaces with no active own-right owner, the schedules
+  and webhooks whose fire-time authority will fail, the channel ties of
+  people without own access, the `auo_` keys whose creator lacks own access,
+  and the open approvals with no own-right decider. Whatever it lists stops
+  working after the upgrade (an organization role no longer grants workspace
+  access); the people listed can be added to their workspaces first. The
+  report is read-only and writes nothing.
+- (FIX-236, C-1164) **Emergency read access needs no operator step.** The
+  break-glass (`04 §Emergency read access`) ships in the same release as the
+  access law: an expiry sweep runs on every API replica every minute and the
+  nightly retention pass deletes grant rows after 400 days, so no operator
+  cron is needed. Audit the use through the audit log's
+  `workspace.emergency_access.*`, `workspace.emergency_read` and
+  `conversation.emergency_view` actions; they are all security-critical.
 - Wire contracts: API supports runner/connector/supervisor protocol versions N
   and N−1; plugin manifest contracts N and N−1; registry snapshots
   "newest contract wins" (`09 §9`).
@@ -657,6 +738,25 @@ backend is `podman` and `server.bind`, `server.external_url` and `runner.api_url
   not stop. Revoking every bound token makes the shared token work again (rollback). Hosts
   announce their types as before; a token bound to type A that registers type B is refused (403
   `type_not_bound`, naming B).
+- (phase 6, P6-PINGS, D-519(e)) **Giving an agent its own chat bot needs a workspace owner,
+  Mattermost included.** The rule: an attach that widens who can give the agent work needs
+  `can_own`. From this release, attaching or re-attaching a **dedicated** presence (the agent's own
+  bot, or its own tracker account) needs `can_own` of the agent's workspace (before: `can_use`).
+  The **shared** bot is unchanged: members still attach an agent to it and choose it for their
+  direct messages, because through it the agent reaches only people already allowed to use it.
+  **Existing presences stay** and keep working; members can still detach. Nothing to migrate; tell
+  members who gave agents their own bots themselves that a workspace owner does it now. Also new on
+  every platform, opt-in: linking people by their sign-in username (`username_claim`, `04 §OIDC`;
+  safe only when every account on the platform is created by single sign-on), and a second mention
+  in a thread brings the messages since the agent's last answer (not in spaces bound with
+  `listen: all`, where every message is already a turn).
+- (phase 6, P6-PINGS, D-519(j)) **New connector types `gitlab` and `jira`.** The host announces
+  only `connector_host.types`. With the chart's own hook nothing is to do: the hook renders the
+  same list into the bound token (`AURORA_BOOTSTRAP_CONNECTOR_HOST_TOKENS` is upserted by name at
+  start, its `types` included). With a Secret you supply yourself, either add `gitlab` and `jira`
+  to the token's `types` or set `connectorHost.types: [mattermost]`; otherwise the upgraded host's
+  registration is refused (`type_not_bound`) and Mattermost stops until it is fixed. Nothing runs
+  until an instance admin adds the GitLab or Jira connector (Administration › Chat platforms).
 - (phase 4, P4-TERM, FIX-053) Turning the web terminal on in an existing
   deployment is a single-switch upgrade: `helm upgrade … --set
   terminal.enabled=true` (the chart value mirrors `config.terminal.enabled`

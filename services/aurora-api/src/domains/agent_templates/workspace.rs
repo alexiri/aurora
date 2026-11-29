@@ -43,7 +43,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Everything the catalogue reads once per request: the workspace's organization, the active
 /// packages, the organization's app availability and the organization's template switches.
-struct Ctx {
+pub(crate) struct Ctx {
     org: Uuid,
     ws: Uuid,
     snap: Option<Snapshot>,
@@ -108,24 +108,25 @@ impl Ctx {
     }
 }
 
-/// A template's stored content, with the parsed parts the catalogue reads.
-struct Parsed<'a> {
-    content: &'a Value,
-    readme: String,
-    apps: Vec<EntryJson>,
-    refs: Vec<RefJson>,
-    has_helpers: bool,
-    automations: Vec<AutomationBrief>,
+/// A template's stored content, with the parsed parts the catalogue reads (shared with the
+/// C-1112 update offer).
+pub(crate) struct Parsed<'a> {
+    pub(crate) content: &'a Value,
+    pub(crate) readme: String,
+    pub(crate) apps: Vec<EntryJson>,
+    pub(crate) refs: Vec<RefJson>,
+    pub(crate) has_helpers: bool,
+    pub(crate) automations: Vec<AutomationBrief>,
 }
 
 /// One `apps:` entry of the stored content, as the catalogue reads it.
-struct EntryJson {
-    app_ids: Vec<String>,
-    required: bool,
-    why: String,
-    level: Option<String>,
+pub(crate) struct EntryJson {
+    pub(crate) app_ids: Vec<String>,
+    pub(crate) required: bool,
+    pub(crate) why: String,
+    pub(crate) level: Option<String>,
     /// The template's `tools:` split, when the entry has one.
-    tools: Option<(Vec<String>, Vec<String>)>,
+    pub(crate) tools: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl EntryJson {
@@ -168,16 +169,16 @@ impl EntryJson {
 }
 
 /// One skill reference of the stored content, as the resolver reads it (C-1142).
-struct RefJson {
-    kind: &'static str,
-    name: String,
-    required: bool,
-    why: String,
+pub(crate) struct RefJson {
+    pub(crate) kind: &'static str,
+    pub(crate) name: String,
+    pub(crate) required: bool,
+    pub(crate) why: String,
     /// The normalized address of a `library` reference.
-    url: Option<String>,
-    reference: Option<String>,
+    pub(crate) url: Option<String>,
+    pub(crate) reference: Option<String>,
     /// The folder in the repository (the root is `""`).
-    path: String,
+    pub(crate) path: String,
 }
 
 impl RefJson {
@@ -216,7 +217,7 @@ impl RefJson {
 }
 
 impl Parsed<'_> {
-    fn parse(content: &Value) -> Option<Parsed<'_>> {
+    pub(crate) fn parse(content: &Value) -> Option<Parsed<'_>> {
         let meta = content.get("meta")?;
         let apps = meta
             .get("apps")
@@ -256,19 +257,19 @@ impl Parsed<'_> {
 }
 
 /// The C-1142 resolution of one reference.
-struct Resolved {
-    available: bool,
-    unavailable_reason: Option<&'static str>,
+pub(crate) struct Resolved {
+    pub(crate) available: bool,
+    pub(crate) unavailable_reason: Option<&'static str>,
     /// The matched library and the listing commit the content comes from.
-    matched: Option<(LibraryRow, String)>,
+    pub(crate) matched: Option<(LibraryRow, String)>,
     /// The matched skill's directory in the library (the `skill_content` dir).
-    dir: Option<String>,
+    pub(crate) dir: Option<String>,
 }
 
 /// The C-1142 resolver: the candidate libraries of the organization (its own, then the
 /// instance ones, by label), the listing cache's single read per library and the
 /// organization-tier names, queried once per name.
-struct Resolver<'a> {
+pub(crate) struct Resolver<'a> {
     state: &'a AppState,
     org: Uuid,
     ws: Uuid,
@@ -279,33 +280,47 @@ struct Resolver<'a> {
     org_names: BTreeMap<String, bool>,
 }
 
+/// The candidates (C-1142) in matching order: the organization's own libraries, then the
+/// instance ones, each group by label.
+pub(crate) fn candidate_order(rows: Vec<LibraryRow>) -> Vec<LibraryRow> {
+    let (mut own, mut instance): (Vec<LibraryRow>, Vec<LibraryRow>) =
+        rows.into_iter().partition(|l| l.org_id.is_some());
+    own.sort_by(|a, b| a.label.cmp(&b.label));
+    instance.sort_by(|a, b| a.label.cmp(&b.label));
+    own.extend(instance);
+    own
+}
+
+/// The candidate rule (C-1142): same url, same folder, and — when the reference gives a `ref`
+/// — the same one. The first candidate wins.
+pub(crate) fn match_library<'l>(libs: &'l [LibraryRow], r: &RefJson) -> Option<&'l LibraryRow> {
+    let url = r.url.as_deref()?;
+    libs.iter().find(|l| {
+        l.url.as_deref() == Some(url)
+            && l.path == r.path
+            && (r.reference.is_none() || l.reference.as_deref() == r.reference.as_deref())
+    })
+}
+
 impl<'a> Resolver<'a> {
-    /// The candidates (C-1142): the organization's own libraries, then the instance ones,
-    /// each group by label. The `active` filter happens at match time (a paused or failed
-    /// library is `library_unreadable`, not `library_not_added`).
-    async fn new(state: &'a AppState, org: Uuid, ws: Uuid) -> Result<Self, ApiError> {
+    /// The `active` filter happens at match time (a paused or failed library is
+    /// `library_unreadable`, not `library_not_added`).
+    pub(crate) async fn new(state: &'a AppState, org: Uuid, ws: Uuid) -> Result<Self, ApiError> {
         let rows = skill_libraries::service::list_for_org(state, org).await?;
-        let mut own: Vec<LibraryRow> = Vec::new();
-        let mut instance: Vec<LibraryRow> = Vec::new();
-        for l in rows {
-            if l.org_id.is_some() {
-                own.push(l);
-            } else {
-                instance.push(l);
-            }
-        }
-        own.sort_by(|a, b| a.label.cmp(&b.label));
-        instance.sort_by(|a, b| a.label.cmp(&b.label));
-        own.extend(instance);
         Ok(Self {
             state,
             org,
             ws,
             libs_disabled: !state.ops().skills_library.enabled,
-            libs: own,
+            libs: candidate_order(rows),
             listings: HashMap::new(),
             org_names: BTreeMap::new(),
         })
+    }
+
+    /// The candidates this resolver matches against.
+    pub(crate) fn libraries(&self) -> &[LibraryRow] {
+        &self.libs
     }
 
     /// The listing of one library from the C-571 cache; `None` when the read failed (an
@@ -342,7 +357,7 @@ impl<'a> Resolver<'a> {
         Ok(y)
     }
 
-    async fn resolve(&mut self, r: &RefJson) -> Result<Resolved, ApiError> {
+    pub(crate) async fn resolve(&mut self, r: &RefJson) -> Result<Resolved, ApiError> {
         if r.kind == "organization" {
             let ok = self.org_name(&r.name).await?;
             return Ok(Resolved {
@@ -360,26 +375,7 @@ impl<'a> Resolver<'a> {
                 dir: None,
             });
         }
-        let Some(url) = r.url.as_deref() else {
-            return Ok(Resolved {
-                available: false,
-                unavailable_reason: Some("library_not_added"),
-                matched: None,
-                dir: None,
-            });
-        };
-        // The candidate rule: same url, same folder, and — when the reference gives a `ref` —
-        // the same one. The first match wins (org's own before instance ones, then by label).
-        let row = self
-            .libs
-            .iter()
-            .find(|l| {
-                l.url.as_deref() == Some(url)
-                    && l.path == r.path
-                    && (r.reference.is_none() || l.reference.as_deref() == r.reference.as_deref())
-            })
-            .cloned();
-        let Some(row) = row else {
+        let Some(row) = match_library(&self.libs, r).cloned() else {
             return Ok(Resolved {
                 available: false,
                 unavailable_reason: Some("library_not_added"),
@@ -406,9 +402,10 @@ impl<'a> Resolver<'a> {
         match listing.items.iter().find(|i| i.name == r.name) {
             Some(i) if i.valid => {
                 // The agent-tier library budget (C-1142's `over_budget`): the gallery answers
-                // from the listing's byte size; the plan re-checks the loaded content's exact
-                // budget unit.
-                if !skills::library::agent_tier_fits(self.state, i.size as usize) {
+                // from the listing's size (the add's unit; a valid skill always has one); the
+                // plan re-checks the loaded content.
+                let size = i.size.and_then(|s| usize::try_from(s).ok());
+                if !skills::library::agent_tier_fits(self.state, size.unwrap_or(usize::MAX)) {
                     return Ok(Resolved {
                         available: false,
                         unavailable_reason: Some("over_budget"),
@@ -438,6 +435,7 @@ impl<'a> Resolver<'a> {
 async fn build_card(
     ctx: &Ctx,
     t: &repo::TemplateRow,
+    source_name: String,
     version: String,
     parsed: &Parsed<'_>,
     refs: &[SkillRefPlan],
@@ -472,6 +470,7 @@ async fn build_card(
             name: r.name.clone(),
             required: r.required,
             available: r.available,
+            repo: r.repo.clone(),
         })
         .collect();
     TemplateCard {
@@ -480,6 +479,7 @@ async fn build_card(
         summary: t.summary.clone(),
         readme: parsed.readme.clone(),
         version,
+        source_name,
         has_avatar: dto::TemplateContentView::avatar_bytes(parsed.content).is_some(),
         apps,
         skill_refs: card_refs,
@@ -566,7 +566,7 @@ async fn choices(
 }
 
 /// The offered version row of an available template, or 404 `not_found` (C-1110).
-async fn offered(
+pub(crate) async fn offered(
     state: &AppState,
     ctx: &Ctx,
     template_id: &str,
@@ -584,6 +584,99 @@ async fn offered(
     Ok((t, v))
 }
 
+/// (C-1142) The resolved library view of one matched library at one commit (shared by the plan
+/// and the C-1112 offer).
+pub(crate) fn resolved_view(row: &LibraryRow, commit: &str) -> ResolvedLibraryView {
+    ResolvedLibraryView {
+        id: row.id,
+        label: row.label.clone(),
+        scope: if row.org_id.is_some() {
+            "organization"
+        } else {
+            "instance"
+        }
+        .to_owned(),
+        repo: row.repo.clone().unwrap_or_default(),
+        reference: row.reference.clone(),
+        path: row.path.clone(),
+        commit_sha: commit.to_owned(),
+    }
+}
+
+/// (C-1142, amended) The reference's own library address in display form: the C-1123 parser's
+/// `host/path` (no scheme, no trailing `.git`) — the same display normalization
+/// [`ResolvedLibraryView.repo`] uses. `None` for an `organization` reference.
+pub(crate) fn ref_repo(r: &RefJson) -> Option<String> {
+    if r.kind != "library" {
+        return None;
+    }
+    r.url
+        .as_deref()
+        .and_then(|u| aurora_core::git_url::parse(u).ok())
+        .map(|a| a.repo_display)
+}
+
+/// (C-1142) The resolved skill references of a stored content, shared by the plan (C-1110)
+/// and the update offer (C-1112).
+pub(crate) async fn skill_ref_plans(
+    state: &AppState,
+    resolver: &mut Resolver<'_>,
+    refs: &[RefJson],
+) -> Result<Vec<SkillRefPlan>, ApiError> {
+    let mut out = Vec::with_capacity(refs.len());
+    for (index, r) in refs.iter().enumerate() {
+        let mut x = resolver.resolve(r).await?;
+        let (library, content_brief) = match (&x.matched, x.available) {
+            (Some((row, commit)), true) => {
+                let dir = x.dir.clone().unwrap_or_default();
+                match skill_libraries::service::skill_content(state, row, &dir, Some(commit)).await
+                {
+                    // The listing was cached and the content read now fails: the library
+                    // is unreadable, as when the listing itself fails (C-1142). The
+                    // reference degrades; the request does not.
+                    Err(e) => {
+                        tracing::warn!(library = %row.id, code = e.code(), "a referenced library skill could not be read");
+                        x.available = false;
+                        x.unavailable_reason = Some("library_unreadable");
+                        (None, None)
+                    }
+                    Ok(c) if !c.valid => (None, None),
+                    // The loaded content's exact budget unit does not fit the agent tier
+                    // (C-1142's `over_budget`); the listing's estimate had let it through.
+                    Ok(c) if !skills::library::agent_tier_fits(state, c.size) => {
+                        x.available = false;
+                        x.unavailable_reason = Some("over_budget");
+                        (None, None)
+                    }
+                    Ok(c) => {
+                        let view = resolved_view(row, commit);
+                        let brief = SkillContentBrief {
+                            use_it_when: c.description.unwrap_or_default(),
+                            body: c.body.unwrap_or_default(),
+                            files: c.files.iter().map(file_view).collect(),
+                        };
+                        (Some(view), Some(brief))
+                    }
+                }
+            }
+            _ => (None, None),
+        };
+        out.push(SkillRefPlan {
+            index,
+            kind: r.kind.to_owned(),
+            name: r.name.clone(),
+            required: r.required,
+            why: r.why.clone(),
+            available: x.available,
+            unavailable_reason: x.unavailable_reason.map(str::to_owned),
+            repo: ref_repo(r),
+            library,
+            content: content_brief,
+        });
+    }
+    Ok(out)
+}
+
 /// `GET /v1/workspaces/{ws}/agent-templates` (C-1110): the available templates, by name.
 pub async fn list_cards(
     state: &AppState,
@@ -591,14 +684,14 @@ pub async fn list_cards(
     ws: Uuid,
 ) -> Result<TemplateCardList, ApiError> {
     let ctx = Ctx::build(state, caller, ws).await?;
-    let rows = repo::all_templates(&state.pool).await?;
+    let rows = repo::all_templates_with_source(&state.pool).await?;
     let mut resolver = Resolver::new(state, ctx.org, ctx.ws).await?;
     let mut items = Vec::new();
     for t in &rows {
-        if !t.offered || ctx.disabled.contains(&t.template_id) {
+        if !t.template.offered || ctx.disabled.contains(&t.template.template_id) {
             continue;
         }
-        let Some(v) = admin::offered_version(&state.pool, t.id).await? else {
+        let Some(v) = admin::offered_version(&state.pool, t.template.id).await? else {
             continue;
         };
         let Some(content) = v.content.as_ref() else {
@@ -618,11 +711,22 @@ pub async fn list_cards(
                 why: r.why.clone(),
                 available: x.available,
                 unavailable_reason: x.unavailable_reason.map(str::to_owned),
+                repo: ref_repo(r),
                 library: None,
                 content: None,
             });
         }
-        items.push(build_card(&ctx, t, v.version, &parsed, &refs).await);
+        items.push(
+            build_card(
+                &ctx,
+                &t.template,
+                t.source_name.clone(),
+                v.version,
+                &parsed,
+                &refs,
+            )
+            .await,
+        );
     }
     items.sort_by(|a, b| {
         a.name
@@ -645,61 +749,13 @@ pub async fn plan(
     let Some(parsed) = Parsed::parse(content) else {
         return Err(not_found());
     };
+    let source_name = repo::get_source(&state.pool, t.source_id)
+        .await?
+        .map(|s| s.name)
+        .unwrap_or_default();
     let mut resolver = Resolver::new(state, ctx.org, ctx.ws).await?;
-    let mut refs = Vec::with_capacity(parsed.refs.len());
-    for (index, r) in parsed.refs.iter().enumerate() {
-        let mut x = resolver.resolve(r).await?;
-        let (library, content_brief) = match (&x.matched, x.available) {
-            (Some((row, commit)), true) => {
-                let dir = x.dir.clone().unwrap_or_default();
-                let c =
-                    skill_libraries::service::skill_content(state, row, &dir, Some(commit)).await?;
-                if !c.valid {
-                    (None, None)
-                } else if !skills::library::agent_tier_fits(state, c.size) {
-                    // The loaded content's exact budget unit does not fit the agent tier
-                    // (C-1142's `over_budget`); the listing's estimate had let it through.
-                    x.available = false;
-                    x.unavailable_reason = Some("over_budget");
-                    (None, None)
-                } else {
-                    let view = ResolvedLibraryView {
-                        id: row.id,
-                        label: row.label.clone(),
-                        scope: if row.org_id.is_some() {
-                            "organization"
-                        } else {
-                            "instance"
-                        }
-                        .to_owned(),
-                        repo: row.repo.clone().unwrap_or_default(),
-                        reference: row.reference.clone(),
-                        path: row.path.clone(),
-                        commit_sha: commit.clone(),
-                    };
-                    let brief = SkillContentBrief {
-                        use_it_when: c.description.unwrap_or_default(),
-                        body: c.body.unwrap_or_default(),
-                        files: c.files.iter().map(file_view).collect(),
-                    };
-                    (Some(view), Some(brief))
-                }
-            }
-            _ => (None, None),
-        };
-        refs.push(SkillRefPlan {
-            index,
-            kind: r.kind.to_owned(),
-            name: r.name.clone(),
-            required: r.required,
-            why: r.why.clone(),
-            available: x.available,
-            unavailable_reason: x.unavailable_reason.map(str::to_owned),
-            library,
-            content: content_brief,
-        });
-    }
-    let card = build_card(&ctx, &t, v.version.clone(), &parsed, &refs).await;
+    let refs = skill_ref_plans(state, &mut resolver, &parsed.refs).await?;
+    let card = build_card(&ctx, &t, source_name, v.version.clone(), &parsed, &refs).await;
     // One accounts read for the whole plan (C-504's `give_access` flags included); the
     // choices filter it per app.
     let all_accounts = if parsed.apps.is_empty() {
@@ -734,6 +790,7 @@ pub async fn plan(
         summary: card.summary,
         readme: card.readme,
         version: card.version,
+        source_name: card.source_name,
         has_avatar: card.has_avatar,
         apps: card.apps,
         has_helpers: card.has_helpers,

@@ -79,6 +79,9 @@ Rules:
   `template.yaml`.** Everything else — the repository README, `docs/`, CI
   files — is ignored. At most 100 templates per source
   (`TEMPLATES_PER_SOURCE_MAX`).
+- **A `.github` folder is never template content.** At any depth — in the
+  source repository or inside a template directory — Aurora skips it:
+  not listed, not counted against the template limits, never an error.
 - **No zip is ever kept in the repository.** Packages are CI artifacts,
   published at the URL the manifest names.
 - Directory names are template ids: lowercase words joined by dashes
@@ -167,7 +170,7 @@ service-monitor/
     on-call-notes.md   # optional starting memory; front matter key + optional locked
   skills/
     triage-alert/
-      SKILL.md         # front matter name + use-it-when; then the body
+      SKILL.md         # front matter name + use-it-when (+ optional title); then the body
       severity.py      # the skill's own files
   helpers/
     alert-summary.sh   # copied byte for byte; projected read-only at .aurora/helpers/
@@ -179,8 +182,10 @@ service-monitor/
 
 Size caps: a packed template is at most 5 MiB; unpacked at most 8 MiB and 200
 files; per-file and per-kind caps are in `02 §Limits`. Names are relative and
-`/`-separated, `[A-Za-z0-9._/-]`, at most 6 segments below the root; `..`,
-hidden segments, symlinks and submodules are refused. Files outside the
+`/`-separated, `[A-Za-z0-9._/-]`, at most 6 segments and 255 characters below
+the root (the template's own directory counts toward neither, in a zip as in
+the repository); `..`, hidden segments, symlinks and submodules are refused
+(a `.github` folder is skipped, as above). Files outside the
 expected names are refused (`template_file_unexpected`), except
 `CHANGELOG.md`, which is allowed but not part of the content.
 
@@ -211,7 +216,7 @@ Strict YAML: unknown keys are refused. Field by field:
 ```yaml
 format: 1                     # integer; any other value: template_format_unsupported
 id: service-monitor           # [a-z0-9]+(-[a-z0-9]+)*, ≤ 64; equals the directory name
-version: 1.0.0                # semver, no build metadata
+version: 1.0.0                # semver, no build metadata, no leading zeros (not 1.02.0 or rc.01)
 name: Service monitor         # 1..80 characters
 summary: Watches dashboards and opens tickets.   # 1..280 characters
 min_core: 6.0.0               # optional: the oldest Aurora release this version needs
@@ -226,7 +231,8 @@ inputs:                       # at most 10
                                   # compiled with a 64 KiB size limit, whole-value match
     max_length: 20            # text only, 1..200, default 100
     options: [Low, High]      # choice only: 1..20 distinct options, each 1..80
-    default: OPS              # optional; must satisfy the rules above
+    default: OPS              # optional; must satisfy the rules above; used when the person
+                              # gives no value (the field starts filled with it)
 apps:                         # at most 10; each names the app and a suggested level
   - app: grafana              # exactly one of app / any_of
     required: true            # default true
@@ -286,12 +292,18 @@ once across all of them:
 - **Its own skills**, `skills/<name>/SKILL.md` plus that skill's other files
   (at most 25 skills): front matter `name` (equal to the directory name, the
   skill-name rules of `10 §Skills`, never `aurora-*`) and `use-it-when` (one
-  line — this becomes the skill's description, so make it a clear sentence);
-  then the body. The library's file rules apply: 64 KiB per file, at most 50
+  line — this becomes the skill's description, so make it a clear sentence),
+  and optionally `title` (the name people see, one line of at most 80
+  characters; without it the folder name is shown). An update keeps a name the
+  person gave the skill and takes the template's only when the skill has none.
+  Then the body. The library's file rules apply: 160 KiB per file, at most 50
   files per skill, depth ≤ 4.
 - **Library references** (`library:` in `template.yaml`): a git address (the
   same rules as the skill library's — a page URL is accepted and normalized),
-  a skill name, optional `ref` and `path`. The skill is added through the
+  a skill name, optional `ref` and `path`. A `ref` (typed, or taken from a page
+  URL) follows the skill library's grammar: `[A-Za-z0-9._/-]`, at most 200
+  characters, no leading `-` or `/`, no trailing `/`, no `..`, no empty or `.`
+  segment. The skill is added through the
   library's ordinary add path: pinned to a commit, read-only, updated by its
   library, removable. **A template never creates or edits a library.**
 - **Organization references** (`organization: <name>`): a skill expected to
@@ -319,7 +331,11 @@ person.
 
 **The executable-text rule:** a file with the executable bit — in `helpers/`
 or in a skill — must be valid UTF-8 without a NUL byte, so the admin can read
-everything that will run. Files without the executable bit may be binary.
+everything that will run. Every **helper file** must be text, executable or
+not (owner decision 2026-11-24): the home sync carries UTF-8 text only, so a
+non-text helper would be stored but silently never installed. A skill's
+non-executable data files may be binary, at most 145 917 bytes each
+(`SKILL_BINARY_FILE_MAX`: they reach the agent as base64 in one sync entry).
 
 ### What is refused, and why
 
@@ -348,12 +364,15 @@ Two jobs:
 
 - **`check`** — runs on every pull request and every push, with
   `permissions: contents: read` and no secret: checkout; install the `aurora`
-  CLI at a pinned version; `aurora template check .`.
+  CLI at a pinned version, running it only when its sha256 is the one pinned in
+  the workflow (`AURORA_CLI_SHA256`, from the release's `.sha256`);
+  `aurora template check .`.
 - **`publish`** — runs only on push to the default branch, `needs: check`,
   with `permissions: contents: write` and
   `concurrency: { group: aurora-templates-publish, cancel-in-progress: false }`
-  (two merges racing must not race in the publish job). For each
-  `{ id, version, dir }` of `aurora template list . --json`:
+  (two merges racing must not race in the publish job). A failing
+  `aurora template list . --json` fails the job. For each
+  `{ id, version, dir }` it prints:
   1. Pack: `aurora template pack <dir> -o dist/<id>-<version>.zip`.
   2. If the release `<id>-v<version>` already exists, download that release's
      `<id>-<version>.zip` and compare with `cmp`. When they differ the job
@@ -399,18 +418,34 @@ optional ref, folder, optional read-only token, check interval). Then, per
 check (default daily, minimum every 6 hours):
 
 1. Aurora reads the head of the tracked ref. If nothing changed since the last
-   check and no version is waiting for its package, it stops.
-2. It reads `aurora-templates.yaml` and every `<dir>/template.yaml`: new
-   templates are listed, broken ones are flagged for the admin, and a head
-   `version` newer than every stored version becomes a **candidate**.
+   check and no version is waiting for its package, it stops. A check that
+   could not store something it read (the problem `template_not_stored`) does
+   not count the head as read, so the next check reads it again.
+2. It reads `aurora-templates.yaml` and every `<dir>/template.yaml` in the
+   source's folder: new templates are listed, broken ones are flagged for the
+   admin, and a head `version` newer than every stored version becomes a
+   **candidate**.
 3. For each candidate it downloads the package from the rendered
-   `packages.url` (https, at most 3 redirects, streamed under the size cap,
-   30 s timeout). A missing or failing package is retried for up to 24 hours
-   (first retry after about 15 minutes) and then the version is marked
-   invalid for good.
-4. A downloaded package is unpacked, validated, and compared with the source
-   tree at that commit: both must have the same `content_sha256`. On a match
-   the version goes to **pending approval** with its full parsed content.
+   `packages.url` (https, at most 3 redirects, relative or absolute, streamed
+   under the size cap, 30 s timeout). A missing or failing package is retried
+   (first retry after about 15 minutes) until 24 hours after the version was
+   first seen. If the last failure was one that can pass by itself (the
+   download failed, the repository could not be read, or Aurora could not
+   re-encode the avatar), it is retried for 48 hours instead; a package that
+   is not there (404 or 410) gets 24. Then the version is marked invalid for
+   good.
+4. A downloaded package is unpacked, validated, and compared with the template
+   directory (`<folder>/<dir>`) at that commit: both must have the same
+   content hash, the one `aurora template pack` prints after `content:`. On a
+   match the version goes to **pending approval** with its full parsed
+   content. Aurora stores the avatar re-encoded as a 256×256 PNG, and the
+   hash an approval is bound to (`content_sha256`) is that of the **stored**
+   content. So for a template **with an avatar** it differs from `pack`'s
+   `content:` line; without one the two are equal. The dashboard's review page
+   shows the commit and neither hash. To match a reviewed version to a CI run,
+   compare the commit, or the package's hash: `pack`'s `sha256:` is the
+   `archive_sha256` of the version in the admin API (which also carries
+   `content_sha256`).
 5. An admin reviews — everything the agent would be told or given, in full —
    and approves or rejects. Only an approved version is offered.
 
@@ -428,7 +463,12 @@ and existing agents are untouched by a waiting, rejected or invalid version.
   instructions, each skill, helpers, automations. The person chooses which
   parts to apply. **Memories are never offered again** (they are the agent's
   own after creation), and apps a new version adds are listed with a link to
-  give access.
+  give access. (FIX-251, D-488) The people who can apply the update are told
+  when a version becomes the offered one — one in-app notice per workspace and
+  version, plus e-mail and push by preference — and an edited part is offered
+  as a three-way merge, not all-or-nothing: a clean merge applies the new
+  change around the person's edit, a conflict is resolved hunk by hunk (Keep
+  mine, Take the new one, or the person's own text).
 - **Library skills update themselves**: a referenced library skill is pinned
   to a commit but refreshed and proposed by its library, like any library
   skill. Its content is not part of the template's approval — it is trusted
@@ -441,11 +481,29 @@ and existing agents are untouched by a waiting, rejected or invalid version.
 
 The easy way to start a template: on an agent you like, use the dashboard's
 **Save as template**. It exports the agent in exactly this format — a zip
-rooted at `<id>/` with a `template.yaml` added. Unzip it into your repository
+rooted at `<id>/` with a `template.yaml` added; the agent's avatar, when it has one, is
+written as `avatar.png`. Unzip it into your repository
 as `<id>/`, adjust `template.yaml` (id, version, inputs, apps), write the
 README, and push. The CI's `check` then tells you what is missing.
 
+The dialog asks what the file is for before it saves: the name, the id (it
+follows the name until edited; it is also the zip's root directory), the
+version (a fresh template starts at 1.0.0), a one-line summary and the
+README's **What it's for** text from an outline, plus one **Why it's needed**
+line per app. Library skills are written as references to their library,
+never copies; memories are unticked by default. **Save** refuses one problem
+per sentence and only downloads `<id>-<version>.zip` — nothing is published.
+To publish: unzip the file into your repository folder as `<id>/`, raise
+nothing (the version is already 1.0.0), open a pull request and merge; the
+CI's `check` then tells you what is missing.
+
 ## The CLI
+
+Get the binary from the Aurora repository's releases: the tag `cli-v<version>`
+carries `aurora-linux-x86_64` (built on Ubuntu 24.04, x86-64) and its
+`.sha256`. The release is created by Aurora's CI when a `cli-v<version>` tag
+is pushed, after every check has passed; the tag must equal the workspace
+version. Pin the version in your CI (the reference workflow does).
 
 `aurora template` needs no server and no login:
 

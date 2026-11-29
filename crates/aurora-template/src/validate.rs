@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use aurora_core::limits::{
     self, AVATAR_MAX, LIBRARY_FILE_MAX, MEMORY_CONTENT_MAX, SKILL_BODY_MAX, SKILL_DESCRIPTION_MAX,
+    SKILL_TITLE_MAX,
 };
 
 use crate::meta::{self, parse_meta_str};
@@ -91,6 +92,38 @@ pub(crate) fn rel_path_problem(rel: &str) -> Option<TemplateProblem> {
     None
 }
 
+/// The one path rule of both forms (C-1104): `path` is `<root>/<below>`, and the grammar
+/// ([`rel_path_problem`]) is about the part below the root, never the root's own segment or
+/// length. `Ok(Some(below))` is a content file.
+///
+/// With `skip_github` (the zip form), a name with a `.github` segment below the root is
+/// `Ok(None)`: not content, whatever else its names look like, as the git reader and the CLI
+/// skip it. A name that climbs or has an empty segment is never skipped: the grammar refuses
+/// it.
+pub(crate) fn path_below_root<'a>(
+    root: &str,
+    path: &'a str,
+    skip_github: bool,
+) -> Result<Option<&'a str>, TemplateProblem> {
+    let Some(below) = path.strip_prefix(root).and_then(|r| r.strip_prefix('/')) else {
+        return Err(TemplateProblem::new(
+            ProblemCode::TemplateDirName,
+            path,
+            "every file must be under the template's own directory",
+        ));
+    };
+    if skip_github
+        && aurora_core::meta_paths::has_github_segment(below)
+        && !below.split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return Ok(None);
+    }
+    match rel_path_problem(below) {
+        Some(p) => Err(p),
+        None => Ok(Some(below)),
+    }
+}
+
 /// The only git/zip modes accepted: a regular file, executable or not (C-1141).
 pub(crate) fn mode_problem(path: &str, mode: u32) -> Option<TemplateProblem> {
     match mode {
@@ -121,23 +154,15 @@ pub(crate) fn read_files(
     let mut total = 0usize;
     let mut structural = Vec::new();
     for f in files {
-        let rest = f
-            .path
-            .strip_prefix(root_name)
-            .and_then(|r| r.strip_prefix('/'));
-        let Some(rel) = rest else {
-            structural.push(TemplateProblem::new(
-                ProblemCode::TemplateDirName,
-                &f.path,
-                "every file must be under the template's own directory",
-            ));
-            continue;
-        };
-        if let Some(p) = mode_problem(&f.path, f.mode) {
+        // No `.github` skip here: the callers (the zip reader, the git reader, the CLI walk)
+        // leave those folders out before this, so one that arrives is a hidden segment like any
+        // other. A template folder that sits under the repository's own `.github` carries that
+        // prefix in the root name, never below it — its files are checked as any other.
+        if let Err(p) = path_below_root(root_name, &f.path, false) {
             structural.push(p);
             continue;
         }
-        if let Some(p) = rel_path_problem(rel) {
+        if let Some(p) = mode_problem(&f.path, f.mode) {
             structural.push(p);
             continue;
         }
@@ -158,7 +183,10 @@ pub(crate) fn read_files(
             break;
         }
     }
-    if files.len() > limits::TEMPLATE_FILES_MAX {
+    // Files whose path the grammar refused were pushed to `structural` and are not content, so
+    // they are not counted toward the file cap either.
+    let content_files = files.len();
+    if content_files > limits::TEMPLATE_FILES_MAX {
         structural.push(TemplateProblem::new(
             ProblemCode::TemplateTooLarge,
             root_name,
@@ -650,10 +678,18 @@ fn parse_skills(
         }
         let mut skill = TemplateSkill {
             name: name.clone(),
+            title: None,
             use_it_when: String::new(),
             body: String::new(),
             files: Vec::new(),
         };
+        if let Some((file, below)) = file_folder_clash(files.iter().map(|(rel, _)| rel.as_str())) {
+            problems.push(TemplateProblem::new(
+                ProblemCode::TemplateSkillInvalid,
+                &at,
+                clash_message(file, below),
+            ));
+        }
         let mut has_skill_md = false;
         for (file_rel, f) in files {
             if file_rel == "SKILL.md" {
@@ -675,6 +711,21 @@ fn parse_skills(
                     ProblemCode::TemplateSkillInvalid,
                     &f.path,
                     format!("a skill file is larger than {} bytes", LIBRARY_FILE_MAX),
+                ));
+                continue;
+            }
+            // A file that isn't UTF-8 reaches the agent as base64, in one sync entry.
+            if f.bytes.len() > limits::SKILL_BINARY_FILE_MAX
+                && std::str::from_utf8(&f.bytes).is_err()
+            {
+                problems.push(TemplateProblem::new(
+                    ProblemCode::TemplateSkillInvalid,
+                    &f.path,
+                    format!(
+                        "this file isn't text, so it is sent to the agent as base64: it may be \
+                         at most {} bytes",
+                        limits::SKILL_BINARY_FILE_MAX
+                    ),
                 ));
                 continue;
             }
@@ -739,10 +790,33 @@ fn parse_skill_md(
             "the front-matter name must equal the directory name",
         )),
     }
+    // The optional display name: one line of plain text; absent or blank is none.
+    if let Some(t) = value.get("title") {
+        let title = t.as_str().map(clean_text);
+        match title.as_deref().map(str::trim) {
+            Some(t) if t.chars().any(char::is_control) || t.chars().count() > SKILL_TITLE_MAX => {
+                problems.push(TemplateProblem::new(
+                    ProblemCode::TemplateSkillInvalid,
+                    format!("{}#/title", f.path),
+                    format!("title is one line of at most {SKILL_TITLE_MAX} characters"),
+                ));
+            }
+            Some(t) => skill.title = (!t.is_empty()).then(|| t.to_owned()),
+            None => problems.push(TemplateProblem::new(
+                ProblemCode::TemplateSkillInvalid,
+                format!("{}#/title", f.path),
+                format!("title is one line of at most {SKILL_TITLE_MAX} characters"),
+            )),
+        }
+    }
     match value.get("use-it-when").and_then(serde_yaml::Value::as_str) {
         Some(w) => {
             let w = clean_text(w);
-            if w.contains('\n') || w.trim().is_empty() {
+            // One line, like the skill service's description rule: `\r` survives
+            // `clean_text` (a control character that is whitespace is kept), so it is
+            // refused explicitly — the stored description must never differ from the
+            // rendered text (it is hashed at create).
+            if w.contains(['\n', '\r']) || w.trim().is_empty() {
                 problems.push(TemplateProblem::new(
                     ProblemCode::TemplateSkillInvalid,
                     format!("{}#/use-it-when", f.path),
@@ -775,7 +849,37 @@ fn parse_skill_md(
     skill.body = body;
 }
 
-/// `helpers/<path>`: byte-for-byte files, capped and shallow (C-1141; projected by C-1143).
+/// `helpers/<below>`: the C-1141 helper path rules a stored helper file's path must satisfy
+/// (C-1143 stores the path below `helpers/` and projects it at `.aurora/helpers/<below>`).
+/// The shared path grammar below the root (`rel_path_problem`: no `..`, no hidden segment, no
+/// empty segment, `[A-Za-z0-9._/-]`, at most 6 segments) plus the helpers' own depth cap of 4
+/// segments. The API's helper writer and the supervisor's managed root both call this (P6-TPL-6);
+/// it is never re-implemented elsewhere.
+pub fn helper_path_ok(below_helpers: &str) -> bool {
+    below_helpers.split('/').count() <= 4 && rel_path_problem(below_helpers).is_none()
+}
+
+/// The first pair among `paths` where one is a file and also a folder of the other (`run` and
+/// `run/x.sh`): `(file, the path below it)`. No filesystem can hold both. The validator and the
+/// API's helper writer both call this.
+pub fn file_folder_clash<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Option<(&'a str, &'a str)> {
+    let all: BTreeSet<&str> = paths.into_iter().collect();
+    all.iter().find_map(|below| {
+        below
+            .match_indices('/')
+            .find_map(|(i, _)| all.get(&below[..i]).map(|file| (*file, *below)))
+    })
+}
+
+fn clash_message(file: &str, below: &str) -> String {
+    format!("`{file}` and `{below}` cannot both exist: one path is a file and a folder")
+}
+
+/// `helpers/<path>`: text-only files (owner decision 2026-11-24: the home sync carries UTF-8
+/// text only, so anything else is `template_helper_invalid`), capped and shallow (C-1141;
+/// projected by C-1143).
 fn parse_helpers(
     raw: Vec<(String, &TreeFile)>,
     problems: &mut Vec<TemplateProblem>,
@@ -790,11 +894,20 @@ fn parse_helpers(
             ),
         ));
     }
+    if let Some((file, below)) =
+        file_folder_clash(raw.iter().map(|(rel, _)| &rel["helpers/".len()..]))
+    {
+        problems.push(TemplateProblem::new(
+            ProblemCode::TemplateHelperInvalid,
+            "helpers/",
+            clash_message(file, below),
+        ));
+    }
     let mut total = 0usize;
     let mut out = Vec::new();
     for (rel, f) in raw {
         let below = &rel["helpers/".len()..];
-        if below.split('/').count() > 4 {
+        if !helper_path_ok(below) {
             problems.push(TemplateProblem::new(
                 ProblemCode::TemplateHelperInvalid,
                 &f.path,
@@ -825,11 +938,11 @@ fn parse_helpers(
             ));
             break;
         }
-        if f.mode == 0o100755 && !skill_rules::is_text(&f.bytes) {
+        if !skill_rules::is_text(&f.bytes) {
             problems.push(TemplateProblem::new(
-                ProblemCode::TemplateExecutableBinary,
+                ProblemCode::TemplateHelperInvalid,
                 &f.path,
-                "an executable file must be text: the admin reads everything that will run",
+                "a helper file must be UTF-8 text without NUL: the home sync carries text only",
             ));
         }
         out.push(TemplateFile {
@@ -1123,72 +1236,7 @@ fn parse_avatar(
 pub(crate) mod tests {
     use super::*;
     use crate::problem::ProblemCode;
-
-    /// A full valid template used by the render and hash tests too.
-    pub(crate) fn sample_files() -> Vec<TreeFile> {
-        vec![
-            file("service-monitor/template.yaml", TEMPLATE_YAML),
-            file("service-monitor/agent.yaml", AGENT_YAML),
-            file(
-                "service-monitor/instructions.md",
-                "Watch {input.jira_project} tickets and the morning board.\n",
-            ),
-            file(
-                "service-monitor/README.md",
-                "# Service monitor\nFor the service desk.\n",
-            ),
-            file(
-                "service-monitor/memory/service-notes.md",
-                "---\nkey: service-notes\nupdated: 2026-01-01\nlocked: true\n---\n{input.jira_project} is the desk's project.\n",
-            ),
-            file(
-                "service-monitor/skills/what-is-on/SKILL.md",
-                "---\nname: what-is-on\nuse-it-when: The person asks about {input.jira_project}.\n---\nLook at {input.jira_project}.\n",
-            ),
-            exec(
-                "service-monitor/skills/what-is-on/run.sh",
-                "#!/bin/sh\necho run\n",
-            ),
-            file(
-                "service-monitor/helpers/alert-summary.sh",
-                "#!/bin/sh\necho summary\n",
-            ),
-            file(
-                "service-monitor/automations/morning-check.yaml",
-                "kind: schedule\nname: Morning check\nprompt: Check the {input.jira_project} dashboards.\ncadence:\n  cron: \"0 8 * * 1-5\"\nenabled: true\n",
-            ),
-            file(
-                "service-monitor/automations/escalate.yaml",
-                "kind: webhook\nname: Escalate\ninstructions: Page the on-call for {input.jira_project}.\nverification: signed\n",
-            ),
-        ]
-    }
-
-    pub(crate) const TEMPLATE_YAML: &str = "format: 1\nid: service-monitor\nversion: 1.0.0\nname: Service monitor\nsummary: Watches dashboards and tickets.\ninputs:\n  - id: jira_project\n    label: Jira project key\n    pattern: \"^[A-Z][A-Z0-9]+$\"\n";
-
-    pub(crate) const AGENT_YAML: &str =
-        "format: 1\nname: Monitor\npurpose: monitor\nmodel: default\nmay_message_first: false\n";
-
-    fn file(path: &str, text: &str) -> TreeFile {
-        TreeFile {
-            path: path.to_owned(),
-            bytes: text.as_bytes().to_vec(),
-            mode: 0o100644,
-        }
-    }
-
-    fn exec(path: &str, text: &str) -> TreeFile {
-        TreeFile {
-            path: path.to_owned(),
-            bytes: text.as_bytes().to_vec(),
-            mode: 0o100755,
-        }
-    }
-
-    /// The parsed content of [`sample_files`]; the render test reads its fields.
-    pub(crate) fn sample_content() -> TemplateContent {
-        read_tree("service-monitor", &sample_files()).unwrap()
-    }
+    use crate::test_fixtures::{TEMPLATE_YAML, exec, file, sample_files};
 
     #[test]
     fn sample_is_valid() {
@@ -1205,6 +1253,39 @@ pub(crate) mod tests {
         assert_eq!(c.helpers.len(), 1);
         assert_eq!(c.automations.len(), 2);
         assert!(c.avatar.is_none());
+    }
+
+    #[test]
+    fn the_github_skip_tests_the_path_relative_to_the_template_folder() {
+        // A template folder that lives under the repository's own `.github` has that prefix in
+        // the root name, not in the paths below it: the template's own files are all seen (no
+        // "required" refusals), and the root name itself is refused by its own check.
+        let files: Vec<TreeFile> = sample_files()
+            .into_iter()
+            .map(|f| TreeFile {
+                path: format!(".github/templates/{}", f.path),
+                bytes: f.bytes,
+                mode: f.mode,
+            })
+            .collect();
+        let err = read_tree(".github/templates/service-monitor", &files).unwrap_err();
+        assert!(
+            !err.iter().any(|p| p.message.contains("is required")),
+            "{err:?}"
+        );
+        assert!(
+            err.iter().any(|p| p.code == ProblemCode::TemplateDirName),
+            "{err:?}"
+        );
+        // A `.github` folder inside the template is a hidden segment: the grammar refuses it, it
+        // is not silently skipped.
+        let mut files = sample_files();
+        files.push(file("service-monitor/.github/workflows/ci.yml", "x"));
+        let err = read_tree("service-monitor", &files).unwrap_err();
+        assert!(
+            err.iter().any(|p| p.message.contains("hidden segment")),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -1332,6 +1413,29 @@ pub(crate) mod tests {
         );
     }
 
+    /// FIX-292: a skill's binary file is sent to the agent as base64 in one sync entry.
+    #[test]
+    fn fix292_a_skill_binary_too_big_to_carry_is_refused() {
+        let with = |len: usize| {
+            let mut files = sample_files();
+            files.push(TreeFile {
+                path: "service-monitor/skills/what-is-on/data.bin".to_owned(),
+                bytes: vec![0xff; len],
+                mode: 0o100644,
+            });
+            read_tree("service-monitor", &files)
+        };
+        assert!(with(145_917).is_ok());
+        let err = with(145_918).unwrap_err();
+        assert!(
+            err.iter()
+                .any(|p| p.code == ProblemCode::TemplateSkillInvalid
+                    && p.path.ends_with("data.bin")
+                    && p.message.contains("base64")),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn skill_rules_enforced() {
         let mut files = sample_files();
@@ -1372,6 +1476,66 @@ pub(crate) mod tests {
         assert!(read_tree("service-monitor", &files).is_ok());
     }
 
+    /// (C-1173) `title` is optional: read when set, refused when it is no short single line,
+    /// and a template without one hashes as it did before titles existed.
+    #[test]
+    fn a_skill_title_is_optional_and_one_short_line() {
+        let with = |front: &str| {
+            let mut files = sample_files();
+            files[5] = file(
+                "service-monitor/skills/what-is-on/SKILL.md",
+                &format!("---\nname: what-is-on\n{front}use-it-when: x\n---\nbody\n"),
+            );
+            read_tree("service-monitor", &files)
+        };
+        let title = |front: &str| with(front).unwrap().skills[0].title.clone();
+        assert_eq!(title(""), None);
+        assert_eq!(title("title: \"  \"\n"), None);
+        assert_eq!(
+            title("title: \"  What is on  \"\n").as_deref(),
+            Some("What is on")
+        );
+        let plain = crate::hash::content_sha256(&with("").unwrap());
+        assert_eq!(
+            plain,
+            crate::hash::content_sha256(&with("title: \"\"\n").unwrap())
+        );
+        assert_ne!(
+            plain,
+            crate::hash::content_sha256(&with("title: What is on\n").unwrap())
+        );
+        let long = format!("title: {}\n", "x".repeat(81));
+        for bad in [long.as_str(), "title: \"one\\ntwo\"\n", "title: [a]\n"] {
+            let err = with(bad).unwrap_err();
+            assert!(
+                err.iter().any(|p| p.path.ends_with("SKILL.md#/title")),
+                "{bad}: {err:?}"
+            );
+        }
+    }
+
+    /// The skill service stores a description only as a single line (it rejects `\r` and
+    /// `\n`); the validator refuses the same at template time, so the stored use-it-when
+    /// never differs from the rendered text (it is hashed at create). A bare `\r` survives
+    /// `clean_text` (a control character that is whitespace is kept) and is refused too.
+    #[test]
+    fn skill_description_is_a_single_line() {
+        for bad in ["\"one\\rtwo\"", "\"one\\r\\ntwo\"", "\"one\\r\""] {
+            let mut files = sample_files();
+            files[5] = file(
+                "service-monitor/skills/what-is-on/SKILL.md",
+                &format!("---\nname: what-is-on\nuse-it-when: {bad}\n---\nbody\n"),
+            );
+            let err = read_tree("service-monitor", &files).unwrap_err();
+            assert!(
+                err.iter()
+                    .any(|p| p.code == ProblemCode::TemplateSkillInvalid
+                        && p.path.contains("#/use-it-when")),
+                "{bad}: {err:?}"
+            );
+        }
+    }
+
     #[test]
     fn helper_rules() {
         let mut files = sample_files();
@@ -1397,6 +1561,76 @@ pub(crate) mod tests {
                 .any(|p| p.code == ProblemCode::TemplateHelperInvalid
                     && p.message.contains("larger"))
         );
+        // Owner decision 2026-11-24: every helper file is text, executable or not — the home
+        // sync carries UTF-8 text only. A binary helper is refused with the file's path.
+        for (path, mode) in [
+            ("service-monitor/helpers/blob.bin", 0o100644),
+            ("service-monitor/helpers/nul.sh", 0o100755),
+        ] {
+            let mut files = sample_files();
+            files.push(TreeFile {
+                path: path.to_owned(),
+                bytes: if path.ends_with("nul.sh") {
+                    b"#!/bin/sh\necho \0x\n".to_vec()
+                } else {
+                    vec![0xff, 0x00, 0xfe]
+                },
+                mode,
+            });
+            let err = read_tree("service-monitor", &files).unwrap_err();
+            assert!(
+                err.iter()
+                    .any(|p| p.code == ProblemCode::TemplateHelperInvalid
+                        && p.path == path
+                        && p.message.contains("UTF-8")),
+                "{path}: {err:?}"
+            );
+        }
+        // A non-executable binary SKILL file is still fine (the rule changed for helpers only).
+        let mut files = sample_files();
+        files.push(TreeFile {
+            path: "service-monitor/skills/what-is-on/data.bin".to_owned(),
+            bytes: vec![0xff, 0x00, 0xfe],
+            mode: 0o100644,
+        });
+        assert!(read_tree("service-monitor", &files).is_ok());
+    }
+
+    /// A path that is a file and also a folder of another path is refused, for helpers and for
+    /// a skill's files.
+    #[test]
+    fn a_file_that_is_also_a_folder_is_refused() {
+        for (dir, code) in [
+            ("helpers", ProblemCode::TemplateHelperInvalid),
+            ("skills/what-is-on", ProblemCode::TemplateSkillInvalid),
+        ] {
+            let mut files = sample_files();
+            // `run.md` sorts between `run` and `run/x.sh`: neighbours alone are not enough.
+            for below in ["run", "run.md", "run/x.sh"] {
+                files.push(file(&format!("service-monitor/{dir}/{below}"), "x\n"));
+            }
+            let err = read_tree("service-monitor", &files).unwrap_err();
+            assert!(
+                err.iter().any(|p| p.code == code
+                    && p.message.contains("`run`")
+                    && p.message.contains("`run/x.sh`")),
+                "{dir}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn helper_path_rules_below_root() {
+        // The path check the API writer and the supervisor's managed root both call.
+        assert!(helper_path_ok("alert-summary.sh"));
+        assert!(helper_path_ok("bin/tools/render.sh"));
+        assert!(helper_path_ok("a/b/c/d"));
+        assert!(!helper_path_ok("a/b/c/d/e"));
+        assert!(!helper_path_ok(""));
+        assert!(!helper_path_ok("../escape"));
+        assert!(!helper_path_ok(".hidden"));
+        assert!(!helper_path_ok("sp ace.sh"));
+        assert!(!helper_path_ok("a//b"));
     }
 
     #[test]

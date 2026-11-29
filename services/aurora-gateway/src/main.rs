@@ -230,11 +230,7 @@ async fn serve(
         aurora_gateway::summarize_client::HttpSummarizer::new(&hookhost_url, &hook_bearer)
             .with_key_id(&hook_key_id),
     );
-    let tokens = Arc::new(
-        aurora_gateway::refresh::TokenManager::try_new(pool.clone(), vault.clone(), Some(minter))?
-            .with_health(health.clone()),
-    );
-    let plaintext = Arc::new(PlaintextCache::new(vault).with_health(health.clone()));
+    let plaintext = Arc::new(PlaintextCache::new(vault.clone()).with_health(health.clone()));
     hub.register(plaintext.clone());
     let reqlog = RequestLog::new(Arc::new(DbWriter(pool.clone())));
     reqlog.set_health(health.clone());
@@ -353,6 +349,24 @@ async fn serve(
     // implicit allowance is installed with the settings (`apply_limits_on_change`), which also
     // rebuilds it on every `llm` or `limits` reload.
     let guard = Arc::new(Guard::new(&cfg.gateway.allowed_private, own)?);
+    guard.set_refused_ranges(aurora_core::ranges::RefusedRanges::parse(
+        &cfg.gateway.self_hosted_refused_ranges,
+    )?);
+    // (FIX-290) The other services of Aurora this gateway knows of: a self-hosted app's own
+    // allowance never opens their addresses. In a cluster the Kubernetes API is one of them.
+    let kubernetes = std::env::var("KUBERNETES_SERVICE_HOST").unwrap_or_default();
+    guard.set_own_services(aurora_config::own_service_hosts(
+        [
+            Some(cfg.gateway.hookhost_url.as_str()),
+            cfg.gateway.egress_proxy.as_deref(),
+            Some(db.get_host()).filter(|h| !h.starts_with('/')),
+            Some(kubernetes.as_str()),
+        ]
+        .into_iter()
+        .flatten(),
+        &cfg.secrets,
+        &cfg.counters,
+    ));
     let extra_ca_pem = match &cfg.tls.extra_ca_bundle {
         Some(p) => Some(std::fs::read(p)?),
         None => None,
@@ -373,6 +387,26 @@ async fn serve(
         llm.overrides().clone(),
     ));
     hub.register(llm_mint.clone());
+    // (FIX-295, SEC-172) Token refreshes: their own guarded upstream, with the same destination
+    // guard, egress proxy and extra CAs as agent requests.
+    let tokens = Arc::new(
+        aurora_gateway::refresh::TokenManager::new(
+            pool.clone(),
+            vault,
+            Some(minter),
+            Arc::new(aurora_gateway::upstream::Upstream::new(
+                guard.clone(),
+                cfg.gateway
+                    .egress_proxy
+                    .as_deref()
+                    .map(aurora_gateway::upstream::EgressProxy::parse)
+                    .transpose()?,
+                extra_ca_pem.as_deref(),
+                aurora_gateway::refresh::TOKEN_CALL_WALL,
+            )?),
+        )
+        .with_health(health.clone()),
+    );
     let handler = Arc::new(
         PolicyHandler::new(PolicyHandlerParts {
             resolver: policy_resolver,

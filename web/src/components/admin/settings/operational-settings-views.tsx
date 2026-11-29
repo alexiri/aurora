@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
+import { useAppInstances } from "@/lib/api/apps";
 import { formatExact } from "@/lib/format-date";
+import { adminRoutes } from "@/lib/routes";
 
 import { harnessChoices, harnessControls, harnessName, useMovedDefault } from "@/components/admin/settings/harness-controls";
 import {
@@ -21,9 +23,7 @@ import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { SettingField, SettingsCard, settingControlId } from "@/components/ui/setting-field";
 import { Unavailable } from "@/components/ui/unavailable";
-import { useInstanceSkillLibraries } from "@/lib/api/skill-libraries";
 import { useSettingsSection, useSettingsSections, type SettingsSection } from "@/lib/api/settings";
-import { adminRoutes } from "@/lib/routes";
 import { personName } from "@/lib/workspace-name";
 
 /*
@@ -96,36 +96,12 @@ export const RETENTION_PAGE: OperationalPage = {
   ],
 };
 
-/** (P5-SKLIB-3, D-450(b)) The first row of the Skill libraries group: how many the instance shares, and the way to manage them. */
-function SkillLibrariesRow() {
-  const libs = useInstanceSkillLibraries();
-  const n = libs.data?.items.length;
-  return (
-    <div id="skill-libraries" className="grid min-w-0 scroll-mt-24 gap-x-6 gap-y-2 py-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <div className="min-w-0 space-y-1">
-        <p className="text-sm font-medium text-ink">Skill libraries</p>
-        <p className="text-xs text-muted" data-testid="skill-libraries-count">
-          {n === undefined ? (libs.isError ? "Not available" : "Loading…") : `${n} shared with every organization`}
-        </p>
-      </div>
-      <div className="min-w-0">
-        <Button asChild variant="outline" size="sm">
-          <Link href={adminRoutes.skillLibraries()} aria-label="Manage skill libraries">
-            Manage
-          </Link>
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export const SKILLS_PAGE: OperationalPage = {
   groups: [
     {
-      title: "Skill libraries",
-      description: "Git repositories of skills that organizations and this instance offer to agents.",
+      title: "Library settings",
+      description: "Whether skill libraries are on, how often Aurora reads them and how much a library skill may hold.",
       keys: ["skills.library.enabled", "skills.library.refresh_interval_secs", "skills.library.bytes_per_agent"],
-      lead: <SkillLibrariesRow />,
     },
   ],
 };
@@ -472,6 +448,47 @@ export function ComputersView() {
   );
 }
 
+/**
+ * (FIX-290, D-511) The private hosts an administrator's own self-hosted app registrations open, each for that app
+ * only. Read-only: they follow the registrations, and are not entries of the allowed-private list above.
+ */
+function SelfHostedAppHosts() {
+  const q = useAppInstances({ kind: "instance" });
+  const hosts = (q.data?.items ?? []).filter((i) => !i.org_id && !i.builtin && i.status === "active");
+  return (
+    <SettingsCard
+      title="Private hosts opened by self-hosted apps"
+      description="A server you register for all organizations may be on a private address. Only that app can reach it, with an account connected to it, over HTTPS on port 443. Your network rules still apply."
+    >
+      {q.isPending ? (
+        <Loading />
+      ) : q.isError ? (
+        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+      ) : (
+        <>
+          {hosts.length === 0 ? (
+            <p className="py-4 text-sm text-ink-2">None. Registering a server for all organizations adds its host here.</p>
+          ) : (
+            hosts.map((i) => (
+              <div key={i.id} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
+                <code className="min-w-0 break-all font-mono text-sm text-ink">{i.host}</code>
+                <span className="min-w-0 break-words text-sm text-ink-2">Allowed for {i.label} only</span>
+              </div>
+            ))
+          )}
+          <p className="py-3 text-sm text-ink-2">
+            {q.data.next_cursor ? "More servers are registered. " : "Add or remove servers in "}
+            <Link href={adminRoutes.selfHosted()} className="text-link underline">
+              Self-hosted apps
+            </Link>
+            .
+          </p>
+        </>
+      )}
+    </SettingsCard>
+  );
+}
+
 /** Admin › Settings › Limits (SET-5): rate limits with the keyed class list, and the gateway's address and size limits. */
 export function LimitsSettingsView() {
   return (
@@ -485,6 +502,7 @@ export function LimitsSettingsView() {
         </p>
       )}
       controls={{ "ratelimit.api.classes": (ctx) => <RateClassesControl ctx={ctx} /> }}
+      below={() => <SelfHostedAppHosts />}
     />
   );
 }

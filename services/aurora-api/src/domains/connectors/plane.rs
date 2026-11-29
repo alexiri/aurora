@@ -52,7 +52,18 @@ pub fn router() -> OpenApiRouter<AppState> {
         .route("/connector/register", post(register))
         .route("/connector/config", get(config))
         .route("/connector/credentials", post(credentials))
+        .route("/connector/presence-report", post(presence_report))
         .route("/connector/retire", post(retire))
+}
+
+async fn presence_report(
+    c: ConnectorCtx,
+    State(s): State<AppState>,
+    Json(req): Json<aurora_protocol::connector::PresenceReport>,
+) -> Result<Json<OkResponse>, ApiError> {
+    req.validate().map_err(invalid)?;
+    super::presence_token::report(&s, &c, &req).await?;
+    Ok(Json(OkResponse { ok: true }))
 }
 
 async fn register(
@@ -127,6 +138,26 @@ async fn do_register(
     let errs = manifest::validate(m);
     if !errs.is_empty() {
         return Err(ApiError::invalid_request("Invalid manifest.", errs));
+    }
+    // (D-519(a), SEC-176) Only a built-in type the connector host runs may ever be handed an app
+    // connection's token, or (C-1190) a public address with a secret the core makes.
+    if !conn.managed {
+        let mut reserved = Vec::new();
+        if m.presence_setup.pointer("/dedicated/connection").is_some() {
+            reserved.push(aurora_core::FieldError::new(
+                "/manifest/presence_setup/dedicated/connection",
+                "presence connections are reserved for built-in connectors",
+            ));
+        }
+        if m.doorbell.is_some() {
+            reserved.push(aurora_core::FieldError::new(
+                "/manifest/doorbell",
+                "a doorbell is reserved for built-in connectors",
+            ));
+        }
+        if !reserved.is_empty() {
+            return Err(ApiError::invalid_request("Invalid manifest.", reserved));
+        }
     }
 
     // (P5-REFINE-6, C-1068, D-142) A managed connector registers with the signature its host
@@ -327,16 +358,22 @@ async fn do_config(
         (Vec::new(), Vec::new(), Vec::new())
     };
 
+    // (C-1185) What each connection-backed presence may be served with right now.
+    let backings = super::presence_token::backings(s, &c.connector, &owned, &presences).await?;
     // The ETag covers every served field except the plaintext credentials: sealed references
-    // change whenever a credential is rewritten, so no decryption is needed for a 304.
+    // change whenever a credential is rewritten, so no decryption is needed for a 304. A backed
+    // presence is covered by its connection's version and whether the token may be served.
     let etag = etag_of(&serde_json::json!({
+        "k": presences.iter().filter_map(|p| backings.get(&p.id).map(|b| serde_json::json!([
+            p.id, p.connection_id, b.version, b.usable.is_some(), p.setup, p.status_reason])))
+            .collect::<Vec<_>>(),
         "i": owned.iter().map(|i| serde_json::json!([
             i.id, i.org_id, i.tenant_ref, i.tenant_label, i.config, i.credentials_ref,
             i.credentials_version, i.shared_bot, i.status])).collect::<Vec<_>>(),
         "p": presences.iter().map(|p| serde_json::json!([
             p.id, p.integration_id, p.mode, p.platform_user_ref, p.handle, p.credentials_ref,
             p.credentials_version, p.status, p.agent_id, p.agent_handle, p.agent_name,
-            p.agent_avatar_public_key]))
+            p.agent_avatar_public_key, p.attached_at]))
             .collect::<Vec<_>>(),
         "b": bindings.iter().map(|b| serde_json::json!([
             b.id, b.integration_id, b.space_ref, b.agent_id, b.listen, b.followups_need_mention]))
@@ -384,7 +421,32 @@ async fn do_config(
         let Ok(mode) = PresenceMode::from_wire(&p.mode) else {
             continue;
         };
+        let mut status = p.status.clone();
+        let mut status_reason = None;
         let (credentials, version) = match &p.credentials_ref {
+            _ if p.connection_id.is_some() => {
+                let backing = backings.get(&p.id);
+                let served = match backing.and_then(|b| b.usable.as_ref()) {
+                    Some(row) => {
+                        super::presence_token::host_credentials(s, &c.connector, row).await
+                    }
+                    None => None,
+                };
+                match served {
+                    Some(v) => (
+                        Some(v),
+                        backing.map(|b| u64::try_from(b.version).unwrap_or(0)),
+                    ),
+                    None => {
+                        status = "needs_attention".to_owned();
+                        status_reason = Some(
+                            crate::domains::channels::presence_connection::CONNECTION_UNAVAILABLE
+                                .to_owned(),
+                        );
+                        (None, None)
+                    }
+                }
+            }
             Some(r) => {
                 let ctx = presence_seal_ctx(p.id, p.org_id);
                 let Some(v) = open_json(s, &ctx, r).await else {
@@ -415,7 +477,14 @@ async fn do_config(
             handle: p.handle.clone(),
             credentials,
             credentials_version: version,
-            status: p.status.clone(),
+            status,
+            status_reason,
+            connection_id: p.connection_id,
+            setup: p.setup.clone(),
+            attached_at: Some(
+                p.attached_at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            ),
         });
     }
     for b in bindings
@@ -455,6 +524,10 @@ async fn do_credentials(
     if plain.len() > CREDENTIALS_MAX_BYTES {
         return Err(ApiError::too_large("Credentials document too large."));
     }
+    // (C-1186) The rotated token of the app connection a presence points at.
+    if let Some(connection) = req.target.connection_id {
+        return super::presence_token::write_back(s, c, connection, &req).await;
+    }
     let expected = i64::try_from(req.expected_version).map_err(|_| stale())?;
     let not_owned = || ApiError::not_found("Target not found.");
     let discard = |ctx: aurora_secrets::SealContext, r: SecretRef| async move {
@@ -471,6 +544,18 @@ async fn do_credentials(
             return Err(stale());
         }
         let ctx = integration_seal_ctx(row.id, row.org_id);
+        // (C-1190) The doorbell secret is the core's: a write-back keeps the stored one. The
+        // compare-and-set below refuses it if another one was stored since this read.
+        let plain = if crate::domains::channels::doorbell::spec(&c.connector).is_some() {
+            let stored = open_json(s, &ctx, &row.credentials_ref)
+                .await
+                .ok_or_else(|| ApiError::internal("Stored credentials are unreadable."))?;
+            let kept =
+                crate::domains::channels::doorbell::keeping_secret(&req.credentials, &stored);
+            serde_json::to_vec(&kept).map_err(invalid)?
+        } else {
+            plain
+        };
         let new_ref = s
             .vault
             .seal(&ctx, Secret::from(plain))

@@ -7,7 +7,7 @@ import type { Scheme } from "./open";
 // The data uses the real built-in GitHub package; the repository text is deliberately hostile
 // (markup, a javascript: link, a very long unbroken word) to prove it renders as inert data.
 
-export const LIBRARY_SCREENS = ["libraries", "add", "found", "edit", "add-list", "add-preview", "review", "instance-libraries", "instance-add"] as const;
+export const LIBRARY_SCREENS = ["skills", "ws-skills", "libraries","add", "found", "edit", "add-list", "add-preview", "review", "instance-libraries", "instance-add"] as const;
 export type LibraryScreen = (typeof LIBRARY_SCREENS)[number];
 
 const SHA_A = "0123456789abcdef0123456789abcdef01234567";
@@ -23,6 +23,7 @@ const library: Lib = {
   repo: "git.example.org/acme/agent-skills", ref: null, path: "skills", status: "active", token_set: false, token_updated_at: null,
   last_head_sha: SHA_B, last_refresh_at: now, last_error: null,
   skill_counts: { agent: 1, workspace: 0, org: 1 }, pending_updates: 1, created_at: now,
+  skills_offered: 17, skills_unavailable: 1,
 };
 
 // (P5-SKLIB-2, D-449) A library of the whole installation: listed in the organization's second section with its
@@ -32,12 +33,14 @@ export const instanceLibrary: Lib = {
   repo: "git.example.org/it/skills", ref: null, path: "", status: "active", token_set: true, token_updated_at: null,
   last_head_sha: SHA_B, last_refresh_at: now, last_error: null,
   skill_counts: { agent: 0, workspace: 0, org: 1 }, pending_updates: 1, created_at: now,
+  skills_offered: 5, skills_unavailable: 0,
 };
 
 // What an organization with no private libraries and a broken one sees in the statuses.
 const brokenLibrary: Lib = {
   ...library, id: id(702), label: "Private tools", url: "https://git.example.org/acme/private.git", repo: "git.example.org/acme/private", path: "",
   status: "error", last_error: "The repository needs an access token", last_head_sha: null, skill_counts: { agent: 0, workspace: 0, org: 0 }, pending_updates: 0,
+  skills_offered: null, skills_unavailable: null,
 };
 
 const orgSkill = {
@@ -58,7 +61,7 @@ const catalogue = {
   items: [
     { path: "code-review", name: "code-review", description: HOSTILE, valid: true, reason: null, size: 480, files: 2, added: [{ tier: "org", id: id(710) }] },
     { path: "release-notes", name: "release-notes", description: "Write release notes from merged pull requests", valid: true, reason: null, size: 900, files: 1, added: [] },
-    { path: "Bad_Name", name: "Bad_Name", description: null, valid: false, reason: "the directory name is not a valid skill name", size: 100, files: 1, added: [] },
+    { path: "Bad_Name", name: "Bad_Name", description: null, valid: false, reason: "the directory name is not a valid skill name", reason_code: "bad_name", size: 100, files: 1, added: [] },
   ],
 };
 
@@ -198,12 +201,13 @@ export async function openLibraryScreen(page: Page, screen: LibraryScreen, schem
   page.on("pageerror", (e) => errors.push(e.message));
   const mock = await mockLibraries(page);
   await page.emulateMedia({ colorScheme: scheme });
-  await page.goto(instancePages.includes(screen) ? "/admin/skill-libraries" : screen === "libraries" || screen === "add" || screen === "found" || screen === "edit" ? "/o/acme/skills/libraries" : "/o/acme/skills");
+  const onLibraries = screen === "libraries" || screen === "add" || screen === "found" || screen === "edit";
+  await page.goto(instancePages.includes(screen) ? "/admin/skills" : screen === "ws-skills" ? "/o/acme/w/main/skills" : onLibraries ? "/o/acme/skills?tab=libraries" : "/o/acme/skills");
   await page.locator("h1").first().waitFor();
   await page.waitForLoadState("networkidle");
   await expect.poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 20_000 }).toBe(scheme);
   expect(errors, "the skill library screen threw").toEqual([]);
-  if (screen === "libraries" || screen === "instance-libraries") return mock;
+  if (screen === "libraries" || screen === "instance-libraries" || screen === "skills" || screen === "ws-skills") return mock;
   if (screen === "add" || screen === "found" || screen === "instance-add") {
     await page.getByRole("button", { name: "Add a library" }).first().click();
     await page.getByLabel("Repository address", { exact: true }).waitFor();
@@ -224,10 +228,11 @@ export async function openLibraryScreen(page: Page, screen: LibraryScreen, schem
     await page.getByRole("button", { name: "Approve" }).waitFor();
     return mock;
   }
-  await page.getByRole("button", { name: "Add from library…" }).click();
+  await page.getByRole("button", { name: "Add skill" }).click();
+  await page.getByRole("menuitem", { name: "Add from a library" }).click();
   await page.getByRole("list", { name: "Library skills" }).waitFor();
   if (screen === "add-list") return mock;
-  await page.getByRole("button", { name: /^release-notes/ }).click();
+  await page.getByRole("button", { name: /^Release notes/ }).click();
   await page.getByLabel("Preview of what will be stored").waitFor();
   return mock;
 }

@@ -24,6 +24,21 @@ fn tomorrow(tz: Tz) -> String {
         .to_string()
 }
 
+/// The next date after today, `YYYY-MM-DD`, on which 02:30 happens twice in `tz` (clocks go
+/// back).
+fn next_fall_back(tz: Tz) -> String {
+    let today = Utc::now().with_timezone(&tz).date_naive();
+    (1..=400)
+        .map(|n| today + Duration::days(n))
+        .find(|d| {
+            let local = d.and_hms_opt(2, 30, 0).unwrap();
+            tz.from_local_datetime(&local).earliest() != tz.from_local_datetime(&local).latest()
+        })
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
 /// The instant of a local `YYYY-MM-DDTHH:MM` in `tz` (the earlier one when ambiguous).
 fn instant(local: &str, tz: Tz) -> DateTime<Utc> {
     let n = NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M").unwrap();
@@ -212,15 +227,19 @@ async fn one_time_create_validate_patch_and_preview() {
         assert_eq!(p, path, "{body}: {v}");
         assert!(m.contains(msg), "{body}: {m}");
     }
-    // Clocks go back in Zurich on 2027-10-31: 02:30 is the earlier instant (CEST, 00:30Z).
+    // The next day clocks go back in Zurich: 02:30 is the earlier instant (CEST, 00:30Z).
+    let back = next_fall_back(ZURICH);
     let (s, v) = create(
         &r,
         agent,
-        json!({"name": "fb", "prompt": "p", "run_at": "2027-10-31T02:30", "timezone": "Europe/Zurich"}),
+        json!({"name": "fb", "prompt": "p", "run_at": format!("{back}T02:30"), "timezone": "Europe/Zurich"}),
     )
     .await;
     assert_eq!(s, 201, "{v}");
-    assert_eq!(at(&v["next_runs"][0]), at(&json!("2027-10-31T00:30:00Z")));
+    assert_eq!(
+        at(&v["next_runs"][0]),
+        at(&json!(format!("{back}T00:30:00Z")))
+    );
 
     // A zone-only patch keeps 09:00 local.
     let (s, v) = patch(&r, &id, json!({"timezone": "America/New_York"})).await;
@@ -731,8 +750,7 @@ async fn a_reminder_runs_in_the_creators_chat_queued_and_pushed() {
     .await;
     assert_eq!(v["ok"], false, "{v}");
     assert!(
-        v.to_string()
-            .contains("only be created while a person is talking to you"),
+        v.to_string().contains("only be created for a person"),
         "{v}"
     );
 
@@ -963,5 +981,76 @@ async fn retention_removes_done_schedules_after_thirty_days() {
             .unwrap()
             .schedules_done,
         0
+    );
+}
+
+async fn end_at(r: &Rig, id: &str, offset: Duration) {
+    sqlx::query("UPDATE schedules SET ends_at = $2 WHERE id = $1::uuid")
+        .bind(id)
+        .bind(Utc::now() + offset)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+}
+
+/// (FIX-264) `ends_at` is a hard end for a repeating schedule too: past it, a due `cron` never
+/// fires and the schedule is disabled.
+#[tokio::test]
+async fn a_repeating_schedule_past_its_end_never_fires_and_is_disabled() {
+    let r = rig().await;
+    let agent = r.agent("ends-cron", true).await;
+    let (s, v) = create(
+        &r,
+        agent,
+        json!({"name": "n", "prompt": "p", "cron": "0 9 * * *"}),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    end_at(&r, &id, Duration::minutes(-1)).await;
+    due(&r, &id).await;
+    r.work().await;
+    assert_eq!(
+        runs(&r, &id).await,
+        vec![("skipped_task_closed".to_owned(), None)]
+    );
+    let (_, armed, enabled, why, _) = state(&r, &id).await;
+    assert_eq!(
+        (armed, enabled, why.as_deref()),
+        (false, false, Some("task_ended"))
+    );
+}
+
+/// (FIX-264) A schedule with an end cannot be made repeating (422 at `/cron`), nor moved to a
+/// time after the end.
+#[tokio::test]
+async fn a_schedule_with_an_end_takes_no_cron_and_no_later_time() {
+    let r = rig().await;
+    let agent = r.agent("ends-patch", true).await;
+    let local = format!("{}T09:00", tomorrow(ZURICH));
+    let (s, v) = create(
+        &r,
+        agent,
+        json!({"name": "n", "prompt": "p", "run_at": local, "timezone": "Europe/Zurich"}),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    end_at(&r, &id, Duration::days(3)).await;
+
+    let (s, v) = patch(&r, &id, json!({"cron": "0 9 * * *"})).await;
+    assert_eq!((s, field(&v).0.as_str()), (422, "/cron"), "{v}");
+    let later = (Utc::now() + Duration::days(5))
+        .format("%Y-%m-%dT%H:%M")
+        .to_string();
+    let (s, v) = patch(&r, &id, json!({"run_at": later})).await;
+    assert_eq!(s, 422, "{v}");
+    assert_eq!(v["error"]["code"], "wakeup_after_end", "{v}");
+    let (_, v) = r
+        .user_call(Method::GET, &format!("/v1/schedules/{id}"), None)
+        .await;
+    assert_eq!(
+        (v["cron"].is_null(), v["run_at"].as_str()),
+        (true, Some(local.as_str()))
     );
 }

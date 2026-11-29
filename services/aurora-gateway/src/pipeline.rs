@@ -72,6 +72,10 @@ pub struct PreparedRequest {
     /// host: answered by the secret-link lane (`seclink`), never forwarded as received. It carries
     /// its own request-log report, so `hook` is `None` for it.
     pub link: Option<crate::seclink::LinkFetch>,
+    /// (FIX-290, D-511) Set only for a request that won a granted connection of an
+    /// instance-registered self-hosted app and goes to that registration's host: this request
+    /// alone may reach the host on a private address.
+    pub app_host: Option<aurora_core::ranges::AppHost>,
 }
 
 /// Rebuilds a request with fresh credentials after the upstream answered with a
@@ -90,6 +94,12 @@ pub trait PostHook: Send + 'static {
     /// `upstream_echoed_credential`. Empty when nothing was placed in the URL.
     fn echo_needles(&self) -> Vec<Vec<u8>> {
         Vec::new()
+    }
+    /// (lane review 2026-11-25) A matched tool's response projection: the `$`-paths every item
+    /// of the tool's JSON answer keeps, applied by the gateway on the response path for every
+    /// caller. `None` = the answer streams through untouched.
+    fn response_project(&self) -> Option<&[String]> {
+        None
     }
     /// (FIX-166, D-368) Ids and the decision for the wire log's `forwarded` event; never values.
     fn wire_context(&self) -> crate::wire::Decided {
@@ -129,6 +139,7 @@ impl PipelineRequest {
             retry: None,
             ldap: None,
             link: None,
+            app_host: None,
         }
     }
 }

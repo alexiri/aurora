@@ -421,6 +421,13 @@ pub async fn create_user(
                 members::update(&mut *tx, org.org_id, user_id, None, Some("suspended"))
                     .await
                     .map_err(db)?;
+            } else {
+                // (FIX-234 verify 4, D-480) The link may re-add a person an administrator
+                // removed: bind them as the owner of their personal workspace again (a no-op
+                // without one; a suspended membership stays ownerless until reactivation).
+                aurora_db::repo::placement::rebind_personal_owner(&mut tx, org.org_id, user_id)
+                    .await
+                    .map_err(db)?;
             }
         }
         Some(m) if m.role == "owner" => {
@@ -1015,7 +1022,8 @@ fn apply_leaf(target: &mut UserInput, lower_path: &str, v: &serde_json::Value) -
 ///   holds it (membership or link in any state); otherwise — the address belongs to another
 ///   user, or the placeholder is shared — the link moves exactly like a `POST` would link
 ///   it ([`move_link`]): to that user, or to a new pre-provisioned one. The placeholder's
-///   membership in this org is removed; the `users` row is never deleted (SEC-73).
+///   membership in this org is removed (unless an administrator suspended it, D-492); the
+///   `users` row is never deleted (SEC-73).
 async fn apply_update(
     state: &AppState,
     caller: ScimToken,
@@ -1299,9 +1307,11 @@ async fn apply_update(
 /// of the new e-mail would do (adopt `to`'s membership as it is, or insert one under the
 /// seat cap; `active: false` suspends through the C-474 path), plus what keeps the IdP's
 /// view whole: the placeholder's membership in this org is removed (audited, its bindings
-/// cascade) and its SCIM-group memberships follow the link (the group resources reference
-/// the link, not the account; `GROUPS_PER_USER` applies). The placeholder's `users` row is
-/// never touched or deleted (SEC-73). Returns the turns to flush after commit.
+/// cascade; one an administrator suspended is kept, suspended, D-492,
+/// [`deprovision::leave_org`]) and its SCIM-group memberships follow the link (the group
+/// resources reference the link, not the account; `GROUPS_PER_USER` applies). The
+/// placeholder's `users` row is never touched or deleted (SEC-73). Returns the turns to flush
+/// after commit.
 async fn move_link(
     tx: &mut sqlx::PgConnection,
     actor: &crate::audit::AuditActor,
@@ -1338,7 +1348,10 @@ async fn move_link(
     .await
     .map_err(sq)?;
     // The placeholder leaves this org (it never signed in: no session, key or turn to end).
-    deprovision::remove_membership(&mut *tx, org, from, actor)
+    // (FIX-256, D-492) A suspension an administrator made stays with it, so a link moved
+    // back finds the account still suspended. `link` still has the flag: only the attributes
+    // were written so far.
+    deprovision::leave_org(&mut *tx, org, from, link.suspended_by_scim, actor)
         .await
         .map_err(scim_of_api)?;
     for g in &moved_groups {
@@ -1382,6 +1395,13 @@ async fn move_link(
                 .map_err(db)?;
             if !want_active {
                 members::update(&mut *tx, org, to, None, Some("suspended"))
+                    .await
+                    .map_err(db)?;
+            } else {
+                // (FIX-234 verify 4, D-480) The move may re-add a person an administrator
+                // removed: bind them as the owner of their personal workspace again (a no-op
+                // without one; a suspended membership stays ownerless until reactivation).
+                aurora_db::repo::placement::rebind_personal_owner(&mut *tx, org, to)
                     .await
                     .map_err(db)?;
             }
@@ -1443,6 +1463,21 @@ async fn move_link(
     .map_err(db)?;
     // The link's SCIM groups follow it.
     for g in &moved_groups {
+        // (FIX-234 review round 3, D-480/C-1161) The groups follow the link, but a group
+        // bound to a personal workspace keeps its person-only rule: the IdP is not the
+        // person, so the add is skipped (logged) instead of failing the whole user sync —
+        // the person can still add the member through Aurora.
+        if service::personal_add_refusal(&mut *tx, *g, &[to])
+            .await
+            .map_err(db)?
+            .is_some()
+        {
+            tracing::warn!(
+                group = %g,
+                "scim: link move skipped a group bound to a personal workspace (only its person adds people there)"
+            );
+            continue;
+        }
         let in_groups = groups::groups_of_user_count(&mut *tx, org, to)
             .await
             .map_err(db)?;
@@ -1501,6 +1536,16 @@ pub async fn delete_user(
         // Idempotent: 204 again.
         return Ok(StatusCode::NO_CONTENT);
     }
+    // (FIX-256, D-492) The membership row is held, and the link read again, before deciding
+    // whose suspension this is: an administrator's (who does not take the org lock) has either
+    // committed and is read here, or waits for this transaction.
+    aurora_db::repo::idp_roles::org_row(&mut *tx, org.org_id, row.user_id)
+        .await
+        .map_err(db)?;
+    let row = repo::user_by_id(&mut *tx, org.org_id, id)
+        .await
+        .map_err(db)?
+        .ok_or_else(ScimError::not_found)?;
     let member = members::get(&mut *tx, org.org_id, row.user_id)
         .await
         .map_err(db)?;
@@ -1521,9 +1566,16 @@ pub async fn delete_user(
             .await
             .map_err(scim_of_api)?;
     } else if member.is_some() {
-        deprovision::remove_membership(&mut tx, org.org_id, row.user_id, &actor)
-            .await
-            .map_err(scim_of_api)?;
+        // (`row` was read before the tombstone was written, so it still has the flag.)
+        deprovision::leave_org(
+            &mut tx,
+            org.org_id,
+            row.user_id,
+            row.suspended_by_scim,
+            &actor,
+        )
+        .await
+        .map_err(scim_of_api)?;
         flush = deprovision::abort_turns(&mut tx, org.org_id, row.user_id)
             .await
             .map_err(scim_of_api)?;

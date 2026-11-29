@@ -3,6 +3,7 @@ use super::dto::*;
 use super::service;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{AgentCaller, Caller, SessionCaller};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -300,6 +301,7 @@ mod org_agent_state_tests {
     responses(
         (status = 200, description = "Agents", body = Page<Agent>),
         (status = 404, description = "Not found", body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope),
     ),
     security(("session" = []), ("api_key" = []))
 )]
@@ -310,11 +312,33 @@ async fn list_agents(
     Query(params): Query<PageParams>,
 ) -> Result<Json<Page<Agent>>, ApiError> {
     let p = params.resolve()?;
-    let a = caller.workspace(&state, ws).await?;
+    // (FIX-236, C-1165) A read route: own access, or an active emergency grant.
+    let read = match caller.workspace_read(&state, ws).await {
+        Ok(r) => Some(r),
+        // (FIX-246, D-477) An administrator without own access gets the rows without anything
+        // a person wrote or governs (no brief, no BYO view): the manage page pauses agents.
+        Err(e) => {
+            if caller.administer(&state, ws).await.is_err() {
+                return Err(e);
+            }
+            None
+        }
+    };
     let rows = agents::list_for_workspace(&state.pool, ws, p.after_key(), p.fetch()).await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
-    let refs: Vec<&agents::AgentRow> = page.items.iter().collect();
-    let views = super::byo::views(&state, a.org_id, ws, &refs).await?;
+    let views = match &read {
+        Some(read) => {
+            let refs: Vec<&agents::AgentRow> = page.items.iter().collect();
+            super::byo::views(&state, read.org_id(), ws, &refs).await?
+        }
+        None => vec![None; page.items.len()],
+    };
+    let administer_only = read.is_none();
+    let actor = AuditActor::from_caller(&caller);
+    // (FIX-251, D-488(a)) The Update available mark, before the rows are consumed: which
+    // agents' templates offer a semver-newer version than the agent's stored one.
+    let behind =
+        crate::domains::agent_templates::updates::behind_map(&state.pool, &page.items).await?;
     let mut items: Vec<Agent> = page
         .items
         .into_iter()
@@ -322,10 +346,27 @@ async fn list_agents(
         .map(|(r, v)| {
             let mut a = Agent::from(r);
             a.byo = v;
+            a.needs_update = behind.get(&a.id).copied().unwrap_or(false);
+            if administer_only {
+                a.brief.clear();
+            }
             a
         })
         .collect();
     crate::domains::freeze::service::decorate_agents(&state, &mut items).await?;
+    if administer_only {
+        // The freezer's e-mail stays out: the name in `by` is the label here.
+        for f in items.iter_mut().filter_map(|a| a.frozen.as_mut()) {
+            f.by_label =
+                f.by.as_ref()
+                    .map(|p| p.display_name.clone())
+                    .unwrap_or_default();
+        }
+    }
+    // (FIX-262) The rows carry each agent's brief: an emergency reader's read is recorded.
+    if let Some(read) = &read {
+        record_read(&state, &actor, read, ReadKind::Agent, ReadOf::List(ws)).await?;
+    }
     Ok(Json(Page {
         items,
         next_cursor: page.next_cursor,
@@ -342,6 +383,7 @@ async fn list_agents(
     responses(
         (status = 200, description = "Agent", body = Agent),
         (status = 404, description = "Not found", body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope),
     ),
     security(("session" = []), ("api_key" = []))
 )]
@@ -353,8 +395,12 @@ async fn get_agent(
     let row = agents::get(&state.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Agent not found."))?;
-    caller.workspace(&state, row.workspace_id).await?;
-    Ok(Json(with_byo(&state, row).await?))
+    // (FIX-236, C-1165) A read route: own access, or an active emergency grant.
+    let read = caller.workspace_read(&state, row.workspace_id).await?;
+    let out = with_byo(&state, row).await?;
+    let actor = AuditActor::from_caller(&caller);
+    record_read(&state, &actor, &read, ReadKind::Agent, ReadOf::Object(id)).await?;
+    Ok(Json(out))
 }
 
 /// The agent DTO with its `byo` view loaded (BYO agents).
@@ -372,8 +418,18 @@ async fn with_byo(state: &AppState, row: agents::AgentRow) -> Result<Agent, ApiE
     } else {
         None
     };
+    // (FIX-251, D-488(a)) The Update available mark, the same rule the workspace list applies.
+    let behind = crate::domains::agent_templates::updates::behind_map(
+        &state.pool,
+        std::slice::from_ref(&row),
+    )
+    .await?
+    .get(&row.id)
+    .copied()
+    .unwrap_or(false);
     let mut a = Agent::from(row);
     a.byo = byo;
+    a.needs_update = behind;
     crate::domains::freeze::service::decorate_agents(state, std::slice::from_mut(&mut a)).await?;
     Ok(a)
 }
@@ -737,7 +793,8 @@ async fn agent_token_page(
     Ok(Json(page.map(AgentTokenEntry::from)))
 }
 
-/// Live BYO agent tokens of a workspace with expiry and use (workspace owner).
+/// Live BYO agent tokens of a workspace with expiry and use (`can_administer`, FIX-234 C-1160:
+/// metadata, not content).
 #[utoipa::path(
     get,
     path = "/workspaces/{ws}/agent-tokens",
@@ -758,8 +815,7 @@ async fn list_workspace_agent_tokens(
     Path(ws): Path<Uuid>,
     Query(q): Query<AgentTokenQuery>,
 ) -> Result<Json<Page<AgentTokenEntry>>, ApiError> {
-    let a = caller.workspace(&state, ws).await?;
-    crate::http::auth::require_own(&a)?;
+    caller.administer(&state, ws).await?;
     agent_token_page(&state, Some(ws), None, q).await
 }
 

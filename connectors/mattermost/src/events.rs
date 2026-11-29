@@ -185,6 +185,8 @@ pub fn author(u: &MmUser) -> Author {
         display_name: display_name(u),
         email: has_email.then(|| u.email.clone()),
         email_verified: (has_email && u.email_verified).then_some(true),
+        // (C-1183) The platform username with its sigil: the SSO-username link reads it.
+        handle: (!u.username.is_empty()).then(|| format!("@{}", u.username)),
     }
 }
 

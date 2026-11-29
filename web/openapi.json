@@ -1911,7 +1911,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ApproveRequest"
+                "$ref": "#/components/schemas/ApproveTemplateVersionRequest"
               }
             }
           },
@@ -9527,6 +9527,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9671,6 +9681,86 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/ai-keys": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "summary": "The AI keys this agent does **not** have yet that exist in its organization or workspace\n(`can_own` on the agent's workspace, the grant route's refusal for everyone else; FIX-249,\nC-1168). The starter key first, then the dispatcher's order; a key the dispatcher cannot use\nis listed with its reason instead of being dropped. Metadata only, at most 50.",
+        "operationId": "getAgentAiKeys",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAiKeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, not hosted, or not visible",
             "content": {
               "application/json": {
                 "schema": {
@@ -10348,6 +10438,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -12806,7 +12906,7 @@
         "tags": [
           "grants"
         ],
-        "summary": "Revoke a connection grant (`can_own`).",
+        "summary": "Revoke a connection grant (`can_own`; for an organization's account also its org owners and\nadmins — FIX-234, C-1160).",
         "operationId": "revokeConnectionGrant",
         "parameters": [
           {
@@ -13029,6 +13129,257 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/helpers": {
+      "get": {
+        "tags": [
+          "helpers"
+        ],
+        "summary": "List an agent's helper files (C-1143): `{ items: [{ path, size, executable, sha256 }] }`,\nby path. The bytes travel only through the content route.",
+        "operationId": "listAgentHelpers",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelperList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "helpers"
+        ],
+        "summary": "Remove one helper file (`?path=`) or every helper file of the agent (C-1143) → 204. Audited\n`agent.helpers_remove` (ordinary) with the removed paths, only when something was removed: a\ndelete that removes nothing (an unknown path, a repeat call, an empty set) stays unaudited.",
+        "operationId": "deleteAgentHelper",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "The helper path below `helpers/`. Absent on the delete route = every helper file.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/helpers/content": {
+      "get": {
+        "tags": [
+          "helpers"
+        ],
+        "summary": "Read one helper file's bytes (C-1143): the C-903 content-safety headers — always an\nattachment of `application/octet-stream`, never rendered inline — plus\n`X-Helper-Executable: true|false`. A missing `?path=` is 400 `invalid_request`.",
+        "operationId": "getAgentHelper",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "The helper path below `helpers/`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Helper bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13369,6 +13720,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13560,6 +13921,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13631,6 +14002,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -14084,6 +14465,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -14356,7 +14747,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "`queued` | `open` | `completed` | `cancelled` | `expired`",
+            "description": "`queued` | `open` | `waiting` | `completed` | `cancelled` | `expired`",
             "required": false,
             "schema": {
               "type": "string"
@@ -14625,6 +15016,15 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/json": {
@@ -14635,6 +15035,121 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/presences:probe": {
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The account a token reads, before the agent's own account is attached (C-1185; `can_own`).\nStores nothing and never echoes the token.",
+        "operationId": "probeAgentPresence",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbePresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceProbe"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -15416,6 +15931,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -15747,6 +16272,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -15913,6 +16448,208 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/skills/{skill_id}/off": {
+      "put": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Turn an inherited (workspace or organization) skill off for this agent only; idempotent.",
+        "operationId": "turnAgentSkillOff",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "skill_id",
+            "in": "path",
+            "description": "Skill id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Off for this agent"
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "skill_not_inherited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Undo turning an inherited skill off for this agent; idempotent.",
+        "operationId": "turnAgentSkillOn",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "skill_id",
+            "in": "path",
+            "description": "Skill id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No longer off for this agent"
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "skill_not_inherited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -16365,6 +17102,258 @@
         ]
       }
     },
+    "/v1/agents/{agent}/template": {
+      "get": {
+        "tags": [
+          "agent-templates"
+        ],
+        "summary": "The agent's template provenance and its update offer (C-1112).",
+        "operationId": "getAgentTemplate",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTemplateStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "agent-templates"
+        ],
+        "summary": "Detach the agent from its template (C-1112): the provenance is forgotten; helper files and\nlibrary skills stay.",
+        "operationId": "detachAgentTemplate",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/template/apply": {
+      "post": {
+        "tags": [
+          "agent-templates"
+        ],
+        "summary": "Apply the listed parts of the offered version (C-1112).",
+        "operationId": "applyAgentTemplate",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTemplateStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/agents/{agent}/terminal/shell": {
       "get": {
         "tags": [
@@ -16645,6 +17634,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -16952,6 +17951,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -17476,6 +18485,81 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/approvals/{id}/ask-approver": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "(FIX-252) The web origin card's **Ask an approver**: the stored requester of the peer task\nthe approval was raised in e-mails the people with `can_approve` in the approval's\nworkspace (the channel card's button does the same). Sessions only, the stored requester\nonly — nobody else's task is revealed (404); the ask grants nobody a right.",
+        "operationId": "askApprovalApprovers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Approval id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskApprovers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -19375,6 +20459,102 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/channel-integrations/{id}/doorbell-secret": {
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Make a new doorbell secret (org owner/admin). The old one stops being served at once; the\nanswer is the only read of the new one. 422 `doorbell_unsupported`.",
+        "operationId": "regenerateChannelIntegrationDoorbellSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Doorbell"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -21789,6 +22969,114 @@
         ]
       }
     },
+    "/v1/conversations/{id}/reminder": {
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "(FIX-253, D-490) The \"Remind it in 15 minutes\" action on the `no_wakeup` notice: one one-time\nschedule 15 minutes ahead in this conversation, attributed to the caller; a second press\nreturns the already-set time.",
+        "operationId": "remindConversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Conversation id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "reminder_not_offered, conversation_archived, schedule_limit_reached, task_wakeup_cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "423": {
+            "description": "frozen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/conversations/{id}/stream": {
       "get": {
         "tags": [
@@ -21941,6 +23229,90 @@
           },
           {
             "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/emergency-access/{id}/end": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "End emergency read access early (C-1164): the opener, or any active org owner of the\norganization, in a session. Idempotent: a grant that already ended answers 200 with the row.",
+        "operationId": "endEmergencyAccess",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Emergency access id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyAccess"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
           }
         ]
       }
@@ -28677,7 +30049,7 @@
         "tags": [
           "attention"
         ],
-        "summary": "(C-1080) The requests the organization's owners and admins can resolve. Owners and admins; 404 for a\nnon-member, 403 for a member.",
+        "summary": "(C-1080) What the organization's owners and admins can act on: setup requests, skill library\nupdates to organization skills (signed-in sessions only) and organization accounts that stopped\nworking; `state=done` lists requests. Owners and admins; 404 for a non-member, 403 for a member.",
         "operationId": "orgAttention",
         "parameters": [
           {
@@ -29001,7 +30373,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Create an integration: credentials are sealed and validated synchronously by the connector\n(C-33). 409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.",
+        "summary": "Create an integration: credentials are sealed and validated synchronously by the connector\n(C-33). `doorbell` is the platform webhook to set up (shown only here), or null.\n409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.",
         "operationId": "createChannelIntegration",
         "parameters": [
           {
@@ -29030,7 +30402,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ChannelIntegration"
+                  "$ref": "#/components/schemas/CreatedChannelIntegration"
                 }
               }
             }
@@ -29322,6 +30694,113 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/emergency-access": {
+      "get": {
+        "tags": [
+          "orgs"
+        ],
+        "summary": "The organization's emergency access history (`GET /v1/orgs/{org}/emergency-access`): org\nowners and admins (C-1164). Metadata only, newest first, paged.",
+        "operationId": "listOrgEmergencyAccess",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EmergencyAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -33447,6 +34926,90 @@
         ]
       }
     },
+    "/v1/peer-tasks/{id}/cancel": {
+      "post": {
+        "tags": [
+          "peer-tasks"
+        ],
+        "summary": "(FIX-252) The person who asked for a peer task cancels it (the origin card's button and the\nweb card): sessions only, the stored requester only — nobody else's task is revealed (404).",
+        "operationId": "cancelPeerTask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Peer task id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeerTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/policy/approval-limits": {
       "get": {
         "tags": [
@@ -33555,6 +35118,101 @@
             "api_key": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Change a connection-backed presence's settings (the attach rule).",
+        "operationId": "patchPresence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Presence id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
       }
     },
     "/v1/presences/{id}/reattach": {
@@ -33599,6 +35257,15 @@
           },
           "401": {
             "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -34320,6 +35987,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -34468,6 +36145,16 @@
               }
             }
           },
+          "422": {
+            "description": "schedule_has_end, wakeup_after_end",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
             "content": {
@@ -34494,7 +36181,7 @@
         "tags": [
           "schedules"
         ],
-        "summary": "Reassign the schedule's creator (fire-time authority) to an active member who can use the\nworkspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited\n`automation.reassign`.",
+        "summary": "Reassign the schedule's creator (fire-time authority) to an active member who can use the\nworkspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);\n`re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.",
         "operationId": "reassignScheduleCreator",
         "parameters": [
           {
@@ -34740,6 +36427,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -36206,6 +37903,38 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "description": "(C-1176) Say what cannot be added to this tier: `agent` (with `agent`), `workspace`\n(with `workspace`) or `organization`. The tier must be of the organization browsed as.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "workspace",
+                "organization"
+              ]
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -36468,6 +38197,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -38059,6 +39798,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -38223,7 +39972,7 @@
         "tags": [
           "webhooks"
         ],
-        "summary": "Reassign the webhook's creator (fire-time authority) to an active member who can use the\nworkspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited\n`automation.reassign`.",
+        "summary": "Reassign the webhook's creator (fire-time authority) to an active member who can use the\nworkspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);\n`re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.",
         "operationId": "reassignWebhookCreator",
         "parameters": [
           {
@@ -38398,6 +40147,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -38563,7 +40322,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Get a workspace.",
+        "summary": "Get a workspace: the caller's own access answers in full; an emergency reader (C-1165) and\nan administrator without own access (C-1160, C-1162) get the metadata, `contacts` and\n`audience` — the emergency reader with `emergency_reader: true` and their own-right role\n(usually none).",
         "operationId": "getWorkspace",
         "parameters": [
           {
@@ -38630,7 +40389,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Delete a workspace (`can_own`, typed confirmation).",
+        "summary": "Delete a workspace (own `can_own` or `can_administer`, C-1160; typed confirmation).",
         "operationId": "deleteWorkspace",
         "parameters": [
           {
@@ -38816,7 +40575,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "List workspace access bindings, including implicit org owners/admins (`can_own`; I-27).",
+        "summary": "List the workspace's access bindings (`can_administer`, C-1160; the rows are the bindings in\none's own right — since FIX-234 there are no implicit rows). Emergency read access (C-1165)\nalso reads the workspace's people.",
         "operationId": "listAccess",
         "parameters": [
           {
@@ -39032,7 +40791,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Add one person to the workspace by e-mail (`can_own`; C-919).",
+        "summary": "Add one person to the workspace by e-mail (`can_administer`, FIX-234 C-1160; C-919). In a\npersonal workspace only its person adds people or raises roles, and its person is never\nlowered there (C-1161). Giving *oneself* access is a self-grant (C-1161).",
         "operationId": "addAccessByEmail",
         "parameters": [
           {
@@ -39095,6 +40854,15 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -39324,7 +41092,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "The workspace's people waiting for their first sign-in (`can_own`; C-920).",
+        "summary": "The workspace's people waiting for their first sign-in (`can_administer`, FIX-234 C-1160;\nC-920).",
         "operationId": "listPendingAccess",
         "parameters": [
           {
@@ -39402,7 +41170,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Remove one waiting person (`can_own`; C-920). A row of another workspace is a 404.",
+        "summary": "Remove one waiting person (`can_administer`, FIX-234 C-1160; C-920). A row of another\nworkspace is a 404.",
         "operationId": "deletePendingAccess",
         "parameters": [
           {
@@ -39484,7 +41252,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Bind an org member to the workspace (`can_own`).",
+        "summary": "Bind an org member to the workspace (`can_administer`, C-1160). In a personal workspace only\nits person adds people or raises a role, and the person themselves can never be lowered\nthere (C-1161). An administrator giving *themselves* access is a self-grant: session only,\naudited critical, the other owners are told.",
         "operationId": "putAccess",
         "parameters": [
           {
@@ -39556,6 +41324,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -39589,7 +41366,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Remove a user's workspace binding (`can_own`).",
+        "summary": "Remove a user's workspace binding (`can_administer`, C-1160; a personal workspace's person\nis never removed there, C-1161).",
         "operationId": "deleteAccess",
         "parameters": [
           {
@@ -39657,6 +41434,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -39690,7 +41476,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Suspend or restore a person's direct binding in this workspace only (`can_own`; P5-APIGAP-4,\nC-1051, SEC-138). A suspended binding grants nothing here, direct or through a group.",
+        "summary": "Suspend or restore a person's direct binding in this workspace only (`can_administer`,\nC-1160; P5-APIGAP-4, C-1051, SEC-138). A suspended binding grants nothing here, direct or\nthrough a group. A personal workspace's person is never suspended there (C-1161).",
         "operationId": "patchAccess",
         "parameters": [
           {
@@ -40159,6 +41945,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -40433,7 +42229,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Live BYO agent tokens of a workspace with expiry and use (workspace owner).",
+        "summary": "Live BYO agent tokens of a workspace with expiry and use (`can_administer`, FIX-234 C-1160:\nmetadata, not content).",
         "operationId": "listWorkspaceAgentTokens",
         "parameters": [
           {
@@ -40635,6 +42431,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "audit_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -40737,6 +42543,112 @@
           },
           "422": {
             "description": "hosted_disabled | agent_limit_reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{ws}/agents/from-template": {
+      "post": {
+        "tags": [
+          "agent-templates"
+        ],
+        "summary": "`POST /v1/workspaces/{ws}/agents/from-template` (C-1111).",
+        "operationId": "createAgentFromTemplate",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFromTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedFromTemplate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -41487,7 +43399,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "Reassign every schedule/webhook of one creator in the workspace (or just `ids`) to another\nmember or to the workspace, in one transaction with one audit row per item (`can_own`).",
+        "summary": "Reassign every schedule/webhook of one creator in the workspace (or just `ids`) to another\nmember or to the workspace, in one transaction with one audit row per item\n(`can_administer`, FIX-234 C-1160; `\"workspace\"` needs an own-right active owner).",
         "operationId": "bulkReassignAutomations",
         "parameters": [
           {
@@ -41704,6 +43616,231 @@
         ]
       }
     },
+    "/v1/workspaces/{ws}/emergency-access": {
+      "get": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "The workspace's emergency access history (`GET /v1/workspaces/{ws}/emergency-access`): any\ncaller with own access or `can_administer` (C-1164). Metadata only, newest first, paged.",
+        "operationId": "listWorkspaceEmergencyAccess",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EmergencyAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "summary": "Open emergency read access on a workspace (C-1164): a **session** of an active effective org\nowner of the workspace's organization, with a reason (10–500 characters) and 1–24 hours\n(default 4). The critical audit row `workspace.emergency_access.open` commits with the grant;\nthe notices (C-1165) go out after the commit and never fail it.",
+        "operationId": "openEmergencyAccess",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenEmergencyAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{ws}/freeze": {
       "post": {
         "tags": [
@@ -41877,7 +44014,7 @@
         "tags": [
           "workspaces"
         ],
-        "summary": "What removing a person's binding on this workspace would disable (`can_own`). Org\nowners/admins have implicit access that a binding removal cannot take away, so their list\nis empty.",
+        "summary": "What removing a person's binding on this workspace would disable (`can_administer`, FIX-234\nC-1160). Since an org role grants no workspace right, an admin's binding is removed like\nanyone's and their list is computed the same way.",
         "operationId": "workspaceMemberOffboarding",
         "parameters": [
           {
@@ -43638,7 +45775,7 @@
         "tags": [
           "skills"
         ],
-        "summary": "List a workspace's skills (workspace tier).",
+        "summary": "List a workspace's skills (workspace tier). The list is a C-1165 read (review LOW-9):\n`ReadAuth` — the emergency reader reads it too; the create stays `can_own`.",
         "operationId": "listWorkspaceSkills",
         "parameters": [
           {
@@ -43692,6 +45829,16 @@
           },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "audit_unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -43907,7 +46054,7 @@
         "tags": [
           "usage"
         ],
-        "summary": "Usage of a workspace: turns, turn time, awake time and tokens per day, agent and model (aggregates\nonly: invisible direct conversations are counted). No cost.",
+        "summary": "Usage of a workspace: turns, turn time, awake time and tokens per day, agent and model (aggregates\nonly: invisible direct conversations are counted). No cost. Aggregates are metadata, so\n`can_administer` is enough (FIX-234, C-1160) — never a conversation's content.",
         "operationId": "getWorkspaceUsage",
         "parameters": [
           {
@@ -44089,7 +46236,7 @@
           },
           "implicit": {
             "type": "boolean",
-            "description": "True for org owners/admins (no row)."
+            "description": "Always `false` since FIX-234 (D-477): an organization role grants no workspace right, so\nno implicit rows are returned. Kept one release for older dashboards (FIX-235 stops\nreading it)."
           },
           "joined_at": {
             "type": [
@@ -44097,7 +46244,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "(phase 5, P5-APIGAP-4, C-1050) When the direct binding was created; `null` for an implicit\nrow without one (the org role's start is not recorded)."
+            "description": "(phase 5, P5-APIGAP-4, C-1050) When the direct binding was created."
           },
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole"
@@ -44108,7 +46255,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/AccessStatus",
-            "description": "(phase 5, P5-APIGAP-4, C-1051) `suspended`: the person has no access to this workspace\n(direct or through a group) until restored. An `implicit` row's access comes from the org\nrole and is not affected."
+            "description": "(phase 5, P5-APIGAP-4, C-1051) `suspended`: the person has no access to this workspace\n(direct or through a group) until restored."
           },
           "user_id": {
             "type": "string",
@@ -44274,7 +46421,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/GroupName",
-                "description": "The group, for `group` and `org_role_via_group`."
+                "description": "The group, for `group`."
               },
               {
                 "type": "null"
@@ -44283,7 +46430,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`direct` | `idp_claim` | `group` | `org_role` | `org_role_via_group`."
+            "description": "`direct` | `idp_claim` | `group` (only own-right sources appear: D-477)."
           },
           "value": {
             "type": [
@@ -44312,7 +46459,8 @@
           "levels",
           "health",
           "agents",
-          "can"
+          "can",
+          "backs_presences"
         ],
         "properties": {
           "agents": {
@@ -44330,6 +46478,13 @@
                 "type": "null"
               }
             ]
+          },
+          "backs_presences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackedPresence"
+            },
+            "description": "(C-1185) The chat presences that use this account."
           },
           "can": {
             "$ref": "#/components/schemas/AccountCan"
@@ -44415,6 +46570,17 @@
               "null"
             ],
             "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+          },
+          "token": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionToken",
+                "description": "(P6-PINGS, C-1187) An app account only: the expiry and renewal of a token that backs a\nchat presence; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "verification": {
             "oneOf": [
@@ -44502,6 +46668,48 @@
             "type": "boolean"
           }
         }
+      },
+      "AccountChoice": {
+        "type": "object",
+        "description": "One app entry's account (C-1111's `accounts` item): the entry, which of its apps, which\naccount, and optionally the person's own access choice (default the plan's level).",
+        "required": [
+          "entry",
+          "app_id",
+          "connection_id"
+        ],
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "custom": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CustomAccess",
+                "description": "A custom tool split (C-980's shape); replaces the level."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entry": {
+            "type": "integer",
+            "description": "The `apps:` entry's index.",
+            "minimum": 0
+          },
+          "level": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`read` | `ask` | `act`; default the plan's level for this app."
+          }
+        },
+        "additionalProperties": false
       },
       "AccountKind": {
         "type": "string",
@@ -44766,6 +46974,70 @@
         "properties": {
           "decision": {
             "$ref": "#/components/schemas/ActionDecision"
+          }
+        }
+      },
+      "ActorAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ActorApiKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ActorPerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Never an e-mail address."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ActorTemplate": {
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -45618,6 +47890,7 @@
           "proactive_messaging",
           "brief",
           "effective_frozen",
+          "needs_update",
           "created_at",
           "updated_at"
         ],
@@ -45725,6 +47998,10 @@
             "type": "boolean",
             "description": "(P4-NARR, C-846) Show a live steps card for this agent's turns on chat platforms that can\nedit messages; default `false`."
           },
+          "needs_update": {
+            "type": "boolean",
+            "description": "(FIX-251, D-488(a)) The agent's template offers a semver-newer version than the agent's\nstored one — the **Update available** mark. Computed on the workspace agents list and\nthe routes that read one agent fresh (`with_byo`); `false` where it is not computed\n(a fresh create, a default agent), and for an agent without a template."
+          },
           "org_id": {
             "type": "string",
             "format": "uuid"
@@ -45736,6 +48013,17 @@
           "subagent_model": {
             "type": "string",
             "description": "(P5-MODELS-1, C-876) `inherit` | `large` | `medium` | `small`: the model of subagents whose\ndefinition names none."
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentTemplateRef",
+                "description": "(P6-TPL-3, C-1112) The template this agent was created from; null otherwise. Plain\ntext: deleting the source or the template changes no agent."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -45803,6 +48091,60 @@
           "custom",
           "use"
         ]
+      },
+      "AgentAiKey": {
+        "type": "object",
+        "description": "(FIX-249, C-1168) One AI key that exists in the agent's organization or workspace and is not\ngranted to the agent yet. Metadata only: never the value, never an endpoint address.",
+        "required": [
+          "secret_id",
+          "name",
+          "scope",
+          "starter",
+          "usable"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why not, in short plain words (the dispatcher's own reason); `null` when usable."
+          },
+          "scope": {
+            "type": "string",
+            "description": "`organization` | `workspace`."
+          },
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starter": {
+            "type": "boolean",
+            "description": "One of the organization's starter keys."
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether the dispatcher could use this key for the agent now."
+          }
+        }
+      },
+      "AgentAiKeys": {
+        "type": "object",
+        "description": "The answer of `GET /v1/agents/{agent}/ai-keys`: the starter key first, then the dispatcher's\norder, at most 50.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentAiKey"
+            }
+          }
+        }
       },
       "AgentLink": {
         "type": "object",
@@ -45963,6 +48305,46 @@
             "items": {
               "$ref": "#/components/schemas/AgentStartFailure"
             }
+          }
+        }
+      },
+      "AgentTemplateRef": {
+        "type": "object",
+        "description": "(P6-TPL-3, C-1112) The template provenance shown on `Agent.template`.",
+        "required": [
+          "template_id",
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "AgentTemplateRefView": {
+        "type": "object",
+        "description": "(C-1112) The provenance shown on the agent's Template section: plain text — deleting the\nsource or the template changes no agent.",
+        "required": [
+          "template_id",
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -46145,6 +48527,46 @@
           "url": {
             "type": "string",
             "description": "The normalized address."
+          }
+        }
+      },
+      "AgentTemplateStatus": {
+        "type": "object",
+        "description": "(C-1112) Answer of `GET /v1/agents/{agent}/template`: the provenance, whether the template\nis still available, and the update offer when a newer version is offered.",
+        "required": [
+          "available",
+          "notes"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApplyNote"
+            },
+            "description": "(C-1112) What the apply left alone: `skill_kept` when a `removed_upstream` library\nskill was not deleted (it is no longer sourced from the matching library, or it is an\nordinary skill of the same name). Empty on the GET."
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentTemplateRefView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TemplateUpdateOffer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -47395,6 +49817,147 @@
           }
         }
       },
+      "ApplyNote": {
+        "type": "object",
+        "description": "(C-1112) One note of an apply.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`skill_kept`."
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "ApplyPart": {
+        "type": "object",
+        "description": "(C-1112) One part to take. A part whose offer carries a merge (FIX-251) also echoes the\nmerge's hash the review showed and, for a `conflict` part, one resolution per conflict\nhunk in the offer's order.",
+        "required": [
+          "kind",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "merge_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part's `merge.merge_sha256` from the offer (`merged` and `conflict` parts)."
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApplyResolution"
+            },
+            "description": "One resolution per conflict hunk of this part, in the offer's order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApplyResolution": {
+        "type": "object",
+        "description": "(FIX-251) The person's choice for one conflict hunk.",
+        "required": [
+          "unit",
+          "choice"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "description": "`keep_mine` | `take_theirs` | `text`."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's own edit of the hunk (`choice` = `text`), size-limited."
+          },
+          "unit": {
+            "type": "string",
+            "description": "The hunk's unit, as the offer's `conflicts[].unit`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApplySkillRef": {
+        "type": "object",
+        "description": "(C-1112) One library skill reference of an apply (the create's shape).",
+        "required": [
+          "index",
+          "library_id",
+          "commit_sha"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "The commit the person reviewed (the fetch pins to it)."
+          },
+          "index": {
+            "type": "integer",
+            "description": "The `skill_refs:` entry's index.",
+            "minimum": 0
+          },
+          "library_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ApplyTemplateRequest": {
+        "type": "object",
+        "description": "(C-1112) Body of `POST /v1/agents/{agent}/template/apply`: which offered version, which\nparts of it. An empty `parts` is \"skip this version\" (the provenance still moves).",
+        "required": [
+          "version",
+          "content_sha256",
+          "parts"
+        ],
+        "properties": {
+          "content_sha256": {
+            "type": "string",
+            "description": "The offered version's content hash the offer showed."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Supplies `inputs_needed`; stored inputs that still pass are kept.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApplyPart"
+            }
+          },
+          "skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApplySkillRef"
+            },
+            "description": "Required for every `new` `library_skill` part taken."
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Approval": {
         "type": "object",
         "required": [
@@ -47949,6 +50512,22 @@
       "ApproveRequest": {
         "type": "object",
         "required": [
+          "user_code",
+          "workspace_id"
+        ],
+        "properties": {
+          "user_code": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ApproveTemplateVersionRequest": {
+        "type": "object",
+        "required": [
           "content_sha256"
         ],
         "properties": {
@@ -47958,6 +50537,20 @@
           }
         },
         "additionalProperties": false
+      },
+      "AskApprovers": {
+        "type": "object",
+        "description": "(FIX-252) The answer of the origin card's **Ask an approver**: how many deciders were\ne-mailed (a second ask mails nobody — the claim keeps the notifier from repeating it).",
+        "required": [
+          "asked"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "AskBody": {
         "type": "object",
@@ -48104,6 +50697,17 @@
           "mode"
         ],
         "properties": {
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionInput",
+                "description": "(C-1185) The agent's account on a platform whose presence is backed by an app\nconnection: a pasted token (write-only) or an existing connection."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fields": {
             "type": [
               "object",
@@ -48117,12 +50721,30 @@
               "type": "string"
             }
           },
+          "grant": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceGrant",
+                "description": "(C-1185) The agent's access to the account's app, given with the attach."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "integration_id": {
             "type": "string",
             "format": "uuid"
           },
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
+          },
+          "setup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "(C-1185) The non-secret presence settings (e.g. the projects to watch)."
           }
         }
       },
@@ -48410,11 +51032,16 @@
           "app_request",
           "chat_platform_request",
           "ai_key_request",
+          "library_update",
+          "org_account_broken",
           "approval",
           "access_request",
           "broken_account",
           "agent_cannot_answer",
-          "my_request"
+          "my_request",
+          "template_update",
+          "account_expiring",
+          "org_account_expiring"
         ]
       },
       "AttentionLevel": {
@@ -48616,6 +51243,54 @@
           }
         }
       },
+      "AutomationChoice": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The template's automation name."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default the workspace's time zone (as a schedule create)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackedPresence": {
+        "type": "object",
+        "description": "(C-1187) A chat presence that uses this connection's token.",
+        "required": [
+          "id",
+          "agent",
+          "integration_label"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/BackingAgent"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "integration_label": {
+            "type": "string"
+          }
+        }
+      },
       "BackfillResult": {
         "type": "object",
         "description": "What a backfill did: grants written, and grants that already existed or were refused\n(an unusable credential, or an app that allows only custom access).",
@@ -48654,6 +51329,22 @@
         },
         "additionalProperties": false
       },
+      "BackingAgent": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "BatchDecided": {
         "type": "object",
         "required": [
@@ -48680,6 +51371,30 @@
           },
           "decision": {
             "$ref": "#/components/schemas/Decision"
+          }
+        }
+      },
+      "BlockedReason": {
+        "type": "string",
+        "enum": [
+          "name_taken",
+          "budget",
+          "invalid"
+        ]
+      },
+      "BlockedSkill": {
+        "type": "object",
+        "required": [
+          "reason",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "A plain sentence saying why."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BlockedReason"
           }
         }
       },
@@ -49031,6 +51746,13 @@
           "name": {
             "type": "string"
           },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reference's own library address in display form (`host/path`, C-1123's\nnormalization); null for an `organization` reference."
+          },
           "required": {
             "type": "boolean"
           }
@@ -49089,6 +51811,10 @@
                 "type": "null"
               }
             ]
+          },
+          "sso_username_seen": {
+            "type": "boolean",
+            "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
           },
           "status": {
             "$ref": "#/components/schemas/IntegrationStatus"
@@ -49823,7 +52549,7 @@
             "items": {
               "type": "string"
             },
-            "description": "(FIX-136, D-241) For a `fields` method that declares scopes: the scopes the pasted token\nhas (\"Which scopes did you give this token?\"). Absent = prefilled by the method's read\nprobes. Each must be one of the method's scopes."
+            "description": "(FIX-136, D-241) For a `fields` method that declares scopes: the scopes the pasted token\nhas (\"Which scopes did you give this token?\"). Absent = prefilled by the method's read\nprobes. Each must be one of the method's scopes.\n(C-1166, D-481) For an `oauth2` method: the scopes the sign-in asks the provider for (the\nlevel's `scope_presets` or the person's choice); each declared, at least one. Absent = the\nreconnected connection's requested scopes, else the method's `default_scopes`."
           },
           "webhook": {
             "oneOf": [
@@ -49943,7 +52669,8 @@
           "access",
           "created_at",
           "updated_at",
-          "injecting"
+          "injecting",
+          "backs_presences"
         ],
         "properties": {
           "access": {
@@ -49955,6 +52682,13 @@
           },
           "app_version": {
             "type": "string"
+          },
+          "backs_presences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackedPresence"
+            },
+            "description": "(C-1185) The chat presences that use this connection: it cannot be removed while any\ndoes."
           },
           "connect_method": {
             "type": [
@@ -50093,6 +52827,17 @@
               "null"
             ]
           },
+          "token": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionToken",
+                "description": "(C-1187) The expiry and renewal of a token that backs a chat presence; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -50205,6 +52950,47 @@
           }
         ],
         "description": "A connection grant seen from the connection (FIX-020, C-504)."
+      },
+      "ConnectionScope": {
+        "type": "string",
+        "enum": [
+          "workspace",
+          "organization"
+        ]
+      },
+      "ConnectionToken": {
+        "type": "object",
+        "description": "(P6-PINGS, C-1187) What the connector of a presence this connection backs reported about its\ntoken.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "renewal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`automatic` | `manual`; null when not known."
+          },
+          "renewal_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "renews_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "(C-1190) When an automatically renewed token is next renewed; null otherwise."
+          }
+        }
       },
       "ConnectorAdmin": {
         "type": "object",
@@ -51160,6 +53946,26 @@
           }
         }
       },
+      "ConversationRef": {
+        "type": "object",
+        "description": "A conversation the caller may read.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for a conversation nobody has titled."
+          }
+        }
+      },
       "CountersInfo": {
         "type": "object",
         "description": "`counters` of `GET /v1/admin/overview` (C-402).",
@@ -51467,6 +54273,68 @@
           }
         }
       },
+      "CreateFromTemplateRequest": {
+        "type": "object",
+        "required": [
+          "template_id",
+          "version",
+          "content_sha256",
+          "name"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountChoice"
+            },
+            "description": "One account per app entry (required entries must have exactly one)."
+          },
+          "automations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationChoice"
+            },
+            "description": "The schedules to create (a left-out one is created with its template `enabled`)."
+          },
+          "content_sha256": {
+            "type": "string",
+            "description": "The offered version's content hash the plan showed."
+          },
+          "handle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillRefChoice"
+            },
+            "description": "The library skill references to add (required ones must be here)."
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "The offered version the person planned against."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateGroupRequest": {
         "type": "object",
         "required": [
@@ -51633,6 +54501,36 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "CreateNote": {
+        "type": "object",
+        "description": "(C-1111) One note: `tools_dropped`, `access_not_given` or `skill_skipped`.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "entry": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       },
@@ -51987,7 +54885,7 @@
               "string",
               "null"
             ],
-            "description": "Single line, at most 500 characters. Required unless `from_library` is given."
+            "description": "Single line, at most 1,024 characters. Required unless `from_library` is given."
           },
           "enabled": {
             "type": [
@@ -51999,7 +54897,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FromLibrary",
-                "description": "(phase 4, P4-GSL, D-148) Add a skill from a git skill library instead of a body: the\nserver reads exactly that commit and stores the skill pinned and read-only. Excludes\n`name`, `description` and `body`."
+                "description": "(phase 4, P4-GSL, D-148) Add a skill from a git skill library instead of a body: the\nserver reads exactly that commit and stores the skill pinned and read-only. Excludes\n`name`, `title`, `description` and `body`."
               },
               {
                 "type": "null"
@@ -52012,6 +54910,13 @@
               "null"
             ],
             "description": "Immutable kebab-case directory name, at most 64 characters; `aurora-*` is reserved.\nRequired unless `from_library` is given."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name: one line of plain text, at most 80 characters; blank or absent means\nnone."
           }
         }
       },
@@ -52244,6 +55149,70 @@
           }
         }
       },
+      "CreatedChannelIntegration": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChannelIntegration"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "doorbell": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Doorbell",
+                    "description": "Null when the connector has no doorbell."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The answer to creating an integration: the only read of its doorbell besides making a new\nsecret."
+      },
+      "CreatedFromTemplate": {
+        "type": "object",
+        "description": "(C-1111) The 201 answer: the new agent and everything that was created with it; each\nwebhook's secret is shown once.",
+        "required": [
+          "agent",
+          "grants",
+          "skills",
+          "webhooks",
+          "notes"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionGrant"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateNote"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skill"
+            }
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookWithUrl"
+            }
+          }
+        }
+      },
       "CreatedKey": {
         "type": "object",
         "required": [
@@ -52343,6 +55312,24 @@
             "description": "The value in words; a secret reads only \"Set\" or \"Not set\"."
           }
         }
+      },
+      "CustomAccess": {
+        "type": "object",
+        "properties": {
+          "allow_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ask_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "CustomChoice": {
         "type": "object",
@@ -52697,6 +55684,26 @@
           }
         }
       },
+      "Doorbell": {
+        "type": "object",
+        "description": "(C-1190) The webhook a person sets up on the platform so that it rings the connector. Shown\nonce, so it has no `Debug`.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret to enter beside the address; null when the address holds it."
+          },
+          "url": {
+            "type": "string",
+            "description": "The address to call. When `secret` is null it holds the secret and is secret itself."
+          }
+        }
+      },
       "DraftRequest": {
         "type": "object",
         "required": [
@@ -52895,6 +55902,12 @@
             "type": "string",
             "description": "`agent` | `workspace` | `org` | `app`."
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "total_size": {
             "type": "integer",
             "minimum": 0
@@ -52905,6 +55918,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "used_by_agents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "workspace_id": {
             "type": [
@@ -53138,7 +56158,8 @@
           "skill",
           "tier",
           "enabled",
-          "shadows"
+          "shadows",
+          "off_for_agent"
         ],
         "properties": {
           "app": {
@@ -53156,6 +56177,10 @@
             "type": "boolean",
             "description": "Always true: a disabled skill never wins."
           },
+          "off_for_agent": {
+            "type": "boolean",
+            "description": "(C-1174) Always false: a skill turned off for the agent is never in effect (it is in\n`shadowed`)."
+          },
           "shadows": {
             "type": "array",
             "items": {
@@ -53168,6 +56193,17 @@
           },
           "tier": {
             "type": "string"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillUsage",
+                "description": "(C-1175) This agent's use of the skill; null for an app skill."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -53283,6 +56319,90 @@
           },
           "sent": {
             "type": "boolean"
+          }
+        }
+      },
+      "EmergencyAccess": {
+        "type": "object",
+        "description": "One emergency access row (C-1164). `active` is `ended_at IS NULL AND expires_at > now()`,\nevaluated at answer time.",
+        "required": [
+          "id",
+          "workspace",
+          "by",
+          "reason",
+          "opened_at",
+          "expires_at",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "by": {
+            "$ref": "#/components/schemas/EmergencyAccessBy"
+          },
+          "end_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/EmergencyAccessWorkspace"
+          }
+        }
+      },
+      "EmergencyAccessBy": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EmergencyAccessWorkspace": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -55395,6 +58515,49 @@
           }
         }
       },
+      "HelperFile": {
+        "type": "object",
+        "description": "One helper file of an agent, as the list route reports it (C-1143).",
+        "required": [
+          "path",
+          "size",
+          "executable",
+          "sha256"
+        ],
+        "properties": {
+          "executable": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string",
+            "description": "The C-1141 helper path below `helpers/` (projected at `.aurora/helpers/<path>`)."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Hex SHA-256 digest of the content."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Byte count."
+          }
+        }
+      },
+      "HelperList": {
+        "type": "object",
+        "description": "The list route's body: `{ items: [...] }` (C-1143).",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HelperFile"
+            }
+          }
+        }
+      },
       "HookAccepted": {
         "type": "object",
         "required": [
@@ -56163,6 +59326,63 @@
         ],
         "description": "Injection recipe (`08 §5`)."
       },
+      "InputNeededView": {
+        "type": "object",
+        "description": "(C-1112) An input the agent's stored inputs do not cover.",
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "required"
+        ],
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`text` | `choice`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "max_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      },
       "InstanceAdminName": {
         "type": "object",
         "required": [
@@ -56878,6 +60098,24 @@
           }
         }
       },
+      "LibraryBudget": {
+        "type": "object",
+        "description": "(C-1176) The tier's budget for library skills, in characters of body and files.",
+        "required": [
+          "bytes",
+          "used"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "used": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "LibraryCatalogue": {
         "type": "object",
         "required": [
@@ -56886,6 +60124,17 @@
           "truncated"
         ],
         "properties": {
+          "budget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryBudget",
+                "description": "The tier's budget; null without `?tier=`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commit_sha": {
             "type": "string",
             "description": "The commit the listing was read at: quote it when adding."
@@ -57137,6 +60386,17 @@
               "null"
             ]
           },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillInvalidReason",
+                "description": "Non-null exactly when the skill is not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "size": {
             "type": "integer",
             "description": "Characters of body and files (binary as base64 length): the budget unit.",
@@ -57165,6 +60425,17 @@
             },
             "description": "Where this library's version of the skill is already added."
           },
+          "blocked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BlockedSkill",
+                "description": "(C-1176) Why it cannot be added to the tier the browse is for (`?tier=`); null when it\ncan, and without `?tier=`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -57189,10 +60460,24 @@
             ],
             "description": "Why an invalid skill cannot be added (sanitized fixed texts)."
           },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillInvalidReason",
+                "description": "The same as a code; non-null exactly when the skill is not valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "size": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Characters of body and files (an estimate before the files are read).",
+            "description": "Characters of body and files (binary as base64 length), what an add counts; null only\nfor a skill that could not be judged (`unknown_size`).",
             "minimum": 0
           },
           "valid": {
@@ -57286,6 +60571,17 @@
               "null"
             ],
             "description": "Why an `invalid` proposal cannot be applied (repository text: untrusted)."
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillInvalidReason",
+                "description": "The same as a code; non-null exactly for an `invalid` proposal."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -57791,10 +61087,11 @@
       },
       "ManifestRepoView": {
         "type": "object",
-        "description": "The repository part of a manifest (C-1103).",
+        "description": "The repository part of a manifest (C-1103), with where its packages come from: the URL\ntemplate is plain text for the dialog (never fetched by the browser).",
         "required": [
           "name",
-          "description"
+          "description",
+          "packages_url"
         ],
         "properties": {
           "description": {
@@ -57802,6 +61099,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "packages_url": {
+            "type": "string",
+            "description": "The manifest's `packages.url` pattern, as text."
           }
         }
       },
@@ -57928,9 +61229,14 @@
           "role",
           "status",
           "sources",
-          "workspaces"
+          "workspaces",
+          "can_create_workspaces"
         ],
         "properties": {
+          "can_create_workspaces": {
+            "type": "boolean",
+            "description": "(C-1179) The caller may create a workspace in this organization: owners and admins, and\nmembers while `members_can_create_workspaces` is on; `false` while suspended. A hint for\nwhat to offer: `POST /v1/orgs/{org}/workspaces` checks it again."
+          },
           "effective_role": {
             "oneOf": [
               {
@@ -58191,9 +61497,19 @@
           "revision",
           "updated_at",
           "created_at",
-          "locked"
+          "locked",
+          "added_by",
+          "changed_by"
         ],
         "properties": {
+          "added_by": {
+            "$ref": "#/components/schemas/MemoryActor",
+            "description": "(P5-MEMORY-1, C-1169) Who created the memory."
+          },
+          "changed_by": {
+            "$ref": "#/components/schemas/MemoryActor",
+            "description": "Who wrote its current content."
+          },
           "content": {
             "type": "string"
           },
@@ -58213,6 +61529,17 @@
           },
           "key": {
             "type": "string"
+          },
+          "last_used": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryLastUsed",
+                "description": "When the agent last used it; null while it never has (dashboard and API reads do not\ncount)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "locked": {
             "type": "boolean",
@@ -58253,6 +61580,105 @@
           }
         }
       },
+      "MemoryActor": {
+        "type": "object",
+        "description": "(P5-MEMORY-1, C-1169, D-497) Who added, changed or wrote a memory. The fields that do not\napply to `kind` are null: `person` for `person`, `api_key` (the key's person) and `template`\n(who created or applied it); `api_key` for `api_key`, null when an older record did not keep\nwhich key; `agent` for `agent`.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActorAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActorApiKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conversation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationRef",
+                "description": "The agent's conversation, only for a caller who may read it (SEC-157)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryActorKind"
+          },
+          "person": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActorPerson"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActorTemplate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MemoryActorKind": {
+        "type": "string",
+        "description": "(P5-MEMORY-1, C-1169) What kind of writer a [`MemoryActor`] is.",
+        "enum": [
+          "person",
+          "api_key",
+          "agent",
+          "template",
+          "import",
+          "unknown"
+        ]
+      },
+      "MemoryLastUsed": {
+        "type": "object",
+        "description": "(P5-MEMORY-1, C-1169, D-497(b)) The agent's latest recorded use of a memory.",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "conversation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationRef",
+                "description": "Only for a caller who may read it (SEC-157)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MemoryLockedBy": {
         "type": "object",
         "required": [
@@ -58276,16 +61702,23 @@
           "author_kind",
           "author_label",
           "provenance",
+          "author",
+          "via",
           "redacted",
           "created_at"
         ],
         "properties": {
+          "author": {
+            "$ref": "#/components/schemas/MemoryActor",
+            "description": "(P5-MEMORY-1, C-1170) Who wrote this revision."
+          },
           "author_kind": {
             "type": "string",
             "description": "`user` | `agent` | `system`."
           },
           "author_label": {
-            "type": "string"
+            "type": "string",
+            "description": "Deprecated: use `author`. The author's display name (an agent's name), never an e-mail\naddress."
           },
           "content": {
             "type": [
@@ -58300,14 +61733,26 @@
           },
           "provenance": {
             "type": "string",
-            "description": "`dashboard` | `api` | `tool` | `harvest` | `restore`."
+            "description": "`dashboard` | `api` | `tool` | `harvest` | `template` | `restore`."
           },
           "redacted": {
             "type": "boolean"
           },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "(C-1170) For a restore: the revision whose content was brought back."
+          },
           "revision": {
             "type": "integer",
             "format": "int32"
+          },
+          "via": {
+            "$ref": "#/components/schemas/MemoryVia",
+            "description": "(C-1170) How it was written."
           }
         }
       },
@@ -58317,9 +61762,23 @@
           "key",
           "score",
           "snippet",
+          "highlights",
+          "title_highlights",
           "locked"
         ],
         "properties": {
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "`[start, end)` offsets into `snippet`, in UTF-16 code units."
+          },
           "key": {
             "type": "string"
           },
@@ -58332,13 +61791,26 @@
             "format": "float"
           },
           "snippet": {
-            "type": "string"
+            "type": "string",
+            "description": "(P5-MEMORY-1, C-1171) Plain text on one line (at most 800 characters), never markup."
           },
           "title": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "title_highlights": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "The same offsets into `title`, or into `key` when the memory has no title."
           }
         }
       },
@@ -58353,6 +61825,42 @@
             "items": {
               "$ref": "#/components/schemas/MemorySearchHit"
             }
+          }
+        }
+      },
+      "MemoryVia": {
+        "type": "string",
+        "description": "(P5-MEMORY-1, C-1170) How a revision was written.",
+        "enum": [
+          "dashboard",
+          "api",
+          "conversation",
+          "harvest",
+          "template",
+          "restore",
+          "import"
+        ]
+      },
+      "MergeConflict": {
+        "type": "object",
+        "description": "(FIX-251) One conflict hunk of a part's merge.",
+        "required": [
+          "unit",
+          "ours",
+          "theirs"
+        ],
+        "properties": {
+          "ours": {
+            "type": "string",
+            "description": "The agent's current text of the hunk (Keep mine)."
+          },
+          "theirs": {
+            "type": "string",
+            "description": "The new version's text of the hunk (Take the new one)."
+          },
+          "unit": {
+            "type": "string",
+            "description": "Which text of the part the hunk is in: `description` or `body` (a skill's), or\n`file:<path>` (a skill file, a helper file). Instructions have no unit prefix: the\npart's whole text is one unit, named `text`."
           }
         }
       },
@@ -58905,6 +62413,15 @@
           }
         }
       },
+      "NotAppliedReason": {
+        "type": "string",
+        "description": "Why a skill of the agent's tiers is not in effect.",
+        "enum": [
+          "replaced",
+          "disabled",
+          "off_for_agent"
+        ]
+      },
       "OAuthClient": {
         "type": "object",
         "description": "An OAuth client. `fields` carries non-secret fields only; secret values are sealed.",
@@ -59170,6 +62687,70 @@
           }
         }
       },
+      "OfferPart": {
+        "type": "object",
+        "description": "(C-1112) One part of the offer. Only parts that differ are listed. `current` and\n`proposed` are the full texts, rendered with the stored inputs (a needed input renders as\n`{input.<id>}`). A library skill's content is never a part.",
+        "required": [
+          "kind",
+          "key",
+          "state"
+        ],
+        "properties": {
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "Empty for `instructions` and `helpers`; the skill name; the C-1104 `skill_ref_key`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`instructions` | `skill` | `helpers` | `library_skill`."
+          },
+          "merge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PartMerge",
+                "description": "The part's merge (FIX-251): present for `merged` and `conflict`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merge_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the part has no merge: the agent's starting text is not stored (the version\ncontent is gone, or the part is not in it), so the offer fell back to the\nall-or-nothing `edited_here`."
+          },
+          "proposed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skill_ref": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillRefPlan",
+                "description": "For a `library_skill`: the reference, resolved as C-1142."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`unchanged_here` | `edited_here` | `merged` | `conflict` | `removed_here` | `new` |\n`removed_upstream`. `merged` and `conflict` (FIX-251, D-488(b)) replace\n`edited_here` wherever the agent's starting text is stored: the part is offered as a\nthree-way merge of that base, the agent's current text and the new version's text."
+          }
+        }
+      },
       "OidcProviderInfo": {
         "type": "object",
         "required": [
@@ -59186,6 +62767,26 @@
           },
           "id": {
             "type": "string"
+          }
+        }
+      },
+      "OpenEmergencyAccessRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long it stays open, in hours: 1–24 (default 4). It can never be extended (D-478(d)):\na new grant is opened instead, and that notifies again."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the access is needed; 10–500 characters (C-1164)."
           }
         }
       },
@@ -60318,7 +63919,8 @@
                 "levels",
                 "health",
                 "agents",
-                "can"
+                "can",
+                "backs_presences"
               ],
               "properties": {
                 "agents": {
@@ -60336,6 +63938,13 @@
                       "type": "null"
                     }
                   ]
+                },
+                "backs_presences": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackedPresence"
+                  },
+                  "description": "(C-1185) The chat presences that use this account."
                 },
                 "can": {
                   "$ref": "#/components/schemas/AccountCan"
@@ -60421,6 +64030,17 @@
                     "null"
                   ],
                   "description": "(FIX-163) Why a turned-off app account is off, when something other than a person's choice turned it\noff: `instance_deleted` (its self-hosted app instance was removed; it cannot be turned on again)."
+                },
+                "token": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectionToken",
+                      "description": "(P6-PINGS, C-1187) An app account only: the expiry and renewal of a token that backs a\nchat presence; null otherwise."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "verification": {
                   "oneOf": [
@@ -60767,6 +64387,7 @@
                 "proactive_messaging",
                 "brief",
                 "effective_frozen",
+                "needs_update",
                 "created_at",
                 "updated_at"
               ],
@@ -60874,6 +64495,10 @@
                   "type": "boolean",
                   "description": "(P4-NARR, C-846) Show a live steps card for this agent's turns on chat platforms that can\nedit messages; default `false`."
                 },
+                "needs_update": {
+                  "type": "boolean",
+                  "description": "(FIX-251, D-488(a)) The agent's template offers a semver-newer version than the agent's\nstored one — the **Update available** mark. Computed on the workspace agents list and\nthe routes that read one agent fresh (`with_byo`); `false` where it is not computed\n(a fresh create, a default agent), and for an agent without a template."
+                },
                 "org_id": {
                   "type": "string",
                   "format": "uuid"
@@ -60885,6 +64510,17 @@
                 "subagent_model": {
                   "type": "string",
                   "description": "(P5-MODELS-1, C-876) `inherit` | `large` | `medium` | `small`: the model of subagents whose\ndefinition names none."
+                },
+                "template": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentTemplateRef",
+                      "description": "(P6-TPL-3, C-1112) The template this agent was created from; null otherwise. Plain\ntext: deleting the source or the template changes no agent."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "updated_at": {
                   "type": "string",
@@ -61457,6 +65093,10 @@
                     }
                   ]
                 },
+                "sso_username_seen": {
+                  "type": "boolean",
+                  "description": "(C-1183) Present only while `config.sso_username_autolink` is on: whether an active\nmember of the organization has a username from the chosen sign-in service."
+                },
                 "status": {
                   "$ref": "#/components/schemas/IntegrationStatus"
                 },
@@ -61513,7 +65153,8 @@
                 "access",
                 "created_at",
                 "updated_at",
-                "injecting"
+                "injecting",
+                "backs_presences"
               ],
               "properties": {
                 "access": {
@@ -61525,6 +65166,13 @@
                 },
                 "app_version": {
                   "type": "string"
+                },
+                "backs_presences": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackedPresence"
+                  },
+                  "description": "(C-1185) The chat presences that use this connection: it cannot be removed while any\ndoes."
                 },
                 "connect_method": {
                   "type": [
@@ -61661,6 +65309,17 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "token": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConnectionToken",
+                      "description": "(C-1187) The expiry and renewal of a token that backs a chat presence; null otherwise."
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "updated_at": {
@@ -61929,6 +65588,75 @@
                 },
                 "user": {
                   "$ref": "#/components/schemas/UserRef"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_EmergencyAccess": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One emergency access row (C-1164). `active` is `ended_at IS NULL AND expires_at > now()`,\nevaluated at answer time.",
+              "required": [
+                "id",
+                "workspace",
+                "by",
+                "reason",
+                "opened_at",
+                "expires_at",
+                "active"
+              ],
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "by": {
+                  "$ref": "#/components/schemas/EmergencyAccessBy"
+                },
+                "end_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "opened_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "$ref": "#/components/schemas/EmergencyAccessWorkspace"
                 }
               }
             }
@@ -62424,9 +66152,19 @@
                 "revision",
                 "updated_at",
                 "created_at",
-                "locked"
+                "locked",
+                "added_by",
+                "changed_by"
               ],
               "properties": {
+                "added_by": {
+                  "$ref": "#/components/schemas/MemoryActor",
+                  "description": "(P5-MEMORY-1, C-1169) Who created the memory."
+                },
+                "changed_by": {
+                  "$ref": "#/components/schemas/MemoryActor",
+                  "description": "Who wrote its current content."
+                },
                 "content": {
                   "type": "string"
                 },
@@ -62446,6 +66184,17 @@
                 },
                 "key": {
                   "type": "string"
+                },
+                "last_used": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MemoryLastUsed",
+                      "description": "When the agent last used it; null while it never has (dashboard and API reads do not\ncount)."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "locked": {
                   "type": "boolean",
@@ -62510,16 +66259,23 @@
                 "author_kind",
                 "author_label",
                 "provenance",
+                "author",
+                "via",
                 "redacted",
                 "created_at"
               ],
               "properties": {
+                "author": {
+                  "$ref": "#/components/schemas/MemoryActor",
+                  "description": "(P5-MEMORY-1, C-1170) Who wrote this revision."
+                },
                 "author_kind": {
                   "type": "string",
                   "description": "`user` | `agent` | `system`."
                 },
                 "author_label": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Deprecated: use `author`. The author's display name (an agent's name), never an e-mail\naddress."
                 },
                 "content": {
                   "type": [
@@ -62534,14 +66290,26 @@
                 },
                 "provenance": {
                   "type": "string",
-                  "description": "`dashboard` | `api` | `tool` | `harvest` | `restore`."
+                  "description": "`dashboard` | `api` | `tool` | `harvest` | `template` | `restore`."
                 },
                 "redacted": {
                   "type": "boolean"
                 },
+                "restored_from": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "(C-1170) For a restore: the revision whose content was brought back."
+                },
                 "revision": {
                   "type": "integer",
                   "format": "int32"
+                },
+                "via": {
+                  "$ref": "#/components/schemas/MemoryVia",
+                  "description": "(C-1170) How it was written."
                 }
               }
             }
@@ -62965,7 +66733,7 @@
                 },
                 "status": {
                   "type": "string",
-                  "description": "`queued` | `open` | `completed` | `cancelled` | `expired`"
+                  "description": "`queued` | `open` | `waiting` | `completed` | `cancelled` | `expired`"
                 },
                 "task_conversation_id": {
                   "type": "string",
@@ -64084,7 +67852,8 @@
                   "format": "uuid"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "The folder name (immutable)."
                 },
                 "org_id": {
                   "type": "string",
@@ -64119,6 +67888,13 @@
                   "type": "string",
                   "description": "`agent` | `workspace` | `org`."
                 },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "(C-1173) The display name, at most 80 characters of plain text; null for a skill\nwithout one (library and app skills have none)."
+                },
                 "total_size": {
                   "type": "integer",
                   "description": "Body plus files, in characters (binary counted as base64 length).",
@@ -64127,6 +67903,14 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "used_by_agents": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "(C-1175) Workspace and organization skills: how many distinct agents used it in the last\n30 days; null for an agent's own skill."
                 },
                 "workspace_id": {
                   "type": [
@@ -64170,6 +67954,13 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "default_branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The name of the repository's default branch, for a library that sets no branch (null with\na `ref`, before the first read that learned it, and for members)."
                 },
                 "id": {
                   "type": "string",
@@ -64253,6 +68044,22 @@
                       "type": "null"
                     }
                   ]
+                },
+                "skills_offered": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "(C-1176) Skill folders that can be added, at the last read of the repository (create,\naddress change, browse or refresh); null before the first. Members see it too."
+                },
+                "skills_unavailable": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "(C-1176) Skill folders that cannot be added (broken), at the same read."
                 },
                 "status": {
                   "type": "string",
@@ -64598,11 +68405,27 @@
                 "name",
                 "timezone",
                 "memory_language",
-                "my_role",
+                "administers",
+                "emergency_reader",
                 "created_at",
                 "updated_at"
               ],
               "properties": {
+                "administers": {
+                  "type": "boolean",
+                  "description": "(FIX-234, C-1160) The caller manages this workspace through their organization role\n(own-right `owner` there or an active org owner/admin) but may hold no own access."
+                },
+                "audience": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceAudience",
+                      "description": "(FIX-234, C-1162) Who the workspace's people are; present on `GET /v1/workspaces/{ws}`."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "byo_posture": {
                   "type": [
                     "string",
@@ -64636,6 +68459,26 @@
                     }
                   ]
                 },
+                "emergency_reader": {
+                  "type": "boolean",
+                  "description": "(FIX-236, C-1165) True while the caller holds an active emergency read access here."
+                },
+                "emergency_reader_expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "(FIX-236, verify LOW-2) The caller's OWN active grant's expiry — what their reader\nbanner counts down (`audience.emergency` may be another owner's newest grant); `null`\nwhen they hold no active grant. Never set for an API key: keys cannot use a grant."
+                },
+                "emergency_reader_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "(FIX-236, C-1165, review HIGH-3) The caller's OWN active emergency grant here — the id\ntheir reader banner's \"End now\" ends, never another owner's newest grant; `null` when\nthey hold no active grant."
+                },
                 "frozen": {
                   "oneOf": [
                     {
@@ -64655,8 +68498,15 @@
                   "type": "string"
                 },
                 "my_role": {
-                  "$ref": "#/components/schemas/WorkspaceRole",
-                  "description": "Org owner/admin => `owner`."
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WorkspaceRole",
+                      "description": "(FIX-234, C-1160) The caller's own workspace role; `null` when they hold none — an\norganization role grants no workspace right (D-477). An administrator without own\naccess has `administers: true` instead."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "name": {
                   "type": "string"
@@ -64743,6 +68593,38 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "PartMerge": {
+        "type": "object",
+        "description": "(FIX-251, D-488(b)) The three-way merge of one part: what the merge decided on its own and\nwhich hunks the person must resolve. The merge is computed from the agent's recorded\nstarting text (the stored version content), the agent's current text and the new version's\ntext rendered for this agent — all server-side; the apply recomputes it and takes nothing\nelse.",
+        "required": [
+          "state",
+          "merge_sha256"
+        ],
+        "properties": {
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeConflict"
+            },
+            "description": "The conflict hunks in order (a `conflict` part): one resolution per hunk, in this\norder, goes back with the apply."
+          },
+          "merge_sha256": {
+            "type": "string",
+            "description": "The merge's hash as the review showed it: the apply echoes it and the server refuses\na stale review with `template_version_changed`."
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The merged part text of a clean merge."
+          },
+          "state": {
+            "type": "string",
+            "description": "`merged`: a clean merge; `result` is the merged part text, shown diffed against\n`current`, applied as it is. `conflict`: at least one hunk needs the person's choice;\nnothing is applied to the part until every hunk is resolved."
           }
         }
       },
@@ -65306,6 +69188,18 @@
           }
         }
       },
+      "PatchPresenceRequest": {
+        "type": "object",
+        "description": "`PATCH /v1/presences/{id}`.",
+        "required": [
+          "setup"
+        ],
+        "properties": {
+          "setup": {
+            "type": "object"
+          }
+        }
+      },
       "PatchPreviewShareRequest": {
         "type": "object",
         "properties": {
@@ -65537,7 +69431,7 @@
           },
           "status": {
             "type": "string",
-            "description": "`queued` | `open` | `completed` | `cancelled` | `expired`"
+            "description": "`queued` | `open` | `waiting` | `completed` | `cancelled` | `expired`"
           },
           "task_conversation_id": {
             "type": "string",
@@ -67149,12 +71043,24 @@
           "tenant_label",
           "mode",
           "status",
-          "created_at"
+          "created_at",
+          "poll"
         ],
         "properties": {
           "agent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionRef",
+                "description": "(C-1185) The app connection whose token the presence uses; null for any other presence."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connector_id": {
             "type": "string"
@@ -67180,6 +71086,17 @@
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
           },
+          "poll": {
+            "$ref": "#/components/schemas/PresencePoll",
+            "description": "(C-1187) `slowed` while its polling was slowed to keep within the platform's limits."
+          },
+          "setup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "(C-1185) Its non-secret settings."
+          },
           "status": {
             "$ref": "#/components/schemas/PresenceStatus"
           },
@@ -67191,6 +71108,119 @@
           },
           "tenant_label": {
             "type": "string"
+          }
+        }
+      },
+      "PresenceCandidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "scope"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConnectionScope"
+          }
+        }
+      },
+      "PresenceConnectionInput": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "connection_id"
+            ],
+            "properties": {
+              "connection_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "description": "`{ \"token\": … }` or `{ \"connection_id\": … }`. The token is never returned or logged."
+      },
+      "PresenceConnectionRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ConnectionScope"
+          }
+        }
+      },
+      "PresenceConnectionSpec": {
+        "type": "object",
+        "description": "(C-1182) The app connection a dedicated presence on this integration is backed by.",
+        "required": [
+          "app_id",
+          "app_name",
+          "method_id",
+          "candidates"
+        ],
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "app_name": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceCandidate"
+            },
+            "description": "Existing connections the caller may give for this server."
+          },
+          "method_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PresenceGrant": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/Level"
           }
         }
       },
@@ -67225,12 +71255,31 @@
           "tenant_label",
           "modes",
           "presence_setup",
-          "attached"
+          "attached",
+          "can_attach"
         ],
         "properties": {
           "attached": {
             "type": "boolean",
             "description": "The agent already has a presence on this integration."
+          },
+          "can_attach": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceMode"
+            },
+            "description": "(C-1182) The modes the caller may attach: a dedicated presence needs `can_own`."
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceConnectionSpec",
+                "description": "(C-1182) The app connection a dedicated presence here is backed by, with the\nconnections the caller may give; null for any other platform."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "connector_id": {
             "type": "string"
@@ -67267,6 +71316,43 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PresenceOption"
+            }
+          }
+        }
+      },
+      "PresencePoll": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "slowed"
+        ]
+      },
+      "PresenceProbe": {
+        "type": "object",
+        "required": [
+          "account",
+          "choices",
+          "warnings"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ProbedAccount"
+          },
+          "choices": {
+            "type": "object",
+            "description": "Per setup field that declares `choices: \"from_validate\"` (e.g. `projects`)."
+          },
+          "token_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -67694,6 +71780,38 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ProbePresenceRequest": {
+        "type": "object",
+        "description": "`POST /v1/agents/{agent}/presences:probe`.",
+        "required": [
+          "integration_id",
+          "connection"
+        ],
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/PresenceConnectionInput"
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ProbedAccount": {
+        "type": "object",
+        "required": [
+          "handle",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
           }
         }
       },
@@ -68749,6 +72867,32 @@
           },
           "version": {
             "type": "string"
+          }
+        }
+      },
+      "ReminderRequest": {
+        "type": "object",
+        "description": "(FIX-253, D-490) `POST /conversations/{id}/reminder` body: the turn whose \"nothing is set to\nwake it\" notice the button sits on.",
+        "required": [
+          "turn_id"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ReminderSet": {
+        "type": "object",
+        "description": "(FIX-253, D-490) The reminder the notice's action set (or already had set).",
+        "required": [
+          "reminder_for"
+        ],
+        "properties": {
+          "reminder_for": {
+            "type": "string",
+            "description": "The local wall time the reminder fires at (\"HH:MM\")."
           }
         }
       },
@@ -71944,7 +76088,9 @@
         "required": [
           "skill",
           "tier",
-          "enabled"
+          "enabled",
+          "off_for_agent",
+          "reason"
         ],
         "properties": {
           "app": {
@@ -71961,11 +76107,19 @@
           "enabled": {
             "type": "boolean"
           },
+          "off_for_agent": {
+            "type": "boolean",
+            "description": "(C-1174) Turned off for this agent (it may also be switched off by its owners: `enabled`)."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/NotAppliedReason",
+            "description": "`disabled` when its owners switched it off, else `off_for_agent`, else `replaced`."
+          },
           "shadowed_by": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TierRef",
-                "description": "The winner of this name; null for a disabled skill whose name has no enabled skill."
+                "description": "The skill that is in effect under this name; null when none is (every skill of the name\nis switched off or turned off for the agent)."
               },
               {
                 "type": "null"
@@ -71977,6 +76131,17 @@
           },
           "tier": {
             "type": "string"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillUsage",
+                "description": "(C-1175) This agent's use of the skill; null for an app skill."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -72358,7 +76523,8 @@
             "format": "uuid"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The folder name (immutable)."
           },
           "org_id": {
             "type": "string",
@@ -72393,6 +76559,13 @@
             "type": "string",
             "description": "`agent` | `workspace` | `org`."
           },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "(C-1173) The display name, at most 80 characters of plain text; null for a skill\nwithout one (library and app skills have none)."
+          },
           "total_size": {
             "type": "integer",
             "description": "Body plus files, in characters (binary counted as base64 length).",
@@ -72401,6 +76574,14 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "used_by_agents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(C-1175) Workspace and organization skills: how many distinct agents used it in the last\n30 days; null for an agent's own skill."
           },
           "workspace_id": {
             "type": [
@@ -72477,6 +76658,45 @@
           }
         }
       },
+      "SkillInvalidReason": {
+        "type": "string",
+        "description": "Why a skill of a repository cannot be added, as a stable code (the free-text `reason` beside\nit is for logs and older clients).",
+        "enum": [
+          "too_large",
+          "body_too_large",
+          "file_too_large",
+          "too_many_files",
+          "unsupported_path",
+          "unsupported_entry",
+          "skill_md",
+          "description_too_long",
+          "bad_name",
+          "unknown_size"
+        ]
+      },
+      "SkillLastUse": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "conversation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationRef",
+                "description": "Null when the caller may not read that conversation, or it no longer exists."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "SkillLibrary": {
         "type": "object",
         "description": "A skill library (C-1122). Managers see every field; other members who can use a workspace of\nthe org get `id`, `label`, `status` and `scope` of the active libraries (the browse picker).\nThe access token is never returned: only whether one is set and when.",
@@ -72493,6 +76713,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "default_branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the repository's default branch, for a library that sets no branch (null with\na `ref`, before the first read that learned it, and for members)."
           },
           "id": {
             "type": "string",
@@ -72577,6 +76804,22 @@
               }
             ]
           },
+          "skills_offered": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "(C-1176) Skill folders that can be added, at the last read of the repository (create,\naddress change, browse or refresh); null before the first. Members see it too."
+          },
+          "skills_unavailable": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "(C-1176) Skill folders that cannot be added (broken), at the same read."
+          },
           "status": {
             "type": "string",
             "description": "`active` | `paused` | `error` | `over_budget`."
@@ -72654,6 +76897,30 @@
           }
         }
       },
+      "SkillRefChoice": {
+        "type": "object",
+        "required": [
+          "index",
+          "library_id",
+          "commit_sha"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "description": "The commit the person reviewed on the four steps (the fetch pins to it)."
+          },
+          "index": {
+            "type": "integer",
+            "description": "The `skill_refs:` entry's index.",
+            "minimum": 0
+          },
+          "library_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "SkillRefPlan": {
         "type": "object",
         "description": "One skill reference, resolved for the workspace (C-1142's `SkillRefPlan`).",
@@ -72701,6 +76968,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reference's own library address in display form (`host/path`, C-1123's\nnormalization); null for an `organization` reference."
           },
           "required": {
             "type": "boolean"
@@ -72775,6 +77049,31 @@
           },
           "update_pending": {
             "type": "boolean"
+          }
+        }
+      },
+      "SkillUsage": {
+        "type": "object",
+        "description": "(C-1175) An agent's use of one skill.",
+        "required": [
+          "week"
+        ],
+        "properties": {
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkillLastUse",
+                "description": "The latest use within the 90 days uses are kept; null: not used."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "week": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many turns used it in the last 7 days."
           }
         }
       },
@@ -74115,6 +78414,7 @@
           "summary",
           "readme",
           "version",
+          "source_name",
           "has_avatar",
           "apps",
           "skill_refs",
@@ -74157,6 +78457,10 @@
             "items": {
               "$ref": "#/components/schemas/CardSkillRef"
             }
+          },
+          "source_name": {
+            "type": "string",
+            "description": "The source's display name, as the admin sources list shows it (display only, C-1110)."
           },
           "summary": {
             "type": "string"
@@ -74278,6 +78582,7 @@
           "summary",
           "readme",
           "version",
+          "source_name",
           "has_avatar",
           "apps",
           "has_helpers",
@@ -74335,6 +78640,10 @@
             "items": {
               "$ref": "#/components/schemas/SkillRefPlan"
             }
+          },
+          "source_name": {
+            "type": "string",
+            "description": "The source's display name, as the admin sources list shows it (display only, C-1110)."
           },
           "summary": {
             "type": "string"
@@ -74427,6 +78736,58 @@
             "items": {
               "$ref": "#/components/schemas/CheckWaitingView"
             }
+          }
+        }
+      },
+      "TemplateUpdateOffer": {
+        "type": "object",
+        "description": "(C-1112) The update offer: what the offered (semver-newer) version would change. Until the\nperson applies it, the agent does not change.",
+        "required": [
+          "version",
+          "content_sha256",
+          "readme",
+          "inputs_needed",
+          "apps_added",
+          "parts"
+        ],
+        "properties": {
+          "apps_added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdateAppEntry"
+            },
+            "description": "The offered version's app entries the agent has no access for yet."
+          },
+          "changelog": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Format 1 keeps `CHANGELOG.md` out of the content: always null."
+          },
+          "content_sha256": {
+            "type": "string"
+          },
+          "inputs_needed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InputNeededView"
+            },
+            "description": "The inputs the stored inputs do not cover (the apply supplies them)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OfferPart"
+            },
+            "description": "Only the parts that differ, each with its state."
+          },
+          "readme": {
+            "type": "string",
+            "description": "The new version's `README.md`: shown, never applied, not a part."
+          },
+          "version": {
+            "type": "string"
           }
         }
       },
@@ -75571,6 +79932,37 @@
         },
         "additionalProperties": false
       },
+      "UpdateAppEntry": {
+        "type": "object",
+        "description": "(C-1112) One app entry of the offered version the agent has no access for yet: given on the\nAccess tab as usual, never by the apply.",
+        "required": [
+          "app_ids",
+          "required",
+          "why"
+        ],
+        "properties": {
+          "app_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The entry's app ids (`app`, or every id of `any_of`)."
+          },
+          "level": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The template's level, capped to `ask` on a `custom_only` app (as the plan's)."
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateConversation": {
         "type": "object",
         "description": "(P5-REFINE-7, C-1073) `PATCH /conversations/{id}` body.",
@@ -75693,6 +80085,13 @@
               "boolean",
               "null"
             ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The display name; `\"\"` clears it, absent keeps it."
           }
         }
       },
@@ -76945,11 +81344,27 @@
           "name",
           "timezone",
           "memory_language",
-          "my_role",
+          "administers",
+          "emergency_reader",
           "created_at",
           "updated_at"
         ],
         "properties": {
+          "administers": {
+            "type": "boolean",
+            "description": "(FIX-234, C-1160) The caller manages this workspace through their organization role\n(own-right `owner` there or an active org owner/admin) but may hold no own access."
+          },
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceAudience",
+                "description": "(FIX-234, C-1162) Who the workspace's people are; present on `GET /v1/workspaces/{ws}`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "byo_posture": {
             "type": [
               "string",
@@ -76983,6 +81398,26 @@
               }
             ]
           },
+          "emergency_reader": {
+            "type": "boolean",
+            "description": "(FIX-236, C-1165) True while the caller holds an active emergency read access here."
+          },
+          "emergency_reader_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "(FIX-236, verify LOW-2) The caller's OWN active grant's expiry — what their reader\nbanner counts down (`audience.emergency` may be another owner's newest grant); `null`\nwhen they hold no active grant. Never set for an API key: keys cannot use a grant."
+          },
+          "emergency_reader_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "(FIX-236, C-1165, review HIGH-3) The caller's OWN active emergency grant here — the id\ntheir reader banner's \"End now\" ends, never another owner's newest grant; `null` when\nthey hold no active grant."
+          },
           "frozen": {
             "oneOf": [
               {
@@ -77002,8 +81437,15 @@
             "type": "string"
           },
           "my_role": {
-            "$ref": "#/components/schemas/WorkspaceRole",
-            "description": "Org owner/admin => `owner`."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRole",
+                "description": "(FIX-234, C-1160) The caller's own workspace role; `null` when they hold none — an\norganization role grants no workspace right (D-477). An administrator without own\naccess has `administers: true` instead."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -77032,6 +81474,109 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "WorkspaceAudience": {
+        "type": "object",
+        "description": "(FIX-234, C-1162) `Workspace.audience`: the workspace's people in their own right and its\nown-right owners. Names only; never content.",
+        "required": [
+          "people",
+          "owners",
+          "owners_total",
+          "emergency_active_more"
+        ],
+        "properties": {
+          "emergency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceAudienceEmergency",
+                "description": "(FIX-236, C-1165) The newest **active** emergency access when any is active (review\nHIGH-1: an owner's open access is never hidden behind another owner's newer, ended one),\nelse the newest that ended within the last 7 days — the workspace's banner for its\npeople; `null` when there is none to show."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "emergency_active_more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "(FIX-236, review HIGH-1) How many **other** emergency grants are active right now besides\n`emergency` — two simultaneous openers are both announced."
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAudienceOwner"
+            },
+            "description": "The own-right owners: at most 5, the caller first if an owner, then by display name."
+          },
+          "owners_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many own-right owners the workspace has."
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct active people with access in their own right."
+          }
+        }
+      },
+      "WorkspaceAudienceEmergency": {
+        "type": "object",
+        "description": "(FIX-236, C-1165) `audience.emergency`: who opened emergency read access, why and until\nwhen. Metadata only; the reason is the opener's own sanitized words.",
+        "required": [
+          "id",
+          "by",
+          "reason",
+          "opened_at",
+          "expires_at",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "by": {
+            "$ref": "#/components/schemas/WorkspaceAudienceOwner"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceAudienceOwner": {
+        "type": "object",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

@@ -51,6 +51,8 @@ use launcher::{Launcher, ProcessLauncher, StderrTail};
 use stream::StreamMapper;
 
 pub const PINNED_VERSION: &str = "1.19.6";
+/// (C-1140) Where OpenCode reads skills, relative to the home folder.
+pub const SKILLS_DIR: &str = ".agents/skills";
 /// The harness id (`KNOWN_HARNESSES`).
 pub const ID: &str = "opencode";
 
@@ -88,15 +90,16 @@ fn render_root(opts: &SessionOptions, root: &Path) -> Result<(), HarnessError> {
             format!("cannot render OpenCode's configuration: {e}"),
         )
     };
-    render::ensure_dir(root).map_err(fail)?;
+    let home = &opts.working_dir;
+    render::ensure_dir(home, root).map_err(fail)?;
     // Whatever an agent put in the configuration directory (agents, plugins, a second
     // `opencode.json`) is gone: only the rendered files are there.
-    render::remove_any(&root.join("config")).map_err(fail)?;
+    render::remove_any(home, &root.join("config")).map_err(fail)?;
     for d in config::STATE_DIRS {
-        render::ensure_dir(&root.join(d)).map_err(fail)?;
+        render::ensure_dir(home, &root.join(d)).map_err(fail)?;
     }
     let files = config::render_files(opts)?;
-    render::render_dir(root, &files, &config::CREDENTIAL_FILES).map_err(fail)
+    render::render_dir(home, root, &files, &config::CREDENTIAL_FILES).map_err(fail)
 }
 
 #[async_trait]
@@ -116,7 +119,7 @@ impl HarnessAdapter for OpenCodeAdapter {
             platform_tools: true,
             dialects: config::DIALECTS.iter().map(|d| (*d).to_owned()).collect(),
             // The project's and the home's `.agents/skills`, with `AGENTS.md` as the instructions.
-            skills_dir: ".agents/skills".into(),
+            skills_dir: SKILLS_DIR.into(),
             instruction_files: vec!["AGENTS.md".into()],
             // `roles.small` -> `small_model`, `subagent_role` -> `agent.general.model`.
             model_roles: aurora_protocol::runner::harness_model_roles(ID)
@@ -173,8 +176,9 @@ impl HarnessAdapter for OpenCodeAdapter {
                 "unsafe session reference",
             ));
         }
+        let home = working_dir.to_path_buf();
         let dir = render::session_dir(working_dir, ID, session_ref);
-        tokio::task::spawn_blocking(move || render::remove_any(&dir))
+        tokio::task::spawn_blocking(move || render::remove_any(&home, &dir))
             .await
             .map_err(|e| HarnessError::new("purge_failed", e.to_string()))?
             .map_err(|e| HarnessError::new("purge_failed", e.to_string()))
@@ -463,7 +467,7 @@ impl HarnessSession for OpenCodeSession {
         Ok(())
     }
 
-    async fn release(self: Box<Self>) -> Result<(), HarnessError> {
+    async fn release(&mut self) -> Result<(), HarnessError> {
         if let Some(a) = &self.abort
             && self.running.load(Ordering::SeqCst)
         {

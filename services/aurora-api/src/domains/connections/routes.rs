@@ -89,7 +89,9 @@ async fn list_ws_connections(
 ) -> Result<Json<Page<Connection>>, ApiError> {
     let a = caller.workspace(&state, ws).await?;
     require_own(&a)?;
-    Ok(Json(service::list(&state, a.org_id, Some(ws), &q).await?))
+    Ok(Json(
+        service::list(&state, &caller, a.org_id, Some(ws), &q).await?,
+    ))
 }
 
 /// List organization-scoped connections (owner/admin, or `can_own` on a workspace of the org
@@ -109,7 +111,7 @@ async fn list_org_connections(
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Page<Connection>>, ApiError> {
     caller.org_credential_reader(&state, org).await?;
-    Ok(Json(service::list(&state, org, None, &q).await?))
+    Ok(Json(service::list(&state, &caller, org, None, &q).await?))
 }
 
 /// Get a connection (`can_own` / owner-admin; I-27; org-scope connections are also readable by
@@ -129,7 +131,7 @@ async fn get_connection(
 ) -> Result<Json<Connection>, ApiError> {
     let (row, access) = service::visible(&caller, &state, id).await?;
     access.require_read()?;
-    Ok(Json(service::view(&state, row).await?))
+    Ok(Json(service::view(&state, &caller, row).await?))
 }
 
 /// Rename, disable or re-enable a connection (`can_own` / owner-admin).
@@ -153,7 +155,7 @@ async fn patch_connection(
     let (row, access) = service::visible(&caller, &state, id).await?;
     access.require_write()?;
     let updated = service::patch(&state, &caller, &row, &req).await?;
-    Ok(Json(service::view(&state, updated).await?))
+    Ok(Json(service::view(&state, &caller, updated).await?))
 }
 
 /// Delete a connection, its grants and derived rules (`can_own` / owner-admin).

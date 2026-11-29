@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::platform::{FakeUser, Platform, PostedMessage, to_platform_text};
+pub use crate::tracker::{ADDRESSED, OPEN_CAPABILITIES};
 
 /// Capability names the fake declares by default.
 pub const DEFAULT_CAPABILITIES: &[&str] = &[
@@ -45,10 +46,13 @@ pub struct FakeConnector {
     names: Vec<String>,
     caps: CapabilitySet,
     sinks: Arc<Mutex<BTreeMap<Uuid, EventSink>>>,
-    core: Mutex<Option<Arc<CoreClient>>>,
+    pub(crate) core: Mutex<Option<Arc<CoreClient>>>,
     publisher: String,
     /// Run by the connector host: the manifest carries `instance_setup`.
     managed: bool,
+    /// The issue-tracker mode (`open_spaces`, `dm: false`, `addressed`).
+    open: bool,
+    pub(crate) presences: Arc<Mutex<BTreeMap<Uuid, Presence>>>,
 }
 
 /// Type id of the fake connector (`package.id`).
@@ -72,7 +76,22 @@ impl FakeConnector {
             core: Mutex::new(None),
             publisher: "aurora".into(),
             managed: false,
+            open: false,
+            presences: Self::presence_map(),
         }
+    }
+
+    /// The fake as an issue tracker declaring `names` (default: [`OPEN_CAPABILITIES`]) plus
+    /// `open_spaces`, `dm: false` and `addressed`.
+    pub fn open_spaces(names: &[&str]) -> Self {
+        let mut f = Self::new(names);
+        f.open = true;
+        f
+    }
+
+    /// Whether this fake runs as an issue tracker.
+    pub fn is_open_spaces(&self) -> bool {
+        self.open
     }
 
     /// `instance_setup` of the managed fake: one `secret` and one `generated_secret` field so
@@ -386,7 +405,33 @@ impl FakeConnector {
                 if m.ephemeral_to.is_some() {
                     self.need(Capability::Ephemeral)?;
                 }
-                let (text, card) = self.render(&p, &m.content)?;
+                // (C-1181) A `reply_to` belongs to the target's thread, or nothing is posted.
+                if let Some(r) = &m.reply_to {
+                    let belongs = p.messages.iter().any(|x| {
+                        &x.message_ref == r
+                            && !x.deleted
+                            && x.space_ref == space_ref
+                            && (thread_in.is_empty()
+                                || x.thread_ref == thread_in
+                                || x.message_ref == thread_in)
+                    });
+                    if !belongs {
+                        return Err(OpError::new(
+                            ErrorCode::Invalid,
+                            "reply_to is not a message of the target thread",
+                        ));
+                    }
+                }
+                let (mut text, card) = self.render(&p, &m.content)?;
+                // (C-1181) A tracker that cannot reply inside a discussion, or a tag on the item
+                // itself: a new comment that starts with a mention of the speaker.
+                if self.open
+                    && let Some(r) = &m.reply_to
+                    && (!self.caps.has(&Capability::Threads) || *r == thread_in)
+                    && let Some(s) = &m.mention_speaker
+                {
+                    text = format!("{} {text}", s.handle);
+                }
                 let message_ref = p.next_id("m");
                 let thread_ref = self.caps.thread_ref(
                     if thread_in.is_empty()
@@ -406,6 +451,13 @@ impl FakeConnector {
                 for (name, bytes) in downloads {
                     p.attachments.insert((message_ref.clone(), name), bytes);
                 }
+                // (C-1181) An answer never shows more people than its question did. Set when the
+                // comment is created: an edit keeps it.
+                let visibility = m
+                    .reply_to
+                    .as_ref()
+                    .and_then(|r| p.find(r))
+                    .and_then(|x| x.visibility.clone());
                 p.messages.push(PostedMessage {
                     message_ref: message_ref.clone(),
                     space_ref,
@@ -419,6 +471,8 @@ impl FakeConnector {
                     deleted: false,
                     reactions: vec![],
                     at: now(),
+                    reply_to: m.reply_to,
+                    visibility,
                 });
                 if p.failures.lose_results > 0 {
                     p.failures.lose_results -= 1;
@@ -548,13 +602,38 @@ impl FakeConnector {
                 {
                     msgs.truncate(i);
                 }
-                let start = msgs.len().saturating_sub(h.limit as usize);
-                let messages: Vec<Value> = msgs[start..]
-                    .iter()
+                // (C-1181) The description of an item (open spaces) is the thread's first message
+                // without `after`, and never part of an answer to one.
+                let description = h
+                    .thread_ref
+                    .as_ref()
+                    .filter(|t| self.open && p.items.contains_key(*t));
+                let found = h
+                    .after
+                    .as_ref()
+                    .and_then(|a| msgs.iter().position(|m| &m.message_ref == a));
+                if let Some(i) = found {
+                    msgs.drain(..=i);
+                }
+                let first = match description {
+                    Some(d) => {
+                        let i = msgs.iter().position(|m| &m.message_ref == d);
+                        let d = i.map(|i| msgs.remove(i));
+                        d.filter(|_| h.after.is_none())
+                    }
+                    None => None,
+                };
+                let room = (h.limit as usize).saturating_sub(usize::from(first.is_some()));
+                let start = msgs.len().saturating_sub(room);
+                let messages: Vec<Value> = first
+                    .into_iter()
+                    .chain(msgs[start..].iter().copied())
                     .map(|m| {
+                        let handle = p.users.get(&m.author_ref).map(|u| format!("@{}", u.handle));
                         json!({
                             "message_ref": m.message_ref,
-                            "author": {"ref": m.author_ref, "kind": "bot", "display_name": m.author_ref},
+                            "author": {"ref": m.author_ref, "kind": "bot",
+                                       "display_name": m.author_ref, "handle": handle},
                             "text": m.text, "at": m.at
                         })
                     })
@@ -580,6 +659,11 @@ impl FakeConnector {
             OpPayload::PresenceDeprovision(c) => {
                 // Self-contained (RFE-024): payload + `credentials` alone, no integration
                 // lookup (it may be gone and never owned by this replica).
+                // A tracker account is a person's to remove: nothing happens on the platform
+                // (C-1185; the op of a connection-backed presence carries no credential).
+                if self.open {
+                    return ok(json!({}));
+                }
                 let token = op
                     .credentials
                     .as_ref()
@@ -604,6 +688,7 @@ impl FakeConnector {
                 let _ = c;
                 ok(json!({}))
             }
+            OpPayload::CredentialsValidate(c) if self.open => ok(crate::tracker::validate(&p, &c)?),
             OpPayload::CredentialsValidate(c) => {
                 let token = c
                     .credentials
@@ -690,6 +775,19 @@ impl Connector for FakeConnector {
                 json!({"max_bytes": 52_428_800, "max_count": 10}),
             );
         }
+        if self.open {
+            capabilities.insert("dm".into(), Value::Bool(false));
+            capabilities.insert("open_spaces".into(), Value::Bool(true));
+            capabilities.insert("addressed".into(), json!(ADDRESSED));
+        }
+        let mut dedicated = json!({"fields": []});
+        if self.open {
+            dedicated = json!({"fields": [
+                {"name": "token", "label": "Access token", "type": "secret", "required": true}]});
+            if self.managed {
+                dedicated["connection"] = crate::tracker::presence_connection();
+            }
+        }
         ConnectorManifest {
             package: ManifestPackage {
                 id: "fake".into(),
@@ -705,25 +803,33 @@ impl Connector for FakeConnector {
             capabilities,
             // `team` demonstrates `choices: "from_validate"` (C-710); optional so existing
             // integrations of the fake stay valid.
-            integration_setup: json!({"fields": [
-                {"name": "team", "label": "Team", "type": "text", "required": false,
-                 "store": "config", "choices": "from_validate"}]}),
-            presence_setup: json!({"dedicated": {"fields": []}}),
+            integration_setup: if self.open {
+                json!({"fields": [
+                    {"name": "server_url", "label": "Server", "type": "url", "required": true,
+                     "store": "config"}]})
+            } else {
+                json!({"fields": [
+                    {"name": "team", "label": "Team", "type": "text", "required": false,
+                     "store": "config", "choices": "from_validate"}]})
+            },
+            presence_setup: json!({"dedicated": dedicated}),
             limits: ManifestLimits {
                 message_max_chars: Some(MESSAGE_MAX_CHARS),
                 writes_per_space_per_minute: Some(600),
             },
             public_callbacks: vec![],
             instance_setup: self.managed.then(Self::instance_setup),
+            doorbell: None,
         }
     }
 
     async fn open_integration(
         &self,
         integration: Integration,
-        _presences: Vec<Presence>,
+        presences: Vec<Presence>,
         sink: EventSink,
     ) -> Result<IntegrationHandle, ConnectorError> {
+        self.remember_presences(integration.id, presences);
         let handle = IntegrationHandle::new(integration.id);
         lock(&self.sinks).insert(integration.id, sink);
         let sinks = self.sinks.clone();
@@ -738,9 +844,10 @@ impl Connector for FakeConnector {
     async fn update_integration(
         &self,
         _handle: &IntegrationHandle,
-        _integration: Integration,
-        _presences: Vec<Presence>,
+        integration: Integration,
+        presences: Vec<Presence>,
     ) -> Result<(), ConnectorError> {
+        self.remember_presences(integration.id, presences);
         Ok(())
     }
 

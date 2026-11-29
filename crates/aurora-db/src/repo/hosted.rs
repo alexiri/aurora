@@ -414,29 +414,32 @@ pub struct SkillRow {
     pub tier: String,
 }
 
-/// Effective skills of an agent (RFE-020): the highest *enabled* tier per name wins,
-/// agent > workspace > organization. A disabled skill never vetoes a lower tier.
+/// Effective skills of an agent, as projected into its computer: the winners of
+/// [`crate::repo::skills::resolve`] (the same rule as the API's effective set), ordered by name.
 pub async fn skills(
     conn: &mut PgConnection,
     org: Uuid,
     workspace: Uuid,
     agent: Uuid,
 ) -> Result<Vec<SkillRow>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT DISTINCT ON (name) id, name, description, body,
-                (CASE WHEN agent_id IS NOT NULL THEN 'agent'
-                      WHEN workspace_id IS NOT NULL THEN 'workspace' ELSE 'org' END) AS tier
-         FROM skills
-         WHERE enabled AND org_id = $1
-           AND (agent_id = $3 OR workspace_id = $2 OR (agent_id IS NULL AND workspace_id IS NULL))
-         ORDER BY name, (CASE WHEN agent_id IS NOT NULL THEN 0
-                              WHEN workspace_id IS NOT NULL THEN 1 ELSE 2 END)",
-    )
-    .bind(org)
-    .bind(workspace)
-    .bind(agent)
-    .fetch_all(conn)
-    .await?)
+    use crate::repo::skills as repo;
+    let rows = repo::list_reaching(conn, org, workspace, agent, None).await?;
+    Ok(repo::resolve(rows)
+        .into_iter()
+        .filter_map(|g| g.winner)
+        .map(|w| SkillRow {
+            tier: match repo::rank(&w.row) {
+                0 => "agent",
+                1 => "workspace",
+                _ => "org",
+            }
+            .to_owned(),
+            id: w.row.id,
+            name: w.row.name,
+            description: w.row.description,
+            body: w.row.body,
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -513,6 +516,44 @@ pub async fn claim_aborts(
          FROM cand, sandboxes s WHERE t.id = cand.id AND s.agent_id = t.agent_id
          RETURNING t.id AS turn_id, t.conversation_id, s.id AS sandbox_id, s.boot_id"
     )))
+    .bind(runner)
+    .bind(replica)
+    .bind(lease_secs)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Arm 4 (FIX-253, D-490): finished turns whose Stop was requested for their still-running
+/// **Background activity**: handed to the supervisor once per lease (FIX-253 review). The abort
+/// flag stays until the supervisor's `session.released` report clears it: a release that could
+/// not run yet (a turn was running) is retried after the lease, and the **stopped** notice is
+/// written only on the acknowledgement. `steer_delivered_at` doubles as the in-flight mark on
+/// `turn` rows, where it is otherwise unused (as in [`claim_send_nows`]).
+pub async fn claim_background_stops(
+    conn: &mut PgConnection,
+    runner: Uuid,
+    replica: Uuid,
+    lease_secs: f64,
+    limit: i64,
+) -> Result<Vec<TurnSignal>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(
+        "WITH cand AS (SELECT t.id FROM turns t JOIN sandboxes s ON s.agent_id = t.agent_id
+             WHERE t.role = 'turn' AND t.status NOT IN ('dispatched','running')
+               AND t.abort_requested_at IS NOT NULL
+               AND (t.steer_delivered_at IS NULL
+                    OR t.steer_delivered_at < now() - make_interval(secs => $3))
+               AND s.runner_id = $1 AND s.channel_replica_id = $2 AND s.state = 'running'
+               AND s.boot_id IS NOT NULL AND t.boot_id = s.boot_id
+               AND EXISTS (SELECT 1 FROM transcript_events e
+                 WHERE e.conversation_id = t.conversation_id AND e.turn_id = t.id
+                   AND e.type = 'notice' AND e.payload->>'code' = 'background_activity')
+             ORDER BY t.created_at LIMIT $4 FOR UPDATE OF t SKIP LOCKED)
+         UPDATE turns t SET steer_delivered_at = now(), updated_at = now()
+         FROM cand, sandboxes s WHERE t.id = cand.id AND s.agent_id = t.agent_id
+         RETURNING t.id AS turn_id, t.conversation_id, s.id AS sandbox_id, s.boot_id"
+            .to_owned(),
+    ))
     .bind(runner)
     .bind(replica)
     .bind(lease_secs)
@@ -1431,6 +1472,8 @@ pub struct HomePresence {
     pub tenant_label: String,
     pub mode: String,
     pub handle: Option<String>,
+    /// The integration's tenant: for a tracker, its server's address.
+    pub tenant_ref: String,
 }
 
 /// The agent's active presences on usable integrations.
@@ -1440,9 +1483,12 @@ pub async fn home_presences(
 ) -> Result<Vec<HomePresence>, DbError> {
     Ok(sqlx::query_as(
         "SELECT i.connector_id AS platform, i.tenant_label, p.mode,
-                COALESCE(p.handle, i.shared_bot->>'handle') AS handle
+                COALESCE(p.handle, i.shared_bot->>'handle') AS handle, i.tenant_ref
          FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
-         WHERE p.agent_id = $1 AND p.status = 'active' AND i.status = 'active'
+         WHERE p.agent_id = $1 AND i.status = 'active'
+           AND (p.status = 'active'
+                OR (p.connection_id IS NOT NULL AND p.status = 'needs_attention'
+                    AND p.status_reason = 'poll_slowed'))
          ORDER BY i.connector_id, i.tenant_label, p.id",
     )
     .bind(agent)

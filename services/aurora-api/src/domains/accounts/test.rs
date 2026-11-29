@@ -20,6 +20,7 @@ use crate::domains::plugins::registry;
 use crate::domains::secrets::service as secrets;
 use crate::http::auth::Caller;
 use aurora_core::ApiError;
+use aurora_db::repo::app_instances;
 use aurora_db::repo::connections::{self as conn_repo, ConnectionRow};
 use aurora_db::repo::secrets as secret_repo;
 use aurora_registry::manifest::{Connect, TokenKind};
@@ -182,23 +183,7 @@ async fn run_probe(
     let Some(creds) = open_credentials(state, row).await else {
         return Checked::of(AccountTestResult::Unexpected);
     };
-    let metadata = row.metadata.as_object().cloned().unwrap_or_default();
-    let fields = Map::new();
-    let instance_host = row.instance_host.as_deref().or_else(|| {
-        app.instances
-            .as_ref()
-            .and_then(|i| i.default_host.as_deref())
-    });
-    let vars = Vars {
-        credentials: &creds,
-        metadata: &metadata,
-        tenant_host: row.tenant_host.as_deref(),
-        fields: &fields,
-        instance_host,
-        instance_base_path: row.instance_base_path.as_deref(),
-        instance_registered: row.instance_id.is_some(),
-    };
-    match probe::run(&state.connect, snap, app, p, &vars).await {
+    match probe_with(state, snap, app, row, &creds, p).await {
         Ok(_) => Checked::of(AccountTestResult::Ok),
         Err(f) => {
             let result = match f.cause {
@@ -216,6 +201,43 @@ async fn run_probe(
             )
         }
     }
+}
+
+/// A connect method's probe against `row`'s platform with the credentials `creds` (the stored
+/// ones, or ones about to replace them).
+pub(crate) async fn probe_with(
+    state: &AppState,
+    snap: &Snapshot,
+    app: &AppEntry,
+    row: &ConnectionRow,
+    creds: &Map<String, Value>,
+    p: &aurora_registry::manifest::Probe,
+) -> Result<probe::ProbeOut, probe::ProbeFail> {
+    let metadata = row.metadata.as_object().cloned().unwrap_or_default();
+    let fields = Map::new();
+    let instance_host = row.instance_host.as_deref().or_else(|| {
+        app.instances
+            .as_ref()
+            .and_then(|i| i.default_host.as_deref())
+    });
+    // (FIX-290, D-511) The registration as it is now: a removed or disabled one opens nothing.
+    let registration = match row.instance_id {
+        Some(id) => app_instances::get(&state.pool, id).await.ok().flatten(),
+        None => None,
+    };
+    let vars = Vars {
+        credentials: creds,
+        metadata: &metadata,
+        tenant_host: row.tenant_host.as_deref(),
+        fields: &fields,
+        instance_host,
+        instance_base_path: row.instance_base_path.as_deref(),
+        instance_registered: row.instance_id.is_some(),
+        app_host: registration
+            .as_ref()
+            .and_then(|i| state.connect.self_hosted(i)),
+    };
+    probe::run(&state.connect, snap, app, p, &vars).await
 }
 
 /// The sealed credentials of a connection as a JSON object; `None` when they cannot be read.
@@ -267,7 +289,7 @@ pub async fn unreachable_host(state: &AppState, id: Uuid) -> Option<String> {
 }
 
 /// The probe of the connect method the connection was made with (any method with a probe when none is recorded).
-fn probe_of<'a>(
+pub(crate) fn probe_of<'a>(
     app: &'a AppEntry,
     method: Option<&str>,
 ) -> Option<&'a aurora_registry::manifest::Probe> {

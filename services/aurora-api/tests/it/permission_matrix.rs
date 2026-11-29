@@ -22,15 +22,18 @@
 //! principal's successful delete cannot change another principal's outcome.
 
 use crate::common::*;
+use aurora_db::repo::agent_helpers as helpers_repo;
+use aurora_testkit::git_server::{Change, GitServer};
 use http::Method;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 // ---- principals ------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum P {
+pub(crate) enum P {
     Anon,
     /// Org owner (session).
     Owner,
@@ -117,8 +120,10 @@ enum WsAccess {
 
 fn ws_access(p: P) -> WsAccess {
     match p {
-        P::Owner | P::Admin | P::OrgKeyAdmin | P::GroupAdmin => WsAccess::Owner,
-        P::WsOwner | P::WsKeySame | P::GroupWsOwner => WsAccess::Owner,
+        // (FIX-234, D-477, C-1160) An org role grants no workspace right: Admin, OrgKeyAdmin
+        // and GroupAdmin hold `can_administer` alone. The Owner principal is the org's
+        // creator, so the creation path bound them `owner` in their own right.
+        P::WsOwner | P::WsKeySame | P::GroupWsOwner | P::Owner => WsAccess::Owner,
         P::WsApprover => WsAccess::Approver,
         P::WsMember | P::OrgKeyMember => WsAccess::Member,
         _ => WsAccess::None,
@@ -165,12 +170,20 @@ enum G {
     /// Org-scope credential metadata (I-27 amendment): org owner/admin, or an org member who
     /// is `can_own` on a workspace of the org (so org secrets/connections can be granted).
     OrgCred,
-    /// (phase 4, P4-GSL) `can_use` on at least one workspace of the org (org owners/admins
-    /// included): the skill-library browse audience. A member with no workspace binding is 403.
+    /// (phase 4, P4-GSL) The skill-library browse audience: an **org-level** route, so the org
+    /// owner/admin rule is unchanged (FIX-234 takes no org-level right away) — an administrator
+    /// browses as admin even with no own access; a plain member needs `can_use` on at least one
+    /// workspace of the org and is 403 without it.
     UseAny,
     /// `can_use`, but only with an API key: sessions get 403 `forbidden` before the workspace
     /// is looked at (`POST /v1/agents/{agent}/conversations` creates `api` conversations).
     WsUseKeyOnly,
+    /// (FIX-234, C-1160) `can_administer`: an org owner/admin, or an own-right workspace
+    /// owner. Exactly the C-1160 route list.
+    Administer,
+    /// (FIX-234, C-1160) `GET /workspaces/{ws}`: own access answers in full, an administrator
+    /// without own access gets the metadata.
+    WsUseOrAdminister,
 }
 
 #[derive(Clone, Copy)]
@@ -188,6 +201,26 @@ const fn r(m: &'static str, p: &'static str, g: G, so: bool) -> Row {
 
 /// Routes that are not checked against the principal matrix, with reasons.
 const EXEMPT: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/v1/workspaces/{ws}/emergency-access",
+        "FIX-236 (C-1164, SEC-154): the break-glass open — a session of an active effective org owner only (an org admin, a member and a holder of own `can_own` there are 403/409, an API key 403 `session_required`); the whole ladder (409s, 422s, the rate class, the critical audit row, the notices) is it/emergency_access.rs",
+    ),
+    (
+        "GET",
+        "/v1/workspaces/{ws}/emergency-access",
+        "FIX-236 (C-1164): own access or `can_administer`, metadata only; the matrix is it/emergency_access.rs",
+    ),
+    (
+        "POST",
+        "/v1/emergency-access/{id}/end",
+        "FIX-236 (C-1164): the opener or any active org owner, idempotent, critical audit row; the matrix is it/emergency_access.rs",
+    ),
+    (
+        "GET",
+        "/v1/orgs/{org}/emergency-access",
+        "FIX-236 (C-1164): org owners and admins; the matrix is it/emergency_access.rs",
+    ),
     (
         "GET",
         "/v1/agents/{agent}/files",
@@ -700,13 +733,13 @@ const ROWS: &[Row] = &[
     r(
         "PUT",
         "/v1/workspaces/{ws}/access/groups/{group}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     r(
         "DELETE",
         "/v1/workspaces/{ws}/access/groups/{group}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     // (P4-ONB-1, C-520..C-522, SEC-79) new-user placement
@@ -857,10 +890,10 @@ const ROWS: &[Row] = &[
     // (phase 2, RFE-006) freeze / unfreeze: org owner; workspace and agent: `can_own`.
     r("POST", "/v1/orgs/{org}/freeze", G::Owner, false),
     r("POST", "/v1/orgs/{org}/unfreeze", G::Owner, false),
-    r("POST", "/v1/workspaces/{ws}/freeze", G::WsOwn, false),
-    r("POST", "/v1/workspaces/{ws}/unfreeze", G::WsOwn, false),
-    r("POST", "/v1/agents/{agent}/freeze", G::WsOwn, false),
-    r("POST", "/v1/agents/{agent}/unfreeze", G::WsOwn, false),
+    r("POST", "/v1/workspaces/{ws}/freeze", G::Administer, false),
+    r("POST", "/v1/workspaces/{ws}/unfreeze", G::Administer, false),
+    r("POST", "/v1/agents/{agent}/freeze", G::Administer, false),
+    r("POST", "/v1/agents/{agent}/unfreeze", G::Administer, false),
     r(
         "GET",
         "/v1/orgs/{org}/governance/effective",
@@ -918,40 +951,53 @@ const ROWS: &[Row] = &[
     r("GET", "/v1/orgs/{org}/secrets", G::OrgCred, false),
     r("POST", "/v1/orgs/{org}/secrets", G::Admin, false),
     // ---- workspace-level ----
-    r("GET", "/v1/workspaces/{ws}", G::WsUse, false),
+    r("GET", "/v1/workspaces/{ws}", G::WsUseOrAdminister, false),
     r("PATCH", "/v1/workspaces/{ws}", G::WsOwn, false),
-    r("DELETE", "/v1/workspaces/{ws}", G::WsOwn, false),
-    r("GET", "/v1/workspaces/{ws}/access", G::WsOwn, false),
-    // (P5-UX-5, C-919, C-920, SEC-128) Adding people by e-mail: workspace owners only.
+    r("DELETE", "/v1/workspaces/{ws}", G::Administer, false),
+    r("GET", "/v1/workspaces/{ws}/access", G::Administer, false),
+    // (P5-UX-5, C-919, C-920, SEC-128; FIX-234 C-1160) Adding people by e-mail:
+    // `can_administer`.
     r(
         "POST",
         "/v1/workspaces/{ws}/access/by-email",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
-    r("GET", "/v1/workspaces/{ws}/access/pending", G::WsOwn, false),
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/access/pending",
+        G::Administer,
+        false,
+    ),
     r(
         "DELETE",
         "/v1/workspaces/{ws}/access/pending/{id}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
-    r("PUT", "/v1/workspaces/{ws}/access/{user}", G::WsOwn, false),
+    r(
+        "PUT",
+        "/v1/workspaces/{ws}/access/{user}",
+        G::Administer,
+        false,
+    ),
     // (P5-APIGAP-4, C-1051) suspend/restore; the body restores (a no-op on the active victim).
+    // (FIX-261, D-501) Restoring someone else in a shared workspace stays an administer act; the
+    // narrower self and personal-workspace restores are it/org_role_admin.rs.
     r(
         "PATCH",
         "/v1/workspaces/{ws}/access/{user}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     r(
         "DELETE",
         "/v1/workspaces/{ws}/access/{user}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     r("GET", "/v1/workspaces/{ws}/activity", G::WsUse, false),
-    r("GET", "/v1/workspaces/{ws}/usage", G::WsUse, false),
+    r("GET", "/v1/workspaces/{ws}/usage", G::Administer, false),
     // (P5-CHAT-4, C-727) message search: workspace member; visibility is applied inside the query.
     r(
         "GET",
@@ -962,19 +1008,30 @@ const ROWS: &[Row] = &[
     r(
         "GET",
         "/v1/workspaces/{ws}/members/{user}/offboarding",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     r(
         "POST",
         "/v1/workspaces/{ws}/automations/reassign",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
-    r("GET", "/v1/workspaces/{ws}/agents", G::WsUse, false),
+    // (FIX-246) Own access, or the administer fallback (a list without briefs).
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/agents",
+        G::WsUseOrAdminister,
+        false,
+    ),
     r("POST", "/v1/workspaces/{ws}/agents", G::WsUse, false),
     // (phase 3, RFE-013, C-313) agent-token lists: workspace owner / org owner or admin.
-    r("GET", "/v1/workspaces/{ws}/agent-tokens", G::WsOwn, false),
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/agent-tokens",
+        G::Administer,
+        false,
+    ),
     r("GET", "/v1/orgs/{org}/agent-tokens", G::Admin, false),
     r("GET", "/v1/workspaces/{ws}/api-keys", G::WsOwn, false),
     r("POST", "/v1/workspaces/{ws}/api-keys", G::WsOwn, true),
@@ -1086,14 +1143,14 @@ const ROWS: &[Row] = &[
     r("DELETE", "/v1/schedules/{id}", G::WsUse, false),
     r("GET", "/v1/schedules/{id}", G::WsUse, false),
     r("PATCH", "/v1/schedules/{id}", G::WsUse, false),
-    r("PUT", "/v1/schedules/{id}/creator", G::WsOwn, false),
+    r("PUT", "/v1/schedules/{id}/creator", G::Administer, false),
     r("POST", "/v1/schedules/{id}/run-now", G::WsUse, false),
     r("GET", "/v1/schedules/{id}/runs", G::WsUse, false),
     r("DELETE", "/v1/webhooks/{id}", G::WsUse, false),
     r("GET", "/v1/webhooks/{id}", G::WsUse, false),
     r("PATCH", "/v1/webhooks/{id}", G::WsUse, false),
     r("GET", "/v1/webhooks/{id}/deliveries", G::WsUse, false),
-    r("PUT", "/v1/webhooks/{id}/creator", G::WsOwn, false),
+    r("PUT", "/v1/webhooks/{id}/creator", G::Administer, false),
     r("POST", "/v1/webhooks/{id}/rotate", G::WsUse, false),
     // (P5-REFINE-7, C-1078) same callers as `rotate`.
     r("POST", "/v1/webhooks/{id}/rotate-secret", G::WsUse, false),
@@ -1133,11 +1190,33 @@ const ROWS: &[Row] = &[
         G::WsUse,
         false,
     ),
+    // (P6-TPL-6, C-1143) The template helper files: list, read and remove; the same workspace
+    // access as the agent's other read/write routes.
+    r("GET", "/v1/agents/{agent}/helpers", G::WsUse, false),
+    r("GET", "/v1/agents/{agent}/helpers/content", G::WsUse, false),
+    r("DELETE", "/v1/agents/{agent}/helpers", G::WsUse, false),
     r("GET", "/v1/agents/{agent}/skills", G::WsUse, false),
     r("POST", "/v1/agents/{agent}/skills", G::WsUse, false),
+    // (P6-TPL-3, C-1112) the template provenance: status, apply, detach; `can_use`
+    r("GET", "/v1/agents/{agent}/template", G::WsUse, false),
+    r("POST", "/v1/agents/{agent}/template/apply", G::WsUse, false),
+    r("DELETE", "/v1/agents/{agent}/template", G::WsUse, false),
     r(
         "GET",
         "/v1/agents/{agent}/skills/effective",
+        G::WsUse,
+        false,
+    ),
+    // (P5-SKILLS-1, C-1174) turning an inherited skill off for one agent: whoever may edit it
+    r(
+        "PUT",
+        "/v1/agents/{agent}/skills/{skill_id}/off",
+        G::WsUse,
+        false,
+    ),
+    r(
+        "DELETE",
+        "/v1/agents/{agent}/skills/{skill_id}/off",
         G::WsUse,
         false,
     ),
@@ -1229,6 +1308,13 @@ const ROWS: &[Row] = &[
         G::WsUse,
         false,
     ),
+    // (P6-TPL-3, C-1111) create from a template: `can_use` on the workspace; session or key
+    r(
+        "POST",
+        "/v1/workspaces/{ws}/agents/from-template",
+        G::WsUse,
+        false,
+    ),
     r(
         "GET",
         "/v1/agents/{agent}/skill-library-updates",
@@ -1250,6 +1336,8 @@ const ROWS: &[Row] = &[
         G::WsUse,
         false,
     ),
+    // (FIX-249, C-1168) The keys the agent could be given: `can_own`, like the grant route.
+    r("GET", "/v1/agents/{agent}/ai-keys", G::WsOwn, false),
     r("GET", "/v1/agents/{agent}/grants", G::WsOwn, false),
     r(
         "PUT",
@@ -1266,7 +1354,7 @@ const ROWS: &[Row] = &[
     r(
         "DELETE",
         "/v1/agents/{agent}/grants/connections/{conn}",
-        G::WsOwn,
+        G::Administer,
         false,
     ),
     r(
@@ -1325,13 +1413,21 @@ const ROWS: &[Row] = &[
     r("POST", "/v1/connections/{id}/webhook/test", G::WsOwn, false),
     r("POST", "/v1/apps/webhook/webhook-preview", G::Auth, false),
     r("GET", "/v1/apps/{app}/webhook-presets", G::Auth, false),
-    r("GET", "/v1/connections/{id}/grants", G::WsOwn, false),
+    // (FIX-234, C-1160) An organization's account: grants, removal and the limit preview are
+    // administered by its org owners and admins; a workspace's account needs own `can_own`.
+    // `{id}` is unseeded here — the org-scope credential block below proves the seeded rows.
+    r("GET", "/v1/connections/{id}/grants", G::Administer, false),
     // (P5-UX-11, C-990) who a lower limit would change: workspace `can_own`, or org owner/admin
     // for an organization's account (a workspace's account has no limit: 400).
-    r("GET", "/v1/connections/{id}/limit-preview", G::WsOwn, false),
+    r(
+        "GET",
+        "/v1/connections/{id}/limit-preview",
+        G::Administer,
+        false,
+    ),
     // (FIX-020) credential-side bulk grants: the credential is addressed by its own id (the
     // per-agent `can_own` is proven in grants_bulk.rs); org scope is covered by the org block.
-    r("POST", "/v1/connections/{id}/grants", G::WsOwn, false),
+    r("POST", "/v1/connections/{id}/grants", G::Administer, false),
     r("GET", "/v1/secrets/{id}/grants", G::WsOwn, false),
     r("POST", "/v1/secrets/{id}/grants", G::WsOwn, false),
     r("GET", "/v1/secrets/{id}", G::WsOwn, false),
@@ -1402,11 +1498,20 @@ const ROWS: &[Row] = &[
     r("PATCH", "/v1/eval-schedules/{id}", G::WsUse, false),
     r("DELETE", "/v1/eval-schedules/{id}", G::WsUse, false),
     r("GET", "/v1/agents/{agent}/peer-tasks", G::WsUse, false),
+    // (FIX-252) The stored requester only — a session-only route with no workspace right at
+    // all: another person's session finds nothing (404, the id is not a seeded one here). The
+    // requester-only ladder is it/channels_cards.rs (the card tests) and it/peer_tasks.rs.
+    r("POST", "/v1/peer-tasks/{id}/cancel", G::Auth, true),
+    // (FIX-252) The web origin card's Ask an approver: the stored requester of the peer task
+    // the approval was raised in; sessions only. The ladder is it/approval_notify.rs.
+    r("POST", "/v1/approvals/{id}/ask-approver", G::Auth, true),
     // (P5-REFINE-9, C-1083, C-1084, SEC-143) the agent timeline: `can_use`; its stream is
     // session-only. Rows of conversations the reader may not see: tests/it/timeline.rs.
     r("GET", "/v1/agents/{agent}/timeline", G::WsUse, false),
     r("GET", "/v1/agents/{agent}/timeline/stream", G::WsUse, true),
     r("POST", "/v1/conversations/{id}/continue", G::WsUse, false),
+    // (FIX-253, D-490) The notice's reminder action: the same write right as a message.
+    r("POST", "/v1/conversations/{id}/reminder", G::WsUse, false),
     // P2-010 (RFE-010): the per-conversation decision (direct user / turn author / `can_own`) needs
     // a real conversation and is covered by tests/it/conversation_lifecycle.rs; the matrix asserts
     // the visibility floor (`can_use`).
@@ -1443,6 +1548,12 @@ const ROWS: &[Row] = &[
     r("PATCH", "/v1/channel-integrations/{id}", G::Admin, false),
     r("DELETE", "/v1/channel-integrations/{id}", G::Admin, false),
     r(
+        "POST",
+        "/v1/channel-integrations/{id}/doorbell-secret",
+        G::Admin,
+        false,
+    ),
+    r(
         "GET",
         "/v1/channel-integrations/{id}/user-links",
         G::Admin,
@@ -1473,6 +1584,16 @@ const ROWS: &[Row] = &[
     r("POST", "/v1/agents/{agent}/presences", G::WsUse, false),
     r("DELETE", "/v1/presences/{id}", G::WsUse, false),
     r("POST", "/v1/presences/{id}/reattach", G::WsUse, false),
+    // (P6-PINGS, D-519(e), C-1182) Probing an agent's account and changing a presence's settings
+    // follow the attach rule of a dedicated presence (`channels_mgmt` pins the same rule on the
+    // attach and re-attach routes, whose rows above attach a shared one).
+    r(
+        "POST",
+        "/v1/agents/{agent}/presences:probe",
+        G::WsOwn,
+        false,
+    ),
+    r("PATCH", "/v1/presences/{id}", G::WsOwn, false),
     r("GET", "/v1/agents/{agent}/space-bindings", G::WsOwn, false),
     r("PATCH", "/v1/space-bindings/{id}", G::WsOwn, false),
     r("DELETE", "/v1/space-bindings/{id}", G::WsOwn, false),
@@ -1520,6 +1641,10 @@ fn want(g: G, so: bool, p: P) -> Want {
             if p.is_ws_key() {
                 return Deny(&[403], Some("forbidden"));
             }
+            // (FIX-234, C-1160) An org-level browse route: the org owner/admin rule is
+            // unchanged (the brief keeps `skill_libraries/access.rs` as is), so an
+            // administrator still browses as admin without own access. A plain member needs
+            // own use of a workspace of the org.
             match org_role(p) {
                 Some((role, true)) => {
                     if role != "member" || ws_access(p) != WsAccess::None {
@@ -1527,6 +1652,30 @@ fn want(g: G, so: bool, p: P) -> Want {
                     } else {
                         Deny(&[403], Some("forbidden"))
                     }
+                }
+                _ => Deny(&[404], None),
+            }
+        }
+        // (FIX-234, C-1160) The administer routes: org owner/admin or own-right workspace
+        // owner; everyone else finds nothing (the route refuses before saying whether the
+        // workspace exists). A workspace key acts with its own right, so the same workspace's
+        // key passes, another's mismatches.
+        G::Administer | G::WsUseOrAdminister => {
+            if p == P::WsKeyOther {
+                return Deny(&[403], Some("workspace_mismatch"));
+            }
+            if p == P::WsKeySame {
+                return Allow;
+            }
+            match org_role(p) {
+                Some((role, true)) => {
+                    let admin = role != "member";
+                    let own = ws_access(p);
+                    let ok = match g {
+                        G::Administer => admin || own == WsAccess::Owner,
+                        _ => admin || own != WsAccess::None,
+                    };
+                    if ok { Allow } else { Deny(&[404], None) }
                 }
                 _ => Deny(&[404], None),
             }
@@ -1561,7 +1710,17 @@ fn want(g: G, so: bool, p: P) -> Want {
                 return Deny(&[403], Some("workspace_mismatch"));
             }
             match ws_access(p) {
-                WsAccess::None => Deny(&[404], None),
+                WsAccess::None => {
+                    // (FIX-234, C-1160) An administrator without own access is told they are
+                    // not one of the workspace's people (never the content); anyone else
+                    // finds nothing.
+                    match org_role(p) {
+                        Some((role, true)) if role != "member" => {
+                            Deny(&[403], Some("workspace_access_required"))
+                        }
+                        _ => Deny(&[404], None),
+                    }
+                }
                 WsAccess::Member if matches!(g, G::WsOwn) => Deny(&[403], Some("forbidden")),
                 WsAccess::Approver if matches!(g, G::WsOwn) => Deny(&[403], Some("forbidden")),
                 WsAccess::Member | WsAccess::Approver if matches!(g, G::WsApprove) => {
@@ -1580,19 +1739,21 @@ fn want(g: G, so: bool, p: P) -> Want {
 // ---- seeding and requests --------------------------------------------------
 
 #[derive(Clone)]
-enum Auth {
+pub(crate) enum Auth {
     Anon,
     Cookie(String),
     Bearer(String),
 }
 
-struct Fx {
-    org: Uuid,
-    ws: Uuid,
-    agent: Uuid,
+/// The seeded ids the body/fill helpers interpolate (`route_inventory.rs`'s behavioural test
+/// reuses them — one seeding, one body table).
+pub(crate) struct Fx {
+    pub org: Uuid,
+    pub ws: Uuid,
+    pub agent: Uuid,
     /// Active member bound to `ws` as member, used as the `{user}` target of DELETE/PATCH.
-    victim: Uuid,
-    auth: HashMap<P, Auth>,
+    pub victim: Uuid,
+    pub(crate) auth: HashMap<P, Auth>,
 }
 
 /// Seed one org with every principal. Uses the API to create the org so the default agent exists.
@@ -1625,6 +1786,13 @@ async fn seed(h: &Harness, n: u32) -> Fx {
         .fetch_one(h.pool())
         .await
         .unwrap();
+    // (P6-TPL-3) The agent took the matrix template (stamped the way creation does), so
+    // GET/POST/DELETE `/template` have their real outcomes instead of a plain 404.
+    sqlx::query("UPDATE agents SET template_id='mattpl', template_name='Matrix', template_version='1.0.0' WHERE id=$1")
+        .bind(agent)
+        .execute(h.pool())
+        .await
+        .unwrap();
     // The seeded agent has an avatar so `GET .../avatar` has a 200 outcome to compare against.
     sqlx::query("INSERT INTO blobs (key, content) VALUES ($1, $2)")
         .bind(format!("matrix-avatar-{n}"))
@@ -1638,6 +1806,20 @@ async fn seed(h: &Harness, n: u32) -> Fx {
         .execute(h.pool())
         .await
         .unwrap();
+    // (P6-TPL-6) A helper file, so `GET .../helpers/content?path=matrix.sh` (probed in `fire`)
+    // has a 200 outcome for an authorized principal to compare against instead of a 404.
+    let mut conn = h.pool().acquire().await.unwrap();
+    helpers_repo::insert(
+        &mut conn,
+        agent,
+        "matrix.sh",
+        b"matrix",
+        false,
+        &hex::encode(Sha256::digest(b"matrix")),
+    )
+    .await
+    .unwrap();
+    drop(conn);
     let ws2 = h.workspace(org).await;
 
     let adm = h.user(&format!("adm{n}@x.io"), false).await;
@@ -1772,7 +1954,7 @@ fn seeded(path: &str) -> bool {
         .all(|n| matches!(*n, "org" | "ws" | "agent" | "user"))
 }
 
-fn fill(path: &str, fx: &Fx) -> String {
+pub(crate) fn fill(path: &str, fx: &Fx) -> String {
     let mut out = String::new();
     let mut rest = path;
     while let Some(i) = rest.find('{') {
@@ -1812,7 +1994,13 @@ fn norm(path: &str) -> String {
 /// authorization outcome (not a 400/422) is what is observed. Routes whose request type has only
 /// optional fields accept `{}`. Values need not be *semantically* acceptable: the handler may
 /// still answer 4xx (404 unknown id, 409, 422) after authorization, which counts as allowed.
-fn body_for(method: &str, path: &str, fx: &Fx) -> Value {
+pub(crate) fn body_for(method: &str, path: &str, fx: &Fx) -> Value {
+    // Route_inventory's behavioural test layers its overrides on top (`body_with_overrides`);
+    // permission_matrix calls this directly.
+    body_for_inner(method, path, fx)
+}
+
+fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
     match (method, path) {
         // (P5-UX-5) one exact address; an authorized owner gets a 200, anyone else a refusal before the body is read.
         ("POST", "/v1/workspaces/{ws}/access/by-email") => {
@@ -1924,6 +2112,17 @@ fn body_for(method: &str, path: &str, fx: &Fx) -> Value {
             json!({"content_sha256": "0".repeat(64)})
         }
         ("POST", "/v1/agents/{agent}/webhooks") => json!({"name": "w", "instructions": "i"}),
+        // (P6-TPL-3) The matrix template (seeded below); the stale hash gives an authorized
+        // principal the semantic 409, the denial side is refused before the plan is built.
+        ("POST", "/v1/workspaces/{ws}/agents/from-template") => {
+            json!({
+                "template_id": "mattpl", "version": "1.0.0",
+                "content_sha256": "0".repeat(64), "name": "Matrix agent",
+            })
+        }
+        ("POST", "/v1/agents/{agent}/template/apply") => {
+            json!({"version": "1.0.0", "content_sha256": "0".repeat(64), "parts": []})
+        }
         ("POST", "/v1/agents/{agent}/schedules/preview") => json!({"cron": "*/5 * * * *"}),
         ("PUT", "/v1/agents/{agent}/byo") => {
             json!({"source_cidrs": null, "require_context": false})
@@ -1933,6 +2132,9 @@ fn body_for(method: &str, path: &str, fx: &Fx) -> Value {
             json!({"decision": "deny", "agent_id": fx.agent})
         }
         ("POST", "/v1/conversations/{id}/messages") => json!({"text": "hi"}),
+        ("POST", "/v1/conversations/{id}/reminder") => {
+            json!({"turn_id": Uuid::now_v7()})
+        }
         ("POST", "/v1/orgs/{org}/api-keys" | "/v1/workspaces/{ws}/api-keys") => {
             json!({"name": "k"})
         }
@@ -1978,6 +2180,10 @@ fn body_for(method: &str, path: &str, fx: &Fx) -> Value {
         ("POST", "/v1/agents/{agent}/presences") => {
             json!({"integration_id": Uuid::now_v7(), "mode": "shared"})
         }
+        ("POST", "/v1/agents/{agent}/presences:probe") => {
+            json!({"integration_id": Uuid::now_v7(), "connection": {"token": "matrix"}})
+        }
+        ("PATCH", "/v1/presences/{id}") => json!({"setup": {}}),
         ("POST", "/v1/channel-links/confirm") => {
             json!({"token": "aui_matrix", "platform_user_ref": "U1"})
         }
@@ -2018,6 +2224,12 @@ async fn fire(h: &Harness, fx: &Fx, row: &Row, p: P) -> (u16, Value) {
     }
     if row.p == "/v1/channel-links/preview" {
         uri.push_str("?token=aui_matrix");
+    }
+    // (P6-TPL-6) The content route's `path` is required (400 `invalid_request` from the query
+    // extractor before authorization), so probe with a seeded helper's path like the search
+    // routes are probed with `?q=`.
+    if row.p == "/v1/agents/{agent}/helpers/content" {
+        uri.push_str("?path=matrix.sh");
     }
     let method = Method::from_bytes(row.m.as_bytes()).unwrap();
     let body = (matches!(method, Method::POST | Method::PUT | Method::PATCH)
@@ -2172,7 +2384,7 @@ async fn permission_matrix_routes_by_principal() {
     let ca = ca_dir.to_string_lossy().into_owned();
     // The matrix asserts the access law; the BYO posture that further restricts creating BYO
     // agents (RFE-025, default `owners_only`) is covered in `byo.rs`, so the floor is `enabled`.
-    let shared = Harness::with_config(move |c| {
+    let mut shared = Harness::with_config(move |c| {
         c.gateway_ca_dir = ca;
         c.governance.byo.minimum_posture = aurora_config::ByoPosture::Enabled;
     })
@@ -2182,6 +2394,103 @@ async fn permission_matrix_routes_by_principal() {
     aurora_api::domains::plugins::registry::ensure_initial(&shared.state)
         .await
         .unwrap();
+    // (P6-TPL-3) A git server and one approved template (`mattpl@1.0.0`): the create route's
+    // plan is built after authorization, so an authorized principal must not 404 on it.
+    let git = GitServer::start().await;
+    let state = shared.state.clone().with_connect_override(&git.base());
+    shared.app = crate::common::test_router(state.clone());
+    shared.state = state;
+    let tpl_files = [
+        (
+            "mattpl/template.yaml".to_owned(),
+            "format: 1\nid: mattpl\nversion: 1.0.0\nname: Matrix\nsummary: The matrix one.\n"
+                .to_owned()
+                .into_bytes(),
+        ),
+        (
+            "mattpl/agent.yaml".to_owned(),
+            b"format: 1\nname: T\npurpose: monitor\nmodel: default\nmay_message_first: false\n"
+                .to_vec(),
+        ),
+        (
+            "mattpl/instructions.md".to_owned(),
+            b"Matrix instructions.\n".to_vec(),
+        ),
+        (
+            "mattpl/README.md".to_owned(),
+            b"# mattpl\nMatrix.\n".to_vec(),
+        ),
+    ];
+    git.add_repo("acme/tpl");
+    let mut tpl_changes: Vec<Change> = vec![Change::Put(
+        "aurora-templates.yaml".into(),
+        b"api: 1\nrepo:\n  name: Matrix templates\n  description: Test repo\n\
+         packages:\n  url: https://git.example/pkg/{id}-{version}.zip\n"
+            .to_vec(),
+    )];
+    tpl_changes.extend(
+        tpl_files
+            .iter()
+            .map(|(p, b)| Change::Put(p.clone(), b.clone())),
+    );
+    git.commit("acme/tpl", "main", &tpl_changes);
+    git.serve_file(
+        "pkg/mattpl-1.0.0.zip",
+        aurora_template::pack(
+            "mattpl",
+            &tpl_files
+                .iter()
+                .map(|(p, b)| aurora_template::TreeFile {
+                    path: p.clone(),
+                    bytes: b.clone(),
+                    mode: 0o100644,
+                })
+                .collect::<Vec<_>>(),
+        ),
+    );
+    {
+        let ta = shared.user("matrix-tpl@x.io", true).await;
+        let (_, ta_tok) = shared.good_session(ta).await;
+        let tc = cookie(&ta_tok);
+        let (s, _, v) = shared
+            .send(
+                Method::POST,
+                "/v1/admin/agent-template-sources",
+                &[("cookie", tc.as_str()), ("origin", ORIGIN)],
+                Some(json!({"url": "https://git.example/acme/tpl"})),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let src: Uuid = v["id"].as_str().unwrap().parse().unwrap();
+        let (s, _, v) = shared
+            .send(
+                Method::POST,
+                &format!("/v1/admin/agent-template-sources/{src}/check"),
+                &[("cookie", tc.as_str()), ("origin", ORIGIN)],
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let (s, _, v) = shared
+            .send(
+                Method::GET,
+                "/v1/admin/agent-templates/mattpl/versions/1.0.0",
+                &[("cookie", tc.as_str()), ("origin", ORIGIN)],
+                None,
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let sha = v["content_sha256"].as_str().unwrap().to_owned();
+        let (s, _, v) = shared
+            .send(
+                Method::POST,
+                "/v1/admin/agent-templates/mattpl/versions/1.0.0/approve",
+                &[("cookie", tc.as_str()), ("origin", ORIGIN)],
+                Some(json!({"content_sha256": sha})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
     let shared_fx = seed(&shared, 0).await;
     let mut n = 0u32;
     for row in ROWS {

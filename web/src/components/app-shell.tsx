@@ -3,48 +3,55 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType, type ReactNode, type SVGProps } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type RefObject, type SVGProps } from "react";
 
 import { clearDrafts } from "@/components/chat/composer/drafts";
-import { logout, useInstance, useMe, useResolve, useWorkspace } from "@/lib/api/queries";
+import { logout, useInstance, useMe, useOrg, useResolve, useWorkspace } from "@/lib/api/queries";
 import { useAltitude } from "@/lib/altitude";
 import { useMoreControls } from "@/lib/api/use-more-controls";
 import { visibleTopics } from "@/lib/api/roles";
 import { loginUrl, useUnauthorizedRedirect } from "@/lib/auth/use-unauthorized-redirect";
 import { ApiError } from "@/lib/api/client";
-import { lastScope } from "@/lib/nav/recent-scopes";
 import { personName, workspaceDisplayName } from "@/lib/workspace-name";
-import { pickRailWorkspace, useRailWorkspace, writeRailWorkspace } from "@/lib/nav/manage-return";
+import { backLink, lastWorkspace, usePlaceRecord, useRecordPlace, type PlaceRecord } from "@/lib/nav/manage-return";
 import { removeThisDevicePush, usePushResync } from "@/lib/web-push";
-import { accountRoutes, ADMIN_RAIL_GROUPS, ADMIN_RAIL_LABEL, adminRoutes, TOPIC_LABEL, topicHref, wsRoutes } from "@/lib/routes";
+import { accountRoutes, ADMIN_RAIL_GROUPS, ADMIN_RAIL_LABEL, adminRoutes, ORG_RAIL_GROUPS, orgRoutes, TOPIC_LABEL, topicHref, wsRoutes } from "@/lib/routes";
 import { useTimezoneAutofill } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 
-import { useRefreshAttentionOnMutation, useWorkspaceCounts } from "@/lib/api/attention";
+import { useOrgBadge, useRefreshAttentionOnMutation, useWorkspaceCounts } from "@/lib/api/attention";
 import { AttentionBadge } from "./admin/attention-badge";
+import { CountBadge } from "./attention/count-badge";
+import { PlaceBack } from "./nav/place-card";
+import type { Place } from "./nav/place-picker";
+import { placeOf } from "@/lib/nav/places";
 import { ApprovalNotifier } from "./approvals/approval-notifier";
 import { FrozenEntityBanner } from "./freeze/frozen-entity-banner";
+import { EmergencyBanners } from "./emergency/emergency-banners";
+import { EMERGENCY_TOPICS, isEmergencyReader } from "@/lib/emergency";
 import { CommandPalette, openPalette, openShortcutSheet } from "./palette/command-palette";
-import { ScopeSwitcher } from "./nav/scope-switcher";
+import { ScopeSwitcher, TopBarPlace, usePickerModel } from "./nav/scope-switcher";
 import { ShortcutsHost } from "./shortcuts/shortcuts-host";
 import { isMac, keysLabel, SHORTCUTS } from "@/lib/shortcuts";
 import { Altitude } from "./ui/altitude";
 import { Tour } from "./onboarding/tour";
 import { startTour } from "./onboarding/tour-events";
 import { ThemeSwitch } from "./theme/theme-switch";
-import { Avatar } from "./agent-avatar";
+import { Avatar, tintFor } from "./agent-avatar";
 import { NotFoundState, type NotFoundKind } from "./not-found-state";
 import { AuroraLogo } from "./ui/aurora-logo";
 import { UndoToastHost } from "./ui/undo-toast";
 import {
   ActivityIcon,
-  ArrowLeftIcon,
   BellIcon,
   BotIcon,
   BookIcon,
   BuildingIcon,
   CheckCircleIcon,
   ChevronsUpDownIcon,
+  DatabaseIcon,
+  GlobeIcon,
+  GridIcon,
   HomeIcon,
   KeyIcon,
   LinkIcon,
@@ -60,6 +67,7 @@ import {
   ServerIcon,
   SettingsIcon,
   ShieldIcon,
+  SparkIcon,
   TrashIcon,
   UserIcon,
   UsersIcon,
@@ -103,6 +111,8 @@ function NavItem({
     </li>
   );
 }
+
+const noopSubscribe = () => () => {};
 
 /** (P5-REFINE-19) "Search · ⌘K" in the rail's footer: opens the command palette; the shortcut is muted text beside it. */
 function SearchButton() {
@@ -233,12 +243,94 @@ const TOPIC_ICON: Record<string, IconType> = {
   settings: SettingsIcon,
 };
 
-/** Overview and Workspaces are the level's own address; every other topic owns the paths below its folder. */
+/** Overview is the level's own address; every other topic owns the paths below its folder. */
 function topicActive(pathname: string, href: string, topic: string): boolean {
   const path = href.split("?")[0]!;
-  // (P5-SKLIB-3) The instance's skill libraries are a sub-page of What agents may do.
-  if (path === "/admin/internet-access" && pathname.startsWith("/admin/skill-libraries")) return true;
-  return topic === "overview" || topic === "workspaces" ? pathname === path : pathname === path || pathname.startsWith(`${path}/`);
+  return topic === "overview" ? pathname === path : pathname === path || pathname.startsWith(`${path}/`);
+}
+
+/** Where the Manage menu's icons differ from the shared ones (`docs/design/navigation`, nav-3b). */
+const ORG_TOPIC_ICON: Record<string, IconType> = {
+  ...TOPIC_ICON,
+  workspaces: GridIcon,
+  people: UserIcon,
+  "ai-models": SparkIcon,
+  "internet-access": GlobeIcon,
+  data: DatabaseIcon,
+};
+
+/** A rail's topics in labelled groups (Administration and Manage <org>); a group with no `label` starts without a heading. */
+function GroupedNav<T extends string>({
+  label,
+  idBase,
+  groups,
+  visible,
+  item,
+}: {
+  label: string;
+  idBase: string;
+  groups: readonly { label: string | null; topics: readonly T[] }[];
+  visible: ReadonlySet<T>;
+  item: (topic: T) => ReactNode;
+}) {
+  return (
+    <nav aria-label={label} className="space-y-3">
+      {groups.map((g, i) => {
+        const topics = g.topics.filter((t) => visible.has(t));
+        if (topics.length === 0) return null;
+        const headingId = g.label ? `${idBase}-${g.label.toLowerCase().replace(/\s+/g, "-")}` : undefined;
+        return (
+          <div key={g.label ?? i} role={g.label ? "group" : undefined} aria-labelledby={headingId} className="space-y-1">
+            {g.label ? (
+              <p id={headingId} className="px-2.5 text-label font-semibold uppercase tracking-label text-muted">
+                {g.label}
+              </p>
+            ) : null}
+            <ul className="space-y-0.5">{topics.map(item)}</ul>
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+/**
+ * (D-508(b)) Manage <org>'s menu: it replaces the rail. Owners, admins and instance admins only; nothing is listed until the
+ * role is known (a member is on the way to their workspace). The counts are C-1082's: the total on Overview, a part per topic.
+ */
+export function OrgNavList({ orgSlug, pathname }: { orgSlug: string; pathname: string }) {
+  const instanceAdmin = useMe().data?.user.is_instance_admin === true;
+  const resolved = useResolve(orgSlug);
+  const orgId = resolved.data?.org.id;
+  const org = useOrg(orgId);
+  const altitude = useAltitude({ orgId });
+  const badge = useOrgBadge(orgId);
+  const orgName = org.data?.name ?? resolved.data?.org.name;
+  if (!orgName) return null;
+  const visible = new Set(visibleTopics("org", { instanceAdmin, org: org.data?.my_role }, altitude));
+  return (
+    <GroupedNav
+      label={`Manage ${orgName}`}
+      idBase="org-rail"
+      groups={ORG_RAIL_GROUPS}
+      visible={visible}
+      item={(t) => {
+        const href = topicHref("org", t, orgSlug);
+        return (
+          <NavItem
+            key={t}
+            // Not the bare topic: the tour points at the workspace's navigation.
+            tour={`org-${t}`}
+            href={href}
+            label={TOPIC_LABEL[t]}
+            icon={ORG_TOPIC_ICON[t]!}
+            active={topicActive(pathname, href, t)}
+            badge={<CountBadge n={t === "overview" ? badge?.count : badge?.topics[t]} actionId="manage-nav-entry" testId={`manage-attention-badge-${t}`} />}
+          />
+        );
+      }}
+    />
+  );
 }
 
 /**
@@ -277,11 +369,17 @@ export function WorkspaceNav({
   pathname: string;
 }) {
   const instanceAdmin = useMe().data?.user.is_instance_admin === true;
-  const role = useWorkspace(wsId).data?.my_role;
+  const w = useWorkspace(wsId).data;
+  const role = w?.my_role;
   // While the role loads, list what every member sees (Approvals, People and Settings wait for the role).
   const altitude = useAltitude({ wsId });
   const counts = useWorkspaceCounts(wsId);
-  const topics = visibleTopics("workspace", { instanceAdmin, workspace: role ?? (instanceAdmin ? undefined : "member") }, altitude);
+  // (FIX-236, C-1165) Emergency read access: the rail is the fixed read-only set — the topics the
+  // mode is allowed to open (C-1164) — because the role is null and no membership decides the rest.
+  const topics =
+    isEmergencyReader(w)
+      ? EMERGENCY_TOPICS
+      : visibleTopics("workspace", { instanceAdmin, workspace: role ?? (instanceAdmin ? undefined : "member") }, altitude);
   return (
     <nav aria-label="Workspace">
       <ul className="space-y-0.5">
@@ -340,111 +438,108 @@ function AdminNavList({ pathname }: { pathname: string }) {
   const visible = new Set(visibleTopics("admin", { instanceAdmin }));
   // (P5-REFINE-18 #1, rec 9) Overview, then what is decided for everyone, then what belongs to this installation.
   return (
-    <nav aria-label="Administration" className="space-y-3">
-      {ADMIN_RAIL_GROUPS.map((g) => {
-        const topics = g.topics.filter((t) => visible.has(t));
-        if (topics.length === 0) return null;
-        const headingId = g.label ? `admin-rail-${g.label.toLowerCase().replace(/\s+/g, "-")}` : undefined;
+    <GroupedNav
+      label="Administration"
+      idBase="admin-rail"
+      groups={ADMIN_RAIL_GROUPS}
+      visible={visible}
+      item={(t) => {
+        const href = topicHref("admin", t);
+        // (P5-REFINE-18 #18, C-1022/C-1080) Overview carries the total: the same count as the sidebar entry and the account menu.
         return (
-          <div key={g.label ?? "top"} role={g.label ? "group" : undefined} aria-labelledby={headingId} className="space-y-1">
-            {g.label ? (
-              <p id={headingId} className="px-2.5 text-label font-semibold uppercase tracking-label text-muted">
-                {g.label}
-              </p>
-            ) : null}
-            <ul className="space-y-0.5">
-              {topics.map((t) => {
-                const href = topicHref("admin", t);
-                // (P5-REFINE-18 #18, C-1022/C-1080) Overview carries the total: the same count as the sidebar entry and the account menu.
-                return (
-                  <NavItem
-                    key={t}
-                    tour={t}
-                    href={href}
-                    label={ADMIN_RAIL_LABEL[t]}
-                    icon={TOPIC_ICON[t]!}
-                    active={topicActive(pathname, href, t)}
-                    badge={t === "overview" ? <AttentionBadge /> : <AttentionBadge topic={t} />}
-                  />
-                );
-              })}
-            </ul>
-          </div>
+          <NavItem
+            key={t}
+            tour={t}
+            href={href}
+            label={ADMIN_RAIL_LABEL[t]}
+            icon={TOPIC_ICON[t]!}
+            active={topicActive(pathname, href, t)}
+            badge={t === "overview" ? <AttentionBadge /> : <AttentionBadge topic={t} />}
+          />
         );
-      })}
-    </nav>
+      }}
+    />
   );
 }
 
-/** Where Administration's "Back to <Org>" goes: the organization and workspace you came from (this tab only). */
-const RETURN_KEY = "aurora.admin-return";
-interface ReturnTo {
-  href: string;
-  name: string;
-}
-const noopSubscribe = () => () => {};
-function readRawReturn(): string | null {
-  try {
-    return window.sessionStorage.getItem(RETURN_KEY);
-  } catch {
-    return null;
-  }
-}
-/** An internal path only: starts with one "/", no scheme, no protocol-relative "//", no backslash. */
-export function isInternalPath(href: string): boolean {
-  return href.startsWith("/") && !href.startsWith("//") && !href.includes("\\") && !/^[a-z][a-z0-9+.-]*:/i.test(href);
-}
-
-export function parseReturn(raw: string | null): ReturnTo | null {
-  try {
-    const v: unknown = raw ? JSON.parse(raw) : null;
-    if (v && typeof v === "object" && "href" in v && "name" in v && typeof v.href === "string" && typeof v.name === "string" && isInternalPath(v.href)) {
-      return { href: v.href, name: v.name };
-    }
-  } catch {
-    // Storage is blocked: fall back to the first workspace.
-  }
-  return null;
-}
-
-/** Remember the organization page the person is on, so Administration can send them back to it. */
-function useRememberReturn(orgSlug: string | undefined, wsSlug: string | undefined, orgName: string | undefined, active: boolean) {
-  useEffect(() => {
-    if (!active || !orgSlug || !orgName) return;
-    try {
-      const href = wsSlug ? wsRoutes(orgSlug, wsSlug).home() : `/o/${orgSlug}`;
-      window.sessionStorage.setItem(RETURN_KEY, JSON.stringify({ href, name: orgName }));
-    } catch {
-      // Storage is blocked: nothing is remembered.
-    }
-  }, [active, orgSlug, wsSlug, orgName]);
-}
-
-/** E8: Administration's rail — back to where you came from, the level header, the admin topics; no switcher. */
-function AdminRailHeader() {
-  const me = useMe();
-  // Session storage is the external store (null on the server, so the first render matches).
-  const raw = useSyncExternalStore(noopSubscribe, readRawReturn, () => null);
-  const stored = useMemo(() => parseReturn(raw), [raw]);
-  const first = me.data?.memberships?.find((m) => m.workspaces.length > 0);
-  const fallback: ReturnTo | null = first
-    ? { href: wsRoutes(first.org.slug, first.workspaces[0]!.slug).home(), name: first.org.name ?? first.org.slug }
-    : null;
-  const back = stored ?? fallback ?? { href: "/", name: "Aurora" };
+/** (D-508(g)) The rail's foot: Manage <org> of the organization you are in (or came from), with what waits there. */
+function RailManage({ place }: { place: Place }) {
+  const org = usePickerModel(place, false).current;
+  const badge = useOrgBadge(org?.manage ? org.id : undefined);
+  if (!org?.manage) return null;
   return (
-    <div className="space-y-3">
-      <Link href={back.href} className="flex min-h-9 items-center gap-2 rounded-control px-2.5 py-1.5 text-sm text-ink-2 hover:bg-subtle hover:text-ink">
-        <ArrowLeftIcon className="size-4 shrink-0 text-muted" />
-        <span className="min-w-0 truncate">Back to {back.name}</span>
+    <li>
+      <Link
+        href={orgRoutes(org.slug).home()}
+        data-tour="manage"
+        className="flex min-h-9 items-center gap-2.5 rounded-control px-2.5 py-1.5 text-sm text-ink-2 hover:bg-subtle hover:text-ink"
+      >
+        <span aria-hidden="true" className={cn("inline-flex size-4.5 shrink-0 items-center justify-center rounded-full text-micro font-semibold uppercase", tintFor(org.slug))}>
+          {org.name.trim().slice(0, 2)}
+        </span>{" "}
+        <span className="min-w-0 flex-1 truncate">Manage {org.name}</span>{" "}
+        <CountBadge n={badge?.count} actionId="manage-switcher-entry" testId="rail-manage-badge" />
       </Link>
-      <div className="px-2.5">
-        <p className="text-label font-semibold uppercase tracking-label text-muted">You&apos;re in</p>
-        <p className="font-display text-base font-semibold text-ink">Administration</p>
-      </div>
-    </div>
+    </li>
   );
 }
 
+/**
+ * The answer of a recorded emergency reader's workspace, for the back line: `null` when it can't be read, `undefined`
+ * until it answers. Asked again on every page of the place: a grant runs out without anyone doing anything here.
+ */
+function useRecordedReading(record: PlaceRecord | null, pathname: string) {
+  const resolved = useResolve(record?.orgSlug, record?.wsSlug);
+  const id = record ? resolved.data?.workspace?.id : undefined;
+  const answer = useWorkspace(id);
+  const { refetch } = answer;
+  useEffect(() => {
+    // Not cancelling: the first read of this page may be on its way already.
+    if (id) void refetch({ cancelRefetch: false });
+  }, [id, pathname, refetch]);
+  if (!record) return undefined;
+  // A failed re-read keeps the old data, so the error decides first.
+  return resolved.isError || answer.isError ? null : answer.data;
+}
+
+/**
+ * On a short window the rail's menu scrolls: when a page opens, its entry is brought into view. The menu and the foot
+ * under it fill in as their data arrives, so this holds until the person touches the menu. Only the menu scrolls, never
+ * the page.
+ */
+function useRevealCurrent(menu: RefObject<HTMLDivElement | null>, pathname: string) {
+  useEffect(() => {
+    const el = menu.current;
+    if (!el) return;
+    const reveal = () => {
+      const current = el.querySelector("[aria-current='page']");
+      if (!current) return;
+      const box = el.getBoundingClientRect();
+      const entry = current.getBoundingClientRect();
+      // `scrollBy` on the menu itself: `scrollIntoView` would scroll the page too. (jsdom has no element `scrollBy`.)
+      if (entry.top < box.top) el.scrollBy?.(0, entry.top - box.top);
+      else if (entry.bottom > box.bottom) el.scrollBy?.(0, entry.bottom - box.bottom);
+    };
+    const entries = new MutationObserver(reveal);
+    const height = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(reveal);
+    const touched = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      entries.disconnect();
+      height?.disconnect();
+      for (const e of touched) el.removeEventListener(e, stop);
+    };
+    entries.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current"] });
+    height?.observe(el);
+    for (const e of touched) el.addEventListener(e, stop, { passive: true });
+    reveal();
+    return stop;
+  }, [menu, pathname]);
+}
+
+/**
+ * (D-508(a)) The rail shows exactly one place — a workspace, its organization (Manage <org>), Administration or Your
+ * account — and its top says which: the place card, with a back line outside a workspace.
+ */
 function SidebarContent({
   orgSlug,
   wsSlug,
@@ -456,60 +551,66 @@ function SidebarContent({
   wsId?: string;
   pathname: string;
 }) {
-  const inAdmin = pathname.startsWith("/admin");
-  // (P5-REFINE-17, rec 8) The organization is an area, not a second rail: on /o/<org>/… the rail stays the workspace
-  // rail of the workspace the person was in (this tab), else their personal workspace, else the first.
-  const meQuery = useMe();
-  const stored = useRailWorkspace();
-  const manageRail = orgSlug && !wsSlug && !inAdmin ? pickRailWorkspace(orgSlug, stored, meQuery.data?.memberships) : null;
-  const railResolved = useResolve(orgSlug, manageRail?.wsSlug);
-  const railSlug = wsSlug ?? manageRail?.wsSlug;
-  const base = orgSlug && railSlug ? wsRoutes(orgSlug, railSlug).base : null;
-  const railWsId = wsSlug ? wsId : railResolved.data?.workspace?.id;
+  const me = useMe();
+  const viewer = me.data?.user;
   // The admin navigation is for instance admins only (the page guard already refuses everyone else; the nav must not
   // advertise it to a signed-in member who typed an /admin path, WEBA-11).
-  const isInstanceAdmin = useMe().data?.user.is_instance_admin === true;
+  const isInstanceAdmin = viewer?.is_instance_admin === true;
   // Any success may have decided or resolved something: refetch the active counts (nothing is fetched for a query nobody shows).
   useRefreshAttentionOnMutation(true);
-  const resolved = useResolve(orgSlug);
-  useRememberReturn(orgSlug, wsSlug, resolved.data?.org.name, !inAdmin);
-  // (P5-REFINE-20, workspace-7) The remembered name is the one name everyone sees ("Your workspace"), not the stored one.
-  const resolvedWs = resolved.data?.workspace;
-  const wsName = resolvedWs ? workspaceDisplayName(resolvedWs, meQuery.data?.user) : undefined;
-  useEffect(() => {
-    if (orgSlug && wsSlug && wsName) writeRailWorkspace({ orgSlug, wsSlug, wsName });
-  }, [orgSlug, wsSlug, wsName]);
-  const adminRail = inAdmin && isInstanceAdmin;
+  const resolved = useResolve(orgSlug, wsSlug);
+  const railWsId = wsSlug ? (wsId ?? resolved.data?.workspace?.id) : undefined;
+  const workspace = useWorkspace(railWsId).data;
+  // (D-508(h)) A workspace is remembered as the way back only when its pages open for this person: an administrator
+  // who is not one of its people is on the way to its manage page (the workspace layout's own rule, FIX-277).
+  const opens = !!workspace && !(workspace.my_role == null && workspace.administers === true && !isEmergencyReader(workspace));
+  // The workspace's own answer doesn't say it is the viewer's own: their membership does, as for the place card.
+  const personal = me.data?.memberships?.find((m) => m.org.slug === orgSlug)?.workspaces.find((w) => w.slug === wsSlug)?.personal;
+  useRecordPlace(
+    orgSlug && wsSlug && viewer?.id && workspace && opens
+      ? { userId: viewer.id, orgSlug, wsSlug, wsName: workspaceDisplayName({ ...workspace, personal }, viewer), reader: isEmergencyReader(workspace) }
+      : null,
+    pathname,
+  );
+  const record = usePlaceRecord();
+  const inAdmin = pathname.startsWith("/admin");
+  const place = placeOf(pathname, orgSlug, wsSlug, isInstanceAdmin);
+  const reading = useRecordedReading(place.kind !== "workspace" && record?.reader && record.userId === viewer?.id ? record : null, pathname);
+  const back =
+    place.kind === "workspace"
+      ? undefined
+      : backLink(record, viewer?.id, me.data?.memberships, place.kind === "org" ? place.orgSlug : undefined, reading);
+  const menu = useRef<HTMLDivElement>(null);
+  useRevealCurrent(menu, pathname);
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 p-4">
       <Link href="/" className="block self-start rounded-md" aria-label="Aurora home">
         <AuroraLogo className="h-9.5 w-auto" />
       </Link>
-      {/* D-389: one switcher says where you are (workspace, then organization). Administration has no switcher: its own header. */}
-      {adminRail ? <AdminRailHeader /> : <ScopeSwitcher orgSlug={orgSlug} wsSlug={wsSlug} />}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {base ? (
-          <WorkspaceNav base={base} wsId={railWsId} pathname={pathname} />
-        ) : adminRail ? (
+      <div className="space-y-1">
+        {back ? <PlaceBack back={back} /> : null}
+        <ScopeSwitcher place={place} />
+      </div>
+      <div ref={menu} className="min-h-0 flex-1 overflow-y-auto">
+        {place.kind === "admin" ? (
           <AdminNavList pathname={pathname} />
-        ) : pathname.startsWith("/account") ? (
+        ) : place.kind === "account" ? (
           <AccountNavList pathname={pathname} />
+        ) : place.kind === "org" ? (
+          <OrgNavList orgSlug={place.orgSlug} pathname={pathname} />
+        ) : orgSlug && wsSlug && !inAdmin ? (
+          <WorkspaceNav base={wsRoutes(orgSlug, wsSlug).base} wsId={railWsId} pathname={pathname} />
         ) : null}
       </div>
       <div className="space-y-2 border-t border-line pt-3">
-        {/* Inside Administration the rail's own header says "You're in Administration": the entry would name it a second time. */}
-        {isInstanceAdmin && !adminRail ? (
-          <ul>
-            <NavItem
-              href={adminRoutes.home()}
-              label="Administration"
-              icon={ShieldIcon}
-              active={inAdmin}
-              badge={<AttentionBadge />}
-              tour="administration"
-            />
-          </ul>
-        ) : null}
+        <ul className="space-y-0.5 empty:hidden">
+          {/* (D-508(g), nav-3) Manage <org> for its owners, admins and instance admins; inside it the menu above is it. */}
+          {place.kind !== "org" ? <RailManage place={place} /> : null}
+          {/* Inside Administration the rail's place card names it: the entry would say it a second time. */}
+          {isInstanceAdmin && place.kind !== "admin" ? (
+            <NavItem href={adminRoutes.home()} label="Administration" icon={ShieldIcon} active={inAdmin} badge={<AttentionBadge />} tour="administration" />
+          ) : null}
+        </ul>
         <SearchButton />
         <ThemeSwitch />
         <UserMenu />
@@ -542,7 +643,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const wsSlug = params.ws;
   const resolvedQuery = useResolve(orgSlug, wsSlug);
   const resolved = resolvedQuery.data;
-  const wsId = resolved?.workspace?.id;
+  // A workspace is the place only under `/w/`: the manage page (`/o/<org>/workspaces/<ws>`) has a `ws` parameter too,
+  // and belongs to Manage <org>.
+  const placeWs = /^\/o\/[^/]+\/w\//.test(pathname) ? wsSlug : undefined;
+  const wsId = placeWs ? resolved?.workspace?.id : undefined;
   const waiting = useWaitingCount(wsId);
   // (P5-REFINE-2, org-3) An unknown organization or workspace is a 404 *inside* the shell: the rail and switcher show the
   // viewer's real organization, never the unknown slug, and the page body is the not-found state.
@@ -555,13 +659,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       : wsSlug && isNotFound(resolvedQuery.error)
         ? "workspace"
         : null;
-  const real = missing === "organization" ? lastScope(me.data?.user.id, me.data?.memberships) : undefined;
-  const side =
-    missing === "organization"
-      ? { orgSlug: real?.orgSlug, wsSlug: undefined, wsId: undefined, pathname }
-      : missing === "workspace"
-        ? { orgSlug, wsSlug: undefined, wsId: undefined, pathname }
-        : { orgSlug, wsSlug, wsId, pathname };
+  // The rail then shows a real workspace (never the Manage menu, which a member may not see): the viewer's last one,
+  // for a missing workspace in the same organization.
+  const real = missing ? lastWorkspace(me.data?.user.id, me.data?.memberships, missing === "workspace" ? orgSlug : undefined) : undefined;
+  // A real workspace's rail is drawn from its address; with `pathname` outside it nothing records it.
+  const side = missing ? { orgSlug: real?.orgSlug, wsSlug: real?.wsSlug, wsId: undefined, pathname } : { orgSlug, wsSlug: placeWs, wsId, pathname };
   // The switcher's menu lives in a portal outside the drawer: close the drawer when the page changes.
   const [seenPath, setSeenPath] = useState(pathname);
   if (seenPath !== pathname) {
@@ -582,16 +684,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="min-w-0 flex-1">
-        <div className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface px-4 py-2 md:hidden">
-          <Link href="/" aria-label="Aurora home" className="rounded-md">
-            <AuroraLogo className="h-8 w-auto" />
-          </Link>
+        {/* (D-508(k), nav-3d) The menu, then the place card in short, which opens the picker as a sheet. */}
+        <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-surface px-3 py-2 md:hidden">
           <DialogPrimitive.Root open={navOpen} onOpenChange={setNavOpen} modal={!tourNav}>
             <DialogPrimitive.Trigger asChild>
               <button
                 type="button"
                 aria-label={waiting > 0 ? `Open menu, ${attentionText(waiting)}` : "Open menu"}
-                className="relative inline-flex size-11 items-center justify-center rounded-control text-ink hover:bg-subtle"
+                className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink hover:bg-subtle"
               >
                 <MenuIcon className="size-5" />
                 {waiting > 0 ? (
@@ -602,7 +702,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <DialogPrimitive.Portal>
               <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-scrim" />
               <DialogPrimitive.Content
-                className="fixed inset-y-0 right-0 z-50 w-[min(18rem,calc(100vw-3rem))] border-l border-line bg-surface text-ink shadow-pop"
+                // It opens from the side its button is on.
+                className="fixed inset-y-0 left-0 z-50 w-[min(18rem,calc(100vw-3rem))] border-r border-line bg-surface text-ink shadow-pop"
                 onInteractOutside={(e) => {
                   if (tourNav) e.preventDefault();
                 }}
@@ -626,11 +727,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               </DialogPrimitive.Content>
             </DialogPrimitive.Portal>
           </DialogPrimitive.Root>
+          <TopBarPlace place={placeOf(side.pathname, side.orgSlug, side.wsSlug, me.data?.user.is_instance_admin === true)} />
         </div>
         {/* No max width here: each page sets its own (docs/14 page widths), so the agent page gets the full content width. */}
         <main className="w-full min-w-0 space-y-4 px-4 py-6 md:px-8 md:py-8">
           <ApprovalNotifier />
           <FrozenEntityBanner />
+          <EmergencyBanners />
           {missing ? <NotFoundState kind={missing} slug={missing === "organization" ? orgSlug : wsSlug} /> : children}
         </main>
         <Tour setNavOpen={tourNavOpen} />

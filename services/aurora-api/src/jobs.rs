@@ -154,6 +154,10 @@ pub struct PruneReport {
     pub calendar_invitations: u64,
     /// (P5-SCHED-ONCE, C-1092) Done one-time schedules past `SCHEDULE_DONE_RETENTION`.
     pub schedules_done: u64,
+    /// (FIX-236, C-1164) Emergency access rows past their 400-day retention.
+    pub emergency_access: u64,
+    /// (P5-SKILLS-1, C-1175) Skill uses past `SKILL_USE_RETENTION_DAYS`.
+    pub skill_uses: u64,
 }
 
 /// Run one batched delete until a batch comes back short (each statement removes at most
@@ -209,6 +213,21 @@ pub async fn run_retention_prune(pool: &PgPool) -> Result<PruneReport, aurora_db
         .await?
             + drain(|| aurora_db::repo::calendar_invitations::prune_sends(pool, b)).await?,
         schedules_done: drain(|| crate::domains::schedules::service::prune_done(pool, b)).await?,
+        emergency_access: drain(|| {
+            aurora_db::repo::emergency_access::prune(
+                pool,
+                aurora_core::limits::EMERGENCY_ACCESS_RETENTION_DAYS,
+            )
+        })
+        .await?,
+        skill_uses: drain(|| {
+            aurora_db::repo::skills::prune_uses(
+                pool,
+                aurora_core::limits::SKILL_USE_RETENTION_DAYS,
+                b,
+            )
+        })
+        .await?,
     })
 }
 
@@ -339,6 +358,97 @@ async fn run_scim_expiry_notices(
     Ok(notices)
 }
 
+/// (P6-PINGS, D-519(f), C-1187) One e-mail per expiry date of a token that backs a chat presence
+/// and is not renewed automatically, 14 days before: to the people who manage the account (the
+/// workspace's own owners, or the organization's owners and admins). The claim is one `UPDATE`,
+/// so every replica may run this; `mail = None` (e-mail off) claims nothing, so the notice goes
+/// once e-mail is on. The pass also sends any "replace this token now" e-mail its report did not.
+/// Returns the e-mails sent.
+pub async fn sweep_token_expiry(
+    pool: &PgPool,
+    mail: Option<&crate::domains::attachments::sweep::QuotaMail>,
+) -> Result<usize, aurora_core::ApiError> {
+    let Some(mail) = mail else {
+        return Ok(0);
+    };
+    let mut sent = send_replace_notices(pool, mail, None).await?;
+    for claimed in aurora_db::repo::attention::claim_expiry_notices(pool).await? {
+        sent += mail_token_expiry(pool, mail, &claimed).await?;
+    }
+    Ok(sent)
+}
+
+/// (C-1187) One e-mail per token that has to be replaced now (a rotation that could not be
+/// stored), to the same people, until a new token is stored. `only` limits it to a connection.
+pub async fn send_replace_notices(
+    pool: &PgPool,
+    mail: &crate::domains::attachments::sweep::QuotaMail,
+    only: Option<uuid::Uuid>,
+) -> Result<usize, aurora_core::ApiError> {
+    let mut sent = 0;
+    for claimed in aurora_db::repo::attention::claim_replace_notices(pool, only).await? {
+        sent += mail_token_expiry(pool, mail, &claimed).await?;
+    }
+    Ok(sent)
+}
+
+async fn mail_token_expiry(
+    pool: &PgPool,
+    m: &crate::domains::attachments::sweep::QuotaMail,
+    claimed: &aurora_db::repo::attention::ClaimedExpiry,
+) -> Result<usize, aurora_core::ApiError> {
+    use crate::domains::auth::mail::Mail;
+    let rows = aurora_db::repo::attention::expiring_tokens(
+        pool,
+        claimed.org_id,
+        claimed.workspace_id,
+        i64::from(i32::MAX),
+    )
+    .await?;
+    let Some(row) = rows.into_iter().find(|r| r.id == claimed.id) else {
+        return Ok(0);
+    };
+    let (subject, detail) = crate::domains::attention::text::token_text(&row);
+    let Some((org_slug, ws_slug)) =
+        aurora_db::repo::contacts::slugs(pool, claimed.org_id, claimed.workspace_id).await?
+    else {
+        return Ok(0);
+    };
+    let path = match &ws_slug {
+        Some(ws) => aurora_core::dash_paths::ws_accounts(&org_slug, ws),
+        None => aurora_core::dash_paths::org_accounts(&org_slug),
+    };
+    let to: Vec<String> = sqlx::query_scalar(match claimed.workspace_id {
+        Some(_) => {
+            "SELECT u.email::text FROM own_workspace_access a \
+             JOIN users u ON u.id = a.user_id AND u.disabled_at IS NULL \
+             WHERE a.workspace_id = $1 AND a.role = 'owner' ORDER BY u.id LIMIT 50"
+        }
+        None => {
+            "SELECT u.email::text FROM effective_org_members m \
+             JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL \
+             WHERE m.org_id = $1 AND m.role IN ('owner', 'admin') ORDER BY u.id LIMIT 50"
+        }
+    })
+    .bind(claimed.workspace_id.unwrap_or(claimed.org_id))
+    .fetch_all(pool)
+    .await
+    .map_err(aurora_db::DbError::from)?;
+    let link = format!("{}{path}", m.external_url.trim_end_matches('/'));
+    let mut sent = 0;
+    for email in to {
+        match m
+            .mailer
+            .send(Mail::new(&email, &subject, &detail, &link))
+            .await
+        {
+            Ok(()) => sent += 1,
+            Err(e) => tracing::error!(error = %e, "token expiry e-mail failed"),
+        }
+    }
+    Ok(sent)
+}
+
 /// `COUNTER_PRUNE_INTERVAL`.
 pub const COUNTER_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 /// `COUNTER_PRUNE_BATCH`.
@@ -373,6 +483,15 @@ pub async fn preview_housekeeping(pool: &PgPool) -> Result<u64, aurora_db::DbErr
         tracing::trace!(state, shares = n, "preview shares gauge");
     }
     Ok(cleared)
+}
+
+/// (FIX-236, C-1164) The emergency-access expiry sweep: every API replica, every minute, ends
+/// the grants whose `expires_at` passed (`end_reason = 'expired'`, one critical audit row each).
+/// Use never waits for it: every check reads `expires_at > now()` itself. Idempotent.
+pub const EMERGENCY_SWEEP_EVERY: Duration = Duration::from_secs(60);
+
+pub fn spawn_emergency_expiry(state: crate::app::AppState) {
+    crate::domains::emergency_access::service::spawn_emergency_expiry(state);
 }
 
 /// (P4-SSH-2, C-794) The stale-session sweep: every API replica, every 30 s, closes the open
@@ -562,6 +681,12 @@ pub fn spawn(
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "retention pruning failed"),
+            }
+            // (P6-PINGS, C-1187) So do the expiry warnings of tracker tokens.
+            match sweep_token_expiry(&rp, quota_mail.as_ref()).await {
+                Ok(n) if n > 0 => tracing::info!(mails = n, "token expiry notices"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e.message(), "token expiry sweep failed"),
             }
             // (P4-GRP-2) SCIM token expiry notices share the daily tick as well.
             match sweep_scim_token_expiry(&rp, quota_mail.as_ref()).await {

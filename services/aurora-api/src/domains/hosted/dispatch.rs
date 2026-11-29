@@ -5,6 +5,7 @@
 use super::{home, lifecycle, model};
 use crate::app::AppState;
 use crate::domains::conversations::{dto::door_name, service as conv};
+use crate::domains::peer_tasks::service as peers;
 use aurora_core::token::{self, TokenPrefix};
 use aurora_core::{ApiError, limits};
 use aurora_db::repo::conversations as convs;
@@ -26,12 +27,18 @@ const NO_KEY_PAGES: usize = 8;
 const SYNC_LEASE_SECS: f64 = 60.0;
 const ABORT_LEASE_SECS: f64 = 30.0;
 const PURGE_LEASE_SECS: f64 = 30.0;
+/// (FIX-253 review) A `session.release` is re-sent after this lease until the supervisor
+/// acknowledges it; while one is in flight the Stop request waits.
+const RELEASE_LEASE_SECS: f64 = 30.0;
 
 /// Side effects the caller performs after the transaction commits.
 #[derive(Default)]
 pub struct After {
     /// `(conversation, turn)` whose buffered deltas must be flushed.
     pub flush: Vec<(Uuid, Uuid)>,
+    /// (P5-MEMORY-1, C-1169) The memories a delivered turn's recall included, per conversation:
+    /// recorded as used once the delivery is committed.
+    pub memory_uses: Vec<(Vec<Uuid>, Uuid)>,
 }
 
 fn item(sandbox_id: Uuid, boot_id: Uuid, body: WorkItemBody) -> WorkItem {
@@ -134,7 +141,7 @@ pub async fn sweep_no_model_key(
         if let Some((code, message)) = failure {
             // Every queued turn of the agent ends with the reason (the verdict is per agent).
             for (turn, conversation) in hosted::queued_turns_of_agent(tx, agent).await? {
-                convs::lock(tx, conversation).await?;
+                peers::lock_with_task_origins(tx, conversation).await?;
                 if lifecycle::fail(tx, turn, conversation, code, &message)
                     .await?
                     .is_some()
@@ -186,6 +193,20 @@ async fn arm4_signals(
             t.sandbox_id,
             t.boot_id,
             WorkItemBody::TurnSendNow(TurnRef { turn_id: t.turn_id }),
+        ));
+    }
+    // (FIX-253, D-490) Stop of the **Background activity** of a finished turn: release the
+    // conversation's idle harness session; the child's background work dies with it. Re-sent
+    // each lease until the supervisor acknowledges the release (FIX-253 review).
+    for t in
+        hosted::claim_background_stops(tx, runner, replica, RELEASE_LEASE_SECS, ARM_LIMIT).await?
+    {
+        items.push(item(
+            t.sandbox_id,
+            t.boot_id,
+            WorkItemBody::SessionRelease(aurora_protocol::runner::SessionRelease {
+                conversation_id: t.conversation_id,
+            }),
         ));
     }
     Ok(())
@@ -277,7 +298,7 @@ async fn arm6_dispatch(
 ) -> Result<(), ApiError> {
     let ttl = s.ops().hosted.turn_ceiling_secs as f64 + secs(limits::CONTEXT_CREDENTIAL_GRACE);
     for cand in hosted::dispatch_candidates(tx, runner, replica, ARM_LIMIT).await? {
-        convs::lock(tx, cand.conversation_id).await?;
+        peers::lock_with_task_origins(tx, cand.conversation_id).await?;
         let Some(turn) = turns::get(&mut *tx, cand.turn_id)
             .await?
             .filter(|t| t.status == "queued" && t.role == "turn")
@@ -350,7 +371,13 @@ async fn arm6_dispatch(
         }
         let (resume_ref, epoch) = hosted::session_of(tx, turn.conversation_id).await?;
         let mems = hosted::memories(tx, agent.id).await?;
-        let snippets = crate::domains::memory::recall_snippets(tx, agent.id, &turn.text).await?;
+        let recalled = crate::domains::memory::recall_snippets(tx, agent.id, &turn.text).await?;
+        if !recalled.memories.is_empty() {
+            after
+                .memory_uses
+                .push((recalled.memories, turn.conversation_id));
+        }
+        let snippets = recalled.snippets;
         let attachments: Vec<AttachmentRef> = hosted::turn_attachments(tx, turn.id)
             .await?
             .into_iter()
@@ -486,7 +513,7 @@ async fn arm8_stale(
     )
     .await?
     {
-        convs::lock(tx, t.conversation_id).await?;
+        peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if hosted::revive(tx, t.turn_id).await? {
             conv::notify_work(tx).await?;
             continue;
@@ -521,7 +548,7 @@ async fn arm8_stale(
     )
     .await?
     {
-        convs::lock(tx, t.conversation_id).await?;
+        peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if lifecycle::fail(
             tx,
             t.turn_id,
@@ -547,7 +574,7 @@ async fn arm8_stale(
     )
     .await?
     {
-        convs::lock(tx, t.conversation_id).await?;
+        peers::lock_with_task_origins(tx, t.conversation_id).await?;
         if lifecycle::fail(
             tx,
             t.turn_id,

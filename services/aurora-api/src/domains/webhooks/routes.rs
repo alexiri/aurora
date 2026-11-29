@@ -6,6 +6,7 @@ use crate::domains::automations::{
     dto::ReassignCreatorRequest,
     service::{self as auto, Acting, To},
 };
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::{Caller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -52,6 +53,31 @@ async fn authorized(
     Ok((row, agent))
 }
 
+/// [`visible_agent`] for a *read* (C-1165): the emergency reader of the workspace lists the
+/// webhooks. Never for a write. The caller records what it returns ([`record_read`] with this
+/// authority).
+async fn visible_agent_read(
+    c: &Caller,
+    s: &AppState,
+    id: Uuid,
+) -> Result<aurora_db::authz::ReadAuth, ApiError> {
+    let row = agents::get(&s.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    c.workspace_read(s, row.workspace_id).await
+}
+
+/// [`authorized`] for a *read* (C-1165).
+async fn authorized_read(
+    c: &Caller,
+    s: &AppState,
+    id: Uuid,
+) -> Result<(WebhookRow, aurora_db::authz::ReadAuth), ApiError> {
+    let row = service::get(s, id).await?;
+    let read = visible_agent_read(c, s, row.agent_id).await?;
+    Ok((row, read))
+}
+
 fn record(c: &Caller, s: &AppState, a: &agents::AgentRow, r: &WebhookRow, action: &str) {
     audit::record(
         s,
@@ -66,15 +92,24 @@ fn record(c: &Caller, s: &AppState, a: &agents::AgentRow, r: &WebhookRow, action
 /// List an agent's webhooks.
 #[utoipa::path(get, path = "/agents/{agent}/webhooks", operation_id = "listWebhooks",
     tag = "webhooks", params(("agent" = Uuid, Path, description = "Agent id")),
-    responses((status = 200, body = Page<Webhook>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<Webhook>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_webhooks(
     c: Caller,
     State(s): State<AppState>,
     Path(agent): Path<Uuid>,
 ) -> Result<Json<Page<Webhook>>, ApiError> {
-    visible_agent(&c, &s, agent).await?;
+    let read = visible_agent_read(&c, &s, agent).await?;
     let items = service::list(&s, agent).await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Webhook,
+        ReadOf::List(agent),
+    )
+    .await?;
     Ok(Json(Page {
         items: items.into_iter().map(Webhook::from).collect(),
         next_cursor: None,
@@ -150,14 +185,23 @@ async fn rotate_webhook_secret(
 /// Get one webhook (never includes the URL token or the verification secret).
 #[utoipa::path(get, path = "/webhooks/{id}", operation_id = "getWebhook", tag = "webhooks",
     params(("id" = Uuid, Path, description = "Webhook id")),
-    responses((status = 200, body = Webhook), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Webhook), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn get_webhook(
     c: Caller,
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Webhook>, ApiError> {
-    let (row, _) = authorized(&c, &s, id).await?;
+    let (row, read) = authorized_read(&c, &s, id).await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Webhook,
+        ReadOf::Object(id),
+    )
+    .await?;
     Ok(Json(row.into()))
 }
 
@@ -268,7 +312,8 @@ struct DeliveriesQuery {
 /// Recent deliveries, newest first.
 #[utoipa::path(get, path = "/webhooks/{id}/deliveries", operation_id = "listWebhookDeliveries",
     tag = "webhooks", params(("id" = Uuid, Path, description = "Webhook id"), DeliveriesQuery),
-    responses((status = 200, body = Page<WebhookDelivery>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<WebhookDelivery>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_deliveries(
     c: Caller,
@@ -276,18 +321,26 @@ async fn list_deliveries(
     Path(id): Path<Uuid>,
     Query(q): Query<DeliveriesQuery>,
 ) -> Result<Json<Page<WebhookDelivery>>, ApiError> {
-    authorized(&c, &s, id).await?;
+    let (_, read) = authorized_read(&c, &s, id).await?;
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
     let rows =
         aurora_db::repo::webhooks::deliveries_with_results(&s.pool, id, p.after_key(), p.fetch())
             .await?;
+    record_read(
+        &s,
+        &AuditActor::from_caller(&c),
+        &read,
+        ReadKind::Webhook,
+        ReadOf::Object(id),
+    )
+    .await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
     Ok(Json(page.map(WebhookDelivery::from)))
 }
 
 /// Reassign the webhook's creator (fire-time authority) to an active member who can use the
-/// workspace (`can_own`); `re_enable` re-enables an item disabled for `authorization`. Audited
-/// `automation.reassign`.
+/// workspace (`can_administer`, FIX-234 C-1160; the new creator still needs own `can_use`);
+/// `re_enable` re-enables an item disabled for `authorization`. Audited `automation.reassign`.
 #[utoipa::path(put, path = "/webhooks/{id}/creator", operation_id = "reassignWebhookCreator",
     tag = "webhooks", params(("id" = Uuid, Path, description = "Webhook id")),
     request_body = ReassignCreatorRequest,
@@ -300,13 +353,20 @@ async fn reassign_creator(
     Path(id): Path<Uuid>,
     Json(req): Json<ReassignCreatorRequest>,
 ) -> Result<Json<Webhook>, ApiError> {
-    let (row, a) = authorized(&c, &s, id).await?;
-    require_own(&c.workspace(&s, a.workspace_id).await?)?;
+    // (FIX-234 review, C-1160) `can_administer` per docs/04: an org owner/admin reassigns the
+    // creator without own access, so the load must not go through `Caller::workspace` (the
+    // agent is loaded plainly and its workspace administered instead). The new creator still
+    // needs own `can_use` — checked by the reassignment and again at every fire.
+    let row = service::get(&s, id).await?;
+    let agent = agents::get(&s.pool, row.agent_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Agent not found."))?;
+    let a = c.administer(&s, agent.workspace_id).await?;
     let actor = AuditActor::from_caller(&c);
     let acting = Acting {
         actor: &actor,
         org: a.org_id,
-        workspace: a.workspace_id,
+        workspace: agent.workspace_id,
     };
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     auto::reassign_webhook(
@@ -318,5 +378,16 @@ async fn reassign_creator(
     )
     .await?;
     tx.commit().await.map_err(DbError::from)?;
-    Ok(Json(service::get(&s, id).await?.into()))
+    // (FIX-234 review round 3, C-1160) An administerer without own access gets the response
+    // shape with the content emptied: `instructions` is the text a person wrote, and an
+    // administer route never returns content (the verification view is a static recipe and the
+    // prefixes are metadata). A caller with own `can_use` keeps everything.
+    let own_can_use = aurora_db::authz::own_access(&s.pool, c.user_id, agent.workspace_id)
+        .await?
+        .is_some();
+    let mut webhook: Webhook = service::get(&s, id).await?.into();
+    if !own_can_use {
+        webhook.instructions = String::new();
+    }
+    Ok(Json(webhook))
 }

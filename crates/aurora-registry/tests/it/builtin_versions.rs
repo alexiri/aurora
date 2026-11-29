@@ -39,7 +39,7 @@ fn check(id: &str, previous: &str, shipped: &str) {
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.5.0");
+    check("github", "2.0.0", "2.5.1");
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump
@@ -47,8 +47,8 @@ fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
 /// family is in the package, and a family has the same name on all members.
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_without_widening() {
-    check("github", "2.1.0", "2.5.0");
-    check("atlassian", "1.0.3", "1.6.0");
+    check("github", "2.1.0", "2.5.1");
+    check("atlassian", "1.0.3", "1.6.2");
     for (id, fams) in [
         ("github", vec![("github", vec!["github", "github-ghes"])]),
         (
@@ -101,7 +101,26 @@ fn sentry_2_0_0_replaces_1_0_2_without_widening_and_takes_over_the_old_apps() {
     assert!(aurora_registry::upgrade::supersedes(&old).is_empty());
 }
 
+/// (FIX-273, D-504) microsoft-365 became tools-only. Tightening widens nothing, so the shipped
+/// version replaces 1.7.0 by itself: the restriction does not wait for an administrator.
+#[test]
+fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
+    // 1.9.0 supersedes 1.8.0; an install still on 1.7.0 takes the shipped version the same way.
+    check("microsoft-365", "1.7.0", "1.9.0");
+    let new = read("../../plugins/builtin/microsoft-365/plugin.yaml");
+    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    // `full` stays a grant: it means every tool.
+    assert!(new.apps.iter().all(|a| !a.grants.custom_only));
+}
+
+/// (FIX-275) The event cards gained a preview of the invitation's body: more to read on a card
+/// widens nothing, so 1.9.0 replaces 1.8.0 by itself.
+#[test]
+fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_widening() {
+    check("microsoft-365", "1.8.0", "1.9.0");
+}
+
 #[test]
 fn indico_1_2_0_replaces_1_1_1_without_widening() {
-    check("indico", "1.1.1", "1.6.1");
+    check("indico", "1.1.1", "1.6.2");
 }

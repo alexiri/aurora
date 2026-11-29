@@ -9,7 +9,6 @@ use crate::domains::conversations::service as conv;
 use crate::domains::hosted::lifecycle;
 use aurora_core::{ApiError, sanitize};
 use aurora_db::DbError;
-use aurora_db::repo::conversations as convs;
 use aurora_db::repo::credentials;
 use aurora_db::repo::freeze::{self as repo, Effective, Scope};
 use axum::http::StatusCode;
@@ -224,6 +223,10 @@ pub async fn freeze(
     credentials::notify_gateway_invalidate(&mut *tx, label(target.scope), target.id).await?;
     let own = repo::get(&mut tx, target.scope, target.id, false).await?;
     tx.commit().await.map_err(DbError::from)?;
+    // (FIX-244) The owners are told after the commit; a failing notice never fails the freeze.
+    if created || escalated {
+        crate::domains::lifecycle_notices::freeze_committed(state, target, &who.actor);
+    }
     for (c, t) in flush {
         lifecycle::flush_deltas(state, c, t).await;
     }
@@ -251,7 +254,9 @@ pub async fn unfreeze(
     if !repo::lock(&mut tx, target.scope, target.id).await? {
         return Err(ApiError::not_found("Not found."));
     }
+    let mut unfroze = false;
     if let Some(cur) = repo::get(&mut tx, target.scope, target.id, false).await? {
+        unfroze = true;
         if repo::authority_rank(who.authority) < repo::authority_rank(&cur.authority) {
             return Err(insufficient(who.authority, &cur.authority));
         }
@@ -291,6 +296,10 @@ pub async fn unfreeze(
             .is_some(),
     };
     tx.commit().await.map_err(DbError::from)?;
+    // (FIX-244) The owners are told after the commit; a failing notice never fails the unfreeze.
+    if unfroze {
+        crate::domains::lifecycle_notices::unfreeze_committed(state, target, &who.actor);
+    }
     Ok(FreezeResult {
         frozen: None,
         effective_frozen,
@@ -332,6 +341,10 @@ async fn apply_effects(
     if agents.is_empty() {
         return Ok(Vec::new());
     }
+    // Ending the turns takes task origins, chain links and tasks, which all come before
+    // approval rows in the lock order: everything the freeze will write in, once, first.
+    let conversations = repo::conversations_a_freeze_writes(tx, &agents).await?;
+    crate::domains::peer_tasks::service::lock_for_writes_in(tx, &conversations).await?;
     let ended = repo::abandon_pending_approvals(tx, &agents).await?;
     for e in &ended {
         aurora_db::bus::notify(
@@ -369,7 +382,7 @@ async fn end_turns(
 ) -> Result<usize, ApiError> {
     let mut n = 0;
     for (turn, conversation) in turns {
-        convs::lock(&mut *tx, conversation).await?;
+        crate::domains::peer_tasks::service::lock_with_task_origins(tx, conversation).await?;
         conv::append_event(
             tx,
             conversation,
@@ -404,6 +417,8 @@ pub async fn sweep_frozen_turns(
 ) -> Result<(), ApiError> {
     let turns = repo::active_turns_of_frozen(tx, 16).await?;
     if !turns.is_empty() {
+        let conversations: Vec<Uuid> = turns.iter().map(|(_, c)| *c).collect();
+        crate::domains::peer_tasks::service::lock_for_writes_in(tx, &conversations).await?;
         end_turns(tx, turns, flush).await?;
     }
     Ok(())

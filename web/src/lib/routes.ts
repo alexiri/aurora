@@ -21,15 +21,17 @@ const seg = encodeURIComponent;
 
 /** The tab ids of each topic page (`14 §Topics per level`). Order is the order of the tab bar. */
 export const TABS = {
-  // (P5-REFINE-18 #1) What agents may do: Internet access · AI keys and rules · Bring your own · Defaults.
-  adminAgentPolicy: ["internet-access", "ai-keys", "byo", "defaults"],
+  // (P5-REFINE-18 #1) What agents may do: Internet access · AI keys and rules · Bring your own · Defaults · Agent templates (C-1114).
+  adminAgentPolicy: ["internet-access", "ai-keys", "byo", "defaults", "templates"],
   adminApps: ["apps", "oauth-clients", "self-hosted", "advanced"],
   adminPeople: ["users", "organizations", "sign-in", "new-users"],
   adminData: ["retention", "storage", "audit", "usage"],
   // Health & runners: Health · Runners · Computers, then the installation's own settings pages.
   adminPlatform: ["health", "runners", "computers", "secret-stores", "email", "limits"],
-  // (P5-REFINE-17, org-6) Agents · Bring your own · Skills; Previews is a second section of Bring your own.
-  orgAgents: ["agents", "byo", "skills"],
+  // (P5-REFINE-17, org-6) Agents · Bring your own · Templates (C-1115); Previews is a second section of Bring your own.
+  orgAgents: ["agents", "byo", "templates"],
+  // (D-506(a), C-1177) Manage <org> › Skills.
+  orgSkills: ["skills", "libraries"],
   orgApps: ["accounts", "apps", "oauth-clients", "self-hosted"],
   orgPeople: ["members", "groups", "directory-sync"],
   orgData: ["retention", "storage", "audit", "usage"],
@@ -55,8 +57,10 @@ export const adminRoutes = {
   /** AI endpoints: the endpoints only; the AI key rules moved to What agents may do › AI keys and rules. */
   aiModels: () => "/admin/ai-models",
   internetAccess: () => "/admin/internet-access",
-  /** (P5-SKLIB-3, D-450(b)) The instance's skill libraries, a sub-page of What agents may do › Defaults. */
-  skillLibraries: () => "/admin/skill-libraries",
+  /** (D-506(c), C-1177) Administration › Skills: the instance's libraries and the library settings. */
+  skills: () => "/admin/skills",
+  /** (C-1114) The review of one template version, a sub-page of What agents may do › Agent templates. */
+  templateReview: (templateId: string, version: string) => `/admin/internet-access/templates/${seg(templateId)}/${seg(version)}`,
   people: (tab?: TabOf<"adminPeople">, hash?: string) => url("/admin/people", { tab }, hash),
   organizations: (hash?: string) => url("/admin/people", { tab: "organizations" }, hash),
   organization: (id: string) => `/admin/people/organizations/${seg(id)}`,
@@ -93,7 +97,7 @@ const SETTINGS_SECTION_PAGE: Record<string, { path: string; tab?: string }> = {
   approvals: { path: "/admin/internet-access", tab: "defaults" },
   terminal: { path: "/admin/platform", tab: "computers" },
   previews: { path: "/admin/platform", tab: "computers" },
-  skills: { path: "/admin/internet-access", tab: "defaults" },
+  skills: { path: "/admin/skills" },
   retention: { path: "/admin/data", tab: "retention" },
   limits: { path: "/admin/platform", tab: "limits" },
   outgoing_webhooks: { path: "/admin/apps", tab: "advanced" },
@@ -127,8 +131,13 @@ export function orgRoutes(org: string) {
   return {
     base,
     home: () => base,
+    /** (D-508(c), C-1178) Manage <org> › Workspaces: every workspace of the organization. */
+    workspaces: () => `${base}/workspaces`,
     agents: (tab?: TabOf<"orgAgents">) => url(`${base}/agents`, { tab }),
-    skillLibraries: () => `${base}/agents/skills/libraries`,
+    /** The manage page for a workspace an administrator is not in (FIX-235). */
+    workspace: (ws: string) => `${base}/workspaces/${seg(ws)}`,
+    /** (D-506(a), C-1177) Manage <org> › Skills: the Skills tab, or `?tab=libraries`. */
+    skills: (tab?: TabOf<"orgSkills">) => url(`${base}/skills`, { tab }),
     apps: (tab?: TabOf<"orgApps">, query?: Query, hash?: string) => url(`${base}/apps`, { tab, ...query }, hash),
     /** The organization's accounts; `kind` filters the list (`ai-key`, `app`, `website`). */
     accounts: (query?: Query, hash?: string) => url(`${base}/apps`, { tab: "accounts", ...query }, hash),
@@ -154,6 +163,8 @@ export function wsRoutes(org: string, ws: string) {
     agents: () => `${base}/agents`,
     /** An agent's page (an id or a handle), optionally on a tab. */
     agent: (handle: string, query?: Query) => url(`${base}/agents/${seg(handle)}`, query),
+    /** (C-1116) The four-step page that creates an agent from a template. */
+    newAgent: (templateId: string) => `${base}/agents/new/${seg(templateId)}`,
     terminal: (handle: string) => `${base}/agents/${seg(handle)}/terminal`,
     skills: () => `${base}/skills`,
     apps: (tab?: TabOf<"wsApps">, query?: Query, hash?: string) => url(`${base}/apps`, { tab, ...query }, hash),
@@ -188,6 +199,7 @@ export const accountRoutes = {
 export type AdminTopic =
   | "overview"
   | "apps"
+  | "skills"
   | "ai-models"
   | "internet-access"
   | "people"
@@ -196,12 +208,13 @@ export type AdminTopic =
   | "platform"
   | "set-in-helm"
   | "settings";
-export type OrgTopic = "overview" | "agents" | "apps" | "ai-models" | "internet-access" | "people" | "chat-platforms" | "data" | "settings";
+export type OrgTopic = "overview" | "workspaces" | "agents" | "skills" | "apps" | "ai-models" | "internet-access" | "people" | "chat-platforms" | "data" | "settings";
 export type WorkspaceTopic = "overview" | "agents" | "skills" | "apps" | "internet-access" | "approvals" | "activity" | "people" | "settings";
 
 /** The name of each topic in the interface (the vocabulary of `14`). */
 export const TOPIC_LABEL: Record<AdminTopic | OrgTopic | WorkspaceTopic, string> = {
   overview: "Overview",
+  workspaces: "Workspaces",
   agents: "Agents",
   skills: "Skills",
   apps: "Apps & accounts",
@@ -226,6 +239,7 @@ export const ADMIN_RAIL_LABEL: Record<AdminTopic, string> = {
   overview: "Overview",
   "internet-access": "What agents may do",
   apps: "Apps",
+  skills: "Skills",
   "chat-platforms": "Chat platforms",
   people: "People & sign-in",
   data: "Data",
@@ -237,8 +251,16 @@ export const ADMIN_RAIL_LABEL: Record<AdminTopic, string> = {
 
 export const ADMIN_RAIL_GROUPS: { label: string | null; topics: AdminTopic[] }[] = [
   { label: null, topics: ["overview"] },
-  { label: "Policy for everyone", topics: ["internet-access", "apps", "chat-platforms", "people", "data"] },
+  { label: "Policy for everyone", topics: ["internet-access", "apps", "skills", "chat-platforms", "people", "data"] },
   { label: "This installation", topics: ["platform", "ai-models", "set-in-helm", "settings"] },
+];
+
+/** (D-508(b)) Manage <org>'s menu, grouped as Administration's is; a `null` label starts no group heading. */
+export const ORG_RAIL_GROUPS: { label: string | null; topics: OrgTopic[] }[] = [
+  { label: null, topics: ["overview", "workspaces", "people"] },
+  { label: "What agents can use", topics: ["ai-models", "apps", "chat-platforms", "internet-access", "skills"] },
+  { label: "Oversight", topics: ["agents", "data"] },
+  { label: null, topics: ["settings"] },
 ];
 
 /** Where a topic's page is, per level. */
@@ -246,7 +268,7 @@ export function topicHref(level: "admin", topic: AdminTopic): string;
 export function topicHref(level: "org", topic: OrgTopic, org: string): string;
 export function topicHref(level: "workspace", topic: WorkspaceTopic, org: string, ws: string): string;
 export function topicHref(level: Level, topic: string, org?: string, ws?: string): string {
-  const path = topic === "overview" || topic === "workspaces" ? "" : `/${topic}`;
+  const path = topic === "overview" ? "" : `/${topic}`;
   if (level === "admin") return `/admin${path}`;
   // `/o/<org>/apps` without a tab is the old catalogue address (C-960 redirects it), so the topic link names its tab.
   if (level === "org") return topic === "apps" ? orgRoutes(org ?? "").accounts() : `/o/${seg(org ?? "")}${path}`;

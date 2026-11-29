@@ -14,7 +14,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// Result bound (serialized), docs/12 §Platform tools.
-const MAX_RESULT_BYTES: usize = 64 * 1024;
+pub(super) const MAX_RESULT_BYTES: usize = 64 * 1024;
 
 /// Agent-level facts a tool may depend on (availability, descriptions).
 #[derive(Clone)]
@@ -222,6 +222,9 @@ impl Registry {
                 && let Err(e) = aurora_db::repo::evals::add_tool_refusal(&mut conn, turn).await
             {
                 tracing::warn!(error = %e, "eval refusal count failed");
+            }
+            if tool == "memory_save" {
+                super::memory::refused_before_call(ctx, &args).await;
             }
             return ToolResult::failure(
                 id,

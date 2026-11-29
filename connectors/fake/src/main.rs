@@ -45,6 +45,9 @@ struct Cli {
         value_delimiter = ','
     )]
     capabilities: Option<Vec<String>>,
+    /// Run as an issue tracker (`open_spaces`, `dm: false`, `addressed`; test profile).
+    #[arg(long, global = true, env = "AURORA_FAKE_OPEN_SPACES")]
+    open_spaces: bool,
     /// Detached signature over the manifest digest (test profile; the core verifies it).
     #[arg(long, global = true, env = "AURORA_FAKE_MANIFEST_SIGNATURE")]
     manifest_signature: Option<String>,
@@ -83,6 +86,7 @@ async fn main() -> ExitCode {
         cli.capabilities,
         cli.manifest_signature,
         cli.publisher,
+        cli.open_spaces,
     )
     .await
     {
@@ -95,6 +99,7 @@ async fn main() -> ExitCode {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one per command-line flag
 async fn serve(
     cfg: &ConnectorConfig,
     core_url: &str,
@@ -103,14 +108,20 @@ async fn serve(
     capabilities: Option<Vec<String>>,
     manifest_signature: Option<String>,
     publisher: Option<String>,
+    open_spaces: bool,
 ) -> std::io::Result<()> {
     let metrics = service::install_metrics(SERVICE);
-    let mut fake = match &capabilities {
-        Some(names) => {
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            FakeConnector::new(&names)
-        }
-        None => FakeConnector::default(),
+    let names: Option<Vec<&str>> = capabilities
+        .as_ref()
+        .map(|c| c.iter().map(String::as_str).collect());
+    let mut fake = match (&names, open_spaces) {
+        (names, true) => FakeConnector::open_spaces(
+            names
+                .as_deref()
+                .unwrap_or(aurora_connector_fake::tracker::OPEN_CAPABILITIES),
+        ),
+        (Some(names), false) => FakeConnector::new(names),
+        (None, false) => FakeConnector::default(),
     };
     if let Some(p) = &publisher {
         fake = fake.with_publisher(p);

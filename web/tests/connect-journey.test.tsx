@@ -74,6 +74,14 @@ describe("the step machine and its skips", () => {
     expect(prevStep(s, "signin")).toBe("access");
     expect(prevStep(s, "access")).toBeNull();
   });
+  it("account-only (a template's accounts step) has no Agent or Access step", () => {
+    expect(stepsOf(shape({ accountOnly: true }))).toEqual(["app", "signin", "done"]);
+    expect(stepsOf(shape({ accountOnly: true, hasExisting: true }))).toEqual(["app", "account", "signin", "done"]);
+    // Using the existing account skips Sign in: (app, if not given,) account, done.
+    expect(stepsOf(shape({ accountOnly: true, appGiven: true, hasExisting: true, useExisting: true }))).toEqual(["account", "done"]);
+    // A choice to make changes nothing: the access is not asked.
+    expect(stepsOf(shape({ accountOnly: true, hasChoice: true, noAgentChosen: true }))).toEqual(["app", "signin", "done"]);
+  });
 });
 
 describe("words and payloads", () => {
@@ -413,6 +421,54 @@ describe("the journey for a fixed agent and a given app", () => {
     expect(post(calls)).toBeUndefined();
   });
 
+  it("a sign-in's scope switches start at the level's preset and are what the request asks for (C-1166)", async () => {
+    openSpy.mockReturnValue({ closed: false, opener: window, location: { replace: vi.fn() }, focus: vi.fn(), close: vi.fn() });
+    const oauth = method({
+      id: "oauth", kind: "oauth2", label: "Sign in", client_key: "gh", callback: "query",
+      scopes: [
+        { scope: "read:user", name: "Read profile", access: "read" },
+        { scope: "read:org", name: "Read orgs", access: "read" },
+        { scope: "repo", name: "Repositories", access: "write" },
+      ],
+      default_scopes: ["read:user"],
+      scope_presets: { read: ["read:user", "read:org"], write: ["read:user", "read:org", "repo"] },
+    });
+    const calls = stub({
+      "GET /v1/apps/github": () => json(200, { ...DETAIL, connect: [DETAIL.connect[0], oauth] }),
+      "POST /v1/apps/github/connect": () => json(200, { kind: "redirect", url: "https://provider.example/a" }),
+    });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Sign in/ }));
+    fireEvent.click(screen.getByText("More options"));
+    // The level is "read": its preset is on, the write scope is off (not the method's default_scopes).
+    const on = (name: string) => within(screen.getByRole("radiogroup", { name })).getByRole("radio", { name: "On" });
+    const off = (name: string) => within(screen.getByRole("radiogroup", { name })).getByRole("radio", { name: "Off" });
+    expect(on("Read profile")).toBeChecked();
+    expect(on("Read orgs")).toBeChecked();
+    expect(off("Repositories")).toBeChecked();
+    // Every switch off: nothing is sent (the defaults would be asked for instead); the step says why.
+    fireEvent.click(off("Read orgs"));
+    fireEvent.click(off("Read profile"));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
+    expect(await screen.findByText("Turn on at least one permission.")).toBeInTheDocument();
+    expect(post(calls)).toBeUndefined();
+    fireEvent.click(on("Read profile"));
+    expect(screen.queryByText("Turn on at least one permission.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
+    await screen.findByText("Waiting for you to sign in to GitHub…");
+    expect(post(calls)?.body).toMatchObject({ method_id: "oauth", scopes: ["read:user"] });
+  });
+
+  it("an edited choice is sent even when empty, so the server refuses it rather than asking for the defaults (C-1166)", () => {
+    const oauth = method({
+      id: "oauth", kind: "oauth2", scopes: [{ scope: "a", name: "A", access: "read" }], default_scopes: ["a"], scope_presets: { read: ["a"], write: ["a"] },
+    }) as unknown as ConnectMethod;
+    const base = { workspaceId: "w1", method: oauth, fields: {}, agentIds: [], level: "read" as const, hasWriteTools: false };
+    expect(buildJourneyConnect({ ...base, scopesOverride: [] })).toMatchObject({ scopes: [] });
+    expect(buildJourneyConnect({ ...base, scopesOverride: null })).toMatchObject({ scopes: ["a"] });
+  });
+
   it("grant_failed after a sign-in shows the account as made; Give access retries only the access", async () => {
     openSpy.mockReturnValue({ closed: false, opener: window, location: { replace: vi.fn() }, focus: vi.fn(), close: vi.fn() });
     const calls = stub({
@@ -436,6 +492,35 @@ describe("the journey for a fixed agent and a given app", () => {
     expect(await screen.findByText("Daneel can now read GitHub.")).toBeInTheDocument();
     expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ level: "read" });
     expect(calls.filter((c) => c.method === "POST").length).toBe(before);
+  });
+});
+
+describe("the account-only journey (a template's accounts step, P6-TPL-4 B1)", () => {
+  it("using an existing account: account then done, nothing is written, no Give access or Another app", async () => {
+    const calls = stub({ "GET /v1/workspaces/w1/accounts": () => json(200, { items: [ACCOUNT], next_cursor: null }) });
+    open({ agent: undefined, accountOnly: true });
+    expect(await screen.findByRole("radio", { name: /Use GitHub · bob-builder \(connected by Bob\)/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("GitHub is connected. No agent can use it yet.")).toBeInTheDocument();
+    // The one POST is the account test after Done (a read); no connect, no grant.
+    expect(calls.filter((c) => c.method === "PUT" || (c.method === "POST" && !c.path.endsWith("/test")))).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Give access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Another app" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Close" }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("connecting a new account sends the account alone: no grant, no access", async () => {
+    const calls = stub({ "POST /v1/apps/github/connect": () => json(200, { kind: "connected", connection: CONN, grants: [], missing_scopes: [] }) });
+    open({ agent: undefined, accountOnly: true });
+    // No existing account of the app: no Account step, straight to Sign in.
+    fireEvent.change(await screen.findByLabelText("Token"), { target: { value: "ghp_x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("GitHub is connected. No agent can use it yet.")).toBeInTheDocument();
+    expect(post(calls)?.body).toMatchObject({ method_id: "token", fields: { access_token: "ghp_x" } });
+    expect(post(calls)?.body).not.toHaveProperty("grant");
+    expect(post(calls)?.body).not.toHaveProperty("access");
+    expect(screen.queryByRole("button", { name: "Give access" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open chat/ })).toBeNull();
   });
 });
 

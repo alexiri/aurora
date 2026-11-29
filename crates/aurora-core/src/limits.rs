@@ -208,25 +208,59 @@ pub const MEMORY_SNIPPET_CHARS: usize = 800;
 pub const MEMORY_SNIPPET_MIN_SCORE: f32 = 0.1;
 pub const MEMORY_SEARCH_HITS: u32 = 8;
 pub const SKILL_NAME_MAX: usize = 64;
-pub const SKILL_DESCRIPTION_MAX: usize = 500;
-pub const SKILL_BODY_MAX: usize = 24_000;
-pub const SKILL_TOTAL_MAX: usize = 32_000;
+/// (D-513) The open Agent Skills format's own maximum.
+pub const SKILL_DESCRIPTION_MAX: usize = 1_024;
+/// (D-513) Every harness lists each skill's description to the model. That index holds at most
+/// this many characters per listed skill, taken together; when the descriptions would pass it,
+/// the longest are cut to one common length, so a long one only uses room that short ones
+/// leave. A description of at most this length is never cut.
+pub const SKILL_INDEX_SHARE: usize = 500;
+/// Characters of a memory's description in a memory-write request.
+pub const MEMORY_WRITE_DESCRIPTION_MAX: usize = 500;
+/// (D-513) Characters of a skill's instructions, and of instructions and files together (binary
+/// files counted as base64 length). Chosen to hold the public skills measured then, with at
+/// least 25 % headroom.
+pub const SKILL_BODY_MAX: usize = 48_000;
+pub const SKILL_TOTAL_MAX: usize = 300_000;
+/// (FIX-291, D-513) The most one projected content of a skill (`SKILL.md` with its front matter,
+/// or a file) may take written as a JSON string: it travels as one home-sync entry, which must
+/// fit one part (`HOME_SYNC_PART_MAX`) with its path. A bigger one is refused when written,
+/// never silently left out of the agent's home. (FIX-292) A file that is not UTF-8 travels as
+/// base64, so it is held to this in that form: at most 145 917 bytes.
+pub const SKILL_ENTRY_JSON_MAX: usize = 190 * KIB;
+/// (FIX-292) Bytes of a skill file that isn't UTF-8: the most whose base64 form, with its two
+/// quotes, is within `SKILL_ENTRY_JSON_MAX` (145 917).
+pub const SKILL_BINARY_FILE_MAX: usize = (SKILL_ENTRY_JSON_MAX - 2) / 4 * 3;
 /// (FIX-110, docs/02 §Limits) Own (non-library) skills per agent and files per skill: a looping
 /// `skill_create` cannot grow what every home sync projects without bound.
 pub const SKILL_PER_AGENT_MAX: i64 = 50;
 pub const SKILL_FILES_MAX: i64 = 50;
+/// (P5-SKILLS-1, C-1173) Characters of a skill's display name.
+pub const SKILL_TITLE_MAX: usize = 80;
+/// (P5-SKILLS-1, C-1175, D-505) How long a skill use is kept, the window of an agent's "used N
+/// times this week", and the window of a skill's "used by N agents" (days).
+pub const SKILL_USE_RETENTION_DAYS: i32 = 90;
+pub const SKILL_USE_WEEK_DAYS: i32 = 7;
+pub const SKILL_USED_BY_DAYS: i32 = 30;
 /// (FIX-110) Queued peer tasks per ordered (sender, target) pair.
 pub const PEER_TASK_QUEUE_MAX: i64 = 10;
 // Git skill library (phase 4, P4-GSL, D-148, D-149; docs/02 §Limits).
 pub const LIBRARIES_PER_ORG: usize = 10;
 /// Library-sourced bytes (body + files, binary as base64 length) and skill counts per tier.
-pub const LIBRARY_BYTES_PER_AGENT: usize = MIB;
+pub const LIBRARY_BYTES_PER_AGENT: usize = 4 * MIB;
 pub const LIBRARY_SKILLS_PER_AGENT: usize = 25;
-pub const LIBRARY_BYTES_PER_WORKSPACE: usize = 2 * MIB;
+pub const LIBRARY_BYTES_PER_WORKSPACE: usize = 8 * MIB;
 pub const LIBRARY_SKILLS_PER_WORKSPACE: usize = 50;
-pub const LIBRARY_BYTES_PER_ORG: usize = 4 * MIB;
+pub const LIBRARY_BYTES_PER_ORG: usize = 16 * MIB;
+/// (D-513) What a tier's own (not library) skills may hold, instructions plus files, counted as
+/// the library budget counts: as much as its library skills, and counted apart from them.
+/// Every home sync carries them.
+pub const OWN_SKILL_BYTES_PER_AGENT: usize = LIBRARY_BYTES_PER_AGENT;
+pub const OWN_SKILL_BYTES_PER_WORKSPACE: usize = LIBRARY_BYTES_PER_WORKSPACE;
+pub const OWN_SKILL_BYTES_PER_ORG: usize = LIBRARY_BYTES_PER_ORG;
 pub const LIBRARY_SKILLS_PER_ORG: usize = 100;
-pub const LIBRARY_FILE_MAX: usize = 64 * KIB;
+/// Bytes of one skill file (D-513). A text file is also held to `SKILL_ENTRY_JSON_MAX`.
+pub const LIBRARY_FILE_MAX: usize = 160 * KIB;
 pub const LIBRARY_TREE_MAX: usize = 20_000;
 /// (SEC-148, review send-back; docs/02 §Limits) Folder depth below the library's folder that a
 /// tree read follows: one more than a skill's own path depth (4); deeper folders are not read
@@ -244,6 +278,11 @@ pub const LIBRARY_READS_CONCURRENT: usize = 4;
 /// may take overall, waiting for a read permit included.
 pub const LIBRARY_READ_DEADLINE: Duration = Duration::from_secs(90);
 pub const LIBRARY_BROWSE_MAX: usize = 200;
+/// (docs/02 §Limits) What judging a listing may fetch beyond the `SKILL.md` files: this many
+/// blob requests, each under the same caps as an add's, and no new request once the file bytes
+/// held pass `LIBRARY_JUDGE_BYTES_MAX`. A skill left over is not judged (`unknown_size`).
+pub const LIBRARY_JUDGE_REQUESTS_MAX: usize = 24;
+pub const LIBRARY_JUDGE_BYTES_MAX: usize = 32 * MIB;
 /// (P5-IA-1, C-987) One-time notice keys a person can have dismissed.
 pub const ONBOARDING_NOTICES_MAX: usize = 50;
 /// Open proposed updates per organization.
@@ -394,6 +433,9 @@ pub const CALENDAR_INVITATION_RETENTION: Duration = Duration::from_secs(90 * 24 
 pub const CALENDAR_REPEATING_RETENTION: Duration = Duration::from_secs(5 * 365 * 24 * 3600);
 /// (phase 5, P5-UX-5, D-325, SEC-128) An unused pending workspace access row expires this long after it was added.
 pub const PENDING_ACCESS_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
+/// (FIX-236, C-1164) Emergency access rows are kept 400 days for the history views, then the
+/// nightly sweep deletes them; their audit rows stay under the audit's own retention.
+pub const EMERGENCY_ACCESS_RETENTION_DAYS: u32 = 400;
 /// (phase 5, P5-UX-5, D-325) Pending access rows per workspace; one more is refused (422 `pending_access_limit`).
 pub const PENDING_ACCESS_MAX: i64 = 50;
 /// (FIX-111) Revoked or expired sessions and expired context credentials are removed by the
@@ -412,6 +454,15 @@ pub const APP_TURN_CAP: u32 = 5;
 /// messages.
 pub const PEER_TASK_BUDGET: u32 = 20;
 pub const PEER_TASK_TTL: Duration = Duration::from_secs(86400);
+/// (FIX-253) tasks of one requester waiting for a wake-up at once; one more is cancelled.
+pub const PEER_TASK_WAITING_PER_REQUESTER_MAX: i64 = 10;
+/// (FIX-253) tasks waiting on one receiving agent at once; one more is cancelled.
+pub const PEER_TASK_WAITING_PER_RECEIVER_MAX: i64 = 5;
+/// (FIX-253) wake-ups of one task without its report; the next one cancels the task.
+pub const PEER_TASK_WAKES_MAX: i32 = 20;
+/// (FIX-288, D-509) Tasks in one delegation chain (A → B is one, B → C two): a message that
+/// would open one more is refused. Also bounds the walk up a chain.
+pub const PEER_CHAIN_DEPTH_MAX: i32 = 8;
 /// pending action approvals expire after this (docs/03 `action_approvals.expires_at`: 24 h).
 pub const ACTION_APPROVAL_TTL: Duration = Duration::from_secs(86400);
 pub const SESSION_IDLE: Duration = Duration::from_secs(1209600);
@@ -426,8 +477,12 @@ pub const HOOK_FETCH_MAX: u32 = 16;
 pub const HOOK_FETCH_RESPONSE_MAX: usize = MIB;
 pub const HOOK_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SUMMARY_TITLE_MAX: usize = 120;
-/// max summary fields.
-pub const SUMMARY_FIELDS_MAX: u32 = 12;
+/// max summary fields on a card (33: the alert-rule cards show the script's fixed rule
+/// shape field by field, one field per key, because the card cannot print a map's keys).
+/// A template `approvals.<tool>` may declare one fewer: that slot is for the Warning row a
+/// card puts first when it cannot show the body's values, so no declared row is ever
+/// dropped from the end to make room for it. The alert-rule change card declares all 32.
+pub const SUMMARY_FIELDS_MAX: u32 = 33;
 pub const SUMMARY_VALUE_MAX: usize = 200;
 pub const SUMMARY_TEXT_MAX: usize = 1_000;
 pub const PACKAGE_MAX: usize = 20 * MIB;
@@ -812,7 +867,12 @@ mod tests {
         assert_eq!(SESSION_ABSOLUTE, Duration::from_secs(2_592_000));
         assert_eq!(ATTACH_OUT_DAILY_PER_CONVERSATION, 209_715_200);
         assert_eq!(CONDITION_BODY_BUFFER, 262_144);
-        assert_eq!(SKILL_TOTAL_MAX, 32_000);
+        assert_eq!(SKILL_BODY_MAX, 48_000);
+        assert_eq!(SKILL_TOTAL_MAX, 300_000);
+        assert_eq!(LIBRARY_FILE_MAX, 163_840);
+        // One projected skill text, its path (200 characters) and the entry's keys fit what a
+        // home-sync part holds after its envelope (2 KiB).
+        const { assert!(SKILL_ENTRY_JSON_MAX + 1024 <= HOME_SYNC_PART_MAX - 2048) };
         assert_eq!(WEBHOOK_PAYLOAD_MAX, 1_048_576);
         assert_eq!(SCIM_RATE, 600);
         assert_eq!(SCIM_BODY_MAX, 1_048_576);

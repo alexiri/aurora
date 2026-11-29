@@ -253,7 +253,24 @@ pub struct OidcProvider {
     pub group_claim: Option<String>,
     /// `id_token` (default, also when empty) or `userinfo`.
     pub group_claim_source: String,
+    /// (phase 6, P6-PINGS, D-519(g)) Dot path into the validated ID token holding the person's
+    /// SSO username; unset = `preferred_username`. Written to `user_identities.username` at every
+    /// sign-in; read only by a chat integration's SSO-username auto-link.
+    pub username_claim: Option<String>,
 }
+
+/// The default of [`OidcProvider::username_claim`].
+pub const DEFAULT_USERNAME_CLAIM: &str = "preferred_username";
+
+impl OidcProvider {
+    /// The claim the SSO username is read from.
+    pub fn username_claim(&self) -> &str {
+        self.username_claim
+            .as_deref()
+            .unwrap_or(DEFAULT_USERNAME_CLAIM)
+    }
+}
+
 impl Default for OidcProvider {
     fn default() -> Self {
         Self {
@@ -275,6 +292,7 @@ impl Default for OidcProvider {
             role_mappings: vec![],
             group_claim: None,
             group_claim_source: String::new(),
+            username_claim: None,
         }
     }
 }
@@ -682,7 +700,7 @@ impl Default for SkillsLibrarySection {
         Self {
             enabled: true,
             refresh_interval_secs: 900,
-            bytes_per_agent: 1024 * 1024,
+            bytes_per_agent: 4 * 1024 * 1024,
         }
     }
 }
@@ -1000,6 +1018,10 @@ pub struct GatewaySection {
     /// (startup logs a warning when it overlaps the proxy listener).
     pub internal_bind: Option<String>,
     pub allowed_private: Vec<String>,
+    /// (FIX-290, SEC-170) CIDRs that the automatic allowance of a self-hosted app's host never
+    /// reaches (a cluster's pod and Service ranges). Read by the gateway and the API; empty by
+    /// default. It does not narrow `allowed_private`.
+    pub self_hosted_refused_ranges: Vec<String>,
     pub egress_proxy: Option<String>,
     pub condition_body_bytes: u64,
     pub upstream_header_timeout_secs: u64,
@@ -1058,6 +1080,7 @@ impl Default for GatewaySection {
             sandbox_proxy_url: None,
             internal_bind: None,
             allowed_private: vec![],
+            self_hosted_refused_ranges: vec![],
             egress_proxy: None,
             condition_body_bytes: aurora_core::limits::CONDITION_BODY_BUFFER as u64,
             upstream_header_timeout_secs: aurora_core::limits::UPSTREAM_HEADER_TIMEOUT.as_secs(),
@@ -1217,6 +1240,9 @@ pub struct ConnectorHostSection {
     pub listen: String,
     /// Health and metrics.
     pub ops_port: u16,
+    /// The built-in connector types the host announces; unset: every built-in type. The host
+    /// refuses a name it does not know.
+    pub types: Option<Vec<String>>,
     /// Also announce the `fake` type (development and e2e only).
     pub test_types: bool,
 }
@@ -1226,6 +1252,7 @@ impl Default for ConnectorHostSection {
             api_url: "http://127.0.0.1:4101".into(),
             listen: "0.0.0.0:4110".into(),
             ops_port: 4192,
+            types: None,
             test_types: false,
         }
     }

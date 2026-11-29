@@ -66,6 +66,14 @@ impl CheckedInputs {
         self.values.get(id).map(String::as_str)
     }
 
+    /// (P6-TPL-3, C-1112) The stored input values of an agent, for rendering a new version's
+    /// parts in an update offer: only the values the agent still has (a needed input renders
+    /// as `{input.<id>}`).
+    #[must_use]
+    pub fn from_values(values: BTreeMap<String, String>) -> Self {
+        Self { values }
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.values.len()
@@ -77,7 +85,35 @@ impl CheckedInputs {
     }
 }
 
-/// `check_inputs`: every rule at once, all problems back (C-1104).
+/// The value an input stands for: what was given, or its `default` when nothing (or the empty
+/// string) was.
+fn effective_value<'a>(input: &'a InputDecl, given: Option<&'a str>) -> Option<&'a str> {
+    match given {
+        None | Some("") => input.default.as_deref().or(given),
+        Some(_) => given,
+    }
+}
+
+/// `values` with the `default` of every input that was given none, for rendering and storing
+/// values without checking them (an update offer renders the stored ones as they are).
+#[must_use]
+pub fn with_defaults(
+    inputs: &[InputDecl],
+    mut values: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    for input in inputs {
+        let given = values.get(&input.id).map(String::as_str);
+        if let Some(v) = effective_value(input, given)
+            && Some(v) != given
+        {
+            values.insert(input.id.clone(), v.to_owned());
+        }
+    }
+    values
+}
+
+/// `check_inputs`: every rule at once, all problems back (C-1104). An input with a `default`
+/// takes it when the value is absent or empty, before any rule runs.
 pub fn check_inputs(
     inputs: &[InputDecl],
     values: &BTreeMap<String, String>,
@@ -94,7 +130,7 @@ pub fn check_inputs(
         }
     }
     for input in inputs {
-        let given = values.get(&input.id).map(String::as_str);
+        let given = effective_value(input, values.get(&input.id).map(String::as_str));
         let value = match given {
             None | Some("") if input.required => {
                 problems.push(InputProblem {
@@ -175,6 +211,7 @@ pub struct RenderedMemory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedSkill {
     pub name: String,
+    pub title: Option<String>,
     pub use_it_when: String,
     pub body: String,
     /// The skill's other files, byte for byte (never placeholder-filled).
@@ -241,6 +278,7 @@ pub fn render(
             .iter()
             .map(|s| RenderedSkill {
                 name: s.name.clone(),
+                title: s.title.as_deref().map(fill),
                 use_it_when: fill(&s.use_it_when),
                 body: fill(&s.body),
                 files: s.files.clone(),
@@ -359,8 +397,9 @@ mod tests {
 
     #[test]
     fn every_input_problem_code() {
+        use crate::test_fixtures::DESK_INPUT;
         let inputs = vec![
-            decl("jira_project", true),
+            decl(DESK_INPUT, true),
             InputDecl {
                 kind: InputKind::Choice,
                 options: vec!["Low".into(), "High".into()],
@@ -377,7 +416,7 @@ mod tests {
             decl("extra", false),
         ];
         let mut values = BTreeMap::new();
-        values.insert("jira_project".to_owned(), String::new());
+        values.insert(DESK_INPUT.to_owned(), String::new());
         values.insert("level".to_owned(), "Medium".into());
         values.insert("key".to_owned(), "ops1".into());
         values.insert("short".to_owned(), "123456".into());
@@ -394,8 +433,8 @@ mod tests {
         // All at once, each naming its input.
         assert_eq!(err.len(), 6);
         assert!(err.iter().any(|p| p.input == "undeclared"));
-        assert!(err.iter().any(|p| p.input == "jira_project"));
-        let ok = checked(&inputs, &[("jira_project", "OPS"), ("key", "OPS")]);
+        assert!(err.iter().any(|p| p.input == DESK_INPUT));
+        let ok = checked(&inputs, &[(DESK_INPUT, "OPS"), ("key", "OPS")]);
         assert_eq!(ok.get("key"), Some("OPS"));
         // An optional input left out renders as the empty string.
         assert_eq!(ok.get("level"), Some(""));
@@ -412,6 +451,32 @@ mod tests {
         values.insert("optional".to_owned(), "x".repeat(101));
         let err = check_inputs(&inputs, &values).unwrap_err();
         assert_eq!(err[0].code, InputProblemCode::TooLong);
+    }
+
+    #[test]
+    fn a_default_is_used_when_the_person_gives_none() {
+        let inputs = vec![
+            InputDecl {
+                default: Some("OPS".into()),
+                ..decl("project", true)
+            },
+            InputDecl {
+                default: Some("eu".into()),
+                ..decl("zone", false)
+            },
+            decl("plain", false),
+        ];
+        // Absent and empty both take the default, before the required rule runs.
+        for given in [vec![], vec![("project", ""), ("zone", "")]] {
+            let ok = checked(&inputs, &given);
+            assert_eq!(ok.get("project"), Some("OPS"), "{given:?}");
+            assert_eq!(ok.get("zone"), Some("eu"), "{given:?}");
+            // An optional input without a default stays the empty string.
+            assert_eq!(ok.get("plain"), Some(""), "{given:?}");
+        }
+        // A given value wins over the default.
+        let ok = checked(&inputs, &[("project", "NET")]);
+        assert_eq!(ok.get("project"), Some("NET"));
     }
 
     #[test]
@@ -432,14 +497,10 @@ mod tests {
 
     #[test]
     fn one_pass_substitution_hostile_values() {
-        let inputs = vec![decl("jira_project", true)];
-        let values = checked(&inputs, &[("jira_project", "{input.key} {agent.name}")]);
-        let out = substitute(
-            "Hello {person.name}, {input.jira_project} and {input.key} stay {agent.name}.",
-            &values,
-            "Monitor",
-            "Ada",
-        );
+        use crate::test_fixtures::{DESK_INPUT, ONE_PASS_TEXT};
+        let inputs = vec![decl(DESK_INPUT, true)];
+        let values = checked(&inputs, &[(DESK_INPUT, "{input.key} {agent.name}")]);
+        let out = substitute(ONE_PASS_TEXT, &values, "Monitor", "Ada");
         // The inserted value is never scanned again (its `{agent.name}` stays as typed), and an
         // undeclared input stays literal.
         assert_eq!(
@@ -474,9 +535,10 @@ mod tests {
 
     #[test]
     fn render_fills_only_the_fillable_places() {
-        let c = crate::validate::tests::sample_content();
-        let inputs = vec![decl("jira_project", true)];
-        let values = checked(&inputs, &[("jira_project", "OPS")]);
+        use crate::test_fixtures::DESK_INPUT;
+        let c = crate::test_fixtures::sample_content();
+        let inputs = vec![decl(DESK_INPUT, true)];
+        let values = checked(&inputs, &[(DESK_INPUT, "OPS")]);
         let r = render(&c, &values, "Monitor", "Ada");
         assert_eq!(r.instructions, "Watch OPS tickets and the morning board.\n");
         assert_eq!(r.readme, "# Service monitor\nFor the service desk.\n");
@@ -494,10 +556,8 @@ mod tests {
 
     #[test]
     fn placeholders_found() {
-        assert_eq!(
-            placeholder_inputs("a {input.x} b {agent.name} {input.jira_project}"),
-            vec!["x", "jira_project"]
-        );
+        use crate::test_fixtures::{DESK_INPUT, PLACEHOLDER_TEXT};
+        assert_eq!(placeholder_inputs(PLACEHOLDER_TEXT), vec!["x", DESK_INPUT]);
         assert!(placeholder_inputs("no tokens {here}").is_empty());
     }
 }

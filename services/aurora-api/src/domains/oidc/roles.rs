@@ -12,7 +12,7 @@ use crate::domains::scim::gates;
 use aurora_config::OidcProvider;
 use aurora_db::repo::idp_roles::{self as db, RoleRow, org_rank, ws_rank};
 use aurora_db::repo::users::UserRow;
-use aurora_db::repo::{members, notify_auth_revoked, orgs, users, workspaces};
+use aurora_db::repo::{members, notify_auth_revoked, orgs, placement, users, workspaces};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -290,6 +290,13 @@ async fn promote_to_owner_floor(
     Ok(())
 }
 
+/// The manual role a claim-managed row is left with when its claim lapses; `None` removes the
+/// row. A suspended row is never removed (D-492): without a base role (the claim created it)
+/// it stays as `member`, so a restore never gives the lapsed claim's role.
+fn manual_role(base_role: Option<String>, suspended: bool) -> Option<String> {
+    base_role.or_else(|| suspended.then(|| "member".to_owned()))
+}
+
 /// Run the sync for `user` in the sign-in transaction. `values` are the validated claim values.
 pub async fn sync(
     tx: &mut sqlx::PgConnection,
@@ -359,6 +366,19 @@ pub async fn sync(
             continue;
         }
         let ws = ensure_ws(tx, state, org, user.id, w).await?;
+        // (FIX-244) A personal workspace never takes a sign-in role mapping: the mapping
+        // must not hand the owner's workspace to other claim holders, and the owner must
+        // not be overridden by a claim.
+        if placement::is_personal(&mut *tx, ws).await? {
+            tracing::warn!(
+                org = %org,
+                ws = %ws,
+                provider = %p.id,
+                value = %value,
+                "role mapping targets a personal workspace; skipped"
+            );
+            continue;
+        }
         ws_ids.insert((o.clone(), w.clone()), ws);
         apply_ws(tx, p, user.id, org, ws, role, value).await?;
     }
@@ -370,11 +390,37 @@ pub async fn sync(
         {
             continue;
         }
+        // (FIX-244) The personal workspace's owner binding is never claim-sourced, but a
+        // mapping that predated this rule could have left one behind: never unbind or
+        // lower it, whatever the claims say.
+        if placement::is_personal(&mut *tx, r.workspace_id).await? {
+            tracing::warn!(
+                org = %r.org_id,
+                ws = %r.workspace_id,
+                provider = %p.id,
+                "sign-in would remove or lower a role in a personal workspace; skipped"
+            );
+            continue;
+        }
+        // (FIX-256) Membership before binding (the lock order, `tenancy::service`): this
+        // org may be one that nothing above has locked.
+        db::org_row(&mut *tx, r.org_id, user.id).await?;
         let Some(row) = db::ws_row(&mut *tx, r.workspace_id, user.id).await? else {
             continue;
         };
+        // (FIX-261, FIX-256, D-492) Removing a suspended binding would lift the suspension,
+        // which only a person does: it stays, suspended, and becomes an ordinary manual row.
+        let suspended = row.status == "suspended";
+        if suspended {
+            tracing::info!(
+                org = %r.org_id,
+                ws = %r.workspace_id,
+                provider = %p.id,
+                "a claim lapsed on a suspended binding; kept suspended as a manual binding"
+            );
+        }
         let value = r.idp_source[prefix.len()..].to_owned();
-        match row.base_role.clone() {
+        match manual_role(row.base_role.clone(), suspended) {
             None => {
                 workspaces::unbind_user(&mut *tx, r.workspace_id, user.id).await?;
                 log(
@@ -417,7 +463,18 @@ pub async fn sync(
             continue;
         };
         let value = r.idp_source[prefix.len()..].to_owned();
-        let new_role = row.base_role.clone();
+        // (FIX-256, D-492) The same at the organization level: a suspended membership is
+        // never removed by the sync. It stays suspended and becomes a manual one.
+        let suspended = row.status == "suspended";
+        if suspended {
+            tracing::info!(
+                org = %r.org_id,
+                user = %user.id,
+                provider = %p.id,
+                "a claim lapsed on a suspended membership; kept suspended as a manual one"
+            );
+        }
+        let new_role = manual_role(row.base_role.clone(), suspended);
         let loses_owner =
             row.role == "owner" && row.status == "active" && new_role.as_deref() != Some("owner");
         if loses_owner && is_last_owner(tx, r.org_id, user.id).await? {
@@ -456,6 +513,19 @@ pub async fn sync(
                 )
                 .await?;
             }
+        }
+        // (FIX-236, verify LOW-4) A claim that lowers (or removes) the ownership ends the
+        // person's open emergency grants in the same transaction — the window can never
+        // outlive the ownership it was opened under.
+        if loses_owner {
+            crate::domains::emergency_access::service::end_lost_in_tx(
+                tx,
+                &actor(p),
+                r.org_id,
+                user.id,
+            )
+            .await
+            .map_err(api_err)?;
         }
         notify_auth_revoked(&mut *tx, "user", user.id).await?;
     }
@@ -570,6 +640,19 @@ async fn apply_org(
                 base_role: base,
             };
             db::org_write(&mut *tx, org, user, &new).await?;
+            // (FIX-236, verify LOW-4) The claim lowered the effective role away from `owner`:
+            // the open emergency grants end in this transaction (the last-owner guard above
+            // already returned when the lowering is refused).
+            if row.role == "owner" && eff != "owner" {
+                crate::domains::emergency_access::service::end_lost_in_tx(
+                    &mut *tx,
+                    &actor(p),
+                    org,
+                    user,
+                )
+                .await
+                .map_err(api_err)?;
+            }
             if changed {
                 if eff != row.role {
                     notify_auth_revoked(&mut *tx, "user", user).await?;
@@ -640,6 +723,10 @@ async fn apply_ws(
                 Some(b) if ws_rank(b) > ws_rank(role) => b.clone(),
                 _ => role.to_owned(),
             };
+            // (FIX-261, D-501) The sync never lowers a suspended binding.
+            if row.status == "suspended" && ws_rank(&eff) < ws_rank(&row.role) {
+                return Ok(());
+            }
             let changed = eff != row.role || row.idp_source.as_deref() != Some(&src);
             let new = RoleRow {
                 role: eff.clone(),

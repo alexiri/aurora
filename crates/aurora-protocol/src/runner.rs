@@ -95,6 +95,9 @@ open_vocab! {
         Tools = "tools",
         // (phase 5, P5-GUIDE-2, C-643) The app folders `.aurora/apps/<app_id>/<file>`.
         Apps = "apps",
+        // (phase 6, P6-TPL-6, C-1143) The agent's template helper files, projected read-only at
+        // `.aurora/helpers/<path>`; a managed root the supervisor prunes at commit.
+        Helpers = "helpers",
         // (phase 4, P4-PRV-1, D-144) The active preview shares; held in supervisor memory only.
         Previews = "previews",
         Manifest = "manifest", Final = "final",
@@ -591,6 +594,15 @@ pub struct SessionPurge {
 pub struct SessionPurged {
     pub conversation_id: Uuid,
     pub session_ref: String,
+    pub ok: bool,
+}
+
+/// (FIX-253 review) Outcome of a [`SessionRelease`]: `ok = true` means the conversation's harness
+/// session is released (its background work with it); `ok = false` means a turn is still running
+/// and the release waits for it — the request is re-sent after its lease.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionReleased {
+    pub conversation_id: Uuid,
     pub ok: bool,
 }
 
@@ -1399,12 +1411,15 @@ tagged_open! {
         HomeSynced(HomeSynced) = "home.synced",
         TurnStarted(TurnRef) = "turn.started",
         TurnEvents(TurnEvents) = "turn.events",
+        // (FIX-253, part B) `turn.idle.events`: the idle child's work after the anchor turn ended.
+        TurnIdleEvents(TurnEvents) = "turn.idle.events",
         TurnProgress(TurnRef) = "turn.progress",
         TurnResult(TurnResult) = "turn.result",
         SteerResult(SteerResult) = "steer.result",
         SendNowResult(SendNowResult) = "send_now.result",
         Session(SessionReport) = "session",
         SessionPurged(SessionPurged) = "session.purged",
+        SessionReleased(SessionReleased) = "session.released",
         ProcessState(ProcessStates) = "process.state",
         WatchFired(WatchFired) = "watch.fired",
         GateResult(GateResult) = "gate.result",
@@ -1551,7 +1566,7 @@ impl Validate for MemoryWrite {
             check_chars("title", t, 200)?;
         }
         if let Some(d) = &self.description {
-            check_chars("description", d, limits::SKILL_DESCRIPTION_MAX)?;
+            check_chars("description", d, limits::MEMORY_WRITE_DESCRIPTION_MAX)?;
         }
         Ok(())
     }

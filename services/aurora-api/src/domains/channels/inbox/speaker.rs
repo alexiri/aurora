@@ -3,16 +3,16 @@
 use super::Retry;
 use super::send::{self, Ctx};
 use crate::app::AppState;
+use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::domains::connectors::inbox::InboxError;
 use aurora_core::sanitize;
-use aurora_core::token::{self, TokenPrefix};
 use aurora_db::authz;
-use aurora_db::repo::{link_requests, user_links, users};
+use aurora_db::repo::{identities, user_links, users};
 use aurora_protocol::connector::{Sender, Space};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
-
-const LINK_TTL_SECS: f64 = 30.0 * 60.0;
 
 /// Who wrote a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,17 +34,17 @@ pub fn autolink_enabled(config: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Only when the integration opted in (`verified_email_autolink`), a person's
-/// platform-verified email equal to a verified Aurora user's email links them
-/// (`verified_email`), provided the platform reports it verified, the connector has
-/// `email_verified`, and that user is an active member of the integration's org. Otherwise
-/// (the default) the person gets the sign-in link.
+/// Who a platform account is (docs/13 §5.1 step 4, §5.9), on every platform alike: an existing
+/// link, else the verified-e-mail opt-in, else the SSO-username opt-in. Otherwise
+/// [`Speaker::NeedsLink`]: the caller sends the sign-in link, or nothing where the platform has no
+/// private channel.
 pub async fn resolve_person(
     state: &AppState,
     ctx: &Ctx,
     user_ref: &str,
     email: Option<&str>,
     email_verified: bool,
+    handle: Option<&str>,
 ) -> Result<Speaker, InboxError> {
     let pool = &state.pool;
     if let Some(l) = user_links::user_link_for(pool, ctx.id(), user_ref)
@@ -53,53 +53,152 @@ pub async fn resolve_person(
     {
         return Ok(Speaker::User(l.user_id));
     }
+    if let Some(s) = link_by_verified_email(state, ctx, user_ref, email, email_verified).await? {
+        return Ok(s);
+    }
+    if let Some(s) = link_by_sso_username(state, ctx, user_ref, handle).await? {
+        return Ok(s);
+    }
+    Ok(Speaker::NeedsLink)
+}
+
+/// Only when the integration opted in (`verified_email_autolink`), a person's
+/// platform-verified email equal to a verified Aurora user's email links them
+/// (`verified_email`), provided the platform reports it verified, the connector has
+/// `email_verified`, and that user is an active member of the integration's org. `None`: this
+/// path links nobody.
+async fn link_by_verified_email(
+    state: &AppState,
+    ctx: &Ctx,
+    user_ref: &str,
+    email: Option<&str>,
+    email_verified: bool,
+) -> Result<Option<Speaker>, InboxError> {
+    let pool = &state.pool;
     let method_ok = autolink_enabled(&ctx.integ.config)
         && matches!(
             ctx.caps.link_method(),
             aurora_channels::capability::LinkMethod::VerifiedEmail
         );
     let Some(email) = email.filter(|e| method_ok && email_verified && !e.trim().is_empty()) else {
-        return Ok(Speaker::NeedsLink);
+        return Ok(None);
     };
     let Some(user) = users::find_by_email(pool, email).await.retry()? else {
-        return Ok(Speaker::NeedsLink);
+        return Ok(None);
     };
     if user.email_verified_at.is_none() || user.disabled_at.is_some() {
-        return Ok(Speaker::NeedsLink);
+        return Ok(None);
     }
     let member = authz::org_membership(pool, user.id, ctx.integ.org_id)
         .await
         .retry()?
         .is_some_and(|m| m.is_active());
     if !member {
-        return Ok(Speaker::NeedsLink);
+        return Ok(None);
     }
     match user_links::insert(pool, ctx.id(), user_ref, user.id, "verified_email").await {
         Ok(link_id) => {
-            // (FIX-193) Cache the person's handle: one queued lookup, best-effort.
-            if let Ok(mut conn) = pool.acquire().await {
-                crate::domains::channels::queue_handle_lookup(
-                    &mut conn,
-                    ctx.id(),
-                    link_id,
-                    user_ref,
-                )
-                .await;
-            }
-            Ok(Speaker::User(user.id))
+            queue_lookup(state, ctx, link_id, user_ref).await;
+            Ok(Some(Speaker::User(user.id)))
         }
-        Err(aurora_db::DbError::UniqueViolation { .. }) => {
-            // Linked concurrently (to this or another user): read what is there now.
-            match user_links::user_link_for(pool, ctx.id(), user_ref)
-                .await
-                .retry()?
-            {
-                Some(l) => Ok(Speaker::User(l.user_id)),
-                None => Ok(Speaker::NeedsLink),
-            }
-        }
+        Err(aurora_db::DbError::UniqueViolation { .. }) => linked_now(state, ctx, user_ref).await,
         Err(e) => Err(InboxError::Retry(e.to_string())),
     }
+}
+
+/// (D-493(a), D-519(g), C-1183) The SSO-username auto-link: the integration's org admin opted in
+/// and named the sign-in service, the connector sent the author's username, and **exactly one**
+/// active member of the integration's org has that username at that provider. None or several
+/// links nobody. The link and its critical audit row are one transaction.
+async fn link_by_sso_username(
+    state: &AppState,
+    ctx: &Ctx,
+    user_ref: &str,
+    handle: Option<&str>,
+) -> Result<Option<Speaker>, InboxError> {
+    let Some(provider) = sso_autolink_provider(&ctx.integ.config) else {
+        return Ok(None);
+    };
+    // The username is the handle without its sigil: nothing else is stripped or folded.
+    let Some(username) = handle
+        .map(|h| h.strip_prefix('@').unwrap_or(h))
+        .filter(|u| !u.is_empty() && u.chars().count() <= 255)
+    else {
+        return Ok(None);
+    };
+    // A provider that was removed from the configuration links nobody.
+    if crate::domains::oidc::service::provider(state, provider).is_err() {
+        return Ok(None);
+    }
+    let members =
+        identities::active_members_by_username(&state.pool, provider, ctx.integ.org_id, username)
+            .await
+            .retry()?;
+    let [user] = members.as_slice() else {
+        return Ok(None);
+    };
+    let mut tx = audit::begin(state).await.retry()?;
+    let link_id =
+        match user_links::insert(&mut *tx, ctx.id(), user_ref, *user, "sso_username").await {
+            Ok(id) => id,
+            Err(aurora_db::DbError::UniqueViolation { .. }) => {
+                drop(tx);
+                return linked_now(state, ctx, user_ref).await;
+            }
+            Err(e) => return Err(InboxError::Retry(e.to_string())),
+        };
+    let ev = AuditEvent::new(
+        AuditActor::system(ctx.integ.connector_id.clone()).with_source("channel"),
+        "user_link.create",
+        Outcome::Success,
+    )
+    .org(ctx.integ.org_id)
+    .target("user_link", link_id)
+    .metadata(json!({
+        "via": "sso_username",
+        "method": "sso_username",
+        "provider": provider,
+        "integration_id": ctx.id(),
+        "platform_user_ref": user_ref,
+        "user_id": user,
+    }));
+    audit::commit_critical(tx, &ev).await.retry()?;
+    queue_lookup(state, ctx, link_id, user_ref).await;
+    Ok(Some(Speaker::User(*user)))
+}
+
+/// The provider of the integration's SSO-username opt-in, when the switch is on.
+fn sso_autolink_provider(config: &serde_json::Value) -> Option<&str> {
+    if config
+        .get("sso_username_autolink")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+    {
+        return None;
+    }
+    config
+        .get("identity_provider")
+        .and_then(serde_json::Value::as_str)
+        .filter(|p| !p.is_empty())
+}
+
+/// (FIX-193) Cache the person's handle: one queued lookup, best-effort.
+async fn queue_lookup(state: &AppState, ctx: &Ctx, link_id: Uuid, user_ref: &str) {
+    if let Ok(mut conn) = state.pool.acquire().await {
+        crate::domains::channels::queue_handle_lookup(&mut conn, ctx.id(), link_id, user_ref).await;
+    }
+}
+
+/// Linked concurrently (to this or another user): read what is there now.
+async fn linked_now(
+    state: &AppState,
+    ctx: &Ctx,
+    user_ref: &str,
+) -> Result<Option<Speaker>, InboxError> {
+    Ok(user_links::user_link_for(&state.pool, ctx.id(), user_ref)
+        .await
+        .retry()?
+        .map(|l| Speaker::User(l.user_id)))
 }
 
 /// A person is prompted to link at most once per this long (FIX-112; docs/13 §5.9).
@@ -151,27 +250,22 @@ pub async fn send_link_prompt(
     let shown = platform_display_name
         .map(sanitize::label)
         .filter(|n| !n.is_empty());
-    let tok = token::generate(TokenPrefix::Invitation);
-    let created = link_requests::insert_throttled(
-        &mut *conn,
-        ctx.id(),
-        user_ref,
-        &token::hash(tok.expose()),
-        LINK_TTL_SECS,
-        LINK_PROMPT_INTERVAL_SECS,
-        hint,
-        shown.as_deref(),
+    let made = sign_in_link::make(
+        conn,
+        &state.config.external_url,
+        sign_in_link::Request {
+            integration_id: ctx.id(),
+            platform_user_ref: user_ref,
+            email_hint: hint,
+            display_name: shown.as_deref(),
+            throttle_secs: Some(LINK_PROMPT_INTERVAL_SECS),
+        },
     )
     .await
     .retry()?;
-    if created.is_none() {
+    let SignInLink::Made { url, .. } = made else {
         return Ok(());
-    }
-    let url = format!(
-        "{}/link/channel?token={}",
-        state.config.external_url.trim_end_matches('/'),
-        tok.expose()
-    );
+    };
     let text = format!(
         "To work with agents here, link your Aurora account: {url} (the link works once, for 30 minutes)."
     );

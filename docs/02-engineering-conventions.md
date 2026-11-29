@@ -124,6 +124,11 @@ generated from the API's OpenAPI document, Playwright for end-to-end tests.
   never write their own wall-clock into lifecycle columns.
 - **Configuration**: see `15 §Configuration`. Every service validates its
   configuration completely at startup and refuses to start on any error.
+- **The dashboard writes the address in one place** (D-521): only through
+  `web/src/lib/url-state.ts` `writeUrl`, never `history.pushState` or
+  `replaceState` directly (a write that carries `window.history.state` is not
+  synced to Next's router, so `useSearchParams` goes stale; guard
+  `scripts/guards/no-raw-history-write.sh`).
 - **Logging**: structured JSON; every log line carries `service`, `instance`,
   and when known `org_id`, `workspace_id`, `agent_id`, `conversation_id`,
   `turn_id`, `request_id`. URLs are logged only through the redactor (query
@@ -233,6 +238,7 @@ overridden by the named configuration key (`15`).
 | Request-log retention | 30 days (key default; rows are deleted when older than the period, checked daily: aged rows of the oldest kept monthly partition and of the default partition are deleted in batches of 10 000, whole partitions past the period are dropped) | `retention.request_log_days` | 15 |
 | `WEBHOOK_DELIVERY_RETENTION` | (FIX-111) 30 days, and at most 10 000 rows per webhook (`WEBHOOK_DELIVERY_MAX_PER_WEBHOOK`), removed by the daily retention pass | — | 05, 10 |
 | `SESSION_PRUNE_GRACE` | (FIX-111) 7 days after expiry or revocation before the daily retention pass removes a session or an expired context credential | — | 03, 05 |
+| `EMERGENCY_ACCESS_RETENTION_DAYS` | (FIX-236, C-1164) 400 days: `workspace_emergency_access` rows are kept for the history views, then the nightly sweep deletes them; their audit rows stay under the audit's own retention | — | 03, 05 |
 | `RETENTION_PRUNE_BATCH` | (FIX-111) 1 000 rows per statement in the daily retention pass (`SKIP LOCKED` batches; no long lock) | — | 05 |
 | `REACH_EXPIRES_IN` | (FIX-111) `expires_in` on a reach-grant approval: 60 s to 365 days (seconds); without it a grant does not expire | — | 05, 13 |
 | `SANDBOX_START_LOG_MAX` | (phase 4, FIX-029, C-612) 30 entries and 8 KiB per boot's start log ring (`sandboxes.start_log`; oldest dropped, detail ≤ 300 chars) | — | 11 |
@@ -266,9 +272,15 @@ overridden by the named configuration key (`15`).
 | `MEMORY_INDEX_MAX` | 6 000 chars | — | 10 |
 | `MEMORY_SNIPPETS` | 3 × 800 chars, score ≥ 0.1 | — | 10 |
 | `MEMORY_SEARCH_HITS` | 8 | — | 10 |
-| `SKILL_NAME_MAX` / `SKILL_DESCRIPTION_MAX` | 64 / 500 chars | — | 10 |
-| `SKILL_BODY_MAX` / `SKILL_TOTAL_MAX` | 24 000 / 32 000 chars | — | 10 |
+| `MEMORY_WRITE_DESCRIPTION_MAX` | 500 chars: a memory's description in a memory-write request | — | 16 |
+| `OWN_SKILL_BYTES_PER_AGENT` / `OWN_SKILL_BYTES_PER_WORKSPACE` / `OWN_SKILL_BYTES_PER_ORG` | 4 / 8 / 16 MiB (D-513): a tier's own (not library) skills, instructions plus files, counted as the library budget counts and apart from it. A write that leaves the tier over it **and** bigger than before is refused 422 `own_skill_budget_exceeded` (create, edit, file write, template create and apply, detach from a library); deleting a library, which turns its skills into own ones, is not blocked | — | 10 |
+| `SKILL_NAME_MAX` / `SKILL_DESCRIPTION_MAX` | 64 / 1 024 chars (D-513; the open Agent Skills format's maximum) | — | 10 |
+| `SKILL_INDEX_SHARE` | 500 chars (D-513): the skill index (the `description` of every projected `SKILL.md`, and of `skill_list`) holds at most this many characters per listed skill, taken together. When more, the longest are cut to one common length with "…"; a description of up to 500 characters is never cut. `skill_get` and the API give the whole text | — | 10, 12 |
+| `SKILL_BODY_MAX` / `SKILL_TOTAL_MAX` | 48 000 / 300 000 chars (D-513) | — | 10 |
+| `SKILL_ENTRY_JSON_MAX` | 190 KiB: `SKILL.md` with its front matter, and each file of a skill, as a JSON string. Each travels as one home-sync entry, which must fit a part (`HOME_SYNC_PART_MAX`); a bigger one is refused when written (422 `file_too_large`; a library skill is not addable, `file_too_large`) (D-513). (FIX-292) A file that isn't UTF-8 travels as base64 and is held to it in that form, which is `SKILL_BINARY_FILE_MAX` = 145 917 bytes (a template skill: `template_skill_invalid`) | — | 10, 12 |
 | `SKILL_PER_AGENT_MAX` / `SKILL_FILES_MAX` | 50 own skills per agent / 50 files per skill (409 `skill_limit_reached`, `skill_files_limit_reached`; checked under the agent / skill row lock; FIX-110). The other per-agent caps: 50 schedules, 20 webhooks, 100 memories | — | 10 |
+| `SKILL_TITLE_MAX` | 80 chars: a skill's display name, one line of plain text (400 on `/title`; P5-SKILLS-1, C-1173) | — | 10 |
+| `SKILL_USE_RETENTION_DAYS` / `SKILL_USE_WEEK_DAYS` / `SKILL_USED_BY_DAYS` | 90 / 7 / 30 days: how long a skill use is kept (pruned by the daily retention pass), the window of an agent's weekly count, and of a skill's "used by N agents" (P5-SKILLS-1, C-1175) | — | 10 |
 | `PEER_TASK_QUEUE_MAX` | 10 queued tasks per ordered (sender, target) pair; the 11th `message_agent` is refused (FIX-110) | — | 10 |
 | `ATTACH_IN_FILE_MAX` / `ATTACH_IN_COUNT` | 10 MiB / 10 per message | — | 10 |
 | `ATTACH_OUT_FILE_MAX` / `ATTACH_OUT_COUNT` | 25 MiB / 10 per turn | — | 10 |
@@ -317,15 +329,18 @@ overridden by the named configuration key (`15`).
 | `ACTION_TOKEN_TTL` | approval deadline, else 24 h | — | 13 |
 | `APP_TURN_CAP` | 5 consecutive bot-authored turns | — | 07 |
 | `PEER_TASK_BUDGET` / `PEER_TASK_TTL` | 20 messages / 24 h | — | 07 |
+| `PEER_TASK_WAITING_PER_REQUESTER_MAX` / `PEER_TASK_WAITING_PER_RECEIVER_MAX` | 10 / 5 tasks waiting at once; one more is cancelled (FIX-253) | — | 07 |
+| `PEER_TASK_WAKES_MAX` | 20 wake-ups of one task without its report (FIX-253) | — | 07 |
+| `PEER_CHAIN_DEPTH_MAX` | 8 tasks in one delegation chain; the `message_agent` that would open a ninth is refused (FIX-288, D-509) | — | 07 |
 | `SESSION_IDLE` / `SESSION_ABSOLUTE` | 14 days / 30 days | `auth.session_*` | 04 |
 | `HOOK_MEMORY` / `HOOK_OUTPUT` | 64 MiB / 256 KiB | — | 09 |
 | `HOOK_WALL` | 15 s (connect, mint) / 1 s (`approval.summarize`) | — | 09 |
 | `HOOK_FETCH_MAX` | 16 calls, 1 MiB response each, 10 s each | — | 09 |
-| `SUMMARY_LIMITS` | title 120, ≤12 fields, value 200, text 1 000 chars | — | 09 |
+| `SUMMARY_LIMITS` | title 120, ≤33 fields, of which a template declares ≤32 (20 before FIX-293, D-514(f)), value 200, text 1 000 chars | — | 09 |
 | `PACKAGE_MAX` | 20 MiB archive, decompressed ≤ 4 × `PACKAGE_MAX`, `plugin.yaml` ≤ 256 KiB (`PACKAGE_MANIFEST_MAX`, FIX-107), icon PNG ≤ 256 KiB, setup guide ≤ 64 KiB | — | 09 |
 | `AGENT_SNIPPET_MAX` | 2 000 chars per app | — | 09 |
 | `AGENT_SUMMARY_MAX` | (phase 5, P5-GUIDE-1) 160 chars, one line (`agent.summary`) | — | 24 |
-| `APP_SKILLS_MAX` / `APP_SKILLS_APP_MAX` | (phase 5, P5-APPSKILL-1, C-1130; replace the three guide-file limits of P5-GUIDE-1) 16 skills per app / 256 KiB of `SKILL.md` and files per app (UTF-8 bytes); each skill is also held to `SKILL_*` and each file to 64 KiB | — | 24 |
+| `APP_SKILLS_MAX` / `APP_SKILLS_APP_MAX` | (phase 5, P5-APPSKILL-1, C-1130; replace the three guide-file limits of P5-GUIDE-1) 16 skills per app / 256 KiB of `SKILL.md` and files per app (UTF-8 bytes); each skill is also held to `SKILL_*` and each file to `LIBRARY_FILE_MAX` | — | 24 |
 | `APP_SKILLS_SYNC_MAX` | (phase 5, P5-APPSKILL-1/2; replaces the guide-file sync limit of P5-GUIDE-2) 2 MiB of app skills projected into one agent's home per sync; the generated `app.md`, `tools.md` and `api.json` are never dropped | — | 24, 12 |
 | `AGENT_OPERATIONS_MAX` / `AGENT_OPERATIONS_FILE_MAX` | (phase 5, P5-GUIDE-6, D-296) 2 000 operations / 512 KiB per operations file | — | 24 |
 | `AGENT_API_JSON_MAX` | (phase 5, P5-GUIDE-6) 512 KiB per rendered `api.json` | — | 24 |
@@ -433,13 +448,14 @@ overridden by the named configuration key (`15`).
 | `PREVIEW_API_RATE` | (phase 4, P4-PRV-2) 100 relay-plane requests/s per relay replica, burst 200 | — | 16 |
 | `PREVIEW_GRANT_RATE` | (phase 4, P4-PRV-2) 30 grant redemptions per minute per client address (and 10 per minute per share) at the relay, per replica, fixed window (429 `grant_rate_limited`; FIX-072, C-636) | — | 04 |
 | `LIBRARIES_PER_ORG` | (phase 4, P4-GSL) 10 skill libraries | — | 10, 05 |
-| `LIBRARY_BYTES_PER_AGENT` / `_SKILLS_PER_AGENT` | (phase 4, P4-GSL) 1 MiB / 25 library-sourced skills at the agent tier (workspace tier 2 MiB / 50, org tier 4 MiB / 100: `LIBRARY_BYTES_PER_WORKSPACE`, `LIBRARY_SKILLS_PER_WORKSPACE`, `LIBRARY_BYTES_PER_ORG`, `LIBRARY_SKILLS_PER_ORG`) | `skills.library.bytes_per_agent` (lower only) | 10 |
-| `LIBRARY_FILE_MAX` / `LIBRARY_TREE_MAX` / `LIBRARY_BROWSE_MAX` | (phase 4, P4-GSL; D-154: also at most 50 files per skill directory) 64 KiB per file / 20 000 tree entries (a truncated or longer tree is `library_tree_too_large`: narrow `path`) / 200 listed skills | — | 09, 10 |
+| `LIBRARY_BYTES_PER_AGENT` / `_SKILLS_PER_AGENT` | (phase 4, P4-GSL; D-513) 4 MiB / 25 library-sourced skills at the agent tier (workspace tier 8 MiB / 50, org tier 16 MiB / 100: `LIBRARY_BYTES_PER_WORKSPACE`, `LIBRARY_SKILLS_PER_WORKSPACE`, `LIBRARY_BYTES_PER_ORG`, `LIBRARY_SKILLS_PER_ORG`) | `skills.library.bytes_per_agent` (lower only) | 10 |
+| `LIBRARY_FILE_MAX` / `LIBRARY_TREE_MAX` / `LIBRARY_BROWSE_MAX` | (phase 4, P4-GSL; D-154: also at most 50 files per skill directory; D-513) 160 KiB per file / 20 000 tree entries (a truncated or longer tree is `library_tree_too_large`: narrow `path`) / 200 listed skills | — | 09, 10 |
 | `LIBRARY_PENDING_BYTES_PER_ORG` | (phase 4, P4-GSL) 4 MiB of open proposed updates per org | — | 10 |
 | `LIBRARY_REFRESH_INTERVAL` / `LIBRARY_LEASE` / `LIBRARY_REFRESH_CONCURRENCY` | (phase 4, P4-GSL) 15 min (minimum 5 min) per library / 5 min lease / 4 refreshes per API replica | `skills.library.refresh_interval_secs` (≥ 300) | 05, 10 |
 | `LIBRARY_CHECK_NOW_INTERVAL` | (phase 4, P4-GSL) 60 s per library | — | 05 |
 | `LIBRARY_FETCH_TIMEOUT` | (phase 4, P4-GSL; P5-SKLIB-1: now the API's total time for one repository read) 20 s | — | 10 |
 | `LIBRARY_PACK_MAX` / `LIBRARY_INFLATE_MAX` / `LIBRARY_WANTS_MAX` | (P5-SKLIB-1, C-1125, SEC-148) 32 MiB of answer body per fetch (streamed, stopped at the cap) / 64 MiB inflated bytes of all objects of one pack / 500 object ids wanted in one fetch request | — | 10 |
+| `LIBRARY_JUDGE_REQUESTS_MAX` / `LIBRARY_JUDGE_BYTES_MAX` | What judging a library listing (browse, check, create, patch, refresh) may fetch beyond the `SKILL.md` files: 24 blob requests, each under the caps above, and no new one once 32 MiB of file bytes are held; a skill left over is `unknown_size` | — | 10 |
 | `LIBRARY_TREE_DEPTH_MAX` / `LIBRARY_TREE_NAME_MAX` / `LIBRARY_TREE_PATH_BYTES_MAX` | (SEC-148, review send-back) 5 folder levels below the library's folder / 255 bytes per tree entry name (a longer one is a malformed pack) / 4 MiB of listed path bytes in one tree read; deeper folders are not read (skipped: not listed, not counted) and a tree over the path bytes or `LIBRARY_TREE_MAX` entries is `library_tree_too_large` (narrow `path`), so folders nested thousands deep cannot make a read hold O(depth²) path bytes | — | 10 |
 | `LIBRARY_READS_CONCURRENT` / `LIBRARY_READ_DEADLINE` | (SEC-148, review send-back) 4 repository reads at once per API replica, shared by check, create, patch (that re-reads), browse, add and refresh; an interactive read waits for a permit **within** its 90 s overall deadline and answers 502 `library_unavailable` when none frees up or the git host is too slow; a refresh waits as long as it takes. Check, create and a re-reading patch share the 10 per minute per person (429 `rate_limited`) | — | 10 |
 | `LIBRARIES_PER_INSTANCE` | (P5-SKLIB-2, C-1128) 20 instance-level skill libraries | — | 10, 05 |

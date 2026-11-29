@@ -25,6 +25,7 @@ import { type AutomationFilter } from "@/components/agents/sections";
 import { useDetachPresence, usePresenceOptions, usePresences, type Presence } from "@/lib/api/channels";
 import { useConnectors } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
+import { isTrackerPresence, trackerStateText } from "@/lib/channels";
 import { useSchedules } from "@/lib/api/schedules";
 import { useWebhooks } from "@/lib/api/webhooks";
 import { useWhoCan } from "@/lib/api/who-can";
@@ -39,36 +40,43 @@ function ChatRow({ agentId, agentName, p, platform }: { agentId: string; agentNa
   const detach = useDetachPresence(agentId);
   const [removing, setRemoving] = useState(false);
   const openChannel = () => document.getElementById("chats")?.scrollIntoView({ block: "start" });
+  // (P6-PING-4) An agent's own tracker account has no channel: its words are the account's.
+  const tracker = isTrackerPresence(p);
+  const openLabel = tracker ? "Open settings" : "Open channel";
   return (
     <RowShell
       kind="chat"
       name={`${platform} · ${p.tenant_label}`}
       on={on}
-      when={on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
+      when={tracker ? trackerStateText(p) : on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
       notices={
         <>
-          {p.status_reason ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
+          {p.status_reason && !tracker ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
           <ErrorNotice error={detach.error} />
         </>
       }
       actions={
         <>
           <Button size="sm" variant="outline" onClick={openChannel}>
-            Open channel
+            {openLabel}
           </Button>
           <RowMenu name={`${platform} · ${p.tenant_label}`}>
-            <MenuItem onSelect={openChannel}>Open channel</MenuItem>
+            <MenuItem onSelect={openChannel}>{openLabel}</MenuItem>
             <MenuSeparator />
             <MenuItem className="text-danger-ink" onSelect={() => setRemoving(true)}>
-              Remove from channel…
+              {tracker ? "Disconnect…" : "Remove from channel…"}
             </MenuItem>
           </RowMenu>
           <ConfirmDialog
             open={removing}
             onOpenChange={setRemoving}
-            title="Remove from channel?"
-            description={`${agentName} stops answering in ${p.tenant_label} (${p.mode} identity). Conversations stay; you can add it again later.`}
-            confirmLabel="Remove from channel"
+            title={tracker ? `Disconnect ${agentName} from ${platform}?` : "Remove from channel?"}
+            description={
+              tracker
+                ? "Tags stop reaching it. The account and its access stay under Apps & accounts."
+                : `${agentName} stops answering in ${p.tenant_label} (${p.mode} identity). Conversations stay; you can add it again later.`
+            }
+            confirmLabel={tracker ? "Disconnect" : "Remove from channel"}
             danger
             busy={detach.isPending}
             onConfirm={() => detach.mutate(p.id, { onSettled: () => setRemoving(false) })}
@@ -96,7 +104,13 @@ export function AutomationsTab({
   narrationCards,
   initialFilter = "all",
   agentFrozen = false,
+  readOnly = false,
 }: {
+  /**
+   * (FIX-277) Emergency read access: the schedules and webhooks with their runs and deliveries, nothing to add or
+   * change, and no chats (the grant doesn't cover them).
+   */
+  readOnly?: boolean;
   agentId: string;
   agentName: string;
   /** The agent is paused: a one-time schedule that is due reads "Waiting: <Agent> is paused" (P5-SCHED-ONCE). */
@@ -113,21 +127,21 @@ export function AutomationsTab({
 }) {
   const schedules = useSchedules(agentId);
   const webhooks = useWebhooks(agentId);
-  const presences = usePresences(agentId);
-  const options = usePresenceOptions(agentId);
+  const presences = usePresences(agentId, !readOnly);
+  const options = usePresenceOptions(agentId, !readOnly);
   const connectors = useConnectors();
   const who = useWhoCan({ workspaceId: wsId }, "workspace_owner", "add_schedule");
   // Who can connect a chat platform: the organization's owners and admins. Until the role is known, the workspace right stands in.
   const orgRole = useOrg(orgId).data?.my_role;
   const canConnect = orgRole ? orgRole === "owner" || orgRole === "admin" : canOwn;
-  const [filter, setFilter] = useState<AutomationFilter>(initialFilter);
+  const [filter, setFilter] = useState<AutomationFilter>(readOnly && initialFilter === "chats" ? "all" : initialFilter);
   const [choosing, setChoosing] = useState(false);
   const [creating, setCreating] = useState<"schedule" | "webhook" | null>(null);
   const [reveal, setReveal] = useState<WebhookReveal | null>(null);
   const chatsRef = useRef<HTMLDivElement>(null);
   // (P5-REFINE-19) The palette's "New schedule for <Agent>" and "New webhook for <Agent>" open the form the New automation choice opens.
-  useVerb("new-schedule", () => setCreating("schedule"), canOwn);
-  useVerb("new-webhook", () => setCreating("webhook"), canOwn);
+  useVerb("new-schedule", () => setCreating("schedule"), canOwn && !readOnly);
+  useVerb("new-webhook", () => setCreating("webhook"), canOwn && !readOnly);
   // (P5-REFINE-19, `bulk`, Expert) A checkbox per schedule and webhook for an owner (a chat row has none), a bar above the list.
   const bulkOn = useBulkOn();
   // The selection is of what the filter shows: changing the filter drops the ticks that are no longer in the list.
@@ -166,7 +180,7 @@ export function AutomationsTab({
       setCreating(k);
     }
   };
-  const newButton = (
+  const newButton = readOnly ? null : (
     <Button size="sm" onClick={() => setChoosing(true)}>
       <PlusIcon aria-hidden="true" className="size-4" />
       New automation
@@ -176,12 +190,14 @@ export function AutomationsTab({
     { value: "all", label: `All ${total}` },
     { value: "schedules", label: `Schedules ${sch.length}` },
     { value: "webhooks", label: `Webhooks ${hooks.length}` },
-    { value: "chats", label: `Chats ${chats.length}` },
+    ...(readOnly ? [] : [{ value: "chats" as const, label: `Chats ${chats.length}` }]),
   ];
 
   return (
     <Section
       id="automations"
+      pageTitle
+      className="pt-1"
       title="Automations"
       description={`When ${agentName} runs: on a schedule, when something calls its address, or in a chat.`}
       actions={newButton}
@@ -192,7 +208,7 @@ export function AutomationsTab({
       {creating === "webhook" ? <WebhookForm agentId={agentId} agentName={agentName} canOwn={canOwn} onDone={() => setCreating(null)} onReveal={setReveal} /> : null}
 
       {total === 0 && !creating ? (
-        <EmptyState title="No automations yet" when={`${agentName} can run on a schedule, when something calls it, or in a chat.`} action={newButton} />
+        <EmptyState title="No automations yet" when={readOnly ? undefined : `${agentName} can run on a schedule, when something calls it, or in a chat.`} action={newButton} />
       ) : null}
 
       {total > 0 ? (
@@ -213,11 +229,11 @@ export function AutomationsTab({
             <ItemList aria-label="Automations">
               {show("schedules")
                 ? sch.map((s) => (
-                    <ScheduleRow key={s.id} agentId={agentId} s={s} agentBase={agentBase} agentName={agentName} agentFrozen={agentFrozen} defaultTimezone={defaultTimezone} workspaceName={workspaceName} wsId={wsId} canOwn={canOwn} select={pick(s.id)} />
+                    <ScheduleRow key={s.id} agentId={agentId} s={s} agentBase={agentBase} agentName={agentName} agentFrozen={agentFrozen} defaultTimezone={defaultTimezone} workspaceName={workspaceName} wsId={wsId} canOwn={canOwn} select={pick(s.id)} readOnly={readOnly} />
                   ))
                 : null}
               {show("webhooks")
-                ? hooks.map((w) => <WebhookRow key={w.id} agentId={agentId} agentName={agentName} w={w} agentBase={agentBase} wsId={wsId} canOwn={canOwn} onReveal={setReveal} select={pick(w.id)} />)
+                ? hooks.map((w) => <WebhookRow key={w.id} agentId={agentId} agentName={agentName} w={w} agentBase={agentBase} wsId={wsId} canOwn={canOwn} onReveal={setReveal} select={pick(w.id)} readOnly={readOnly} />)
                 : null}
               {show("chats") ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} />) : null}
             </ItemList>
@@ -229,12 +245,12 @@ export function AutomationsTab({
 
       {/* The Chats set-up: with a chat platform (or a chat the agent is in) it is the presences, bindings and reach; without, the ask. */}
       {/* Only an organization owner or admin can connect a platform, so with none the Chats group is where everyone else (a personal-workspace owner included) asks for one (channels-3). */}
-      {show("chats") && (hasPlatform || filter === "chats" || !canConnect) ? (
+      {!readOnly && show("chats") && (hasPlatform || filter === "chats" || !canConnect) ? (
         <div id="chats" ref={chatsRef} className="scroll-mt-4 space-y-3 pt-2">
           <h3 className="font-display text-base font-semibold text-ink">Chats</h3>
           {hasPlatform ? (
             <Altitude id="chat.setup" level="setup">
-              <ChannelsBody agentId={agentId} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
+              <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
             </Altitude>
           ) : (
             <NoChatYet agentName={agentName} wsId={wsId} />

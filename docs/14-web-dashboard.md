@@ -37,7 +37,10 @@ Phase: **0**. App: `web/` (Next.js App Router, TypeScript strict). Port 4100.
   shortcodes, highlighted code with a language label and Copy, math, heading
   anchors and GitHub's raw-HTML allowlist — **except**: an image from another
   origin is a link ("🖼 alt"), never loaded (same-origin attachments are
-  inline); only `http`, `https`, `mailto` and same-origin relative links are
+  inline); (P5-SKILLS-3) `images={false}`, for text an outsider wrote (a
+  library's or an app's skill, also in the editor's preview after its updates
+  were stopped), loads nothing from any origin: every picture is the words
+  "image: <alt>", and `source` and `picture` are not allowed; only `http`, `https`, `mailto` and same-origin relative links are
   links (any other scheme is its label as text); a link whose label looks like
   a URL or domain of another host gets "→ host"; raw HTML outside the
   allowlist is dropped (its text kept; a `<script>`'s content goes with it);
@@ -171,9 +174,17 @@ to do its own way. A page uses these; a new page never invents its own. (Mock-up
   control that saves on its own (a switch, a select in a row, the avatar, an access level) shows the small
   **InlineSaved** next to it. `ApplyBar` is retired.
 - **One-time secrets.** `SecretOnce` (`ui/secret-once.tsx`) shows every key, token, signing secret and
-  webhook URL: the value in a mono box that scrolls and never wraps, **Copy** → **Copied**; closing (the X,
-  Escape, the overlay or the button) before it was copied asks "You haven't copied it. Close anyway?" with
-  **Copy** and **Close anyway**. The value lives only in the opener's state.
+  webhook URL: the value in a mono box that scrolls and never wraps, and a **Copy** button that gives
+  feedback on every click — **Copied** with a check for about two seconds, then **Copy again**; every
+  click copies again, and the screen-reader status line announces each copy in changing words. A
+  browser that refuses the write (or has no async clipboard: a focus trap, an iframe, a non-secure
+  context) falls back to selecting the text and `execCommand("copy")`, and shows "Your browser blocked
+  copying; select the text instead."; the button stays **Copy**. Closing (the X, Escape, the overlay or
+  the button) before it was copied asks "You haven't copied it. Close anyway?" with **Copy** and
+  **Close anyway**. The value lives only in the opener's state. A one-time secret dialog is never a
+  bare code: it says what the value is, why it must be copied now and where it goes (the new-agent
+  webhook secret dialog is the pattern: a one-sentence lead, a short list of steps, "Webhook 1 of 2"
+  when a template made several).
 - **Confirm ladder.** Undoable actions (pause, remove from a list, turn off) do not ask: a toast with
   **Undo** (`useUndoToast`, six seconds; it can carry a check mark and one link, as Run now's "Started · Open the
   conversation"). Reversible but disruptive actions (rotate, promote, pause an
@@ -186,7 +197,9 @@ to do its own way. A page uses these; a new page never invents its own. (Mock-up
   "19 Nov, 23:50" (with the year when it is not this year), in the person's locale and time zone
   (`GET /v1/me` `timezone`, else the browser's). `<When>` renders `<time>` with the exact time as its
   title and re-renders every 30 seconds through one timer for the page. Date inputs are `DateField`: the
-  browser locale's order, ISO on the wire.
+  browser locale's order, ISO on the wire. A line that says where something came from counts calendar days with
+  `formatAge` ("today", "yesterday", "2 days ago", "3 weeks ago") and names a day inside a sentence with
+  `formatShortDay` ("25 Nov") (P5-MEMORY-2).
 - **Tables on small screens.** `ResponsiveTable` (or `DataTable stackBelow={900}` with `Td cell="title"`,
   `cell="actions"`, `label=`) is a table from 900 px up and one card per row below it: the title line with
   its actions at the right edge, then "label value" lines. Nothing hides behind an inner scrollbar. One DOM,
@@ -199,12 +212,15 @@ to do its own way. A page uses these; a new page never invents its own. (Mock-up
   loading shows `SkeletonRows`, not "Loading…".
 - **Not found and context.** An unknown organization, workspace or path is a `NotFoundState` inside the
   app shell, with the viewer's real organization in the rail; the shell never takes an unknown slug as the
-  current organization. Account pages keep the last visited workspace in the switcher. A link that goes to
+  current organization (it shows a workspace of the viewer's, never a Manage menu). Account pages have the person's
+  place card, and the last visited workspace is where their back line goes. A link that goes to
   another page and back carries `?from=<same-origin /o/… path>` and the target shows "← Back to <name>".
 - **Copy system.** `lib/labels.ts` is the only map from an enumeration the API returns to words (`label()`
   gives "?" for an unknown key, never the key). `copy-guard.test.ts` fails on a snake_case word, a UUID or a
   dotted key shown outside `<code>` or **Technical details**. `TechnicalDetails` is the one fold for
-  machinery.
+  machinery. It is **Set up** and above (`<Altitude id="tech.details">`, §Altitudes): a person at Use
+  doesn't see it, and **Show more controls** opens it; `admin` folds are for instance administrators. A
+  control that only opens such a fold (the audit row's **Details**) is hidden with it.
 
 **Scope: the whole dashboard.** This section is the dashboard's visual
 identity, not a restyle of individual screens. **Every** screen MUST follow
@@ -317,23 +333,79 @@ padding. Cards are `surface` with a 1 px `line` border and at most a 1 px
 shadow. No gradient fills, no left-border accent cards, no emoji.
 
 **Shell.**
-- A left **sidebar** replaces the top header and context nav. It holds the
-  horizontal Aurora logo (`AuroraLogo`); two stacked **context selectors**
-  (FIX-027): the **Organization** select (caption above a one-line control with
-  org avatar, name and chevron) listing the person's organizations and — for
-  instance admins only — a separated **"All organizations"** entry to `/admin`;
-  and, below it, aligned with it (same left edge and width; the nesting is
-  conveyed by order and caption, not indentation), the **Workspace** select for
-  the active organization's workspaces with a pinned **"All workspaces…"**
-  entry, rendered only where an organization is active (never on `/admin/*` or
-  `/account/*`).
-  On `/admin/*` the organization trigger reads "All organizations"; on
-  `/account/*` it shows the "Select organization" placeholder. The selectors
-  are the only path to the admin area: the account menu has no Admin item and
-  there is no separate sidebar link (FIX-026's is superseded). Below them the
-  nav for the current context (workspace, organization, account or instance
-  admin) with a 16 px stroke icon per item; the **theme switch**; and the
-  **account menu** at the bottom (name, role, Account, Sign out).
+- A left **sidebar** (the rail) replaces the top header and context nav: the
+  horizontal Aurora logo (`AuroraLogo`), the **place card** and, outside a
+  workspace, its **back line**; the current place's menu with a 16 px stroke
+  icon per item; then the foot (Administration for instance admins, Search,
+  the **theme switch** and the **account menu**).
+- **Places** (P5-NAV-2, D-508; design `docs/design/navigation/` nav-3b,
+  nav-4). Aurora has four places, and the rail shows **exactly one**:
+  - a **workspace**: the card is the picker, "<workspace> · <org>"; no back
+    line (a workspace is home); the workspace menu;
+  - its **organization**, Manage <org> (`/o/<org>/…` not under `/w/`): the card
+    is the picker, "<org> · Organization"; the organization's grouped menu
+    (§Organization);
+  - **Administration** (`/admin/…`, instance admins): the card "Administration ·
+    This Aurora"; Administration's grouped menu;
+  - **Your account** (`/account/…`): the card "<person> · Your account"; the
+    account menu.
+  Every card has the same box, padding and position (`components/nav/
+  place-card.tsx`). The **back line** ("‹ <workspace>", read as "Back to
+  <workspace>") returns to the workspace **and page** you came from: while a
+  person is on a workspace page its address (with its query) is kept in the
+  tab's session storage, per person (`lib/nav/manage-return.ts`, never in a
+  URL; read back only if it is a path inside that workspace). Without a record
+  (a link, a new tab) it goes to the workspace used last — in Manage, last in
+  that organization — and with none it is hidden. A workspace an administrator
+  only manages (and is redirected from) is never recorded. Your own workspace is
+  "Your workspace" there too (from the `/v1/me` membership, as on the card). A
+  workspace read under emergency access is gone back to only while its answer
+  says the grant is open (asked again on each page of the place; the line waits
+  for the answer); after that the line goes to the last workspace. When the
+  rail's menu is too short for its entries, opening a page scrolls the menu (not
+  the page) to the current entry.
+- **The place picker** (P5-NAV-3, D-508(f); design nav-3a;
+  `components/nav/place-picker.tsx`, data `lib/nav/places.ts`) opens from the
+  place card in **every** place (Administration's and Your account's cards too;
+  there it is about the organization you came from, else your last one). It
+  lists only places the person can enter, in this order, each group only when it
+  holds something:
+  1. **Find a workspace or organization**, with more than six places (workspaces,
+     Manage entries and Administration counted). It searches across
+     organizations (a workspace is found by its own name or its organization's);
+     results are grouped by organization ("Workspace · <Role>",
+     **Manage <org>** where they may open it, the organization itself where they
+     may not, and **Administration** for instance admins), the field shows
+     "<n> workspaces, <m> organizations" (from 640 px), and the foot reads
+     "↑↓ to move · ⏎ to open · Esc to close"; the highlighted row has "↵".
+  2. **Workspaces in <Org>**: the 5 used last, each "<Role> · <Org>", ✓ on the
+     current one; **All n workspaces…**: for owners, admins and instance admins
+     every workspace of the organization, on Manage <org> › Workspaces; for a
+     member their own, shown in the picker.
+  3. **Organization** (owners, admins, instance admins): **Manage <org>**,
+     "People, apps, AI models, data", the role and the count.
+  4. **Administration** (instance admins): "Settings for everyone on this
+     Aurora", with its count.
+  5. **Other organizations**: up to 3, "<Role> · opens your last workspace
+     there" (with no workspace and the right to manage it, "opens Manage
+     <org>"); **All n organizations**. One with nothing to open is not listed.
+  6. **New workspace in <Org>**, **New organization**, where allowed (New
+     workspace: Manage's people, and members while their membership says
+     `can_create_workspaces`).
+  Keys: the focus starts in the search field, else on the first row; arrows
+  move (with a query they move the highlight), Enter opens, typing goes to the
+  field, Escape closes and the focus returns to the card. With nothing else to
+  open and nothing to make, the card has no menu.
+- (FIX-235, D-477; FIX-277) A workspace is listed only when the person is in it
+  in their own right (`my_role` set); an administrator who is not one of its
+  people reaches it through Manage <org> › Workspaces or Agents. The one
+  exception: the workspace on screen that its own answer says they read under
+  their open emergency grant (`isEmergencyReader`), labelled "Emergency read
+  access"; once the grant ends it is gone.
+- **The rail's foot** (D-508(g)): **Manage <org>** (the organization of the
+  place, or the one you came from) with its count, above **Administration**, for
+  owners, admins and instance admins; not inside Manage, where the menu is it.
+  Members never see it. The place card itself carries no badge.
 - The active item uses `subtle` background, 600 weight and an `accent` icon,
   and sets `aria-current="page"`.
 - The workspace nav has no **Members** item (FIX-027): it linked to the
@@ -344,9 +416,13 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
   only where RFE-012 allows the approvals page.
 - The nav lists only real destinations. There are no "coming soon"
   placeholders.
-- Below 768 px the sidebar collapses into a top bar with a menu button that
-  opens the same nav in a dialog from the right, under the button (focus
-  trapped, Esc closes).
+- Below 768 px the sidebar collapses into a top bar (nav-3d): a menu button,
+  then the **place card in short** ("<name> · <kind>"). The button opens the
+  current place's menu, with its back line, in a drawer from its side (focus
+  trapped, Esc closes). The card opens the same picker as a **sheet** from the
+  foot of the screen (`BottomSheetContent`, `ui/dialog.tsx`: grab handle,
+  Escape, a tap outside or its close button; the focus returns to the card);
+  with nothing else to open it is plain text. No native select.
 - Frozen-entity banners (RFE-006) and the version banner render above the page
   content, inside the shell.
 - **Page header** on every shell page: breadcrumb (org/workspace/section
@@ -366,6 +442,19 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
   beside it). `web/tests/arbitrary-values.test.ts` fails on any other
   arbitrary Tailwind value (`[12px]`, `[80%]`, `[min(…)]`) except the few on its
   commented allow-list.
+- **Full-height panes** (the agent page's Terminal, Files and Chat): the pane fills
+  exactly what the header, the tab rows and whatever sits under it (the "Showing more
+  controls" line included) leave, so from 768 px the page does not scroll. It is a
+  layout, never a height computed from the chrome: the pane's element carries
+  `data-fill-pane` (`DropZone` takes `fillPane`) and `globals.css` makes `main` and
+  every box down to it a flex column. The pane sets its own smallest height with a
+  `min-h-*` class (Terminal and the file list 18 rem, the file editor 16 rem, Chat
+  560 px) and scrolls inside itself; on a window too short for that the page scrolls.
+  Every box between `main` and a pane must work as a column. Those rules are in
+  `@layer components`, so any utility beats them: none of these boxes may set another
+  `display`, direction or `flex` from 768 px. Below 768 px each pane has its own height
+  (`max-md:h-*`, never an unprefixed `h-*`) and the page may scroll to it. `e2e/agent-fill-pane.spec.ts`
+  checks it with "Show more controls" on and off.
 - **Lists follow their cursors** (`docs/05` list convention, FIX-117): the API pages
   at 50 by default and 200 at most, so a dashboard list that must be complete
   (pickers, approvals, keys, members, organizations, connections, conversations)
@@ -386,10 +475,20 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
   depends on colour alone.
 - **StatusDot** with label.
 - **Card**.
-- **Tabs**: segmented style for page-level views such as Approvals
-  Pending/Actions/History, and underline style for the agent page's tab strip
-  (FIX-129: it never scrolls sideways; `overflow="menu"` moves the tabs that do
-  not fit into a trailing **More ▾** menu, the selected tab is always shown).
+- **Tabs**: a **segmented** control switches a view of the same data (Approvals
+  Pending/Actions/History); **underline** tabs move between the pages of one topic,
+  the agent page's tab row among them (D-507). A strip that does not fit scrolls
+  within itself; `overflow="menu"` (FIX-129) is there for a strip that should move
+  what does not fit into a trailing **More ▾** menu instead, the selected tab
+  always shown.
+- **SubTabs** (`ui/sub-tabs.tsx`, D-507): the quiet second row under a tab, for the
+  open tab's sub-pages (the agent page's Computer pages and Settings sections). The
+  tabs are pills (the selected one in `accent-soft` with an `accent` border, the rest
+  plain `ink-2` text), 32 px high with a 44 px target below `md`. The row is always
+  **one line**: it scrolls sideways within itself, with a fade into the canvas at each
+  edge that has more, and brings the selected pill into view (it never scrolls the
+  page). It is a `Tabs` tablist (arrows, Home, End; `aria-current="page"` on the
+  selected one). It sits on the page canvas, never on a card.
 - **Field**: label, hint and error text linked by `aria-describedby`;
   `aria-invalid` sets the error border.
 - (phase 5, FIX-173, D-375) **SecretInput**: a value that is written but never read back. It is
@@ -427,6 +526,17 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     **Kbd** is a key cap: JetBrains Mono 11 px, 1 px `line-strong` border (on a
     tooltip: `muted`), radius 4 px, 0 × 4 px padding. The shortcut is written for
     the platform (`Ctrl+B`; `⌘B` on macOS).
+  - **InfoTip** [retention-tooltip]: a sentence-sized note attached to a piece of
+    inline text, for a whole sentence that must not be dropped on a desktop width
+    (the chat header's retention window on the visibility line). The trigger is
+    the text itself, dotted-underlined (`line`), and it opens on pointer hover,
+    keyboard focus and a touch tap; Escape, blur and a tap or press outside close
+    it (a mouse-out waits briefly, so the pointer can cross to the note). While
+    it shows, the note is the trigger's accessible description (`aria-describedby`,
+    `role="tooltip"`); the trigger keeps its own text, so the note never carries
+    the control's only name. On the **Popover** surface (`surface`, `line` border,
+    `shadow-pop`, radius 14 px, `w-auto` up to 320 px, 12/16 `ink`).
+    Used by the thread header from 1280 px; below 1280 px the sentence stays inline.
   - **SuggestionList** [P5-CHAT-3, or P5-CHAT-4 part B if it lands first]: the
     listbox of a combobox attached to an `input` or `textarea`
     (`aria-controls`, `aria-activedescendant`; focus stays in the field). Up/Down
@@ -458,9 +568,40 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     "Remove filter <key> <value>".
   - **HighlightedText** [P5-CHAT-4 part B]: renders a plain string and a list of
     `[start, end)` UTF-16 ranges as text with `<mark>` (`accent-soft` fill,
-    `accent-ink` text, 600, radius 3 px). Ranges out of bounds, overlapping or
-    unsorted are dropped, never thrown; the string is never parsed as HTML or
-    Markdown.
+    `accent-ink` text, 600, radius 3 px; `tone="solid"` is an `accent` fill with
+    `on-accent` text, for rows that are tinted when selected). Ranges out of bounds,
+    overlapping or unsorted are dropped, never thrown; the string is never parsed as
+    HTML or Markdown.
+  - **MarkdownEditor** (`ui/markdown-editor.tsx`) [P5-MEMORY-2; the skill editor
+    uses it too]: a labelled box with the tabs **Write** and **Preview** (a tablist
+    with arrow keys), the hint "Markdown works: # headings, - lists, - [ ]
+    checklists, tables" beside them, a monospace textarea at least 25 rem tall that
+    grows with its text (no inner scrollbar), and `Markdown` for the preview
+    ("Nothing to preview yet." when empty). The box's border shows focus; the error
+    is linked to the textarea. With `reading` (Memory) the preview is drawn as the
+    reading view: its size, and ticked checklist boxes drawn with their lines struck
+    through.
+  - **ListDetail**, **SubScreenHeader**, **HeaderActions** (`ui/list-detail.tsx`)
+    [P5-MEMORY-2]: a list with the chosen item beside it (18 rem and the rest).
+    Below the surrounding chrome's cut-off they are two screens: the list, or the
+    item under a `SubScreenHeader` ("‹ <list>" and the item's actions), and the
+    chrome's own title row and second row of tabs are hidden on the item's screen.
+    The cut-off is **1024 px on an agent's Settings pages** (D-507: with no second
+    column the content is the window less the rail and padding, so from there the
+    list and an item of at least 24 rem fit; `ScreenChrome.narrowQuery`) and
+    **1100 px elsewhere** (`NARROW_SCREEN`). `HeaderActions` puts a page's main
+    action beside the chrome's title (inline without one).
+    (P5-SKILLS-3) Crossing the cut-off never mounts the item's pane again, so a form
+    keeps what was typed and what was opened: `ListDetail` is one tree for both
+    layouts (keyed panes), and a pane that is a card on a wide screen and bare on
+    a narrow one is the same `Card` with `BARE_ON_NARROW`, never two elements.
+  - **CopyChip** (`ui/copy-value.tsx`) [P5-MEMORY-2]: a short identifier as an
+    inline monospace chip with a copy button named "Copy <label>".
+  - **Markdown marks** [P5-MEMORY-2]: `Markdown marks={terms}` wraps each
+    occurrence in `<mark data-match>` after sanitizing and sets off the first
+    matching line (`md-match-line`, preferring a line over a heading). `reading`
+    inside an `md-reading` wrapper is the long-reading size with drawn checklist
+    boxes and ticked items struck through.
   - **Icons** (`ui/icons.tsx`, same 24 grid, 1.75 stroke): `ReplyIcon`,
     `ArrowDownIcon` [P5-CHAT-2]; `BoldIcon`, `ItalicIcon`, `StrikethroughIcon`,
     `HeadingIcon`, `CodeIcon`, `CodeBlockIcon`, `QuoteIcon`, `ListIcon`,
@@ -476,7 +617,8 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     (`components/agents/agent-card.tsx`), the same card as on the Agents page. A card has the
     avatar, the name (the link to the agent's page), `@handle` and, at the right, the needs-you
     chip when approvals wait; a badges line (kind chip, "BYO disabled by …", token badges for
-    owners); the agent's summary (C-986); and **Chat** at the foot. There is no "New agent"
+    owners, the **Update available** mark when the agent's template offers a newer version —
+    FIX-251); the agent's summary (C-986); and **Chat** at the foot. There is no "New agent"
     tile: the **New agent** button stays in the section header. One agent is one card at the
     start of the row.
   - The first-run checklist is a numbered list with a progress bar.
@@ -523,65 +665,56 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
 - **Agent page (phase 5)** (P5-AGENT-2, D-200, D-201; design: the "Agent page
   redesign" canvas, boards "Chosen · Rail expanded", "Chosen · Rail collapsed"
   and "A · Phone"; its "New conversation" button is not part of the design).
-  - **Header**, one row of about 56 px from 1280 px up (it does not wrap; the
-    chat card below fills the rest of the window height); (P5-REFINE-20 batch 9) from 768 to 1279 px
-    the name, state and Settings are one row and the section switcher the row under it, so the name
-    is never squeezed out and the state ("Can't answer: no AI key" is the longest) shows whole;
-    at every width from 390 px there is no sideways scroll; on a phone one
-    compact row (back arrow, 32 px avatar, name with the state under it, the
-    44 px Status and Agent actions buttons) with the section switcher as a
-    44 px-tall strip under it, like the board "A · Phone": 40 px avatar; "Agents /" breadcrumb above
-    the name (20 px Space Grotesk 600) and `@handle` (mono, `muted`); for a hosted
-    agent the sandbox state as a `StatusDot` (labels and failure tooltip as in
-    the FIX-025 rule above); on the right the **section switcher** (segmented
-    `Tabs`, label "Agent sections") and the **Agent actions** menu (`MoreIcon`,
-    accessible name "Agent actions"; (phase 5, FIX-186, D-403) the switcher is as
-    wide as its tabs, with no empty track after the last one, and on a phone its
-    tabs share the row equally): Pause / Resume (D-407; same confirm dialog and
-    permission as before) and "Delete agent…" (the existing delete flow and
-    typed confirmation, `can_own`). The kind and Default badges move to the
-    rail's About part; a BYO agent (no rail) keeps them in the header. A paused
-    agent's banner stays full width under the header.
-  - **Sections**, in this order (names as of D-407, P5-REFINE-1; ids unchanged): **Chat** (hosted only) · **Instructions**
-    (Instructions, Memory, Skills, Tests; id `behaviour`) · **Automations** (Schedules, Webhooks, Channels,
-    Other agents; id `triggers`) · **Computer** (Computer, Terminal, (phase 5, P5-FILES) Files, Previews, (phase 5, P4-SSH) SSH; BYO: Computer: Connect) ·
-    **Apps & access** (id `access`). Pages keep today's availability rules (Terminal, Files and Previews only
-    where enabled; BYO has only Instructions, Computer: Connect and Access); a
-    section with no available page is hidden; a section with several pages shows
-    them as a segmented `Tabs` row under the header. The URL keeps
-    `?tab=<page>` with the existing page ids, so `?tab=access`, `?tab=instructions`
-    (C-506) and `?c=<id>` open what they open today; the section is derived from
-    the page. A hosted agent opens on Chat, a BYO agent on Instructions. The
-    Delete zone under Instructions is removed (Delete is in Agent actions).
-  - (phase 5, P5-POLISH-6, D-382, C-1036; **amended by D-408**, P5-REFINE-11: a labelled **Settings**
-    button replaces the … menu and the tabs become Chat · Automations · Computer) **Instructions and Apps & access
-    are configuration, reached from the … menu.** The tab bar shows **Chat · Automations · Computer** (BYO: Computer). The … menu (Agent
-    actions) lists **Instructions** ("Name, instructions, model, memory, skills"), **Apps & access** ("Apps,
-    accounts and the AI key it uses"), a separator, **Pause <Agent>** ("Pauses it until you resume
-    it") and **Delete <Agent>…** (danger). On an Instructions or Apps & access page no tab is selected, the …
-    button is marked, and under the header a back link **Chat**, the page name and one sentence name
-    the page; Instructions keeps its Instructions · Memory · Skills · Tests row. `?tab=` ids are
-    unchanged. A BYO agent (no Chat) opens on Instructions as before. This replaces the five-section order
-    above wherever they disagree.
-  - (phase 5, **P5-REFINE-11, D-408, D-409, D-415, D-407; supersedes the D-382 bullet above and the "Agent actions" menu
-    in the header paragraph**) **The Settings button and page.** The header has the tabs **Chat · Automations · Computer**
-    (BYO: Computer) and a **labelled outline button "Settings" with a gear** (accent outline while a Settings page is open; it
-    keeps its label at 390 px). It opens the **Settings page directly** (on Instructions): the page header (back link, the page's
-    name, a one-line lead: Instructions "Name, instructions, model", Apps & access "Apps, accounts and the AI key it uses",
-    Memory "What it remembers", Skills "What it knows how to do"), a **left sub-nav** (Instructions · Apps & access · Memory ·
-    Skills · Tests* · Other agents* · **Manage** (owners only), * Expert altitude) that is the segmented `Tabs` under 768 px, and
-    the page. **(D-447, FIX-213) The frame no longer ends with a danger zone:** Pause, Export and import and Delete are the owners'
-    last page, **Manage** (`?tab=manage`, lead "Pause, export, import or delete <Agent>"), with three sections in this order:
-    **Pause** ("Stops it until you resume it"; **Pause <Agent>**, or the paused state with **Resume <Agent>**), **Export and
-    import** (Expert, hosted agents only) and **Delete** (danger style, **Delete <Agent>…**). A BYO agent's Manage has Pause and
-    Delete only. Members and approvers see no Manage entry (they see the other pages read-only) and `?tab=manage` lands them on
-    the default page. `?tab=` ids are otherwise unchanged. Section ids are now `chat`,
-    `triggers`, `computer`, `settings`. The computer's secondary tabs (Terminal, Files, …) collapse into a **More** menu rather
-    than scrolling sideways.
+  - **Header** (D-507, P5-NAV-1; design `docs/design/navigation/`, nav-2a), **the same on every section and in the same
+    place** (Chat, Automations, Computer, every Settings page, a BYO agent and an emergency reader): a name row — 44 px
+    avatar, the "Agents /" breadcrumb above the name (Space Grotesk 600), and on the name's line `@handle` (mono,
+    `muted`, Expert), the state, the attention chip and **Update available** when they apply (a button that opens the
+    template update's review over the current page, D-520; a BYO agent: its kind
+    chip) — then the **tab row**. The line wraps inside the name column when it is long ("Can't answer: no AI key" shows
+    whole; its one action is a row of its own above the tabs). On a phone the name row is compact: back to Agents, 32 px
+    avatar, name with the state under it, and the 44 px **Status** button on Chat; on a hosted agent's other sections
+    that button keeps its place, hidden from sight and assistive technology, so a long state wraps the same way and
+    nothing moves. The header has **no agent actions menu**: Pause and Delete are on Settings › Manage. A paused agent's
+    banner is full width under the header.
+  - **The tab row** is **underline** tabs (`Tabs`, label "Agent sections"), left-aligned over a line that spans the
+    content: **Chat · Automations · Computer · Settings** (gear icon). Settings is a tab like the others, not a button;
+    there is no back link and no left sub-nav anywhere on an agent page. The open tab is `aria-selected` and
+    `aria-current="page"`. A BYO agent has Computer · Settings (Settings only below Expert); an emergency reader Chat ·
+    Automations · Settings. A section with no listed page is hidden. Choosing Computer or Settings opens the page last
+    open there, else the section's first (Computer: Files, else Overview; Settings: Instructions). On a phone the four
+    tabs are one 44 px line that never wraps (it would scroll within itself if it did not fit).
+  - **The second row** appears only under **Computer** and **Settings**, when the section lists more than one page:
+    `SubTabs` (§Components), labelled "Computer pages" / "Settings pages", always one line.
+  - **Width:** every section uses the full content width; long-form panels keep a readable width inside themselves.
+  - **Addresses** are unchanged (D-507(e)): `?tab=<page>` with the existing page ids, so `?tab=memory`, `?tab=access`,
+    `?tab=instructions` (C-506) and `?c=<id>` open what they opened before; the section is derived from the page. A
+    hosted agent opens on Chat, a BYO agent on Instructions. Pages keep their availability rules (Terminal, Files,
+    Connect and Previews only where enabled; Manage for workspace owners; BYO only Instructions, Computer: Connect, Apps
+    & access and Manage; an emergency reader only Chat, Automations, Instructions, Memory and Skills), and altitude
+    hides a page from the rows only: a direct `?tab=` still opens it.
+  - **Settings pages** (D-507, was D-408's Settings button and frame): under the second row (Instructions · Apps &
+    access · Memory · Skills · Tests* · Other agents* · **Manage** (owners only), * Expert altitude), each page has a
+    **title row** — the page's name (24 px) over its one-line lead (Instructions "Name, instructions, model", Apps &
+    access "Apps, accounts and the AI key it uses", Memory "What it remembers", Skills "What it knows how to do"), with
+    the page's main action (for example **New memory**) at its right — and the page at the full content width. Memory
+    and Skills keep their list beside the item from 1024 px (`ListDetail`, §Components); below that, an item's own
+    screen hides the second row and the title row. Automations has the same title row (its name, its sentence, **New
+    automation**). Computer pages have none: the computer's state line comes first.
+  - **(D-447, FIX-213)** Pause, Export and import and Delete are the owners' last Settings page, **Manage**
+    (`?tab=manage`, lead "Pause, export, import or delete <Agent>"), with the owners' sections in
+    this order: **Pause** ("Stops it until you resume it"; **Pause <Agent>**, or the paused state with **Resume <Agent>**),
+    the agent's **Template** section (C-1117, only for agents made from a template or holding helper files), **Export and
+    import** (Expert, hosted agents only) and **Delete** (danger style, **Delete <Agent>…**). A BYO agent's Manage has
+    Pause and Delete only. Members and approvers see no Manage entry (they see the other pages read-only) and
+    `?tab=manage` lands them on the default page. `?tab=` ids are otherwise unchanged. Section ids are `chat`,
+    `triggers`, `computer` and `settings`.
   - **The header state** (D-408) is one `StatusLine`: **Can't answer: <reason>** (`no AI key`, `the key stopped working`,
     `choose a model`, from `GET /v1/agents/{agent}/answer-readiness`, C-1062; or `its computer couldn't start`; beside it
     the one action the API chose for the viewer (`fix`): **Give <Agent> the <key name>** (one click, "<Agent> can answer now",
-    the header turns Ready), **Add a key** (organization owners and admins: the organization's AI keys) or **Ask an admin**
+    the header turns Ready; beside it a quiet **Use another key** menu when the agent's organization or workspace holds
+    another key it does not have yet — the other usable keys by name with their scope in words (**Organization key**,
+    **Workspace key**), each granting in one click with the same toast, and the keys that cannot be used as disabled rows
+    with the reason in plain words, FIX-249, C-1168), **Add a key** (organization owners and admins: the organization's AI keys) or **Ask an admin**
     (subject `ai_key`, with the optional reason, C-1081); with **no AI key at all** the empty chat says **"<Agent> has no AI
     model yet"** with the same action and the composer is off (access-3, D-414)) → **Needs you** → **Working** → **Starting its computer…** (spinner, `aria-live` polite) →
     **Asleep** → **Ready**; **Ready only when the computer answers** (`SandboxView.computer.ready`, C-1059). Without computer
@@ -618,8 +751,18 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     **Stop** keeps the partial answer: the button reads **Stopping…** (disabled) while the call runs and until the turn finishes, the
     header returns to **Ready** at once (`abort_requested` or a Stop pressed here is not "Working"), and the durable `turn_stopped`
     notice shows as **"You stopped this answer"**, muted between two rules, under the partial text.
+    (FIX-253, D-490) The **Background activity** notice (`background_activity`) shows what the harness child keeps doing after the
+    turn ended ("Background activity, still running: `…`") with a **Stop** button (the same abort right, `10 §Abort`); the durable
+    `background_stopped` notice mutes the entry row away and stays as **"Background activity stopped."** (or **"…
+    finished."** when the work ended by itself); a newer `background_activity` notice mutes the older row too (FIX-265), so only
+    what still runs is shown. The reminder notice
+    (`no_wakeup`, "<Agent> said it would continue, but nothing is set to wake it.") shows as a muted system line with a
+    **Remind it in 15 minutes** button (FIX-253, D-490): one press sets one one-time reminder for the agent in this
+    conversation, 15 minutes ahead, attributed to the person who pressed (the same right as sending a message there); the
+    durable `no_wakeup_set` notice then reads **"A reminder is set for HH:MM."** and the button is disabled — a second
+    press, by the same or another person, changes nothing.
   - *Waiting for other briefs:* "can't answer" fix button (P5-REFINE-12), the timeline feed (P5-REFINE-9), the Needs-you badge on the Agents list (C-1082, P5-REFINE-8).
-  - **Computer** (phase 5, **P5-REFINE-15, D-405, D-406, D-408, D-412, D-416**). The sub-nav is **Files · Terminal · Connect · Previews ·
+  - **Computer** (phase 5, **P5-REFINE-15, D-405, D-406, D-408, D-412, D-416**). The second row (D-507) is **Files · Terminal · Connect · Previews ·
     Details** (`?tab=files|terminal|ssh|previews|computer`; the ids are unchanged). The tab opens on **Files**; with the terminal off
     on the instance it has no Files and opens on **Overview** (the Details page under its old name, with the "isn't set up" sentence).
     Terminal, Connect and Previews are **Expert**; at Use the row is **Files · Details**.
@@ -775,11 +918,19 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       none.
   - **Thread header**:
     - The conversation title (16/600) and one muted meta line. The meta line
-      joins the visibility note (lock icon and "Only you and workspace owners
-      can see this conversation", on direct conversations), the kind (on
-      other conversations), the archived date, and the org retention window
-      ("Deleted after N days without activity") when one is set. This line
-      replaces the separate retention and visibility banners.
+      joins the **visibility line** (FIX-235, D-479: the same one sentence on
+      every conversation — who can use the agent and who can read this chat,
+      from `Workspace.audience`; a lock icon on direct conversations, a people
+      icon on the others), the kind, the archived date, and the org retention
+      window ("Deleted after N days without activity") when one is set. The
+      retention window is inline below 1280 px; from 1280 px it shows as the
+      visibility line's tooltip (retention-tooltip: hover, keyboard focus or a
+      tap on the line opens it, Escape or leaving the line closes it), so the
+      line fits the pinned 64 px header and a desktop width never loses the
+      window. The dot between two parts belongs to the one before it, so a row of the
+      wrapped line never starts with a dot. This line replaces the separate retention and visibility banners;
+      the empty state shows the same sentence under the greeting, so a chat with
+      no messages says who sees it before anything is written.
     - On the right: a connection pill and a "Conversation actions" icon
       button. The pill reads `Live` (`accent-soft`) or `Reconnecting…`
       (`pending-soft`); connection state is never a loose line of text.
@@ -890,8 +1041,49 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
       neutral `TOOL` for non-gateway tools), the mono method, host and path
       (or the tool name and argument), and the duration or result size,
       right-aligned in tabular numerals.
-    - A group that contains a denied or failed call shows the `DENY` chip in
-      its summary line.
+    - The summary line says **Deny** only when a policy denied a call (a
+      `DENY` decision) and **Failed** when a call failed for any other reason
+      (both when a group has both). A failed call's row reads `Failed`,
+      whatever it had been allowed to do; only a denied one reads `DENY`.
+  - **Memory cards** (P5-MEMORY-4, mem-5, C-1172, `memory-card.tsx`). The
+    `memory.saved` and `memory.refused` events are cards in the agent's turn,
+    under the tool group (which stays, as the record of the call); at most
+    570 px wide, the actions wrapping under the text when there is no room.
+    The words come from the event; nothing is read from tool names or results.
+    - **Saved** (a neutral card with a bookmark tile): headed "<Agent> saved a
+      new memory" when the event's `created` is true, otherwise "<Agent>
+      updated a memory" (D-521; the group's accessible name adds ": <title>"),
+      then the title, one line of the content (wrapping on a phone), **View**
+      and **Undo**. **View** opens `?tab=memory&memory=<key>` for people who may
+      read the agent's memories (own access to the workspace, or emergency read
+      access), after any earlier navigation. **Undo** is for people who may edit
+      the agent (own access): a created memory is deleted, a changed one
+      restored to `previous_revision`; the card then reads "Undone · **Redo**"
+      and a toast confirms. The buttons show **Undo** and **Redo**; their
+      tooltips and toasts say what they do:
+
+      | | Undo tooltip (accessible name) | Toast after Undo | Redo tooltip |
+      |---|---|---|---|
+      | created | "Delete this memory" ("Undo: delete this memory") | "Memory deleted" | "Save this memory again" |
+      | changed | "Put back the earlier version" ("Undo: put back the earlier version") | "Earlier version restored" | "Put back <Agent>'s version" |
+
+      After a Redo the toast says "Memory saved again". A restore brings a changed memory back; deleting a memory takes
+      its revisions along, so Redo of a created one writes it again (it then
+      reads as added by that person). The memory is read again at the click,
+      and when it is no longer what the card saved (a later revision, another
+      memory under the key, or none) the button reads **Changed since**,
+      disabled, with the reason under the text: a newer edit is never
+      overwritten.
+    - **Refused** (an amber card): "<Agent> couldn't save this memory" (also
+      the folded line), the event's `message` followed by "What it wanted to add:" and
+      the preview; **Save it yourself** (people who may edit the agent) and
+      **Dismiss**. Save it yourself opens the Memory page: for a locked memory,
+      that memory in edit mode with the text appended; otherwise the new-memory
+      form with the title, the text and the key (when it is free). Either way
+      nothing is saved until the person saves, and the draft is handed over in
+      memory only (never in the address or browser storage). **Dismiss** folds
+      the card to one line (with **Show**) for this viewer until the page is
+      loaded again.
   - **Inline approval.** The card sits in the agent column, under the message
     that caused it:
     - It is a `pending` panel: `#FFF8EA` with a `pending-soft` border (dark:
@@ -904,6 +1096,30 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
     - Members without `can_approve` see the same card with "Waiting for an
       approver" and no buttons.
     - Once decided, the card collapses to one line with the decision chip.
+    - (FIX-252, D-489) **A delegated task's approval**, at the origin the task
+      was asked in, reads as a `pending` panel with a Waiting badge and the
+      one line the notice carries ("Fixer is waiting for your approval to
+      push to GitLab (asked for by Daneel)"). The buttons follow the reader's
+      rights **at the approval's workspace** (the workspace hook's answer,
+      never inferred in the client): Approve and Deny for someone with
+      `can_approve` there, otherwise Ask an approver ("Asked an approver."
+      once sent) and Cancel the task. A later `peer_approval_decided` or
+      `peer_task_closed` notice folds the card; the outcome is one line — a
+      chip (Approved, Denied, Expired, Cancelled) and the notice's text.
+    - (FIX-253, part B) **Worked after the turn.** What the agent's harness child did on its own
+      after a turn ended (its idle runs, while its background work lasts) folds under the turn
+      as one muted `<details>` row reading **"Worked after the turn"** with the count in words
+      ("Used 1 tool · 1 step"). Opening it shows the child's own text and tool calls; the text
+      and the call summaries were masked when they were recorded. A following turn's rows come
+      after it, never inside it.
+    - (FIX-253, D-490(b)) **A waiting delegated task** shows at the origin the
+      task was asked in as one muted system line — the `peer_task_waiting`
+      notice's text, "<Agent> is waiting for what it is watching to finish."
+      or "<Agent> is waiting: a check is set for 14:30." (a pending approval
+      adds no line: the approval card above is the visible wait). On the task
+      in **Other agents** the status reads **"waiting for its wake-up"**; a
+      wake (the watch or check firing, the approval's decision) returns the
+      task to "in progress", and Cancel or expiry ends it as today.
   - **Attachments.**
     - In a message, a file is a card: a type-icon tile, the name, the size
       and type, and a Download icon button with an `aria-label`. An image
@@ -1166,8 +1382,9 @@ here, add it here and document it.
 | Page header | `PageHeader` | Breadcrumb, title, one-line description, right-aligned actions. First element of every shell page. |
 | Section | `Section` | A titled block (`h2`, description, actions) with optional `card`; also the way to group an overview page. |
 | Card | `Card` | A bordered `surface` panel (borders replace shadows in dark). |
-| List | `ItemList` + `ListRow` | Divided rows with an actions slot; rows wrap on narrow screens. For few, rich rows (agents, members, keys). |
+| List | `ItemList` + `ListRow` | Divided rows with an actions slot; rows wrap on narrow screens. For few, rich rows (agents, members, keys). `wideText`: a row of running text beside several buttons (Secret stores): the text keeps at least 16 rem and the buttons go below it when that doesn't fit. |
 | Data table | `DataTable`, `Th`, `Td` | For columns of comparable data. The wrapper scrolls inside itself at 390 px, so the page never scrolls horizontally. Always give `caption`. |
+| Diff | `DiffView` (in `web/src/components/ui/diff-view.tsx`) | (phase 6, FIX-250) The one GitLab-style line diff — the template review's, the person's Review changes dialog's and the skill library update review's. Every change with old and new line numbers and three lines of context; longer runs of unchanged lines fold into one "N unchanged lines" row with **Show 20 more above / below** and **Show all** (expanding in steps, like GitLab; **Show all** opens that fold); a changed-line pair highlights the words that differ (in a block of removed then added lines they pair up in order); a file that was added or removed says so (one with no text: "The file is empty."); files with no change show as "Unchanged." only, never as a diff. (FIX-271) A file too large to compare says "This file is too large to compare line by line; the whole old and new text are below." with both texts in closed folds. The fold rows are labelled buttons naming the line range. (FIX-289) Long lines **always** wrap in every diff, with a hanging indent under the sign (FIX-277), so the box (a named region) never scrolls sideways; the fold row never depends on the table's width: its text and buttons sit at the left of the box, in view, and wrap onto a second line on a phone. There are no options: every diff has the same controls. No other component renders a line diff. |
 | Form | `Form`, `FormSection`, `FormActions`, `Field`, `inputClass` | `Field` links label, hint and error to the control; `FormSection` is a fieldset with a heading; `FormActions` is the submit row. Frontend validation is UX only. |
 | Checkbox | `CheckboxField` | A checkbox with its label and optional hint; use it for boolean settings instead of a bare `<input type="checkbox">`. |
 | Setting | `SettingField` | (phase 5, SET-1) One instance setting (`§Instance administration`, Settings): label, hint, the control (built from `Field`, `CheckboxField` or a list editor) and a source `Badge` — "Helm", "Dashboard" or "Default". **Locked** (source Helm): the effective value as read-only text, the note "Configured in Helm (`<helm key>`)" and no control. **Dashboard**: a ghost **Reset to default** action naming the default. Its `id` is the key, so `#<key>` links scroll to it. |
@@ -1176,10 +1393,11 @@ here, add it here and document it.
 | States | `Loading`, `EmptyState`, `ErrorState` | Every list/query shows one of the three. |
 | Notice | `Notice` (`neutral`, `accent`, `pending`, `danger`) | Inline callout for conflicts, warnings, errors and info. Use `role="alert"` after an action, `role="status"` otherwise. |
 | Popover | `Popover`, `PopoverTrigger`, `PopoverContent` (`ui/popover.tsx`, Radix) | (phase 5, P5-AGENT-2) A small non-modal panel anchored to a control (the status rail's Needs-you items). Esc closes it and returns focus to the trigger; use `Menu` for a list of commands and `Dialog` when the content needs the whole screen. |
-| Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56; always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
+| Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form; both pin their actions in the dialog's bordered footer. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56, `3xl` 80 for a review of several diffs (D-520); always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
 | Badges and dots | `Badge`, `StatusDot` | Status pills and dots. They always carry text; tone is `neutral`, `accent`, `pending` or `danger`. |
-| Tabs | `Tabs` (`segmented`, `underline`) | Page-level views and the agent page strip. The agent page strip uses `overflow="menu"` (FIX-129): tabs that do not fit (measured with a `ResizeObserver`) collapse into a trailing **More ▾** menu button (`aria-haspopup="menu"`, `aria-expanded`, Enter/Space opens, Escape closes); the selected tab is always shown (it replaces the last visible tab if it lives in the menu); arrow keys, Home and End still move across every tab; `?tab=` addressing is unchanged. The other strips (`scroll`, the default) scroll within themselves. |
-| Buttons | `Button` (`primary`, `outline`, `approve`, `ghost`, `danger`) | Primary actions use `size="lg"` (44 px); others are at least 36 px. |
+| Status lines | `StatusLine` | A dot and one sentence, with an optional action ("Reconnect"). The dot sits on the sentence's first line, and a long sentence wraps beside it. The action follows the sentence however wide the row is, and goes under it when there is no room. |
+| Tabs | `Tabs` (`segmented`, `underline`), `SubTabs` | `segmented` switches a view of the same data, `underline` moves between the pages of one topic (the agent page's tab row), and `SubTabs` is the quiet second row under a tab (D-507). A strip scrolls within itself (`scroll`, the default). `overflow="menu"` (FIX-129) instead collapses what does not fit (measured with a `ResizeObserver`) into a trailing **More ▾** menu button (`aria-haspopup="menu"`, `aria-expanded`, Enter/Space opens, Escape closes); the selected tab is always shown (it replaces the last visible tab if it lives in the menu); arrow keys, Home and End still move across every tab. The agent page no longer uses it. |
+| Buttons | `Button` (`primary`, `outline`, `approve`, `pending`, `ghost`, `danger`) | Primary actions use `size="lg"` (44 px); others are at least 36 px. `pending` is the one action of an amber card. |
 | Auth layout | `AuthCard` | Split layout with the dark brand panel, for every public auth view. |
 | Chat | `ChatPanel`, `ConversationList` + `ConversationRow`, `MessageGroup`, `ToolCallGroup`, `Composer` (in `web/src/components/chat`) | The agent Chat tab (see **Agent chat** above): a fixed-height panel with the list pane and the thread pane, sender-grouped bubbles, folded tool calls and a pinned composer. Inline approvals reuse the approval card in a compact variant. (Phase 5, P5-CHAT: `QuoteStrip`, `ReplyBar`, `JumpToLatest`, the formatting row and drafts under `components/chat/composer/`, and `components/chat/search/`, built from the phase-5 primitives listed under **Components**.) |
 | Composer tools | `Toolbar` + `ToolbarButton`, `Tooltip` + `Kbd`, `SuggestionList`, `EmojiPicker`, `DropZone` | (phase 5, P5-CHAT) Any row of icon actions is a `Toolbar`; any shortcut is shown with `Kbd` in a `Tooltip`; any typed-ahead choice under a field is a `SuggestionList`; a file drop target is a `DropZone`. |
@@ -1221,7 +1439,8 @@ Binding for every label, title, empty state, error and help text. Code and API n
 fails when one of them appears in a rendered string (with an empty `VOCABULARY_EXEMPT`). **Introduced at**
 is the altitude where the word first shows (Use, Set up or Expert, `D-406`); a word never shows at a lower
 altitude than its column says (P5-REFINE-3 enforces it). The words of the layer above the agent page were
-unified by D-407 (P5-REFINE-1).
+unified by D-407 (P5-REFINE-1). D-407's word **Came with this workspace** (the default agent's chip) was retired by
+D-520: the default agent has no chip.
 
 | Say | Not | Meaning | Introduced at |
 |---|---|---|---|
@@ -1229,6 +1448,8 @@ unified by D-407 (P5-REFINE-1).
 | **Automations** (the agent page section: Schedules, Webhooks, Channels, Other agents) | Triggers | what wakes the agent without a person | Set up |
 | **Tests** (the page), **Grader** ("Grader key", "Grader model"), **Checked by** | Evals, Judge, Judged, Checked as | questions with expected answers that run against the agent, and the model that grades the open ones | Expert |
 | **Other agents**, "Tasks from other agents" | Peers, Peer tasks | agent links and the tasks agents hand each other | Expert |
+| **Waiting for its wake-up** (a task's status in Other agents) | Waiting for a result, Blocked | a delegated task whose agent registered what will wake it (a watch, a check, an approval; FIX-253, D-490) | Expert |
+| **Worked after the turn** (a fold under a turn) | Activity log, Work log | what the agent's harness child did on its own after the turn ended, while its background work lasted (FIX-253, part B) | Expert |
 | **Apps & access** (the agent's tab, page and menu item) | Access (as a tab name) | the apps, accounts and AI key an agent can use | Use |
 | **Set for you by an Aurora administrator** / **… by your organization's admins** | Limits from above, Set by Administration, Set by your organization | the actor of a limit above, named as WhoCan names it (never a login) | Set up |
 | **Set by the installation** | Set in Helm (as a pill) | a value the operator fixed in the installation; the page's own name is its brief's (P5-REFINE-18) | Expert |
@@ -1245,13 +1466,17 @@ unified by D-407 (P5-REFINE-1).
 | **How to call it** | curl command, webhook docs | what a sender must send to a webhook | Set up |
 | **New automation** | New schedule, New webhook (as header buttons) | the one button of the Automations page | Use |
 | **Which service is this key for?** | Provider endpoint | the choice in the AI key dialog | Set up |
+| **Use a key you already have**, **Use another key**; **Give <Agent> this key** | Grant an existing key, Pick a key | give the agent an AI key that exists in its organization or workspace and is not its yet, from a list that marks the starter and disables a key it cannot use with its reason in plain words (FIX-249, C-1168) | Use |
+| **Organization key**, **Workspace key** | Org key, Team key | the scope of an AI key in the give-a-key lists | Use |
 | **Sign-in app** | OAuth client, Google sign-in as a thing to set up | what lets people sign in to an app (the Administration tab id stays `oauth-clients`) | Set up |
 | **Chat platform**; **Chat platform host** on the Administration machinery page | Connector, connector host, integration, Channels | the platform a person connects (Mattermost and similar) | Use |
 | **Web address** | Workspace address, URL name, slug | a workspace's address, shown as the full URL | Set up |
 | **Remove this message's content…** ("Removing…") | Redact…, Redacting… | replace a message's content for everyone | Use |
 | **Language <Agent> remembers in** ("Language agents remember in" for a workspace) | Memory language | the language of memory search | Expert |
 | **Locked** (a memory: the badge, the switch, "Lock it", "Locked by <name> on <date>") | Read-only, pinned, protected | a memory a person locked so <Agent> can read it but not change or delete it (P6-MEMLOCK, C-1150) | Use |
-| **Came with this workspace** | Default agent, Default (badge) | the agent a new workspace starts with | Use |
+| **Emergency read access** ("Open emergency read access", "End now") | Break-glass, emergency grant | time-limited read-only access an organization owner opens on one workspace, with a reason; everyone in the workspace is told and every read is recorded (FIX-236) | Set up |
+| **"Emergency read access until <time>…"** (the reader's banner); **"<Name>, an organization owner, has emergency read access…"** (the people's banner) | `emergency_reader`, `audience.emergency` | the state the workspace is in while a grant is active | Use |
+| **Until <time>**, **Ended**, **Expired**, **Access lost** | end_reason, expiry | how a grant ended, in the history lists | Set up |
 | **Ask an admin** ("Ask an Aurora administrator", "Ask an organization admin", "Ask a workspace owner"); "Needs an admin first"; "Managed by your organization's admins" | Ask alice, Needs alice first, managed by alice | who can do what you cannot: a role, never a login, because instance and organization admins can be several people. A person's name stays where that person is the subject ("Bob asked", "Invited by Alice Admin") | Use |
 | **Administration** | Admin, All organizations | the instance level, for instance admins | Use |
 | **Apps & accounts** | Credentials, Apps & services | the topic for what agents can use and how apps are set up | Use |
@@ -1274,6 +1499,19 @@ unified by D-407 (P5-REFINE-1).
 | **Apps** (catalogue), **Package sources**, **Publishers**, **Host conflicts** | Plugins, Addon sources, Trusted keys, Host claims | the catalogue's parts; the last three are under Advanced | Expert |
 | **Self-hosted apps**, **Sign-in apps** | Instances; client keys as labels; OAuth clients | unchanged term (FIX-132) and the renamed one (D-407) | Set up |
 | **Your account** | — | the signed-in person's own Aurora account (`/account`). It is always "your account", so it is never confused with a connected account | Use |
+| **Agent templates** | Agent presets, Agent blueprints | ready-made agents an instance admin brings in from a git repository and approves version by version; people create an agent from one in a few steps | Use |
+| **More templates…** | Template gallery, Template picker | the chip in the New agent dialog that opens the workspace's offered templates as cards; a card opens its details first, then the four-step page makes the agent | Use |
+| **Start from a template** | Template gallery, Browse templates | the button beside **New agent** on the Agents page that opens the same cards as **More templates…**; always there, also when nothing is approved yet — the empty gallery says why, and an administrator is sent to the Agent templates tab | Use |
+| **Template repository** | Template source | the git repository a set of agent templates comes from; Administration checks it and holds every new version until it is reviewed | Expert |
+| **Waiting for review** | Pending approval | a new template version an instance admin must read and approve before it is offered; people keep using the offered version meanwhile | Expert |
+| **Waiting for its package** | Awaiting package | a version Aurora has read whose package the repository has not published yet | Expert |
+| **Offered in <org>** | Enabled in, Available in | the organization's switch for one template: off hides it from new agents; agents already made from it keep working | Set up |
+| **Update available** | Outdated, Version available | the accent mark on an agent's card and on the agent page header when the agent's template offers a newer version; the header mark is a button that opens the agent's review over the current page (D-520) | Use |
+| **Needs update** | Outdated, Behind | the Agents page's filter (`?needs_update=1`) and its banner: only the agents whose template offers a newer version are listed, with the count and the way back to all of them | Use |
+| **Review updates** | Update wizard, Apply all | the walkthrough behind the update notice and the banner: each agent that needs an update, one review at a time, every offer read fresh from the agent's status; an agent whose offer is gone is skipped, and the last close ends on the unfiltered page | Use |
+| **Keep mine**, **Take the new one**, **Edit your own text** | Resolve, Accept mine, Overwrite | the three choices of one conflict hunk in the review: the agent's text, the new version's, or the person's own edit, diffed as it is written | Use |
+| **Helper files** | Helper scripts | files an agent keeps in `.aurora/helpers`, byte for byte | Use |
+| **Skills from libraries** | Library skills | what an agent reads from a skill library instead of carrying its own copy | Use |
 
 **Order of introduction** (a new person meets the words in this order): minute 1: Chat, Instructions, Ask an
 admin · minute 5: Apps & access, Approvals · minute 6: Internet access, Pause · first week: Automations,
@@ -1346,8 +1584,7 @@ Every old route redirects to its new place with its tab (C-960). Deep links in m
 guides keep working.
 
 **Who sees what** (C-961):
-- **Org members** see Workspaces, plus **AI models** and **Internet access** read-only, so they can see
-  why a model or a website is refused.
+- **Org members** don't see Manage <org> (D-508(e)); what the organization provides is shown where they use it.
 - **Org owners and admins** see every org topic.
 - **Workspace members** see Overview, Agents, Skills, Activity, and Approvals if they may approve. They
   also see Apps & accounts and Internet access, read-only.
@@ -1355,8 +1592,10 @@ guides keep working.
 - **Administration** is shown only to instance admins.
 - (P5-REFINE-3, D-406) **Altitude** narrows these lists at Use: a workspace member, an approver and the
   owner of a personal workspace see Overview, Agents and Approvals (where they may approve); an
-  organization member sees Workspaces. The rest needs Set up (§Altitudes). A direct link to a hidden topic
-  still opens it.
+  organization member doesn't see Manage (D-508(e)). The rest needs Set up (§Altitudes). A direct link to a hidden
+  topic still opens it. (D-506(b), P5-SKILLS-2) **Skills is the exception for the people who own it:** a workspace's
+  owner (team or personal) has **Skills** in the rail at Use, and an organization's owners and admins have
+  **Skills** in Manage's menu at every altitude. Members and approvers keep the view above.
 
 **What a person sees of something they cannot do** (C-961, one rule for every page):
 - The page's **main action** (for example **Give <Agent> an app**, **Add**, **Add rule**, **Add people**)
@@ -1379,9 +1618,9 @@ guides keep working.
   succeeds (`useRefreshAttentionOnMutation`), so the count drops without a reload. A failed fetch, a zero, or `null`
   (everyone who is not an instance admin) shows no badge and never an error.
 - (P5-REFINE-17 item 17, G3, C-1082) For an organization's owners and admins the same badge sits on the switcher's
-  **Manage <org>** row, on the closed switcher (current organization) and in the Manage area's sub-nav (Overview =
-  total, a topic = its own part: Apps & accounts, Chat platforms, AI models; on a phone the select reads "Chat
-  platforms (2)"). It counts the organization's open requests (C-1080 `organization`); nobody else sees one.
+  **Manage <org>** row, on the rail's foot entry (P5-NAV-3) and in Manage's menu in the rail
+  (Overview = total, a topic = its own part: Apps & accounts, Chat platforms, AI models; the phone's drawer shows the
+  same menu). It counts the organization's open requests (C-1080 `organization`); nobody else sees one.
 - The org switcher lists organizations only; "All organizations" is gone.
 - Every page header carries a level badge: **Administration**, **<org>** or **<org> › <workspace>**.
 - An instance admin acting in an org sees the org's pages exactly as its owner would.
@@ -1439,7 +1678,7 @@ guide links, ladder rows and the organization's accounts.
   | `secrets` | Platform › Secret stores |
   | `agents`, `approvals` | What agents may do › Defaults |
   | `terminal`, `previews` | Platform › Computers |
-  | `skills` | What agents may do › Defaults (the **Skill libraries** group: a first row "Skill libraries — <n> shared with every organization" with **Manage**, then the refresh settings) |
+  | `skills` | Skills (`/admin/skills`, D-506(c): the **Library settings** group under the instance's libraries) |
   | `retention` | Data › Retention |
   | `limits` | Platform › Rate limits |
   | `outgoing_webhooks` (P5-WEBHOOK) | Apps & accounts › Advanced |
@@ -1484,6 +1723,8 @@ connects), `/setup-error` (missing required configuration reported by
 `/v1/instance`).
 
 ### Account (`/account/*`)
+(P5-NAV-2, D-508(a)) Your account is a place: the rail's top is the back line and the card "<person> · Your account"
+(§Shell › Places), with no workspace switcher.
 (phase 5, P5-REFINE-16, account-1..5) **Rail:** Profile · Security · **Notifications** · **SSH keys** (only while
 `features.ssh` is on) · API keys · Chat platforms · Delete account. **Notifications** (`/account/notifications`) holds
 "Approval notifications" ("How you hear about approvals that need a decision."): the e-mail switch, the browser
@@ -1551,24 +1792,62 @@ address, opened, last activity, with **Disconnect** (`DELETE /v1/ssh-sessions/{i
 sessions → the section is hidden. Mobile (390 px): the tables collapse to stacked rows (the shared
 `ResourceTable` pattern), the fingerprint wraps.
 
-### Organization (`/o/<org>/*`) — owners/admins unless noted
+### Organization (`/o/<org>/*`) — owners, admins and instance admins
 (Phase 5, P5-IA-1, D-338, C-961: navigation and page names follow §Information architecture › "One
-structure for every level". An org member sees Overview and read-only AI models and Internet access;
-every other topic is owners/admins and is not listed for a member.)
-- **Manage <org>, an area, not a second rail** (P5-REFINE-17, rec 8). On `/o/<org>/…` (not `/w/…`) the rail stays the
-  **workspace rail** of the workspace the person was in (remembered per browser tab; else their personal workspace; else
-  the first). The page area carries a **← Back to <workspace>** link, the **Manage <org>** header (the only place the
-  organization is named) and a sub-nav: Overview · Agents · People · Apps & accounts · Chat platforms · AI models ·
-  Internet access · Data · Settings (a column on a desktop, a select on a phone; filtered by role with
-  `visibleTopics("org", …)`: a member keeps Overview, AI models and Internet access). The switcher's **Manage <org>** row
-  (was "Organization settings") opens the Overview; its last row **New organization** opens a dialog (shown where sign-up
-  lets the person create one). Every old address keeps working (C-960).
-- **Overview** (`/o/<org>`): **Needs you** (the organization's attention feed, `GET /v1/orgs/{org}/attention`: requests
-  for apps, chat platforms and AI keys an admin can resolve, in the one row shape of every level, the asker's avatar,
-  title, detail, their reason in quotes, the primary action and **Decline**, with a count chip; the invitations waiting
-  follow as an uncounted line; a **History** fold lists what closed in 30 days), **People** (count, invitations waiting, **Invite**), **Workspaces** (team first, personal
-  below, **New workspace**), **Agents** (the five most recently changed, **All agents**) and the two rules that apply
-  (AI models, Internet access). Members see Workspaces and the two rules only.
+structure for every level". Members don't see Manage, D-508(e).)
+- **Manage <org> is a place** (P5-NAV-2, D-508(b), C-1178; design `docs/design/navigation/` nav-3b). On `/o/<org>/…`
+  (not `/w/…`) the rail **is the organization's menu** (§Shell › Places): the back line, the place card (the picker,
+  "<org> · Organization") and, grouped as Administration's rail is: Overview · Workspaces · People; **What agents can
+  use**: AI models · Apps & accounts · Chat platforms · Internet access · Skills; **Oversight**: Agents · Data; then
+  Settings (`ORG_RAIL_GROUPS`, `visibleTopics("org", …)`). Counts (C-1082): the total on Overview, a part per entry.
+  The page has no second menu; on a phone the drawer shows the same menu with the back line. Page titles name the
+  scope (D-508(i)): "Agents in <org>", "People in <org>", "Skills in <org>", "Workspaces in <org>" …; the leads are
+  unchanged. The picker's **Manage <org>** row opens the Overview; its "All n workspaces…" opens Workspaces; its last
+  row **New organization** opens a dialog (shown where sign-up lets the person create one). Every old address keeps
+  working (C-960).
+- **Members** (D-508(e), C-1178): every Manage address (`/o/<org>`, `/o/<org>/<topic>…`) redirects a member (no owner
+  or admin role there, not an instance admin) to the workspace they used last in that organization, else their
+  first, else `/` (`ManageGate`); nothing of Manage is drawn on the way. It is navigation only: every API route keeps
+  its own authorization. No link sends a member to Manage: the picker's "All n workspaces…" opens the whole list in
+  the picker, Ctrl K has no Manage entry for them, and a fix or rule that lives in Manage is said without a link (an
+  organization rule links to the workspace's Internet access). `/` never lands a member on an organization's address:
+  a member in no workspace reads "You are not in a workspace yet".
+- **Overview** (`/o/<org>`, nav-3b): the title is the organization, the lead "Everything <org>'s workspaces share";
+  four **summary cards**, each a link (`StatLink`): Workspaces, People, Agents, AI keys (the organization's `ai_key`
+  accounts); a figure not yet known reads "–". **Needs you** (`GET /v1/orgs/{org}/attention`: only what an owner or
+  admin can act on, D-508(j)) with the feed's count: one row each, a mark (danger when something stopped working), the
+  title, "<page> · <detail>" (and the asker's reason), the item's action, **Decline** on a request, and an arrow; the
+  whole row opens the item's page. A library update to review and a broken organization account (`library_update`,
+  `org_account_broken`) end in a word instead of a button: **Review** (waiting) or **Failed** (danger). Invitations still waiting follow as an uncounted row; a **History** fold lists what
+  closed in 30 days.
+- **Workspaces** (`/o/<org>/workspaces`, C-1178): every workspace of the organization, team first (A to Z), then
+  personal ones by owner, with **New workspace**: Name, Kind (Team/Personal), Owners, Agents, Created (a
+  `ResponsiveTable`: stacked rows on a phone). The organization's list carries no owners, so a team workspace's are
+  read from the workspace itself (`audience`). (FIX-235, D-477) A workspace the viewer is in in their own right
+  (`my_role` set) opens as usual; the others open the workspace's **manage page** with a quiet "Manage" label. In
+  Agents, such an agent's name is not a link — the row carries the Pause/Resume action and the workspace name links to
+  the manage page.
+- **Workspace manage page** (`/o/<org>/workspaces/<ws>`, FIX-235): for an
+  administrator who is not one of the workspace's people. The same tab
+  structure as the workspace, reduced to what administering needs: **People**
+  (the shared access table; "Add people", and **Add yourself** as a danger
+  action with a role choice — member or owner, `PUT /v1/workspaces/{ws}/access/{me}`
+  (C-1161); a personal workspace refuses with `personal_workspace_owner_only`
+  (D-480), said in words), **Agents** (name, handle, state, Pause/Resume; no
+  link into the agent), **Pause workspace** and **Delete workspace** (the
+  existing controls). It sits under **Workspaces** in the organization's menu. Any `/o/<org>/w/<ws>/…` address whose `Workspace` says
+  `my_role: null` with `administers: true` redirects here — except while it
+  says `emergency_reader: true` (FIX-277: the reader stays on the page they
+  asked for, read-only) — and a 403 `workspace_access_required` from any
+  workspace call shows the same notice with a link to it. While the viewer's
+  own emergency read access is open, the notice drops "open its chats or",
+  and in place of the offer to open it says "Emergency read access is open
+  until <time>." with the link **Read the workspace's agents** to
+  `/o/<org>/w/<ws>/agents` (the organization's lists lead the reader to the
+  manage page). Without a grant of the viewer's own there is no such link.
+  On that list the reader has no **New agent**, **Start from a template** or
+  update review, and the cards have no summary (it reads accounts, which the
+  grant doesn't cover) and no **Chat** button.
 - **Chat platforms** (`/o/<org>/chat-platforms`, P5-REFINE-17 org-1): "Let people talk to agents from the chat tools <org>
   already uses." One row per connectable platform (icon, name, "Ready · connector running", the **Ready** status line
   and **Connect**: the same readiness as Administration, a running host that serves the type means connectable). Under
@@ -1578,8 +1857,12 @@ every other topic is owners/admins and is not listed for a member.)
   ‘Block tracker’" / "Alice added ‘A’ and removed ‘B’" / "Alice changed 3 rules" with the person's avatar, **Current**
   or **Roll back to this**; a version with no change list reads "Alice published version 4".
 - **Agents** opens on **Agents** (every agent by workspace: team workspaces A–Z, then personal ones by owner), then
-  **Bring your own** (with Previews as a second section) and **Skills**, the last two Expert (behind "Show more
-  controls"). The list reads each workspace's agents until the organization-wide route (C-1090) lands.
+  **Bring your own** (with Previews as a second section), Expert (behind "Show more
+  controls"); skills have their own page (**Skills**, below). The list reads each workspace's agents until the organization-wide route (C-1090) lands. (phase 6,
+  P6-TPL-4, C-1115) A **Templates** tab follows (owners and admins): the sentence "Workspace members can create agents
+  from these templates. Turning one off hides it; agents already made from it keep working." and every offered template
+  with its summary and a switch **Offered in <org>**; a member reads the sentence with who changes it (D-390), and the
+  instance's kill switch reads "Agent templates are turned off on this instance."
 - **People**: a promotion to Admin or Owner asks first ("Make Bob an Admin of Acme?" with what the role can do and
   "What can each role do?", `ROLE_CAN` in `lib/roles-explain.ts`); lowering and Member changes apply at once. The invite
   dialog ("Invite someone to Acme") lists team workspaces only; everyone's personal workspace is made on accept.
@@ -1600,7 +1883,9 @@ every other topic is owners/admins and is not listed for a member.)
   limit shown; read-only with the note "Managed by your identity provider" for SCIM
   groups and, for sign-in-linked groups (D-156), "Members come from your sign-in provider
   (claim value `…`)" with each member's last sync time), **Org role** (None / Member / Admin, never Owner, with the sentence "Members of
-  this group act as <role> in the whole organization, including every workspace" and a
+  this group administer every workspace of the organization (an organization role grants no
+  workspace access)" for Admin and "Members of this group are members of the organization" for
+  Member, and a
   confirm dialog when set to Admin) and **Workspace access** (workspaces and roles bound
   to the group, the same selector as the workspace Access section). Deleting a group
   opens the impact dialog first. Owners and admins manage; a workspace owner without
@@ -1641,7 +1926,8 @@ every other topic is owners/admins and is not listed for a member.)
     with "enforced by instance".
   - *Egress*: posture (`open` / `credentialed_only`), org allow-list editor with
     a "recently blocked hosts" helper fed from the request log
-    (`egress_denied` decisions), instance baseline shown read-only.
+    (`egress_denied` decisions; only of the workspaces the viewer is in or reads under emergency access, and it
+    says "From the workspaces you can read." when others are left out), instance baseline shown read-only.
     (phase 1, RFE-003) **Browser tunnels (open lane)**: `enabled` /
     `allowlist_only` / `disabled`, with the sentence "Tunnels cannot be
     inspected or given credentials; `allowlist_only` limits them to the allow-list".
@@ -1670,26 +1956,40 @@ every other topic is owners/admins and is not listed for a member.)
   <team>" and offers three buttons: **Attach an agent** (workspaces the viewer can own or use,
   shared presence by default, the existing attach route), **Link your Mattermost account**
   (`/account/channels`), **Open a DM with @bot** (`https://<server>/<team>/messages/@<bot>`).
-- **Skill libraries** (`/o/<org>/agents/skills/libraries`, phase 4, P4-GSL, D-148; rewritten in phase 5, P5-SKLIB-3,
-  D-450, C-1129; org owners/admins, others are sent where `OrgGate` sends them). The header has **Add a library**
-  and a link to Organization skills, and the page has two sections:
-  - **Your organization's libraries**: one `LibrariesTable` (`components/skills/libraries/`) on `DataTable`,
-    which becomes one card per row below 900 px. Columns: Label; Repository (`host/path` in monospace,
-    plain text, never a link, with **Copy address** for the clone address); Branch or tag ("Default branch"
-    when none); Folder ("Repository root" when empty); Status; Last checked (relative time and the commit's
-    first 7 characters); Skills in use ("1 agent · 2 workspace · 3 org"); Pending updates (a link to the
-    organization's Skills page, where the updates are reviewed, when above zero); actions **Check now**,
-    **Edit**, **Pause/Resume** and **Delete** (confirm: "N skills keep their content and become editable
-    skills"). With none: "No libraries yet" and "Add a git repository of skills; people then add the skills
-    they want to their agents, workspaces or the organization." with the button.
+- **Skills** (`/o/<org>/skills`, `?tab=skills|libraries`; D-506, C-1177, P5-SKILLS-2; org owners/admins, others are
+  sent where `OrgGate` sends them): the heading **Skills**, "What every agent in <org> can do, and where it comes
+  from.", and the tabs **Skills** (default) · **Libraries**; its own **Skills** entry in the Manage sub-nav. On the
+  Skills tab the header has the **Add skill** menu (P5-SKILLS-3, §Skills below). The old addresses `/o/<org>/agents?tab=skills`,
+  `/o/<org>/agents/skills/libraries` and `/o/<org>/skills/libraries` redirect here.
+  - **Libraries** tab (phase 4, P4-GSL, D-148; phase 5, P5-SKLIB-3, D-450, C-1129): "Libraries are git repositories
+    of skills. Add one, then pick the skills <org> should use." with **Add a library**, then the organization's
+    libraries as cards (`LibraryCards`, `components/skills/libraries/`, in the `CardGrid`: one per row below a
+    content width of 1024 px, so at 1256 px too, never a table and never a sideways scroll). A card: a tile, the label, the repository
+    (`host/path` in monospace, plain text, never a link), one **state chip** and the "…" menu; a facts line
+    ("Branch <name>" — the one set, else the library's `default_branch`, a full commit id shortened — or "Default
+    branch" while neither is known; "Checked <when>" or "Not checked yet"; "<n> skills · <m> used by <org>" or
+    "· none used yet", where `n` is C-1176's `skills_offered` and is left out while the server does not send it, and
+    `m` counts the organization's skills added from the library at all three levels; "Pinned <sha7>" when the
+    organization-level skills from it share one commit, "Pinned at <n> commits" when they do not, nothing when there
+    is none); the sanitized reason when it needs attention; **Check now** (off while paused) and **Edit**. The "…"
+    menu: **Browse skills** (the library browser of Add from library in read mode; off unless the library is
+    readable), **Pause**/**Resume**, **Delete…** (confirm: "N skills keep their content and become editable
+    skills"). With none: "No libraries yet" and "Add a git repository of skills; people then add the skills they
+    want to their agents, workspaces or the organization." with the button.
   - **Shared with every organization** (shown only when the instance shares at least one): the instance's
-    libraries, read-only, with this organization's own counts and status; the only action is **Browse**,
-    which opens the library browser of Add from library in read mode (no **Add**). An organization
-    cannot hide one (Q-SKLIB-1: not in this version).
-  - **Statuses in words** (`LibraryStatus`, `LIBRARY_STATUS` in `lib/labels.ts`): Active; Paused; "Can't be
-    read" with the sanitized reason beneath; "Needs an access token" when that is the reason; "Pending
-    updates over budget"; a library migrated without an address says "Enter the repository's git address"
-    and offers **Set address**.
+    libraries as cards, read-only, with this organization's own counts and status; the only action is
+    **Browse skills** (no **Add**). An organization cannot hide one (Q-SKLIB-1: not in this version).
+  - **State chips** (`LibraryStateChip`, `LIBRARY_STATUS` in `lib/labels.ts`): **Up to date**; **Update
+    available** (updates are waiting: the chip links to the Skills tab, where they are reviewed); **Paused**;
+    **Needs attention** with the reason on the card (the sanitized reason; "The repository needs an access token"
+    when that is it; a library migrated without an address says "Enter the repository's git address" and offers
+    **Set address** instead of Check now and Edit); **Over budget**. Amber only where the viewer can act (D-384).
+    **Check pending** stands in for Up to date while a library with added skills has no compared commit
+    (`last_head_sha` null, for example right after its branch changed); the list is then read again every 5 s.
+    `pending_updates` counts every level, but the organization's Skills tab shows only the organization's own
+    skills: on an organization's page the chip's link counts those, with none it links nowhere, and the card
+    says how many wait on skills of agents or workspaces ("2 updates wait on skills of agents or workspaces.
+    Whoever manages those skills reviews them on their Skills page.", "n more …" beside a link).
   - **Add a library** is a two-step dialog that stores nothing until the last button. Step 1 *Where is it?*:
     Repository address (required; hint: "The address you clone, or the repository's page. For example
     https://gitlab.example.org/team/skills or https://github.com/acme/skills/tree/main/skills"), Branch or
@@ -1712,9 +2012,10 @@ every other topic is owners/admins and is not listed for a member.)
     of `url`); the access token shows "A token is saved (since <date>)." with **Replace** (a secret field and
     a user name) and **Remove** (confirm), or "No token." with **Add a token**. Saving makes the server read
     the repository again; its failure keeps the dialog open with the reason.
-  No library exists until an admin creates one; with none, the org Skills page shows an inline "Add a
-  library" call to action only to owners/admins, and its header link also says **Add a library**.
-- **Skills**: org skills editor (tier badge "Organization"; phase 3, RFE-020: states that workspace and agent skills with the same name take precedence).
+  No library exists until an admin creates one; with none, the Skills tab shows an inline "Add a
+  library" call to action (it opens the Libraries tab).
+  - **Skills** tab: the one list and panel (§Skills below), with **For <Org>** as the switch column; **How skills
+    combine** says that workspace and agent skills with the same name take precedence.
 - **Retention** (phase 2, RFE-010/015): conversation and attachment windows,
   attachment quota with the storage breakdown (by workspace and direction), a
   usage bar with the 80 %/100 % notices, validation against the instance maximum.
@@ -1738,8 +2039,9 @@ every other topic is owners/admins and is not listed for a member.)
     (JSON / zip), and per-message **Redact** (reason, "also reset the agent's
     session" checkbox, irreversible warning); archived conversations behind an
     "Archived" filter; a banner shows the org retention window when set.
-    Direct conversation (phase 1, RFE-009: banner "Only you and
-    workspace owners can see this conversation"; owners also get a "Direct
+    Direct conversation (phase 1, RFE-009: the visibility line of
+    `§Thread header` (FIX-235, D-479) says who sees the chat, in the header
+    and in the empty state; owners in their own right also get a "Direct
     conversations of other members" sidebar group, read-only with an audit
     notice, no composer); other conversations (schedules, webhooks,
     groups) in a sidebar; SSE transcript with delta rendering, tool cards,
@@ -1801,26 +2103,45 @@ every other topic is owners/admins and is not listed for a member.)
     channel. A `409 bot_not_in_space` shows its hint; `link_required` links to `/account/channels`.
     The empty state is "Attach this agent to Mattermost" with the integration picker, or, when the
     org has none, who can create one (a link for org admins).
-  - **Memory** — list, editor with revisions, restore, redact, search; banner
-    "Memories in this workspace are written in <Language>".
-  - **Skills** — editor with file tree, executable bit, size meter. (phase 3, RFE-020) Lists the agent's **effective** skills with a tier badge (Agent / Workspace / Organization) and, for shadowing, "overrides the Workspace skill of the same name" / "overridden by …"; workspace and org skills open read-only here with a link to where they are edited.
-    (phase 4, P4-GSL, D-148; phase 5, P5-SKLIB-3, D-450(f)) **Add from library…** (next to New skill, shown
-    when the organization **or the instance** has an active library): a picker of libraries in two
-    groups, "Your organization" and "Shared with every organization" (library labels are data; a paused
-    library is not offered; an instance library is browsed with `?org=` for this organization) → a searchable list of the library's skills at its current
-    commit (name, description, size, "already added" chips, invalid ones disabled with the reason) → a
-    full preview of exactly what would be stored (`SKILL.md` and files, rendered as text) with the
-    commit sha and the sentence "Pinned to this commit. Changes in the repository are not applied until
-    someone with permission approves them." → **Add** (disabled when over budget, with the numbers).
-    A library skill carries the badge "Library · <host/path> · <sha7>" (the same for a skill from an
-    instance library, whose update this organization approves or rejects itself), opens **read-only** with the banner
-    "Managed by a skill library; edit it in the repository or detach it" and the actions Enable/Disable,
-    **Detach** (confirm: becomes an editable skill) and Remove; an **Update available** chip opens the
+  - **Memory** — list, reading view, editor, revisions with restore and redact, search (§Memory below,
+    P5-MEMORY-2).
+  - **Skills** — one list of everything the agent can do, a panel that reads first and an editor (P5-SKILLS-3,
+    §Skills below).
+    (phase 4, P4-GSL, D-148; phase 5, P5-SKLIB-3, D-450(f); P5-SKILLS-4, skill-5, C-1176) **Add from a library** (in
+    the Add skill menu, shown when the organization **or the instance** has an active library;
+    `components/skills/add-from-library.tsx`): the dialog **Add a skill from a library**, "Skills are pinned to the
+    version you see here." (`2xl`, a full-screen sheet below 640 px), in three columns that scroll on their own.
+    - **Libraries** (left): the active ones with "n skills" (`skills_offered`; nothing before the first read), the
+      instance's under **Shared with every organization** (library labels are data; a paused one is not offered; an
+      instance library is browsed with `?org=`), and **Add a library** (the Add a library dialog) for the
+      organization's owners and admins only.
+    - **Skills** (middle): **Search skills** (the server's `q`); the browse names where the skill would go
+      (`?tier=agent&agent=` · `tier=workspace&workspace=` · `tier=organization`). A row: the display name, the
+      description on one line, "n files · k KB"; a skill already kept there stays, dimmed, with **Added**. Those
+      that can't be added are not in the list: pinned at its foot, "**n can’t be added · Why?**" opens their names
+      with the reason ("A skill named <name> is already on <target>.", "It would exceed <target>’s k KB of library
+      skills.", the server's sentence for the number of skills, the repository's validity reason). **Load more** and
+      the truncated notice as before.
+    - **Preview** (right; beside the list the first addable skill is shown at once): the name, the description as its
+      author wrote it, the instructions rendered with `Markdown images={false}`, the files with their sizes, each
+      opening read-only as text, and "Pinned to <sha7> when added.".
+    - **Footer:** "Adds a copy to <Agent>. You can turn it off or remove it later." ("Adds it to <Workspace|Org>’s
+      skills. …"), **Cancel**, **Add to <Agent|Workspace|Org>**, off with the reason when the skill is added, blocked,
+      or, once its files are read, broken or larger than the room left. Adding closes the dialog and opens the new
+      skill's panel; a 409 or 422 is said on the preview and the list is read again. The room and `blocked` are the
+      server's (`budget`, C-1176); the dashboard keeps no budget numbers.
+    - Below 768 px the libraries are a select with the two groups above the list, and a skill is its own screen with
+      **‹ Skills**. **Browse skills** on a library card is the same dialog, "Browse a library", with **Close** only.
+    A library skill (the same for a skill from an instance library, whose update this organization approves or
+    rejects itself) opens **read-only** in the panel (§Skills below); **Stop updates and edit** (in "…", confirmed)
+    makes it an editable skill. **Review update**, offered to who may decide, opens the
     review dialog: whole-content diff (no truncation), the new commit sha, kind (changed / removed /
-    invalid), budget impact, **Approve** (the tier's write authority; disabled with the explanation for
-    others, who can still read the diff) and **Reject**. The same flow on the workspace Skills page
+    invalid), budget impact, **Approve** and **Reject**. The same flow on the workspace Skills page
     (`can_own` to add or approve) and the org Skills page (org owners/admins); repository text is
-    shown as data, never as HTML or markdown with links that auto-open.
+    shown as data, never as HTML or markdown with links that auto-open. That holds in this browser and in the update
+    review; the panel of an added skill renders its instructions with the sanitizing `Markdown` and `images={false}`
+    (P5-SKILLS-3: no scripts or handlers, nothing is fetched by showing it, a picture is "image: <alt>", an outside
+    link opens only when pressed and shows its address), and its files, names and descriptions stay plain text.
   - **Schedules**, **Webhooks** (URL shown once on create/rotate; phase 2,
     RFE-021: each item shows its owner — a person or "Workspace" — with
     **Reassign…** (picker of members who can use the workspace; re-enable option
@@ -1917,9 +2238,9 @@ every other topic is owners/admins and is not listed for a member.)
     UTF-8 **Binary** WebSocket frames, at most one 16 KiB `TERMINAL_CHUNK` each (a paste is
     chunked); Text frames are resize-control only (FIX-054, `16 §W19`). An open session keeps the
     sandbox awake ("awake because…" says "Terminal in use") up to the 4 h cap.
-    (Phase 5, FIX-138, web half) **Pane size and scrolling:** the pane has a bounded height (at
-    least 18 rem, otherwise the viewport minus the page chrome; 60 % of the viewport below
-    768 px), so `autoResize` derives a fixed grid and output scrolls inside the pane's
+    (Phase 5, FIX-138, web half) **Pane size and scrolling:** the pane has a bounded height (a
+    full-height pane, see Components: at least 18 rem, otherwise the room the page leaves; 60 %
+    of the viewport below 768 px), so `autoResize` derives a fixed grid and output scrolls inside the pane's
     scrollback (5,000 lines), never by growing the page. The view follows the cursor; once the
     person has scrolled up it stays put and a **Jump to latest** button appears. (Owner
     2026-11-14) While a full-screen app (`claude`, `vim`, `less`: the alternate screen) runs, the
@@ -2102,7 +2423,7 @@ every other topic is owners/admins and is not listed for a member.)
     have it (`GET …/grants`), "Remove" per agent (agent-side `DELETE`) and the
     same add picker.
 - **Policy** — workspace rules editor. (phase 3, RFE-023) Its Default Rule control carries the same note ("Does not affect LLM endpoints — see Governance"); simulate shows `default_rule_skipped_llm_host` when the carve-out applied.
-- **Skills** (phase 3, RFE-020; phase 4, P4-GSL: also **Add from library…**, library badges, read-only library skills and the update review, as on the agent Skills tab, with `can_own` as the authority) — workspace skills editor (owners; members read-only): same editor as the agent tier, a banner "Applies to every agent in this workspace", and a per-skill list of the agents it reaches and any agent-level skill that overrides it.
+- **Skills** (phase 3, RFE-020; D-506, P5-SKILLS-2: the same page frame as the organization's — the heading **Skills**, "Skills every agent in <Workspace> can use" and, for owners, the **Add skill** menu in the header; its owners have it in the rail without "Show more controls") — the one list and panel (P5-SKILLS-3, §Skills below) with **For <Workspace>** as the switch column and "Used by n agents"; owners write (`can_own`, also the authority for library updates), members read; a skill's panel names any agent's own skill that overrides it.
 - **Activity** — request log (decision, rule name, app/tool, conversation
   link), usage ((phase 5, P5-USAGE-2) the **Usage** tab, §Usage below). (phase 5, P5-MODELS-3, C-879, C-880) The request log shows an LLM request's model
   (`llm_model`). Usage, wherever it is shown (a turn's details, and the usage view once its route
@@ -2188,7 +2509,12 @@ table view; durations "3 h 20 min", "45 min", "under 1 min"; dates as the dashbo
 "UTC" in the opening sentence only.
 
 ### Instance administration (`/admin/*`, instance admins only)
-(phase 5, P5-REFINE-18, second part) **The rail in two halves** (`ADMIN_RAIL_GROUPS`, `lib/routes.ts`): **Overview**, then **POLICY FOR EVERYONE** (What agents may do = `/admin/internet-access`, Apps, Chat platforms, People & sign-in, Data) and **THIS INSTALLATION** (Health & runners = `/admin/platform`, AI endpoints = `/admin/ai-models`, **Set in Helm**, All settings). (Page merge, lane B) **What agents may do is one page with four tabs**, `?tab=internet-access|ai-keys|byo|defaults`: Internet access (the preset card first, then where organizations stand), AI keys and rules (the old AI models › Rules), Bring your own (the old Agents › BYO), Defaults (the old Agents › Defaults and Skills, as two groups). (P5-SKLIB-3, D-450(b), C-1129) **The Skills group is now "Skill libraries"** ("Git repositories of skills that organizations and this instance offer to agents.") and starts with a row "Skill libraries — <n> shared with every organization" with **Manage**, which opens the sub-page **`/admin/skill-libraries`** (`adminRoutes.skillLibraries()`; instance admins, others get the admin guard's answer; the rail keeps What agents may do selected): breadcrumb "What agents may do › Skill libraries", the description "Libraries here are offered to every organization. People add skills from them with the same permissions as any skill, and each organization approves its own updates.", **Add a library**, and the same `LibrariesTable` and add/edit dialogs as the organization's page (`scope="instance"`, with one more column, **Organizations using it**, the count only, never which skills), "No libraries yet" with the button when there are none. All settings lists sections, not sub-pages, so it has no entry of its own. **Health & runners** has `?tab=health|runners|computers|secret-stores|email|limits`: Health is Overview's health view on its own page, Computers the old Agents › Computers. **AI endpoints** is the endpoints alone. The old Agents topic is gone from the rail. Old addresses redirect (`legacy-routes.ts`, a `LegacyGate` on the three pages that kept a path): `/admin/agents` (no tab, `defaults`, `skills`) → `…/internet-access?tab=defaults`, `?tab=byo` → `?tab=byo`, `?tab=computers` → `/admin/platform?tab=computers`; `/admin/ai-models?tab=rules` → `?tab=ai-keys`; `/admin/internet-access?tab=limits` → `?tab=internet-access`; `/admin/settings/<section>` follows the table above. **Set in Helm** (`/admin/set-in-helm`, `components/admin/set-in-helm-view.tsx`) lists every locked value from the settings index: the setting in words, its current value in words, "Set in your Helm values" with the key in `<code>`, and a link to where it is used; every "Set by the installation" pill (`LockPill`) links to its row (`#<key>`), the long "remove it from your values" text is gone from the pages, and the All settings notice is one line linking here.
+(P5-NAV-2, D-508(a)) Administration is a place: the rail's top is the back line and the card **Administration · This
+Aurora** (§Shell › Places; it replaced "Back to <org>" and "You're in Administration"), and the foot has no
+Administration entry there.
+
+(phase 5, P5-REFINE-18, second part) **The rail in two halves** (`ADMIN_RAIL_GROUPS`, `lib/routes.ts`): **Overview**, then **POLICY FOR EVERYONE** (What agents may do = `/admin/internet-access`, Apps, Skills = `/admin/skills`, Chat platforms, People & sign-in, Data) and **THIS INSTALLATION** (Health & runners = `/admin/platform`, AI endpoints = `/admin/ai-models`, **Set in Helm**, All settings). (Page merge, lane B) **What agents may do is one page with five tabs**, `?tab=internet-access|ai-keys|byo|defaults|templates`: Internet access (the preset card first, then where organizations stand), AI keys and rules (the old AI models › Rules), Bring your own (the old Agents › BYO), Defaults (the old Agents › Defaults), and Agent templates (phase 6, P6-TPL-4, the paragraph below). (D-506(c), C-1177, P5-SKILLS-2) **Skills is its own Administration page, `/admin/skills`** (`adminRoutes.skills()`; instance admins, others get the admin guard's answer): the heading **Skills**; the section **Libraries** with "Libraries here are offered to every organization. People add skills from them with the same permissions as any skill, and each organization approves its own updates.", **Add a library** and the instance's libraries as the same cards and add/edit dialogs as the organization's (the facts line counts "used by <n> organizations", never which skills; no Browse skills, which needs an organization to browse as), "No libraries yet" with the button when there are none; then the **Library settings** group (libraries on or off, refresh interval, size cap) with the Save bar. All settings sends the `skills` section here, and `/admin/skill-libraries` and `/admin/agents?tab=skills` redirect here. **Health & runners** has `?tab=health|runners|computers|secret-stores|email|limits`: Health is Overview's health view on its own page, Computers the old Agents › Computers. **AI endpoints** is the endpoints alone. The old Agents topic is gone from the rail. Old addresses redirect (`legacy-routes.ts`, a `LegacyGate` on the three pages that kept a path): `/admin/agents` (no tab, `defaults`) → `…/internet-access?tab=defaults`, `?tab=skills` → `/admin/skills`, `?tab=byo` → `?tab=byo`, `?tab=computers` → `/admin/platform?tab=computers`; `/admin/ai-models?tab=rules` → `?tab=ai-keys`; `/admin/internet-access?tab=limits` → `?tab=internet-access`; `/admin/settings/<section>` follows the table above. **Set in Helm** (`/admin/set-in-helm`, `components/admin/set-in-helm-view.tsx`) lists every locked value from the settings index: the setting in words, its current value in words, "Set in your Helm values" with the key in `<code>`, and a link to where it is used; every "Set by the installation" pill (`LockPill`) links to its row (`#<key>`), the long "remove it from your values" text is gone from the pages, and the All settings notice is one line linking here.
+(phase 6, P6-TPL-4, C-1114, C-1115) **What agents may do › Agent templates** (`?tab=templates`, after Defaults; instance admins) has two sections. **Template repositories** lists the git addresses an instance admin added — repository (`repo`, "Default branch" or the branch or tag, folder), the last head as `sha7`, the schedule, last checked with its status, the template count — with **Check now**, **Edit** (schedule, branch, folder, and an access token that is replaced, never shown) and **Remove** ("Agents made from these templates keep working and do not change."). **Add a repository** is the skill library's two-step dialog (C-1129): Repository address, Branch or tag, Folder and the fold "This repository is private", then **Check** — a single read that stores nothing — and what Aurora found: the repository's name and description, the branch and `sha7`, and each template with its version and state, problems in words; **Add repository** stores it. **Templates** lists what the repositories hold: name and summary, source, offered version, the chips **Waiting for review** (with the count, linking to the review page), **Waiting for its package** (since when) and **Removed from the repository**, the apps and skill libraries it needs ("Not installed here" / "Not added here"), and **Withdraw** / **Offer again**; a head with problems shows "The repository's newest version has problems" with the list. **Review** of a waiting version is its own page: everything of the version in full, marked "Text from <source> at <sha7>. The package matches the repository at <sha7>." — first **About this template**, the README.md as its source text with a **Preview** toggle that renders it the way people will see it (C-1116: no raw HTML, images shown as their alt text, only `https:`/`mailto:` links — external, in a new tab, marked — relative links as plain text, headings shifted under the page's own), then instructions, skills with their files, helper files in full (executable marked), skills from libraries, memories ("Locked: <Agent> can read it but not change it."), automations, apps with their level or tools, and inputs. **What changed since <current version>** (FIX-247, FIX-250) is kept short: a one-line summary in words ("4 changes: Instructions, 1 skill, a new app, a new schedule."), then a **Look at these first** block (a labelled region) with the changes that widen what the agent can do or reach — a new or widened app, a new schedule or webhook, a new library skill reference, a new helper file, a changed input, an unlocked memory, a raised minimum Aurora version (compared in order: the first differing part of the version decides) — each entry linking to the section it belongs to. (FIX-271) Every change is visible in its section: removed skills, skill files and helper files follow the current ones, marked **Removed**; a new skill's body and Use it when read as added; a binary file that changed is said in words; locking or unlocking a memory is said beside it. While the comparison loads the block's place shows a loading line and **Approve** is disabled; if it fails an error with a retry takes its place and Approve stays disabled; if the offered version has no content the page says there is no comparison. With several versions waiting, the templates list says "N waiting:" and links each, oldest first. The diffs themselves sit inside the sections they belong to — *About this template*, *Instructions*, each *Skill* and each of its files, *Skills from libraries*, *Helper files*, *Memories*, *Apps*, *Automations*, *Inputs* — as the shared folded `DiffView` (§Visual design › Shared primitives): a changed part shows its diff, which with its folds opened is the current text and the change (FIX-289); a section or part nothing touched is collapsed to one line "Unchanged" that expands to the text. A first version says "This is the first version: nothing to compare with." and shows the sections as today; identical content says "Nothing changed: this version matches <current version>."; the current version itself shows no diff. The full content below is unchanged; "People keep using <current version> until you approve this one."; **Approve** sends the `content_sha256` the page showed (409 reloads the review and says the version changed), **Reject** asks to confirm. **Organization › Agents › Templates** (owners and admins; `?tab=templates`) says on top "Workspace members can create agents from these templates. Turning one off hides it; agents already made from it keep working." and lists every offered template with its summary and a switch **Offered in <org>**; a member reads the same sentence with who changes it, and the instance's kill switch (the org routes answer 404 `templates_disabled`) reads "Agent templates are turned off on this instance."
 (phase 5, P5-REFINE-18, second part) **Organization presets**: `OrgPolicyPresets` (`components/policy/org-policy-presets.tsx`) shows the same three cards on **organization AI models** (key posture, outside agents) and **organization Internet access** (posture, browser connections). Choosing one writes the organization's governance document (one PUT); a card looser than what the instance admin set is disabled with "Set by the instance admin". The checklist carries one line under its five rows, "What agents may do · Open · Change" (not counted), linking to the card (`/admin/internet-access#presets`).
 (phase 5, P5-REFINE-18, second part) **Errors and saving in words**: a refused save puts each message under its field in the field's own unit ("Enter 5 minutes or more.", "Row 1: that isn't a website name. Try docs.example.org.", "That isn't a valid address range. Use a form like 10.0.0.0/24."), scrolls to the first bad field, and lists the config and environment names only under **Technical details** (`fieldErrorWords`, `technicalNames` in `lib/settings-words.ts`); a private-address refusal says "Aurora can't reach private addresses. Ask whoever installed Aurora to allow it." The saved sentence names what changed ("Saved. New agents use these defaults." on Agent defaults).
 (phase 5, P5-REFINE-18, second part) **Chat platforms** lead with the platforms: Mattermost "Available" (Add, or Added with Manage), Slack and Microsoft Teams "Not available yet" (`lib/chat-platforms.ts`); connector hosts, tokens and replicas sit in one closed **Advanced** fold on the same page. **App review** opens on the tile, "App package, version", Approve and "What this app does" (up to three sentences from the manifest, `lib/app-summary.ts`); hooks, egress, host claims, the digest and `{instance}` are in a closed **Technical details** (the **For agents** section stays visible, P5-APPSKILL-3). **Add AI endpoint** is two steps, **Connect and test** (Name, Address, Test connection with its result beside it, "Skip the test", Advanced options) then **Models and roles**; editing shows both on one page. **Audit log** (Administration) reads as stacked sentences ("Alice changed the web terminal settings" / "20 Nov, 14:20 · Instance settings") and hides the system's install events behind **Show system events** with the count of hidden rows (client side, from the loaded pages). **Health** says only what a real call proved, by display name ("Company AI gateway answered 2 min ago", "has not been asked yet", "did not answer at 14:02"), and lists the web terminal when it is off ("Off. People see “not available” on their agent's Computer tab." with **Turn on**); the terminal switch says "Off: people see that the terminal isn't available" beside it, neutral. **Users** show the display name, "alice · Instance admin", a **Manage** button and, when no one has any, "Roles from sign-in: none". The checklist's **Try it** comes from the server (`try_it`): it ticks itself, is not offered without an AI key ("Comes after the AI key"), and **Open chat** goes to the agent's chat with "Hello Daneel! What can you help me with?" typed and not sent; after adding the key the row says "Given to Daneel and 1 other agent already in Acme." The add-key dialog names its select **Provider**.
@@ -2322,8 +2648,9 @@ seen" warning, and a warning when live replicas present **different** host keys 
 host-key rotation: clients will see a host-key mismatch).
 (phase 4, P4-ONB-1, D-140) **Sign-up & placement** (`04 §New-user placement`): sign-up
 mode shown read-only (config); placement mode; default org (pick or create); shared
-workspaces with roles; personal workspace on/off, role, name template with a live
-preview for the admin's own token and for a typed sample ("bobj" → workspace `bobj`);
+workspaces with roles; personal workspace on/off and name template with a live
+preview for the admin's own token and for a typed sample ("bobj" → workspace `bobj`;
+FIX-235, D-480: no role choice — people own their personal workspace);
 starter grants (org LLM keys, secrets, connections); the list of personal orgs from
 before. One form built from the shared field, segmented and notice primitives; a warning
 while per-user organizations are active; the shared-workspace and credential pickers list
@@ -2427,7 +2754,7 @@ which wraps it with the id given.
 | Id | Control | Altitude | Now / Later |
 |---|---|---|---|
 | `chat` | Chat, Approvals, Overview, Give an app, an account's access choice, Files, the agent's summary and timeline | Use | no wrapper |
-| `rail.skills`, `rail.apps`, `rail.internet`, `rail.activity`, `rail.people`, `rail.settings` | rail topics other than Overview, Agents, Approvals | Set up | Now (`visibleTopics`) |
+| `rail.skills`, `rail.apps`, `rail.internet`, `rail.activity`, `rail.people`, `rail.settings` | rail topics other than Overview, Agents, Approvals | Set up (D-506(b): `rail.skills` is Use for the workspace's owners; the organization's Skills is listed to its owners and admins at every altitude) | Now (`visibleTopics`) |
 | `rail.platform` | Administration topics | Expert (default for instance admins) | Now (no hiding; marks the rule) |
 | `agent.instructions` | Name, Instructions, Model | Use | no wrapper |
 | `agent.memory`, `agent.skills` | Memory, Skills pages | Use (P5-REFINE-12 #8; no row, no wrapper) | no wrapper |
@@ -2471,11 +2798,14 @@ controls**, except the *nouns* in the palette. Each verb and each key does what 
 
 **Command palette (⌘K / Ctrl K).** One dialog (`components/palette/command-palette.tsx`, mounted once in the app shell),
 opened with `⌘K` (macOS) or `Ctrl K`, and from **Search · ⌘K** in the rail's footer. Top-anchored, a search field
-(`role="combobox"`), a `role="listbox"` of results under group headings (Actions, Workspaces, Organizations, Agents,
+(`role="combobox"`), a `role="listbox"` of results under group headings (Actions, Workspaces, Places, Agents,
 Pages, Agent pages, Account), arrow keys, Enter to choose, Escape to close, a hint line, full width at 390 px. Matching is
 case-insensitive, by whole-label start, word start or substring; ties go by recency (`readRecent`, the switcher's list).
 No match: "Nothing matches “text”."; a skeleton row while the session loads.
-- **Nouns, for everyone:** workspaces and organizations (the switcher's index, D-389), the agents of the current
+- **Nouns, for everyone:** the places the picker lists (P5-NAV-3, D-508(f)): every workspace by name (as the person
+  reads it, found by its stored name too; with an emergency reader's while their grant is open) and, under
+  **Places**, **Manage <org>** for those who may open it (never a member) and **Administration** for instance admins;
+  then the agents of the current
   workspace, the topics the viewer's `visibleTopics` lists, the open agent's pages the navigation lists, and the person's
   account pages.
 - **Verbs, altitude Expert (`palette.verbs`):** *New chat with <Agent>*, *Give <Agent> an app* (goes to Apps & access),
@@ -2531,6 +2861,7 @@ documents and duplicate keys); no dependency was added. **A purpose template *is
 <handle>/
   agent.yaml                 format, name, purpose?, model (default or a name), may_message_first
   instructions.md            the instructions text
+  avatar.png                 the agent's avatar, when it has one (`avatar.jpg` and `avatar.webp` are read too; at most one, 512 KiB)
   memory/<key>.md            front matter `key`, `updated`, `locked?` (`true` only when locked); then the text
   skills/<name>/SKILL.md     front matter `name`, `use-it-when`; then the body
   automations/<name>.yaml    a schedule or a webhook
@@ -2559,6 +2890,13 @@ enabled: true
 
 A pending one-time schedule has `cadence: { preset: once, run_at: "2026-12-01T09:00" }` instead of `cron` (the local time, read in `time_zone`).
 
+**The avatar** (owner 2026-11-24) is read with `GET /v1/agents/{agent}/avatar` (the stored 256×256 PNG) and written as
+`avatar.png`; an agent without one writes no file, and one that cannot be read is left out with a line in the dialog. Save as
+template carries it too, so a saved template starts with its agent's face (C-1141 already allows one avatar file). **Import**
+lists **Avatar** in the checklist and sets it with `PUT /v1/agents/{agent}/avatar` (the server re-encodes it; a file it cannot
+decode is one failed line in the report). It is ticked by default only when the agent has no avatar; when it has one, the
+checkbox is unticked and says it replaces the avatar the agent has now.
+
 Never in an export: ids, secrets, webhook addresses, accounts, channels, conversations, the AI key. A skill's other files
 are written beside its `SKILL.md` as stored (read one by one with `GET /v1/skills/{id}/files/{path}`, C-1099; the list is the
 `files` of the skill). A **pending one-time schedule** is exported as `cadence: { preset: once, run_at: "2026-12-01T09:00" }`
@@ -2573,6 +2911,20 @@ locked count is shown when any memory is locked, P6-MEMLOCK C-1150) and **Keep m
 importer; any other value refuses the file, naming it); schedules and webhooks are created **paused** (a webhook with a new
 signing secret shown once in `SecretOnce`; its address is on the card, *Rotate URL*); a failure is listed and the rest go on.
 Import never changes access, accounts or the AI key.
+
+**Save as template (C-1118).** The third button of the same section, **Save as template…**, opens the publisher's dialog:
+template name, id (it follows the name until edited; it is also the zip's root directory), version (1.0.0) and summary,
+the **What it's for** README from an outline whose placeholder lines must be replaced (with a Markdown preview) and one
+row per app the agent reaches — from the accounts list read for this agent (C-917: read, ask or act; a `custom` choice
+carries the tool lists of the agent's grant, C-504) — each with **Required** and **Why it's needed**. A checklist says
+what the file carries; memories are unticked by default (they can hold what the agent learned about people), library
+skills (C-1142) go in as references to their library, never copies, and the helper files are kept byte for byte with
+their executable bit (C-1143). One-time schedules, organization and workspace skills and library skills that could not
+be read are listed as left out. **Save** refuses one problem per sentence (the placeholder lines left in, the limits of
+C-1141, a placeholder in the instructions or a skill, a helper that is not text) and downloads
+`<id>-<version>.zip`, built in the browser by `lib/export/agent-template.ts` (the export's files with `template.yaml`
+added, rooted at `<id>/`; the same content the Rust reader parses — a golden fixture of a web-saved zip is read by
+`crates/aurora-template/tests/web_saved.rs`). It publishes nothing; the next steps are docs/25 §Save as template.
 
 **Copy as curl (`copy.curl`, Expert).** A webhook row's **Copy as curl** copies the command the *How to call it* panel shows
 for its verification (signed: the `X-Signature: sha256=<hex>` recipe; password: the header; none: a plain POST), built by the
@@ -2601,27 +2953,207 @@ posture forbids it; when the instance has no hosted agents the dialog says so an
 template's first message in the composer as a `?draft=` (C-1035), not sent. A BYO agent opens on Connect after its
 token has been copied.
 
+**More templates… (phase 6, P6-TPL-4 B1, C-1116).** The Start from row gains **More templates…** when the workspace
+has at least one available template. The gallery "More templates" shows a card per template — name and summary, the
+version, what it runs on its own ("Schedule Morning triage", "Webhook Alerts, created paused") and, when a need is not
+met, "Needs <app>, which isn't available here.", "Needs the skill library for the <skill> skill." or "Needs your
+organization's <name> skill." — and a card that is not ready cannot be used. Choosing a card opens its details first
+(D-458): **About this template** (the README rendered as C-1116, inert data), what it needs, what it runs on its own,
+helper files by name and the version; **Use this template** opens the four-step page
+`/o/<org>/w/<ws>/agents/new/<template_id>`, **Back** returns to the gallery. The page keeps the fold **About this
+template** above the steps: **About** (name, optional handle, the template's inputs), **Accounts** (per entry the why;
+an existing account, or **Connect a new account** through the connect journey without the Agent and Access steps — the
+access is chosen here; optional entries offer **Skip <app>**), **Automations** (each schedule with its cadence in the
+workspace's zone and a switch; webhooks "Created paused.") and **Review** (what <Agent> can do, C-986; instructions,
+skills, helper files and memories as inert data in folds; **Skills from libraries** at their commit, optional ones with
+**Add <skill>**, unavailable optional ones "Not added: needs the <skill> skill, which isn't available here.").
+**Create** sends C-1111: a 409 `template_version_changed` reopens the plan with "This template was updated. Check the
+changes, then create.", 422 field errors jump to the step they belong to; each new webhook's secret is shown once, then
+the toast "<Agent> is ready" opens the new agent's chat.
+
+(FIX-251, D-488(a)) When a new version of a template is approved, the people who can apply an update
+to an agent made from it are told: the workspace's attention feed carries the notice ("<Template>
+<version> is available for N agents in <Workspace>", informational, counted under the agents topic)
+while the offer stands and at least one agent is behind, its **Review updates** action opens the
+Agents page filtered `?needs_update=1&review=1`, and e-mail and Web Push (which carry the same
+address) follow the person's notice preferences like for the other notices. The filtered Agents page
+shows a banner with the count and **Review updates**; each agent card carries the **Update
+available** mark. **Review updates** walks the agents that are behind, one
+review at a time, each offer read fresh from the agent's own template status; an agent whose offer is
+gone by the time it is read is skipped, and the last close returns to the unfiltered page.
+(D-520) With `review=1` the page starts that walkthrough by itself, once, as if the button had been
+pressed, when at least one agent is behind, and drops `review=1` from the address (replacing the
+history entry), so a reload or Back does not start it again; with none behind the banner says "No
+agents need an update.". An emergency reader never gets the walkthrough.
+
+(D-520) **Updates where people are.** In the chat of an agent that is behind, wherever the composer or
+the "no AI model" bar appears (never in an archived or read-only conversation, under emergency read
+access or for a BYO agent), one line sits above it, in the style and place of the accounts banner:
+"**<Template> <version>** is available for <Agent>. <Agent> keeps working as it is until you apply
+it." with **Review changes** and **Not now**; on a phone the buttons wrap to their own row. **Not
+now** hides the line for this agent and version for this viewer only (`localStorage`,
+`aurora.templateUpdate.notNow.<agent id>` = the version; blocked storage keeps it hidden while the
+thread is open); a newer version shows it again, and **Skip this version** in the dialog stays the
+shared, server-side choice. The agent page header's **Update available** is a button (named "Update
+available: review the update for <Agent>", the visible words first, WCAG 2.5.3; 44 px on touch). The line's **Review changes** and the header's button open one
+agent's review over the current page (`ReviewAgentUpdate`): it reads the offer fresh, showing a
+small "Review changes" dialog with "Reading <Agent>'s update…" and **Close**, then the dialog below;
+an offer gone by then says "<Agent> is up to date.". After a 409 `template_version_changed` it reads
+again and reopens the dialog on the fresh offer, its ticks and choices reset, with "This template
+was updated. Check the changes, then apply.".
+
+The agent's **Template section** (C-1117) sits on Settings › Manage, above Export and import, and is shown only for
+agents made from a template or holding helper files. It says "Made from <template> <version>" and lists the helper
+files ("2 helper files in .aurora/helpers"): **View** opens a dialog with one fold per file — path, size, Executable,
+the text as plain text — and **Remove** takes one file or all of them, each with a confirm that says a template update
+offering them again brings them back. When a newer version is offered, the section says "Version <v> is available.
+<Agent> keeps working as it is until you apply it." and **Review changes** opens the dialog (size `3xl`, 80 rem, D-520): the new version's
+**About this template** (its README, rendered as C-1116, in a fold), then each part with its state in words and a full
+diff, the checkboxes (ticked for `unchanged_here`, `new` and a clean merge, unticked otherwise; an unreachable new
+library skill gets the "Needs the skill library <repo>" sentence and no checkbox), the inputs needed, and the apps
+added with **Give access** links to the Access tab's journey. The offer lists only instructions, skills, helper files
+and skills from libraries: the newer version's memories, schedules and webhooks are used only when an agent is created
+and are never offered to an existing agent (what it already has stays as it is), and the dialog says so ("Memories are
+never changed by an update."). (FIX-251, D-488(b)) A part the person edited is no longer all-or-nothing: where the
+starting text is stored it is offered as a three-way merge. A part with no merge says why in the server's words (the
+starting text is not stored, or "This file is too large to merge automatically…") and keeps the all-or-nothing choice,
+unticked. A **merged** part is ticked by default and shown diffed
+against what the agent has now — the person's edit stays, the new version's change is applied around it. A **conflict**
+part is unticked and lists each conflict hunk with both sides diffed and a choice per hunk — **Keep mine**, **Take the
+new one**, or **Edit your own text** (a size-capped editor with a live diff against the agent's text); Apply waits
+while a taken conflict part still has an unresolved hunk ("Every change still waiting needs a choice…"), since the
+server would refuse it. The proposed texts are rendered with the agent's
+current name, so renaming <Agent> makes a part that says `{agent.name}` show as changed on the next offer — the diff
+then shows only the name swap — until an apply re-records it with the new name. **Apply** sends exactly the ticked
+parts bound to the shown hash (C-1112) — a merged or conflict part echoes the merge's hash, a conflict part one
+resolution per hunk in the offer's order;
+a 409 `template_version_changed` closes the dialog, reads the offer again and the section says "This template was
+updated. Check the changes, then apply." **Skip this version** applies with no parts: the provenance moves, nothing
+else changes. **Stop following this template** (with a confirm) forgets the provenance — the helper files and the
+skills from libraries stay. Everything the template brings is inert text (SEC-146).
+
 **Instructions.** The picture is a visible **Change picture** button with a real **Remove** and the hint "PNG, JPG
 or WebP, up to 512 KiB. Shown round." (the API's true limit). Models show display names only. **Advanced** (Expert)
 opens with "Advanced is for admins and power users. Most people never need it." and names the roles **Strongest
 model · Everyday model · Fastest model**, each defaulting to "Same as the default"; the harness is "Agent program".
 One save bar; "Saved" for two seconds.
 
-**Memory.** One box: "What should <Agent> remember?", an optional Title, Save, Cancel. The key is made by Aurora
-(`lib/memory-key.ts`): from the title, else the first six words; kebab-case ASCII, at most 64 characters, `note`
-when nothing is left, unique by a numeric suffix, one retry on a 409. Lists show the title (else the first line,
-60 characters) and a preview, never the key; the key is in Technical details at Expert (`memory.key`).
-(P6-MEMLOCK, C-1150) A locked memory shows the lock icon and a **Locked** badge after its title. The editor has a
-switch **Locked** above Save with the help "<Agent> can read this memory but can't change or delete it. You can still
-edit it."; it saves on its own (`setMemoryLocked`), independently of Save, with the toast "Locked" or "Unlocked", and
-under it "Locked by <name> on <date>" ("Locked on <date>" without the locker). The new-memory form has a checkbox
-**Lock it**, unticked by default, with the same help. A lock is not a revision: the history is unchanged.
+**Memory** (P5-MEMORY-2, D-496, D-497; mockups `docs/design/skills-memory/after/mem-1..3, mem-6`;
+`components/memory`). A list and, beside it, the chosen memory (`ListDetail`); **New memory** sits at the right of the
+page heading ("New" on a phone). There is no language banner (the language is set in the workspace's Settings ›
+General) and no "Select a memory" column: the first memory of the sorted list is open on arrival. With no memory at all
+the page is one empty state.
+- **List:** the search field; the chips **All n · By you n · By <Agent> n · Locked n** ("By you" is what the signed-in
+  person added, also through their own API key); **Sorted by** Recently changed (default) or Name. A row is the title
+  (else the first line of the text, 60 characters), the description or *No description*, the source line, a lock icon
+  when locked and a dot while it has unsaved changes. Source lines (from `added_by` and `created_at`): "Added by you ·
+  2 days ago", "Added by <Person> · …", "Added through <key name> · …" (another person's API key), "Learned by <Agent>
+  in “<conversation>” · today", "From the template <name> · …", "Added · …" (unknown). A conversation without a
+  reference or a title is "in a conversation"; a conversation is never linked or guessed. How long ago is `formatAge`.
+- **Reading view:** title, description, the **Key** chip (`CopyChip`); **Edit**, **Lock** / **Unlock** (toast) and
+  **…** (History, Delete with a confirmation); the text rendered with `Markdown` (checklists as ticked boxes); the meta
+  line "Added by <name> on <date> · Changed once|twice|n times · <Agent> last used it in “<conversation>” <when>" or
+  "<Agent> hasn't used it yet", then "Locked by <name> on <date>" when locked. The key is nowhere in the list, and
+  there is no Technical details fold. An untitled memory has no visible heading (its name is the text's first line,
+  shown just below; the heading stays for screen readers).
+- **Edit and new** are one form in the same column: **Title**; on an existing memory the Key chip with "<Agent> finds
+  the memory by this name. It can't be changed."; on a new one a **Key** field filled from the title (else the first
+  words) with "Made from the title" until the person edits it, checked as the server checks it, and "<Agent> finds the
+  memory by this name. Change it now if you like: lowercase words joined by dashes. It can't be changed after saving."
+  A made key that exists moves to the next suffix once; a typed one says "A memory with this key already exists" on
+  the field. **Description** (placeholder "One line: when should <Agent> use this?", hint "<Agent> sees the title and
+  this line first and opens the memory only when it fits."); **What should <Agent> remember?** in `MarkdownEditor`;
+  "476 of 100,000 characters" with a thin meter; the **Locked** switch ("<Agent> can read this memory but can't change
+  or delete it. You can still edit it."), which on an existing memory saves on its own (`setMemoryLocked`, C-1150; a
+  lock is not a revision) with "Locked by …" under it, and on a new one goes with the create; the `SaveBar` ("Unsaved
+  changes", for a new memory "New memory · not saved yet"; an unchanged existing memory has **Done** instead). Leaving
+  with unsaved changes (another memory, New memory, the way back, the settings pages, the browser) asks **Leave without
+  saving?**, as the Files editor does.
+- **Search** (debounced 250 ms): "1 memory matches “q”" / "n memories match “q”" / "No memories match “q”" with
+  **Clear**; rows show the server's plain-text snippet and title marked from `highlights` and `title_highlights`
+  (`HighlightedText`, never HTML). The first result is open with "Match 1 of n" (and "in the text, from the top:
+  “<first line> …”"), its words marked and the first matching line set off and scrolled into view. Clear brings back
+  the list and the memory that was open. With no result no memory is shown.
+- **Deep link** (C-1177): `?tab=memory&memory=<key>` opens that memory (`&history=1` its history); choosing a row
+  writes it with `replace`; leaving the page drops both.
+- **Narrow screens** (below 1024 px, M-9, D-507): the list is one screen; a row opens the memory on its own screen:
+  "‹ Memory", **Edit** and **…** (Delete) at the top, **Lock** and **History** at the bottom; the second row of tabs and
+  the page's title row step aside there. Edit opens the form full width.
+- **Emergency reader:** the list and the reading view only: no search, no actions, no history, no form.
 
-**Skills.** Name, "Use it when…" (the API's one-line `description`), Instructions (the `body`), "On for <Agent>",
-Save and Delete. The folder name is made by Aurora (`lib/skill-name.ts`: kebab-case, at most 64 characters, `aurora-`
-prefixed names become `my-aurora-…`, unique by suffix, one retry on a 409). **Advanced: files and scripts** (Expert,
-`skill.files`) holds the folder name, the files, Executable and the precedence rule. The form is shared with the
-workspace and organization pages.
+**Memory › History** (P5-MEMORY-3, D-497(d), C-1170; mockup mem-4; `memory-history.tsx`). **…** › History (on a narrow
+screen the **History** button) replaces the reading view, with "‹ Back to the memory" (on a narrow screen it is its own
+screen); `&history=1` deep-links to it. "History", then "<memory> · n versions" (the versions kept, at most 50).
+- **Versions**, newest first, the selected one highlighted (the newest on opening): an initial, **<name>** and what
+  they did ("created it" for version 1, "restored version n", else "changed it"), the time (`When`), **Current** on the
+  newest, and where: "through an API key", "in “<conversation>”" (or "in a conversation"), "from the template <name>
+  <version>", "its text was removed". The name is the person (also behind a key or a template), else the agent, the
+  key or the template; never an e-mail address, and nothing is linked.
+- **What changed:** "Compared with the version before (<name>, <when>)" ("The first version" for version 1, compared
+  with nothing), the shared `DiffView` of the two texts, and "+n added · −n removed in this version". When either side
+  was removed: "This version's text was removed". When the oldest kept version is not version 1 it has nothing to be
+  compared with, and says so.
+- **Restore this version** (not on the current one, nor on a removed one) does not ask: it restores, returns to the
+  memory and shows the toast "Restored version n" with **Undo**, which restores the version that was current.
+- **…** › **Remove this version's text…** asks first ("Remove the text of version n?" → **Remove text**; it can't be
+  undone). On the current version the item is disabled and says "The current version can't be removed: change the
+  memory first."; a removed version has no **…**.
+
+**Skills** (P5-SKILLS-3; D-496, D-498, D-499, D-505, D-506, C-1173..C-1175; mockups skill-1..4 and the list of
+skill-6 in `docs/design/skills-memory/`). One list and one panel (`components/skills/skills-list.tsx`) serve the
+agent's, the workspace's and the organization's pages.
+
+- **Names and words.** A skill is called by its title, else its folder name made readable (dashes to spaces, first
+  letter capitalized, a one-word name as written: "Internal comms", "pdf"); the folder name shows only in the editor.
+  A list shows the description as a sentence with its first letter capitalized, never behind a label. The panel's line
+  completes "Use it to …" for a skill written in Aurora (a description that is a sentence of its own, and any library
+  or app text, stays as written). The words are **Turn off for <name>** (the switch's accessible name, with the
+  skill's name), **Remove from <Agent | this workspace | Org>…** and **Stop updates and edit**, the last two only in
+  the "…" menu.
+- **The list.** Search (name, folder, description); chips with counts (agent: All · <Agent>’s own · From the workspace
+  · From <Org> · Off; workspace and organization: All · Written here · From libraries · Off); columns **Skill · Source
+  · For <Agent | workspace | Org>**, sorted by name, a row stacked where the list is narrower than 36 rem. One source
+  chip per row (<Agent> · Workspace · <Org> · Workspace · Library · <Org> · Library · Library · <label> · App; on the
+  level pages Written here or Library · <label>), an **Update available** mark on a library skill whose waiting update
+  the viewer may decide (the notice above the list counts exactly those rows of the page), a description of at most
+  two lines (the panel has all of it), and on the level pages "Used by n agents". The agent's rows are its effective set plus what is off; a skill another
+  level's skill of the same name replaces has no row: the winner says "<Agent>’s version replaces the workspace’s ·
+  **Compare**" (a dialog with the `DiffView` of the two). The switch of an inherited skill is the per-agent off
+  (C-1174), of the agent's own skill (and on the level pages) the skill's own; what its owners switched off is off and
+  disabled with the reason; an app's skill reads **On** with no switch (D-455). Under the list, the sentence naming the
+  one replacement there is and the link **How skills combine**.
+- **The panel.** Choosing a row opens the skill beside the list (`?skill=<id>`; below the `ListDetail` cut-off, 1024 px
+  on the agent's page and 1100 px on the level pages, its own screen with
+  **‹ Skills**; choosing it again closes it): name, source, switch, the "Use it to …" line, **Edit** (only where the
+  skill can be edited here), **Try it in chat** (agent page, a skill that applies: the chat with the draft "Use the
+  “<name>” skill to "), "…" (**Duplicate as <Agent>’s own** for an inherited skill or an app skill without files,
+  **Stop updates and edit** for a library skill, **Remove from …**); **Instructions** rendered with `Markdown`;
+  **Files · n** as a tree, each opening in a read-only code view (C-1099; an app skill's other files have no route and
+  are listed only); the usage line (C-1175): "Used n times this week · last in “<conversation>”" ("in a conversation"
+  when the server names none), "Not used yet"; for an inherited skill "Used by n agents in <Org> · <Agent> used it n
+  times this week"; on the level pages "Used by n agents". A workspace skill also names the agents whose own skill
+  overrides it.
+- **Read-only.** What cannot be changed here has no field and no Save: a lock line, by the skill's own tier ("Managed
+  by <Org>’s admins. You can turn it off for <Agent>." · "Managed by the workspace’s owners. …" · "Comes with the
+  <App> app." · "From <library> · pinned to <sha7>. Changes come from the library, not from here."). A waiting library
+  update shows **Update available** with what changed and **Review update**, only to people who may decide it.
+- **The editor.** In the panel: **Name** (the title) with "Folder: <slug>" small under it (made by Aurora from the
+  name: kebab-case, at most 64 characters, `aurora-` names become `my-aurora-…`, unique by suffix, one retry on a 409;
+  fixed after the first save), "When should <Agent> use it?" ("agents" on the level pages) with "Finish “Use it to …”.
+  Example: *write the Friday status report from Jira and GitHub*.", **Instructions** in `ui/markdown-editor.tsx` with
+  "Markdown · n of 48,000 characters", the files folded to one line ("Files · n  SKILL.md, …  **Add file**"), and the
+  shared `SaveBar`; leaving with unsaved changes asks first. Opened, each file is read and edited in place (a text edit
+  is saved with the form; a file that isn't text offers **Replace**), **Delete** asks first. **Add file** is a dialog:
+  File name ("Relative to the skill’s folder."; the server's rules: `[A-Za-z0-9._/-]`, at most 4 levels and 200
+  characters, no `SKILL.md`, at most 50 files; an existing name replaces that file), Content ("Paste the file here, or
+  upload one"), **Executable**. Adding and deleting a file of a skill that exists is written at once; a new skill's
+  files are written when it is saved.
+- **Add skill** (the header, for who may write there): **Write a new skill**, **Add from a library** (the library
+  browser; only with an active library), **Upload a skill folder** (pick a folder with a `SKILL.md`; the dialog shows
+  the name, folder, files and size, or per file what stops it, before anything is written; a file starting with `#!` is
+  made executable, because a browser cannot tell). A skill with files is created switched off and switched on once all
+  are there; if a file is refused it is removed again.
+- An emergency reader sees the agent's own skills only, with nothing to change.
 
 **Tests.** A run is "Test run, <date>" with "Started by …"; tiles Pass rate · Passed · Failed · Couldn't be
 checked; Refused writes under Details; the configuration hash in Technical details. A result row says `Matches 42`
@@ -2836,7 +3368,11 @@ list of the earlier draft.
   line: "Daneel thinks with claude-sonnet through this key."
 - **Add** has two entries: **Connect an app or website** (the journey, §3) and **Add an AI key**. On an
   agent's Access tab the button is **Give <Agent> an app** (the same journey), with **Add an AI key** in
-  its menu.
+  its menu. On an agent's page, when the organization or the workspace holds a key the agent does not
+  have yet, **Add an AI key** opens on a first choice: **Use a key you already have** (the list, the
+  starter marked, a key that cannot be used disabled with its reason in plain words; picking one and
+  **Give <Agent> this key** grants it and closes with the toast) or **Add a new key** (today's service
+  choice and key fields, unchanged); with no such key it opens straight on today's flow (FIX-249, C-1168).
 - **Giving access.** Every picker that asks "which agents" preselects the agent whose page opened it,
   otherwise the only agent the person may choose when there is exactly one, otherwise none. The button
   names the result: **Give Daneel access**. When agents of more than one workspace are listed, each row
@@ -3169,7 +3705,7 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   workspace** asks for the visible name.
 - **Apps** keeps its grid of square cards with **Search apps** and the groups **Connected**, **Ready to connect**, **Needs an
   admin first** (A to Z; empty groups not drawn); the line for an app that needs an admin is "An admin sets up <what>
-  once" (a role, never a name). **Skills** opens with what a skill is and keeps the precedence in the closed **How skills
+  once" (a role, never a name). **Skills** opens with "Skills every agent in <Workspace> can use" (D-506, P5-SKILLS-2) and keeps the precedence in the closed **How skills
   combine** fold (the shared `Fold` primitive, `components/ui/fold.tsx`). **Approvals** shows "Nothing is waiting for you."
   once and, below it, a closed fold **What an approval looks like** holding the example card (built from the real question,
   never counted or sent; each answer explains itself; never amber, D-441), only while nothing is waiting.
@@ -3245,6 +3781,8 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   | `app_request` | "Bob Builder wants Jira" ("… and Carol Member want …", "…, Carol Member and 2 others want …") | by need, naming the **role**: "Needs a sign-in app for Jira that only an organization admin can register.", "Needs a Jira server that only an organization admin can register.", "Needs set-up that only an organization admin can do.", "Jira is switched off for the organization; only an organization admin can switch it on." ("an instance admin" at Administration) | **Set up** |
   | `chat_platform_request` | "Carol Member wants a chat platform" | "Your organization has no chat platform connected." | **Connect a chat platform** (a row may say **Connect**) |
   | `ai_key_request` | "… wants an AI key" | "Your organization has no AI key its agents can use." | **Add an AI key** |
+  | `library_update` (C-1179) | "<Library> has an update to review" / "… has 3 updates to review" | "Shared with every workspace in <Organization>." | **Review** |
+  | `org_account_broken` (C-1179) | "The <Account> account for <Organization> stopped working" / "… needs someone to sign in again" | the reason, then "Workspaces that use it stop until it is fixed." (an expired sign-in: "… renewed.") | **Sign in again** / **Fix** |
   | `approval` | "<Agent> is waiting for your approval" | "It wants to use <App>." / "It wants to reach <host>." | **Review** |
   | `access_request` | "<Agent> asks for <App>" / "… for a token for <host>" | "Give it access from the agent's Apps & access tab." | **Review** |
   | `broken_account` | "<Account>: the sign-in expired" / "<Account> stopped working" | the reason; for people who cannot fix it, "Ask a workspace owner." / "Ask an organization admin." | **Sign in again** / **Fix**, or none |
@@ -3358,6 +3896,138 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   change them). The instance's `outgoing_webhooks` section is on Apps & accounts › Advanced, through the generic
   section form.
 
+### 13. Emergency read access: dialog, emergency mode, banners and history (FIX-236, D-478, C-1164, C-1165)
+
+- **Opening it.** On the manage page (`/o/<org>/workspaces/<ws>`, FIX-235), for organization owners only, the danger
+  button **"Open emergency read access"** (`emergency-open`). The dialog is the confirmation ladder's steps, not a
+  wizard of its own:
+  1. **The form:** a textarea "Why do you need to read this workspace?" (10–500 characters, counted inline) and a
+     duration select (1, 2, 4 (default), 8 or 24 hours). Server errors surface here.
+  2. **The danger confirm** ("Back" keeps the reason): "Everyone in <Workspace> and the organization's other owners
+     will be told, with your reason. Everything you open is recorded. You can read, not act."
+  On success the owner lands in the workspace in emergency mode. A 409 (one active per workspace and person, or the
+  owner already holds own access) shows as an alert in both steps.
+- **Emergency mode.** While `emergency_reader` is true the workspace shell is read-only, from the existing read-only
+  owner view's pieces: Chat (every conversation, direct ones included, with no composer, no Stop, no "…" menu and a
+  notice instead of the composer), Activity, each agent's Settings (inputs disabled, no save bar, no avatar change),
+  Memory (read-only view), Automations and Skills (lists and reads), People (no Add people). The side navigation
+  stays on the read-only topics; Terminal, Files, Computer, previews, Apps & access and approvals are not offered.
+  Availability badges show the emergency state; Status and AnswerFix are hidden.
+- **Nothing the grant doesn't cover is asked for** (FIX-277). One predicate, `isEmergencyReader` (`lib/emergency.ts`),
+  and no page of a reader's sends a request the server would refuse:
+  - **Overview:** the agents (no **New agent**, **Chat** or summaries) and the recent activity. No Needs you, Getting
+    started or account names; the description is "The workspace's agents and what they did recently."
+  - **An agent's header:** no state line, attention chip or Update available mark.
+  - **Chat:** no direct chat is created; the reader picks a conversation. A held approval shows what the conversation
+    says; a failed start has no **Retry now**.
+  - **Instructions:** the model list and readiness aren't loaded.
+  - **Automations:** schedules with **Runs** and webhooks with **Deliveries**. No **New automation**, row actions, bulk
+    selection or Chats (the old Channels address shows the whole list).
+  - **Any other page** under `/o/<org>/w/<ws>` (Settings, Apps & accounts, Internet access, Approvals, Welcome, a new
+    agent from a template, the terminal, and any page added later) doesn't mount. It says "Emergency read access
+    doesn't cover this page." with **Read the workspace's agents** (`emergency-not-covered`). The covered set is
+    `emergencyCovers`, from the same topic list as the navigation.
+- **The reader's banner** (`emergency-reader-banner`), on every page: "Emergency read access until <time>. Everything
+  you open is recorded, and this workspace's people have been told." with **"End now"** (`emergency-end-now`). Ending
+  is idempotent; the banner goes when the workspace refetches.
+- **The people's banner** (`emergency-people-banner`), on every page of the workspace while `audience.emergency` is
+  set: "<Name>, an organization owner, has emergency read access to this workspace until <time>. Reason: <reason>."
+  After it ends (the row stays 7 days): "…had emergency read access from <time> to <time>." Dismissible per person
+  (local storage, try/catch; `emergency-banner-dismiss`).
+- **The chat line** (D-479): `lib/chat/audience.ts` appends, in every branch while it is active: "<Name>, an
+  organization owner, can read this workspace's conversations until <time> (emergency access)."
+- **History.** An "Emergency access" section on the workspace's People page and under the organization's audit topic:
+  who, reason, from–to, and a badge — "Until <time>" while active, or the ending ("Ended", "Expired", "Access
+  lost"). The rows are metadata only; they never carry conversation content.
+
+### 14. An agent's own GitLab or Jira account (phase 6, P6-PING-4, D-493..D-495, D-519, C-1182..C-1187)
+
+Issue trackers are chat platforms whose spaces anyone can write in (`13 §5.13`): a person tags the agent's own account
+and the agent answers there. Every screen below follows §Visual design (tokens, shared primitives, both themes, 390 px)
+and this section's vocabulary: the agent's **account** on GitLab, the **token**, the **server**.
+
+- **Adding the server (organization owners and admins).** On **Chat platforms** (`/o/<org>/chat-platforms`), GitLab and
+  Jira Data Center are rows like Mattermost once an instance admin added their connectors. **Connect** opens the
+  existing stepper with these steps: (1) **Server**: "Your GitLab server" (`server_url`, with the base path, for
+  example `https://its.example.org/jira`) → **Check** (the probe; "Reached GitLab at gitlab.example.org."); (2)
+  **People**: the switch **Recognise people by their sign-in username** (`sso_username_autolink`) with the identity
+  provider select (shown only when the instance has more than one), the switch's help text "Safe only when every
+  account on <platform> is created by single sign-on.", and under it, always visible, the warning "Only
+  turn this on if every account on <server> comes from your sign-in service. Someone who creates a local account with
+  a colleague's username could then give that colleague's agents work in their name." With it off, the step says
+  "Without it, nobody's tags reach an agent until an admin links their account (Linked chat accounts)."
+  (D-519(e)) The same switch, provider select, help text and warning are on **every** chat platform's integration
+  settings, Mattermost included, where it stays opt-in (there the "without it" line reads "Without it, people link their account the first time they
+  write to an agent."); (3)
+  **Polling and renewal** (collapsed, `advanced`): how often to check (30 s), renew tokens this many days before they
+  expire (30), new tokens last (365 days), and the optional webhook's note ("Optional: a webhook makes agents answer at
+  once instead of within 30 s.", "Its address and secret are shown once, after you connect."); (4) **Connect**.
+  (As built, FIX-300, C-1190) The server makes the webhook secret and returns the webhook only from the create, so
+  after **Connect** the one-time-secret dialog **Webhook for <host>** shows it before the done screen: with a header
+  secret, the **Webhook address** to copy and the **Secret token** (GitLab **Settings › Webhooks** secret token);
+  where the secret is in the address (Jira), the whole address is the one-time value ("This address contains a secret:
+  treat it like a password."). The server's settings offer **Generate a new secret** (asks first: "The old secret
+  stops working at once. Put the new one into the webhook on the server."), which shows the same dialog. A tracker's
+  settings have no shared bot and no **Update credentials**. The done screen says "GitLab at gitlab.example.org is ready. People
+  who own an agent's workspace can now connect the agent's own GitLab account." with **Connect an agent's account**
+  (as built: it asks for the workspace and agent, then links to that agent's chats; the platform is named as its
+  connector names it, for example "Jira Data Center").
+- **The agent's chats** (agent › Automations › Chats, and the done screen's link). **On every chat platform,
+  Mattermost included** (D-519(e)), an attach that widens who can give the agent work is for people who own the
+  workspace: the agent's **own** bot or tracker account (dedicated mode); the **shared** bot stays open to members
+  (`PresenceOption.can_attach` lists the modes the viewer may attach). For an issue-tracker integration the attach
+  control reads **Connect <Agent>'s GitLab account**; for Mattermost it is the existing attach, with the dedicated
+  choice disabled for members. Members read, beside it, "Only owners of <Workspace> can give <Agent> its own
+  <platform> account, because everyone there could then give it work." Disconnect stays available to members.
+  Presences attached before stay listed and work. The link page and Account › Chat platforms (the agent that answers
+  direct messages through the shared bot) are unchanged.
+- **The connect dialog** (one dialog, steps; C-1185):
+  1. **Account**: "Use a GitLab account that belongs to <Agent>, not your own: everything tagged to it reaches
+     <Agent>." Two choices: **Paste a token** ("Create a personal access token while signed in as the agent's account,
+     with the api scope and an expiry date." with the server's token page as a link; Jira: "Create a personal access
+     token in the agent account's Jira profile.") and, when `candidates` is not empty, **Use an existing account**
+     (a select of the candidates: label, account and scope). **Check** runs the presence probe and shows "This is
+     @nightmanager (Night Manager)." and, for Jira, the project list.
+  2. **Projects** (Jira only): "Which projects should <Agent> listen in for mentions? Assignments reach it from
+     anywhere." A searchable multi-select of the projects the token can browse, at most 50.
+  3. **What <Agent> may do with this account**: the usual access choice (`read` / `ask` / `act`, or **Only answer
+     tags**, the default, which gives no app access): "Answering tags doesn't need app access. App access lets <Agent>
+     also use GitLab itself: read other projects, comment on its own, push, merge." The choices and their permission
+     hints are the connect journey's (§3).
+  4. **Connect**: one request (`POST …/presences`). Errors in words: a different account ("The token belongs to
+     @someone, but the account you picked is @nightmanager."), another server, an OAuth account ("Accounts signed in
+     with GitLab can't be used here; use a token."), not yours to give, a refused token. (As built: the refusal carries
+     no account names, so the two-name sentence is used when **Check** read one account and the person picked an
+     existing one; otherwise "The token belongs to a different account than the one you picked." The others read "This
+     account is on another server. Use an account of <host>.", "You can't give this account to <Agent>.",
+     "<Platform> refused this token." with the server's reason, "Some of these settings aren't valid. Check them and
+     try again.", "<Agent> is already connected to <host>.", and the server's own sentence for a read-only
+     organization account.) On success the dialog closes
+     and the chats list shows the presence with "Tag @nightmanager on gitlab.example.org to talk to <Agent>."
+- **The presence row** shows the account and server, its state ("Listening", "Checking more slowly (too many
+  requests)" for `poll: slowed`, "The token no longer works" for `credential_dead` with **Replace token** then
+  **Re-attach**, "The account is turned off" for `connection_unavailable`), **Projects…** (Jira; the same picker,
+  `PATCH /v1/presences/{id}`), and **Disconnect** ("Disconnect <Agent> from GitLab? Tags stop reaching it. The account
+  and its access stay under Apps & accounts.").
+- **The renewal line** (the account's row in Apps & accounts, §1, and the presence row): from `Connection.token`:
+  "Renewed automatically, next on <date>" (`renewal: automatic`; the date is the server's `renews_at`, FIX-300,
+  C-1190: `expires_at` minus `rotate_days_before`; without it, "Renewed automatically"), "Expires on <date>; renew it by pasting a new token" (`manual` or unknown with an expiry),
+  "Never expires" (`no_expiry`), with the reason as a second line for `manual`: "This server doesn't let a token
+  renew itself." (`not_supported`, `refused`), "The token needs the api scope to renew itself." (`missing_scope`),
+  "The last renewal failed." (`failed`), "A new token couldn't be saved. Paste a new token now."
+  (`unsaved_rotation`; it replaces the "Expires on …" line, with or without a date). An account that backs a presence says so: "Used by <Agent> to answer tags on
+  <host>", and its **Remove** is disabled with "Disconnect <Agent> from <host> first." (409 `connection_in_use`).
+- **The expiry warning** (C-1187): the attention items `account_expiring` / `org_account_expiring` appear in Needs you
+  and the level's feed with "The <Account> token expires on <date>" and **Replace token** (the C-842 dialog, then the
+  presence re-attaches by itself through `POST /v1/presences/{id}/reattach`); the agent's header counts it among
+  "accounts need attention" from 14 days before the date. The same two kinds appear **at once**, whatever the date,
+  for `unsaved_rotation` (a rotation whose new token couldn't be stored), titled "The <Account> token must be
+  replaced", with the server's detail and the same action; the dashboard shows title and detail as sent.
+- **Linked chat accounts** (Account › Chat platforms, and the organization's user-link list) show the method "Signed-in
+  username" for `sso_username` links.
+- Test ids: `tracker-connect-server`, `tracker-attach`, `tracker-attach-account`, `tracker-attach-projects`,
+  `tracker-attach-access`, `tracker-presence-row`, `account-renewal-line`.
+
 ### Rules for every screen in this section
 
 - §Visual design applies: tokens, shared primitives, both themes, no horizontal scroll at 390 px, axe-clean.
@@ -3374,7 +4044,7 @@ workspaces' conversations; limits by repository or project inside an account.
 
 ## Key flows
 
-- **App families** (phase 5, FIX-135, D-242, C-744): apps that declare `about.family` are **one tile** in the Apps tab (named by the family, connection counts summed, Details opens the hosted member); the connect dialog of a family opens with **"Where does your <family> run?"** (ChoiceCards: the hosted variant, then each active registered server of the family's instance-bound apps as "<variant> · <label>" with its address; a notice with a **Register a server…** link to Self-hosted apps (phase 5, D-338: Administration or the org's Apps & accounts › Self-hosted apps) for instance admins, or "ask an administrator" for others), then the chosen app's own methods and form with the server already selected (no second instance picker). Everywhere else an app is named — connections, grant dialogs, availability, OAuth clients, instances — "<family> · <variant>" through `appDisplayName` / `AppName` (`web/src/lib/api/app-name.ts`); a test fails if one of those surfaces stops importing it.
+- **App families** (phase 5, FIX-135, D-242, C-744): apps that declare `about.family` are **one tile** in the Apps tab (named by the family, connection counts summed, the tile's text is the hosted member's unless only one other member is usable, when it is that member's, Details opens the hosted member); the connect dialog of a family opens with **"Where does your <family> run?"** (ChoiceCards: the hosted variant, then each active registered server of the family's instance-bound apps as "<variant> · <label>" with its address; a notice with a **Register a server…** link to Self-hosted apps (phase 5, D-338: Administration or the org's Apps & accounts › Self-hosted apps) for instance admins, or "ask an administrator" for others), then the chosen app's own methods and form with the server already selected (no second instance picker). Everywhere else an app is named — connections, grant dialogs, availability, OAuth clients, instances — "<family> · <variant>" through `appDisplayName` / `AppName` (`web/src/lib/api/app-name.ts`); a test fails if one of those surfaces stops importing it.
 - (Phase 5, P5-UX-3, D-337, C-914) **Connect opens the connect journey** of §Agents, accounts and
   access §3 (the agent, its access, the suggested method; everything below stays reachable under its
   **Advanced**). Reconnect keeps the dialog described here.

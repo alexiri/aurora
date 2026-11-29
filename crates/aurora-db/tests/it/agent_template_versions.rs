@@ -6,6 +6,7 @@
 
 use aurora_db::PgPool;
 use aurora_db::repo::agent_templates as repo;
+use aurora_testkit::TestDb;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -31,7 +32,7 @@ async fn seed_source(pool: &PgPool) -> Uuid {
         first_check_in_secs: Some(3600),
         created_by: user,
     };
-    repo::insert_source(&mut *pool.acquire().await.unwrap(), &s)
+    repo::insert_source(&mut pool.acquire().await.unwrap(), &s)
         .await
         .unwrap()
         .id
@@ -48,9 +49,10 @@ async fn seed_template(pool: &PgPool, source: Uuid, template_id: &str) -> Uuid {
         head_version: Some("1.0.0"),
         head_state: "ok",
     };
-    repo::upsert_template(&mut *pool.acquire().await.unwrap(), &t)
+    repo::upsert_template(&mut pool.acquire().await.unwrap(), &t)
         .await
         .unwrap()
+        .expect("the seed source owns the template")
         .id
 }
 
@@ -75,8 +77,42 @@ async fn row_status(pool: &PgPool, id: Uuid) -> (String, Option<String>) {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn a_stale_finish_does_not_change_an_approved_version(pool: PgPool) {
+#[tokio::test]
+async fn the_package_wait_expiry_is_measured_by_the_database_clock() {
+    let (_db, pool) = TestDb::with_pool().await;
+    aurora_db::migrate(&pool).await.unwrap();
+    let source = seed_source(&pool).await;
+    let template = seed_template(&pool, source, "service-monitor").await;
+    let v = seed_version(&pool, template, "1.0.0").await;
+
+    // A fresh row is inside the 24 h window. The comparison runs entirely in SQL against
+    // the database's `now()` (the row's `created_at` is the database's clock), so a
+    // replica's clock skew cannot move the expiry.
+    assert!(
+        !repo::package_wait_expired(&pool, v, 24 * 3600)
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE agent_template_versions SET created_at = now() - interval '25 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        repo::package_wait_expired(&pool, v, 24 * 3600)
+            .await
+            .unwrap()
+    );
+    // Two windows (the transient extra retry window) still inside at 25 h.
+    assert!(
+        !repo::package_wait_expired(&pool, v, 2 * 24 * 3600)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_stale_finish_does_not_change_an_approved_version() {
+    let (_db, pool) = TestDb::with_pool().await;
     aurora_db::migrate(&pool).await.unwrap();
     let source = seed_source(&pool).await;
     let template = seed_template(&pool, source, "service-monitor").await;
@@ -101,7 +137,7 @@ async fn a_stale_finish_does_not_change_an_approved_version(pool: PgPool) {
     // The stale finish matches nothing; the honest one matches.
     let mut c = pool.acquire().await.unwrap();
     let moved = repo::finish_version(
-        &mut *c,
+        &mut c,
         stale,
         "pending_approval",
         None,
@@ -114,7 +150,7 @@ async fn a_stale_finish_does_not_change_an_approved_version(pool: PgPool) {
     .await
     .unwrap();
     let again = repo::finish_version(
-        &mut *c,
+        &mut c,
         stale,
         "pending_approval",
         None,
@@ -127,7 +163,7 @@ async fn a_stale_finish_does_not_change_an_approved_version(pool: PgPool) {
     .await
     .unwrap();
     let honest = repo::finish_version(
-        &mut *c,
+        &mut c,
         waiting,
         "pending_approval",
         None,

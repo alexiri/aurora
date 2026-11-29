@@ -117,6 +117,21 @@
         "agent": {
           "$ref": "#/$defs/AgentRef"
         },
+        "attached_at": {
+          "description": "(phase 6, C-1180) When the presence was attached: its creation, or its last re-attach\n(RFC 3339). A tracker connector sends no tag made before it. Absent from an older core.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connection_id": {
+          "description": "(phase 6, C-1185) Set for a presence backed by an app connection: then `credentials` is\n`{ \"token\" }` opened from that connection and `credentials_version` is the connection's.",
+          "format": "uuid",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "credentials": true,
         "credentials_version": {
           "format": "uint64",
@@ -149,8 +164,18 @@
             "null"
           ]
         },
+        "setup": {
+          "description": "(phase 6, C-1185) The presence's non-secret setup fields."
+        },
         "status": {
           "type": "string"
+        },
+        "status_reason": {
+          "description": "(phase 6, C-1185) Why `status` is `needs_attention` (`connection_unavailable`: the\nconnection behind it may not be used, so no credentials are served).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

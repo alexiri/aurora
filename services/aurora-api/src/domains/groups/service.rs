@@ -398,6 +398,67 @@ pub async fn change_members(
     let mut count = repo::member_count(&mut *tx, id).await?;
     let add: BTreeSet<Uuid> = add.iter().copied().collect();
     let remove: BTreeSet<Uuid> = remove.iter().copied().collect();
+    // (FIX-234 review, C-1160/C-1161) A group ALREADY bound to workspaces hands its bindings to
+    // everyone added here, so the same rules as binding a workspace apply before any change:
+    // a group bound to a personal workspace only takes people from its person, and an
+    // administrator adding *themselves* to a workspace role they do not already hold in their
+    // own right is a self-grant (session, critical row, notice) — the same law as
+    // `put_binding` and the workspace's People routes.
+    let mut self_grants: Vec<(Uuid, String)> = Vec::new();
+    if !add.is_empty() {
+        let bindings: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT b.workspace_id, b.role, w.personal_owner_user_id \
+             FROM group_workspace_access b JOIN workspaces w ON w.id = b.workspace_id \
+             WHERE b.group_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+        let rank = |r: Option<&str>| match r {
+            Some("member") => Some(1u8),
+            Some("approver") => Some(2),
+            Some("owner") => Some(3),
+            _ => None,
+        };
+        for (ws, role, person) in &bindings {
+            if let Some(person) = person
+                && c.user_id != *person
+            {
+                return Err(
+                    crate::domains::tenancy::service::personal_workspace_owner_only(
+                        &crate::domains::tenancy::service::person_first_name(s, *person).await?,
+                    ),
+                );
+            }
+            let own_rank = aurora_db::repo::workspaces::get_access(&mut *tx, *ws, c.user_id)
+                .await?
+                .and_then(|r| rank(Some(r.role.as_str())));
+            if add.contains(&c.user_id)
+                && !repo::is_member(&mut *tx, id, c.user_id).await?
+                && rank(Some(role.as_str())).unwrap_or(0) > own_rank.unwrap_or(0)
+            {
+                if !c.is_session() {
+                    return Err(ApiError::new(
+                        http::StatusCode::FORBIDDEN,
+                        "session_required",
+                        "Adding yourself to a workspace needs a signed-in session, not an API key.",
+                    ));
+                }
+                self_grants.push((*ws, role.clone()));
+            }
+        }
+        for (ws, role) in &self_grants {
+            // The critical set covers the membership change; the self-grant row rides the same
+            // transaction as its own insert (as the People routes write it).
+            let ev = event(c, "workspace_access.self_grant")
+                .org(g.org_id)
+                .workspace(*ws)
+                .target("group", id)
+                .metadata(json!({"role": role, "via": "group"}));
+            audit::insert_tx(&mut tx, &ev).await?;
+        }
+    }
     for u in &remove {
         if repo::remove_member(&mut tx, id, *u).await? {
             count -= 1;
@@ -453,6 +514,20 @@ pub async fn change_members(
         return Ok(result);
     }
     audit::commit_critical_many(tx, &evs).await?;
+    // The self-grant notices, after the change committed (C-1161). A notice failure (a failing
+    // e-mail, or a lookup that lost its subject) must not turn the committed change into an
+    // error response: like the other self-grant paths, log it and let the change stand.
+    for (ws, role) in &self_grants {
+        if let Err(e) =
+            crate::domains::tenancy::self_grant::notify_for_user(s, g.org_id, *ws, c, role).await
+        {
+            tracing::warn!(
+                error = %e,
+                workspace = %ws,
+                "self-grant notice after the group change failed; the change stands"
+            );
+        }
+    }
     Ok(result)
 }
 
@@ -465,8 +540,7 @@ pub async fn put_binding(
     group: Uuid,
     role: WorkspaceRoleStr,
 ) -> Result<(), ApiError> {
-    let a = c.workspace(s, ws).await?;
-    crate::http::auth::require_own(&a)?;
+    let a = c.administer(s, ws).await?;
     let g = repo::get(&s.pool, group)
         .await?
         .ok_or_else(group_not_found)?;
@@ -484,6 +558,50 @@ pub async fn put_binding(
             "This group is bound to the maximum number of workspaces.",
         ));
     }
+    // (FIX-234, C-1161) In a personal workspace an add or a raise of a group binding is only
+    // its person's, while they hold own `can_own`; a lower or an unbind stays with
+    // `can_administer`.
+    let rank = |r: Option<&str>| match r {
+        Some("member") => Some(1u8),
+        Some("approver") => Some(2),
+        Some("owner") => Some(3),
+        _ => None,
+    };
+    let raising = match rank(prev.as_deref()) {
+        None => true,
+        Some(p) => rank(Some(role.0)).unwrap_or(0) > p,
+    };
+    if raising && let Some(person) = a.personal_of {
+        let own_can_own = a.own.as_ref().is_some_and(|o| o.can_own());
+        if c.user_id != person || !own_can_own {
+            return Err(
+                crate::domains::tenancy::service::personal_workspace_owner_only(
+                    &crate::domains::tenancy::service::person_first_name(s, person).await?,
+                ),
+            );
+        }
+    }
+    // (FIX-234, C-1161) An administrator without own `can_own` who binds a group they belong to
+    // (or raises such a binding) gives themselves access: a self-grant.
+    let self_grant = raising
+        && !a.own.as_ref().is_some_and(|o| o.can_own())
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM group_members \
+             WHERE group_id = $1 AND org_id = $2 AND user_id = $3)",
+        )
+        .bind(group)
+        .bind(a.org_id)
+        .bind(c.user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+    if self_grant && !c.is_session() {
+        return Err(ApiError::new(
+            http::StatusCode::FORBIDDEN,
+            "session_required",
+            "Adding yourself to a workspace needs a signed-in session, not an API key.",
+        ));
+    }
     repo::bind(&mut tx, group, ws, a.org_id, role.0, Some(c.user_id)).await?;
     repo::notify_workspaces_changed(&mut tx, a.org_id, &[ws]).await?;
     let ev = event(c, "group_access.set")
@@ -491,7 +609,18 @@ pub async fn put_binding(
         .workspace(ws)
         .target("group", group)
         .metadata(json!({"role": role.0, "previous": prev, "group": g.name}));
+    if self_grant {
+        let ev2 = event(c, "workspace_access.self_grant")
+            .org(a.org_id)
+            .workspace(ws)
+            .target("group", group)
+            .metadata(json!({"role": role.0, "via": "group"}));
+        audit::insert_tx(&mut tx, &ev2).await?;
+    }
     audit::commit_critical(tx, &ev).await?;
+    if self_grant {
+        crate::domains::tenancy::self_grant::notify_for_user(s, a.org_id, ws, c, role.0).await?;
+    }
     Ok(())
 }
 
@@ -503,8 +632,10 @@ pub async fn delete_binding(
     ws: Uuid,
     group: Uuid,
 ) -> Result<(), ApiError> {
-    let a = c.workspace(s, ws).await?;
-    crate::http::auth::require_own(&a)?;
+    // (FIX-234 review, C-1160/C-1161) Removing a group binding is `can_administer` — also in a
+    // personal workspace (only an add or a raise there is its person's) — so an org owner or
+    // admin without a binding unbinds.
+    let a = c.administer(s, ws).await?;
     let g = repo::get(&s.pool, group).await?;
     if g.as_ref().is_some_and(|g| g.org_id != a.org_id) {
         return Err(group_not_found());

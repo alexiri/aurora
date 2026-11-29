@@ -119,6 +119,9 @@ pub struct AppState {
     /// (phase 5, P5-APPSKILL-1, C-1134) App-skill budget of one home sync, `APP_SKILLS_SYNC_MAX`; a
     /// field only so tests can lower it ([`AppState::with_app_skills_sync_max`]).
     pub app_skills_sync_max: usize,
+    /// The lifecycle notices still being sent: they leave the request path, so a process that
+    /// exits waits for them.
+    pub notices: crate::in_flight::InFlight,
 }
 
 /// The encryption keyring of the configuration.
@@ -188,6 +191,10 @@ impl AppState {
             &config.internal_ring,
             &config.gateway_allowed_private,
             config.tls.extra_ca_bundle.as_deref(),
+        )?);
+        connect.set_own_services(own_services(&config));
+        connect.set_refused_ranges(aurora_core::ranges::RefusedRanges::parse(
+            &config.gateway_self_hosted_refused_ranges,
         )?);
         let card_requests: Arc<dyn crate::domains::channels::card_requests::CardRequests> =
             Arc::new(crate::domains::channels::cards::requests::CardsImpl::new(
@@ -260,6 +267,7 @@ impl AppState {
             sse_keepalive: aurora_core::limits::SSE_KEEPALIVE,
             stream_recheck: crate::http::auth::STREAM_RECHECK,
             app_skills_sync_max: aurora_core::limits::APP_SKILLS_SYNC_MAX,
+            notices: crate::in_flight::InFlight::default(),
         };
         state.install_live_secrets();
         state.install_live_governance();
@@ -376,7 +384,7 @@ impl AppState {
             }
             if mail_changed {
                 let (vault, mail, email) = (vault.clone(), mail.clone(), cfg.email.clone());
-                tokio::spawn(async move {
+                mail.swaps.clone().spawn(async move {
                     mail.set(domains::settings::live::build_mailer(&vault, &email).await);
                 });
             }
@@ -584,6 +592,13 @@ impl AppState {
             self.config.tls.extra_ca_bundle.as_deref(),
         ) {
             let mut env = env;
+            env.set_own_services(own_services(&self.config));
+            // Validated at load: a list that does not parse never gets here.
+            if let Ok(r) = aurora_core::ranges::RefusedRanges::parse(
+                &self.config.gateway_self_hosted_refused_ranges,
+            ) {
+                env.set_refused_ranges(r);
+            }
             env.override_origin = reqwest::Url::parse(origin).ok();
             self.connect = Arc::new(env);
             // The live `allowed_private` follows the replaced client.
@@ -626,6 +641,22 @@ impl AppState {
     }
 }
 
+/// (FIX-290) The other services of Aurora the API knows of: a self-hosted app's own allowance
+/// never opens their addresses. In a cluster the Kubernetes API is one of them.
+fn own_services(config: &ApiConfig) -> Vec<String> {
+    let kubernetes = std::env::var("KUBERNETES_SERVICE_HOST").unwrap_or_default();
+    aurora_config::own_service_hosts(
+        [
+            config.database_url.expose().as_str(),
+            config.hookhost_url.as_str(),
+            config.gateway_internal_url.as_str(),
+            kubernetes.as_str(),
+        ],
+        &config.secrets,
+        &config.counters,
+    )
+}
+
 /// All `/v1` domain routers merged. Add new domains here.
 pub fn v1_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -663,11 +694,13 @@ pub fn v1_router() -> OpenApiRouter<AppState> {
         .merge(domains::plugins::router())
         .merge(domains::addon_sources::router())
         .merge(domains::agent_templates::router())
+        .merge(domains::agent_helpers::router())
         .merge(domains::apps::router())
         .merge(domains::connections::router())
         .merge(domains::accounts::router())
         .merge(domains::outgoing_webhooks::router())
         .merge(domains::conversations::router())
+        .merge(domains::emergency_access::router())
         .merge(domains::attachments::router())
         .merge(domains::hosted::router())
         .merge(domains::memory::router())

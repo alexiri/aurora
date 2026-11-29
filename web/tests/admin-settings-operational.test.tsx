@@ -120,7 +120,7 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
     expect(within(table).queryAllByRole("textbox")).toHaveLength(0);
   });
 
-  it("starts the Skill libraries group with a row that says how many the instance shares and links to Manage (P5-SKLIB-3)", async () => {
+  it("groups the three library settings as Library settings, with no row about the libraries themselves (D-506(c))", async () => {
     mockFetch({
       "GET /v1/admin/settings/skills": () =>
         json(
@@ -131,17 +131,13 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
             { ...base, key: "skills.library.bytes_per_agent", value: 1048576, source: "default", default: 1048576, schema: schema("int") },
           ]),
         ),
-      "GET /v1/admin/skill-libraries": () => json(200, { items: [{ id: "l1", scope: "instance", label: "Company skills", status: "active" }, { id: "l2", scope: "instance", label: "Other", status: "paused" }], next_cursor: null }),
     });
     render(wrap("skills"));
-    const card = (await screen.findByRole("heading", { name: "Skill libraries", level: 3 })).closest("section") as HTMLElement;
-    expect(within(card).getByText("Git repositories of skills that organizations and this instance offer to agents.")).toBeTruthy();
-    // the first row of the group, before the settings
-    const row = card.querySelector("#skill-libraries") as HTMLElement;
-    expect(row).toBeTruthy();
-    expect(card.querySelector("div.divide-y")?.firstElementChild).toBe(row);
-    expect(await within(row).findByText("2 shared with every organization")).toBeTruthy();
-    expect(within(row).getByRole("link", { name: "Manage skill libraries" }).getAttribute("href")).toBe("/admin/skill-libraries");
+    const card = (await screen.findByRole("heading", { name: "Library settings", level: 3 })).closest("section") as HTMLElement;
+    expect(within(card).getByText("Whether skill libraries are on, how often Aurora reads them and how much a library skill may hold.")).toBeTruthy();
+    expect(card.querySelector("#skill-libraries")).toBeNull();
+    expect(within(card).queryByRole("link", { name: "Manage skill libraries" })).toBeNull();
+    expect(within(card).queryByText(/shared with every organization/)).toBeNull();
   });
 
   it("shows one Unavailable card, and no form, for a terminal the deployment does not provide; with it, saves the clocks", async () => {
@@ -258,6 +254,40 @@ describe("Admin › Settings › the operational pages (SET-5)", () => {
       generation: 3,
       values: { "ratelimit.api.classes": [{ class: "export", per_hour: 12, burst: 3 }], "ratelimit.api.multiplier": 0.5 },
     });
+  });
+
+  it("shows, read-only, the private hosts that the administrator's self-hosted apps open (FIX-290)", async () => {
+    const reg = (id: string, host: string, o: Json = {}) => ({
+      id, host, org_id: null, builtin: false, status: "active", app_id: "wiki", package_id: "wiki", label: `Label ${id}`,
+      base_url: `https://${host}`, connections: 0, created_at: "2026-11-28T00:00:00Z", updated_at: "2026-11-28T00:00:00Z", ...o,
+    });
+    mockFetch({
+      "GET /v1/admin/settings/limits": () =>
+        json(200, section("limits", "Limits", [
+          { ...base, key: "gateway.allowed_private", value: [], source: "default", default: [], schema: schema("list", { item_kind: "string" }) },
+        ])),
+      "GET /v1/admin/app-instances": () =>
+        json(200, {
+          items: [
+            reg("a", "wiki.corp.example"),
+            reg("b", "region.vendor.example", { builtin: true }),
+            reg("c", "off.corp.example", { status: "disabled" }),
+            reg("d", "team.corp.example", { org_id: "o1" }),
+          ],
+          next_cursor: null,
+        }),
+    });
+    render(wrap("limits"));
+    const card = (await screen.findByRole("heading", { name: "Private hosts opened by self-hosted apps", level: 3 })).closest("section") as HTMLElement;
+    expect(await within(card).findByText("wiki.corp.example")).toBeTruthy();
+    expect(within(card).getByText("Allowed for Label a only")).toBeTruthy();
+    for (const hidden of ["region.vendor.example", "off.corp.example", "team.corp.example"]) {
+      expect(within(card).queryByText(hidden)).toBeNull();
+    }
+    // Read-only: the list is changed where the apps are registered.
+    expect(within(card).queryByRole("textbox")).toBeNull();
+    expect(within(card).queryByRole("button")).toBeNull();
+    expect(within(card).getByRole("link", { name: "Self-hosted apps" }).getAttribute("href")).toBe("/admin/apps?tab=self-hosted");
   });
 
   it("asks for confirmation naming the organizations a lowered retention ceiling clamps", async () => {

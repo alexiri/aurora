@@ -5,7 +5,7 @@
 //! candidates), [`PlaintextCache`] (lazy plaintext, after the decision),
 //! `MemoryCounter` (rate limits) and [`RequestLog`].
 
-use crate::account_health::{AccountHealth, AccountId};
+use crate::account_health::{AccountHealth, AccountId, Observed};
 use crate::apps::{self, Cand, Exec, Pick};
 use crate::auth::{CredentialKind, RequestIdentity as Ident};
 use crate::db::{DbAuthorizer, DbEndpoint, DbOpenError, DbOpened, DbVerdict};
@@ -37,6 +37,7 @@ use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -188,12 +189,18 @@ struct Hook {
     backstop: Option<(Arc<Governance>, BackstopInfo)>,
     /// Injected values placed in the URL (FIX-104).
     echo: Vec<Vec<u8>>,
+    /// (lane review 2026-11-25) The matched tool's response projection: every answer is
+    /// reduced to these `$`-paths on the response path, for every caller.
+    project: Option<Vec<String>>,
     /// (P4-LLM-1, C-808) `(provider, endpoint id)` of an injected LLM key: the response is classified for the
     /// request log and `aurora_gateway_llm_upstream_total`.
     llm: Option<(String, String)>,
     /// (P5-UX-14, C-985) Where to record what an upstream answer shows about the injected account;
     /// `None` while the database is unreachable and in tests without a pool.
     account_health: Option<(Arc<AccountHealth>, aurora_db::PgPool)>,
+    /// (FIX-295) Set by the stale-code retry when it has already recorded why this answer stands:
+    /// the answer then says nothing more about the account.
+    health_told: Arc<AtomicBool>,
 }
 
 impl Hook {
@@ -231,6 +238,10 @@ impl Hook {
 impl PostHook for Hook {
     fn echo_needles(&self) -> Vec<Vec<u8>> {
         self.echo.clone()
+    }
+
+    fn response_project(&self) -> Option<&[String]> {
+        self.project.as_deref()
     }
 
     fn wire_context(&self) -> crate::wire::Decided {
@@ -322,6 +333,7 @@ impl PostHook for Hook {
         // (P5-UX-14, C-985) What the answer shows about the account whose credential was injected: a 401 is
         // `rejected`, a later 2xx or 3xx is `ok`, a 403 nothing. Informational; the answer is never altered.
         if ctx.injected > 0
+            && !self.health_told.load(Ordering::Relaxed)
             && let Some((h, pool)) = &self.account_health
             && let Some(account) = ctx
                 .connection_id
@@ -1082,6 +1094,16 @@ impl PolicyHandler {
     }
 }
 
+/// The refusal of a projected tool on a lane that cannot apply its response projection: the
+/// request is not carried out.
+fn lane_projection_refusal() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "tool_projection_unsupported",
+        "This tool shows only some fields of its answer, and the gateway cannot apply that to this kind of app, so the request was not sent. Do not retry it; tell the user the app's package needs to be fixed.",
+    )
+}
+
 /// (FIX-084) The state a released hold hands to the second pass of [`PolicyHandler::handle_with`].
 #[derive(Clone, Copy)]
 struct Released {
@@ -1410,6 +1432,38 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
+        // A tool's declared body shape is enforced before any rule, approval or injection:
+        // nothing the approval card cannot show is ever held for a person's approval. Fail
+        // closed: a body the gateway cannot check in full is refused too.
+        if let Some(bc) = tool.and_then(|t| t.body_check.as_ref())
+            && let Some(msg) = bc.violation(&body_prefix, truncated)
+        {
+            let err = ApiError::new(
+                StatusCode::FORBIDDEN,
+                "tool_body_refused",
+                format!("This request was refused: {msg}."),
+            );
+            return Outcome::Respond(self.refuse(ctx, &err, "tool_body_refused"));
+        }
+        // A tool that declares no query parameters refuses any query string before any rule,
+        // approval or injection: a parameter could make the answer carry what the tool's
+        // description says never reaches the agent.
+        if tool.is_some_and(|t| t.refuse_query) && query.as_deref().is_some_and(|q| !q.is_empty()) {
+            let err = ApiError::new(
+                StatusCode::FORBIDDEN,
+                "tool_query_refused",
+                "This tool sends no query parameters: repeat the request without the query string.",
+            );
+            return Outcome::Respond(self.refuse(ctx, &err, "tool_query_refused"));
+        }
+        // (FIX-259) The LDAP lane applies no response projection: a projected tool of an LDAP
+        // app (a package stored before the linter refused it) is refused here, before any rule,
+        // approval or search, rather than answered whole. The secret-link lane does the same.
+        if app_match.as_ref().is_some_and(|m| m.app.ldap.is_some())
+            && tool.is_some_and(|t| t.project.is_some())
+        {
+            return Outcome::Respond(self.refuse(ctx, &lane_projection_refusal(), "blocked"));
+        }
         // (P5-MODELS-2, C-880) The model the request asks for, read the way the allow-list check reads it
         // (same body prefix); logged for every request with an injected key on a governed LLM endpoint.
         if let (Some(gov), Some(g)) = (&self.governance, &rv.governance)
@@ -1777,6 +1831,18 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
         self.apply_hits(&d, &pk);
+        // (lane review 2026-11-25) A tool that declares a response projection has every answer
+        // reduced to the projected paths on the response path, for every caller. It belongs to
+        // the matched tool, so all three forwarding paths below attach it: a connection, a
+        // granted secret on the app's host, and no credential at all. (`block_untooled` does not
+        // keep a projected tool off the last two: it only refuses requests that match no tool,
+        // and only under a connection.) The answer must arrive readable, so the request asks for
+        // no compressed encoding (an upstream that compresses anyway is withheld, never
+        // streamed unchecked). Removed before injection, so no signature covers the header.
+        let project = tool.and_then(|t| t.project.clone());
+        if project.is_some() {
+            headers.remove("accept-encoding");
+        }
         // 11. injection (plaintext fetched only now).
         if let Some(Cand::App(conn)) = &winner {
             let Some(m) = &app_match else {
@@ -1855,6 +1921,16 @@ impl PolicyHandler {
                             &refreshed
                         }
                         Err(e) => {
+                            // (FIX-295) A refused token endpoint is the account's health line.
+                            if matches!(e, RefreshError::Refused(_))
+                                && let Some(pool) = &self.touch_pool
+                            {
+                                self.account_health.record(
+                                    pool,
+                                    AccountId::Connection(conn.id),
+                                    Observed::Unreachable,
+                                );
+                            }
                             return Outcome::Respond(self.refuse(
                                 ctx,
                                 &self.refresh_error(&rv, conn, e),
@@ -1902,13 +1978,28 @@ impl PolicyHandler {
             }
             // 11-12. inject, route, transform, finalize.
             let vars = exec.vars();
-            let pre = (self.stale_retry_eligible(
+            let refreshing = self.stale_retry_eligible(
                 m,
                 conn.connect_method.as_deref(),
                 bodyless,
                 upgrade.is_some(),
-            ))
-            .then(|| (headers.clone(), query.clone()));
+            );
+            // (C-1186) A pasted token has another writer (a person, or a channel connector that
+            // rotates it): a 401 may only mean that the cached one was replaced. The request can
+            // be sent again when its body is held whole.
+            let mut held: Option<Bytes> = None;
+            let rereading = !own_server
+                && upgrade.is_none()
+                && m.entry.transform.is_none()
+                && m.entry.intercept.is_none()
+                && self.touch_pool.is_some()
+                && !self.db_down()
+                && from_fields_method(m.app, conn.connect_method.as_deref());
+            if rereading {
+                let limit = self.condition_body_limit.load(Ordering::Relaxed);
+                (held, body) = hold_whole(body, bodyless, limit).await;
+            }
+            let pre = (refreshing || held.is_some()).then(|| (headers.clone(), query.clone()));
             let mut new_path = path.clone();
             let mut up_host = host.clone();
             let mut ok =
@@ -1952,6 +2043,16 @@ impl PolicyHandler {
             if !ok {
                 return unavailable(self, ctx);
             }
+            // (FIX-290) This request won a granted connection: if an instance administrator's
+            // registration serves it and the connection is that registration's, it may reach the
+            // registered host on a private address.
+            let app_host = mechanisms::route::self_hosted_allowance(
+                inst.filter(|_| m.instance),
+                conn.instance_id,
+                scheme,
+                &up_host,
+                port,
+            );
             ctx.injected = 1;
             self.touch(conn.id);
             let fb = self.fallback(&rv, app_match.as_ref(), &ungranted, &host);
@@ -1977,6 +2078,9 @@ impl PolicyHandler {
                     query.as_deref(),
                 )
             };
+            // The needles of the response check are made from the first send's values, so a
+            // request that placed one in the URL is never sent again with other values.
+            let placed_in_url = !echo.is_empty();
             let hook = self.hook(
                 &rv,
                 ctx,
@@ -1985,19 +2089,34 @@ impl PolicyHandler {
                 passthrough,
                 None,
                 echo,
+                project,
             );
-            let retry = match (pre, &self.tokens, &registry) {
-                (Some((h0, q0)), Some(t), Some(l)) => Some(Box::new(StaleRetry {
-                    tokens: t.clone(),
+            let renew = match (&self.tokens, &self.touch_pool) {
+                (Some(t), _) if refreshing => Some((
+                    Renew::Refresh(t.clone()),
+                    m.app
+                        .token_for(conn.connect_method.as_deref())
+                        .map(|t| t.stale_codes.clone())
+                        .unwrap_or_default(),
+                )),
+                (_, Some(pool)) if held.is_some() && !placed_in_url => Some((
+                    Renew::Reread(pool.clone()),
+                    vec![aurora_registry::manifest::StaleCode {
+                        status: 401,
+                        body_contains: None,
+                    }],
+                )),
+                _ => None,
+            };
+            let retry = match (pre, renew, &registry) {
+                (Some((h0, q0)), Some((renew, codes)), Some(l)) => Some(Box::new(StaleRetry {
+                    renew,
+                    body: held,
                     plaintext: self.plaintext.clone(),
                     loaded: l.clone(),
                     conn: (**conn).clone(),
                     entry: m.entry.clone(),
-                    codes: m
-                        .app
-                        .token_for(conn.connect_method.as_deref())
-                        .map(|t| t.stale_codes.clone())
-                        .unwrap_or_default(),
+                    codes,
                     pkg_ctx: pkg_ctx.to_vec(),
                     context: cmap,
                     scheme,
@@ -2007,7 +2126,11 @@ impl PolicyHandler {
                     path: path.clone(),
                     query: q0,
                     headers: h0,
-                }) as Box<dyn Retry>),
+                    app_host: app_host.clone(),
+                    account_health: hook.account_health.clone(),
+                    health_told: hook.health_told.clone(),
+                })
+                    as Box<dyn Retry>),
                 _ => None,
             };
             return Outcome::Forward(PreparedRequest {
@@ -2029,6 +2152,7 @@ impl PolicyHandler {
                     .then(|| m.app.ldap.clone())
                     .flatten(),
                 link: None,
+                app_host,
             });
         }
         if let Some(Cand::Secret(c)) = &winner {
@@ -2151,6 +2275,7 @@ impl PolicyHandler {
                 false,
                 backstop,
                 echo,
+                project,
             );
             hook.llm = llm;
             return Outcome::Forward(PreparedRequest {
@@ -2168,6 +2293,7 @@ impl PolicyHandler {
                 retry: None,
                 ldap: None,
                 link: None,
+                app_host: None,
             });
         }
         let fb = self.fallback(&rv, app_match.as_ref(), &ungranted, &host);
@@ -2180,6 +2306,7 @@ impl PolicyHandler {
             passthrough,
             None,
             Vec::new(),
+            project,
         );
         Outcome::Forward(PreparedRequest {
             scheme,
@@ -2196,6 +2323,7 @@ impl PolicyHandler {
             retry: None,
             ldap: None,
             link: None,
+            app_host: None,
         })
     }
 }
@@ -2709,6 +2837,7 @@ impl PolicyHandler {
                 guidance::gateway_degraded("credential_store_unavailable")
             }
             RefreshError::Unavailable => credential_unavailable("connection"),
+            RefreshError::Refused(host) => guidance::token_endpoint_refused(&host),
         }
     }
 
@@ -2748,6 +2877,7 @@ impl PolicyHandler {
         passthrough_challenge: bool,
         backstop: Option<(Arc<Governance>, BackstopInfo)>,
         echo: Vec<Vec<u8>>,
+        project: Option<Vec<String>>,
     ) -> Box<Hook> {
         let links = self.links(rv);
         // (C-959) A refusal that knows the agent (every request has one) carries the journey's
@@ -2767,6 +2897,7 @@ impl PolicyHandler {
         Box::new(Hook {
             llm: None,
             account_health,
+            health_told: Arc::default(),
             ctx,
             log: self.log.clone(),
             fallback,
@@ -2779,6 +2910,7 @@ impl PolicyHandler {
             app,
             backstop,
             echo,
+            project,
         })
     }
 }
@@ -2880,6 +3012,13 @@ impl DbSession {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
+        // The database lane relays the server's rows and applies no response projection (see the
+        // LDAP check in `handle_with`): the statement is refused before any rule or approval.
+        if tool.is_some_and(|t| t.project.is_some()) {
+            let err = lane_projection_refusal();
+            h.refuse(ctx, &err, "blocked");
+            return DbVerdict::Deny(err);
+        }
         let facts = RequestFacts {
             host: self.host.clone(),
             port: 443,
@@ -3130,9 +3269,46 @@ pub fn finalize_request(
     .map_err(|_| ())
 }
 
-/// Resend of a body-less request with freshly refreshed credentials (step 14).
+/// Whether the connection was made with a `fields` connect method: a pasted token.
+fn from_fields_method(app: &aurora_registry::snapshot::AppEntry, method: Option<&str>) -> bool {
+    method.is_some_and(|id| {
+        app.connect
+            .iter()
+            .any(|c| matches!(c, aurora_registry::manifest::Connect::Fields(_)) && c.id() == id)
+    })
+}
+
+/// (C-1186) The request body, when it can be held whole: there is none, or its declared size is
+/// within `limit`. A body of undeclared size, or a larger one, streams and is not held. The
+/// returned body is the one to send first.
+async fn hold_whole(body: Body, bodyless: bool, limit: usize) -> (Option<Bytes>, Body) {
+    if bodyless {
+        return (Some(Bytes::new()), body);
+    }
+    let fits = hyper::body::Body::size_hint(&body)
+        .exact()
+        .is_some_and(|n| usize::try_from(n).is_ok_and(|n| n <= limit));
+    if !fits {
+        return (None, body);
+    }
+    // One byte past the limit, so that a body of exactly the limit is seen to end.
+    let (prefix, truncated, replay) = buffer_prefix(body, limit.saturating_add(1)).await;
+    ((!truncated).then_some(prefix), replay)
+}
+
+/// How a [`StaleRetry`] gets the credential it sends again with.
+enum Renew {
+    /// A refreshing token: refresh or mint it under the lock.
+    Refresh(Arc<TokenManager>),
+    /// A pasted token (C-1186): read the connection again; only a moved version is retried.
+    Reread(aurora_db::PgPool),
+}
+
+/// Resend of a request with renewed credentials (step 14).
 struct StaleRetry {
-    tokens: Arc<TokenManager>,
+    renew: Renew,
+    /// The body held whole; `None` is a request without one.
+    body: Option<Bytes>,
     plaintext: Arc<PlaintextCache>,
     loaded: Arc<crate::snapshot::Loaded>,
     conn: apps::ConnCand,
@@ -3147,6 +3323,10 @@ struct StaleRetry {
     path: String,
     query: Option<String>,
     headers: HeaderMap,
+    app_host: Option<aurora_core::ranges::AppHost>,
+    /// The response hook's health recorder and the flag it reads (see [`Hook`]).
+    account_health: Option<(Arc<AccountHealth>, aurora_db::PgPool)>,
+    health_told: Arc<AtomicBool>,
 }
 
 #[async_trait::async_trait]
@@ -3157,11 +3337,44 @@ impl Retry for StaleRetry {
 
     async fn rebuild(self: Box<Self>) -> Option<PreparedRequest> {
         let s = *self;
-        let conn = s
-            .tokens
-            .ensure_fresh(&s.loaded, &s.conn, &s.context, true)
-            .await
-            .ok()?;
+        let conn = match &s.renew {
+            Renew::Refresh(tokens) => {
+                match tokens
+                    .ensure_fresh(&s.loaded, &s.conn, &s.context, true)
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        // (FIX-295) The token endpoint is refused: signing in again would not
+                        // help, so the app's answer that stands must not read as a refused
+                        // sign-in.
+                        if matches!(e, RefreshError::Refused(_))
+                            && let Some((h, pool)) = &s.account_health
+                        {
+                            s.health_told.store(true, Ordering::Relaxed);
+                            h.record(
+                                pool,
+                                AccountId::Connection(s.conn.id),
+                                Observed::Unreachable,
+                            );
+                        }
+                        return None;
+                    }
+                }
+            }
+            Renew::Reread(pool) => {
+                let now = repo::connection_state(pool, s.conn.id).await.ok()??;
+                if now.status != "active" || now.credentials_version == s.conn.version {
+                    return None;
+                }
+                apps::ConnCand {
+                    vref: now.credentials_ref.parse().ok()?,
+                    version: now.credentials_version,
+                    expires_at: now.credentials_expires_at,
+                    ..s.conn.clone()
+                }
+            }
+        };
         let app = s.loaded.snapshot.app(&conn.app_id)?;
         let raw = s.plaintext.get_connection(&conn).await.ok()?;
         let exec = Exec::new(app, &s.pkg_ctx, &conn, raw.expose(), s.context.clone())?;
@@ -3191,12 +3404,16 @@ impl Retry for StaleRetry {
             query,
             headers,
             upgrade: None,
-            body: crate::empty_body(),
+            body: s
+                .body
+                .filter(|b| !b.is_empty())
+                .map_or_else(crate::empty_body, crate::full_body),
             hook: None,
             response_headers: HeaderMap::new(),
             retry: None,
             ldap: None,
             link: None,
+            app_host: s.app_host,
         })
     }
 }

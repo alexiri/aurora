@@ -2,6 +2,7 @@ use super::bus::BusMsg;
 use super::dto::*;
 use super::{lifecycle, service};
 use crate::app::AppState;
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::Caller;
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -41,6 +42,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(post_message))
         .routes(routes!(abort_turn))
         .routes(routes!(send_now))
+        .routes(routes!(remind_conversation))
         .routes(routes!(list_followups))
         .routes(routes!(steer_followup))
         .routes(routes!(cancel_followup))
@@ -223,7 +225,7 @@ async fn list_conversations(
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Page<Conversation>>, ApiError> {
     // Authorise before parsing the query (FIX-181 F7, C-1041).
-    let agent_row = service::load_agent(&s, &c, agent).await?;
+    let (_, read) = service::load_agent_read_auth(&s, &c, agent).await?;
     if let Some(k) = q.kind.as_deref()
         && !KINDS.contains(&k)
     {
@@ -254,8 +256,10 @@ async fn list_conversations(
         }
     };
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
-    // RFE-009: owners see every direct conversation of the agent; others only their own.
-    let owns = c.workspace(&s, agent_row.workspace_id).await?.can_own();
+    // RFE-009: owners see every direct conversation of the agent; others only their own. An
+    // emergency reader reads what an owner reads (C-1165, D-478(b)). The one authority resolved
+    // above also decides the record below (FIX-262): a grant opened in between changes neither.
+    let owns = read.can_own();
     let rows = convs::list_for_agent(
         &s.pool,
         agent,
@@ -298,6 +302,16 @@ async fn list_conversations(
         items.push(conv);
     }
     service::with_automation(&s.pool, &mut items).await?;
+    // (FIX-236, review LOW-12) The list carries conversation content (each row's active turn's
+    // text, and for direct rows who else takes part): the emergency reader's views for the
+    // listed conversations are recorded before the body, like the search and the feed — a
+    // failed write refuses the read with 503.
+    if let aurora_db::authz::ReadAuth::Emergency(g) = &read {
+        let actor = crate::audit::AuditActor::from_caller(&c);
+        for id in &ids {
+            service::record_emergency_view_id(&s, &actor, *id, g).await?;
+        }
+    }
     Ok(Json(Page {
         items,
         next_cursor: page.next_cursor,
@@ -363,7 +377,8 @@ async fn update_conversation(
 /// The agent's automation folders: one per schedule or webhook that has run threads (C-1074).
 #[utoipa::path(get, path = "/agents/{agent}/conversation-folders", operation_id = "listConversationFolders", tag = "conversations",
     params(("agent" = Uuid, Path, description = "Agent id"), FoldersQuery),
-    responses((status = 200, body = Page<ConversationFolder>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<ConversationFolder>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn list_conversation_folders(
     c: Caller,
@@ -371,7 +386,7 @@ async fn list_conversation_folders(
     Path(agent): Path<Uuid>,
     Query(q): Query<FoldersQuery>,
 ) -> Result<Json<Page<ConversationFolder>>, ApiError> {
-    service::load_agent(&s, &c, agent).await?;
+    let (_, read) = service::load_agent_read_auth(&s, &c, agent).await?;
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
     let rows = convs::list_folders(&s.pool, agent, p.after_key(), p.fetch()).await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.last_activity_at, r.automation_id));
@@ -385,6 +400,17 @@ async fn list_conversation_folders(
     let runs = aurora_db::repo::schedules::latest_runs(&s.pool, &ids_of("schedule")).await?;
     let deliveries =
         aurora_db::repo::webhooks::latest_deliveries(&s.pool, &ids_of("webhook")).await?;
+    // (FIX-262, D-502) The folders carry schedule and webhook names: for an emergency reader,
+    // recorded as a list read of each of the two kinds on the page.
+    let actor = crate::audit::AuditActor::from_caller(&c);
+    for (name, kind) in [
+        ("schedule", ReadKind::Schedule),
+        ("webhook", ReadKind::Webhook),
+    ] {
+        if !ids_of(name).is_empty() {
+            record_read(&s, &actor, &read, kind, ReadOf::List(agent)).await?;
+        }
+    }
     use crate::domains::schedules::results;
     Ok(Json(page.map(|f| {
         let last_result = if f.automation_kind == "schedule" {
@@ -610,6 +636,29 @@ async fn send_now(
     ))
 }
 
+/// (FIX-253, D-490) The "Remind it in 15 minutes" action on the `no_wakeup` notice: one one-time
+/// schedule 15 minutes ahead in this conversation, attributed to the caller; a second press
+/// returns the already-set time.
+#[utoipa::path(post, path = "/conversations/{id}/reminder", operation_id = "remindConversation", tag = "conversations",
+    params(("id" = Uuid, Path, description = "Conversation id")),
+    request_body = ReminderRequest,
+    responses((status = 200, body = ReminderSet), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope),
+        (status = 409, description = "reminder_not_offered, conversation_archived, schedule_limit_reached, task_wakeup_cap",
+            body = ErrorEnvelope),
+        (status = 423, description = "frozen", body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn remind_conversation(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<ReminderRequest>,
+) -> Result<Json<ReminderSet>, ApiError> {
+    Ok(Json(
+        service::remind_in_15_minutes(&s, &c, id, b.turn_id).await?,
+    ))
+}
+
 /// Reset the app-turn streak so bot/agent turns flow again (C-27).
 #[utoipa::path(post, path = "/conversations/{id}/continue", operation_id = "continueConversation", tag = "conversations",
     params(("id" = Uuid, Path, description = "Conversation id")),
@@ -636,6 +685,19 @@ struct Stream_ {
     access: broadcast::Receiver<crate::http::auth::AccessPing>,
     /// Set once the final `access.changed` event is queued: the stream ends after it.
     closing: bool,
+    /// (Verify LOW-3) The caller's emergency-view dedup window: `Unknown` until first needed,
+    /// `NotReader` never gates, `Reader` gates content frames until the instant.
+    window: WindowState,
+    /// (FIX-262, C-1165) A session opened this stream, so it may ride an emergency grant. A
+    /// stream opened with an API key reads on its holder's own access only.
+    session: bool,
+}
+
+/// (Verify LOW-3) See [`Stream_.window`].
+enum WindowState {
+    Unknown,
+    NotReader,
+    Reader(tokio::time::Instant),
 }
 
 impl Stream_ {
@@ -651,9 +713,84 @@ impl Stream_ {
         self.closing = true;
     }
 
+    /// (Verify LOW-3) The dedup-hour gate before any content frame: inside the caller's window
+    /// content flows (the fast path touches nothing); once the window has rolled over, the
+    /// fresh `emergency_view` row is written FIRST, and a failed write ends the stream — the
+    /// client's reconnect is then refused until the audit writes again, so content never flows
+    /// unrecorded. Returns false when the stream must close.
+    /// A key-opened stream never reads through a grant, so it is never gated.
+    async fn ensure_recorded(&mut self) -> bool {
+        if !self.session {
+            return true;
+        }
+        if let WindowState::Reader(until) = self.window
+            && tokio::time::Instant::now() < until
+        {
+            return true;
+        }
+        match service::emergency_view_window(&self.s, self.user, self.conv).await {
+            Ok(service::EmergencyViewWindow::NotReader) => {
+                self.window = WindowState::NotReader;
+                true
+            }
+            Ok(service::EmergencyViewWindow::Open(until)) => {
+                self.set_window(until);
+                true
+            }
+            Ok(service::EmergencyViewWindow::Rolled) => {
+                if let Err(e) = service::refresh_emergency_view(&self.s, self.user, self.conv).await
+                {
+                    tracing::warn!(error = %e.code(), "conversation stream emergency view gate record failed");
+                    self.close_access_changed();
+                    return false;
+                }
+                match service::emergency_view_window(&self.s, self.user, self.conv).await {
+                    Ok(service::EmergencyViewWindow::Open(until)) => {
+                        self.set_window(until);
+                        true
+                    }
+                    // The record could not be confirmed: refuse the content.
+                    _ => {
+                        self.close_access_changed();
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "conversation stream emergency view gate failed");
+                self.close_access_changed();
+                false
+            }
+        }
+    }
+
+    /// Whether the viewer certainly lost the right to see this conversation (a failed check is
+    /// not a loss), by the authority the stream was opened with: a session's may be an
+    /// emergency grant, a key's never is (FIX-262).
+    async fn lost_visibility(&self) -> bool {
+        let seen = if self.session {
+            aurora_db::authz::can_see_conversation_id_emergency(&self.s.pool, self.user, self.conv)
+                .await
+        } else {
+            aurora_db::authz::can_see_conversation_id(&self.s.pool, self.user, self.conv).await
+        };
+        matches!(seen, Ok(false))
+    }
+
+    fn set_window(&mut self, until: chrono::DateTime<chrono::Utc>) {
+        let dur = (until - chrono::Utc::now())
+            .to_std()
+            .unwrap_or(std::time::Duration::ZERO);
+        self.window = WindowState::Reader(tokio::time::Instant::now() + dur);
+    }
+
     /// Read durable events after `last` from the database until caught up.
     async fn reload(&mut self) {
         self.dirty = false;
+        // (Verify LOW-3) The replayed transcript is content: the gate comes first.
+        if !self.ensure_recorded().await {
+            return;
+        }
         loop {
             let rows = match transcript::list_after(
                 &self.s.pool,
@@ -714,7 +851,7 @@ async fn stream(
     let rx = s.conversation_bus.subscribe(&s.pool).await?;
     let keepalive = s.sse_keepalive;
     let gone = crate::http::auth::revoked(s.clone(), c.clone());
-    let mut tick = tokio::time::interval(RESYNC_EVERY);
+    let mut tick = tokio::time::interval(s.stream_recheck.min(RESYNC_EVERY));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let access = s.session_cache.subscribe_access();
     let st = Stream_ {
@@ -728,6 +865,8 @@ async fn stream(
         buf: VecDeque::new(),
         tick,
         dirty: true,
+        window: WindowState::Unknown,
+        session: c.is_session(),
     };
     let events = futures::stream::unfold(st, |mut st| async move {
         loop {
@@ -750,6 +889,10 @@ async fn stream(
                     }
                     Ok(BusMsg::Delta { conversation, turn, kind, message_id, reply_to, text }) => {
                         if conversation == st.conv {
+                            // (Verify LOW-3) Deltas are content: the dedup gate comes first.
+                            if !st.ensure_recorded().await {
+                                continue;
+                            }
                             let payload = match kind.as_str() {
                                 "activity" => serde_json::json!({"turn_id": turn, "line": text}),
                                 "event.redacted" => {
@@ -788,22 +931,28 @@ async fn stream(
                         Err(broadcast::error::RecvError::Lagged(_)) => true,
                         Err(broadcast::error::RecvError::Closed) => false,
                     };
-                    if relevant
-                        && matches!(
-                            aurora_db::authz::can_see_conversation_id(&st.s.pool, st.user, st.conv).await,
-                            Ok(false)
-                        )
-                    {
+                    if relevant && st.lost_visibility().await {
                         st.close_access_changed();
                     }
                 }
                 _ = st.tick.tick() => {
                     // RFE-009: a viewer who lost visibility (left the workspace, lost
-                    // ownership) stops receiving the stream at the next resync.
-                    if matches!(
-                        aurora_db::authz::can_see_conversation_id(&st.s.pool, st.user, st.conv).await,
-                        Ok(false)
-                    ) {
+                    // ownership, or whose emergency grant ended) stops receiving the stream at
+                    // the next resync.
+                    if st.lost_visibility().await {
+                        st.close_access_changed();
+                        continue;
+                    }
+                    // (FIX-236, review MEDIUM-4) A live stream keeps recording: when the hour
+                    // window has rolled over, the tick writes a fresh `emergency_view` row (the
+                    // dedup makes it a no-op otherwise). A failed write ends the stream — the
+                    // client's reconnect is refused until the audit writes again, so content
+                    // never flows unrecorded.
+                    if st.session
+                        && let Err(e) =
+                            service::refresh_emergency_view(&st.s, st.user, st.conv).await
+                    {
+                        tracing::warn!(error = %e.code(), "conversation stream emergency view re-record failed");
                         st.close_access_changed();
                         continue;
                     }

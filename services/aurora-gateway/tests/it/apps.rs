@@ -52,6 +52,10 @@ mod account_health;
 #[path = "own_server.rs"]
 mod own_server;
 
+// (lane review 2026-11-25) The response-projection tests share this file's harness.
+#[path = "response_projection.rs"]
+mod response_projection;
+
 // (FIX-166, D-368) Request-body framing on the upstream hop, seen by a frame-level oracle.
 #[path = "wire_framing.rs"]
 mod wire_framing;
@@ -68,11 +72,12 @@ struct Static(World);
 #[async_trait]
 impl CredentialResolver for Static {
     async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
-        if token != TOKEN && token != EVAL_CTX {
+        if token != TOKEN && token != EVAL_CTX && token != BROWSER {
             return Ok(None);
         }
         let w = self.0;
         let eval = token == EVAL_CTX;
+        let browser = token == BROWSER;
         Ok(Some(RequestIdentity {
             credential_id: Uuid::nil(),
             kind: if eval {
@@ -91,6 +96,8 @@ impl CredentialResolver for Static {
             speaker_group_ids: Vec::new(),
             capabilities: if eval {
                 vec![aurora_gateway::auth::CAP_EVAL_READ_ONLY.into()]
+            } else if browser {
+                vec![aurora_gateway::auth::CAP_BROWSER.into()]
             } else {
                 vec![]
             },
@@ -101,6 +108,14 @@ impl CredentialResolver for Static {
 
 /// (P4-EVAL-2) the `auc_` credential of a turn in an eval conversation.
 const EVAL_CTX: &str = "auc_eval";
+
+/// (FIX-290) a boot credential with the `browser` capability (the open lane).
+const BROWSER: &str = "aub_browser";
+
+/// (FIX-290, D-511) Self-hosted app hosts on private addresses.
+mod self_hosted;
+/// (FIX-290) How often an unresolvable service of Aurora's is logged.
+mod service_log;
 
 #[derive(Default)]
 struct Rows {
@@ -210,7 +225,15 @@ struct Env {
     resolve_cache: Arc<aurora_gateway::resolve::ResolveCache>,
     /// With a hold store: the shutdown signal its holds listen to (`send(true)` = SIGTERM).
     shutdown: Option<tokio::sync::watch::Sender<bool>>,
+    /// The proxy's destination guard.
+    guard: Arc<aurora_gateway::guard::Guard>,
 }
+
+/// The contact-point answer the upstream returns: names and types, and settings a projected
+/// tool's caller must never see (the Grafana endpoint's `settings` carries e-mail addresses
+/// and URLs).
+const CONTACT_POINTS: &str = r#"[{"name":"hook","type":"hook","uid":"cp-1","settings":{"url":"https://hooks.example.org/x","addresses":["ops@example.org"],"token":"s"}},
+    {"name":"mail","type":"email","uid":"cp-2","settings":{"addresses":["oncall@example.org"]}}]"#;
 
 async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
     let (parts, body) = req.into_parts();
@@ -237,6 +260,31 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         }
     }
     out.push_str(&format!("body={}\n", String::from_utf8_lossy(&body)));
+    // (lane review 2026-11-25) The response-projection tests: a contact-point-like answer with
+    // settings a projected tool's caller must never see, and a non-JSON one (fail closed).
+    if parts.uri.path() == "/cps" || parts.uri.path() == "/raw" || parts.uri.path() == "/cpskey" {
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            CONTACT_POINTS.as_bytes(),
+        ))));
+    }
+    if parts.uri.path() == "/cpsbad" {
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            b"<html>not json</html>",
+        ))));
+    }
+    // A projected tool whose upstream answers with an error: the error body (here one that
+    // repeats the credential the request carried and the settings a projection exists to
+    // keep from the caller) never passed the projection, so the gateway withholds it.
+    if parts.uri.path() == "/cpserr" {
+        let mut r = Response::new(Full::new(Bytes::from_static(
+            br#"{"error":"not found","credential":"T","settings":{"token":"s"}}"#,
+        )));
+        *r.status_mut() = http::StatusCode::NOT_FOUND;
+        return Ok(r);
+    }
+    if let Some(r) = unprojectable(parts.uri.path()) {
+        return Ok(r);
+    }
     // (FIX-104) The gateway withholds a response that echoes a value it put in the URL; a test
     // that wants to see the whole request asks for it hex-encoded (`x-echo-hex`).
     if parts.headers.contains_key("x-echo-hex") {
@@ -262,6 +310,52 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         );
     }
     Ok(r)
+}
+
+/// Answers a projected tool must never forward (`response_projection.rs`). Each of the
+/// first four parses to something the projection would accept, so only the gateway's own
+/// check for that case keeps it back.
+fn unprojectable(path: &str) -> Option<Response<Full<Bytes>>> {
+    let (status, headers, body): (u16, &[(&str, &str)], Vec<u8>) = match path {
+        // A valid answer padded past the buffer limit: the cut-off prefix still parses.
+        "/cpsbig" => {
+            let mut b = CONTACT_POINTS.as_bytes().to_vec();
+            b.resize(1024 * 1024 + 4096, b' ');
+            (200, &[], b)
+        }
+        "/cps302" => (
+            302,
+            &[("location", "https://hooks.example.org/x")],
+            CONTACT_POINTS.as_bytes().to_vec(),
+        ),
+        "/cps204" => (204, &[], Vec::new()),
+        "/cpsempty" => (200, &[], Vec::new()),
+        "/cpsmixed" => (
+            200,
+            &[],
+            br#"[{"name":"hook","type":"hook"},"https://hooks.example.org/x"]"#.to_vec(),
+        ),
+        // A gzip member header and bytes the gateway does not decode.
+        "/cpsgzip" => (
+            200,
+            &[("content-encoding", "gzip")],
+            [
+                &[0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3][..],
+                b"hooks.example.org",
+            ]
+            .concat(),
+        ),
+        _ => return None,
+    };
+    let mut r = Response::new(Full::new(Bytes::from(body)));
+    *r.status_mut() = http::StatusCode::from_u16(status).unwrap();
+    for (k, v) in headers {
+        r.headers_mut().insert(
+            http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+            v.parse().unwrap(),
+        );
+    }
+    Some(r)
 }
 
 fn app_json(id: &str, tools: Value, optional_tok: bool) -> Value {
@@ -440,7 +534,7 @@ async fn start_in(
     let cache = handler.link_cache();
     let handler = Arc::new(handler);
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(
+    let (proxy, handle) = crate::common::spawn_proxy(
         &gw,
         Arc::new(Static(w)),
         handler,
@@ -449,6 +543,7 @@ async fn start_in(
     .await;
     (
         Env {
+            guard: handle.guard().clone(),
             proxy,
             up,
             rows,
@@ -1275,6 +1370,7 @@ fn instance_row_at(id: Uuid, app: &str, host: &str, base: Option<&str>) -> Insta
         app_id: app.into(),
         host: host.into(),
         base_path: base.map(str::to_owned),
+        admin_registered: false,
     }
 }
 
@@ -2188,6 +2284,84 @@ async fn grafana_full_grant_blocks_untooled_proxy_requests() {
             r.body
         );
         assert!(!r.body.contains("GLSATOKEN"), "{method} {p}: {}", r.body);
+    }
+}
+
+/// (FIX-273, D-504, SEC-168) The shipped microsoft-365 package, compiled as the API does: under a
+/// `full` grant its `grants.block_untooled` refuses every request that is no catalogue tool, so a
+/// draft cannot be created and then sent, nor a mail replied to or forwarded, nor an event changed
+/// or cancelled, without a card; and `send_mail` and the event tools are still held (their package
+/// default of Ask: this world has no approval store, so a hold fails closed).
+#[tokio::test]
+async fn microsoft_365_full_grant_sends_nothing_outside_the_asking_tools() {
+    let path = format!(
+        "{}/../../plugins/builtin/microsoft-365/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    // Only the claimed Graph host is moved to the test upstream; the sign-in hosts stay.
+    let yaml = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("host: graph.microsoft.com", "host: localhost");
+    let mut m = aurora_registry::Manifest::parse(&yaml, "9.9.9").unwrap();
+    // The agent files are digested from the stored archive; the gateway never reads them.
+    m.apps[0].agent = None;
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    let (env, ..) = start(snap, &[("m1", r#"{"access_token":"GRAPHTOKEN"}"#)], |w| {
+        // A full grant: the strongest one a person can give.
+        granted(conn(w, "microsoft-365", "m1", None))(w)
+    })
+    .await;
+    // A catalogued read: injected.
+    let r = get_host(&env, "localhost", "/v1.0/me/messages").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(has_token(&r, "GRAPHTOKEN"), "{}", r.body);
+    // Untooled: every way to put mail or an invitation on the wire that no tool names.
+    for (method, p) in [
+        ("POST", "/v1.0/me/messages"),
+        ("POST", "/v1.0/me/messages/x/send"),
+        ("POST", "/v1.0/me/messages/x/forward"),
+        ("POST", "/v1.0/me/messages/x/reply"),
+        ("POST", "/v1.0/me/messages/x/replyAll"),
+        ("POST", "/v1.0/me/messages/x/createForward"),
+        ("POST", "/v1.0/me/mailFolders/drafts/messages"),
+        ("PATCH", "/v1.0/me/messages/x"),
+        ("PATCH", "/v1.0/me/events/x"),
+        ("DELETE", "/v1.0/me/events/x"),
+        ("POST", "/v1.0/me/events/x/cancel"),
+        ("POST", "/v1.0/me/events/x/forward"),
+        ("POST", "/v1.0/me/events/x/accept"),
+        ("POST", "/v1.0/me/calendars/c/events/x/cancel"),
+        ("POST", "/v1.0/users/someone/sendMail"),
+        ("POST", "/v1.0/me/microsoft.graph.sendMail"),
+        ("POST", "/v1.0/$batch"),
+    ] {
+        let r = send_host(&env, method, "localhost", p).await;
+        assert_eq!(r.status, 403, "{method} {p}: {}", r.body);
+        assert_eq!(r.code(), "blocked_by_policy", "{method} {p}");
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{method} {p}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("GRAPHTOKEN"), "{method} {p}: {}", r.body);
+    }
+    // The tools that send: held for a person even under the full grant, never forwarded.
+    for p in [
+        "/v1.0/me/sendMail",
+        "/v1.0/me/events",
+        "/v1.0/me/calendars/c/events",
+    ] {
+        let r = send_host(&env, "POST", "localhost", p).await;
+        assert_eq!(r.status, 503, "{p}: {}", r.body);
+        assert!(!r.body.contains("GRAPHTOKEN"), "{p}: {}", r.body);
     }
 }
 

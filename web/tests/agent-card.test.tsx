@@ -24,12 +24,15 @@ describe("AgentCard", () => {
     expect(link).toHaveAttribute("href", "/o/x/w/y/agents/daneel");
     expect(link).toHaveAttribute("id", "agent-link-a1");
     expect(screen.getByText("@daneel")).toBeInTheDocument();
-    expect(screen.getByText("Came with this workspace")).toBeInTheDocument();
+    // (D-520) The default agent has no chip of its own.
+    expect(screen.queryByText("Came with this workspace")).toBeNull();
+    expect(screen.queryByText("Bring your own")).toBeNull();
     expect(screen.getByRole("link", { name: "Chat with Daneel" })).toHaveAttribute("href", "/o/x/w/y/agents/daneel");
   });
 
   it("shows the needs-you chip above zero only, and 'BYO disabled by' on its condition", () => {
     const { rerender } = inList(<AgentCard agent={rex} href="/a/rex" needs={3} />);
+    expect(screen.getByText("Bring your own")).toBeInTheDocument();
     expect(screen.getByTestId("agent-needs-count")).toHaveAttribute("aria-label", "3 approvals waiting for you");
     expect(screen.getByText("BYO disabled by organization")).toBeInTheDocument();
     rerender(

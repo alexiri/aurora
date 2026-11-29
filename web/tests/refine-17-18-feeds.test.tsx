@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({
 
 import { ChannelsView } from "@/components/channels/channels-view";
 import { historySentence } from "@/components/internet/internet-level";
-import { ManageFrame } from "@/components/org/manage-frame";
+import { OrgNavList } from "@/components/app-shell";
 import { NeedsYouOrg } from "@/components/org/needs-you-org";
 import { err, json } from "./support/api";
 import { wrap } from "./support/render";
@@ -121,6 +121,41 @@ describe("Manage › Overview: Needs you from the organization feed (#16, C-1080
     await waitFor(() => expect(calls.find((c) => c.key.startsWith("POST"))?.body).toEqual({ message: "Not this quarter." }));
   });
 
+  it("a library update and a broken organization account: a line, a link and a status each (nav-3b)", async () => {
+    const update = {
+      ...common, id: "library_update:l1", kind: "library_update", topic: "skills", subject_id: "l1", since: SINCE,
+      title: "Anthropic skills has an update to review", detail: "Shared with every workspace in Acme",
+      href: "/o/acme/skills?tab=libraries", decision: true, actors: [], actors_total: 0, can_decline: false,
+      action: { label: "Review", href: "/o/acme/skills?tab=libraries" },
+    };
+    const broken = {
+      ...common, id: "org_account_broken:c1", kind: "org_account_broken", topic: "apps", subject_id: "c1", since: SINCE,
+      title: "The GitHub account for Acme failed to refresh its token", detail: "Workspaces that use it stop until it is renewed",
+      href: "/o/acme/apps?tab=accounts", decision: true, actors: [], actors_total: 0, can_decline: false,
+      action: { label: "Fix", href: "/o/acme/apps?tab=accounts" },
+    };
+    mockFetch({
+      "GET /v1/orgs/o1/attention": feed([update, broken]),
+      "GET /v1/orgs/o1/invitations": () => json(200, { items: [], next_cursor: null }),
+    });
+    wrap(<NeedsYouOrg orgId="o1" orgSlug="acme" />);
+    const card = await screen.findByTestId("org-needs-you");
+    expect(within(card).getByLabelText("2 waiting")).toBeInTheDocument();
+
+    const lib = within(card).getByTestId("attention-item-library_update:l1");
+    expect(lib).toHaveTextContent("Skills · Shared with every workspace in Acme");
+    expect(within(lib).getByRole("link", { name: update.title })).toHaveAttribute("href", "/o/acme/skills?tab=libraries");
+    expect(within(lib).getByText("Review")).toBeInTheDocument();
+    // The whole row opens the page: the status is not a second link.
+    expect(within(lib).getAllByRole("link")).toHaveLength(1);
+
+    const account = within(card).getByTestId("attention-item-org_account_broken:c1");
+    expect(account).toHaveTextContent("Apps & accounts · Workspaces that use it stop until it is renewed");
+    expect(within(account).getByRole("link", { name: broken.title })).toHaveAttribute("href", "/o/acme/apps?tab=accounts");
+    expect(within(account).getByText("Failed")).toHaveClass("text-danger-ink");
+    expect(within(account).getAllByRole("link")).toHaveLength(1);
+  });
+
   it("nothing waits: no card", async () => {
     const calls = mockFetch({
       "GET /v1/orgs/o1/attention": feed([]),
@@ -148,28 +183,28 @@ describe("the organization's count on the Manage area (#17, G3, C-1082)", () => 
 
   it("Overview carries the total and a topic only its own part; none at zero", async () => {
     mockFetch(routes({ org_id: "o1", count: 3, topics: { "chat-platforms": 2, apps: 1 } }));
-    wrap(<ManageFrame>page</ManageFrame>);
+    wrap(<OrgNavList orgSlug="acme" pathname="/o/acme" />);
     const total = await screen.findByTestId("manage-attention-badge-overview");
     expect(total).toHaveTextContent("3");
     expect(total).toHaveTextContent("3 need your attention");
     expect(screen.getByTestId("manage-attention-badge-chat-platforms")).toHaveTextContent("2");
     expect(screen.getByTestId("manage-attention-badge-apps")).toHaveTextContent("1");
     expect(screen.queryByTestId("manage-attention-badge-people")).toBeNull();
-    // On a phone the select says it in words.
-    expect(screen.getByRole("option", { name: "Chat platforms (2)" })).toBeInTheDocument();
+    // The same menu is the phone's drawer: the entry says its number in words.
+    expect(screen.getByRole("link", { name: "Chat platforms 2 need your attention" })).toBeInTheDocument();
   });
 
   it("no badge when the API answers null (not an owner or admin) or zero", async () => {
     const calls = mockFetch(routes(null));
-    wrap(<ManageFrame>page</ManageFrame>);
-    await screen.findByText("Manage Acme");
+    wrap(<OrgNavList orgSlug="acme" pathname="/o/acme" />);
+    await screen.findByRole("navigation", { name: "Manage Acme" });
     await waitFor(() => expect(calls.some((c) => c.key === "GET /v1/attention/counts")).toBe(true));
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId("manage-attention-badge-overview")).toBeNull();
     cleanup();
     mockFetch(routes({ org_id: "o1", count: 0, topics: {} }));
-    wrap(<ManageFrame>page</ManageFrame>);
-    await screen.findByText("Manage Acme");
+    wrap(<OrgNavList orgSlug="acme" pathname="/o/acme" />);
+    await screen.findByRole("navigation", { name: "Manage Acme" });
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId("manage-attention-badge-overview")).toBeNull();
   });

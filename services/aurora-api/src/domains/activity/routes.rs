@@ -1,4 +1,5 @@
 use crate::app::AppState;
+use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
 use crate::http::auth::Caller;
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -104,7 +105,8 @@ pub struct ActivityQuery {
 /// Gateway request log of a workspace, newest first.
 #[utoipa::path(get, path = "/workspaces/{ws}/activity", operation_id = "listWorkspaceActivity", tag = "activity",
     params(("ws" = Uuid, Path, description = "Workspace id"), ActivityQuery),
-    responses((status = 200, body = Page<RequestLogEntry>), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = Page<RequestLogEntry>), (status = 404, body = ErrorEnvelope),
+        (status = 503, description = "audit_unavailable", body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn activity(
     c: Caller,
@@ -112,7 +114,9 @@ async fn activity(
     Path(ws): Path<Uuid>,
     Query(q): Query<ActivityQuery>,
 ) -> Result<Json<Page<RequestLogEntry>>, ApiError> {
-    c.workspace(&s, ws).await?;
+    // (FIX-236, C-1165) A read route: the caller's own access, or an active emergency grant,
+    // which reads the request log like an owner — every conversation, direct ones included.
+    let read = c.workspace_read(&s, ws).await?;
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
     let f = ActivityFilter {
         agent_id: q.agent_id,
@@ -121,8 +125,20 @@ async fn activity(
         host: q.host,
         app_id: q.app_id,
     };
-    let rows =
-        request_log::list_activity(&s.pool, c.user_id, ws, &f, p.after_key(), p.fetch()).await?;
+    let rows = request_log::list_activity(
+        &s.pool,
+        c.user_id,
+        read.can_own(),
+        ws,
+        &f,
+        p.after_key(),
+        p.fetch(),
+    )
+    .await?;
     let page = Page::from_rows(rows, p.limit, |r| (r.ts, r.id));
+    let actor = crate::audit::AuditActor::from_caller(&c);
+    // A list narrowed to one agent is that agent's.
+    let of = ReadOf::List(q.agent_id.unwrap_or(ws));
+    record_read(&s, &actor, &read, ReadKind::Activity, of).await?;
     Ok(Json(page.map(RequestLogEntry::from)))
 }

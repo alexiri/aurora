@@ -219,7 +219,8 @@ async fn put_app_grant(
     ))
 }
 
-/// Revoke a connection grant (`can_own`).
+/// Revoke a connection grant (`can_own`; for an organization's account also its org owners and
+/// admins — FIX-234, C-1160).
 #[utoipa::path(
     delete, path = "/agents/{agent}/grants/connections/{conn}", operation_id = "revokeConnectionGrant", tag = "grants",
     params(("agent" = Uuid, Path, description = "Agent id"), ("conn" = Uuid, Path, description = "Connection id")),
@@ -233,8 +234,19 @@ async fn delete_connection_grant(
     State(state): State<AppState>,
     Path((agent, conn)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
-    let (a, auth) = service::visible_agent(&caller, &state, agent).await?;
-    require_own(&auth)?;
+    // (FIX-234, C-1160) An organization's account is administered by its org owners and admins;
+    // they remove a grant without own access to the agent's workspace (the incident-response
+    // path). A workspace's connection needs own `can_own`.
+    let (a, auth, org_scope) =
+        service::agent_for_connection_grant(&caller, &state, agent, conn, true).await?;
+    if !org_scope {
+        let auth = auth.ok_or_else(|| ApiError::internal("own access missing"))?;
+        require_own(&auth)?;
+    } else if !auth.as_ref().is_some_and(|a| a.can_own()) {
+        // No own owner access here: the helper proved the org-administer exception, and a
+        // visible non-owner still names the org's owners/admins.
+        caller.org(&state, a.org_id).await?.require_admin()?;
+    }
     service::revoke_connection(&state, &caller, &a, conn).await?;
     Ok(StatusCode::NO_CONTENT)
 }

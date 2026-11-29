@@ -133,7 +133,10 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   body (`{query, operationName}` or a batch array) and the GraphQL document
   (`graphql-parser`). Result is `query` only if every operation that could
   execute is a query; **missing, truncated or unparsable body, subscriptions,
-  or any doubt ⇒ `mutation`**. A block on mutations always holds on doubt; an
+  or any doubt ⇒ `mutation`**. So is a URL that carries `query`,
+  `operationName` or `extensions` (some servers let the URL override the body;
+  names are decoded and compared without case, and one that cannot be decoded
+  counts). A block on mutations always holds on doubt; an
   allow on queries never admits a mutation.
 - **Git operations** (tools tagged `git: push|fetch`): `…/git-receive-pack` and
   `…/info/refs?service=git-receive-pack` are `push`; `…/git-upload-pack` and
@@ -143,6 +146,30 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   `json_pointer` is set) is **unknown**. Unknown resolves by the rule's
   polarity: restrictive rules (block, require approval, rate limit) treat it as
   matched; plain allow rules as not matched. Doubt only tightens.
+- **One reading of a JSON body** (FIX-284). A decision is made on a parsed body
+  and the receiver gets the bytes, so a body two parsers may read differently is
+  doubt. Member names are taken literally (`serde_json`'s private raw-value name
+  included, which its own `Value` parser would unwrap). Whatever a decision reads
+  must have one reading:
+  - on the way to a pointer, no name is held twice, and none matches the token
+    only, or also, without case (the Kelvin sign and the long s fold to `k` and
+    `s`);
+  - the value a condition compares repeats no name at any depth, and holds no
+    whole number the bytes did not write as an integer (`1e2`, `100.0`);
+  - the GraphQL kind applies the first rule to `query` and `operationName`.
+
+  In short: a whole number written as a float (`100.0`, `1e2`, `-0`) or a name
+  that also, or only, appears in another case makes a policy condition
+  **Unknown**: a rule that requires approval holds the request, a block rule
+  blocks it, and an allow rule does not match. It never makes a rule allow.
+
+  What is off the path decides nothing. The same reader serves every other place
+  that parses a request body and lets the bytes, or a rewrite of them, go on: a
+  model allow-list reads `/model` (no reading ⇒ no model); an approval card
+  shows no value from such a body and says so (`06 §Approval holds`), and a
+  `summarize` hook is not asked about it; an outgoing webhook's slot values with
+  a repeated name are refused; and `git_commit_trailer` forwards such a body
+  unchanged. Raw conditions (no `json_pointer`) match the bytes themselves.
 
 ## Injection selection
 
@@ -541,7 +568,9 @@ status='pending'`); a losing decider gets 409 `already_decided`.
 
 **Who may decide**: any user with `can_use` on the approval's workspace
 (phase 0/1; **from phase 2 (RFE-012): `can_approve`**, i.e. workspace `owner` or
-`approver`, or org owner/admin — a plain `member` cannot decide), through the dashboard, the API (session or key of such a user), or a channel
+`approver` — a plain `member` cannot decide; **since FIX-234 (C-1160) in their
+own right only: an organization role is no longer a decider and there is no
+org fallback**), through the dashboard, the API (session or key of such a user), or a channel
 card (clicker resolved through the user link; `13 §Clicker authorization`).
 The chat platform never authorizes. (phase 1, RFE-009) The decider set is further
 intersected with **conversation visibility**: an approval whose `conversation_id`
@@ -570,10 +599,12 @@ nor receive their cards/notifications (SSE, long-poll, batch).
   `APPROVAL_WATCHER_TTL` (45 s; replicas record `approval_watchers`). If neither
   exists it sends **one e-mail per decider** (the decider set of this section:
   `can_approve` users with an explicit workspace `owner`/`approver` binding,
+  in their own right (FIX-234, D-477: no fallback to the org's owners/admins;
+  a workspace with no own-right decider leaves its approvals unnotified — they
+  expire undecided),
   intersected with conversation visibility, `04`; (phase 5, P5-APIGAP-4, SEC-138) a person
   suspended in the workspace is not a decider, through a direct or a group binding, and
-  their decisions are refused like any non-member's; if the workspace has no explicit
-  binding the org owners/admins) through the SMTP mailer (`04 §Email`). The e-mail
+  their decisions are refused like any non-member's) through the SMTP mailer (`04 §Email`). The e-mail
   is platform voice, sanitized, and carries only: agent and workspace names, the
   approval's title (no summary fields, no body), the rule name, the expiry and a
   link to the dashboard approvals page (`<external>/o/<org>/w/<ws>/approvals?focus=<id>`)
@@ -877,7 +908,9 @@ item shows on Administration, `14 §Needs your attention`).
 When a one-time schedule's run that happened in its creator's own chat (`10 §Schedules`) ends
 `done`, the same delivery loop claims `schedule_runs.answer_pushed_at` and sends **one push to each
 opted-in device of the schedule's creator** (the claim requires the conversation to still be that
-person's direct chat, so no other person's device is ever reached). The payload is
+person's direct chat, so no other person's device is ever reached). (FIX-253, D-490) A schedule
+made in a delegated task's conversation belongs to the task's requester and wakes in the task
+conversation, which is not a direct chat: the claim never matches, so no push is sent. The payload is
 `{ "v": 1, "type": "schedule_answer", "url": "/o/<org>/w/<ws>/agents/<handle>?c=<conversation>" }`,
 plus `title` (the schedule's name, `NAME`-capped) only on a device with `show_details`; never the
 answer, the prompt or any other text, so a lock screen shows only the service worker's fixed
@@ -972,6 +1005,113 @@ requires it). Unknown key at decide time → 500 and a logged error (fail loud).
   messages and `PEER_TASK_TTL`; exactly one report reaches the requester's
   origin conversation — the receiver's `complete_task` report, or the
   platform's own close line on budget/TTL exhaustion or cancellation.
+  (FIX-252, D-489) **An approval raised in the task's conversation travels back
+  to the origin**: the origin conversation gets the same approval card a chat
+  raises, with the D-178 redaction of the origin link's kind (in a shared
+  channel only the agent and a one-line action plus a link), and later the
+  outcome (approved, denied, expired) as a notice with the delegating agent's
+  follow-up turn. The card's buttons add no right: Approve and Deny still mean
+  `can_approve` in the approval's (target) workspace; a plain requester sees
+  Ask an approver (e-mails the deciders at once, one claim per approval so the
+  notifier does not repeat it) and Cancel the task (the stored requester only).
+  The requester also hears through their own channels — the same e-mail and
+  push a decider gets, after the same delay, and skipped when a live surface
+  already shows the card (the origin conversation watched, or the card posted).
+  (FIX-264) The e-mail goes only to a requester who can still use the sending
+  agent's workspace.
+  A task with a pending approval is not closed by the end of the receiving
+  turn; it keeps the task out of cancellation until the approval is decided,
+  expires or the requester cancels the task.
+- (FIX-288, D-509) **Delegation chains.** Only a person's turn opens a task,
+  so a further task (A → B → C) is opened by a person speaking in a task
+  conversation. A chain is at most `PEER_CHAIN_DEPTH_MAX` tasks deep: a message
+  that would open one more is refused with a plain line, before any approval is
+  created, and so is the opening of a message approved later.
+  **Where the card goes.** "The origin" of an approval, everywhere above, is
+  found by walking up the task origins **while the same person asked**: it is
+  the first conversation that is no task conversation (also an automation's
+  thread, when that is where the person wrote), or the task conversation where
+  somebody else asked. The waiting and outcome notices, the channel card and
+  its D-178 redaction (by that conversation's thread link) are there, and
+  nowhere in between. The requester of the approval's task is then also the
+  person of that conversation, so Ask an approver and Cancel the task stay the
+  stored requester's; Approve and Deny stay `can_approve` at the approval's
+  workspace. A walk longer than the limit (a chain opened before it) ends at
+  the task's own origin, and so does one that would reach a conversation in a
+  workspace the person can no longer use. If that task is closed with the
+  approval still pending, its close line is posted where the card stands too,
+  which settles it. The approver's name is written only into a conversation
+  that is one person's own (a `direct` channel thread, or with no thread a
+  `direct` chat), in the notice and in each follow-up (D-178).
+  **The outcome** wakes the approval's task as ever, and every delegating agent
+  from that task's origin up to the card gets a follow-up turn in its own
+  conversation, all in the one transaction that posts the outcome notice, so it
+  happens once. A task cancelled on the way sends its close report one level
+  up, and that is the upper agent's only wake for this event.
+  **A delegating task waits for its onward tasks.** A task opened from a task
+  conversation that is `queued`, `open` or `waiting` is a wake registration of
+  the task working there (below), with no notice of its own. What such an
+  onward task sends up (its report or close line, a message inside the task, an
+  outcome further down) **wakes** the delegating task through the same wake
+  helper: the requester is re-checked, and such an onward wake counts toward
+  neither of the woken task's caps and is stopped by neither (`10`, which also
+  states what bounds it). While the
+  delegating agent runs, the follow-up queues behind its turn (not when the
+  agent itself caused it in that turn: cancelling its own task, or a task
+  refused at once). While it is **frozen**, only its own wake-up is held: the
+  rest of the delivery (the approval's task, the notices, the other agents)
+  goes at once, and the 60 s sweep delivers the held one once, after the
+  unfreeze (`peer_held_wakes`).
+- (FIX-253, D-490(b)) **A peer task can wait.** When the receiving turn ends
+  while a wake is registered — an armed `process_watch` in the task
+  conversation, a one-time schedule created from that conversation, a
+  pending approval (the FIX-252 minimum), or (FIX-288, above) a live onward
+  task — the task goes to `waiting` instead
+  of being cancelled, and the requester sees one `peer_task_waiting` notice
+  (words from `14 §Vocabulary`; a pending approval adds none beyond
+  FIX-252's card, nor does an onward task alone, and the notice shows once per
+  wait, not per turn). Only the
+  receiving agent's own registrations count: a watch or a schedule of another
+  conversation never keeps the task alive, nor does a schedule a person set in
+  the task conversation (the agent's own wake-up is the one that carries the
+  task's deadline), and a registration removed before
+  the turn ends (a deleted schedule, a finished watch) still cancels the task
+  as today ("finished without a report"). `waiting` holds no worker and no
+  sandbox — it is a state in the database. **The wake resumes the task**: the
+  watch firing, the schedule firing and the approval decision (or deadline)
+  each give the task conversation its own turn and return the task to `open`,
+  with the same grants and policy it had — a wake never extends rights. Every
+  wake that starts a turn (also one that arrives while the task is still
+  `open`) first re-checks that the requester can still use the sending agent;
+  a failed check cancels the task with a "could not continue" line and starts
+  no turn. While the receiving agent, its workspace or its organization is
+  frozen, every wake is held — the task keeps waiting (a watch stays armed, a
+  one-time schedule waits, an approval decision and its notice are delivered
+  within a minute of the unfreeze). A `waiting` task holds the
+  pair's slot like an `open` one: a second task queues behind it, and ending it
+  promotes the queued one. A waiting task still ends by `complete_task`,
+  Cancel, or its overall expiry/budget (the expiry report reaches the requester
+  as today).
+  **Bounds.** Each of a task's own wake turns is charged to `PEER_TASK_BUDGET`
+  like a task message; one task is woken that way at most
+  `PEER_TASK_WAKES_MAX` times without its report (onward wakes are not counted,
+  FIX-288, above); at most `PEER_TASK_WAITING_PER_REQUESTER_MAX` tasks of one requester
+  and `PEER_TASK_WAITING_PER_RECEIVER_MAX` tasks of one receiving agent wait at
+  once. A task that would exceed a bound is closed with a line saying which.
+  The two waiting bounds are soft under concurrency: turn ends that overlap
+  never wait for each other to count (that could deadlock chained tasks), so
+  each may pass a bound by at most one task per other one in flight.
+  A wake that fires while the receiving turn is still running queues its turn:
+  the task stays `open` and that turn's end decides.
+  (FIX-257) **A person's own turn in the task conversation** ends with the same
+  check but never closes the task, however the turn ended: with a wake
+  registered it goes `waiting` (and the wake resumes it as above); with none,
+  or over a waiting bound, it stays `open` with its expiry. A wake-up a person
+  asked for in such a turn is the person's own and does not count.
+  **Nothing left to wait for.** When the last wake-up of a waiting task ends
+  without firing (the schedule is deleted or switched off; the watch is lost
+  with its sandbox) and no approval is outstanding, the task is cancelled with
+  the usual report — at once for a schedule, within a minute otherwise.
 - **App-turn cap**: turns whose speaker is a bot or agent increment
   `conversations.app_turn_streak`; any person-authored turn resets it. When the
   streak reaches `APP_TURN_CAP` further bot/agent turns are refused with a

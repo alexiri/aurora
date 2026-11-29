@@ -119,6 +119,64 @@ session (`harness_session_ref`) inside the shared sandbox.
 Direct conversations die with their user. `origin_conversation_id` points at the
 conversation where results of schedules, webhooks and peer tasks are reported.
 
+(FIX-252, D-489) **An approval a peer task needs is reported to the origin too**,
+as two `notice` events next to the close line: `peer_waiting_for_approval`
+`{ code, text, approval_id, peer_task_id, workspace_id, status: "open" }` when
+the approval is raised in the task's conversation (the card's home at the
+origin), and `peer_approval_decided` `{ code, text, approval_id, peer_task_id,
+workspace_id, outcome: "approved" \| "denied" \| "expired" }` when it is
+answered or expires, with the delegating agent's follow-up turn after it. Both
+go only to the origin conversation and carry only the words — the agent's name
+and a one-line action — never a request field. A later `peer_task_closed`
+notice settles a waiting card the same way (an abandoned approval, e.g. the
+task cancelled, fires no decision notice).
+(FIX-288, D-509) In a delegation chain "the origin" of these notices is the
+conversation reached by walking up the task origins while the same person asked
+(`07 §Agent links and peer tasks`); the task conversations in between get
+neither notice, only their agent's follow-up turn. When the approval's task is
+closed with the approval pending, `peer_task_closed` is posted there as well as
+at the task's own origin. A task with a live onward task waits for it with no
+`peer_task_waiting` notice of its own, and whatever that task sends up wakes it
+(held while its agent is frozen, delivered once after the unfreeze), once per
+event: a task cancelled by such a wake sends its close report one level up, and
+that report is the upper task's only wake for the event.
+**The walk and the name** (D-509, D-178). The walk also ends at the task's own
+origin when the conversation it would reach is in a workspace the person can no
+longer use. The approver's name appears only where the conversation is one
+person's own: a `direct` channel thread, or with no thread a `direct` chat.
+Everywhere else (a task conversation, an automation's thread, an API
+conversation, a shared thread), in the notice and in each follow-up, the line
+says only what was decided.
+**What an onward wake counts** (D-509). A wake-up caused by an event of a task
+opened from the task (its report or close line, a message inside it, an
+approval's outcome there or further down, also one held and delivered later)
+counts toward **neither** `PEER_TASK_BUDGET` **nor** `PEER_TASK_WAKES_MAX` of
+the task it wakes, and neither cap stops it: whoever is further down cannot get
+a task above cancelled. The requester re-check and the freeze apply, and the
+turn's usage is recorded like any other. The task's **own** wake-ups (its
+watch, its one-time wake-up, its own approval) count toward both, as before.
+**The bound** on onward wakes: only a person's turn opens a task; each onward
+task sends one report and its messages count against its own
+`PEER_TASK_BUDGET`; a chain is at most `PEER_CHAIN_DEPTH_MAX` deep, at most
+`PEER_TASK_QUEUE_MAX` tasks queue per pair, and every task ends by its expiry
+(`PEER_TASK_TTL`). The outcomes of the onward task's approvals are not counted
+by its budget: each needs a person's decision or its deadline, until the
+task's expiry.
+
+(FIX-253, D-490(b)) **A waiting peer task.** A task whose receiving turn ends
+while a wake is registered (an armed watch on the task conversation, a one-time
+schedule created from it, or a pending approval) moves to `waiting` (`07 §Agent
+links and peer tasks`); the origin conversation gets one durable `notice`
+`{ code: "peer_task_waiting", peer_task_id, status: "waiting", text }` —
+"<Agent> is waiting for what it is watching to finish." or "<Agent> is waiting:
+a check is set for HH:MM." — once per wait. The wake gives the task conversation
+its own turn (a watch fire or schedule fire as those turns do, the approval
+decision as a `peer`-doored system turn) and the task is back to `open`; the
+task's own grants and policy apply to every wake turn. (FIX-257) The end of a
+person's own turn in the task conversation runs the same check: with a wake
+registered the task goes `waiting`, otherwise it stays `open` with its expiry;
+a person's turn never closes it (`07 §Agent links and peer tasks`).
+
 (phase 5, P5-REFINE-7, D-409, C-1073, C-1074) **Titles and folders.**
 - `title_source` says who named a conversation: `auto` (none yet, or the first line of the
   first person message: whitespace collapsed, markup and `@` removed, cut at 60 characters
@@ -135,17 +193,29 @@ conversation where results of schedules, webhooks and peer tasks are reported.
 - An archived conversation is never "the person's chat": `…/conversations/direct` skips it
   (a person message still unarchives, RFE-010).
 
+- (FIX-235, D-479) The dashboard shows the conversation's **visibility line**
+  on every chat (thread header and empty state), built from
+  `Workspace.audience`: who can use the agent, and who can read this
+  conversation. The same function builds the emergency-access line later
+  (FIX-236), so the line is one row of a small table, never prose.
+
 ### Visibility of direct conversations (phase 1, RFE-009)
 
 Phase 0: every workspace member could read every direct conversation. **From
 phase 1 a `direct` conversation is visible only to its user and to workspace
-owners** (`can_own`, including org owners/admins), per `can_see_conversation`
-(`04 §The access law`); other kinds keep `can_use` visibility. Consequences,
+owners in their own right** (`can_own` from `own_workspace_access`; **since
+FIX-234 (D-477) an organization role is no longer an owner**, per
+`can_see_conversation` (`04 §The access law`)); other kinds keep `can_use`
+visibility. The one controlled exception is **emergency read access**
+(FIX-236, D-478): an organization owner may open time-limited, announced and
+recorded read access to the workspace, which covers its direct conversations
+too (`04 §Emergency read access`). Consequences,
 specified once here and enforced by the same predicate everywhere:
 
 - API/SSE/attachments: `05 §Conversation visibility`; the dashboard lists only
-  visible conversations and shows owners a separate "Direct conversations of
-  other members" group, each marked "visible to workspace owners".
+  visible conversations and shows owners in their own right a separate "Direct
+  conversations of other members" group, each marked "visible to workspace
+  owners".
 - **Everything that names a conversation follows**: approval cards and the
   approvals feed (visible/decidable only by those who can see the conversation,
   `07`), activity/request-log rows (omitted for invisible direct conversations),
@@ -241,6 +311,11 @@ silent (D-470).
 - **Abort** (`POST /v1/turns/{id}/abort`): sets `abort_requested_at`; queued
 turns become `aborted` immediately; dispatched/running ones get
 `turn.abort` and end `aborted` on the terminal event (or by stall recovery).
+(FIX-253, D-490) On a **finished** turn the same right stops the turn's still-running
+**Background activity** (below): the conversation's idle harness session is
+released, so the child's background work dies with it, and the durable
+`background_stopped` notice is recorded once the supervisor says that nothing
+is left (`12`).
 
 ### Turn context (phase 5, P5-PERSON, D-402, C-1052, C-1053, SEC-139)
 
@@ -401,6 +476,7 @@ generically.
 | `turn.send_now_failed`                                       | yes     | `{ turn_id, outcome: "nothing_running"\|"unsupported" }` (FIX-225, C-1156)          |
 | `approval.pending` / `approval.decided` / `approval.expired` | yes     | `{ approval_id, summary, decision?, decided_by_label?, via? }`; (phase 5 (D-138, moved from phase 4), RFE-011b) `approval.pending` also `{ expires_at, parked }`, `approval.decided` for a parked approval `{ resume_expires_at }`, `approval.expired` `{ reason: "deadline" \| "resume_window" }` |
 | `action_approval.pending` / `.decided`                       | yes     | `{ id, summary, decision? }`                                                        |
+| `memory.saved` / `memory.refused`                            | yes     | (phase 5, P5-MEMORY-1, C-1172) platform-authored, after a `memory_save`: `.saved` `{ turn_id, key, title, preview, revision, created, previous_revision }`; `.refused` `{ turn_id, key, title, preview, code: "memory_locked"\|"memory_limit_reached"\|"invalid"\|"not_allowed", message }` (§Memory) |
 | `attachment`                                                 | yes     | `{ turn_id, attachment_id, filename, size, caption? }` (agent `send_file`)          |
 | `notice`                                                     | yes     | `{ code, text }` — platform-authored only                                           |
 | `error`                                                      | yes     | `{ turn_id, code, message, detail? }` ((phase 5, P5-REFINE-7, C-1076) `detail`: the technical line, ≤ 2 000 characters) |
@@ -421,6 +497,42 @@ its last tool call is written as durable `text` events before the `error` event 
   durable `notice` `{ code: "turn_stopped", text: "You stopped this answer.", turn_id }` and
   `turn.finished`, in one transaction. A queued turn stopped before it started gets the notice only.
   Freeze and deprovision endings keep their own notices.
+- **Background activity (FIX-253, D-490).** At turn end the supervisor lists the harness child's
+  own background commands that outlive the turn (the claude-code adapter tracks the model's
+  `Bash` calls with `run_in_background`); the API records one durable `notice`
+  `{ code: "background_activity", turn_id, items: [{ command, started_at }], text }` — one entry
+  per conversation stands at a time, with Stop in the web (`10 §Abort`). (FIX-265) A report of the
+  same list adds nothing; a different one, at a turn's end or among the idle events, adds a new
+  entry that replaces the old one (Stop belongs to the newest only); an empty list records
+  `notice` `{ code: "background_stopped", turn_id, text: "Background activity finished." }`.
+  While a Stop is in flight no report changes the entry. An acknowledged release records
+  `background_stopped` with "Background activity stopped.", also when the supervisor released the
+  session on its own. Commands are masked (`aurora_core::sanitize::reason`). Other adapters
+  report nothing (their child has no such mode, or it is gone). (FIX-257) The lists among the
+  idle events add at most 50 rows per anchor turn; past that no new list is recorded and the
+  turn's one `after_turn_capped` "More activity was not recorded." notice says so. The end of
+  the list that stands is always recorded (so at most one row over), and the list a later turn
+  reports at its end is not capped.
+- **Worked after the turn (FIX-253, part B).** While the background work lasts, the supervisor
+  watches the idle child (`12 §The idle reader`) and reports what it did as `turn.idle.events`
+  anchored on the finished turn; the API records durable `after_turn.text`
+  `{ turn_id, message_id, text }` and `after_turn.tool`/`after_turn.tool_end`
+  `{ turn_id, call_id, name, summary, ok }` events of that conversation — the child's own text
+  and tool calls, masked like every displayed text, once per message/call, at most 100 entries
+  per report, 500 per anchor turn and 2,000 per conversation, and none in a peer task's
+  conversation whose message budget is used up (one notice says what was not recorded). What
+  the idle runs spent is added to the usage ledger (`§Usage and metering`) in all these cases;
+  the budget stops the recording, not the idle work. They are the idle run's only trace: attributed to the agent, anchored on the turn
+  that ended, and folded in the web under **"Worked after the turn"**. Idle platform-tool calls
+  are refused `no_active_turn` (`16 §W5`), so nothing here raises or bypasses an approval.
+- **A promise without a wake (FIX-253, D-490).** When an agent turn ends `done` in a delegated
+  task's conversation whose peer task is still open and nothing is set to wake the agent (no armed
+  watch on the conversation, no uncompleted schedule anchored to it), the platform records one
+  `notice` `{ code: "no_wakeup", turn_id, agent_id, agent_name, text }` — "<Agent> said it would
+  continue, but nothing is set to wake it." The signal is the open task, never the wording of the
+  reply; a failed turn, a person turn and a conversation with a wake registered record nothing —
+  neither a task the peer hook just moved to `waiting` (FIX-253): its wake exists (the pending
+  approval's decision if nothing else).
 - **An error shows once (C-1076).** When a turn fails and a buffered message is the harness's own
   error line (it equals, contains or starts with the failure message, or starts with `API Error`, as
   the Claude Code adapter prints a failed model call), it is not written as the agent's `text`: the
@@ -757,7 +869,12 @@ sync. Order:
 1. **Platform preamble** (platform voice): identity (name, handle, workspace),
  the boundary map (what is the agent's, the platform's and the gateway's),
  how credentials work (never ask people for secrets; the gateway injects),
- how to read gateway refusals. (phase 5 (D-138, moved from phase 4), RFE-011b, only when parking is enabled) The
+ how to read gateway refusals. (Phase 5, FIX-239, D-483) An **Approvals** section, for every app:
+ writes may be held until a person allows or blocks them; agree on a write's details first; a held
+ request waits (usually up to 5 minutes; `aurora-agent call` waits up to 15): do not end it early
+ or send it again; `manual_approval_denied` = blocked, do not retry; `manual_approval_expired` = no
+ answer, send again only if the person asks; after an error or timeout on a write, check whether it
+ took effect before trying again. Apps' skills refer to it instead of repeating it. (phase 5 (D-138, moved from phase 4), RFE-011b, only when parking is enabled) The
  preamble includes the paragraph: *"If a request is refused with `approval_parked`, it was not
  sent: a person must approve it and that may take hours. Do not retry it and do not look for another
  route. Finish what you can, tell the user what you are waiting for, and end your turn. When you
@@ -794,7 +911,8 @@ sync. Order:
  while idle (`12 §Harness interface`).
 
 Render inputs are delivered in the start payload and refreshed by home sync
-(`12 §Home projection`).
+(`12 §Home projection`). One section depends only on the sandbox, never on them: *Adding tools*
+(D-517, `12 §Home projection`).
 
 **App skills: the lowest tier (phase 5, P5-APPSKILL-2, D-453, C-1133, SEC-150, `24 §5.5`).** The
 skills an agent receives come from four tiers: **agent > workspace > organization > app**. The app
@@ -859,7 +977,8 @@ No agent-reachable tool or route can lock or unlock. `PUT
 …/memories/{key}/locked` (`setMemoryLocked`, S/K) is idempotent, audited
 (`memory.lock` / `memory.unlock` only when the value changes), bumps the
 home-sync generation and writes **no revision** (a lock is not a content
-change). The index line ends with ` (locked)`, the projected file installs
+change). In the index line the key is followed by ` (locked)`
+(`key (locked): line`; agent text cannot produce that prefix), the projected file installs
 read-only (0444), and the harvest **restores** an edited or deleted locked
 file instead of uploading it. Locked memories count toward
 `MEMORY_MAX_PER_AGENT`.
@@ -873,6 +992,26 @@ the canonical render supersedes them at the next sync. Deleting a projected
 file does **not** delete the memory (use the tool). A locked memory is never
 uploaded: the supervisor restores the exact bytes it installed and tells the
 agent once per changed digest that the change was undone.
+
+- **Where a memory came from and when it was used** (P5-MEMORY-1, D-497,
+C-1169, C-1170, SEC-157): each memory records who **added** it and who **last
+changed** it (a person, an API key and its person, the agent with its
+conversation, a template, or `unknown` for older data) as ids; names are looked
+up when shown, a person by display name and never by e-mail. **Used** means the
+agent read it with `memory_get` (a search hit counts once it is opened) or the
+turn-start recall of a delivered turn included it; reading the projected file
+is not seen, and dashboard or API reads never count. The last use is written at
+most once per memory, conversation and hour. A conversation is named only to
+people who may read it; others see the actor or the time without it.
+- **What the agent remembered, in the chat** (C-1172): after `memory_save`
+saves or is refused, the API appends `memory.saved` or `memory.refused` to the
+turn's transcript (§Transcript events), whatever the harness; the refusal
+reason is in plain words and the tool error keeps its code. In the chat
+(P5-MEMORY-4, `14` §Chat) the person sees a card: what was remembered, with
+**View** and **Undo**, or why it could not be and what the agent wanted to add,
+with **Save it yourself** and **Dismiss**. Undo and Redo use the ordinary memory
+routes with the person's own rights and never overwrite a newer edit the card
+can see.
 
 ### Memory language (Proposal 03)
 
@@ -892,8 +1031,8 @@ index).
 - The dashboard memory editor states the rule ("Memories in this workspace are
 written in German"); it is shown, not enforced.
 - (P6-MEMLOCK, C-1151) When the agent holds at least one locked memory, the
-memory capability fragment adds: *"Memories marked (locked) were set by a
-person. Use them, but do not try to change or delete them; if one looks wrong
+memory capability fragment adds: *"Memories whose key is followed by (locked)
+were set by a person. Use them, but do not try to change or delete them; if one looks wrong
 or out of date, say so."* Without it the instruction files are byte-identical
 to before.
 
@@ -911,9 +1050,13 @@ score = greatest(rank(<memory_language>), rank('simple'),
                  case when key ILIKE %q% or title ILIKE %q% then 0.5 else 0 end)
 ```
 
+- (P5-MEMORY-1, C-1171) Snippets are **plain text**: matches are marked with two
+control characters (removed from the stored text first, so content cannot forge
+them) which become UTF-16 highlight ranges for the API; the agent's tool and the
+recall get the text alone. Markdown marks are reduced as for message search.
 - `memory_search`: top `MEMORY_SEARCH_HITS` by score &gt; 0, with a snippet.
-  (P6-MEMLOCK, C-1149) Each hit carries `locked`, and the index line of a
-locked memory ends with ` (locked)`.
+  (P6-MEMLOCK, C-1149) Each hit carries `locked`, and in the index line of a
+locked memory the key is followed by ` (locked)`.
 - **Turn-start recall** (composed at dispatch, delivered as context only, never
 stored in the transcript): the **index** (one `key: line` per memory, ≤
 `MEMORY_INDEX_MAX`, always included) plus up to `MEMORY_SNIPPETS` snippets
@@ -942,10 +1085,44 @@ from searching the incoming message with score ≥ 0.1.
   agent skill that shadows a higher-tier one with `shadows`). Deleting a workspace
   deletes its skills (cascade).
   The dashboard shows, per agent, each skill's tier and what it shadows.
+- **What a person can do with a skill** (P5-SKILLS-3, `14 §Skills`): read it with its files; write one, with files,
+  in the editor; **upload a skill folder** (`SKILL.md` front matter `name` and `description`, then the files; created
+  through the ordinary routes, switched on only once every file is there); add one from a library; **turn a workspace
+  or organization skill off for one agent** (below) and on again; duplicate an inherited skill as the agent's own;
+  stop a library skill's updates and edit it; remove it at the level it is kept.
+- (P5-SKILLS-1, D-498, C-1173) A skill may have a **display name** (`title`, ≤ 80
+  characters of plain text on one line) beside its folder name; people write it in the
+  dashboard or API and agents with `skill_create`/`skill_update` (their own skills).
+  Library and app skills have none. It is not part of the projected `SKILL.md`.
+- (P5-SKILLS-1, D-499, C-1174, SEC-158) **Off for one agent.** Whoever may edit an agent
+  may turn a workspace or organization skill (library-added included) off for that agent
+  only, and back on; never its own skill (switch the skill itself) and never an app skill.
+  For that agent the skill is treated as not enabled — a lower tier's or an app's skill of
+  the same name may then apply — in the effective set, the projected files, the skill
+  tools and the configuration fingerprint (one rule, `repo::skills::resolve`). Off only:
+  nothing turns on what the skill's owners switched off. Audited; the agent's home syncs.
+- (P5-SKILLS-1, D-505, C-1175) **Use.** A use is the agent loading a skill: `skill_get`
+  of its instructions, or the harness's own skill loading as the supervisor reports it
+  (`12 §Skill use`). One per turn and skill, kept 90 days, for the skill that reaches the
+  agent at that moment. The agent's view says how often it was used this week and when it
+  was last used, naming that conversation only to its readers; workspace and organization
+  skills say how many agents used them in the last 30 days.
 - Name = directory name (immutable; `aurora-*` reserved). Single-line
-description (frontmatter the harness uses to decide when to load). Body ≤
+description of at most `SKILL_DESCRIPTION_MAX` characters (frontmatter the harness uses to
+decide when to load; every harness lists them all, so the projected index is held to
+`SKILL_INDEX_SHARE` characters per skill taken together: the longest are cut with "…" when
+they would pass it, D-513). Body ≤
 `SKILL_BODY_MAX`; body + files ≤ `SKILL_TOTAL_MAX` chars (binary counted as
-base64 length).
+base64 length). `SKILL.md` with its front matter, and each text file, is also at most
+`SKILL_ENTRY_JSON_MAX` as a JSON string, because each is one home-sync entry: a write
+that would pass it is refused 422 `file_too_large` (D-513). A file that isn't UTF-8 is
+sent as base64, so it is held to the same in that form: at most `SKILL_BINARY_FILE_MAX`
+(145 917 bytes), refused the same way (FIX-292).
+A tier's own skills together (instructions plus files, counted like its library budget and
+apart from it) hold at most `OWN_SKILL_BYTES_PER_*` (4 / 8 / 16 MiB per agent / workspace /
+organization): a write that leaves the tier over it and bigger than before is refused 422
+`own_skill_budget_exceeded`, "Stop updates and edit" included. A write that does not grow the
+tier passes, and deleting a library is never blocked (D-513).
 - Files: relative paths, `[A-Za-z0-9._/-]`, depth ≤ 4, no `..`, no leading `/`,
 no name equal to `skill.md` case-insensitively; optional executable bit
 (projected 0555, else 0444).
@@ -981,12 +1158,15 @@ trailing `.git`, `/-/tree/<ref>/<path>` and `/tree|blob/<ref>/<path>` page forms
 and folder fill `ref` and `path` when those are absent; `http:`, `git:`, ssh, credentials in the address, a
 query or a fragment are refused, 422 `library_url_invalid` with a `reason`). `ref` (branch, tag or commit; default the
 repository's default branch) matches the ref grammar; `path` is the directory that holds the skill directories
-(default the root; at most 4 segments). **A read before saving:** creation reads the repository (discovery,
+(default the root; at most 4 segments). A `.github` folder anywhere in the repository is never a skill
+directory: it is not listed, not read and not counted, and a repository that holds nothing else still
+reports "no skills found". **A read before saving:** creation reads the repository (discovery,
 resolve the ref, list the folder) and fails with a fixed reason if it cannot (422 `library_unreachable`:
 "The repository needs an access token", "The access token was refused", "The repository was not found, or the
 token cannot read it", "The branch or tag was not found", the redirect, size, timeout and address reasons of C-1125);
 nothing is stored. `POST /v1/orgs/{org}/skill-libraries/check` (C-1124) does the same read and answers
-what it found (`repo`, resolved ref, `commit_sha`, how many skills are valid, the first names, a suggested label)
+what it found (`repo`, resolved ref, `commit_sha`, how many skills are valid, the first names, a suggested label:
+`<owner>/<repo>`, plus the folder when another folder of the repository also holds two or more skills)
 and stores nothing, so the dashboard can show it before **Add library**. The same url, ref and folder in
 one organization is 409 `library_exists`. Up to `LIBRARIES_PER_ORG` (10) libraries.
 
@@ -1012,8 +1192,14 @@ shows "The repository needs an access token" until an organization admin adds on
 working.
 
 **Catalogue (browse).** `GET …/skills` reads the library's current head live (resolve → recursive
-tree → each `SKILL.md` for name and description, at most `LIBRARY_BROWSE_MAX` (200) entries,
-cached in memory for 5 minutes). A skill is a directory directly under `path` (depth 1) that
+tree → each skill folder's files, at most `LIBRARY_BROWSE_MAX` (200) entries,
+cached in memory for 5 minutes; after that, a head that has not moved reuses the judgement made for that
+commit). Each folder is judged by **the add's own rules on its real content** (total, body and per-file
+limits, file names, entry types): what the list calls valid, the add accepts. The cost is bounded: one tree
+read, one request for the `SKILL.md` files, then at most `LIBRARY_JUDGE_REQUESTS_MAX` requests for the other
+files, none started once `LIBRARY_JUDGE_BYTES_MAX` is held, each under the add's caps (a request over a size
+cap is split in two). A skill left unread is `unknown_size`: no size, not counted as addable. Every invalid
+skill carries a `reason_code`. A skill is a directory directly under `path` (depth 1) that
 contains `SKILL.md`; its name is the directory name and must be a valid skill name (`[a-z0-9]+(-[a-z0-9]+)*`
 ≤ 64, not `aurora-*`); a directory that fails validation is listed as `invalid` with the reason.
 Browsing **stores nothing**. Who may browse: any person who can use a workspace of the org (names and
@@ -1030,7 +1216,7 @@ org tier org owner/admin** (`04 §Permission matrix`), so SEC-56 holds unchanged
 widen who may put instructions in front of a whole workspace or org. Validation is the manual
 skills' (`name`, `SKILL_BODY_MAX`, `SKILL_TOTAL_MAX`, file rules, executable bit from file mode
 `100755`) plus library rules: **symlinks (mode `120000`), submodules (`160000`) and non-regular
-entries are refused**, a file larger than `LIBRARY_FILE_MAX` (64 KiB) is refused, a skill directory of more than 50 files is refused (D-154),
+entries are refused**, a file larger than `LIBRARY_FILE_MAX` (160 KiB), a text over `SKILL_ENTRY_JSON_MAX` as JSON, or a file that isn't UTF-8 over `SKILL_BINARY_FILE_MAX` (FIX-292), is refused, a skill directory of more than 50 files is refused (D-154),
 `SKILL.md` frontmatter must parse (a single-line `description`) and its `name` (if present) must equal the
 directory name; control, bidi and zero-width characters are removed from repository text before it is stored; failures are 422
 `library_skill_invalid` with the reason and nothing is stored. Names stay unique per tier (409
@@ -1038,12 +1224,17 @@ directory name; control, bidi and zero-width characters are removed from reposit
 effective set, projection and wire format (`16`) do not know about libraries.
 
 **Budgets** (per tier, counting only library-sourced content: body + files, binary as base64 length):
-`LIBRARY_BYTES_PER_AGENT` 1 MiB / `LIBRARY_SKILLS_PER_AGENT` 25; per workspace 2 MiB / 50; per
-org 4 MiB / 100; a skill that would exceed a budget is refused 422 `library_budget_exceeded` (a
+`LIBRARY_BYTES_PER_AGENT` 4 MiB / `LIBRARY_SKILLS_PER_AGENT` 25; per workspace 8 MiB / 50; per
+org 16 MiB / 100; a skill that would exceed a budget is refused 422 `library_budget_exceeded` (a
 pending update larger than the headroom stays pending, flagged "over budget", until the person frees
 space or rejects it). Library skills count in the ordinary skill projection limits too.
 
-**Library skills are read-only.** `PATCH`/`PUT` of body, description or files → 409
+(P5-SKILLS-1, C-1176) A library says how many skills it offers and how many cannot be added
+(`skills_offered`, `skills_unavailable`, stored at each read). Browsing it for a tier says, per
+skill, why it cannot be added there (broken, name taken, over the tier's budget) and the tier's real
+budget and use.
+
+**Library skills are read-only.** `PATCH`/`PUT` of body, title, description or files → 409
 `library_skill_readonly`; **agent tools cannot update or delete them** (`skill_update`,
 `skill_delete` refuse with the same code; `skill_list`/`skill_get` show `source`). Allowed: enable or
 disable (as any skill), **remove** (delete), and **detach** (convert to an ordinary editable skill of
@@ -1060,7 +1251,10 @@ A skill whose files changed, or whose directory vanished, gets a **proposed upda
 (`skill_library_updates`, `03`): the proposed content (`changed`), or a marker (`removed`), or the
 validation failure (`invalid`), with the new commit sha and `content_sha256`. **Nothing is applied.**
 The skill keeps its pinned content and commit, projection is untouched, no home sync is triggered.
-A newer proposal for the same skill supersedes the older one. At most one open proposal per skill;
+A newer proposal for the same skill supersedes the older one. **A change of what a library reads** (address,
+ref or folder) supersedes all its open proposals in the change's own transaction, makes the next refresh compare
+whatever the head is, and forgets the old source's recorded heads, so a proposal of a source the library no
+longer follows can never be approved (it could otherwise downgrade a skill). At most one open proposal per skill;
 open proposals are bounded by `LIBRARY_PENDING_BYTES_PER_ORG` (4 MiB; beyond it the job records the
 fact (`status = over_budget`) and stops proposing for that library until space is freed).
 **Applying** a proposal is a human act by the tier's write authority (agent: `can_use`; workspace:
@@ -1194,6 +1388,19 @@ thread link, the answer is posted there too (`13 §Mirror`).
   opted-in devices get one Web Push (`schedule_answer`, `07 §Web Push`). Origin notices (finished,
   failed, disabled) of any schedule are written into a direct conversation only while its person
   is the schedule's current creator (a creator-less schedule names nobody else and keeps them).
+  (FIX-253, D-490) A one-time schedule made in a **delegated task's conversation** (a peer turn,
+  no speaker) belongs to the task's requester — the requester must still be able to use the agent,
+  re-checked at create and at fire time, never widened — and `origin_for_run` sends the wake into
+  that task conversation while the task is not closed (`queued`/`open`); a closed task's
+  conversation is nobody's chat any more, so the run keeps its own run thread. The Web Push never
+  fires for these (the claim requires the creator's direct chat).
+  (FIX-264) **The task's limits hold for all its work.** Any tool call in a task conversation
+  with no person speaking (the peer's turn, a wake-up, watch or decision turn, or a call outside
+  a turn) may change or delete only schedules made from that conversation, and never gives one a
+  `cron`. **`ends_at` is a hard end:** the fire path checks it, and the end of the task behind
+  the origin conversation, before any fire, repeating schedules included, and disables the
+  schedule (`task_ended`). A schedule with `ends_at` takes no `cron` (422 `schedule_has_end`,
+  field `/cron`), and no `run_at` at or after it, on create or change (422 `wakeup_after_end`).
 
 ## Webhooks
 
@@ -1209,6 +1416,14 @@ possible ("Anyone with the address"). `POST /v1/webhooks/{id}/rotate-secret` mak
 a new one and the old stops working at once. `Webhook.verification` shows the
 effective header and the `format` of its value, so the dashboard can say how to
 call it.
+- `kind: "bearer"` (the password kind) verifies `Authorization: Bearer <secret>`
+instead of a signature; the secret is sealed like any secret, shown once, and
+`rotate-secret` works the same (the old secret stops working at once). Callers
+that cannot produce the signed format should use this kind — Grafana's webhook
+contact point, for example, can send an `Authorization` header but not Aurora's
+`sha256=<hex>` HMAC:
+`curl -X POST "$WEBHOOK_URL" -H "Content-Type: application/json" -H "Authorization: Bearer $SECRET" -d "$BODY"`
+(the card's *How to call it* shows the same recipe for each kind).
 - Disabled or creator lost access (phase 2, RFE-021: for `anchor = workspace`, no
   active owner) → 410 / 403 and a `webhook_deliveries` row.
   (phase 2, RFE-006) Effectively frozen agent → 410 `frozen` and a delivery row

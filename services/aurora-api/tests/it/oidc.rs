@@ -152,6 +152,45 @@ async fn happy_path_new_user_open_mode() {
     assert_eq!(count(&h, "SELECT count(*) FROM workspaces").await, 1);
 }
 
+/// (C-1183) The sign-in name is kept with the identity at every sign-in, from the provider's
+/// `username_claim`; a sign-in without it (or with something that is no name) clears it.
+#[tokio::test]
+async fn the_username_claim_is_kept_at_every_sign_in() {
+    use serde_json::json;
+    let idp = MockIdp::start().await;
+    idp.identity("s1", "jdoe@example.com", true);
+    for (claim, first, second) in [
+        // The default claim.
+        (None, json!({"preferred_username": " jdoe "}), json!({})),
+        // A configured dot path.
+        (
+            Some("cern.login"),
+            json!({"cern": {"login": "jdoe"}, "preferred_username": "other"}),
+            json!({"cern": {"login": 7}, "preferred_username": "other"}),
+        ),
+    ] {
+        let h = harness(
+            &idp,
+            SignupMode::Open,
+            |p| p.username_claim = claim.map(str::to_owned),
+            &[],
+        )
+        .await;
+        for (claims, expected) in [(first, Some("jdoe")), (second, None)] {
+            idp.set(|c| c.extra = claims.as_object().unwrap().clone());
+            let (path, cookie) = authorize(&h, None).await;
+            let (_, hd) = callback(&h, &path, &cookie).await;
+            assert!(has_session(&hd));
+            let stored: Option<String> =
+                sqlx::query_scalar("SELECT username FROM user_identities WHERE subject = 's1'")
+                    .fetch_one(h.pool())
+                    .await
+                    .unwrap();
+            assert_eq!(stored.as_deref(), expected, "{claim:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn default_return_to_and_session_works() {
     let idp = MockIdp::start().await;

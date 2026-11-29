@@ -2652,7 +2652,317 @@ async fn terminal_steps(
     out.split("=== step ").skip(1).map(str::to_owned).collect()
 }
 
-const IMAGE_PATH: &str = "/workspace/.local/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
+const IMAGE_PATH: &str = "/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/bin:/opt/aurora/bin:/usr/local/bin:/usr/bin:/bin";
+
+/// Builds, in `/tmp`, a gem with an executable and a one-function C extension. No network.
+const PROBE_GEM_BUILD: &str = r##"set -eu
+mkdir -p /tmp/gemprobe/bin /tmp/gemprobe/lib /tmp/gemprobe/ext/aurora_probe
+cd /tmp/gemprobe
+cat > ext/aurora_probe/aurora_probe.c <<'EOF'
+#include <ruby.h>
+static VALUE answer(VALUE self) { return INT2NUM(42); }
+void Init_aurora_probe(void) {
+    rb_define_singleton_method(rb_define_module("AuroraProbe"), "answer", answer, 0);
+}
+EOF
+cat > ext/aurora_probe/extconf.rb <<'EOF'
+require "mkmf"
+create_makefile("aurora_probe/aurora_probe")
+EOF
+cat > lib/aurora_probe.rb <<'EOF'
+require "aurora_probe/aurora_probe"
+EOF
+cat > bin/aurora-probe <<'EOF'
+#!/usr/bin/env ruby
+require "aurora_probe"
+# The system's gems stay visible beside the home's.
+require "bigdecimal"
+require "json"
+require "openssl"
+require "psych"
+puts "aurora-probe #{AuroraProbe.answer}"
+EOF
+cat > aurora-probe.gemspec <<'EOF'
+Gem::Specification.new do |s|
+  s.name = "aurora-probe"
+  s.version = "1.0.0"
+  s.summary = "e2e probe"
+  s.authors = ["e2e"]
+  s.files = Dir["bin/*", "lib/**/*.rb", "ext/**/*.{c,rb}"]
+  s.executables = ["aurora-probe"]
+  s.extensions = ["ext/aurora_probe/extconf.rb"]
+end
+EOF
+touch /tmp/gemprobe-started
+gem build aurora-probe.gemspec
+gem install --local ./aurora-probe-1.0.0.gem
+"##;
+
+/// Removes the gem, then installs it again with Bundler (no path configured) from `vendor/cache`.
+const PROBE_BUNDLE: &str = r##"set -eu
+gem uninstall --executables --all aurora-probe
+test ! -e "$GEM_HOME/bin/aurora-probe"
+mkdir -p /tmp/gemprobe/app/vendor/cache
+cd /tmp/gemprobe/app
+cp ../aurora-probe-1.0.0.gem vendor/cache/
+echo 'gem "aurora-probe"' > Gemfile
+bundle install --local < /dev/null
+bundle exec aurora-probe
+test -x "$GEM_HOME/bin/aurora-probe"
+echo "--- bundle path: $(bundle show aurora-probe)"
+echo "--- written outside /workspace and /tmp:"
+find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /workspace -o -path /tmp \) -prune \
+    -o -newer /tmp/gemprobe-started -print 2>/dev/null || true
+echo "--- end"
+"##;
+
+/// FIX-298 (e2e, hosted, **full image**): the agent's uid on the read-only root builds and installs
+/// a gem with a C extension into its home (`gem install --local`, then `bundle install --local`),
+/// runs its executable by bare name from a login bash and from a turn's `process_start`, and
+/// nothing is written outside `/workspace` and `/tmp`. Needs no internet. Needs
+/// `AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh` (otherwise SKIPPED).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s13c_gems_install_into_the_home_on_the_full_image() {
+    if !enabled() {
+        return;
+    }
+    let Ok(image) = std::env::var("AURORA_E2EH_FULL_IMAGE_TAG") else {
+        eprintln!(
+            "SKIPPED: AURORA_E2EH_FULL_IMAGE_TAG is not set; run AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh"
+        );
+        return;
+    };
+    let (st, api) = fx(Opts {
+        image: Some(image),
+        ..Opts::default()
+    })
+    .await;
+    let conv = api.direct().await;
+    run_turn(&st, &api, &conv, "[[say: warm]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].as_str();
+
+    // As the agent (`exec_in` runs as uid 1000), with the image's own environment.
+    let (rc, out) = exec_in(c, &format!("( {PROBE_GEM_BUILD}\n) 2>&1"));
+    assert_eq!(rc, 0, "gem build/install failed: {out}");
+
+    // By bare name from a login bash…
+    let (rc, out) = exec_in(
+        c,
+        "env -u PATH /bin/bash -lc 'command -v aurora-probe; aurora-probe' 2>&1",
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(
+        out.contains("/workspace/.local/share/gem/bin/aurora-probe\n"),
+        "{out}"
+    );
+    assert!(out.contains("aurora-probe 42"), "{out}");
+
+    // …and from a process the turn's tools start.
+    let out = process_output(
+        &st,
+        &api,
+        c,
+        &conv,
+        "gemprobe",
+        "echo \"gemhome=$GEM_HOME gempath=${GEM_PATH-unset}\"; echo \"path=$PATH\"; aurora-probe",
+        60,
+    )
+    .await;
+    assert!(
+        out.contains("gemhome=/workspace/.local/share/gem gempath=unset\n"),
+        "{out}"
+    );
+    assert!(out.contains(&format!("path={IMAGE_PATH}\n")), "{out}");
+    assert!(out.contains("aurora-probe 42"), "{out}");
+
+    // The files, the compiled extension among them, are in the home.
+    let (rc, out) = exec_in(
+        c,
+        "find /workspace/.local/share/gem -name 'aurora_probe.so' -o -name 'aurora-probe*'",
+    );
+    assert_eq!(rc, 0, "{out}");
+    for want in [
+        "/workspace/.local/share/gem/gems/aurora-probe-1.0.0",
+        "/workspace/.local/share/gem/specifications/aurora-probe-1.0.0.gemspec",
+        "/workspace/.local/share/gem/bin/aurora-probe",
+        "aurora_probe.so",
+    ] {
+        assert!(out.contains(want), "{want} is missing: {out}");
+    }
+
+    // Bundler installs the same gem, native build included, with no path configured.
+    let (rc, out) = exec_in(c, &format!("( {PROBE_BUNDLE}\n) 2>&1"));
+    assert_eq!(rc, 0, "bundle install failed: {out}");
+    assert!(out.contains("Installing aurora-probe 1.0.0"), "{out}");
+    assert!(out.contains("aurora-probe 42"), "{out}");
+    assert!(
+        out.contains("--- bundle path: /workspace/.local/share/gem/gems/aurora-probe-1.0.0\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("--- written outside /workspace and /tmp:\n--- end\n"),
+        "{out}"
+    );
+    st.finish().await;
+}
+
+/// Builds, in `/tmp/chan`, a conda channel with one `noarch` package: `hello`, a shell script in
+/// `bin/`. No network.
+const HELLO_CHANNEL_BUILD: &str = r##"set -eu
+python3 - <<'EOF'
+import hashlib, io, json, os, tarfile
+script = b"#!/bin/sh\necho hello-from-conda\n"
+index = {"name": "hello", "version": "1.0", "build": "0", "build_number": 0, "depends": [],
+         "noarch": "generic", "subdir": "noarch", "timestamp": 1577836800000}
+paths = {"paths_version": 1, "paths": [{"_path": "bin/hello", "path_type": "hardlink",
+         "sha256": hashlib.sha256(script).hexdigest(), "size_in_bytes": len(script)}]}
+os.makedirs("/tmp/chan/noarch")
+os.makedirs("/tmp/chan/linux-64")
+os.makedirs("/tmp/chan/linux-aarch64")
+package = "/tmp/chan/noarch/hello-1.0-0.tar.bz2"
+with tarfile.open(package, "w:bz2") as t:
+    for name, data, mode in [("bin/hello", script, 0o755),
+                             ("info/index.json", json.dumps(index).encode(), 0o644),
+                             ("info/paths.json", json.dumps(paths).encode(), 0o644)]:
+        info = tarfile.TarInfo(name)
+        info.size, info.mode = len(data), mode
+        t.addfile(info, io.BytesIO(data))
+raw = open(package, "rb").read()
+record = dict(index, md5=hashlib.md5(raw).hexdigest(), sha256=hashlib.sha256(raw).hexdigest(),
+              size=len(raw))
+for subdir, packages in [("noarch", {"hello-1.0-0.tar.bz2": record}), ("linux-64", {}),
+                         ("linux-aarch64", {})]:
+    with open(f"/tmp/chan/{subdir}/repodata.json", "w") as f:
+        json.dump({"info": {"subdir": subdir}, "packages": packages, "packages.conda": {}}, f)
+EOF
+touch /tmp/pixiprobe-started
+"##;
+
+/// P6-PIXI (e2e, hosted, **full image**): the agent's uid on the read-only root runs a conda
+/// package once (`pixi exec`) and installs it (`pixi global install`) into its home; the tool runs
+/// by bare name from a login bash and a turn's `process_start`, and still does after a restart.
+/// A cache over its budget (a 3 GiB sparse file) is gone after the restart, with the installed
+/// tool intact and no link in it followed. Needs no internet. Needs
+/// `AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh` (otherwise SKIPPED).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s13d_conda_tools_with_pixi_and_a_bounded_cache_on_the_full_image() {
+    if !enabled() {
+        return;
+    }
+    let Ok(image) = std::env::var("AURORA_E2EH_FULL_IMAGE_TAG") else {
+        eprintln!(
+            "SKIPPED: AURORA_E2EH_FULL_IMAGE_TAG is not set; run AURORA_E2EH_FULL_IMAGE=1 scripts/e2e/hosted.sh"
+        );
+        return;
+    };
+    let (st, api) = fx(Opts {
+        image: Some(image),
+        ..Opts::default()
+    })
+    .await;
+    let conv = api.direct().await;
+    run_turn(&st, &api, &conv, "[[say: warm]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].clone();
+
+    // The instruction file tells the agent about pixi, since this image has it.
+    let (_, out) = exec_in(
+        &c,
+        "cat /workspace/AGENTS.md /workspace/CLAUDE.md 2>/dev/null",
+    );
+    assert!(out.contains("## Adding tools\n"), "{out}");
+
+    // As the agent (`exec_in` runs as uid 1000), with the image's own environment.
+    let (rc, out) = exec_in(&c, &format!("( {HELLO_CHANNEL_BUILD}\n) 2>&1"));
+    assert_eq!(rc, 0, "channel build failed: {out}");
+
+    // One-off: nothing is installed.
+    let (rc, out) = exec_in(
+        &c,
+        "cd /tmp && pixi exec -c file:///tmp/chan --spec hello -- hello 2>&1",
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+    let (rc, out) = exec_in(&c, "test ! -e /workspace/.pixi/bin/hello 2>&1");
+    assert_eq!(rc, 0, "pixi exec installed the tool: {out}");
+
+    // Installed: by bare name from a login bash and from a process the turn's tools start.
+    let (rc, out) = exec_in(
+        &c,
+        "cd /tmp && pixi global install -c file:///tmp/chan hello 2>&1",
+    );
+    assert_eq!(rc, 0, "global install failed: {out}");
+    let by_name = "env -u PATH /bin/bash -lc 'command -v hello; hello' 2>&1";
+    let (rc, out) = exec_in(&c, by_name);
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("/workspace/.pixi/bin/hello\n"), "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+    let out = process_output(
+        &st,
+        &api,
+        &c,
+        &conv,
+        "pixiprobe",
+        "echo \"home=$PIXI_HOME cache=$PIXI_CACHE_DIR\"; echo \"path=$PATH\"; hello",
+        60,
+    )
+    .await;
+    assert!(
+        out.contains("home=/workspace/.pixi cache=/workspace/.cache/pixi\n"),
+        "{out}"
+    );
+    assert!(out.contains(&format!("path={IMAGE_PATH}\n")), "{out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+
+    // Nothing was written outside the home and `/tmp`.
+    let (_, out) = exec_in(
+        &c,
+        "find / \\( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /workspace -o -path /tmp \\) -prune \
+         -o -newer /tmp/pixiprobe-started -print 2>/dev/null || true",
+    );
+    assert_eq!(out.trim(), "", "written outside the home: {out}");
+
+    // A cache over its budget, with a link in it that points at a folder to keep.
+    let (rc, out) = exec_in(
+        &c,
+        "mkdir -p /workspace/keep && echo kept > /workspace/keep/file \
+         && ln -s /workspace/keep /workspace/.cache/pixi/planted-link \
+         && truncate -s 3G /workspace/.cache/pixi/planted-big 2>&1",
+    );
+    assert_eq!(rc, 0, "{out}");
+    let (s, b) = api
+        .post(&format!("/v1/agents/{}/restart", api.daneel), json!({}))
+        .await;
+    assert_eq!(s, 202, "{b}");
+    st.wait_sandbox(&api, "stopped", 90).await;
+    run_turn(&st, &api, &conv, "[[say: back]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].clone();
+
+    // The old cache goes (the delete runs in the background); the new boot's one has no trace of it.
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (_, left) = exec_in(
+            &c,
+            "ls -d /workspace/.cache/pixi.old-* /workspace/.cache/pixi/planted-* 2>/dev/null; true",
+        );
+        if left.trim().is_empty() {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "not pruned: {left}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let (rc, out) = exec_in(&c, "cat /workspace/keep/file");
+    assert_eq!((rc, out.trim()), (0, "kept"), "a link was followed");
+    let (rc, out) = exec_in(&c, by_name);
+    assert_eq!(rc, 0, "the installed tool stopped working: {out}");
+    assert!(out.contains("hello-from-conda"), "{out}");
+    st.finish().await;
+}
 
 /// FIX-138 (e2e, hosted, both shells): Tab completes, history (Up) works, `ll`/`ls` are aliased,
 /// `ls` emits colour without `--color`, `PATH` is the image's one, `claude`/`codex` resolve to the

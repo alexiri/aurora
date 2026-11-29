@@ -432,6 +432,7 @@ impl Ctx<'_> {
                     instance_host: self.instance_host(),
                     instance_base_path: self.instance_base_path(),
                     instance_registered: self.instance.is_some(),
+                    app_host: self.app_host(),
                 },
             )
             .await;
@@ -461,6 +462,14 @@ impl Ctx<'_> {
                 .as_ref()
                 .and_then(|i| i.default_host.as_deref()),
         }
+    }
+
+    /// (FIX-290, D-511) What the registration being connected opens beyond
+    /// `gateway.allowed_private`.
+    fn app_host(&self) -> Option<aurora_core::ranges::AppHost> {
+        self.instance
+            .as_ref()
+            .and_then(|i| self.state.connect.self_hosted(i))
     }
 
     /// The registered instance's base path (D-231); a default-host connection has none.
@@ -582,6 +591,7 @@ impl Ctx<'_> {
                     instance_host: self.instance_host(),
                     instance_base_path: self.instance_base_path(),
                     instance_registered: self.instance.is_some(),
+                    app_host: self.app_host(),
                 },
             )
             .await
@@ -744,6 +754,7 @@ impl Ctx<'_> {
                 connection_id,
                 req.clone(),
                 grants_service::Origin::ConnectJourney,
+                false,
             )
             .await
             {
@@ -1341,6 +1352,280 @@ pub async fn ensure_credential_free_in_tx(
     Ok((row, Some(SealedCredentials(sctx, sref))))
 }
 
+// ---- a pasted token that backs a chat presence (P6-PINGS, D-494, C-1185) ----------------------
+
+/// A workspace connection of a pasted token, probed and sealed, not yet written: the caller
+/// writes it in its own transaction with [`write_token_connection_in_tx`], or discards the sealed
+/// credential with [`PreparedConnection::discard`].
+pub struct PreparedConnection {
+    pub id: Uuid,
+    pub label: String,
+    /// The account the app method's probe read (`metadata`).
+    pub metadata: Map<String, Value>,
+    snap: std::sync::Arc<Snapshot>,
+    app_id: String,
+    method_id: String,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    instance: Option<InstanceRow>,
+    access: Option<String>,
+    scopes: Vec<String>,
+    keys: Vec<String>,
+    sctx: SealContext,
+    sref: SecretRef,
+}
+
+impl PreparedConnection {
+    /// Remove the sealed credential of a connection that was never written.
+    pub async fn discard(&self, state: &AppState) {
+        discard(state, &self.sctx, &self.sref).await;
+    }
+}
+
+/// What a pasted token has to match.
+pub struct TokenConnect<'a> {
+    pub app_id: &'a str,
+    pub method_id: &'a str,
+    pub credential_field: &'a str,
+    pub token: &'a str,
+    /// The tracker's server (`https://host[:port][/base]`), normalized.
+    pub server: &'a str,
+    /// The access the connection gets, from the grant's level when one is asked.
+    pub access: Option<&'a str>,
+}
+
+/// The registered instance of `app_id` (or its default host) at `server`; `None` when neither is.
+async fn instance_at(
+    state: &AppState,
+    app: &AppEntry,
+    org: Uuid,
+    server: &str,
+) -> Result<Option<Option<InstanceRow>>, ApiError> {
+    use crate::domains::channels::presence_connection::server_of;
+    let Some(instances) = &app.instances else {
+        return Ok(None);
+    };
+    if instances
+        .default_host
+        .as_deref()
+        .and_then(|h| server_of(h, None))
+        .is_some_and(|s| s == server)
+    {
+        return Ok(Some(None));
+    }
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM app_instances WHERE app_id = $1 AND status = 'active' \
+         AND (org_id IS NULL OR org_id = $2) ORDER BY org_id NULLS LAST, id",
+    )
+    .bind(&app.app_id)
+    .bind(org)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(DbError::from)?;
+    for id in rows {
+        if let Some(i) = app_instances::get(&state.pool, id).await?
+            && server_of(&i.host, i.base_path.as_deref()).is_some_and(|s| s == server)
+        {
+            return Ok(Some(Some(i)));
+        }
+    }
+    Ok(None)
+}
+
+/// The app's token connect writer, before any transaction: the same authorization, the same form
+/// check, the method's own probe (against the registered server at `server`) and the seal as a
+/// connect from the dashboard.
+pub async fn prepare_token_connection(
+    state: &AppState,
+    caller: &Caller,
+    workspace_id: Uuid,
+    n: &TokenConnect<'_>,
+) -> Result<PreparedConnection, ApiError> {
+    let snap = registry::active_typed(state)
+        .await?
+        .ok_or_else(|| ApiError::not_found("App not found."))?;
+    let (app, pkg) = find_app(&snap, n.app_id)?;
+    let t = authorize_scope(
+        state,
+        caller,
+        "workspace",
+        Some(workspace_id),
+        None,
+        n.app_id,
+    )
+    .await?;
+    let org_id = t.org;
+    let method = app
+        .connect
+        .iter()
+        .find_map(|c| match c {
+            Connect::Fields(f) if f.id == n.method_id => Some(f),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            ApiError::unprocessable(
+                "presence_connection_kind",
+                "The app has no personal-token connect method of that name.",
+            )
+        })?;
+    let instance = instance_at(state, app, org_id, n.server)
+        .await?
+        .ok_or_else(|| {
+            ApiError::unprocessable(
+                "presence_server_mismatch",
+                "The app is not connected to that server: ask an administrator to add it as a \
+                 self-hosted app.",
+            )
+        })?;
+    let mut input = BTreeMap::new();
+    input.insert(n.credential_field.to_owned(), n.token.to_owned());
+    let parsed = fields::parse(&method.fields, &input)?;
+    let g = from_fields(parsed);
+    if g.credentials.get(n.credential_field).is_none() {
+        return Err(ApiError::internal(
+            "The connect method does not store the token credential.",
+        ));
+    }
+    let access = n.access.map(str::to_owned);
+    let ctx = Ctx {
+        state,
+        snap: &snap,
+        app,
+        pkg,
+        user: caller.user_id,
+        t,
+        reconnect: None,
+        instance,
+        access: access.clone(),
+        limit: None,
+        grant: None,
+    };
+    let rejected =
+        || ApiError::unprocessable("credentials_invalid", "The app rejected this token.");
+    let mut metadata = g.metadata.clone();
+    let mut probe_label = None;
+    if let Some(p) = &method.probe {
+        let out = probe::run(
+            &state.connect,
+            &snap,
+            app,
+            p,
+            &Vars {
+                credentials: &g.credentials,
+                metadata: &g.metadata,
+                tenant_host: g.tenant_host.as_deref(),
+                fields: &g.fields,
+                instance_host: ctx.instance_host(),
+                instance_base_path: ctx.instance_base_path(),
+                instance_registered: ctx.instance.is_some(),
+                app_host: ctx.app_host(),
+            },
+        )
+        .await
+        .map_err(|_| rejected())?;
+        metadata.extend(out.metadata);
+        probe_label = out.label;
+    }
+    let scopes = if method.scopes.is_empty() {
+        g.requested.clone()
+    } else {
+        ctx.probe_declared_scopes(method, &g).await
+    };
+    let label = probe_label
+        .and_then(|l| probe::clean_label(&l))
+        .unwrap_or_else(|| app.about.name.clone());
+    let id = ids::new_id();
+    let sctx = SealContext {
+        purpose: Purpose::ConnectionCredentials,
+        owner_id: id,
+        org_id,
+        workspace_id: Some(workspace_id),
+    };
+    let bytes =
+        serde_json::to_vec(&g.credentials).map_err(|_| ApiError::internal("Internal error."))?;
+    let sref = state
+        .vault
+        .seal(&sctx, aurora_core::Secret::new(bytes))
+        .await
+        .map_err(secret_err)?;
+    let mut keys: Vec<String> = g.credentials.keys().cloned().collect();
+    keys.sort_unstable();
+    let instance = ctx.instance.clone();
+    drop(ctx);
+    Ok(PreparedConnection {
+        id,
+        label,
+        metadata,
+        app_id: n.app_id.to_owned(),
+        method_id: n.method_id.to_owned(),
+        org_id,
+        workspace_id,
+        instance,
+        access,
+        scopes,
+        keys,
+        sctx,
+        sref,
+        snap: std::sync::Arc::new(snap),
+    })
+}
+
+/// Writes a [`PreparedConnection`] in the caller's transaction (the one connection writer), and
+/// returns its critical `connection.create` row for the caller to commit.
+pub async fn write_token_connection_in_tx(
+    state: &AppState,
+    tx: &mut audit::Tx,
+    caller: &Caller,
+    p: &PreparedConnection,
+) -> Result<AuditEvent, ApiError> {
+    let (app, pkg) = find_app(&p.snap, &p.app_id)?;
+    let ctx = Ctx {
+        state,
+        snap: &p.snap,
+        app,
+        pkg,
+        user: caller.user_id,
+        t: Target {
+            org: p.org_id,
+            ws: Some(p.workspace_id),
+        },
+        reconnect: None,
+        instance: p.instance.clone(),
+        access: p.access.clone(),
+        limit: None,
+        grant: None,
+    };
+    let col = p.sref.to_column();
+    let metadata = Value::Object(p.metadata.clone());
+    let n = NewConnection {
+        id: p.id,
+        org_id: p.org_id,
+        workspace_id: Some(p.workspace_id),
+        app_id: &p.app_id,
+        package_id: &pkg.package_id,
+        app_version: &pkg.version,
+        label: &p.label,
+        credentials_ref: &col,
+        credentials_expires_at: None,
+        scopes: &p.scopes,
+        requested_scopes: &[],
+        metadata: &metadata,
+        tenant_host: None,
+        oauth_client_id: None,
+        connected_by: caller.user_id,
+        instance_id: p.instance.as_ref().map(|i| i.id),
+        credential_keys: &p.keys,
+        connect_method: Some(&p.method_id),
+        access: p.access.as_deref(),
+        limit_level: None,
+        config: None,
+        replace_label: false,
+    };
+    let extra = json!({"via": "chat_presence"});
+    let (_, ev) = ctx.write_in_tx(tx, caller, &n, Some(extra)).await?;
+    Ok(ev)
+}
+
 fn from_fields(p: Parsed) -> Gathered {
     Gathered {
         credentials: p.credentials,
@@ -1408,6 +1693,52 @@ fn continue_to(
     let mut u = reqwest::Url::parse(&url).map_err(|_| ConnectErr::Hook("bad URL".into()))?;
     u.query_pairs_mut().append_pair("state", &sealed);
     Ok((u.to_string(), flow::cookie(&sealed, flow::cookie_ttl())))
+}
+
+/// (C-1166, D-481) The scopes a sign-in asks the provider for. The request's `scopes` (the
+/// journey's level preset or the person's Advanced choice) when given: each a scope the method
+/// declares, at least one when it declares any, kept in order without repeats. Without them, a
+/// reconnect asks again for what its connection asked for (still declared scopes only), and a
+/// new sign-in for the method's `default_scopes`.
+fn oauth_scopes(
+    o: &Oauth2Connect,
+    chosen: Option<&[String]>,
+    reconnect: Option<&ConnectionRow>,
+) -> Result<Vec<String>, ConnectErr> {
+    let declared = |s: &str| o.scopes.iter().any(|d| d.scope == s);
+    let mut out: Vec<String> = Vec::new();
+    match chosen {
+        Some(list) => {
+            for s in list {
+                if !declared(s) {
+                    return Err(invalid("/scopes", "not a scope of this sign-in method"));
+                }
+                if !out.contains(s) {
+                    out.push(s.clone());
+                }
+            }
+            if out.is_empty() && !o.scopes.is_empty() {
+                return Err(invalid("/scopes", "choose at least one scope"));
+            }
+        }
+        None => {
+            let before: Vec<String> = reconnect
+                .map(|r| {
+                    r.requested_scopes
+                        .iter()
+                        .filter(|s| declared(s))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            out = if before.is_empty() {
+                o.default_scopes.clone()
+            } else {
+                before
+            };
+        }
+    }
+    Ok(out)
 }
 
 async fn start_oauth(
@@ -1484,8 +1815,9 @@ async fn start_oauth(
             "a tenant host is required for this connect method",
         ));
     }
+    let requested = oauth_scopes(o, req.scopes.as_deref(), ctx.reconnect.as_ref())?;
     let mut flow = ctx.new_flow(&o.id, Some(client.id), level.map(|l| l.id.clone()))?;
-    flow.scopes = o.default_scopes.clone();
+    flow.scopes = requested.clone();
     flow.tenant_host = tenant;
     flow.metadata = parsed.metadata;
     let mut params: BTreeMap<String, String> = o.authorize_params.clone();
@@ -1505,8 +1837,8 @@ async fn start_oauth(
     params.insert("client_id".into(), client_id);
     params.insert("redirect_uri".into(), redirect_uri(ctx.state));
     params.insert("state".into(), sealed.clone());
-    if !o.default_scopes.is_empty() {
-        params.insert("scope".into(), o.default_scopes.join(" "));
+    if !requested.is_empty() {
+        params.insert("scope".into(), requested.join(" "));
     }
     let mut url =
         reqwest::Url::parse(&authorize).map_err(|_| ApiError::internal("Bad authorize URL."))?;
@@ -1827,10 +2159,9 @@ pub(crate) async fn probe_token_endpoint(
     };
     let host = host_of(&raw);
     let cf = client_fields(state, client).await.map_err(ApiError::from)?;
-    let http = if instance.is_some() {
-        &env.http_instance
-    } else {
-        &env.http
+    let http = match &instance {
+        Some(i) => env.instance_client(env.self_hosted(i).as_ref(), &url),
+        None => env.http.clone(),
     };
     let code = format!("aurora-test-{}", flow::random(16)?);
     let verifier = if ce.pkce {
@@ -1839,7 +2170,7 @@ pub(crate) async fn probe_token_endpoint(
         None
     };
     let req = token_request(
-        http,
+        &http,
         url,
         ce,
         &cf,
@@ -1912,21 +2243,11 @@ fn provider_code(description: &str) -> Option<String> {
     .then(|| head.to_owned())
 }
 
-/// An `error_description` made fit for one log field: control characters dropped, at most 300
-/// characters. It goes to the server log only, never to the page (C-1158).
-fn log_text(description: Option<&str>) -> String {
-    description
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(300)
-        .collect()
-}
-
 /// (FIX-232, C-1158) Why the provider refused a sign-in, in fixed identifiers only: the stage
 /// (`authorize`: the provider sent the person back with `error`; `token`: the code exchange), the
 /// token endpoint's HTTP status (none when it could not be reached), the OAuth `error` code and
-/// the provider's own error number. The description itself is logged, not shown.
+/// the provider's own error number. The description itself is neither shown nor logged: it is the
+/// provider's free text and may repeat what it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub stage: &'static str,
@@ -1945,7 +2266,7 @@ impl Refusal {
             error: q.get("error").and_then(|e| ident(e)),
             provider_code: description.and_then(provider_code),
         };
-        r.log(app_id, description);
+        r.log(app_id);
         r
     }
 
@@ -1958,7 +2279,7 @@ impl Refusal {
             error: oauth_error_code(body),
             provider_code: description.as_deref().and_then(provider_code),
         };
-        r.log(app_id, description.as_deref());
+        r.log(app_id);
         r
     }
 
@@ -1970,18 +2291,17 @@ impl Refusal {
             error: None,
             provider_code: None,
         };
-        r.log(app_id, None);
+        r.log(app_id);
         r
     }
 
-    fn log(&self, app_id: &str, description: Option<&str>) {
+    fn log(&self, app_id: &str) {
         tracing::warn!(
             app_id,
             stage = self.stage,
             status = self.status,
             error = self.error.as_deref(),
             provider_code = self.provider_code.as_deref(),
-            description = %log_text(description),
             "the provider refused the OAuth sign-in"
         );
     }
@@ -2014,14 +2334,15 @@ async fn token_exchange(
     )
     .ok_or(ConnectErr::Exchange)?;
     let url = env.prepare(&url).map_err(|_| ConnectErr::Exchange)?;
-    // A registered instance is dialled through the guard that honours `gateway.allowed_private`.
+    // A registered instance is dialled through the guard that honours `gateway.allowed_private`
+    // (and, for an instance administrator's registration, its own host).
     let http = if ctx.instance.is_some() {
-        &env.http_instance
+        env.instance_client(ctx.app_host().as_ref(), &url)
     } else {
-        &env.http
+        env.http.clone()
     };
     let req = token_request(
-        http,
+        &http,
         url,
         ce,
         cf,
@@ -2164,8 +2485,57 @@ mod refusal_tests {
         assert_eq!(r.stage, "authorize");
         assert_eq!(r.error.as_deref(), Some("invalid_request"));
         assert_eq!(r.provider_code.as_deref(), Some("AADSTS700016"));
-        assert_eq!(log_text(Some("a\nb\u{7}c")), "abc");
-        assert_eq!(log_text(Some(&"x".repeat(400))).len(), 300);
+    }
+
+    /// Everything the log lines written by `f` say.
+    fn logged(f: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let bytes = sink.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The provider's free text can hold anything it was sent: the log gets its codes only.
+    #[test]
+    fn the_log_has_the_providers_codes_and_never_its_text() {
+        let body = br#"{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret s3cr3t-value."}"#;
+        let out = logged(|| {
+            Refusal::token(401, body, "microsoft-365");
+        });
+        assert!(out.contains("invalid_client"), "{out}");
+        assert!(out.contains("AADSTS7000215"), "{out}");
+        assert!(!out.contains("s3cr3t-value"), "{out}");
+        assert!(!out.contains("Invalid client secret"), "{out}");
+
+        let q: HashMap<String, String> = [
+            ("error".to_owned(), "access_denied".to_owned()),
+            (
+                "error_description".to_owned(),
+                "the user ada@example.org said no".to_owned(),
+            ),
+        ]
+        .into();
+        let out = logged(|| {
+            Refusal::authorize(&q, "microsoft-365");
+        });
+        assert!(out.contains("access_denied"), "{out}");
+        assert!(!out.contains("ada@example.org"), "{out}");
     }
 
     /// (FIX-233, C-1159) A fixed OAuth URL takes the client's directory, else the default.

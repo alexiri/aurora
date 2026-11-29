@@ -75,10 +75,16 @@ struct State_ {
     late_results: Vec<OpResult>,
     credentials: HashMap<String, (u64, Value)>,
     credential_writes: Vec<CredentialsRequest>,
+    presence_reports: Vec<PresenceReport>,
     link_starts: Vec<LinkStartRequest>,
     uploads: Vec<StoredFile>,
     outbound: BTreeMap<Uuid, StoredFile>,
     fail_events: u32,
+    reject_events: u32,
+    /// `(status, code, times)` of the next `POST /credentials` answers.
+    fail_credentials: (u16, String, u32),
+    /// Write-backs received, refused ones included.
+    credential_attempts: Vec<CredentialsRequest>,
     violations: Vec<String>,
     retired: bool,
     retire_calls: u32,
@@ -145,10 +151,14 @@ impl FakeCore {
                 late_results: vec![],
                 credentials: HashMap::new(),
                 credential_writes: vec![],
+                presence_reports: vec![],
                 link_starts: vec![],
                 uploads: vec![],
                 outbound: BTreeMap::new(),
                 fail_events: 0,
+                reject_events: 0,
+                fail_credentials: (0, String::new(), 0),
+                credential_attempts: vec![],
                 violations: vec![],
                 retired: false,
                 retire_calls: 0,
@@ -164,6 +174,7 @@ impl FakeCore {
             .route("/v1/connector/ops/claim", post(claim))
             .route("/v1/connector/ops/results", post(results))
             .route("/v1/connector/credentials", post(credentials))
+            .route("/v1/connector/presence-report", post(presence_report))
             .route("/v1/connector/link-start", post(link_start))
             .route(
                 "/v1/connector/files/{id}",
@@ -602,6 +613,21 @@ impl FakeCore {
         self.st().fail_events = n;
     }
 
+    /// The next `n` events are answered `rejected`: the core has decided against them.
+    pub fn reject_next_events(&self, n: u32) {
+        self.st().reject_events = n;
+    }
+
+    /// The next `n` `POST /credentials` requests answer `status` with `code` and store nothing.
+    pub fn fail_next_credential_writes(&self, status: u16, code: &str, n: u32) {
+        self.st().fail_credentials = (status, code.to_owned(), n);
+    }
+
+    /// Every write-back received, refused ones included.
+    pub fn credential_attempts(&self) -> Vec<CredentialsRequest> {
+        self.st().credential_attempts.clone()
+    }
+
     // ----------------------------------------------------------- files
 
     /// Stores an outbound attachment (what a `message.post` op will reference).
@@ -633,6 +659,25 @@ impl FakeCore {
 
     pub fn credential_writes(&self) -> Vec<CredentialsRequest> {
         self.st().credential_writes.clone()
+    }
+
+    /// (phase 6, C-1186) The stored token of the app connection behind a presence.
+    pub fn add_connection(&self, id: Uuid, version: u64, credentials: Value) {
+        self.st()
+            .credentials
+            .insert(format!("connection:{id}"), (version, credentials));
+    }
+
+    pub fn connection_credentials(&self, id: Uuid) -> Option<(u64, Value)> {
+        self.st()
+            .credentials
+            .get(&format!("connection:{id}"))
+            .cloned()
+    }
+
+    /// Every `presence-report` received, oldest first.
+    pub fn presence_reports(&self) -> Vec<PresenceReport> {
+        self.st().presence_reports.clone()
     }
 }
 
@@ -838,6 +883,14 @@ async fn events(State(i): S, h: HeaderMap, body: Bytes) -> Response {
             });
             continue;
         }
+        if st.reject_events > 0 {
+            st.reject_events -= 1;
+            resp.rejected.push(RejectedEvent {
+                event_id: ev.event_id,
+                code: ErrorCode::Invalid,
+            });
+            continue;
+        }
         if st.event_ids.contains(&ev.event_id) {
             st.duplicates.push(ev.event_id.clone());
             resp.duplicates.push(ev.event_id);
@@ -936,9 +989,18 @@ async fn credentials(State(i): S, h: HeaderMap, body: Bytes) -> Response {
         Ok(r) => r,
         Err(r) => return r,
     };
-    let key = match (req.target.integration_id, req.target.presence_id) {
-        (Some(id), _) => format!("integration:{id}"),
-        (_, Some(id)) => format!("presence:{id}"),
+    st.credential_attempts.push(req.clone());
+    if st.fail_credentials.2 > 0 {
+        st.fail_credentials.2 -= 1;
+        let status = StatusCode::from_u16(st.fail_credentials.0).unwrap_or(StatusCode::OK);
+        let code = st.fail_credentials.1.clone();
+        return err(status, &code, "injected");
+    }
+    let t = &req.target;
+    let key = match (t.integration_id, t.presence_id, t.connection_id) {
+        (Some(id), _, _) => format!("integration:{id}"),
+        (_, Some(id), _) => format!("presence:{id}"),
+        (_, _, Some(id)) => format!("connection:{id}"),
         _ => return err(StatusCode::BAD_REQUEST, "invalid", "no target"),
     };
     let Some(cur) = st.credentials.get(&key).map(|c| c.0) else {
@@ -952,6 +1014,22 @@ async fn credentials(State(i): S, h: HeaderMap, body: Bytes) -> Response {
         .insert(key, (version, req.credentials.clone()));
     st.credential_writes.push(req);
     Json(CredentialsResponse { version }).into_response()
+}
+
+async fn presence_report(State(i): S, h: HeaderMap, body: Bytes) -> Response {
+    let mut st = lock(&i.st);
+    if let Err(r) = check_auth(&mut st, &h, true) {
+        return r;
+    }
+    let req: PresenceReport = match parse_valid(&mut st, &body, "presence-report") {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if !st.presences.iter().any(|p| p.id == req.presence_id) {
+        return err(StatusCode::NOT_FOUND, "not_found", "not your presence");
+    }
+    st.presence_reports.push(req);
+    Json(OkResponse { ok: true }).into_response()
 }
 
 async fn link_start(State(i): S, h: HeaderMap, body: Bytes) -> Response {

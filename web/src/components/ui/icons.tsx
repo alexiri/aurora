@@ -37,7 +37,8 @@ export const UsersIcon = make(<><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c
 export const BuildingIcon = make(<><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/></>);
 export const PlugIcon = make(<><path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 01-12 0z"/><path d="M12 17v4"/></>);
 export const ScaleIcon = make(<><path d="M12 3v18M5 21h14"/><path d="M5 7h14"/><path d="M5 7l-3 7a3.5 3.5 0 006 0zM19 7l-3 7a3.5 3.5 0 006 0z"/></>);
-export const BookIcon = make(<><path d="M4 4.5A1.5 1.5 0 015.5 3H20v16H5.5A1.5 1.5 0 004 20.5z"/><path d="M4 20.5A1.5 1.5 0 005.5 22H20v-3"/></>);
+export const BookmarkIcon = make(<><path d="M6 3h12v18l-6-4-6 4z"/></>);
+export const BookIcon =make(<><path d="M4 4.5A1.5 1.5 0 015.5 3H20v16H5.5A1.5 1.5 0 004 20.5z"/><path d="M4 20.5A1.5 1.5 0 005.5 22H20v-3"/></>);
 export const MessageIcon = make(<><path d="M4 5h16v11H9l-5 4z"/></>);
 export const ScrollIcon = make(<><path d="M8 3h11v15a3 3 0 01-3 3H6a3 3 0 003-3V6a3 3 0 00-3-3"/><path d="M12 8h4M12 12h4"/></>);
 export const UserIcon = make(<><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></>);
@@ -66,7 +67,8 @@ export const DownloadIcon = make(<><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></>)
 export const FileIcon = make(<><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></>);
 export const EyeIcon = make(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></>);
 export const MoreIcon = make(<><path d="M5 12h.01M12 12h.01M19 12h.01"/></>);
-export const CopyIcon = make(<><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></>);
+export const PencilIcon = make(<><path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></>);
+export const CopyIcon =make(<><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></>);
 export const ArrowLeftIcon = make(<><path d="M19 12H5M11 6l-6 6 6 6"/></>);
 export const SearchIcon = make(<><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></>);
 export const KeyboardIcon = make(<><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></>);
@@ -94,3 +96,8 @@ export const ImageIcon = make(<><rect x="3" y="4" width="18" height="16" rx="2"/
 export const UploadIcon = make(<><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></>);
 export const LogOutIcon = make(<><path d="M10 4H5v16h5"/><path d="M9 12h11M16 8l4 4-4 4"/></>);
 export const ArrowRightIcon = make(<><path d="M5 12h14M13 6l6 6-6 6"/></>);
+export const GridIcon = make(<><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></>);
+export const GlobeIcon = make(<><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></>);
+export const DatabaseIcon = make(<><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></>);
+export const SparkIcon = make(<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"/></>);
+export const ExternalLinkIcon =make(<><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></>);

@@ -8,6 +8,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useOrgSetupRequests } from "@/lib/api/app-setup-requests";
 import { type AttentionItem, useAttentionFeed, useWorkspaceCounts } from "@/lib/api/attention";
 import { useOrg } from "@/lib/api/queries";
+import { attentionActionHref } from "@/lib/channels";
 import { whenInSentence } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +26,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
         </span>
       </span>
       {item.action ? (
-        <Link href={item.action.href} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+        <Link href={attentionActionHref(item, item.action)} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
           {item.action.label}
         </Link>
       ) : null}

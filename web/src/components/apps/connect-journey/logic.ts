@@ -45,15 +45,17 @@ export interface JourneyShape {
   noAgentChosen: boolean;
   /** The Outgoing webhook: Address and Message instead of Sign in (P5-REFINE-13). */
   webhook?: boolean;
+  /** (P6-TPL-4 B1) An account is made for a template, not for an agent: no Agent or Access step, nothing granted. */
+  accountOnly?: boolean;
 }
 
 /** The steps that apply, in order; the Done step is always last. */
 export function stepsOf(s: JourneyShape): StepId[] {
   const out: StepId[] = [];
   if (!s.appGiven) out.push("app");
-  if (!s.agentFixed && !s.noAgents) out.push("agent");
+  if (!s.agentFixed && !s.noAgents && !s.accountOnly) out.push("agent");
   if (!s.website && s.hasExisting) out.push("account");
-  if (!s.website && s.hasChoice && !s.noAgentChosen) out.push("access");
+  if (!s.website && s.hasChoice && !s.noAgentChosen && !s.accountOnly) out.push("access");
   if (!(s.hasExisting && s.useExisting && !s.website)) {
     if (s.webhook && !s.website) out.push("address", "message");
     else out.push("signin");
@@ -202,6 +204,8 @@ export function orgDoneSentence(app: string, org: string): string {
 export function buildJourneyConnect(i: SubmitInput): ConnectRequest {
   const fields = buildConnectFields(i.method.fields, i.fields);
   const scopes = i.scopes ?? (i.method.scopes.length > 0 ? scopesFor(i.method, i.level, i.scopesOverride) : []);
+  // (C-1166) An edit is sent even when empty, so the server refuses it instead of falling back to the defaults.
+  const sendScopes = scopes.length > 0 || (i.scopesOverride != null && i.method.scopes.length > 0);
   if (i.org) {
     return {
       scope: "organization",
@@ -211,7 +215,7 @@ export function buildJourneyConnect(i: SubmitInput): ConnectRequest {
       ...(i.clientId ? { oauth_client_id: i.clientId } : {}),
       ...(i.instanceId ? { instance_id: i.instanceId } : {}),
       ...(i.accessLevel ? { access_level: i.accessLevel } : {}),
-      ...(scopes.length > 0 ? { scopes } : {}),
+      ...(sendScopes ? { scopes } : {}),
       ...(i.hasWriteTools ? { limit: i.level ?? "read" } : {}),
     };
   }
@@ -223,7 +227,7 @@ export function buildJourneyConnect(i: SubmitInput): ConnectRequest {
     ...(i.clientId ? { oauth_client_id: i.clientId } : {}),
     ...(i.instanceId ? { instance_id: i.instanceId } : {}),
     ...(i.accessLevel ? { access_level: i.accessLevel } : {}),
-    ...(scopes.length > 0 ? { scopes } : {}),
+    ...(sendScopes ? { scopes } : {}),
     ...(i.agentIds.length > 0 ? { grant: { agent_ids: i.agentIds, level: i.level ?? "read" } } : i.hasWriteTools ? { access: "read" } : {}),
   };
 }

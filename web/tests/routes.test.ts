@@ -15,17 +15,25 @@ describe("route helper (C-960)", () => {
     expect(adminRoutes.advanced("publishers")).toBe("/admin/apps?tab=advanced#publishers");
     expect(adminRoutes.package("p/1")).toBe("/admin/apps/packages/p%2F1");
     expect(adminRoutes.organization("o1")).toBe("/admin/people/organizations/o1");
-    expect(adminRoutes.skillLibraries()).toBe("/admin/skill-libraries");
+    expect(adminRoutes.skills()).toBe("/admin/skills");
+    // (FIX-245) The same path the backend pins in `dash_paths.rs` (`template_version_review`): the
+    // attention endpoint's href and this route cannot drift apart.
+    expect(adminRoutes.templateReview("schedule-manager", "1.2.0")).toBe("/admin/internet-access/templates/schedule-manager/1.2.0");
     expect(orgRoutes("acme").people("members")).toBe("/o/acme/people?tab=members");
     expect(orgRoutes("acme").group("g1")).toBe("/o/acme/people/groups/g1");
     expect(orgRoutes("acme").accounts({ kind: "ai-key" })).toBe("/o/acme/apps?tab=accounts&kind=ai-key");
-    expect(orgRoutes("acme").skillLibraries()).toBe("/o/acme/agents/skills/libraries");
+    expect(orgRoutes("acme").skills()).toBe("/o/acme/skills");
+    expect(orgRoutes("acme").skills("libraries")).toBe("/o/acme/skills?tab=libraries");
     expect(wsRoutes("acme", "main").accounts(undefined, "requests")).toBe("/o/acme/w/main/apps?tab=accounts#requests");
     expect(wsRoutes("acme", "main").settings("api-keys")).toBe("/o/acme/w/main/settings?tab=api-keys");
     expect(wsRoutes("acme", "main").agent("daneel", { tab: "access", connect: "github" })).toBe(
       "/o/acme/w/main/agents/daneel?tab=access&connect=github",
     );
     expect(accountRoutes.profile).toBe("/account");
+  });
+
+  it("routes the four-step New agent from a template page (C-1116)", () => {
+    expect(wsRoutes("acme", "main").newAgent("schedule-manager")).toBe("/o/acme/w/main/agents/new/schedule-manager");
   });
 
   it("opens the Connect dialog on Apps and the Reconnect dialog on Accounts (C-842)", () => {

@@ -5,6 +5,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -87,11 +88,14 @@ pub struct AgentTemplateSourceList {
     pub items: Vec<AgentTemplateSource>,
 }
 
-/// The repository part of a manifest (C-1103).
+/// The repository part of a manifest (C-1103), with where its packages come from: the URL
+/// template is plain text for the dialog (never fetched by the browser).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ManifestRepoView {
     pub name: String,
     pub description: String,
+    /// The manifest's `packages.url` pattern, as text.
+    pub packages_url: String,
 }
 
 /// One template the preview found in the folder.
@@ -342,6 +346,7 @@ pub fn content_json(c: &aurora_template::TemplateContent) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "skills": c.skills.iter().map(|s| json!({
             "name": s.name,
+            "title": s.title,
             "use_it_when": s.use_it_when,
             "body": s.body,
             "files": s.files.iter().map(file).collect::<Vec<_>>(),
@@ -354,12 +359,277 @@ pub fn content_json(c: &aurora_template::TemplateContent) -> serde_json::Value {
     })
 }
 
+/// (P6-TPL-3, C-1112) Lowercase hex of the SHA-256 of `bytes`: the parts table's content hash
+/// (the create and the offer/apply diff agree on it).
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    hex(bytes)
+}
+
 fn hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(bytes);
     let d = h.finalize();
     d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The stored content JSON decoded back into the parsed template (P6-TPL-3): creation and the
+/// apply copy from exactly what was approved, and the part hashes are the C-1104 hashes of this.
+/// `None` for a shape this version's encoder never wrote (a corrupted column); every caller
+/// turns that into a refusal, never into a partial agent (SEC-146).
+pub(crate) fn content_from_json(v: &Value) -> Option<aurora_template::TemplateContent> {
+    use aurora_template::{
+        AppEntry, Automation, Effort, InputDecl, InputKind, Level, MemoryFile, SkillRef,
+        TemplateContent, TemplateFile, TemplateMeta, TemplateSkill, Verification,
+    };
+
+    fn level(k: &str) -> Level {
+        match k {
+            "ask" => Level::Ask,
+            "act" => Level::Act,
+            _ => Level::Read,
+        }
+    }
+    fn file(x: &Value) -> Option<TemplateFile> {
+        Some(TemplateFile {
+            path: x.get("path")?.as_str()?.to_owned(),
+            bytes: B64.decode(x.get("bytes")?.as_str()?).ok()?,
+            executable: x
+                .get("executable")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+    fn input(x: &Value) -> Option<InputDecl> {
+        let arr = |k: &str| {
+            x.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Some(InputDecl {
+            id: x.get("id")?.as_str()?.to_owned(),
+            label: x.get("label")?.as_str()?.to_owned(),
+            help: x.get("help").and_then(Value::as_str).map(str::to_owned),
+            kind: match x.get("kind").and_then(Value::as_str) {
+                Some("choice") => InputKind::Choice,
+                _ => InputKind::Text,
+            },
+            required: x.get("required").and_then(Value::as_bool).unwrap_or(true),
+            pattern: x.get("pattern").and_then(Value::as_str).map(str::to_owned),
+            max_length: x
+                .get("max_length")
+                .and_then(Value::as_u64)
+                .and_then(|m| u32::try_from(m).ok()),
+            options: arr("options"),
+            default: x.get("default").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+    fn app(x: &Value) -> Option<AppEntry> {
+        let l = x.get("level").and_then(Value::as_str).map(level);
+        match (x.get("app"), x.get("any_of")) {
+            (Some(Value::String(a)), _) => Some(AppEntry::App {
+                app: a.clone(),
+                required: x.get("required").and_then(Value::as_bool).unwrap_or(true),
+                level: l.unwrap_or_default(),
+                tools: x.get("tools").filter(|t| !t.is_null()).map(|t| {
+                    let arr = |k: &str| {
+                        t.get(k)
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    };
+                    aurora_template::AppTools {
+                        allow: arr("allow"),
+                        ask: arr("ask"),
+                    }
+                }),
+                why: x
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            (_, Some(Value::Array(ids))) => Some(AppEntry::AnyOf {
+                any_of: ids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                required: x.get("required").and_then(Value::as_bool).unwrap_or(true),
+                level: l.unwrap_or_default(),
+                why: x
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            _ => None,
+        }
+    }
+    fn skill_ref(x: &Value) -> Option<SkillRef> {
+        match x.get("kind").and_then(Value::as_str)? {
+            "library" => Some(SkillRef::Library {
+                // The stored address is already normalized (C-1123); rebuild the typed form.
+                address: aurora_core::git_url::parse(x.get("address")?.as_str()?).ok()?,
+                ref_: x
+                    .get("ref")
+                    .and_then(Value::as_str)
+                    .filter(|s: &&str| !s.is_empty())
+                    .map(str::to_owned),
+                path: x
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .filter(|s: &&str| !s.is_empty())
+                    .map(str::to_owned),
+                skill: x.get("skill")?.as_str()?.to_owned(),
+                required: x.get("required").and_then(Value::as_bool).unwrap_or(true),
+                why: x
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            "organization" => Some(SkillRef::Organization {
+                name: x.get("name")?.as_str()?.to_owned(),
+                required: x.get("required").and_then(Value::as_bool).unwrap_or(true),
+                why: x
+                    .get("why")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            _ => None,
+        }
+    }
+    fn automation(x: &Value) -> Option<Automation> {
+        match x.get("kind").and_then(Value::as_str)? {
+            "schedule" => Some(Automation::Schedule {
+                name: x.get("name")?.as_str()?.to_owned(),
+                prompt: x.get("prompt")?.as_str()?.to_owned(),
+                cron: x.get("cron")?.as_str()?.to_owned(),
+            }),
+            "webhook" => Some(Automation::Webhook {
+                name: x.get("name")?.as_str()?.to_owned(),
+                instructions: x.get("instructions")?.as_str()?.to_owned(),
+                verification: match x.get("verification").and_then(Value::as_str) {
+                    Some("password") => Verification::Password,
+                    Some("none") => Verification::None,
+                    _ => Verification::Signed,
+                },
+            }),
+            _ => None,
+        }
+    }
+    fn skill(x: &Value) -> Option<TemplateSkill> {
+        Some(TemplateSkill {
+            name: x.get("name")?.as_str()?.to_owned(),
+            // Absent in content stored before titles existed.
+            title: x.get("title").and_then(Value::as_str).map(str::to_owned),
+            use_it_when: x.get("use_it_when")?.as_str()?.to_owned(),
+            body: x.get("body")?.as_str()?.to_owned(),
+            files: x
+                .get("files")?
+                .as_array()?
+                .iter()
+                .map(file)
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+
+    let meta = v.get("meta")?;
+    let str_of = |k: &str| meta.get(k).and_then(Value::as_str);
+    Some(TemplateContent {
+        meta: TemplateMeta {
+            format: u32::try_from(meta.get("format")?.as_u64()?).ok()?,
+            id: str_of("id")?.to_owned(),
+            version: str_of("version")?.to_owned(),
+            name: str_of("name")?.to_owned(),
+            summary: str_of("summary")?.to_owned(),
+            min_core: str_of("min_core").map(str::to_owned),
+            effort: match str_of("effort") {
+                Some("low") => Some(Effort::Low),
+                Some("high") => Some(Effort::High),
+                Some("max") => Some(Effort::Max),
+                Some("medium") => Some(Effort::Medium),
+                _ => None,
+            },
+            inputs: meta
+                .get("inputs")?
+                .as_array()?
+                .iter()
+                .map(input)
+                .collect::<Option<Vec<_>>>()?,
+            apps: meta
+                .get("apps")?
+                .as_array()?
+                .iter()
+                .map(app)
+                .collect::<Option<Vec<_>>>()?,
+            skill_refs: meta
+                .get("skill_refs")?
+                .as_array()?
+                .iter()
+                .map(skill_ref)
+                .collect::<Option<Vec<_>>>()?,
+        },
+        agent_name: v.get("agent_name")?.as_str()?.to_owned(),
+        may_message_first: v
+            .get("may_message_first")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        instructions: v.get("instructions")?.as_str()?.to_owned(),
+        readme: v.get("readme")?.as_str()?.to_owned(),
+        memories: v
+            .get("memories")?
+            .as_array()?
+            .iter()
+            .map(|m| {
+                Some(MemoryFile {
+                    key: m.get("key")?.as_str()?.to_owned(),
+                    content: m.get("content")?.as_str()?.to_owned(),
+                    locked: m.get("locked").and_then(Value::as_bool).unwrap_or(false),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+        skills: v
+            .get("skills")?
+            .as_array()?
+            .iter()
+            .map(skill)
+            .collect::<Option<Vec<_>>>()?,
+        helpers: v
+            .get("helpers")?
+            .as_array()?
+            .iter()
+            .map(file)
+            .collect::<Option<Vec<_>>>()?,
+        automations: v
+            .get("automations")?
+            .as_array()?
+            .iter()
+            .map(automation)
+            .collect::<Option<Vec<_>>>()?,
+        avatar: match v.get("avatar") {
+            // `Some(null)` is the encoder's "no avatar"; an object must decode (a corrupted
+            // one refuses the whole content, not silently drops the avatar).
+            Some(a) if !a.is_null() => Some((
+                a.get("name")?.as_str()?.to_owned(),
+                B64.decode(a.get("bytes")?.as_str()?).ok()?,
+            )),
+            _ => None,
+        },
+    })
 }
 
 /// The base64 engine the content column uses (standard, with padding).
@@ -700,6 +970,7 @@ pub struct TemplateVersionDetail {
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
+#[schema(as = ApproveTemplateVersionRequest)]
 #[serde(deny_unknown_fields)]
 pub struct ApproveRequest {
     /// The hash the review showed; it must still be the stored one.
@@ -758,6 +1029,9 @@ pub struct CardSkillRef {
     pub name: String,
     pub required: bool,
     pub available: bool,
+    /// The reference's own library address in display form (`host/path`, C-1123's
+    /// normalization); null for an `organization` reference.
+    pub repo: Option<String>,
 }
 
 /// One automation of the card (C-1110).
@@ -777,6 +1051,8 @@ pub struct TemplateCard {
     /// The offered version's `README.md`, in full.
     pub readme: String,
     pub version: String,
+    /// The source's display name, as the admin sources list shows it (display only, C-1110).
+    pub source_name: String,
     pub has_avatar: bool,
     pub apps: Vec<CardAppEntry>,
     pub skill_refs: Vec<CardSkillRef>,
@@ -864,6 +1140,9 @@ pub struct SkillRefPlan {
     /// `library_not_added` | `skill_not_in_library` | `library_unreadable` |
     /// `libraries_disabled` | `not_in_organization` | null.
     pub unavailable_reason: Option<String>,
+    /// The reference's own library address in display form (`host/path`, C-1123's
+    /// normalization); null for an `organization` reference.
+    pub repo: Option<String>,
     /// The matched library, with the commit the content comes from; null when unmatched.
     pub library: Option<ResolvedLibraryView>,
     /// The skill's content at that commit (the plan only); null while unavailable.
@@ -879,6 +1158,8 @@ pub struct TemplatePlan {
     pub summary: String,
     pub readme: String,
     pub version: String,
+    /// The source's display name, as the admin sources list shows it (display only, C-1110).
+    pub source_name: String,
     pub has_avatar: bool,
     pub apps: Vec<CardAppEntry>,
     pub has_helpers: bool,
@@ -888,4 +1169,210 @@ pub struct TemplatePlan {
     pub content: TemplateContentView,
     pub entries: Vec<PlanEntry>,
     pub skill_refs: Vec<SkillRefPlan>,
+}
+
+// ---- updates (C-1112, P6-TPL-3) ---------------------------------------------------------------
+
+/// (C-1112) Answer of `GET /v1/agents/{agent}/template`: the provenance, whether the template
+/// is still available, and the update offer when a newer version is offered.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AgentTemplateStatus {
+    pub template: Option<AgentTemplateRefView>,
+    pub available: bool,
+    pub update: Option<TemplateUpdateOffer>,
+    /// (C-1112) What the apply left alone: `skill_kept` when a `removed_upstream` library
+    /// skill was not deleted (it is no longer sourced from the matching library, or it is an
+    /// ordinary skill of the same name). Empty on the GET.
+    pub notes: Vec<ApplyNote>,
+}
+
+/// (C-1112) One note of an apply.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ApplyNote {
+    /// `skill_kept`.
+    pub code: String,
+    pub detail: String,
+}
+
+/// (C-1112) The provenance shown on the agent's Template section: plain text — deleting the
+/// source or the template changes no agent.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AgentTemplateRefView {
+    pub template_id: String,
+    pub name: String,
+    pub version: String,
+}
+
+/// (C-1112) The update offer: what the offered (semver-newer) version would change. Until the
+/// person applies it, the agent does not change.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TemplateUpdateOffer {
+    pub version: String,
+    pub content_sha256: String,
+    /// The new version's `README.md`: shown, never applied, not a part.
+    pub readme: String,
+    /// Format 1 keeps `CHANGELOG.md` out of the content: always null.
+    pub changelog: Option<String>,
+    /// The inputs the stored inputs do not cover (the apply supplies them).
+    pub inputs_needed: Vec<InputNeededView>,
+    /// The offered version's app entries the agent has no access for yet.
+    pub apps_added: Vec<UpdateAppEntry>,
+    /// Only the parts that differ, each with its state.
+    pub parts: Vec<OfferPart>,
+}
+
+/// (C-1112) An input the agent's stored inputs do not cover.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InputNeededView {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// `text` | `choice`.
+    pub kind: String,
+    pub required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// (C-1112) One app entry of the offered version the agent has no access for yet: given on the
+/// Access tab as usual, never by the apply.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UpdateAppEntry {
+    /// The entry's app ids (`app`, or every id of `any_of`).
+    pub app_ids: Vec<String>,
+    pub required: bool,
+    pub why: String,
+    /// The template's level, capped to `ask` on a `custom_only` app (as the plan's).
+    pub level: Option<String>,
+}
+
+/// (C-1112) One part of the offer. Only parts that differ are listed. `current` and
+/// `proposed` are the full texts, rendered with the stored inputs (a needed input renders as
+/// `{input.<id>}`). A library skill's content is never a part.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OfferPart {
+    /// `instructions` | `skill` | `helpers` | `library_skill`.
+    pub kind: String,
+    /// Empty for `instructions` and `helpers`; the skill name; the C-1104 `skill_ref_key`.
+    pub key: String,
+    /// `unchanged_here` | `edited_here` | `merged` | `conflict` | `removed_here` | `new` |
+    /// `removed_upstream`. `merged` and `conflict` (FIX-251, D-488(b)) replace
+    /// `edited_here` wherever the agent's starting text is stored: the part is offered as a
+    /// three-way merge of that base, the agent's current text and the new version's text.
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposed: Option<String>,
+    /// The part's merge (FIX-251): present for `merged` and `conflict`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<PartMerge>,
+    /// Why the part has no merge: the agent's starting text is not stored (the version
+    /// content is gone, or the part is not in it), so the offer fell back to the
+    /// all-or-nothing `edited_here`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_note: Option<String>,
+    /// For a `library_skill`: the reference, resolved as C-1142.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_ref: Option<SkillRefPlan>,
+}
+
+/// (FIX-251, D-488(b)) The three-way merge of one part: what the merge decided on its own and
+/// which hunks the person must resolve. The merge is computed from the agent's recorded
+/// starting text (the stored version content), the agent's current text and the new version's
+/// text rendered for this agent — all server-side; the apply recomputes it and takes nothing
+/// else.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PartMerge {
+    /// `merged`: a clean merge; `result` is the merged part text, shown diffed against
+    /// `current`, applied as it is. `conflict`: at least one hunk needs the person's choice;
+    /// nothing is applied to the part until every hunk is resolved.
+    pub state: String,
+    /// The merged part text of a clean merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// The conflict hunks in order (a `conflict` part): one resolution per hunk, in this
+    /// order, goes back with the apply.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<MergeConflict>,
+    /// The merge's hash as the review showed it: the apply echoes it and the server refuses
+    /// a stale review with `template_version_changed`.
+    pub merge_sha256: String,
+}
+
+/// (FIX-251) One conflict hunk of a part's merge.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MergeConflict {
+    /// Which text of the part the hunk is in: `description` or `body` (a skill's), or
+    /// `file:<path>` (a skill file, a helper file). Instructions have no unit prefix: the
+    /// part's whole text is one unit, named `text`.
+    pub unit: String,
+    /// The agent's current text of the hunk (Keep mine).
+    pub ours: String,
+    /// The new version's text of the hunk (Take the new one).
+    pub theirs: String,
+}
+
+/// (C-1112) Body of `POST /v1/agents/{agent}/template/apply`: which offered version, which
+/// parts of it. An empty `parts` is "skip this version" (the provenance still moves).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyTemplateRequest {
+    pub version: String,
+    /// The offered version's content hash the offer showed.
+    pub content_sha256: String,
+    /// Supplies `inputs_needed`; stored inputs that still pass are kept.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// Required for every `new` `library_skill` part taken.
+    #[serde(default)]
+    pub skill_refs: Vec<ApplySkillRef>,
+    pub parts: Vec<ApplyPart>,
+}
+
+/// (C-1112) One library skill reference of an apply (the create's shape).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplySkillRef {
+    /// The `skill_refs:` entry's index.
+    pub index: usize,
+    pub library_id: Uuid,
+    /// The commit the person reviewed (the fetch pins to it).
+    pub commit_sha: String,
+}
+
+/// (C-1112) One part to take. A part whose offer carries a merge (FIX-251) also echoes the
+/// merge's hash the review showed and, for a `conflict` part, one resolution per conflict
+/// hunk in the offer's order.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyPart {
+    pub kind: String,
+    pub key: String,
+    /// The part's `merge.merge_sha256` from the offer (`merged` and `conflict` parts).
+    #[serde(default)]
+    pub merge_sha256: Option<String>,
+    /// One resolution per conflict hunk of this part, in the offer's order.
+    #[serde(default)]
+    pub resolutions: Vec<ApplyResolution>,
+}
+
+/// (FIX-251) The person's choice for one conflict hunk.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyResolution {
+    /// The hunk's unit, as the offer's `conflicts[].unit`.
+    pub unit: String,
+    /// `keep_mine` | `take_theirs` | `text`.
+    pub choice: String,
+    /// The person's own edit of the hunk (`choice` = `text`), size-limited.
+    #[serde(default)]
+    pub text: Option<String>,
 }

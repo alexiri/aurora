@@ -124,10 +124,11 @@ interface"); stored in the database, audited):
 - Under `open`, mode `none` admits only users with an invitation, a mapped role claim or a
   `jit` org; others get `signup_closed`. Starter grants whose credential has gone away are
   skipped and audited; they never fail a sign-in (D-151, `API_CONTRACTS` C-524..C-527).
-- A personal workspace is an ordinary workspace of the default org afterwards: org
-  owners/admins have their usual implicit access, the user can add others to it (phase 5:
-  by e-mail, `§Workspace access by e-mail`; before P5-UX-5 only org admins could),
-  and leaving the org follows `§Deletion semantics` and the offboarding views (RFE-021).
+- A personal workspace is an ordinary workspace of the default org afterwards: its
+  person always owns it (FIX-234, D-480 — the placement `personal_role` is retired), and
+  only the person adds people to it (C-1161); org owners/admins administer it
+  (freeze, delete, suspend) but have no access in it. Leaving the org follows
+  `§Deletion semantics` and the offboarding views (RFE-021).
 - Defaults: until an instance admin saves a placement, an instance behaves as today
   (`personal_org` under `open`, so nothing changes on upgrade), and the admin page
   shows a warning while that holds. The **instance setup wizard** (`14 §Onboarding`)
@@ -239,7 +240,13 @@ refused `email_linked_elsewhere`: its addresses are asserted by the operator, no
 proven by an `email_verified` claim, so linking would take that account over;
 accounts without any identity — `bootstrap-admin`, SCIM-provisioned — still bind by
 the e-mail), `jit`
-(optional: `{ org_slug, role: member|admin, workspace_slugs: [] }`; phase 2, RFE-012: optional `workspace_role: member|approver`, default `member`).
+(optional: `{ org_slug, role: member|admin, workspace_slugs: [] }`; phase 2, RFE-012: optional `workspace_role: member|approver`, default `member`),
+(phase 6, P6-PINGS, D-519(g), C-1183) `username_claim` (optional, default `preferred_username`: the
+ID-token claim, a string of 1–255 characters after trimming, that holds the person's SSO username;
+CERN's provider may name `cern_upn`). At **every** sign-in the value is written to
+`user_identities.username` (a missing or invalid claim writes null); it is never used to find, link
+or authenticate a user at sign-in. Its only reader is the SSO-username auto-link of a chat integration
+(any connector, `13 §5.9`), which matches it case-insensitively against a platform username.
 (phase 1, RFE-004) At least one provider MUST be configured, or startup fails
 (`no_oidc_provider`) unless the development IdP is enabled
 (*Development and end-to-end sign-in* below).
@@ -382,7 +389,15 @@ auth:
    ones are added. Claim-derived ones whose value is gone are removed. Removing an org
    role drops the user to the strongest role they still hold from another source. If
    they have no other source, the membership is removed: it was the claim that admitted
-   them.
+   them. The sync never lifts a suspension, of a **suspended** workspace binding (FIX-261,
+   D-501) or of a **suspended** org membership (FIX-256, D-492). When the claim behind a
+   suspended row lapses, the row stays, still suspended, and becomes an ordinary manual
+   row: it goes back to its base role, or to `member` when the claim had created it
+   (audited like any other lapse, and logged with ids only). A claim that only weakens
+   leaves a suspended row as it is. A returning claim never reactivates a suspended row.
+   Only a person lifts a suspension (*Suspended in one workspace*). One exception to the
+   conversion: a claim-sourced binding in a personal workspace is never unbound or lowered
+   by the sync (FIX-244), so a suspended one there stays claim-managed.
 2. Each assignment remembers its source (`idp:<provider>:<value>`). Roles given by hand
    (invitation, dashboard, JIT, SCIM, `bootstrap-admin`, `auth.instance_admins`) are
    **never** changed or removed by the sync, and the strongest source wins (as for
@@ -477,8 +492,12 @@ With OIDC-only there must be a way to sign in without a corporate IdP:
 
 - `auk_` workspace key: confined to its workspace; workspace routes infer the
   workspace from the key.
-- `auo_` org key: org-wide authority of its owner's role; workspace routes
-  require `X-Workspace-Id` (or the workspace in the path).
+- `auo_` org key: acts with its owner's rights (FIX-234, C-1160: the owner's
+  **own** workspace access — an organization role grants the key nothing);
+  workspace routes require `X-Workspace-Id` (or the workspace in the path)
+  and answer 403 `workspace_access_required` when the owner has no own
+  access. The administer routes work with an org key of an org owner/admin,
+  except a self-grant (C-1161 needs a session).
 - `Authorization: Bearer <key>`. A request that presents an Aurora bearer
   prefix commits to key auth: failure is 401, never a fall-through to cookies.
 - Liveness: a key is dead when revoked, expired, or its owner is no longer an
@@ -534,16 +553,26 @@ values are stored only as keyed hashes.
 |-------|--------|-------|
 | Org role | `owner` > `admin` > `member` | Always enforced. |
 | Membership status | `active`, `suspended`, `pending` (phase 4, D-175) | Suspended = non-member for **every** check including API keys, channel clicks, schedules. `pending` (SCIM prepared it for an existing account; becomes `active` only in that person's next verified sign-in) is the same: a non-member for every check, but it counts against the seat cap and may sit in SCIM groups. An admin can neither set nor leave `pending` (409 `member_pending`), only remove the member. (Phase 5, FIX-185, D-401) Suspending a member (`PATCH /v1/orgs/{org}/members/{user}`) ends their queued and live speaker turns in every workspace of the org in the same transaction: `aborted`, `error_code = user_suspended`, notice "This turn was stopped: the person was suspended in this organization." Restoring starts nothing. |
-| Workspace access | `owner`, `member` — phase 0/1. **From phase 2 (RFE-012): `owner` > `approver` > `member`** | Org owners and admins are implicit workspace owners of every workspace in their org. `approver` is one deliberate notch between chatting and owning: it adds the authority to decide approvals. |
+| Workspace access | `owner`, `member` — phase 0/1. **From phase 2 (RFE-012): `owner` > `approver` > `member`** | An organization role grants **no** workspace right (FIX-234, D-477): org owners and admins *administer* every workspace of their org (`can_administer` below), they do not *use* it. `approver` is one deliberate notch between chatting and owning: it adds the authority to decide approvals. |
 | Group (phase 4, P4-GRP-1) | member of zero or more org groups | A group can hold workspace roles (`owner`, `approver`, `member`) and map to an org role (`admin`, `member`; never `owner`). The **effective** role is the strongest of the direct and group-derived ones, see *Groups* below. A group never creates membership. |
 | Freeze state (phase 2, RFE-006) | not frozen / `frozen` — per **agent**, **workspace** and **organization** | A reversible, audited emergency switch, see *Freeze* below. |
 
 ### The access law
 
 `can_use(user, workspace)` is true iff: the workspace exists **and** the user
-has an `active` membership in its org **and** (the user's org role is `owner` or
-`admin` **or** a `workspace_access` row exists). `can_own(user, workspace)` is
-the same with workspace role `owner` (or org owner/admin).
+has an `active` membership in its org **and** an access row exists in their own
+right — an active direct `workspace_access` row or an active group binding (the
+`own_workspace_access` view). An org role is not a row (FIX-234, D-477).
+`can_own(user, workspace)` is the same with the binding's role `owner`.
+
+`can_administer(user, workspace)` (FIX-234, D-477) is the narrow right an
+organization role keeps: true with own-right `owner` on the workspace, or as an
+active effective org owner or admin of its org. It covers managing the
+workspace's people (personal workspaces excepted, see *Workspace access by
+e-mail*), freezing, deleting the workspace, reassigning its automations, reading
+its metadata, and the organization's own accounts. On every other workspace
+route an administrator without own access gets 403 `workspace_access_required` —
+an org role never substitutes for a binding.
 
 **Suspended in one workspace** (phase 5, P5-APIGAP-4, D-399, C-1051, SEC-138). A
 workspace owner can suspend a person's direct binding in that workspace
@@ -551,32 +580,58 @@ workspace owner can suspend a person's direct binding in that workspace
 organization-wide suspension (*Roles*), scoped to one workspace: the person is a
 non-member of **that** workspace for every check, so "a `workspace_access` row exists"
 above means an **active** row, and a suspended person also derives nothing from their
-groups' bindings on that workspace. An effective org owner or admin keeps the implicit
-owner role (the org role outranks a workspace owner) and cannot be suspended in a
-workspace (409 `implicit_access`); nobody can suspend themselves, an IdP-claimed binding
-or the last active owner. The suspension ends at once: the person's queued and live
+groups' bindings on that workspace. An org role is no protection (FIX-234, D-477): an
+administrator's *real* binding suspends like anyone's, and there is no `implicit_access`
+refusal any more; nobody can suspend themselves, an IdP-claimed binding
+or the last active owner. A personal workspace's person is never suspended there
+(409 `personal_workspace_person`). The suspension ends at once: the person's queued and live
 speaker turns in the workspace end `aborted` (`user_suspended`), gateways drop their
 identities (`user` scope) and their open streams re-authorize; terminal, SSH, Files and
 preview sessions end at their next access re-check. It keeps the binding and role, their
 sessions (other workspaces and orgs are unaffected), API keys (refused, not revoked),
-and everything they own. Restoring sets the row `active` again. Audit:
+and everything they own. Restoring sets the row `active` again. Only a person lifts a
+suspension, through the restore or remove routes and their rules (D-501): the sign-in claim
+sync leaves the row alone, and removing the person from the organization keeps it, so it
+still applies if they join again. While the person is not an active member of the org, the
+binding is not addressable: `PATCH` and `DELETE` answer 404 before any change, like an
+unknown binding (FIX-256, D-492).
+
+**The same rule for the organization** (FIX-256, D-492). A suspended org membership is
+lifted only by a person through the API's rules, never by the identity provider's sync:
+the sign-in claim sync neither removes nor reactivates it (*OIDC role claims*, step 1),
+and a SCIM `DELETE`, or a SCIM link moved to another account, keeps a membership whose
+suspension SCIM did not make, suspended (*SCIM*, Deprovisioning). An administrator can still restore or remove such a
+member.
+
+**Current behaviour at the edges** of both rules:
+- a stronger claim still raises the role stored on a suspended **workspace binding** (it
+  grants nothing until someone restores it, and the restore then gives the raised role);
+  a suspended org membership's role is not changed by a returning or stronger claim;
+- a suspension does not follow a person to a **new user row** (the account deleted and
+  made again, or a SCIM link moved to another user). The **old** account keeps it: a move
+  leaves a membership SCIM did not suspend in place, suspended, as a `DELETE` does, so a
+  link moved back finds it still suspended;
+- account deletion's "sole personal workspace" check counts a kept binding like any other
+  person's binding.
+
+Audit:
 `workspace_access.suspend|restore` (critical). The single SQL definition is the
 `effective_workspace_access` view; the gateway role's `can_use` restates it, and a
 source-scan guard (`aurora-db` `membership_queries`) lists every other raw reader of the
 binding tables.
 
-**Access in one's own right** (FIX-230, D-473, C-1157). The view `own_workspace_access
-(workspace_id, org_id, user_id, role)` is the single definition of the access a person holds
-themselves: an active direct binding (manual or IdP-claimed) or an active group binding (the
-strongest role), while an active org member and not suspended in the workspace. It lacks the
-implicit owner role of effective org owners and admins; `effective_workspace_access` is that
-implicit branch `UNION ALL` this view, with the same output as before (pinned by an IT against
-the old definition). `authz::own_access(user, ws)` reads it. It decides what **chat offers or
+**Access in one's own right** (FIX-230, D-473, C-1157; the whole law since FIX-234). The view
+`own_workspace_access (workspace_id, org_id, user_id, role)` is the single definition of the
+access a person holds themselves: an active direct binding (manual or IdP-claimed) or an active
+group binding (the strongest role), while an active org member and not suspended in the
+workspace. Since FIX-234 (D-477) `effective_workspace_access` is exactly this view — one
+migration replaced its definition; both names stay, and an IT pins them equal. An org role or
+an `admin` group mapping is not a workspace-access source anywhere.
+`authz::own_access(user, ws)` reads it. It decides what **chat offers or
 picks by itself** (the DM agent, the `agents`/`use` commands, the link and account pages' lists
-and their server rule, the binding picker): "your agents". It never authorizes: `can_use`,
-`can_own` and every access check keep reading `effective_workspace_access`, so an admin's
-existing thread links, space bindings, `bind <handle>`, Attach and the dashboard are unchanged.
-The view joins people tables: only API code reads it, never a shared function the gateway runs.
+and their server rule, the binding picker): "your agents" — and, since FIX-234, every
+authorization check (`can_use`, `can_own`) with it. The view joins people tables: only API code
+reads it, never a shared function the gateway runs (the gateway's `can_use` restates it).
 
 **The turn's person** (phase 5, P5-PERSON, D-402, C-1052, SEC-139). The person a turn runs
 for is its person speaker (doors `web`, `api`, `thread`), or on a schedule turn the
@@ -604,7 +659,8 @@ to `"me"` and calendar invitations (SEC-108). Three rules follow from it:
   Every other `to` form keeps reach and approval.
 
 **`can_approve`** (phase 2, RFE-012, D-55): `can_approve(user, workspace)` is the
-same with workspace role `owner` **or** `approver` (or org owner/admin). The
+same with workspace role `owner` **or** `approver` — in their own right since
+FIX-234 (D-477): an organization role no longer decides. The
 hierarchy is `can_own ⊂ can_approve ⊂ can_use`. A plain `member` chats with the
 agents, reads what `can_see_conversation` allows and operates agents (memory,
 skills, schedules, …) but **cannot decide gateway approvals, action approvals or
@@ -639,7 +695,8 @@ conversation — is true iff:
 - the kind is `direct` and **either** `user = conversation.direct_user_id` **and**
   `can_use(user, workspace)` (a person who lost access to the workspace stops
   seeing even their own direct conversation), **or** `can_own(user, workspace)`
-  (workspace owners and org owners/admins, who need repair access).
+  (workspace owners in their own right, who need repair access; FIX-234, D-477:
+  an organization role is no longer an owner).
 
 Writing into a `direct` conversation (posting messages, uploading attachments for
 it) is the direct user's alone: a workspace owner who is not that user can
@@ -667,28 +724,34 @@ the frozen payload.
 | Read effective governance | any active org member |
 | Org audit log | org `owner`/`admin` |
 | Create workspace | org `owner`/`admin`, or any member if `organizations.settings.members_can_create_workspaces` (default `true`) |
-| Workspace settings (name, timezone, memory language), access bindings (phase 2, RFE-012: including granting `approver`), delete workspace | `can_own` |
-| Workspace secrets, connections, grants, workspace policy (incl. the workspace uncredentialed default), workspace API keys | `can_own` |
-| Add a person to the workspace by e-mail, list and remove the people waiting for their first sign-in (`POST …/access/by-email`, `GET …/access/pending`, `DELETE …/access/pending/{id}`; P5-UX-5, C-919, C-920, SEC-128): never lists or searches the organization's people, never creates an invitation or a membership | `can_own` |
+| Workspace settings (name, timezone, memory language) | own `can_own`; `GET /v1/workspaces/{ws}` answers for `can_administer` too (`my_role` null, `administers: true`, `audience`); **delete workspace** `can_administer` (FIX-234, C-1160; the typed slug confirms) |
+| Workspace secrets, connections, grants, workspace policy (incl. the workspace uncredentialed default), workspace API keys | own `can_own` (FIX-234: an organization role grants none; org-scope connections' grants and limit-preview are the org's owners/admins) |
+| Add a person to the workspace by e-mail, list and remove the people waiting for their first sign-in (`POST …/access/by-email`, `GET …/access/pending`, `DELETE …/access/pending/{id}`; P5-UX-5, C-919, C-920, SEC-128): never lists or searches the organization's people, never creates an invitation or a membership | `can_administer` (FIX-234, C-1160); **personal workspace:** only its person adds, while they hold own `can_own` — anyone else gets 403 `personal_workspace_owner_only` (C-1161). **Self-grant (C-1161):** an administrator giving *themselves* access or a raise needs a session (403 `session_required` with a key), writes the critical `workspace_access.self_grant` row and notifies the other owners |
+| Workspace access bindings: list, bind, change a binding, suspend/restore, remove (phase 2, RFE-012: including granting `approver`) | `can_administer` (FIX-234, C-1160); a personal workspace's adds and raises are its person's alone and the person is never lowered, suspended or removed there (409 `personal_workspace_person`) |
 | Read the **published** Internet access of the workspace (rules and defaults of the active generation; `GET /v1/workspaces/{ws}/internet-access`, FIX-164, D-365; read-only, an exception to the row above) | `can_use` |
 | Workspace LLM keys | `can_own`, **and** org governance permits `workspace`-scoped keys for that endpoint, **and** the key's origin complies (`08 §11`) |
 | Space bindings for an agent of the workspace | `can_own` |
-| Create/edit/delete agents, brief, model, avatar; memory; agent-tier skills; schedules; webhooks; restart sandbox | `can_use` |
-| Create/edit/delete **workspace-tier skills** (phase 3, RFE-020); read them | `can_own` to write (org owners/admins included); read: `can_use` |
+| Attach a chat presence to an agent, re-attach it (`POST /v1/agents/{agent}/presences`, `POST /v1/presences/{id}/reattach`); detach it (`DELETE /v1/presences/{id}`) | (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **An attach that widens who can give the agent work needs `can_own`** of the agent's workspace in their own right (FIX-234); one that does not stays `can_use`; the same on every integration, Mattermost included. A **dedicated** presence (the agent's own channel bot or tracker account: anyone who reaches it can ask) widens it: attach and re-attach need `can_own` (phase 0–5: `can_use`), else 403 `presence_attach_owner_only`. A **shared** presence (the integration's shared bot, which reaches only people for whom the agent is their own, and spaces an owner bound) does not: `can_use`, through the attach route and the implicit attach of the link page's agent choice and `PUT /v1/me/dm-defaults` (FIX-220, unchanged). **Presences attached before the change stay**; only new attaches and re-attaches are checked. A connection-backed attach also passes the C-504 give check for an existing connection, and its grant goes through the one grant writer. Change a presence's `setup` (`PATCH /v1/presences/{id}`, the Jira projects): the attach rule. Detach: `can_use`. **Never an agent tool** |
+| Turn on the SSO-username auto-link of a chat integration (any connector, D-519(e)) and choose its identity provider (`config.sso_username_autolink`, `config.identity_provider`; phase 6, P6-PINGS, C-1183) | org `owner`/`admin` (critical audit `channel_integration.username_autolink_enable\|disable`) |
+| Create/edit/delete agents, brief, model, avatar; memory; agent-tier skills; helper files of an agent (list, read, remove — P6-TPL-6, C-1143); schedules; webhooks; restart sandbox | `can_use` |
+| Create an agent **from a template** (`POST /v1/workspaces/{ws}/agents/from-template`); read its template provenance (`GET /v1/agents/{agent}/template`), apply an offered update (`POST …/template/apply`), detach (`DELETE …/template`) (phase 6, P6-TPL-3, C-1111/C-1112) | `can_use` of the workspace; the create's account choices additionally pass the C-504 give check (only connections the caller may give, and `active`) |
+| Create/edit/delete **workspace-tier skills** (phase 3, RFE-020); read them | `can_own` to write (own right, FIX-234); read: `can_use` |
 | Create a **BYO** agent; regenerate a BYO agent's token (phase 2, RFE-025) | phase 0/1: `can_use`. **From phase 2: by the effective BYO posture** (`08 §11.9`): `enabled` → `can_use`; `owners_only` (default) → `can_own`; `disabled` → nobody |
 | Edit a BYO agent's source CIDR list and "require context credentials" setting (phase 2, RFE-025) | `can_own` |
 | Workspace BYO posture (phase 2, RFE-025) | `can_own` (tighten-only) |
 | Org BYO posture, org default source CIDRs, org require-context default (phase 2, RFE-025) | org `owner`/`admin` (through governance, `governance.update`) |
-| List BYO agent tokens (expiry, last use, stale) of a workspace / of an org (phase 3, RFE-013) | `can_own` / org `owner`/`admin`; org maximum age of agent tokens: org `owner`/`admin` through governance (`governance.update`, which records the retrofit) |
+| List BYO agent tokens (expiry, last use, stale) of a workspace / of an org (phase 3, RFE-013) | workspace: `can_administer` (FIX-234, C-1160) / org: org `owner`/`admin`; org maximum age of agent tokens: org `owner`/`admin` through governance (`governance.update`, which records the retrofit) |
 | Chat with agents, read transcripts, upload attachments | `can_use`; (phase 1, RFE-009) for `direct` conversations: the direct user (read + write) and `can_own` (read, abort/send-now only) — `can_see_conversation` |
+| **Emergency read access**: open it on a workspace (reason, 1–24 h), end it, read its history (phase 5, FIX-236, D-478, C-1164, `§Emergency read access`) | open and end: a **session** of an active effective org **owner** of the workspace's organization (an org admin, a member, an instance admin who is not an org owner and every API key are refused); history lists: own access or `can_administer` (workspace), org `owner`/`admin` (org) |
+| **Read through an active emergency grant** (the C-1165 list: the workspace, its agents, the conversation lists and content reads, attachments, export, search, activity, memory, schedules, webhooks, skills, the people list) (phase 5, FIX-236, C-1165) | the caller's own access, **or** an active emergency grant in a session (`ReadAuth`); every other workspace route refuses an emergency session, and every conversation content read is recorded before the body |
 | Decide gateway approvals, action approvals and agent-link requests for agents of the workspace; read the approvals feed (pending, history, long-poll, SSE) | phase 0/1: `can_use`. **From phase 2 (RFE-012): `can_approve`** (a plain member sees an approval waiting inline in their own visible conversation, read-only, but not the feed and cannot decide); (phase 1, RFE-009) an approval that names a `direct` conversation is visible and decidable only by callers who `can_see_conversation` it (so: the direct user and `can_own`) |
 | Archive/unarchive a conversation (phase 2, RFE-010) | `can_see_conversation` and, for non-direct kinds, `can_use` |
 | Delete a conversation; redact transcript events; export a conversation (phase 2, RFE-010) | `direct`: its user or `can_own`; other kinds: `can_own` (redaction also: the event's turn author; export: not the turn author); always subject to `can_see_conversation` |
 | Org retention settings (phase 2, RFE-010/015) | org `owner`/`admin` (`retention.update`, security-critical) |
 | Read activity (request log) of the workspace | `can_use`; (phase 1, RFE-009) rows whose conversation is a `direct` conversation the caller cannot see are **omitted** (owners see all) |
-| Reassign a schedule/webhook creator, set its anchor, bulk reassign; read the offboarding view of a workspace binding (phase 2, RFE-021) | `can_own` (the offboarding view of an **org** member: org `owner`/`admin`) |
-| Freeze / unfreeze an **agent** (phase 2, RFE-006) | `can_own`; lifting a freeze imposed by a higher authority needs that authority (below) |
-| Freeze / unfreeze a **workspace** (phase 2, RFE-006) | `can_own` (org owners/admins included); same lifting rule |
+| Reassign a schedule/webhook creator, set its anchor, bulk reassign; read the offboarding view of a workspace binding (phase 2, RFE-021) | `can_administer` (FIX-234, D-477; the offboarding view of an **org** member: org `owner`/`admin`) |
+| Freeze / unfreeze an **agent** (phase 2, RFE-006) | `can_administer` (FIX-234, D-477); lifting a freeze imposed by a higher authority needs that authority (below) |
+| Freeze / unfreeze a **workspace** (phase 2, RFE-006) | `can_administer` (FIX-234, D-477: own-right owner or org owner/admin); same lifting rule |
 | Freeze / unfreeze an **organization** (phase 2, RFE-006) | org `owner`, or instance admin |
 | Delete any **organization** or **workspace**; list organizations with their counts and an organization's workspaces (phase 5, P5-ADMDEL, D-234, C-733) | instance admin (session only; the typed slug confirms the deletes; (phase 5, FIX-157, D-317) no re-authentication) |
 | Create, rename, delete a group; add/remove members of a `manual` group; set or clear a group's org-role mapping (phase 4, P4-GRP-1) | org `owner`/`admin` (a mapping to `admin` is as powerful as granting `admin` by role change, which admins may already do; `owner` can never be mapped) |
@@ -729,7 +792,8 @@ the only warning and no way to re-anchor an item except recreating it. From
 phase 2, for **schedules and webhooks** (peer tasks are 24 h-bounded and reach
 decisions are not automations; both are unchanged):
 
-- **(a) Reassignment.** A `can_own` user of the agent's workspace may change an
+- **(a) Reassignment.** A `can_administer` user of the agent's workspace (FIX-234,
+  D-477: an own-right workspace owner or an org owner/admin) may change an
   item's `creator_user_id` to any **active org member who `can_use` the
   workspace** (422 `new_creator_unauthorized` otherwise); the new creator is the
   fire-time authority from then on. Reassigning an item disabled for
@@ -740,7 +804,8 @@ decisions are not automations; both are unchanged):
 - **(b) Offboarding view.** Before removing or suspending a person, an owner can
   ask *what would break*: `GET /v1/orgs/{org}/members/{user}/offboarding` (org
   `owner`/`admin`; every workspace of the org) and
-  `GET /v1/workspaces/{ws}/members/{user}/offboarding` (`can_own`; for removing the
+  `GET /v1/workspaces/{ws}/members/{user}/offboarding` (`can_administer`, FIX-234;
+  for removing the
   person's workspace binding). It lists the enabled schedules and webhooks whose
   fire-time authority is that user (`would_disable`), plus open peer tasks and a
   count of API keys that would die. The removal routes accept `reassign_to`
@@ -750,12 +815,13 @@ decisions are not automations; both are unchanged):
   webhooks — reassign?"*).
 - **(c) Workspace-anchored automations.** A schedule or webhook has an `anchor`:
   `creator` (default; the rule above) or **`workspace`**, whose authority is
-  **"an active owner exists"**: at every fire/delivery the check is that the
-  workspace has at least one active user with `can_own` (workspace `owner`, or org
-  owner/admin — an org always has an active owner while it is active, so an
-  anchored item survives any individual offboarding and dies only with the org's
-  or workspace's existence, a suspension of every owner, or a freeze). Only a
-  `can_own` user may create an anchored automation or switch an item's anchor; **an
+  **"an active own-right owner exists"**: at every fire/delivery the check is that the
+  workspace has at least one active user with `can_own` in their own right
+  (FIX-234, D-477: an organization role is not an owner — a workspace whose only
+  owners were implicit loses its anchored automations at their next fire). An
+  anchored item still survives any individual offboarding and dies only with the
+  org's or workspace's existence, a suspension of every owner, or a freeze. Only a
+  `can_administer` user may create an anchored automation or switch an item's anchor; **an
   agent can never create or anchor one through its tools** (a prompt-injected agent
   must not be able to mint immortal automations) — tool-created items are always
   `creator`-anchored to the turn's speaker. `creator_user_id` stays on anchored
@@ -806,14 +872,14 @@ Names are unique per org, case-insensitively, 1–80 characters, sanitized.
 - *Effective org role* = the strongest of `org_members.role` and the `org_role` of every
   group the user belongs to in that org, **only while the membership is `active`**
   (a user without an active membership has none, whatever groups say).
-- *Effective workspace role* = the strongest of the direct `workspace_access` row, the
-  role of every `group_workspace_access` row whose group contains the user, and
-  implicit `owner` when the effective org role is `owner` or `admin`. Strongest, never a
+- *Effective workspace role* = the strongest of the direct `workspace_access` row and
+  the role of every `group_workspace_access` row whose group contains the user
+  (FIX-234, D-477: an org role contributes nothing). Strongest, never a
   sum or an intersection: a group can raise a person above their direct binding and can
   never lower it, and removing a direct binding leaves what groups give.
 - `can_use`, `can_own` and `can_approve` are the phase 2 predicates evaluated on those
   effective values (*The access law*). The effective result carries its **sources**
-  (`direct`, `group <id>`, `org_role via group <id>`, `org role`) so the dashboard can
+  (`direct`, `group <id>`; only own-right sources, FIX-234) so the dashboard can
   explain it; sources are informational and never an input to a decision.
 
 Consequences that need no special case: API keys act with the owner's *current* effective
@@ -908,7 +974,10 @@ maintains the list twice.
   absent claim. A group never creates or
   reactivates an org membership (above): a user who is not a member of the org gains
   nothing from the claim, and admission stays with invitations, JIT, D-143 role claims,
-  placement and SCIM.
+  placement and SCIM. **A group bound to a personal workspace takes only that workspace's
+  person** (D-480, D-503, FIX-263): for anyone else holding the claim the add is skipped
+  and logged (org and group ids, no names) and the sign-in goes on, as SCIM refuses the
+  same add.
 - **Read-only.** Members of an IdP-linked group cannot be added or removed by hand, by
   API or by SCIM (409 `managed_by_idp`); the dashboard shows "Members come from your
   sign-in provider (claim value `…`)" and each member's last sync time. Name, description,
@@ -1044,7 +1113,7 @@ invalidation (`org` and `user` scopes, `aurora_auth_revoked` kinds `access` and 
 
 | Effect | Suspend | Remove |
 |--------|---------|--------|
-| Org membership | `suspended` (role kept; "non-member for every check", *Roles*) | row deleted; workspace bindings and group memberships go with it |
+| Org membership | `suspended` (role kept; "non-member for every check", *Roles*) | row deleted; workspace bindings and group memberships go with it, except **suspended** workspace bindings, which stay and grant nothing (FIX-261, D-501: a re-join must not lift a suspension; every removal of a membership does the same). (FIX-256, D-492) A membership **someone other than SCIM suspended** (`suspended_by_scim = false`) is not deleted: it stays `suspended` (audited `member.update`, `reason: "suspension_kept"`), everything else in this column happens, group memberships and non-suspended bindings included, and a later `POST` adopts it still suspended |
 | Sessions | revoked **only if the user has no other active membership** in any org (they would be signed into nothing); otherwise kept: the org's data is already 404 | same |
 | API keys (`auk_`, `auo_`) of this org owned by the user | **revoked** (`revoked_at`; not merely dormant: a reactivation never revives a key that may have leaked); keys of other orgs untouched | same |
 | Running work | turns spoken by the user in this org and `joining` follow-ups: queued ones `aborted`, live ones get `turn.abort` and end `aborted` with `error_code = user_deprovisioned`; their speaker binding is gone from the next gateway request | same |
@@ -1053,7 +1122,7 @@ invalidation (`org` and `user` scopes, `aurora_auth_revoked` kinds `access` and 
 | Direct conversations, authored content | kept; owners still read them (`§The access law`); the content keeps its label | kept |
 | Pending invitations of this org for the link's `userName` or the account's e-mail | cancelled | cancelled |
 | JIT / invitation / sign-in re-entry | refused for this org while `suspended` or `removed` (*OIDC* note) | same |
-| Reactivation (`active=true`) | membership `active` again **only if SCIM suspended it** (`scim_users.suspended_by_scim`): a membership an org admin suspended by hand is never reactivated by the IdP; revoked keys stay revoked, aborted turns stay aborted, disabled automations stay disabled (owners re-enable) | `POST` re-adds a member |
+| Reactivation (`active=true`) | membership `active` again **only if SCIM suspended it** (`scim_users.suspended_by_scim`): a membership an org admin suspended by hand is never reactivated by the IdP; revoked keys stay revoked, aborted turns stay aborted, disabled automations stay disabled (owners re-enable) | `POST` re-adds a member (a kept, suspended membership stays suspended) |
 
 SCIM never deletes a `users` row or an account and never touches other orgs: a person in two
 orgs deprovisioned by one remains a user of the other.
@@ -1249,9 +1318,9 @@ agent, regenerate a token, restart, hand-edit policy) are destructive or partial
 or its organization is frozen. The flags are independent: unfreezing an agent does
 not unfreeze its frozen workspace.
 
-**Who.** Freezing an agent or a workspace needs `can_own` (a workspace owner,
-or an org owner/admin, who are implicit owners): the person closest to the agent
-decides to pull the plug, and freezing is safe to do fast. Freezing an
+**Who.** Freezing an agent or a workspace needs `can_administer` (FIX-234, D-477: a
+workspace owner in their own right, or an org owner/admin — the person closest to the agent
+decides to pull the plug, and freezing is safe to do fast). Freezing an
 **organization** needs org `owner` or an instance admin (an instance admin
 receives no org data access by this: the switch is an operator kill-switch for
 an incident such as a compromised org account, and lifts only as described
@@ -1298,7 +1367,16 @@ record and authority).
    `org.freeze|unfreeze` are in the security-critical set (written in the same
    transaction, *Audit*). Each effectively frozen agent's direct conversations get
    a platform `notice` (`code: "agent_frozen"`), and the dashboard shows a banner
-   at the scope.
+   at the scope. (FIX-244, D-486) After the commit the workspace's other own-right owners —
+   or, when there is none, the organization's other effective owners — are told of a
+   freeze or unfreeze of the workspace, and the organization's other effective owners of a
+   freeze or unfreeze of the organization: what happened, who (an instance administrator is
+   not named), when and what it means; never the actor, and a failed send never undoes the
+   freeze. (FIX-285) These notices, the deletion ones below and the default-store one are
+   sent off the request path, spawned right after the commit: the request does not wait for
+   the mail server, and a dropped request loses none. A stopping server and the settings
+   command wait for the sends in flight; they are not stored, so a process that dies first
+   loses them.
    (phase 4, P4-PRV-1/2) **Previews** of an effectively frozen agent answer 423 `frozen`, never
    wake or start anything, and their open streams close within `PREVIEW_AUTH_CACHE`; the shares
    and preview sessions are kept (`11 §Port previews`, `§Preview access`).
@@ -1309,6 +1387,50 @@ record and authority).
 7. **Reversal**: unfreezing clears the flags, invalidates the gateway and wakes due
    work. Nothing is replayed: aborted turns stay aborted, schedules resume at
    their next occurrence, sandboxes start on demand.
+
+## Emergency read access (phase 5, FIX-236, D-478, C-1164, C-1165, SEC-154)
+
+Break-glass: the one controlled exception to the access law above. An
+organization **owner** — never an org admin, never an instance admin by the
+flag — can open time-limited, read-only access to **one** workspace of their
+organization, with a reason, for 1–24 hours (default 4). It exists because
+freezing, suspending and deleting stop harm without reading anything, while
+legal and incident work sometimes needs the content.
+
+- **Opening it** needs a session (an API key can never open or use it) and
+  writes the security-critical `workspace.emergency_access.open` audit row in
+  the grant's transaction. One active grant per workspace and person (a
+  partial unique index backs the 409). It is never extendable: a new grant
+  notifies again.
+- **Everyone is told at once.** The workspace's people in their own right
+  (for a personal workspace, its person) and the organization's other
+  **effective** active owners are notified by e-mail and Web Push — the same
+  `effective_org_members` view the open check uses, so a group- or
+  IdP-derived owner is told like a direct one (review MEDIUM-7); never the
+  opener. The notices go out from a spawned task after the grant's commit
+  (a failing recipient is logged and never stops the others). The workspace
+  shows a banner naming the owner, the reason and the end time while it is
+  open and for 7 days after. Labels are display names, never e-mail
+  addresses.
+- **Read-only.** The grant satisfies only the C-1165 read routes through
+  `ReadAuth`; it never satisfies `can_use`, `can_approve`, `can_own`,
+  `can_administer` or `can_ssh`, and every write, approval, terminal, SSH,
+  files, preview and grants route refuses it. The reader sees every
+  conversation of the workspace, direct ones included.
+- **Every read is recorded.** Each response carrying a conversation's content
+  writes `conversation.emergency_view` before the body is sent; every other
+  read of workspace content under the grant (memory, schedules, webhooks,
+  skills, agents, activity, the timeline) writes `workspace.emergency_read`
+  (FIX-262, D-502, C-1165), a list's row naming whose list it was (FIX-285);
+  a failed write refuses the read (503). The open,
+  list and end responses carry metadata only.
+- **It ends.** At `expires_at`, evaluated on every use (never only by the
+  sweep); early, by the opener or any active org owner (critical audit row,
+  idempotent); with `access_lost` when the opener stops being an active org
+  owner (a person's, a claim's or SCIM's change) or their account is
+  disabled, in the same transaction as that change. An ended grant never
+  comes back. Rows are kept 400 days for the history views, then the nightly
+  sweep deletes them.
 
 ## Invitations
 
@@ -1382,12 +1504,18 @@ personal-workspace owners add people this way.
   (FIX-097) The managed secret values of the workspace's secrets, connections and OAuth
   clients are discarded in their store after the commit (`08 §Secret stores`) and the
   gateways are invalidated (`workspace` scope); deleting an **agent** also removes the
-  compiled rules of its grants.
+  compiled rules of its grants. (FIX-244, D-486) The workspace's other own-right owners —
+  or, when there is none, the organization's other effective owners — are told after the
+  commit (the recipients are read before the cascade removes their rows); the notice names
+  what happened, who (an instance administrator is not named) and when, never the actor,
+  and links to the organization.
 - **Org deletion**: owner only, typed confirmation; hand-written service deletes
   children in dependency order (including directory groups, SCIM tokens and SCIM links,
   which restrict the organization row), enqueues connector deprovisioning, then deletes
   the org; the managed secret values of every secret, connection and OAuth client of
   the org are discarded after the commit and the gateways invalidated (`org` scope).
+  (FIX-244, D-486) The organization's other effective owners are told after the commit;
+  the notice never names an instance administrator and carries no link.
   Ledgers (`audit_log`, `request_log`, `runtime_*`) remain.
 - **Deletion by an instance admin** (phase 5, P5-ADMDEL, D-234): `DELETE
   /v1/admin/orgs/{org}` and `DELETE /v1/admin/workspaces/{ws}` (C-733) run **the same
@@ -1464,13 +1592,15 @@ strings are the ones the API already used and are listed in `SECURITY_CRITICAL_A
 | Roles and membership | `org_member.add\|role_change\|suspend\|reactivate\|remove`, `org.transfer_ownership`, `invitation.create\|accept\|cancel`, `workspace_access.put\|delete`, (phase 5, P5-APIGAP-4) `workspace_access.suspend\|restore` (emitted as written), `user.instance_admin_grant\|revoke`, `user.disable\|enable`, `user.delete` |
 | Previews (phase 4, P4-PRV-1) | `preview.share.create\|update\|delete`, `org.previews.update` (emitted as written; `11 §Port previews`) |
 | Calendar invitations (phase 5, P5-CALINV, D-274, SEC-108) | `calendar.invitation.sent\|updated\|cancelled` (best-effort rows, actor kind `agent`; metadata is ids only: `agent_id`, `person_id`, `conversation_id`, `sequence`; no title, address, description or location; `10 §Calendar invitations`) |
+| Skill per agent (phase 5, P5-SKILLS-1, D-499) | `skill.agent_off`, `skill.agent_on` (critical, in the change's transaction; target the skill, metadata `name`, `scope`, `agent_id`; written only when the switch actually changed) |
 | Skill library (phase 4, P4-GSL) | `skill_library.create\|update\|delete`, `skill.library.add`, `skill.library.update_apply`, `skill.library.update_reject`, `skill.library.detach` (emitted as written; the proposal row `skill.library.update_proposed` is a best-effort system row; `10 §Skills`). (P5-SKLIB-2, D-449) The create, update and delete of an **instance** library are **instance rows** (`org_id` null, actor kind `instance_admin`, C-638's instance audit log); deleting one also writes one `skill_library.delete` row in **each organization whose skills were detached**, with `{ library_label, label, repo, skills_detached }` (that organization's count). Adds, approvals, rejections and detaches stay organization rows. A token change is recorded as `token: set\|replaced\|removed`, never the value |
 | Freeze (RFE-006) | `agent.freeze\|unfreeze`, `workspace.freeze\|unfreeze`, `org.freeze\|unfreeze` |
 | Groups (phase 4, P4-GRP-1) | `group.create\|update\|delete`, `group_member.add\|remove`, `group_access.set\|remove` (emitted as written; `§Groups`) |
 | SCIM (phase 4, P4-GRP-2) | `scim_token.create\|revoke`, `scim.update`; membership and group changes made by the IdP are the ordinary `member.add\|update\|remove` and `group*` rows with `metadata.via = "scim"` (`§SCIM`) |
 | Governance and tenant settings | `governance.update`, `app_availability.update`, `org.update`, `org.delete`, `workspace.delete`, `retention.update` (RFE-010/015); (phase 5, D-234) `admin.org.delete`, `admin.workspace.delete` |
 | Instance settings (phase 5, SET-1, D-236, C-777) | `instance_settings.update` (dashboard), `instance_settings.import`, `instance_settings.reset` (CLI, source `cli`); instance-level rows (`org_id` null), `metadata.change` = per key `{ key, entry_id?, before, after }` with secret fields as `"(secret changed)"` and each value truncated at `SETTINGS_AUDIT_VALUE_MAX`. The Helm mirroring row `instance_settings.helm_sync` is a best-effort system row (it never changes an effective value) |
-| Channels | `channel_integration.create\|update\|delete\|autolink_enable\|autolink_disable` (RFE-001), `user_link.create\|delete` |
+| Channels | `channel_integration.create\|update\|delete\|autolink_enable\|autolink_disable` (RFE-001), `user_link.create\|delete`; (FIX-300, C-1190) `channel_integration.doorbell_rotate` (security-critical; never the secret); (phase 6, P6-PINGS, C-1183) `channel_integration.username_autolink_enable\|username_autolink_disable` (metadata: the identity provider id) and `user_link.create` with `via: "sso_username"` (metadata: the integration, the platform user reference and the provider; never a token) |
+| Connector-written credentials (phase 6, P6-PINGS, D-494, C-1186) | `connection.credential_rotate`: actor kind `connector` (the connector id), target the connection, metadata `{ presence_id, integration_id, from_version, to_version, expires_at }` (ids and dates only, never a value), written in the transaction of the compare-and-set write-back (`08 §8.1`). A write-back refused by the compare-and-set is not audited (nothing changed) |
 | Data erasure and reassignment | `conversation.delete`, `transcript_event.redact`, `memory.redact`, `automation.reassign` (RFE-021) |
 | Evals (phase 5, P4-EVAL, C-873) | `eval.question.create\|update\|delete`, `eval.settings.update` (the judge key by id only, never a value), `eval.run.start\|cancel\|delete`, `eval.schedule.create\|update\|delete`; metadata carries ids and counts only, never an expected answer, an answer, a rationale or a token; `eval.run.start` also records `trigger` and `fingerprint_hash`. Not security-critical (best-effort), except `eval.settings.update`, which is critical on every write (one action name has one class; `metadata.judge_changed` says whether the judge key changed, `metadata.change` carries the ids) |
 
@@ -1494,6 +1624,10 @@ coarse client address, terminator replica), `agent.ssh.close` (agent, workspace,
 channel counts per mode, byte totals; written once by the close-exactly-once transition) and
 `ssh_session.disconnect` (a person or owner ended a session; metadata: session, agent, `by`) — is
 best-effort. SSH channel bytes and `exec` command lines are never recorded anywhere.
+(phase 6, P6-TPL-3, C-1111/C-1112) The template routes are ordinary best-effort rows too:
+`agent.create` made from a template carries metadata `template: "<id>@<version>"` (the grants it wrote
+are the critical `grant.create` rows of the one writer), `agent.template_apply` (metadata: `from`, `to`,
+`parts`), `agent.template_detach` and `agent.helpers_remove` (metadata: paths).
 (phase 5, P5-FILES-1, D-316, C-906) `agent.files.download` (agent, workspace, path, bytes, `via`:
 `download`|`editor`), `agent.files.write` (path, bytes, `created`), `agent.files.mkdir` (path),
 `agent.files.rename` (from, to) and `agent.files.delete` (path, entries deleted) are best-effort; paths

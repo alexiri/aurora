@@ -143,9 +143,18 @@ async fn upstream(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
-    let _ = req.into_body().collect().await;
+    let path = req.uri().path().to_owned();
+    let sent = req.into_body().collect().await.map(|b| b.to_bytes());
     let ok = auth == "Bearer a1";
-    let mut r = Response::new(Full::new(Bytes::from(if ok {
+    let mut r = Response::new(Full::new(Bytes::from(if ok && path == "/echo" {
+        format!(
+            "auth={auth} body={}",
+            String::from_utf8_lossy(&sent.unwrap_or_default())
+        )
+    } else if ok && path == "/cps" {
+        r#"[{"name":"hook","type":"hook","settings":{"url":"https://hooks.example.org/x"}}]"#
+            .to_owned()
+    } else if ok {
         format!("auth={auth} ext={ext}")
     } else {
         format!("INVALID_SESSION_ID auth={auth}")
@@ -250,6 +259,9 @@ struct Rig {
     db: TestDb,
     prov: Arc<Mutex<Provider>>,
     hits: Arc<AtomicUsize>,
+    vault: Arc<SecretVault>,
+    world: World,
+    connection: Uuid,
 }
 
 /// `status`, `expires_in_secs` (negative = already expired).
@@ -263,6 +275,46 @@ async fn start_with(
     status: &str,
     expires_in_secs: i64,
     health: Option<Arc<aurora_gateway::health::Health>>,
+) -> Rig {
+    start_app(status, expires_in_secs, health, Value::Null).await
+}
+
+/// [`start_with`] with the app's `tools` block.
+async fn start_app(
+    status: &str,
+    expires_in_secs: i64,
+    health: Option<Arc<aurora_gateway::health::Health>>,
+    tools: Value,
+) -> Rig {
+    let token_calls = crate::common::loopback_token_upstream();
+    start_calling(status, expires_in_secs, health, tools, token_calls).await
+}
+
+/// [`start_app`] with the upstream the token endpoint is called through.
+async fn start_calling(
+    status: &str,
+    expires_in_secs: i64,
+    health: Option<Arc<aurora_gateway::health::Health>>,
+    tools: Value,
+    token_calls: Arc<aurora_gateway::upstream::Upstream>,
+) -> Rig {
+    start_inner(status, expires_in_secs, health, tools, token_calls, false).await
+}
+
+/// A connection made with a `fields` method (a pasted token, no refresh): the stored and cached
+/// access token is `a0`, which the upstream refuses.
+async fn start_fields() -> Rig {
+    let token_calls = crate::common::loopback_token_upstream();
+    start_inner("active", 3600, None, Value::Null, token_calls, true).await
+}
+
+async fn start_inner(
+    status: &str,
+    expires_in_secs: i64,
+    health: Option<Arc<aurora_gateway::health::Health>>,
+    tools: Value,
+    token_calls: Arc<aurora_gateway::upstream::Upstream>,
+    fields: bool,
 ) -> Rig {
     let db = TestDb::new().await;
     let p = db.pool();
@@ -336,7 +388,7 @@ async fn start_with(
         metadata: json!({}),
         tenant_host: None,
         instance_id: None,
-        connect_method: None,
+        connect_method: fields.then(|| "pat".to_owned()),
         access: "write".into(),
         scopes: Vec::new(),
     };
@@ -350,7 +402,7 @@ async fn start_with(
         .route("/token", post(token_endpoint))
         .with_state(prov.clone());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-    let snap = json!({
+    let mut snap = json!({
         "format": 1, "contract": 1,
         "packages": [{"package_id": "pkg", "version": "1", "digest": "dg", "publisher": "p",
                       "hooks_digest": null, "egress": {}, "context": ["org_external_id"]}],
@@ -362,12 +414,17 @@ async fn start_with(
             "token": {"kind": "oauth2_refresh", "client": "g", "refresh_field": "refresh_token",
                       "rotate_refresh_token": true,
                       "stale_codes": [{"status": 401, "body_contains": "INVALID_SESSION_ID"}]},
-            "tools": null, "approvals": {}, "agent": null, "database": null}],
+            "tools": tools, "approvals": {}, "agent": null, "database": null}],
         "hosts": [host_json("demo", None, json!({"inject": [
             {"bearer": "{credentials.access_token}"},
             {"header": {"name": "x-ext", "value": "{context.org_external_id}"}}]}))],
         "reserved_hosts": []
     });
+    if fields {
+        snap["apps"][0]["connect"] =
+            json!([{"kind": "fields", "id": "pat", "fields": [], "probe": null}]);
+        snap["apps"][0]["token"] = Value::Null;
+    }
     let hits = Arc::new(AtomicUsize::new(0));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let up = l.local_addr().unwrap();
@@ -399,8 +456,8 @@ async fn start_with(
     rows.conns.push(row);
     let src = Arc::new(Src(Mutex::new(rows)));
     let resolver = Arc::new(Resolver::new(src, llm).with_snapshots(store));
-    let mut tokens = TokenManager::new(p.clone(), vault.clone(), None);
-    let mut plaintext = PlaintextCache::new(vault);
+    let mut tokens = TokenManager::new(p.clone(), vault.clone(), None, token_calls);
+    let mut plaintext = PlaintextCache::new(vault.clone());
     if let Some(h) = &health {
         tokens = tokens.with_health(h.clone());
         plaintext = plaintext.with_health(h.clone());
@@ -426,7 +483,121 @@ async fn start_with(
         db,
         prov,
         hits,
+        vault,
+        world: w,
+        connection: cid,
     }
+}
+
+impl Rig {
+    /// Another replica (or a person) writes a new token: the row moves to the next version
+    /// while the gateway's cached candidate still names the old one.
+    async fn rotate(&self, access_token: &str) {
+        let r = self
+            .vault
+            .seal(
+                &SealContext {
+                    purpose: Purpose::ConnectionCredentials,
+                    owner_id: self.connection,
+                    org_id: self.world.org,
+                    workspace_id: Some(self.world.ws),
+                },
+                aurora_core::Secret::from(
+                    json!({"access_token": access_token})
+                        .to_string()
+                        .into_bytes(),
+                ),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE app_connections SET credentials_ref = $1, \
+             credentials_version = credentials_version + 1 WHERE id = $2",
+        )
+        .bind(r.to_column())
+        .bind(self.connection)
+        .execute(self.db.pool())
+        .await
+        .unwrap();
+    }
+
+    async fn health_line(&self) -> Option<String> {
+        let mut line = None;
+        for _ in 0..100 {
+            line = sqlx::query_scalar("SELECT last_error FROM app_connections")
+                .fetch_one(self.db.pool())
+                .await
+                .unwrap();
+            if line.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        line
+    }
+}
+
+/// A `fields` token that was replaced after the gateway cached it: the upstream's 401 means it
+/// did not act on the request, so the gateway re-reads the connection and sends it once more.
+#[tokio::test]
+async fn a_replaced_fields_token_is_reread_and_the_request_sent_once_more() {
+    let r = start_fields().await;
+    r.rotate("a1").await;
+    let a = get(&r.env, "/x", "").await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert!(a.body.contains("auth=Bearer a1"), "{}", a.body);
+    assert_eq!(r.hits.load(Ordering::SeqCst), 2);
+}
+
+/// A body of a declared size within the buffered limit is held in full and sent again whole.
+#[tokio::test]
+async fn a_replaced_fields_token_resends_a_held_body_whole() {
+    let r = start_fields().await;
+    r.rotate("a1").await;
+    let a = send(&r.env, "POST", "/echo", "", "a comment").await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert!(a.body.contains("body=a comment"), "{}", a.body);
+    assert_eq!(r.hits.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn an_unmoved_fields_token_is_not_retried() {
+    let r = start_fields().await;
+    let a = get(&r.env, "/x", "").await;
+    assert_eq!(a.status, 401, "{}", a.body);
+    assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+    assert_eq!(r.health_line().await.as_deref(), Some("rejected"));
+}
+
+/// A body of undeclared size streams: it is not held, so the 401 is returned.
+#[tokio::test]
+async fn a_streamed_body_is_not_retried() {
+    let r = start_fields().await;
+    r.rotate("a1").await;
+    let mut s = crate::common::connect(r.env.proxy).await;
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
+    let req = format!(
+        "POST http://{up}/echo HTTP/1.1\r\nHost: {up}\r\nProxy-Authorization: Basic {auth}\r\n\
+         Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+        up = r.env.up
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 401"), "{text}");
+    assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_second_401_stands() {
+    let r = start_fields().await;
+    r.rotate("a2").await;
+    let a = get(&r.env, "/x", "").await;
+    assert_eq!(a.status, 401, "{}", a.body);
+    assert!(a.body.contains("auth=Bearer a2"), "{}", a.body);
+    assert_eq!(r.hits.load(Ordering::SeqCst), 2);
+    assert_eq!(r.health_line().await.as_deref(), Some("rejected"));
 }
 struct Reply {
     status: u16,
@@ -537,6 +708,31 @@ async fn stale_code_refreshes_and_resends_bodyless_once() {
     assert_eq!(r.hits.load(Ordering::SeqCst), 2);
 }
 
+/// The answer to the resent request goes through the same response path: a projected
+/// tool's is reduced like a first answer.
+#[tokio::test]
+async fn the_answer_to_a_stale_resend_is_projected() {
+    let tools = json!({"read": {"items": [
+        {"id": "cps", "name": "c", "host": "127.0.0.1", "path": "/cps", "methods": ["GET"],
+         "project": ["$.name", "$.type"]}
+    ]}});
+    let r = start_app("active", 3600, None, tools).await;
+    let a = get(&r.env, "/cps", "").await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(
+        r.hits.load(Ordering::SeqCst),
+        2,
+        "this is the resent answer"
+    );
+    assert_eq!(
+        a.json(),
+        json!([{"name": "hook", "type": "hook"}]),
+        "{}",
+        a.body
+    );
+    assert!(!a.body.contains("hooks.example.org"), "{}", a.body);
+}
+
 #[tokio::test]
 async fn stale_code_with_body_is_not_resent() {
     let r = start("active", 3600).await;
@@ -607,4 +803,65 @@ async fn invalid_grant_during_refresh_answers_403_reauth() {
     assert_eq!(a.status, 403);
     assert_eq!(a.code(), "connection_reauth_required");
     assert_eq!(r.hits.load(Ordering::SeqCst), 0);
+}
+
+/// (FIX-295) The app answers its stale code and the forced refresh is refused: the app's answer
+/// stands, and the account's health says the token endpoint cannot be reached, not that the app
+/// refused the sign-in (reconnecting would not help).
+#[tokio::test]
+async fn a_stale_retry_with_a_refused_token_endpoint_records_unreachable() {
+    let guard = aurora_gateway::guard::Guard::new(&[], Vec::new()).unwrap();
+    let token_calls = crate::common::token_upstream(Arc::new(guard), None);
+    // Unexpired: only the app's stale code asks for a refresh.
+    let r = start_calling("active", 3600, None, Value::Null, token_calls).await;
+    let a = get(&r.env, "/x", "").await;
+    assert_eq!(a.status, 401, "{}", a.body);
+    assert!(a.body.contains("INVALID_SESSION_ID"), "{}", a.body);
+    assert_eq!(r.prov.lock().unwrap().calls, 0, "the endpoint was called");
+    assert_eq!(r.hits.load(Ordering::SeqCst), 1);
+    // The health writes are off the request path: give a second one time to arrive too.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let line: Option<String> = sqlx::query_scalar("SELECT last_error FROM app_connections")
+        .fetch_one(r.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(line.as_deref(), Some("unreachable"));
+}
+
+/// (FIX-295, SEC-172) A token endpoint the destination guard refuses: the agent is told the
+/// destination is refused (not a broken credential), nothing is sent anywhere, and the account's
+/// health line says it cannot be reached.
+#[tokio::test]
+async fn a_refused_token_endpoint_is_said_to_be_refused() {
+    let guard = aurora_gateway::guard::Guard::new(&[], Vec::new()).unwrap();
+    let token_calls = crate::common::token_upstream(Arc::new(guard), None);
+    let r = start_calling("active", -5, None, Value::Null, token_calls).await;
+    let a = get(&r.env, "/x", "").await;
+    assert_eq!(r.prov.lock().unwrap().calls, 0, "the endpoint was called");
+    assert_eq!(
+        (a.status, a.code().as_str()),
+        (403, "destination_refused"),
+        "{}",
+        a.body
+    );
+    assert_eq!(
+        a.json()["error"]["details"]["host"],
+        "127.0.0.1",
+        "{}",
+        a.body
+    );
+    assert_eq!(r.hits.load(Ordering::SeqCst), 0);
+    // The health write is off the request path.
+    let mut line: Option<String> = None;
+    for _ in 0..100 {
+        line = sqlx::query_scalar("SELECT last_error FROM app_connections")
+            .fetch_one(r.db.pool())
+            .await
+            .unwrap();
+        if line.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(line.as_deref(), Some("unreachable"));
 }

@@ -163,6 +163,12 @@
   grid-template-columns: 18rem 1fr;
 }
 
+/* The 3 px rail on a list row's left edge that marks the selected one; colour it with `border-l-*`. */
+@utility row-rail {
+  border-left-style: var(--tw-border-style, solid);
+  border-left-width: 3px;
+}
+
 /*
  * (P5-POLISH-1, D-393) Element rules live in `@layer base`: Tailwind's utilities are layered, and an unlayered rule beats
  * every layered one (an unlayered `a { color: inherit }` blanked `text-on-primary` links).
@@ -301,12 +307,12 @@
   /* The pane fills the tab column and scrolls internally (no page-level horizontal scroll). */
   width: 100%;
   max-width: 100%;
-  /* (FIX-138) A bounded height: `autoResize` derives a fixed grid from it, so output scrolls inside the pane's
-     scrollback instead of growing the page (at least ~16 rows). On phones a fixed share of the viewport. */
-  height: max(18rem, calc(100dvh - 25rem));
   overflow-y: auto;
 }
 
+/* (FIX-138) A bounded height: `autoResize` derives a fixed grid from it, so output scrolls inside the pane's scrollback
+   instead of growing the page. From 768 px the tab's pane is a full-height pane (below); on phones a fixed share of
+   the viewport. */
 @media (max-width: 767px) {
   .wterm.term-pane {
     height: 60dvh;
@@ -375,9 +381,11 @@
 .md li + li {
   margin-top: 0.125rem;
 }
-.md ul.contains-task-list {
+/* (FIX-277) Per item, not per list: an ordinary item in a list with checklist items keeps its bullet and indent. A
+   checklist item has its box instead of a bullet, and the box stands 1rem into the bullet's room. */
+.md ul > li.task-list-item {
   list-style: none;
-  padding-left: 0.25rem;
+  margin-left: -1rem;
 }
 .md .task-list-item input {
   margin-right: 0.5rem;
@@ -477,6 +485,47 @@
   height: auto;
   border-radius: var(--radius-control);
 }
+/* (P5-MEMORY-2, M-2) A document read at length (a memory): comfortable size and ticked checklists struck through. */
+.md-reading .md {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+/* The checklist boxes are read-only; drawn, so a ticked one reads as ticked rather than as a greyed-out control. */
+.md-reading .md .task-list-item input {
+  appearance: none;
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.75rem;
+  vertical-align: -0.1875rem;
+  border: 2px solid var(--line-strong);
+  border-radius: 4px;
+}
+.md-reading .md .task-list-item input:checked {
+  border-color: var(--accent);
+  background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center / 0.75rem no-repeat;
+}
+:root[data-theme="dark"] .md-reading .md .task-list-item input:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E");
+}
+.md-reading .md .task-list-item:has(> input:checked),
+.md-reading .md .task-list-item:has(> p > input:checked) {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+/* (P5-MEMORY-2, M-1) The search terms in a document, and the line that holds the first one. */
+.md mark[data-match] {
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 0 0.125rem;
+}
+.md .md-match-line {
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  padding: 0.25rem 0.625rem;
+  scroll-margin-block: 6rem;
+}
 .md .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
@@ -570,6 +619,35 @@
 }
 .md .hljs-strong {
   font-weight: 700;
+}
+
+/*
+ * The full-height pane (docs/14 §Full-height panes). A page marks one element `data-fill-pane`; from 768 px `main` and
+ * every box from there down to the pane become a flex column at least as tall as the viewport, and the pane takes
+ * exactly the room that the header, the tab rows and whatever sits under it leave. Nothing here knows how tall any of
+ * those are. The pane declares its own smallest height (`min-height`) and scrolls inside itself; on a window too short
+ * for that smallest height the page scrolls. Every box between `main` and a pane must be one that can be a column.
+ * In `@layer components` (D-393), so any utility beats these rules: a pane sets its phone height with `max-md:h-*`
+ * only, and no box on the way down may carry a utility for `display`, `flex-direction` or `flex` that says otherwise
+ * from 768 px.
+ */
+@layer components {
+  @media (min-width: 768px) {
+    main:has([data-fill-pane]) {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
+    main :has([data-fill-pane]) {
+      display: flex;
+      flex-direction: column;
+      flex: 1 0 auto;
+    }
+    main [data-fill-pane] {
+      flex: 1 1 0px;
+      height: auto;
+    }
+  }
 }
 
 /*

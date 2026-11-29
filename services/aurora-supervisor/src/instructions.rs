@@ -57,6 +57,9 @@ pub struct ChannelInfo {
     /// `dedicated` (own bot) or `shared`.
     pub mode: String,
     pub handle: Option<String>,
+    /// (P6-PINGS, C-1181) The API's sentence for a platform where people tag the account without
+    /// writing to it; it replaces the plain line.
+    pub pinged: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +81,9 @@ pub struct RenderInputs {
     pub apps: Vec<AppInfo>,
     /// Presences: where the agent talks.
     pub channels: Vec<ChannelInfo>,
+    /// (P6-PINGS, C-1181) The page where a person connects the agent's accounts. Absent from an
+    /// older API.
+    pub chat_settings_url: Option<String>,
     pub peers: Vec<PeerInfo>,
     pub memory_language: String,
     pub schedules: Option<String>,
@@ -88,9 +94,23 @@ pub struct RenderInputs {
     pub models: Option<ModelsInfo>,
     /// (P5-GUIDE-7, C-654) Absent from an older API: the bridge then lists everything.
     pub platform_tools: Option<PlatformToolsInfo>,
+    /// (P6-TPL-6, C-1143) `render_inputs.helpers`: present only when the agent holds at least one
+    /// template helper file; the capability fragment then names the managed root. Absent from an
+    /// older API, and the fragment is absent with it.
+    pub helpers: Option<HelpersInfo>,
     /// (P6-MEMLOCK, C-1151) True when the agent holds at least one locked memory; the memory
     /// fragment then carries the sentence about them.
     pub memory_locked: bool,
+}
+
+/// (P6-TPL-6, C-1143) `render_inputs.helpers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct HelpersInfo {
+    /// The managed root, always `.aurora/helpers` today.
+    pub dir: String,
+    /// How many helper files are projected.
+    pub count: u32,
 }
 
 /// (P5-GUIDE-7, C-654) `render_inputs.platform_tools`.
@@ -187,6 +207,7 @@ impl Default for RenderInputs {
             brief: None,
             apps: Vec::new(),
             channels: Vec::new(),
+            chat_settings_url: None,
             peers: Vec::new(),
             memory_language: "english".into(),
             schedules: None,
@@ -194,6 +215,7 @@ impl Default for RenderInputs {
             approval_parking: false,
             models: None,
             platform_tools: None,
+            helpers: None,
             memory_locked: false,
         }
     }
@@ -269,6 +291,27 @@ fn index_mode(apps: &[AppInfo]) -> bool {
         })
 }
 
+/// (FIX-239, D-483) What a held request means, once for every app: apps' skills refer here
+/// instead of repeating it. The `aurora-agent` sentence only where the command exists.
+fn approvals(o: &mut String, agent_cli: bool) {
+    o.push_str(
+        "## Approvals\n\n\
+Some requests to apps (sending a mail, creating an event, most changes) are held until a person \
+allows or refuses them in Aurora. Before such a write, agree on its details with the person, so the \
+approval holds no surprises. A held request simply waits, usually up to 5 minutes: keep it waiting, \
+do not end the command early or set a short timeout, and do not send it again meanwhile.",
+    );
+    if agent_cli {
+        o.push_str(" `aurora-agent call` says it is waiting and waits up to 15 minutes.");
+    }
+    o.push_str(
+        " A `403` with `manual_approval_denied` means the person refused it: do not retry; ask what \
+to change. `manual_approval_expired` means nobody answered in time: tell the person, and send it \
+again only if they ask. After an error or a timeout on a write, check whether it took effect before \
+you try again, so nothing is done twice.\n\n",
+    );
+}
+
 /// Platform voice, only with the index (`24 §6`, *Preamble paragraph*).
 fn result_discipline(o: &mut String, agent_cli: bool) {
     o.push_str(
@@ -330,7 +373,7 @@ blocked for you.",
 
 /// The instruction file for a sandbox without `aurora-agent` (the in-sandbox command, P5-GUIDE-6).
 pub fn render(i: &RenderInputs) -> String {
-    render_with(i, false, Some("/workspace/.claude/skills"))
+    render_with(i, false, false, Some("/workspace/.claude/skills"))
 }
 
 /// (P5-SKILLDIR, C-1140) The Skills fragment: `path` is the absolute skills folder
@@ -345,9 +388,36 @@ fn skills_fragment(path: Option<&str>) -> String {
     }
 }
 
+/// Where the image puts pixi; the *Adding tools* section is rendered only where it is there.
+pub const PIXI_BIN: &str = "/usr/local/bin/pixi";
+
+/// (D-517) How an agent adds command-line tools: once by default, installed only when it will
+/// need the tool again.
+const ADDING_TOOLS: &str = "## Adding tools
+
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
+To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
+for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
+for a while.
+Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
+a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
+ones you no longer need with `pixi global uninstall <package>`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them.
+For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
+`gem install`.
+
+";
+
 /// `agent_cli`: the sandbox has the `aurora-agent` command (C-653); the index and the preamble
-/// paragraph then carry its sentences. `skills_path`: the absolute skills folder (C-1140).
-pub fn render_with(i: &RenderInputs, agent_cli: bool, skills_path: Option<&str>) -> String {
+/// paragraph then carry its sentences. `pixi`: the sandbox has [`PIXI_BIN`]. `skills_path`: the
+/// absolute skills folder (C-1140).
+pub fn render_with(
+    i: &RenderInputs,
+    agent_cli: bool,
+    pixi: bool,
+    skills_path: Option<&str>,
+) -> String {
     let index = index_mode(&i.apps);
     let mut o = String::new();
     let name = inline(&i.agent.name, NAME_MAX);
@@ -377,7 +447,11 @@ injects credentials into your requests for connected apps. If a request is refus
 refusal message: it explains what is missing (for example a connection that needs approval) and \
 what to do next.\n\n",
     );
-    // (P4-011B-2, `10 §Agent instructions`) Only while parking is enabled.
+    if index {
+        result_discipline(&mut o, agent_cli);
+    }
+    approvals(&mut o, agent_cli);
+    // (P4-011B-2, `10 §Agent instructions`) Only while parking is enabled; part of Approvals.
     if i.approval_parking {
         o.push_str(
             "If a request is refused with `approval_parked`, it was not sent: a person must \
@@ -386,10 +460,6 @@ you can, tell the user what you are waiting for, and end your turn. When you get
 it was approved, repeat exactly the same request once, byte for byte; if it was denied, do not try \
 again.\n\n",
         );
-    }
-
-    if index {
-        result_discipline(&mut o, agent_cli);
     }
 
     // 2. Operator's brief.
@@ -447,6 +517,10 @@ again.\n\n",
         o.push_str("You have no channel presences.\n\n");
     } else {
         for c in &i.channels {
+            if let Some(line) = c.pinged.as_deref().filter(|l| !l.trim().is_empty()) {
+                let _ = writeln!(o, "- {}", inline(line, 500));
+                continue;
+            }
             let _ = write!(
                 o,
                 "- {}: {}",
@@ -466,6 +540,17 @@ again.\n\n",
             o.push('\n');
         }
         o.push('\n');
+    }
+    if let Some(url) = i
+        .chat_settings_url
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+    {
+        let _ = writeln!(
+            o,
+            "A person connects your accounts at {}.\n",
+            inline(url, LINK_MAX)
+        );
     }
 
     o.push_str("## Peer agents\n\n");
@@ -524,8 +609,8 @@ ASCII words joined by hyphens.\n\n",
     // (P6-MEMLOCK, C-1151) Only when the agent holds at least one locked memory.
     if i.memory_locked {
         o.push_str(
-            "Memories marked (locked) were set by a person. Use them, but do not try to change \
-or delete them; if one looks wrong or out of date, say so.\n\n",
+            "Memories whose key is followed by (locked) were set by a person. Use them, but do \
+not try to change or delete them; if one looks wrong or out of date, say so.\n\n",
         );
     }
 
@@ -535,6 +620,17 @@ or delete them; if one looks wrong or out of date, say so.\n\n",
 
     o.push_str(&skills_fragment(skills_path));
 
+    // (P6-TPL-6, C-1143) Only when the agent holds at least one helper file. The sentence names
+    // the managed root and nothing else about the set, so a sync that changes only helper
+    // contents (same count) leaves the instruction files byte-identical.
+    if let Some(h) = &i.helpers {
+        let _ = writeln!(
+            o,
+            "Helper files from your template are in `{}` (read-only). Run or read them from there.\n",
+            inline(&h.dir, 64)
+        );
+    }
+
     o.push_str("## Schedules\n\n");
     match i.schedules.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(s) => {
@@ -543,7 +639,18 @@ or delete them; if one looks wrong or out of date, say so.\n\n",
         None => o.push_str("No schedules are set.\n\n"),
     }
 
-    o.push_str("## Background processes\n\nStart long-running work with the process tools so it survives between turns and you can watch it.\n\n");
+    o.push_str(
+        "## Waiting and background work\n\nStart long-running work with the process tools so it \
+survives between turns, and watch what you started with `process_watch`: when the watch fires, a \
+turn starts for you, so you can react and report. For something that runs elsewhere (a pipeline, \
+a review you are waiting on) set a one-time schedule with `schedule_create` and `run_at` to look \
+again later. Never end a turn with \"I will report when it is done\" unless you have set up what \
+will wake you; say in your reply what will wake you and when.\n\n",
+    );
+
+    if pixi {
+        o.push_str(ADDING_TOOLS);
+    }
 
     o.push_str("## Machine\n\n");
     let _ = writeln!(o, "- Home: /workspace");
@@ -571,7 +678,7 @@ mod tests {
         ] {
             let t = skills_fragment(Some(path));
             insta::assert_snapshot!(format!("skills_fragment_{name}"), t);
-            let r = render_with(&sample(), false, Some(path));
+            let r = render_with(&sample(), false, false, Some(path));
             assert!(r.contains(&t), "{r}");
             assert!(r.contains(&format!("in {path} (also $SKILLS_DIR in every shell)")));
         }
@@ -632,6 +739,7 @@ mod tests {
                 label: "#general".into(),
                 ..ChannelInfo::default()
             }],
+            chat_settings_url: None,
             peers: vec![PeerInfo {
                 handle: "bob".into(),
                 description: "reviewer".into(),
@@ -643,8 +751,38 @@ mod tests {
             approval_parking: false,
             models: None,
             platform_tools: None,
+            helpers: None,
             memory_locked: false,
         }
+    }
+
+    /// (P6-PIXI, D-517) The *Adding tools* section, word for word, only where the sandbox has
+    /// pixi: an older or custom image says nothing, and the rest of the file stays the same.
+    #[test]
+    fn adding_tools_section_only_with_pixi() {
+        const GOLDEN: &str = "## Adding tools
+
+You have no root and no system package manager, but you can add command-line tools yourself, if your network \
+allows it.
+To use a tool for the task at hand, run it without installing it: `pixi exec --spec <package> -- <command> …`, \
+for example `pixi exec --spec imagemagick -- magick in.png out.webp`. It downloads the first time and is cached \
+for a while.
+Install a tool with `pixi global install <package>` only when you will keep needing it in later sessions, such as \
+a linter for a repository you work on. Installed tools stay on your `PATH`. They use your disk, so remove the \
+ones you no longer need with `pixi global uninstall <package>`.
+Package names come from conda-forge: `pixi search '*<word>*'` finds them.
+For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or `npm install -g`; for Ruby, \
+`gem install`.
+
+";
+        let with = render_with(&sample(), false, true, SKILLS);
+        let without = render_with(&sample(), false, false, SKILLS);
+        assert!(
+            with.contains(&format!("{GOLDEN}## Machine\n")),
+            "the section sits before Machine:\n{with}"
+        );
+        assert_eq!(with.replace(GOLDEN, ""), without);
+        assert!(!without.contains("pixi") && !without.contains("Adding tools"));
     }
 
     // (P4-011B-2) The parking paragraph is rendered only while parking is enabled.
@@ -741,7 +879,7 @@ mod tests {
     fn platform_tools_fragment_snapshots_for_both_modes() {
         let mut i = sample();
         i.platform_tools = Some(tool_families());
-        let on = render_with(&i, true, SKILLS);
+        let on = render_with(&i, true, false, SKILLS);
         assert!(on.contains("## Platform tools"));
         assert!(on.contains(
             "- memory (`memory_save`, `memory_get`, `memory_list`, `memory_search`): what you remember"
@@ -758,15 +896,15 @@ mod tests {
         insta::assert_snapshot!("platform_tools_on_demand", on);
 
         i.platform_tools.as_mut().unwrap().mode = "all".into();
-        let all = render_with(&i, true, SKILLS);
+        let all = render_with(&i, true, false, SKILLS);
         assert!(!all.contains("Platform tools"), "{all}");
         insta::assert_snapshot!("platform_tools_all", all);
 
         // No command in the sandbox, or no inputs from an older API: nothing is hidden, nothing said.
         i.platform_tools.as_mut().unwrap().mode = "on_demand".into();
-        assert!(!render_with(&i, false, SKILLS).contains("Platform tools"));
+        assert!(!render_with(&i, false, false, SKILLS).contains("Platform tools"));
         i.platform_tools = None;
-        assert!(!render_with(&i, true, SKILLS).contains("Platform tools"));
+        assert!(!render_with(&i, true, false, SKILLS).contains("Platform tools"));
 
         // The measured size of the fragment (chars / 4, P5-GUIDE-7's report).
         let frag = platform_tools_fragment(&tool_families());
@@ -879,7 +1017,7 @@ mod tests {
         let r = render(&i);
         assert!(r.contains("Requests to connected apps run from your sandbox"));
         assert!(!r.contains("aurora-agent"));
-        let r = render_with(&i, true, SKILLS);
+        let r = render_with(&i, true, false, SKILLS);
         assert!(r.contains("`aurora-agent call` does both for you"));
         assert!(r.contains("`aurora-agent search <words>`"));
         assert!(!r.contains("`tools.md` lists every operation"));
@@ -981,6 +1119,48 @@ mod tests {
         assert!(r.contains("daily: `0 9 * * *`"));
     }
 
+    /// (P6-PINGS, C-1181) A platform where people tag the account without writing to it gets the
+    /// API's sentence instead of the plain presence line, and the section ends with where a
+    /// person connects accounts; nothing in it cites an internal document or number.
+    #[test]
+    fn a_tagged_presence_gets_its_sentence_and_the_settings_page() {
+        const LINE: &str = "`@nightmanager` on code.example.org: people mention you and assign \
+                            you issues. Your answer to such a message is posted there as a \
+                            comment for you. Don't also post it yourself.";
+        const URL: &str = "https://aurora.test/o/a/w/b/agents/ada?tab=channels";
+        let wire = serde_json::json!({
+            "agent": {"name": "Ada", "handle": "ada", "workspace": "Acme"},
+            "channels": [
+                {"platform": "tracker", "label": "code.example.org", "mode": "dedicated",
+                 "handle": "nightmanager", "pinged": LINE},
+                {"platform": "chat", "label": "Acme HQ", "mode": "shared", "handle": "aurora"}],
+            "chat_settings_url": URL,
+        });
+        let i: RenderInputs = serde_json::from_value(wire).unwrap();
+        let r = render(&i);
+        let section = r
+            .split("## Where you talk")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .unwrap();
+        assert!(section.contains(&format!("- {LINE}\n")), "{section}");
+        assert!(!section.contains("tracker: code.example.org"), "{section}");
+        assert!(section.contains("- chat: Acme HQ (shared, @aurora)"));
+        assert!(
+            section
+                .trim_end()
+                .ends_with(&format!("A person connects your accounts at {URL}.")),
+            "{section}"
+        );
+        for bad in ["D-", "C-", "SEC-", "FIX-", "§"] {
+            assert!(!section.contains(bad), "{bad:?} in {section}");
+        }
+        // An agent with no presence is told where, too.
+        let mut none = i.clone();
+        none.channels.clear();
+        assert!(render(&none).contains(&format!("A person connects your accounts at {URL}.")));
+    }
+
     /// (P6-MEMLOCK, C-1151) The locked-memories sentence renders only when the API set
     /// `memory_locked`; without it (and from an older API, which never sends it) the file is
     /// byte-identical to before.
@@ -1001,8 +1181,9 @@ mod tests {
         let r = render(&with);
         assert!(
             r.contains(
-                "Memories marked (locked) were set by a person. Use them, but do not try to \
-                 change or delete them; if one looks wrong or out of date, say so."
+                "Memories whose key is followed by (locked) were set by a person. Use them, \
+                 but do not try to change or delete them; if one looks wrong or out of date, \
+                 say so."
             ),
             "{r}"
         );

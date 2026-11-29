@@ -273,6 +273,101 @@ so it is never offered (`levels`, `send_only` on the app and account DTOs) and i
 custom list keeps its own `empty_custom` refusal. The access notice names the account: "Dani can
 now send to Ops alerts, and asks you first." / "… without asking."
 
+**Body shape (`body_check`).** A tool may declare `body_check` — `refuse_keys: [keys]`,
+`allow_keys: [keys]`, `only_keys: { key: [allowed keys] }`, `exact_len: { key: length }`,
+`entry_keys: { key: [allowed keys] }`, `entry_value: { key: { from, key, value } }`,
+`entry_member: { key: [{ at, member, keys, value? }] }`, `entry_at: { key: [{ at, member?, key,
+value }] }` and `value: { key: scalar }` — a
+request-body shape the gateway enforces on the tool's raw sends: a body carrying a refused key, a
+key outside the declared allow list, an `only_keys` object with a key outside its list, or an
+`exact_len` array of the wrong length is refused with `tool_body_refused` before any rule,
+approval or injection, so nothing the approval card cannot show is ever held for approval. The
+entry rules read the entries of an array: every entry of an `entry_keys` array is an object with
+no keys but the listed ones, and from the `from`-th entry on, an `entry_value` array's entries
+carry the named key with exactly the named scalar value — so an array of a fixed length whose
+later entries must be the receiver's own processing steps (never another query of the agent's
+own) is declarable. An `entry_member` rule checks the object an entry names along a `member`
+path (member names and indexes) the way `only_keys` does — no keys but the listed ones, and,
+when `value` is set, its `key` with exactly that scalar — and an `entry_at` rule pins one
+entry's key, on the entry itself or along such a path, to exactly that scalar; a `value` rule
+pins a top-level key the body must carry with exactly that scalar (a body without it is refused
+too). A pin (an `entry_at` pin or an `entry_member` `value`) names either `value`, one
+scalar, or `values`, a list of at most 8 scalars of which the key carries one. Two more entry
+rules read along a `member` path from an entry, and refuse whatever they cannot find (the
+array, the entry or any member on the way): `entry_len: { key: [{ at, member, len }] }` wants an
+array of exactly `len` entries there (one metric, one bucket: a second one would run without
+any card field showing it), and `entry_max_len: { key: [{ at, member, max, optional? }] }`
+wants a string of 1 to `max` characters there; `max` is at most the 200 characters an approval
+card shows of a value, so a value held to it is shown in full, and a value that is not a
+string (which the card would leave out) is refused. The string must also be one the card's
+text cleaning leaves unchanged: no control or invisible format characters, no whitespace but
+a plain space, and no space at either end or two together (the card drops or folds these, so
+the approver would read something other than what runs). With `optional`, only the last member may
+be absent. `entry_greater: { key: [{ at, member, key, than }] }` wants an object there whose
+`key` and `than` are whole numbers (0 or more) with `key` the larger (a time range in seconds
+before now that is neither empty nor inverted). Last, `one_of: [check, …]` (at most 4) declares further shapes: the body must pass
+the check itself **and** at least one variant, each a check of the same parts without a
+`one_of` of its own (a variant never loosens the base), and a refusal names why each variant
+failed. A `kinds` rule checks a top-level key's JSON type when the body carries it — one of
+`string`, `number`, `integer` or `boolean` (an integer is a number without a fractional part);
+a key the body does not carry is allowed, and a value of another kind, such as an object where
+a duration belongs, is refused. Fail
+closed: an absent, truncated, non-JSON or non-object body is refused too. Receivers match object
+key names without regard to case, so a key the case-folded form of which
+(the Kelvin sign U+212A and the long s U+017F fold to `k` and `s`) equals a checked or allowed key
+but is not spelled exactly that way is refused wherever the check reads — at the top level,
+inside `only_keys` objects, inside `entry_keys` arrays and inside the objects the member rules
+read — and a body that repeats a key anywhere is refused (receivers do not agree on what a repeat
+means). Every part is a refusal, never an allowance; key names are identifiers of at
+most 64 characters, the lists are small (`refuse_keys` at most 8, `allow_keys` at most 16,
+`only_keys` and `entry_keys` at most 8 keys of at most 16 allowed, `entry_member` at most 8
+members of at most 16 keys, `entry_at` at most 16 pins, `entry_len`, `entry_max_len` and
+`entry_greater` at most 16 rules each, `value` at most 8 keys, member paths at
+most 8 segments, `entry_value` and pin values at most
+64 characters of JSON, a pin's `values` at most 8, `one_of` at most 4 variants (each held to
+these limits on its own, none empty or nested), lengths at least 1 and a `max` at most 200),
+and an absent `body_check`, or an absent new part, checks nothing and changes no hash.
+Additive in contract 1. Built-in user: `grafana` (1.8.0: the
+alert-rule tools accept only the top-level keys the grafana-alert script sends, every `data` step
+is the object the script sends, the steps after the first are the server's own expression steps
+whose refIds, expression links and the top-level `condition` are pinned to the script's values,
+and any spelling the receiver would fold onto one of these keys is refused; 1.9.0: the query
+step is one of two `one_of` shapes, one Prometheus query, or one OpenSearch Lucene query with
+exactly one metric and one date histogram, every value of which the card shows in full or the
+gateway pins). (D-514(f): when no line matches at all, an `avg`, `max` or `min` log rule fires
+with no value on Grafana 11.0 and stays normal on 13.3, whatever its no-data state.)
+
+**No query parameters (`refuse_query: true`).** A read tool that serves only a fixed path may
+declare that it sends no query parameters; the gateway then refuses any request on the tool that
+carries a query string with `tool_query_refused`, before any rule, approval or injection — a
+parameter could make the answer carry what the tool's description says never reaches the agent.
+A request without a query string is unaffected. Absent = the query is not checked (and no change
+to the package's snapshot hash). Built-in user: `grafana` (1.7.0: `list_contact_points`, whose
+endpoint would answer `decrypt=true` with the contact points' settings and secrets).
+
+**Response projection (`project: [$-paths]`).** A tool whose answer is a JSON array of objects
+with settings may declare the `$`-paths every item keeps (plain member names, 1 to 8, at most 8
+segments — no wildcards, no filters); the gateway reduces every answer to those paths on the
+response path, for every caller: the body is buffered whole (at most 1 MiB), parsed and
+rewritten, and an answer that is truncated, not JSON or not in the projected shape is withheld
+with `502 tool_response_unprojectable` instead of forwarded. An upstream error on a projected
+tool is withheld the same way — its body never passed the projection — and is replaced with a
+short fixed note carrying the upstream status (`tool_error_withheld`). Only the body is replaced: the
+account's health and the request log take the upstream status as for any tool. The agent CLI reduces what it saves
+and prints the same way. **Where it applies** (FIX-274, FIX-259): on every HTTP forwarding path of the gateway (a
+connection, a granted secret on the app's host, no credential). The LDAP lane, the secret-link lane (read and `send`
+mode) and the database lane apply no projection: the linter refuses `project` on any tool of an app with an `ldap`,
+`secret_link` or `database` section (`tool_project_lane`), and the gateway refuses such a tool of a package stored
+before that rule with `403 tool_projection_unsupported`, before any approval or rate-limit take (and a webhook's dry
+run), and so before the directory is searched, the stored URL is opened or the statement reaches the database. On
+the database lane the refusal is per statement (SQLSTATE `42501` to the client, the 403 in the request log). An
+LDAP app limits what it returns with its `attributes` list; a database connection, with its role's privileges. The
+open lane is an uninspected tunnel with no injected credential: no tool is matched there and no projection applies.
+Absent = the answer is forwarded as it arrived (and no change to the
+package's snapshot hash). Built-in user: `grafana` (1.8.0: `list_contact_points`, whose answer
+keeps only each contact point's name and type, so the endpoint's settings and secrets reach no
+caller, raw send or CLI call alike).
+
 `scopes: []` with `default_scopes: []` is valid: the authorization request then carries no `scope`
 parameter and the connection has no scopes (FIX-133: a **GitHub App's user authorization**, whose
 permissions come from the app's registration, is the package's `oauth_app` method, with its own
@@ -492,8 +587,13 @@ oauth_clients:
   governed LLM host (`08 §6`), and MUST NOT be one of Aurora's own addresses;
   these checks are per host and ignore the base path, so a path never gets
   around them (`instance_host_conflict`). The optional `probe` runs through the gateway's
-  destination guard. A private address is reachable only where the operator
-  allows it (`gateway.allowed_private`, `06`).
+  destination guard. A private address is reachable where the operator allows
+  it (`gateway.allowed_private`, `06`), and (FIX-290, D-511, SEC-170) without
+  an entry for an instance administrator's own registration: the API's
+  registration probe made by an instance administrator for all organizations, and
+  the connect probe, OAuth code exchange, sign-in app test and account test of
+  that registration; and the gateway's requests as `06` §Destination guard says.
+  An organization's registration and a preset get nothing.
 - (phase 5, D-231) **Base path.** A registration may carry a base path for an
   app served under a path (`https://its.cern.ch/jira`: host `its.cern.ch`, base
   path `/jira`). Validation (`instance_base_path_invalid`, pointer `/base_path`):
@@ -759,7 +859,10 @@ must change. For apps whose credential is far broader than their catalogue (Indi
   no hand-written rule can allow it. With `custom_only` it is implied; the flag matters
   for packages that keep `full` available but want it to cover
   *catalogued* tools only (a `full` grant then means "every tool the catalogue names,
-  including future ones", never "anything the token can do").
+  including future ones", never "anything the token can do"). Built-in `microsoft-365` sets it
+  (1.8.0, D-504, SEC-168): a draft and its send, reply, reply all, forward and event changes or
+  cancellations match no tool and are blocked, so mail and invitations leave only through
+  `send_mail` and the event tools, which ask first (`§A package's default of Ask`, `07`).
 - **The one credentialed request outside the tools** is the skill-library fetch (D-148,
   `§3.4 library`): the gateway's own request for a package's declared `library` templates,
   bounded by those approved templates (exact host, path and method); policy and grants do not
@@ -1104,7 +1207,7 @@ if any of:
   apps and the ids given with `--other-app-id`), a `SKILL.md` without valid frontmatter (`app_skill_frontmatter`), a
   body or a skill over its size limit (`app_skill_body_too_large`, `app_skill_too_large`), a file
   path outside the grammar, too deep, or with a `skill.md` segment (`app_skill_path`), too many
-  files or a file over 64 KiB (`app_skill_too_many_files`, `app_skill_file_too_large`), a file
+  files, a file over `LIBRARY_FILE_MAX` or a text over `SKILL_ENTRY_JSON_MAX` as JSON (`app_skill_too_many_files`, `app_skill_file_too_large`), a file
   that is not UTF-8 text without NUL or byte-order mark (`app_skill_not_text`), more than
   `APP_SKILLS_MAX` skills or `APP_SKILLS_APP_MAX` bytes per app (`app_skills_too_many`,
   `app_skills_app_too_large`). **Warning, never an error:** `agent.guide` or a file under
@@ -1232,12 +1335,14 @@ rejected by the validator.
 | `connect.authorize` | API | Connect clicked (method `hook` with `authorize: true`) | client non-secret fields, permitted context | none |
 | `connect.exchange` | API | OAuth callback or form submit | callback params / form fields, client incl. secret, PKCE verifier, continuation, context | declared |
 | `token.mint` | gateway → hook host | credential expired (under the refresh lock) | one connection's credentials + metadata, client, context | declared |
-| `approval.summarize` | gateway → hook host | a request is held | tool, method, host, path, safe headers, body prefix | **none** |
+| `approval.summarize` | gateway → hook host | a request is held | tool, method, host, path, safe headers, body prefix (of a multipart body the first part only; not asked at all when the body has more than one reading, `06 §Approval holds`) | **none** |
 
 Outputs are validated against the manifest: credential/metadata keys must be
 declared; `tenant-host` must fall in the declared zone; `continue.url` must be
 https on a declared host or an `oauth_clients` authorize host; summaries are
-clamped to `SUMMARY_LIMITS`.
+clamped to `SUMMARY_LIMITS` (title 120 characters, at most 33 fields, each value 200,
+text 1 000; a template `approvals.<tool>` declaring more than 32 fields is refused at load, so
+that the Warning row a card may put first never pushes a declared row off the end).
 
 **Reserved key `aurora_access` (FIX-133, D-240).** A hook learns the connection's access
 (`read` | `write`, §3.4, `07`) without any WIT change: the API adds `aurora_access` to the
@@ -1268,8 +1373,10 @@ starting with `aurora_` are reserved (`field_name_reserved`), so a user cannot s
   `HOOK_MEMORY`; epoch interruption enforcing `HOOK_WALL` (15 s for connect and
   mint hooks; 1 s for `approval.summarize`); output ≤ `HOOK_OUTPUT`.
 - `fetch`: https only; host must be in the package's egress list for this hook;
-  resolved through the same destination guard as the gateway (no private
-  addresses); ≤ `HOOK_FETCH_MAX` calls per invocation, 10 s and 1 MiB each;
+  public addresses only, by the hook host's own check (a name with any other
+  address is denied; `gateway.allowed_private`, the self-hosted app allowance and
+  `tls.extra_ca_bundle` do not apply, so TLS verifies against system roots);
+  ≤ `HOOK_FETCH_MAX` calls per invocation, 10 s and 1 MiB each;
   redirects not followed; request headers `Host`/`Connection` controlled by the
   host.
 - `log`: redacted (credential-looking values masked), ≤100 lines per call,

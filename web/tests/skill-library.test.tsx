@@ -1,11 +1,19 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SkillsEditor } from "@/components/skills/skills-view";
+import { UpdateReviewDialog } from "@/components/skills/library";
+import { SkillsList } from "@/components/skills/skills-list";
+import { SkillsTab } from "@/components/skills/skills-tab";
 import { diffLines } from "@/lib/api/skill-libraries";
 import type { Skill } from "@/lib/api/skills";
 import { wrap } from "./support/render";
 import { json } from "./support/api";
+import { menuItems, openMenu } from "./support/skills";
+
+const OrgList = () => <SkillsList page={{ kind: "organization", orgId: "o1", label: "Acme" }} />;
+
+// `?skill=` is kept in the address, which jsdom keeps from one test to the next.
+beforeEach(() => window.history.replaceState(null, "", "/o/acme/skills"));
 
 // P4-GSL (D-148; docs/14 Skill libraries, Add from library, update review; docs/18 Dashboard): Add from
 // library, library badges and read-only skills, detach and remove, the update review with the whole diff,
@@ -84,21 +92,22 @@ describe("library skills", () => {
         return json(200, libSkill({ enabled: false }));
       },
     });
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    expect(await screen.findByText("Library · git.example.org/acme/agent-skills · 0123456")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Code review/ }));
-    expect(await screen.findByText("Managed by a skill library; edit it in the repository or detach it.")).toBeTruthy();
-    expect((screen.getByLabelText("Use it when…") as HTMLInputElement).readOnly).toBe(true);
-    expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).readOnly).toBe(true);
-    fireEvent.click(screen.getByLabelText("On for the organization's agents"));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    wrap(<OrgList />);
+    expect(await screen.findByTestId("source-chip")).toHaveTextContent("Library · Team skills");
+    fireEvent.click(screen.getByRole("button", { name: "Code review" }));
+    const p = await screen.findByRole("article", { name: "Code review" });
+    expect(within(p).getByTestId("skill-lock").textContent).toBe("From Team skills · pinned to 0123456. Changes come from the library, not from here.");
+    // read-only: no fields, no Save; the one switch is the skill's own and writes only that
+    expect(within(p).queryAllByRole("textbox")).toEqual([]);
+    expect(within(p).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(within(p).queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(within(p).getByRole("switch", { name: "Turn off for Acme: Code review" }));
     await waitFor(() => expect(patched).toEqual({ enabled: false }));
-    // remove, not delete
-    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    openMenu("More actions for Code review");
+    expect(menuItems()).toEqual(["Stop updates and edit", "Remove from Acme…"]);
   });
 
-  it("detach asks first and then converts the skill", async () => {
+  it("Stop updates and edit asks first and then converts the skill", async () => {
     let detached = false;
     mockFetch({
       ...skills([libSkill()]),
@@ -107,22 +116,30 @@ describe("library skills", () => {
         return json(200, libSkill({ source: source({ detached: true, library_id: null }) as Skill["source"] }));
       },
     });
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    fireEvent.click(await screen.findByRole("button", { name: /Code review/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
-    expect(screen.getByText(/ordinary editable skill/)).toBeTruthy();
+    wrap(<OrgList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Code review" }));
+    await screen.findByRole("article", { name: "Code review" });
+    // never a button beside Remove: it is in the menu, with its explanation
+    expect(screen.queryByRole("button", { name: /Stop updates|Detach/ })).toBeNull();
+    openMenu("More actions for Code review");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stop updates and edit" }));
+    const dlg = await screen.findByRole("dialog", { name: "Stop updates and edit “Code review”?" });
+    expect(dlg.textContent).toMatch(/ordinary skill you can edit/);
     expect(detached).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm detach" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Stop updates and edit" }));
     await waitFor(() => expect(detached).toBe(true));
   });
 
-  it("a detached skill is editable again and keeps its provenance note", async () => {
+  it("a skill whose updates were stopped is editable again and keeps its provenance note", async () => {
     mockFetch(skills([libSkill({ source: source({ detached: true, library_id: null }) as Skill["source"] })]));
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    fireEvent.click(await screen.findByRole("button", { name: /Code review/ }));
-    expect((await screen.findByLabelText("Use it when…") as HTMLInputElement).readOnly).toBe(false);
-    expect(screen.getAllByText(/Detached · was git\.example\.org\/acme\/agent-skills@0123456/).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Managed by a skill library/)).toBeNull();
+    wrap(<OrgList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Code review" }));
+    const p = await screen.findByRole("article", { name: "Code review" });
+    expect(within(p).getByText("Was from git.example.org/acme/agent-skills at 0123456. Updates are stopped.")).toBeTruthy();
+    expect(within(p).queryByTestId("skill-lock")).toBeNull();
+    fireEvent.click(within(p).getByRole("button", { name: "Edit" }));
+    const form = await screen.findByRole("form", { name: "Edit Code review" });
+    expect((within(form).getByLabelText("When should agents use it?") as HTMLInputElement).readOnly).toBe(false);
   });
 });
 
@@ -141,9 +158,10 @@ describe("update review", () => {
       ...over,
     },
   });
-  const open = async (readOnly = false) => {
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" readOnly={readOnly} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Code review/ }));
+  const open = async () => {
+    window.history.replaceState(null, "", "/o/acme/skills");
+    wrap(<OrgList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Code review" }));
     fireEvent.click(await screen.findByRole("button", { name: "Review update" }));
     const dlg = await screen.findByRole("dialog");
     // the update is loaded when its buttons exist
@@ -189,7 +207,10 @@ describe("update review", () => {
 
   it("a person without the tier's authority reads the diff but cannot approve, with the reason", async () => {
     mockFetch(base(() => json(200, review())));
-    const dlg = await open(true);
+    // The panel offers Review update only to who may decide; the dialog itself still refuses everybody else.
+    wrap(<UpdateReviewDialog skill={pendingSkill()} tier="org" canDecide={false} open onOpenChange={() => undefined} />);
+    const dlg = await screen.findByRole("dialog", { name: "Update to Code review" });
+    await within(dlg).findByRole("button", { name: "Approve" });
     expect(within(dlg).getByLabelText("SKILL.md diff")).toBeTruthy();
     expect((within(dlg).getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(dlg).getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(true);
@@ -197,9 +218,14 @@ describe("update review", () => {
   });
 
   it("an update the repository broke can only be rejected; a removed skill says what approving does", async () => {
-    mockFetch(base(() => json(200, review({ kind: "invalid", diff: null, reason: "a symlink is not allowed (link)" }))));
+    mockFetch(base(() => json(200, review({ kind: "invalid", diff: null, reason: "a symlink is not allowed (link)", reason_code: "unsupported_entry" }))));
     const dlg = await open();
-    expect(within(dlg).getByText(/a symlink is not allowed \(link\)/)).toBeTruthy();
+    expect(
+      within(dlg).getByText(
+        "The new version in the repository cannot be used. It holds a link, a submodule or another kind of file a skill can’t hold. It can only be rejected; the pinned copy keeps working.",
+      ),
+    ).toBeTruthy();
+    expect(dlg.textContent).not.toContain("a symlink is not allowed");
     expect((within(dlg).getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(dlg).getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(false);
     cleanup();
@@ -208,11 +234,26 @@ describe("update review", () => {
     expect(within(dlg2).getByText(/Approving removes it from this organization/)).toBeTruthy();
   });
 
+  it("an invalid update with a code this page does not know says only that it cannot be used (FIX-279)", async () => {
+    mockFetch(base(() => json(200, review({ kind: "invalid", diff: null, reason: "something new (x)", reason_code: "made_up" }))));
+    const dlg = await open();
+    expect(within(dlg).getByText("The new version in the repository cannot be used. It can only be rejected; the pinned copy keeps working.")).toBeTruthy();
+  });
+
+  it("wraps long lines in the review's diffs (FIX-279)", async () => {
+    mockFetch(base(() => json(200, review())));
+    const dlg = await open();
+    for (const label of ["Description diff", "SKILL.md diff", "Diff of check.md"]) {
+      expect(within(dlg).getByLabelText(label).querySelector(".whitespace-pre-wrap")).not.toBeNull();
+    }
+  });
+
   it("over budget disables approve with the numbers; a superseded update offers a reload", async () => {
     mockFetch(base(() => json(200, review({ over_budget: true }))));
     const dlg = await open();
     expect((within(dlg).getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dlg).getByText(/100 skills, 4096 KiB/)).toBeTruthy();
+    // (P5-SKILLS-4) the client keeps no budget numbers of its own
+    expect(within(dlg).getByText("Approving would exceed this organization's library budget. Remove a library skill or reject this update.")).toBeTruthy();
     cleanup();
     mockFetch(base(() => json(200, review()), {
       "POST /v1/skills/s1/library/updates/u1/approve": () => json(409, { error: { code: "update_superseded", message: "x" } }),
@@ -232,7 +273,7 @@ describe("Add from library", () => {
     items: [
       { path: "code-review", name: "code-review", description: HOSTILE, valid: true, reason: null, size: 500, files: 2, added: [{ tier: "org", id: "s9" }] },
       { path: "release-notes", name: "release-notes", description: "Write release notes", valid: true, reason: null, size: 900, files: 1, added: [] },
-      { path: "Bad_Name", name: "Bad_Name", description: null, valid: false, reason: "the directory name is not a valid skill name", size: 10, files: 1, added: [] },
+      { path: "Bad_Name", name: "Bad_Name", description: null, valid: false, reason: "the directory name is not a valid skill name", reason_code: "bad_name", size: 10, files: 1, added: [] },
     ],
   };
   const content = {
@@ -247,14 +288,24 @@ describe("Add from library", () => {
     ...extra,
   });
 
+  const fromLibrary = async () => {
+    await waitFor(() => {
+      openMenu("Add skill");
+      screen.getByRole("menuitem", { name: "Add from a library" });
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add from a library" }));
+  };
+
   it("is absent when the org has no active library", async () => {
-    mockFetch({ ...routes(), "GET /v1/orgs/o1/skill-libraries": () => json(200, { items: [{ id: "l1", label: "Paused", status: "paused" }] }) });
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    await screen.findByRole("button", { name: "New skill" });
-    expect(screen.queryByRole("button", { name: "Add from library…" })).toBeNull();
+    const fn = mockFetch({ ...routes(), "GET /v1/orgs/o1/skill-libraries": () => json(200, { items: [{ id: "l1", label: "Paused", status: "paused" }] }) });
+    wrap(<OrgList />);
+    await screen.findByRole("button", { name: "Add skill" });
+    await waitFor(() => expect(fn.mock.calls.some(([r]) => (r as Request).url.includes("/skill-libraries"))).toBe(true));
+    openMenu("Add skill");
+    expect(menuItems()).toEqual(["Write a new skill", "Upload a skill folder"]);
   });
 
-  it("lists skills at the commit, disables invalid ones with the reason, previews the exact content and adds it pinned", async () => {
+  it("lists skills at the commit, folds invalid ones with the reason, previews the exact content and adds it pinned", async () => {
     let added: unknown = null;
     mockFetch(routes({
       "POST /v1/orgs/o1/skills": async (r) => {
@@ -262,21 +313,23 @@ describe("Add from library", () => {
         return json(201, libSkill({ id: "new", name: "release-notes" }));
       },
     }));
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add from library…" }));
+    wrap(<OrgList />);
+    await fromLibrary();
     const list = await screen.findByRole("list", { name: "Library skills" });
-    expect(within(list).getByText("Already added · Organization")).toBeTruthy();
-    expect((within(list).getByRole("button", { name: /^Bad_Name/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(list).getByText(/Cannot be added: the directory name is not a valid skill name/)).toBeTruthy();
+    // the invalid one is not in the list: it is folded, with why
+    expect(within(list).queryByRole("button", { name: /^Bad_Name/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /1 can’t be added/ }));
+    expect(within(screen.getByRole("list", { name: "Skills that can’t be added" })).getByText("Its folder name can’t be used as a skill name.")).toBeTruthy();
     // hostile description text is data
     expect(list.querySelector("img")).toBeNull();
     expect(within(list).getByText(/<img src=x onerror=alert\(1\)>/)).toBeTruthy();
-    fireEvent.click(within(list).getByRole("button", { name: /^release-notes/ }));
-    const preview = await screen.findByLabelText("Preview of what will be stored");
-    expect(within(preview).getByLabelText("SKILL.md body").textContent).toContain("Collect merged pull requests.");
-    expect(within(preview).getByLabelText("File template.md").textContent).toBe("# Notes");
-    expect(screen.getByText("Pinned to this commit. Changes in the repository are not applied until someone with permission approves them.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(within(list).getByRole("button", { name: /^Release notes/ }));
+    const preview = await screen.findByRole("group", { name: "Preview of what will be stored" });
+    expect(within(preview).getByRole("region", { name: "Instructions" }).textContent).toContain("Collect merged pull requests.");
+    fireEvent.click(within(preview).getByRole("button", { name: /^template\.md/ }));
+    expect(within(preview).getByRole("region", { name: "File template.md" }).textContent).toBe("# Notes");
+    expect(preview.textContent).toContain(`Pinned to ${SHA_B.slice(0, 7)} when added.`);
+    fireEvent.click(screen.getByRole("button", { name: "Add to Acme" }));
     await waitFor(() => expect(added).toEqual({ from_library: { library_id: "l1", path: "release-notes", commit_sha: SHA_B } }));
   });
 
@@ -297,8 +350,8 @@ describe("Add from library", () => {
           : json(200, { commit_sha: SHA_B, truncated: false, next_cursor: "c2", items: mk(0, 50) });
       },
     }));
-    wrap(<SkillsEditor scope={{ kind: "organization", id: "o1" }} orgId="o1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add from library…" }));
+    wrap(<OrgList />);
+    await fromLibrary();
     const list = await screen.findByRole("list", { name: "Library skills" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(50);
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
@@ -308,21 +361,20 @@ describe("Add from library", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
-  it("disables Add when the tier's library budget is full, with the numbers", async () => {
-    const full = Array.from({ length: 25 }, (_, i) => skill({ id: `s${i}`, name: `lib-${i}`, tier: "agent", source: source({ path: `lib-${i}` }) as Skill["source"] }));
+  it("disables Add when the skill would not fit the room the server says is left", async () => {
     mockFetch({
-      "GET /v1/agents/a1/skills": () => json(200, { items: full, next_cursor: null }),
+      "GET /v1/agents/a1/skills/effective": () => json(200, { items: [], shadowed: [] }),
       "GET /v1/orgs/o1/skill-libraries": () => json(200, { items: [{ id: "l1", label: "Team skills", status: "active" }] }),
-      "GET /v1/skill-libraries/l1/skills": () => json(200, catalogue),
+      // the listing's estimate (10) fits; the files as read (40) do not
+      "GET /v1/skill-libraries/l1/skills": () => json(200, { ...catalogue, budget: { bytes: 2048, used: 2030 }, items: [{ ...catalogue.items[1], size: 10 }] }),
       "GET /v1/skill-libraries/l1/skills/release-notes": () => json(200, content),
       "GET /v1/agents/a1/skill-library-updates": () => json(200, { items: [] }),
     });
-    wrap(<SkillsEditor scope={{ kind: "agent", id: "a1" }} orgId="o1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add from library…" }));
-    // (a heavier render than the other tests: allow for a loaded machine)
-    fireEvent.click(await screen.findByRole("button", { name: /^release-notes/ }));
-    expect(await screen.findByText(/26 of 25 skills/, undefined)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+    wrap(<SkillsTab agentId="a1" orgId="o1" agentName="Daneel" />);
+    await fromLibrary();
+    const button = await screen.findByRole("button", { name: "Add to Daneel" });
+    await waitFor(() => expect(button).toHaveAccessibleDescription("It would exceed Daneel’s 2 KB of library skills."));
+    expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

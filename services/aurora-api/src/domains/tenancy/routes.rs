@@ -37,6 +37,17 @@ fn ws_role(a: &WorkspaceAuth) -> WorkspaceRole {
     parse_ws_role(a.effective_ws_role.as_str())
 }
 
+/// (FIX-234, C-1161) The rank of a workspace role (`member` < `approver` < `owner`); `None`
+/// when the person holds no binding. "Raising" is moving up this scale.
+fn rank_of(role: Option<&str>) -> Option<u8> {
+    match role {
+        Some("member") => Some(1),
+        Some("approver") => Some(2),
+        Some("owner") => Some(3),
+        _ => None,
+    }
+}
+
 fn event(c: &Caller, action: &str) -> AuditEvent {
     AuditEvent::by(c, action)
 }
@@ -124,7 +135,7 @@ async fn create_org(
         StatusCode::CREATED,
         Json(CreateOrgResponse {
             org: created.org.into(),
-            workspace: Workspace::new(created.workspace, WorkspaceRole::Owner),
+            workspace: Workspace::new(created.workspace, Some(WorkspaceRole::Owner), true),
             default_agent: Agent::from(created.default_agent),
         }),
     ))
@@ -422,27 +433,21 @@ async fn list_workspaces(
     let all = auth.role.is_admin();
     let rows = workspaces::list_visible(&s.pool, org, c.user_id, all, after(&p), p.fetch()).await?;
     let ids: Vec<Uuid> = rows.iter().map(|w| w.id).collect();
-    let roles: std::collections::HashMap<Uuid, String> = if all {
-        Default::default()
-    } else {
+    // (FIX-234, C-1160) Every row's `my_role` is the caller's own access; an administrator
+    // without own access sees the workspace with `my_role: null`.
+    let roles: std::collections::HashMap<Uuid, String> =
         workspaces::effective_roles_of(&s.pool, c.user_id, &ids)
             .await?
             .into_iter()
-            .collect()
-    };
+            .collect();
     let mut page = page_of(
         rows,
         &p,
         |r| (r.created_at, r.id),
         |w| {
-            let role = if all {
-                WorkspaceRole::Owner
-            } else {
-                roles
-                    .get(&w.id)
-                    .map_or(WorkspaceRole::Member, |r| parse_ws_role(r))
-            };
-            Workspace::new(w, role)
+            let role = roles.get(&w.id).map(|r| parse_ws_role(r));
+            let administers = all || role == Some(WorkspaceRole::Owner);
+            Workspace::new(w, role, administers)
         },
     );
     let ids: Vec<Uuid> = page.items.iter().map(|w| w.id).collect();
@@ -478,7 +483,7 @@ async fn create_workspace(
     let auth = c.org(&s, org).await?;
     if !auth.role.is_admin() {
         let o = load_org(&s, org, c.user_id).await?;
-        if !o.settings.members_can_create_workspaces {
+        if !o.settings.may_create_workspace(auth.role) {
             return Err(ApiError::forbidden(
                 "Creating workspaces is restricted to organization owners and admins.",
             ));
@@ -511,30 +516,36 @@ async fn create_workspace(
     Ok((
         StatusCode::CREATED,
         Json(CreateWorkspaceResponse {
-            workspace: Workspace::new(ws, WorkspaceRole::Owner),
+            workspace: Workspace::new(ws, Some(WorkspaceRole::Owner), true),
             default_agent: agent.into(),
         }),
     ))
 }
 
-async fn load_ws(s: &AppState, ws: Uuid, a: &WorkspaceAuth) -> Result<Workspace, ApiError> {
+async fn load_ws(
+    s: &AppState,
+    ws: Uuid,
+    my_role: Option<WorkspaceRole>,
+    administers: bool,
+) -> Result<Workspace, ApiError> {
     let row = workspaces::get(&s.pool, ws)
         .await?
         .ok_or_else(|| ApiError::not_found("Workspace not found."))?;
-    with_effective_byo(s, row, ws_role(a)).await
+    with_effective_byo(s, row, my_role, administers).await
 }
 
 /// The workspace DTO with its effective BYO posture (RFE-025).
 async fn with_effective_byo(
     s: &AppState,
     row: workspaces::WorkspaceRow,
-    role: WorkspaceRole,
+    my_role: Option<WorkspaceRole>,
+    administers: bool,
 ) -> Result<Workspace, ApiError> {
     let view =
         crate::domains::agents::byo::workspace_view(s, row.org_id, row.byo_posture.as_deref())
             .await?;
     let id = row.id;
-    let mut w = Workspace::new(row, role);
+    let mut w = Workspace::new(row, my_role, administers);
     w.effective_byo_posture = Some(view);
     w.frozen = crate::domains::freeze::service::workspace_frozen(s, &[id])
         .await?
@@ -542,7 +553,103 @@ async fn with_effective_byo(
     Ok(w)
 }
 
-/// Get a workspace.
+/// (FIX-234, C-1162) The workspace's people in their own right and its own-right owners, for
+/// `Workspace.audience`. Reads the `own_workspace_access` view and people tables: API code only.
+async fn workspace_audience(
+    s: &AppState,
+    ws: Uuid,
+    caller: Uuid,
+) -> Result<crate::domains::tenancy::dto::WorkspaceAudience, ApiError> {
+    use crate::domains::tenancy::dto::{WorkspaceAudience, WorkspaceAudienceOwner};
+    // (FIX-263) A disabled account is not one of the people: it cannot sign in to use or read.
+    let people: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM own_workspace_access o \
+         JOIN users u ON u.id = o.user_id AND u.disabled_at IS NULL \
+         WHERE o.workspace_id = $1",
+    )
+    .bind(ws)
+    .fetch_one(&s.pool)
+    .await
+    .map_err(DbError::from)?;
+    let owners: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT o.user_id, u.display_name FROM own_workspace_access o \
+         JOIN users u ON u.id = o.user_id AND u.disabled_at IS NULL \
+         WHERE o.workspace_id = $1 AND o.role = 'owner' \
+         ORDER BY u.display_name, o.user_id",
+    )
+    .bind(ws)
+    .fetch_all(&s.pool)
+    .await
+    .map_err(DbError::from)?;
+    let owners_total = owners.len() as i64;
+    // The caller first if an owner, then by display name; at most five names.
+    let mut owners: Vec<WorkspaceAudienceOwner> = owners
+        .into_iter()
+        .map(|(id, display_name)| WorkspaceAudienceOwner { id, display_name })
+        .collect();
+    if let Some(pos) = owners.iter().position(|o| o.id == caller) {
+        let me = owners.remove(pos);
+        owners.insert(0, me);
+    }
+    owners.truncate(5);
+    // (FIX-236, C-1165, review HIGH-1) The banner: the newest ACTIVE emergency access when any
+    // is active, else the newest ended within the last 7 days; every caller who gets `audience`
+    // sees it, and simultaneous active grants are all announced.
+    let emergency = aurora_db::repo::emergency_access::latest_banner(&s.pool, ws)
+        .await?
+        .map(|(r, more)| {
+            (
+                WorkspaceAudienceEmergency {
+                    id: r.row.id,
+                    by: WorkspaceAudienceOwner {
+                        id: r.row.user_id,
+                        display_name: r.by_display_name,
+                    },
+                    reason: r.row.reason,
+                    opened_at: r.row.opened_at,
+                    expires_at: r.row.expires_at,
+                    ended_at: r.row.ended_at,
+                    active: r.row.ended_at.is_none() && r.row.expires_at > chrono::Utc::now(),
+                },
+                more,
+            )
+        });
+    let emergency_active_more = emergency.as_ref().map_or(0, |(_, more)| *more);
+    Ok(WorkspaceAudience {
+        people,
+        owners,
+        owners_total,
+        emergency: emergency.map(|(e, _)| e),
+        emergency_active_more,
+    })
+}
+
+/// (FIX-236, C-1165, review HIGH-3, verify LOW-2) The emergency-reader answer on a workspace
+/// answer: the flag from the same check every conversation read uses (`authz::emergency_reader`,
+/// so a caller with own access AND a grant is announced too) and the caller's OWN active grant —
+/// the one their reader banner's "End now" ends, never another owner's newest grant. **Session
+/// callers only**: an API key can never use a grant (keys read with their own access only), so
+/// its answer keeps the flag false and carries no grant.
+async fn emergency_reader_answer(
+    s: &AppState,
+    w: &mut Workspace,
+    c: &Caller,
+    ws: Uuid,
+) -> Result<(), ApiError> {
+    if !c.is_session() {
+        return Ok(());
+    }
+    let grant = authz::emergency_reader(&s.pool, c.user_id, ws).await?;
+    w.emergency_reader = grant.is_some();
+    w.emergency_reader_id = grant.as_ref().map(|g| g.id());
+    w.emergency_reader_expires_at = grant.as_ref().map(|g| g.expires_at());
+    Ok(())
+}
+
+/// Get a workspace: the caller's own access answers in full; an emergency reader (C-1165) and
+/// an administrator without own access (C-1160, C-1162) get the metadata, `contacts` and
+/// `audience` — the emergency reader with `emergency_reader: true` and their own-right role
+/// (usually none).
 #[utoipa::path(get, path = "/workspaces/{ws}", operation_id = "getWorkspace", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id")),
     responses((status = 200, body = Workspace), (status = 404, body = ErrorEnvelope)),
@@ -552,10 +659,43 @@ async fn get_workspace(
     State(s): State<AppState>,
     Path(ws): Path<Uuid>,
 ) -> Result<Json<Workspace>, ApiError> {
-    let a = c.workspace(&s, ws).await?;
-    let mut w = load_ws(&s, ws, &a).await?;
-    w.contacts = Some(crate::http::who_can::workspace_contacts(&s, ws).await?);
-    Ok(Json(w))
+    match c.workspace(&s, ws).await {
+        Ok(a) => {
+            let mut w = load_ws(&s, ws, Some(ws_role(&a)), true).await?;
+            emergency_reader_answer(&s, &mut w, &c, ws).await?;
+            w.contacts = Some(crate::http::who_can::workspace_contacts(&s, ws).await?);
+            w.audience = Some(workspace_audience(&s, ws, c.user_id).await?);
+            Ok(Json(w))
+        }
+        Err(e) if e.code() == "workspace_access_required" => {
+            // (FIX-236, C-1165) The emergency reader reads the workspace they were opened
+            // access to, with their own-right role (an emergency grant is never own access).
+            match c.workspace_read(&s, ws).await {
+                Ok(read) => {
+                    let mut w = load_ws(&s, ws, read.own().map(ws_role), true).await?;
+                    emergency_reader_answer(&s, &mut w, &c, ws).await?;
+                    w.contacts = Some(crate::http::who_can::workspace_contacts(&s, ws).await?);
+                    w.audience = Some(workspace_audience(&s, ws, c.user_id).await?);
+                    Ok(Json(w))
+                }
+                Err(_) => {
+                    // An administrator without own access: `workspace_read` returns
+                    // `ReadAuth::Emergency` whenever an active grant exists, so a caller here
+                    // cannot hold one — no emergency-reader answer to give.
+                    let a = c.administer(&s, ws).await?;
+                    debug_assert!(a.own.is_none());
+                    let row = workspaces::get(&s.pool, ws)
+                        .await?
+                        .ok_or_else(|| ApiError::not_found("Workspace not found."))?;
+                    let mut w = with_effective_byo(&s, row, None, true).await?;
+                    w.contacts = Some(crate::http::who_can::workspace_contacts(&s, ws).await?);
+                    w.audience = Some(workspace_audience(&s, ws, c.user_id).await?);
+                    Ok(Json(w))
+                }
+            }
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Update workspace name, timezone or memory language (`can_own`).
@@ -601,10 +741,12 @@ async fn patch_workspace(
     if let Some(p) = &req.byo_posture {
         row = service::set_byo_posture(&s, &c, &a, ws, row, p.as_deref()).await?;
     }
-    Ok(Json(with_effective_byo(&s, row, ws_role(&a)).await?))
+    Ok(Json(
+        with_effective_byo(&s, row, Some(ws_role(&a)), true).await?,
+    ))
 }
 
-/// Delete a workspace (`can_own`, typed confirmation).
+/// Delete a workspace (own `can_own` or `can_administer`, C-1160; typed confirmation).
 #[utoipa::path(delete, path = "/workspaces/{ws}", operation_id = "deleteWorkspace", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id")),
     request_body = ConfirmRequest,
@@ -617,9 +759,10 @@ async fn delete_workspace(
     Path(ws): Path<Uuid>,
     Json(req): Json<ConfirmRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let a = c.workspace(&s, ws).await?;
-    require_own(&a)?;
-    let w = load_ws(&s, ws, &a).await?;
+    let a = c.administer(&s, ws).await?;
+    let w = workspaces::get(&s.pool, ws)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Workspace not found."))?;
     if req.confirm != w.slug {
         return Err(service::confirmation_mismatch());
     }
@@ -634,7 +777,9 @@ async fn delete_workspace(
 
 // ---- access ----
 
-/// List workspace access bindings, including implicit org owners/admins (`can_own`; I-27).
+/// List the workspace's access bindings (`can_administer`, C-1160; the rows are the bindings in
+/// one's own right — since FIX-234 there are no implicit rows). Emergency read access (C-1165)
+/// also reads the workspace's people.
 #[utoipa::path(get, path = "/workspaces/{ws}/access", operation_id = "listAccess", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id"), crate::domains::groups::dto::AccessQuery),
     responses((status = 200, body = crate::domains::groups::dto::AccessList),
@@ -647,7 +792,15 @@ async fn list_access(
     Query(q): Query<crate::domains::groups::dto::AccessQuery>,
 ) -> Result<Json<crate::domains::groups::dto::AccessList>, ApiError> {
     use crate::domains::groups::dto as g;
-    require_own(&c.workspace(&s, ws).await?)?;
+    // (FIX-236, C-1165) The emergency reader reads the workspace's people (metadata only). A
+    // member with own access does not — the people routes stay administer routes (C-1160) — so
+    // only an emergency `ReadAuth` is admitted here; everyone else keeps the administer path.
+    match c.workspace_read(&s, ws).await {
+        Ok(aurora_db::authz::ReadAuth::Emergency(_)) => {}
+        _ => {
+            c.administer(&s, ws).await?;
+        }
+    }
     let p = Pagination::new(q.limit, q.cursor.as_deref())?;
     let rows = workspaces::list_access(&s.pool, ws, after(&p), p.fetch()).await?;
     let page = page_of(rows, &p, |r| (r.created_at, r.user_id), AccessBinding::from);
@@ -690,12 +843,16 @@ async fn list_access(
     }))
 }
 
-/// Bind an org member to the workspace (`can_own`).
+/// Bind an org member to the workspace (`can_administer`, C-1160). In a personal workspace only
+/// its person adds people or raises a role, and the person themselves can never be lowered
+/// there (C-1161). An administrator giving *themselves* access is a self-grant: session only,
+/// audited critical, the other owners are told.
 #[utoipa::path(put, path = "/workspaces/{ws}/access/{user}", operation_id = "putAccess", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id"), ("user" = Uuid, Path, description = "User id")),
     request_body = PutAccessRequest,
     responses((status = 200, body = AccessBinding), (status = 403, body = ErrorEnvelope),
-        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope)),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn put_access(
     c: Caller,
@@ -703,8 +860,7 @@ async fn put_access(
     Path((ws, user)): Path<(Uuid, Uuid)>,
     Json(req): Json<PutAccessRequest>,
 ) -> Result<Json<AccessBinding>, ApiError> {
-    let a = c.workspace(&s, ws).await?;
-    require_own(&a)?;
+    let a = c.administer(&s, ws).await?;
     let active = authz::org_membership(&s.pool, user, a.org_id)
         .await?
         .is_some_and(|m| m.is_active());
@@ -714,15 +870,39 @@ async fn put_access(
             "The user is not an active member of this organization.",
         ));
     }
+    // (FIX-234, C-1161) In a personal workspace the person is always the owner (D-480): any
+    // change that is not re-putting `owner` on them is a lower — refused, the person included.
+    if let Some(person) = a.personal_of {
+        if user == person && req.role != WorkspaceRole::Owner {
+            return Err(service::personal_workspace_person());
+        }
+        let own_can_own = a.own.as_ref().is_some_and(|o| o.can_own());
+        let raising = match (
+            rank_of(
+                workspaces::get_access(&s.pool, ws, user)
+                    .await?
+                    .as_ref()
+                    .map(|r| r.role.as_str()),
+            ),
+            rank_of(Some(req.role.as_str())),
+        ) {
+            (None, _) => true,
+            (Some(p), Some(r)) => r > p,
+            (Some(_), None) => false,
+        };
+        if raising && (c.user_id != person || !own_can_own) {
+            return Err(service::personal_workspace_owner_only(
+                &service::person_first_name(&s, person).await?,
+            ));
+        }
+    }
     let mut tx = audit::begin(&s).await?;
     if aurora_db::repo::idp_roles::ws_is_managed(&mut *tx, ws, user).await? {
         return Err(crate::domains::admin::service::managed_by_idp());
     }
     // (P5-REFINE-20 batch 6) A role that changes nothing writes nothing (no "changed Carol to Member" for a Member who is
     // already a Member); a person with no direct binding yet is being added, which the audit says with a null `previous_role`.
-    let prev = workspaces::get_access(&mut *tx, ws, user)
-        .await?
-        .filter(|r| !r.implicit);
+    let prev = workspaces::get_access(&mut *tx, ws, user).await?;
     if prev
         .as_ref()
         .is_some_and(|r| r.role == req.role.as_str() && r.status == "active")
@@ -733,21 +913,56 @@ async fn put_access(
             .ok_or_else(|| ApiError::internal("Internal error."))?;
         return Ok(Json(row.into()));
     }
+    // (FIX-234, C-1161) An administrator without own `can_own` who raises *themselves* is a
+    // self-grant: a session (never an API key), the critical `workspace_access.self_grant` row
+    // and a notice to the other owners.
+    let self_grant = user == c.user_id
+        && !a.own.as_ref().is_some_and(|o| o.can_own())
+        && rank_of(Some(req.role.as_str())) > rank_of(prev.as_ref().map(|r| r.role.as_str()));
+    if self_grant {
+        crate::domains::tenancy::self_grant::require_session(&c)?;
+    }
     workspaces::bind_user(&mut *tx, ws, user, req.role.as_str()).await?;
     let ev = event(&c, "workspace_access.set")
         .org(a.org_id)
         .workspace(ws)
         .target("user", user)
         .metadata(json!({"role": req.role.as_str(), "previous_role": prev.as_ref().map(|r| r.role.clone())}));
+    if self_grant {
+        crate::domains::tenancy::self_grant::audit_tx(
+            &mut tx,
+            &c,
+            a.org_id,
+            ws,
+            req.role.as_str(),
+            "user",
+        )
+        .await?;
+    }
     audit::commit_critical(tx, &ev).await?;
+    if self_grant {
+        // (FIX-234 review 5) The notice names the actor by their display name, never the
+        // e-mail — `notify_for_user` resolves it like the other notices.
+        crate::domains::tenancy::self_grant::notify_committed(
+            &s,
+            a.org_id,
+            ws,
+            &c,
+            req.role.as_str(),
+        )
+        .await;
+    }
     let row = workspaces::get_access(&s.pool, ws, user)
         .await?
         .ok_or_else(|| ApiError::internal("Internal error."))?;
     Ok(Json(row.into()))
 }
 
-/// Suspend or restore a person's direct binding in this workspace only (`can_own`; P5-APIGAP-4,
-/// C-1051, SEC-138). A suspended binding grants nothing here, direct or through a group.
+/// Suspend or restore a person's direct binding in this workspace only (`can_administer`,
+/// C-1160; P5-APIGAP-4, C-1051, SEC-138). A suspended binding grants nothing here, direct or
+/// through a group. A personal workspace's person is never suspended there (C-1161).
+// (FIX-261, D-501) Restoring follows the rules of adding, enforced in `set_access_status`: in a
+// personal workspace only its person restores, and restoring oneself is a self-grant.
 #[utoipa::path(patch, path = "/workspaces/{ws}/access/{user}", operation_id = "patchAccess", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id"), ("user" = Uuid, Path, description = "User id")),
     request_body = PatchAccessRequest,
@@ -761,8 +976,7 @@ async fn patch_access(
     Path((ws, user)): Path<(Uuid, Uuid)>,
     Json(req): Json<PatchAccessRequest>,
 ) -> Result<Json<AccessBinding>, ApiError> {
-    let a = c.workspace(&s, ws).await?;
-    require_own(&a)?;
+    let a = c.administer(&s, ws).await?;
     let action = match req.status {
         AccessStatus::Suspended => "workspace_access.suspend",
         AccessStatus::Active => "workspace_access.restore",
@@ -772,18 +986,20 @@ async fn patch_access(
         .workspace(ws)
         .target("user", user)
         .metadata(json!({}));
-    service::set_access_status(&s, &a, c.user_id, user, req.status, ev).await?;
+    service::set_access_status(&s, &c, &a, user, req.status, ev).await?;
     let row = workspaces::get_access(&s.pool, ws, user)
         .await?
-        .ok_or_else(|| ApiError::not_found("Binding not found."))?;
+        .ok_or_else(service::binding_not_found)?;
     Ok(Json(row.into()))
 }
 
-/// Remove a user's workspace binding (`can_own`).
+/// Remove a user's workspace binding (`can_administer`, C-1160; a personal workspace's person
+/// is never removed there, C-1161).
 #[utoipa::path(delete, path = "/workspaces/{ws}/access/{user}", operation_id = "deleteAccess", tag = "workspaces",
     params(("ws" = Uuid, Path, description = "Workspace id"), ("user" = Uuid, Path, description = "User id"), ReassignQuery),
     responses((status = 204, description = "Removed"), (status = 403, body = ErrorEnvelope),
-        (status = 404, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope)),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn delete_access(
     c: Caller,
@@ -791,23 +1007,35 @@ async fn delete_access(
     Path((ws, user)): Path<(Uuid, Uuid)>,
     Query(q): Query<ReassignQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let a = c.workspace(&s, ws).await?;
-    require_own(&a)?;
+    let a = c.administer(&s, ws).await?;
+    if a.personal_of == Some(user) {
+        return Err(service::personal_workspace_person());
+    }
     let reassign = q
         .reassign_to
         .as_deref()
         .map(|v| To::parse("/reassign_to", v))
         .transpose()?;
-    if let Some(m) = authz::org_membership(&s.pool, user, a.org_id).await?
-        && m.role.is_admin()
-    {
-        return Err(ApiError::unprocessable(
-            "implicit_access",
-            "Organization owners and admins have implicit access.",
-        ));
-    }
+    // (FIX-234, C-1160) An org role grants no workspace right, so an admin's real binding is
+    // removed like anyone's; only a personal workspace's person is protected (above).
     // RFE-021: reassignment and the unbind commit or roll back together.
     let mut tx = s.pool.begin().await.map_err(aurora_db::DbError::from)?;
+    // (FIX-261, D-501) Removing a suspended binding lifts the suspension, so group access
+    // applies again: the rules of restoring it. Lock the rows first, as `set_access_status`
+    // does: the membership, then the binding (`service`, the lock order).
+    let mut self_grant_of = None;
+    let addressable = aurora_db::repo::members::lock_if_active(&mut tx, a.org_id, user).await?;
+    if let Some((role, status, _)) = workspaces::lock_binding(&mut tx, ws, user).await? {
+        // (FIX-256) A departed member's kept row is not addressable.
+        if !addressable {
+            return Err(service::binding_not_found());
+        }
+        if status == AccessStatus::Suspended.as_str()
+            && service::lifting_suspension(&s, &mut tx, &c, &a, user).await?
+        {
+            self_grant_of = Some(role);
+        }
+    }
     if aurora_db::repo::idp_roles::ws_is_managed(&mut *tx, ws, user).await? {
         return Err(crate::domains::admin::service::managed_by_idp());
     }
@@ -831,7 +1059,7 @@ async fn delete_access(
         reassign_all(&mut tx, &acting, user, to, true, true, None).await?;
     }
     if !workspaces::unbind_user(&mut *tx, ws, user).await? {
-        return Err(ApiError::not_found("Binding not found."));
+        return Err(service::binding_not_found());
     }
     // RFE-005: a speaker who loses `can_use` stops binding to `user` rules immediately.
     aurora_db::repo::notify_auth_revoked(&mut *tx, "user", user).await?;
@@ -839,7 +1067,24 @@ async fn delete_access(
         .org(a.org_id)
         .workspace(ws)
         .target("user", user);
+    // The self-grant names the access that came back with the removal; when no group gives any,
+    // the role of the binding whose suspension was lifted.
+    let self_grant = match self_grant_of {
+        None => None,
+        Some(removed) => Some(
+            authz::workspace_access(&mut *tx, user, ws)
+                .await?
+                .map_or(removed, |now| now.effective_ws_role.as_str().to_owned()),
+        ),
+    };
+    if let Some(role) = &self_grant {
+        crate::domains::tenancy::self_grant::audit_tx(&mut tx, &c, a.org_id, ws, role, "remove")
+            .await?;
+    }
     audit::commit_critical(tx, &ev).await?;
+    if let Some(role) = &self_grant {
+        crate::domains::tenancy::self_grant::notify_committed(&s, a.org_id, ws, &c, role).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -882,7 +1127,11 @@ async fn resolve(
             let w = workspaces::get_by_slug(&s.pool, org_id, &slug)
                 .await?
                 .ok_or_else(nf)?;
-            c.workspace(&s, w.id).await.map_err(|_| nf())?;
+            // Own access, or the administer right (an org owner/admin manages the workspace
+            // without being one of its people); either way only id, slug and name leave.
+            if c.workspace(&s, w.id).await.is_err() {
+                c.administer(&s, w.id).await.map_err(|_| nf())?;
+            }
             Some(ResolvedWorkspace {
                 id: w.id,
                 slug: w.slug,

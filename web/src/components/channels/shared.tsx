@@ -28,6 +28,8 @@ const CHANNEL_MESSAGES: Record<string, string> = {
   already_bound: "This agent is already bound to that channel.",
   space_already_bound: "Another agent already listens in that channel.",
   conflict: "That conflicts with the current state. Reload and try again.",
+  doorbell_unsupported: "This server has no webhook to make a secret for.",
+  identity_provider_unknown: "Choose one of this Aurora's sign-in services.",
 };
 
 /** Plain-text message for a channel error; connector messages are shown as text only. */

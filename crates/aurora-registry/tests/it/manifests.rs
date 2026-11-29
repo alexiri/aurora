@@ -32,6 +32,251 @@ fn minimal_parses() {
     assert!(v.is_empty(), "{v:#?}");
 }
 
+// (lane review 2026-11-25) A `project` of plain `$`-paths is a valid tool field.
+#[test]
+fn a_tool_project_of_plain_paths_is_valid() {
+    let v = run(&METHODS.replace(
+        "connect_methods: [token] }",
+        "connect_methods: [token], project: [\"$.name\", \"$.type\"] }",
+    ));
+    assert!(v.is_empty(), "{v:#?}");
+}
+
+// The database lane relays the server's rows and applies no response projection, so a tool of a
+// database app may not declare one.
+#[test]
+fn a_projection_on_a_database_tool_is_refused() {
+    let path = format!(
+        "{}/../../plugins/builtin/postgresql/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let y = std::fs::read_to_string(path).unwrap().replacen(
+        "path: /read, methods: [POST]",
+        "path: /read, methods: [POST], project: [\"$.name\"]",
+        1,
+    );
+    let m = Manifest::parse(&y, "9.9.9").unwrap();
+    let v = validate::manifest(&m);
+    let codes: Vec<_> = v.iter().map(|x| (x.code, x.path.as_str())).collect();
+    assert_eq!(
+        codes,
+        [("tool_project_lane", "/apps/0/tools/read/items/0/project")],
+        "{v:#?}"
+    );
+    assert!(v[0].message.contains("database app"), "{v:#?}");
+}
+
+// A `kinds` rule type-checks the keys a newer server adds to a read-back: the key names an
+// identifier and carries at least one kind.
+#[test]
+fn a_body_check_kinds_rule_is_valid() {
+    let v = run(&METHODS.replace(
+        "connect_methods: [token] }",
+        "connect_methods: [token], body_check: { allow_keys: [title, keep_firing_for], kinds: { keep_firing_for: [string, number] } } }",
+    ));
+    assert!(v.is_empty(), "{v:#?}");
+}
+
+#[test]
+fn a_body_check_kinds_rule_that_allows_no_kind_is_invalid() {
+    let v = run(&METHODS.replace(
+        "connect_methods: [token] }",
+        "connect_methods: [token], body_check: { kinds: { keep_firing_for: [] } } }",
+    ));
+    let got: BTreeSet<&str> = v.iter().map(|x| x.code).collect();
+    assert_eq!(got, BTreeSet::from(["body_check_kinds"]), "{v:#?}");
+}
+
+#[test]
+fn a_body_check_kinds_key_that_is_not_an_identifier_is_invalid() {
+    let v = run(&METHODS.replace(
+        "connect_methods: [token] }",
+        "connect_methods: [token], body_check: { kinds: { bad-key: [string] } } }",
+    ));
+    let got: BTreeSet<&str> = v.iter().map(|x| x.code).collect();
+    assert_eq!(got, BTreeSet::from(["body_check_key"]), "{v:#?}");
+}
+
+/// The codes the linter reports for a tool with this `body_check`.
+fn body_check_codes(body_check: &str) -> BTreeSet<&'static str> {
+    let y = METHODS.replace(
+        "connect_methods: [token] }",
+        &format!("connect_methods: [token], body_check: {body_check} }}"),
+    );
+    run(&y).iter().map(|x| x.code).collect()
+}
+
+fn listed(n: usize, f: impl Fn(usize) -> String) -> String {
+    (0..n).map(f).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn a_body_check_with_variants_length_pins_and_value_lists_is_valid() {
+    let codes = body_check_codes(
+        "{ entry_keys: { data: [refId] }, entry_at: { data: [ { at: 0, key: refId, values: [A, B] } ] }, \
+         one_of: [ { entry_len: { data: [ { at: 0, member: model/metrics, len: 1 } ] } }, \
+         { entry_max_len: { data: [ { at: 0, member: model/query, max: 200 } ] }, \
+           entry_member: { data: [ { at: 0, member: model, keys: [query], value: { key: query, values: [a, b] } } ] }, \
+           entry_at: { data: [ { at: 0, key: refId, value: A } ] } } ] }",
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn a_body_check_variant_that_nests_variants_is_refused_at_load() {
+    assert_eq!(
+        body_check_codes("{ one_of: [ { one_of: [ { refuse_keys: [record] } ] } ] }"),
+        BTreeSet::from(["body_check_one_of"])
+    );
+}
+
+#[test]
+fn the_new_body_check_limits_are_enforced() {
+    let variants = |n| listed(n, |i| format!("{{ refuse_keys: [k{i}] }}"));
+    assert!(body_check_codes(&format!("{{ one_of: [{}] }}", variants(4))).is_empty());
+    let lens = |n| listed(n, |i| format!("{{ at: 0, member: model/k{i}, len: 1 }}"));
+    assert!(body_check_codes(&format!("{{ entry_len: {{ data: [{}] }} }}", lens(16))).is_empty());
+    let values = |n| listed(n, |i| format!("v{i}"));
+    let pin = |v: String| {
+        format!("{{ entry_at: {{ data: [ {{ at: 0, member: model, key: k, values: [{v}] }} ] }} }}")
+    };
+    assert!(body_check_codes(&pin(values(8))).is_empty());
+    let long = "x".repeat(80);
+    let member_pin = |v: &str| {
+        format!(
+            "{{ entry_member: {{ data: [ {{ at: 0, member: model, keys: [k], value: {v} }} ] }} }}"
+        )
+    };
+    let max = |m: u32| {
+        format!("{{ entry_max_len: {{ data: [ {{ at: 0, member: model/k, max: {m} }} ] }} }}")
+    };
+    // No longer than an approval card shows a value.
+    let shown = u32::try_from(aurora_core::limits::SUMMARY_VALUE_MAX).unwrap();
+    assert!(body_check_codes(&max(shown)).is_empty());
+    for (bc, code) in [
+        (
+            format!("{{ one_of: [{}] }}", variants(5)),
+            "body_check_one_of",
+        ),
+        // A variant that checks nothing would pass every body.
+        ("{ one_of: [ {} ] }".to_owned(), "body_check_one_of"),
+        // A variant is held to the same limits as the base.
+        (
+            "{ one_of: [ { refuse_keys: [bad-key] } ] }".to_owned(),
+            "body_check_key",
+        ),
+        (
+            format!("{{ entry_len: {{ data: [{}] }} }}", lens(17)),
+            "body_check_entry_len",
+        ),
+        // Over all keys together.
+        (
+            format!(
+                "{{ entry_len: {{ data: [{}], more: [{}] }} }}",
+                lens(9),
+                lens(8)
+            ),
+            "body_check_entry_len",
+        ),
+        (
+            "{ entry_len: { data: [ { at: 0, member: model/m, len: 0 } ] } }".to_owned(),
+            "body_check_entry_len",
+        ),
+        (
+            "{ entry_len: { data: [ { at: 65, member: model/m, len: 1 } ] } }".to_owned(),
+            "body_check_entry_len",
+        ),
+        (
+            "{ entry_len: { data: [] } }".to_owned(),
+            "body_check_entry_len",
+        ),
+        (
+            "{ entry_len: { data: [ { at: 0, member: \"model/bad name\", len: 1 } ] } }".to_owned(),
+            "body_check_key",
+        ),
+        (
+            format!(
+                "{{ entry_greater: {{ data: [{}] }} }}",
+                listed(17, |i| format!(
+                    "{{ at: 0, member: m{i}, key: from, than: to }}"
+                ))
+            ),
+            "body_check_entry_greater",
+        ),
+        (
+            "{ entry_greater: { data: [ { at: 65, member: m, key: from, than: to } ] } }"
+                .to_owned(),
+            "body_check_entry_greater",
+        ),
+        (
+            "{ entry_greater: { data: [ { at: 0, member: m, key: from, than: from } ] } }"
+                .to_owned(),
+            "body_check_entry_greater",
+        ),
+        (
+            "{ entry_greater: { data: [] } }".to_owned(),
+            "body_check_entry_greater",
+        ),
+        (
+            "{ entry_greater: { data: [ { at: 0, member: m, key: bad-key, than: to } ] } }"
+                .to_owned(),
+            "body_check_key",
+        ),
+        (
+            "{ entry_greater: { data: [ { at: 0, member: \"bad name\", key: from, than: to } ] } }"
+                .to_owned(),
+            "body_check_key",
+        ),
+        (max(0), "body_check_entry_max_len"),
+        (max(shown + 1), "body_check_entry_max_len"),
+        (
+            format!(
+                "{{ entry_max_len: {{ data: [{}] }} }}",
+                listed(17, |i| format!("{{ at: 0, member: model/k{i}, max: 5 }}"))
+            ),
+            "body_check_entry_max_len",
+        ),
+        (
+            "{ entry_max_len: { data: [ { at: 65, member: model/k, max: 5 } ] } }".to_owned(),
+            "body_check_entry_max_len",
+        ),
+        (
+            "{ entry_max_len: { data: [ { at: 0, member: \"model/bad name\", max: 5 } ] } }"
+                .to_owned(),
+            "body_check_key",
+        ),
+        (pin(values(9)), "body_check_entry_at"),
+        (pin(String::new()), "body_check_entry_at"),
+        (pin(long.clone()), "body_check_entry_at"),
+        (pin("{ a: 1 }".to_owned()), "body_check_entry_at"),
+        // Exactly one of `value` and `values`.
+        (
+            "{ entry_at: { data: [ { at: 0, member: model, key: k } ] } }".to_owned(),
+            "body_check_entry_at",
+        ),
+        (
+            "{ entry_at: { data: [ { at: 0, member: model, key: k, value: a, values: [b] } ] } }"
+                .to_owned(),
+            "body_check_entry_at",
+        ),
+        (member_pin("{ key: k }"), "body_check_entry_member"),
+        (
+            member_pin("{ key: k, value: a, values: [b] }"),
+            "body_check_entry_member",
+        ),
+        (
+            member_pin(&format!("{{ key: k, values: [{}] }}", values(9))),
+            "body_check_entry_member",
+        ),
+        (
+            member_pin(&format!("{{ key: k, values: [{long}] }}")),
+            "body_check_entry_member",
+        ),
+    ] {
+        assert_eq!(body_check_codes(&bc), BTreeSet::from([code]), "{bc}");
+    }
+}
+
 #[test]
 fn invalid_fixtures_yield_expected_code() {
     let table: &[(&str, &str)] = &[
@@ -134,6 +379,23 @@ apps:
         items:
           - { id: list_user, name: List user, host: api.example.com, path: /user, methods: [GET], connect_methods: [token] }
 "#;
+
+/// A card keeps one slot for the Warning it may put first: a template declaring as many
+/// rows as a card holds would lose its last one to it.
+#[test]
+fn an_approval_declares_one_row_fewer_than_a_card_holds() {
+    let max = aurora_core::limits::SUMMARY_FIELDS_MAX as usize;
+    let declaring = |n: usize| {
+        let rows = (0..n)
+            .map(|i| format!("          - {{ label: L{i}, source: path, segment: 1 }}\n"))
+            .collect::<String>();
+        codes(&format!(
+            "{METHODS}    approvals:\n      list_user:\n        title: list\n        fields:\n{rows}"
+        ))
+    };
+    assert_eq!(declaring(max - 1), BTreeSet::new());
+    assert_eq!(declaring(max), BTreeSet::from(["summary_too_many_fields"]));
+}
 
 fn codes(yaml: &str) -> BTreeSet<&'static str> {
     run(yaml).iter().map(|x| x.code).collect()
@@ -426,6 +688,165 @@ fn connect_method_rules_reject_each_invalid_case() {
             "a read tool with approval: ask",
             METHODS.replace("connect_methods: [token] }", "connect_methods: [token], approval: ask }"),
             "tool_approval_read",
+        ),
+        // A `body_check` key name is what the refusal message quotes: an identifier only.
+        (
+            "a body_check key that is not an identifier",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { refuse_keys: [bad-key] } }",
+            ),
+            "body_check_key",
+        ),
+        (
+            "a body_check with more than eight refuse keys",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                &format!(
+                    "connect_methods: [token], body_check: {{ refuse_keys: [{}] }} }}",
+                    (0..9).map(|i| format!("k{i}")).collect::<Vec<_>>().join(", ")
+                ),
+            ),
+            "body_check_refuse_keys",
+        ),
+        (
+            "a body_check exact_len of zero",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { exact_len: { data: 0 } } }",
+            ),
+            "body_check_exact_len",
+        ),
+        // An `entry_member` path is quoted in the refusal message: identifiers and indexes only.
+        (
+            "an entry_member path that is not identifiers or indexes",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_member: { data: [ { at: 0, member: \"model/bad name\", keys: [expr] } ] } } }",
+            ),
+            "body_check_key",
+        ),
+        (
+            "an entry_member with more than eight members",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                &format!(
+                    "connect_methods: [token], body_check: {{ entry_member: {{ data: [{}] }} }} }}",
+                    (0..9)
+                        .map(|i| format!("{{ at: {i}, member: model, keys: [expr] }}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+            "body_check_entry_member",
+        ),
+        (
+            "an entry_member that allows no key",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_member: { data: [ { at: 0, member: model, keys: [] } ] } } }",
+            ),
+            "body_check_entry_member",
+        ),
+        (
+            "an entry_member value that is an object",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_member: { data: [ { at: 0, member: model, keys: [type], value: { key: type, value: { a: 1 } } } ] } } }",
+            ),
+            "body_check_entry_member",
+        ),
+        // An `entry_value` rule forces a key onto every entry from `from` on: the key must be
+        // one `entry_keys` lists, or the two rules contradict each other.
+        (
+            "an entry_value key that entry_keys does not list",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_keys: { data: [refId] }, entry_value: { data: { from: 1, key: datasourceUid, value: __expr__ } } } }",
+            ),
+            "body_check_entry_value",
+        ),
+        // An `entry_at` pin forces a key onto exactly one entry: on the entry itself the key
+        // must be one `entry_keys` lists, or the two rules contradict each other.
+        (
+            "an entry_at key that entry_keys does not list",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_keys: { data: [refId] }, entry_at: { data: [ { at: 0, key: datasourceUid, value: __expr__ } ] } } }",
+            ),
+            "body_check_entry_at",
+        ),
+        // An `entry_at` member path is quoted in the refusal message: identifiers and
+        // indexes only, like an `entry_member` path.
+        (
+            "an entry_at member path that is not identifiers or indexes",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_at: { data: [ { at: 1, member: \"model/bad name\", key: expr, value: A } ] } } }",
+            ),
+            "body_check_key",
+        ),
+        (
+            "an entry_at beyond entry 64",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_at: { data: [ { at: 65, key: refId, value: A } ] } } }",
+            ),
+            "body_check_entry_at",
+        ),
+        (
+            "an entry_at value that is an object",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { entry_at: { data: [ { at: 0, key: refId, value: { a: 1 } } ] } } }",
+            ),
+            "body_check_entry_at",
+        ),
+        // A `value` pin is a scalar the body carries exactly, named by an identifier.
+        (
+            "a body_check value that is an object",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { value: { condition: { a: 1 } } } }",
+            ),
+            "body_check_value",
+        ),
+        (
+            "a body_check value key that is not an identifier",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], body_check: { value: { bad-key: C } } }",
+            ),
+            "body_check_key",
+        ),
+        // (lane review 2026-11-25) A `project` selects named fields of every answer item:
+        // plain `$`-paths only, at most 8.
+        (
+            "a project with a wildcard path",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], project: [\"$.a[*].b\"] }",
+            ),
+            "tool_project",
+        ),
+        (
+            "a project with an empty path list",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                "connect_methods: [token], project: [] }",
+            ),
+            "tool_project",
+        ),
+        (
+            "a project with more than eight paths",
+            METHODS.replace(
+                "connect_methods: [token] }",
+                &format!(
+                    "connect_methods: [token], project: [{}] }}",
+                    (0..9).map(|i| format!("\"$.k{i}\"")).collect::<Vec<_>>().join(", ")
+                ),
+            ),
+            "tool_project",
         ),
         // (P5-POLISH-3, C-1031) The package text for people has limits.
         (

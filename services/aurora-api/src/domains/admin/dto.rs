@@ -115,6 +115,12 @@ pub enum AttentionKind {
     ChatPlatformRequest,
     /// (C-1080) People asked for an AI key (organization level).
     AiKeyRequest,
+    /// (C-1080) A skill library has updates to the organization's own skills that the caller can
+    /// decide (organization level).
+    LibraryUpdate,
+    /// (C-1080) An account of the organization itself that is failing or must sign in again, for
+    /// the people who can fix it (organization level).
+    OrgAccountBroken,
     /// (C-1080) A pending gateway or action approval the caller may decide (workspace level).
     Approval,
     /// (C-1080) An agent asked for an app or a website's token (workspace level).
@@ -126,6 +132,14 @@ pub enum AttentionKind {
     AgentCannotAnswer,
     /// (C-1080) The caller's own waiting request (`own: true`, never counted).
     MyRequest,
+    /// (FIX-251, D-488(a)) A new agent template version is offered for the workspace's agents;
+    /// shown to the people who can apply the update.
+    TemplateUpdate,
+    /// (P6-PINGS, D-519(f), C-1187) A pasted token that backs a chat presence and is not renewed
+    /// automatically expires within 14 days (workspace level).
+    AccountExpiring,
+    /// (C-1187) The same for an organization's account (organization level).
+    OrgAccountExpiring,
 }
 
 impl AttentionKind {
@@ -136,8 +150,12 @@ impl AttentionKind {
             Self::ConnectorDown
                 | Self::OwnerlessOrg
                 | Self::BrokenAccount
+                | Self::OrgAccountBroken
                 | Self::AgentCannotAnswer
                 | Self::MyRequest
+                | Self::TemplateUpdate
+                | Self::AccountExpiring
+                | Self::OrgAccountExpiring
         )
     }
 }

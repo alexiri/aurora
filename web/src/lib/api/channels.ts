@@ -48,9 +48,27 @@ export function useIntegrations(orgId: string | undefined) {
   });
 }
 
+/** The create response also carries the server's webhook, once (C-1190); `null` when the platform has none. */
+export type CreatedIntegration = S["CreatedChannelIntegration"];
+
 export function useCreateIntegration(orgId: string) {
-  return useInvalidatingMutation((body: S["CreateIntegrationRequest"]) =>
-    unwrap(api.POST("/v1/orgs/{org}/channel-integrations", { params: { path: { org: orgId } }, body })), channelKeys.integrations(orgId));
+  const qc = useQueryClient();
+  return useMutation({
+    // The response holds a one-time webhook secret: it must not stay in the mutation cache.
+    gcTime: 0,
+    mutationFn: (body: S["CreateIntegrationRequest"]): Promise<CreatedIntegration> =>
+      unwrap(api.POST("/v1/orgs/{org}/channel-integrations", { params: { path: { org: orgId } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: channelKeys.integrations(orgId) }),
+  });
+}
+
+/** (C-1190) A new webhook secret; the old one stops working. The answer is the only read of the new one. */
+export function useRegenerateDoorbell() {
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/channel-integrations/{id}/doorbell-secret", { params: { path: { id } } })),
+  });
 }
 
 /** Check credentials and list the choices a field takes from the platform (C-711); stores nothing. */
@@ -98,25 +116,38 @@ export function useDeleteUserLink(integration: string) {
   return useInvalidatingMutation((id: string) => unwrap(api.DELETE("/v1/user-links/{id}", { params: { path: { id } } })), channelKeys.userLinks(integration));
 }
 
-export function usePresences(agent: string) {
+export function usePresences(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.presences(agent),
+    enabled,
     queryFn: () => unwrap(api.GET("/v1/agents/{agent}/presences", { params: { path: { agent } } })),
     retry: retryUnlessClientError,
   });
 }
 
-export function usePresenceOptions(agent: string) {
+export function usePresenceOptions(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.presenceOptions(agent),
+    enabled,
     queryFn: () => unwrap(api.GET("/v1/agents/{agent}/presence-options", { params: { path: { agent } } })),
     retry: retryUnlessClientError,
   });
 }
 
+/** The chat attach. A dedicated bot's form sends its credentials in `fields`, so nothing is kept in the cache. */
 export function useAttachPresence(agent: string) {
-  return useInvalidatingMutation((body: S["AttachPresenceRequest"]) =>
-    unwrap(api.POST("/v1/agents/{agent}/presences", { params: { path: { agent } }, body })), channelKeys.presences(agent), channelKeys.presenceOptions(agent));
+  const qc = useQueryClient();
+  return useMutation({
+    // With the caller's `reset()` after success, the request (and its credentials) leaves the mutation cache at once.
+    gcTime: 0,
+    mutationFn: (body: S["AttachPresenceRequest"]) =>
+      unwrap(api.POST("/v1/agents/{agent}/presences", { params: { path: { agent } }, body })),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }),
+        qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
+      ]),
+  });
 }
 
 export function useReattachPresence(agent: string) {
@@ -130,6 +161,35 @@ export function useReattachPresence(agent: string) {
         }),
       ),
     onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }), qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) })]),
+  });
+}
+
+/**
+ * The two calls that carry a pasted token (C-1185). They are plain requests, not mutations, so the token is never held
+ * in the query client's mutation cache; the caller keeps it in its own state only.
+ */
+export const probePresence = (agent: string, body: S["ProbePresenceRequest"]) =>
+  unwrap(api.POST("/v1/agents/{agent}/presences:probe", { params: { path: { agent } }, body }));
+
+export const attachTrackerPresence = (agent: string, body: S["AttachPresenceRequest"]) =>
+  unwrap(api.POST("/v1/agents/{agent}/presences", { params: { path: { agent } }, body }));
+
+/** (C-1185) Change a presence's non-secret settings (a Jira agent's projects). */
+export function usePatchPresence(agent: string) {
+  return useInvalidatingMutation(
+    ({ id, setup }: { id: string; setup: Record<string, unknown> }) =>
+      unwrap(api.PATCH("/v1/presences/{id}", { params: { path: { id } }, body: { setup: setup as never } })),
+    channelKeys.presences(agent),
+  );
+}
+
+/** One app connection, for an agent's tracker row (its app and the state of its token). */
+export function useConnection(id: string | undefined) {
+  return useQuery({
+    queryKey: ["connections", "one", id ?? ""] as const,
+    queryFn: () => unwrap(api.GET("/v1/connections/{id}", { params: { path: { id: id! } } })),
+    enabled: !!id,
+    retry: false,
   });
 }
 

@@ -3,7 +3,7 @@
  * ASCII slug of at most 64 characters (`MEMORY_KEY_RE`), taken from the title when there is one, else from the first
  * words of the text, and made unique against the agent's keys by a numeric suffix ("bobs-tea", "bobs-tea-2").
  */
-import { MEMORY_KEY_MAX } from "@/lib/api/memory";
+import { MEMORY_KEY_MAX, MEMORY_KEY_RE } from "@/lib/api/memory";
 
 /** How many words of the text name a memory that has no title. */
 const FIRST_WORDS = 6;
@@ -60,24 +60,65 @@ export function newMemoryKey(title: string, content: string, taken: Iterable<str
   }
 }
 
-/** The name a memory goes by in lists: its title, else the first line of the text, 60 characters. */
+/** How much of one line is reduced to plain text: far more than a name shows, and a bound on the work. */
+const NAME_LINE_MAX = 400;
+
+/**
+ * One line of Markdown as plain text, as search snippets are: no heading, quote, list or task-list marks, no emphasis or
+ * code marks, a link or picture by its text. What stands inside code, escaped marks, underscores inside a word and marks
+ * that pair with nothing stay. Empty when the line is only marks (a code fence, a rule, a table's rule).
+ */
+function plainLine(line: string): string {
+  let s = line.replace(/\0/g, "").slice(0, NAME_LINE_MAX).trim();
+  if (/^(```|~~~)/.test(s) || /^[-*_=|:\s]+$/.test(s)) return "";
+  // Block marks, however they are nested ("> - ## Rota"). A task box counts only after its list mark.
+  let before: string;
+  do {
+    before = s;
+    s = s.replace(/^(?:>\s*|#{1,6}(?:\s+|$)|(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?(?:\s+|$))/, "");
+  } while (s !== before);
+  // Code and escaped characters are set aside, so the rules below leave them alone.
+  const kept: string[] = [];
+  const keep = (text: string) => `\0${kept.push(text) - 1}\0`;
+  s = s
+    .replace(/(`+)(.+?)\1(?!`)/g, (_m, _ticks, code: string) => keep(code.trim()))
+    .replace(/\\([!-/:-@[-`{-~])/g, (_m, ch: string) => keep(ch))
+    .replace(/!?\[([^\]]*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])/g, "$1")
+    .replace(/<((?:https?:\/\/|mailto:)[^\s>]+)>/g, (_m, url: string) => keep(url));
+  do {
+    before = s;
+    s = s
+      .replace(/(\*{1,3}|~~)(?=[^\s*~])(.*?[^\s*~])\1/g, "$2")
+      .replace(/(?<![\p{L}\p{N}_])(_{1,3})(?=[^\s_])(.*?[^\s_])\1(?![\p{L}\p{N}_])/gu, "$2");
+  } while (s !== before);
+  return s.replace(/\0(\d+)\0/g, (_m, i: string) => kept[Number(i)] ?? "").trim();
+}
+
+/** The name a memory goes by in lists: its title, else the first line of the text as plain text, 60 characters. */
 export function memoryName(m: { title?: string | null; content?: string | null; index_line?: string | null }): string {
   const t = m.title?.trim();
   if (t) return cut(t, 60);
-  const first = (m.content ?? "").split("\n").find((l) => l.trim() !== "");
-  if (first) return cut(first.replace(/^#+\s*/, "").trim(), 60);
+  for (const line of (m.content ?? "").split("\n")) {
+    const plain = plainLine(line);
+    if (plain) return cut(plain, 60);
+  }
   return cut((m.index_line ?? "").trim() || "Untitled", 60);
 }
 
-/** A one-line preview for a list: the description, else the text after the first line when a title leads, else the text. */
-export function memoryPreview(m: { title?: string | null; description?: string | null; content?: string | null }): string {
-  const d = m.description?.trim();
-  if (d) return cut(d.split("\n")[0]!, 90);
-  const lines = (m.content ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-  const line = m.title?.trim() ? lines[0] : (lines[1] ?? "");
-  return cut((line ?? "").replace(/^#+\s*/, ""), 90);
+/** Keys the server keeps for itself. */
+const RESERVED_KEYS = ["index", "search"];
+
+/**
+ * What is wrong with a key the person typed, else null: the server's rule (lowercase letters and digits joined by single
+ * dashes, at most 64 characters, not a reserved word), said before the request. The server stays authoritative.
+ */
+export function keyProblem(key: string): string | null {
+  if (!key) return "Give the memory a key.";
+  if (key.length > MEMORY_KEY_MAX || !MEMORY_KEY_RE.test(key)) return `Use lowercase words joined by dashes, at most ${MEMORY_KEY_MAX} characters.`;
+  if (RESERVED_KEYS.includes(key)) return `“${key}” is reserved. Choose another key.`;
+  return null;
 }
 
-function cut(s: string, max: number): string {
+export function cut(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
 }

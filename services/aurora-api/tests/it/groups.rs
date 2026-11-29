@@ -604,7 +604,8 @@ async fn group_access_is_effective_on_the_next_request_and_for_keys() {
         s, 200,
         "the key owner's group change reaches the key's next request"
     );
-    // a member (not an owner) of the workspace through the group cannot manage it
+    // a member (not an owner) of the workspace through the group cannot manage it — the people
+    // routes are administer routes (FIX-234, C-1160), so a plain member finds nothing there
     let (s, v) = f
         .call(
             &f.plain,
@@ -613,7 +614,7 @@ async fn group_access_is_effective_on_the_next_request_and_for_keys() {
             None,
         )
         .await;
-    assert_eq!((s, code(&v)), (403, "forbidden"));
+    assert_eq!((s, code(&v)), (404, "not_found"));
     // raise the group to owner: can_own through the group
     assert_eq!(f.bind(g, "owner").await.0, 200);
     let (s, _) = f
@@ -654,7 +655,8 @@ async fn org_role_mapping_and_effective_role_in_me() {
     let f = fx().await;
     let g = f.create("admins", json!({"org_role": "admin"})).await;
     assert_eq!(f.add(g, f.plain.id).await.0, 200);
-    // an effective admin may manage groups and owns every workspace
+    // an effective admin may manage groups and administers every workspace (D-477: no
+    // workspace right — the workspace GET is on the administer list)
     assert_eq!(f.ws_status(&f.plain).await, 200);
     let (s, _) = f
         .call(
@@ -740,12 +742,18 @@ async fn workspace_access_expand_groups_and_derived_members() {
         kinds.contains(&"direct".to_owned()) && kinds.contains(&"group".to_owned()),
         "{kinds:?}"
     );
-    assert!(by(f.owner.id).is_some_and(|d| d["sources"][0]["kind"] == "org_role"));
+    // (FIX-234, D-477) The org owner without a binding is not a derived member: an org role
+    // grants no workspace right and there are no `org_role` sources any more.
+    assert!(
+        by(f.owner.id).is_none(),
+        "the org role is no membership source"
+    );
     assert!(
         by(f.wsowner.id).is_none(),
         "direct-only people are not derived members"
     );
-    // a plain member of the workspace cannot read it
+    // a plain member of the workspace cannot read it — the people routes are administer routes
+    // (FIX-234, C-1160), so a plain member finds nothing there
     let (s, _) = f
         .call(
             &f.member,
@@ -754,7 +762,7 @@ async fn workspace_access_expand_groups_and_derived_members() {
             None,
         )
         .await;
-    assert_eq!(s, 403);
+    assert_eq!(s, 404);
     // unbind is idempotent
     let (s, _) = f
         .call(
@@ -1374,7 +1382,7 @@ async fn group_only_workspace_access_counts_for_workspace_user_checks() {
 // ---------------------------------------------------------------- FIX-083
 
 #[tokio::test]
-async fn fix083_my_role_and_the_implicit_rows_follow_the_effective_roles() {
+async fn fix083_my_role_follows_the_effective_roles() {
     let f = fx().await;
     // A group-only workspace owner: `plain` has no direct binding.
     let owners = f.create("ws-owners", json!({})).await;
@@ -1417,7 +1425,8 @@ async fn fix083_my_role_and_the_implicit_rows_follow_the_effective_roles() {
         .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["my_role"], "admin", "{v}");
-    // The workspace access list carries the group-mapped admin as an implicit owner.
+    // (FIX-234) A group-mapped org admin reaches no workspace: only their direct `member`
+    // binding is listed, and the org role grants nothing on top of it.
     let (s, v) = f
         .call(
             &f.owner,
@@ -1432,10 +1441,10 @@ async fn fix083_my_role_and_the_implicit_rows_follow_the_effective_roles() {
         .unwrap()
         .iter()
         .find(|a| a["user_id"] == f.member.id.to_string())
-        .unwrap_or_else(|| panic!("group-mapped admin is listed: {v}"));
+        .unwrap_or_else(|| panic!("direct binding is listed: {v}"));
     assert_eq!(
         (row["role"].as_str(), row["implicit"].as_bool()),
-        (Some("owner"), Some(true))
+        (Some("member"), Some(false))
     );
 }
 

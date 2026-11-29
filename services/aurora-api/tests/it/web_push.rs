@@ -583,6 +583,110 @@ async fn org_slug(w: &W) -> String {
         .unwrap()
 }
 
+/// (FIX-244, D-486) A lifecycle notice's push opens a dashboard **path** (the service worker
+/// ignores anything else), a deleted organization's opens nothing but the home page, and the
+/// sentence travels only to a device that turned names on.
+#[tokio::test]
+async fn a_lifecycle_push_carries_a_dashboard_path_and_the_sentence_only_with_details() {
+    let w = world().await;
+    let actor = person(&w, "boss@x.io", "member").await;
+    let peer = person(&w, "peer@x.io", "member").await;
+    for id in [actor.id, peer.id] {
+        sqlx::query("UPDATE org_members SET role = 'owner' WHERE org_id = $1 AND user_id = $2")
+            .bind(w.f.org)
+            .bind(id)
+            .execute(w.h.pool())
+            .await
+            .unwrap();
+    }
+    register(&w, &peer, "/push/plain", false).await;
+    register(&w, &peer, "/push/detail", true).await;
+    let slug = org_slug(&w).await;
+    let lifecycle = |w: &W| -> Vec<(String, Value)> {
+        w.mock
+            .received()
+            .iter()
+            .map(|r| (r.path.clone(), r.json().unwrap()))
+            .filter(|(_, v)| v["type"] == "org_lifecycle")
+            .collect()
+    };
+
+    let (s, _, v) = call(
+        &w,
+        &actor,
+        Method::POST,
+        &format!("/v1/orgs/{}/freeze", w.f.org),
+        Some(json!({"reason": "incident 42"})),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    w.h.state.notices.idle().await;
+    let frozen = lifecycle(&w);
+    assert_eq!(frozen.len(), 2, "one push per device: {frozen:?}");
+    for (device, p) in &frozen {
+        assert_eq!(p["url"], format!("/o/{slug}"), "{p}");
+        assert_eq!(p.get("title").is_some(), device == "/push/detail", "{p}");
+        assert!(!p.to_string().contains('@'), "{p}");
+    }
+
+    let (s, _, v) = call(
+        &w,
+        &actor,
+        Method::DELETE,
+        &format!("/v1/orgs/{}", w.f.org),
+        Some(json!({"confirm": slug})),
+    )
+    .await;
+    assert_eq!(s, 204, "{v}");
+    w.h.state.notices.idle().await;
+    let all = lifecycle(&w);
+    assert_eq!(all.len(), 4, "{all:?}");
+    assert!(all[2..].iter().all(|(_, p)| p["url"] == "/"), "{all:?}");
+}
+
+/// (FIX-234, C-1161) A self-grant notice's push opens the workspace's People page as a dashboard
+/// **path**; the e-mail carries the same path behind the external URL.
+#[tokio::test]
+async fn a_self_grant_push_carries_the_people_pages_path() {
+    let w = world().await;
+    let owner = person(&w, "owner@x.io", "owner").await;
+    let admin = w.h.user("adm@x.io", false).await;
+    w.h.member(w.f.org, admin, "admin", "active").await;
+    let (session, tok) = w.h.good_session(admin).await;
+    let admin = P {
+        id: admin,
+        cookie: cookie(&tok),
+        session,
+    };
+    register(&w, &owner, "/push/plain", false).await;
+
+    let (s, _, v) = call(
+        &w,
+        &admin,
+        Method::PUT,
+        &format!("/v1/workspaces/{}/access/{}", w.f.ws, admin.id),
+        Some(json!({"role": "member"})),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+
+    let got = w.mock.wait_for(1, Duration::from_secs(5)).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    let p = got[0].json().unwrap();
+    let slug: String = sqlx::query_scalar("SELECT slug FROM workspaces WHERE id = $1")
+        .bind(w.f.ws)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    let target = format!("/o/{}/w/{slug}/people", org_slug(&w).await);
+    assert_eq!(p["type"], "self_grant", "{p}");
+    assert_eq!(p["url"], target, "{p}");
+    let mail = w.h.mail.sent();
+    let m = mail.iter().find(|m| m.to == "owner@x.io").unwrap();
+    let base = w.h.state.config.external_url.trim_end_matches('/');
+    assert_eq!(m.link, format!("{base}{target}"), "{m:?}");
+}
+
 #[tokio::test]
 async fn delivery_follows_the_decider_the_watcher_and_the_session_at_send_time() {
     let w = world().await;
@@ -1074,4 +1178,131 @@ async fn an_unreadable_operator_key_refuses_start_naming_the_variable() {
         .err()
         .expect("unset");
     assert!(err.contains("AURORA_NO_SUCH_VARIABLE"), "{err}");
+}
+
+// ---------------------------------------------------------------- FIX-252: the requester
+
+/// A pending gateway approval raised in a peer task conversation that `requester` asked for.
+pub(crate) async fn peer_approval(w: &W, requester: Uuid) -> Uuid {
+    let p = w.h.pool();
+    let from = crate::approvals::agent(&w.h, w.f.org, w.f.ws, "delegator").await;
+    let (a, b) = if from < w.f.agent {
+        (from, w.f.agent)
+    } else {
+        (w.f.agent, from)
+    };
+    let link = Uuid::now_v7();
+    sqlx::query("INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b) VALUES ($1,$2,$3,'allow','allow')")
+        .bind(link).bind(a).bind(b).execute(p).await.unwrap();
+    let origin = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
+         VALUES ($1,$2,$3,'api',$1::text, now())",
+    )
+    .bind(origin).bind(from).bind(w.f.ws).execute(p).await.unwrap();
+    let task = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
+         VALUES ($1,$2,$3,'peer',$1::text, now())",
+    )
+    .bind(task).bind(w.f.agent).bind(w.f.ws).execute(p).await.unwrap();
+    sqlx::query(
+        "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
+            origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(link)
+    .bind(from)
+    .bind(w.f.agent)
+    .bind(requester)
+    .bind(origin)
+    .bind(task)
+    .execute(p)
+    .await
+    .unwrap();
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, gateway_instance_id, conversation_id,
+            method, host, path, summary, status, deadline)
+         VALUES ($1,$2,$3,$4,$5,$6,'POST','api.example.com','/x',
+            '{\"title\":\"Push to GitLab\",\"source\":\"generic\"}','pending', now() + interval '10 minutes')",
+    )
+    .bind(id).bind(w.f.org).bind(w.f.ws).bind(w.f.agent).bind(w.f.gw).bind(task)
+    .execute(p).await.unwrap();
+    id
+}
+
+/// (FIX-252) The person who asked for the task has their devices pushed about the approval wait
+/// once, though they are no decider of the workspace — and the next sweep does not repeat it.
+#[tokio::test]
+async fn the_requester_of_a_peer_task_is_pushed_about_the_wait_once() {
+    let w = world().await;
+    let req = person(&w, "req@x.io", "member").await;
+    register(&w, &req, "/p1", true).await;
+    let id = peer_approval(&w, req.id).await;
+    age(&w).await;
+    assert!(sweep(&w).await > 0);
+    let (stage, delivery): (String, String) = sqlx::query_as(
+        "SELECT stage, delivery FROM approval_push_claims WHERE approval_id = $1 AND user_id = $2",
+    )
+    .bind(id)
+    .bind(req.id)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!((stage.as_str(), delivery.as_str()), ("initial", "push"));
+    // Claimed: the next sweep adds nothing.
+    assert_eq!(sweep(&w).await, 0);
+}
+
+/// (FIX-252) The push claim is the shared `(approval, user, stage)` row: a requester who was
+/// already served as a decider is not pushed twice.
+#[tokio::test]
+async fn a_requester_served_as_a_decider_is_not_pushed_twice() {
+    let w = world().await;
+    let req = person(&w, "req@x.io", "owner").await;
+    register(&w, &req, "/p1", true).await;
+    let id = peer_approval(&w, req.id).await;
+    age(&w).await;
+    sqlx::query(
+        "INSERT INTO approval_push_claims (approval_id, user_id, stage, kind, delivery) \
+         VALUES ($1,$2,'initial','gateway','push')",
+    )
+    .bind(id)
+    .bind(req.id)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(sweep(&w).await, 0);
+}
+
+/// (FIX-252) The requester's push follows the deciders' rule: while they are watching live (a
+/// fresh watcher row of their own — possible only when they can decide there) nothing is
+/// pushed; once the watcher goes stale the push goes out after the same delay.
+#[tokio::test]
+async fn a_requester_watching_live_is_not_pushed() {
+    let w = world().await;
+    let req = person(&w, "req@x.io", "owner").await;
+    register(&w, &req, "/p1", true).await;
+    let id = peer_approval(&w, req.id).await;
+    sqlx::query("INSERT INTO approval_watchers (replica_id, user_id, workspace_id, last_seen_at) VALUES ($1,$2,$3,now())")
+        .bind(Uuid::now_v7()).bind(req.id).bind(w.f.ws).execute(w.h.pool()).await.unwrap();
+    age(&w).await;
+    assert_eq!(sweep(&w).await, 0);
+    // The watcher goes stale: the push is the fallback (one push — the shared claim).
+    sqlx::query("UPDATE approval_watchers SET last_seen_at = now() - interval '1 hour'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    assert!(sweep(&w).await > 0);
+    let (stage, delivery): (String, String) = sqlx::query_as(
+        "SELECT stage, delivery FROM approval_push_claims WHERE approval_id = $1 AND user_id = $2",
+    )
+    .bind(id)
+    .bind(req.id)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!((stage.as_str(), delivery.as_str()), ("initial", "push"));
 }

@@ -11,6 +11,7 @@ pub mod counters;
 mod error;
 pub mod grants;
 pub mod jobs;
+pub mod locks;
 pub mod repo;
 
 pub use api_error::conflict_code;

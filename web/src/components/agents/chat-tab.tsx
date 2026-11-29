@@ -12,6 +12,7 @@ import { errorDetail } from "@/lib/api/errors";
 import { useAgents, useOrg } from "@/lib/api/queries";
 import { useMessageSearch, type SearchItem } from "@/lib/api/search";
 import { extractFilters, queryOf, toSearchParams, type FilterChip } from "@/lib/chat/search-syntax";
+import type { WorkspaceAudience } from "@/lib/chat/audience";
 import { ChatThread } from "@/components/chat/chat-thread";
 import { ConversationList } from "@/components/chat/conversation-list";
 import type { AgentIdent } from "@/components/chat/types";
@@ -22,6 +23,7 @@ import { chatApi, useConversationById, useConversationFolders, useConversations,
 import { lifecycleError, refreshConversations } from "./conversation-actions";
 import { useRetention } from "@/lib/api/org";
 import { useVerb } from "@/lib/palette-verb";
+import { writeUrl } from "@/lib/url-state";
 import { conversationTitle, filterConversations, groupConversations, isOwnDirect, sortByActivity, type ListGroups } from "@/lib/chat/layout";
 
 import type { AgentPageId } from "./sections";
@@ -57,6 +59,13 @@ const serverSnapshot = (): string | null => null;
 
 function useSelectedConversation(): [string | null, (id: string | null, mode?: "push" | "replace", seq?: number) => void] {
   const selected = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  // A `<Link>` to another conversation of this page (the rail's "What <Agent> did") renders while the address bar still
+  // shows the old one, and no event follows: the store is read again once the router's address has changed, when the
+  // address bar has it too. (`useSearchParams()` is null outside the app router.)
+  const routerQuery = useSearchParams()?.toString() ?? null;
+  useEffect(() => {
+    window.dispatchEvent(new Event(URL_EVENT));
+  }, [routerQuery]);
   // `seq` makes it a permalink (`?c=&m=`, P5-CHAT-2): the thread jumps to that message and highlights it.
   const select = useCallback((id: string | null, mode: "push" | "replace" = "push", seq?: number) => {
     const url = new URL(window.location.href);
@@ -66,8 +75,7 @@ function useSelectedConversation(): [string | null, (id: string | null, mode?: "
     else url.searchParams.delete("m");
     const next = `${url.pathname}${url.search}${url.hash}`;
     if (next === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
-    if (mode === "push") window.history.pushState(window.history.state, "", next);
-    else window.history.replaceState(window.history.state, "", next);
+    writeUrl(next, mode);
     window.dispatchEvent(new Event(URL_EVENT));
   }, []);
   return [selected, select];
@@ -91,6 +99,10 @@ export function ChatTab({
   agent,
   agentKind = "hosted",
   isDefault = false,
+  audience = null,
+  myRole = null,
+  readerId = null,
+  emergency = false,
   terminalAvailable = false,
   sshAvailable = false,
   onNavigate,
@@ -105,6 +117,12 @@ export function ChatTab({
   /** The About part's kind badge. */
   agentKind?: string;
   isDefault?: boolean;
+  /** (FIX-235, D-479) The workspace's audience and the reader's own role/id, for the visibility line. */
+  audience?: WorkspaceAudience | null;
+  myRole?: string | null;
+  readerId?: string | null;
+  /** (FIX-236, C-1165) The caller reads through emergency access: every action in the panel is hidden. */
+  emergency?: boolean;
   /** The Terminal page is available (the Computer part offers it). */
   terminalAvailable?: boolean;
   /** (P4-SSH-2, C-795) The SSH page is available (the Computer part links to it). */
@@ -116,7 +134,8 @@ export function ChatTab({
   onStatusSheetOpenChange?: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const direct = useDirectConversation(agentId);
+  // (FIX-277) Opening the person's own chat creates it: an emergency reader has none, and picks one to read.
+  const direct = useDirectConversation(agentId, !emergency);
   const [archived, setArchived] = useState(false);
   // (chat-11) The phone's list is shown only after the person taps back.
   const [listShown, setListShown] = useState(false);
@@ -263,13 +282,13 @@ export function ChatTab({
   // (D-409) New chat: a fresh conversation, opened at once with the composer focused (an empty thread focuses it).
   const [newChatBusy, setNewChatBusy] = useState(false);
   const [newChatError, setNewChatError] = useState<string | null>(null);
-  const status = useAgentStatus({ wsId, agentId, canApprove, conversations: activeConvs });
+  const status = useAgentStatus({ wsId, agentId, canApprove, conversations: activeConvs, computer: !emergency });
   const waitingIds = useMemo(
     () => (canApprove ? new Set(status.needs.flatMap((n) => (n.conversationId ? [n.conversationId] : []))) : undefined),
     [canApprove, status.needs],
   );
 
-  if (direct.isPending) return <Loading />;
+  if (!emergency && direct.isPending) return <Loading />;
   if (direct.isError) return <ErrorState error={direct.error} onRetry={() => void direct.refetch()} />;
 
   const conv = convId
@@ -334,14 +353,15 @@ export function ChatTab({
           <ChevronRightIcon aria-hidden="true" width={16} height={16} />
         </button>
       ) : null}
-      <StatusSheet ctx={ctx} open={statusSheetOpen} onOpenChange={(o) => onStatusSheetOpenChange?.(o)} />
-      <NewChatVerb run={newChat} />
+      {/* (FIX-236) Emergency access: no status sheet and no rail — both carry actions (Stop, Open computer), and nothing may act. */}
+      {emergency ? null : <StatusSheet ctx={ctx} open={statusSheetOpen} onOpenChange={(o) => onStatusSheetOpenChange?.(o)} />}
+      {emergency ? null : <NewChatVerb run={newChat} />}
     <ChatPanel
       threadOpen={threadOpen}
       listWide={!!submitted}
       onKeyDown={panelKey}
       railExpanded={railExpanded}
-      rail={(overlay) => <StatusRail ctx={ctx} expanded={railExpanded} onExpandedChange={setRailExpanded} overlay={overlay} />}
+      rail={emergency ? undefined : (overlay) => <StatusRail ctx={ctx} expanded={railExpanded} onExpandedChange={setRailExpanded} overlay={overlay} />}
       list={
         <ConversationList
           className="flex-1"
@@ -352,9 +372,9 @@ export function ChatTab({
           selectedAutomationId={conv?.automation?.id ?? null}
           agentId={agentId}
           agentName={agent?.name}
-          onNewChat={newChat}
+          onNewChat={emergency ? undefined : newChat}
           newChatBusy={newChatBusy}
-          newChatError={newChatError}
+          newChatError={emergency ? null : newChatError}
           onGone={(id) => {
             if (id === convId) done();
           }}
@@ -420,6 +440,10 @@ export function ChatTab({
             ownDirect={ownDirect}
             archived={archived || !!conv?.archived_at}
             retentionDays={retention.data?.conversations_days ?? null}
+            audience={audience}
+            myRole={myRole}
+            readerId={readerId}
+            emergency={emergency}
             onGone={done}
             onBack={() => {
               setListShown(true);

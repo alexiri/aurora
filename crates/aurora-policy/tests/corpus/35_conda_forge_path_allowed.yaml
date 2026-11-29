@@ -1,0 +1,4 @@
+description: the allow-list entry of docs/15 for conda-forge admits its index shards and packages
+org: {uncredentialed_default: block, uncredentialed_allowlist: [{host: conda.anaconda.org, path: '/conda-forge/**'}]}
+facts: {host: conda.anaconda.org, port: 443, path: /conda-forge/noarch/repodata_shards.msgpack.zst, method: GET, identity: {agent_id: 00000000-0000-0000-0000-000000000001}}
+expect: {verdict: allow}

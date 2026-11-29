@@ -5,6 +5,7 @@
 use crate::domains::app_setup_requests::dto::RequestLevel;
 use crate::domains::apps::setup::SetupNeed;
 use aurora_core::sanitize;
+use aurora_db::repo::attention::ExpiringTokenRow;
 
 const NAME_MAX: usize = 80;
 
@@ -164,21 +165,63 @@ pub fn broken_text(
             "Agents can't use it until someone signs in again.",
         )
     } else {
-        (
-            format!("{n} stopped working"),
-            match last_error {
-                Some("unreachable") => "It could not be reached.",
-                Some("expired") => "The sign-in expired.",
-                Some("unexpected") => "It gave an unexpected answer.",
-                _ => "It no longer accepts the saved credentials.",
-            },
-        )
+        (format!("{n} stopped working"), failure_words(last_error))
     };
     let detail = match fixer {
         Some(role) => format!("{why} Ask {role}."),
         None => why.to_owned(),
     };
     (title, detail)
+}
+
+/// "Anthropic skills has an update to review" / "… has 3 updates to review".
+pub fn library_update_text(library: &str, updates: i64, org: &str) -> (String, String) {
+    let n = name(library);
+    let title = if updates == 1 {
+        format!("{n} has an update to review")
+    } else {
+        format!("{n} has {updates} updates to review")
+    };
+    (
+        title,
+        format!("Shared with every workspace in {}.", name(org)),
+    )
+}
+
+/// An organization account that stopped working, for an owner or admin (who can fix it).
+pub fn org_account_text(
+    account: &str,
+    org: &str,
+    sign_in_expired: bool,
+    last_error: Option<&str>,
+) -> (String, String) {
+    let who = format!("The {} account for {}", name(account), name(org));
+    let (title, why, until) = if sign_in_expired {
+        (
+            format!("{who} needs someone to sign in again"),
+            "The sign-in expired.",
+            "renewed",
+        )
+    } else {
+        (
+            format!("{who} stopped working"),
+            failure_words(last_error),
+            "fixed",
+        )
+    };
+    (
+        title,
+        format!("{why} Workspaces that use it stop until it is {until}."),
+    )
+}
+
+fn failure_words(last_error: Option<&str>) -> &'static str {
+    match last_error {
+        Some("unreachable") => "It could not be reached.",
+        Some("expired") => "The sign-in expired.",
+        Some("unexpected") => "It gave an unexpected answer.",
+        _ => "It no longer accepts the saved credentials.",
+    }
 }
 
 /// (C-1080 `agent_cannot_answer`, D-408) "Daneel can't answer: no AI key" and what fixes it. `reason` is
@@ -196,6 +239,35 @@ pub fn cannot_answer_text(agent: &str, reason: &str) -> (String, String) {
         format!("{} can't answer: {why}", name(agent)),
         fix.to_owned(),
     )
+}
+
+/// (P6-PINGS, C-1187) The title and detail of a tracker token that needs a person, for the
+/// attention item and its e-mail. Expiring: "The ops-bot token expires on 2026-12-12" and who
+/// stops answering where then. To be replaced now (a rotation that could not be stored): "The
+/// ops-bot token must be replaced", whatever its date.
+pub fn token_text(e: &ExpiringTokenRow) -> (String, String) {
+    let who = if e.agents > 1 {
+        format!("{} agents stop", e.agents)
+    } else {
+        format!("{} stops", name(&e.agent))
+    };
+    let (account, host) = (name(&e.name), name(&e.host));
+    match (e.replace_since, e.expires_at) {
+        (None, Some(expires)) => (
+            format!(
+                "The {account} token expires on {}",
+                expires.format("%Y-%m-%d")
+            ),
+            format!("{who} answering on {host} then. Paste a new token before it expires."),
+        ),
+        _ => (
+            format!("The {account} token must be replaced"),
+            format!(
+                "A new token couldn't be saved. {who} answering on {host} when its connector \
+                 restarts. Paste a new token now."
+            ),
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -8,14 +8,17 @@
 use super::auth::ConnectorCtx;
 use super::ops::{invalid, notify, require_active};
 use crate::app::AppState;
+use crate::domains::channels::addressed_reasons;
 use crate::http::json::Json;
 use aurora_core::ApiError;
 use aurora_db::DbError;
 use aurora_db::bus::Channel;
 use aurora_db::repo::channel_inbox as inbox;
+use aurora_db::repo::channel_integrations as integrations;
 use aurora_protocol::common::Validate;
 use aurora_protocol::connector::{
-    ErrorCode, EventsRequest, EventsResponse, MAX_EVENTS_PER_BATCH, RejectedEvent,
+    ErrorCode, EventKind, EventsRequest, EventsResponse, ItemAddressed, MAX_EVENTS_PER_BATCH,
+    RejectedEvent,
 };
 use axum::extract::State;
 use axum::routing::post;
@@ -26,6 +29,46 @@ use uuid::Uuid;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().route("/connector/events", post(events))
+}
+
+/// Why an `item.addressed` event is refused: `invalid` (not the shape, or an item that is not on
+/// the integration's server) or `unsupported_reason` (a reason the connector does not declare).
+fn addressed_problem(
+    payload: &serde_json::Value,
+    declared: &[String],
+    tenant_ref: Option<&str>,
+) -> Option<ErrorCode> {
+    let Ok(item) = serde_json::from_value::<ItemAddressed>(payload.clone()) else {
+        return Some(ErrorCode::Invalid);
+    };
+    if item.validate().is_err() {
+        return Some(ErrorCode::Invalid);
+    }
+    if !declared.iter().any(|d| d == item.reason.as_str()) {
+        return Some(ErrorCode::from_wire("unsupported_reason").unwrap_or(ErrorCode::Invalid));
+    }
+    if !tenant_ref.is_some_and(|t| on_server(&item.item.url, t)) {
+        return Some(ErrorCode::Invalid);
+    }
+    None
+}
+
+/// Whether `url` is an `https` address under `server`: the same host and port, no credentials, and
+/// below the server's base path.
+fn on_server(url: &str, server: &str) -> bool {
+    let (Ok(u), Ok(s)) = (reqwest::Url::parse(url), reqwest::Url::parse(server)) else {
+        return false;
+    };
+    let base = s.path().trim_end_matches('/');
+    u.scheme() == "https"
+        && s.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.host_str() == s.host_str()
+        && u.port_or_known_default() == s.port_or_known_default()
+        && u.path()
+            .strip_prefix(base)
+            .is_some_and(|r| r.starts_with('/'))
 }
 
 async fn events(
@@ -71,6 +114,20 @@ async fn events(
                 continue;
             }
             Some(_) => {}
+        }
+        // (C-1180) A tag must be one the approved manifest declares, about an item of the
+        // integration's own server.
+        if e.kind == EventKind::ItemAddressed {
+            let reasons = addressed_reasons(
+                crate::domains::connectors::effective_manifest(&c.connector).as_ref(),
+            );
+            let tenant = integrations::get(&mut *tx, e.integration_id)
+                .await?
+                .map(|i| i.tenant_ref);
+            if let Some(code) = addressed_problem(&e.payload, &reasons, tenant.as_deref()) {
+                out.rejected.push(reject(code));
+                continue;
+            }
         }
         // C-326: `api:` is reserved for `Idempotency-Key` values stored in `turns.source_event_id`.
         if e.event_id.starts_with("api:") {

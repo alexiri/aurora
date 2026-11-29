@@ -221,6 +221,11 @@ pub struct Account {
     /// (C-1065) An AI key only: whether it works (omitted on other kinds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification: Option<Verification>,
+    /// (P6-PINGS, C-1187) An app account only: the expiry and renewal of a token that backs a
+    /// chat presence; null otherwise.
+    pub token: Option<crate::domains::connections::dto::ConnectionToken>,
+    /// (C-1185) The chat presences that use this account.
+    pub backs_presences: Vec<crate::domains::connections::dto::BackedPresence>,
 }
 
 /// (C-943) What Test found.

@@ -39,6 +39,8 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     // (P4-011B-3, C-833) the instance's Web Push signing key rotated (CLI)
     "push.vapid_rotate",
     "connection.create",
+    // (P6-PINGS, C-1186) A connector writes back the rotated token of a presence's connection.
+    "connection.credential_rotate",
     "connection.delete",
     "connection.disable",
     "connection.enable",
@@ -147,6 +149,9 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "skill.library.detach",
     "skill.library.update_apply",
     "skill.library.update_reject",
+    // (P5-SKILLS-1, D-499) an inherited skill turned off or back on for one agent
+    "skill.agent_off",
+    "skill.agent_on",
     "skill_library.create",
     "skill_library.delete",
     "skill_library.update",
@@ -157,6 +162,15 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "org.unfreeze",
     "workspace.freeze",
     "workspace.unfreeze",
+    // (FIX-236, D-478(d), C-1164, SEC-154) emergency read access: opening it, ending it early
+    // and its expiry are security-critical; every conversation read through it writes
+    // `conversation.emergency_view` atomically (a failed write refuses the read, C-1165), and
+    // every other read of workspace content `workspace.emergency_read` (FIX-262, D-502).
+    "conversation.emergency_view",
+    "workspace.emergency_read",
+    "workspace.emergency_access.end",
+    "workspace.emergency_access.expire",
+    "workspace.emergency_access.open",
     // Port previews (P4-PRV-1, D-144, D-145, SEC-80): share lifecycle and the org switch
     "org.previews.update",
     "preview.share.create",
@@ -177,7 +191,11 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "channel_integration.autolink_enable",
     "channel_integration.create",
     "channel_integration.delete",
+    "channel_integration.doorbell_rotate",
     "channel_integration.update",
+    // (P6-PINGS, C-1183) The SSO-username auto-link switch.
+    "channel_integration.username_autolink_disable",
+    "channel_integration.username_autolink_enable",
     "user_link.create",
     "user_link.delete",
     // Instance settings (phase 5, SET-1, D-236, C-777, SEC-90): a dashboard/API write, an import,

@@ -64,7 +64,9 @@ External identities linked to a user (OIDC).
 | provider_id | text not null | OIDC provider id from config |
 | subject | text not null | `sub` claim |
 | email_at_link | citext not null | |
+| username | text null | (phase 6, P6-PINGS, D-519(g), C-1183; migration `20261201000296_channel_pings.sql`) the SSO username from the provider's `username_claim` (`04 §OIDC`, default `preferred_username`), written at every sign-in (null when the claim is missing or not 1–255 characters); CHECK `char_length(username) BETWEEN 1 AND 255` |
 | unique | (provider_id, subject) | |
+| index | (provider_id, lower(username)) | not unique: a provider may repeat a username, and the auto-link then links nobody |
 
 ### `sessions`
 | Column | Type | Notes |
@@ -161,7 +163,7 @@ owner cannot be demoted or removed).
 | default_org_role | text CHECK in (`member`,`admin`) default `member` | |
 | shared_workspaces | jsonb not null default `[]` | `[{ workspace_id, role: member|approver }]`, workspaces of the default org |
 | personal_enabled | boolean not null default false | |
-| personal_role | text CHECK in (`owner`,`approver`,`member`) default `owner` | the user's role in their personal workspace |
+| personal_role | text CHECK in (`owner`,`approver`,`member`) default `owner` | retired (phase 5, FIX-234, D-480, C-1161; the column stays for one release, a later cleanup drops it): the person is always `owner` of their personal workspace; the API reports `owner` and ignores a written value |
 | name_template | text not null | `{variable}` text; `\|` separates the fallback chain (`04 §New-user placement`) |
 | starter_grants | jsonb not null default `[]` | `[{ kind: secret|connection, id }]`, org-scope credentials of the default org |
 | updated_by | uuid null FK→users (set null) | `updated_at` is implicit (`§Conventions`) |
@@ -193,7 +195,7 @@ owner cannot be demoted or removed).
 | idp_role | text null CHECK in (`owner`,`approver`,`member`) | (phase 4, P4-IDP-1, D-139) the role the IdP claims give; `null` = manual binding. `role` is the effective role |
 | idp_source | text null | `idp:<provider>:<value>`; `null` exactly when `idp_role` is `null` |
 | base_role | text null CHECK in (`owner`,`approver`,`member`) | the manual role under a claim-raised one; `null` when the claim created the row |
-| status | text not null default `active` CHECK in (`active`,`suspended`) | (phase 5, P5-APIGAP-4, D-399, C-1051, SEC-138; migration `20261201000258_workspace_access_status.sql`) a workspace owner's suspension of this person **in this workspace only**. A `suspended` row grants nothing: the `effective_workspace_access` view drops the direct row **and** the person's group-derived rows for this workspace (an org owner/admin's implicit access is not affected; such a person cannot be suspended here). The binding, its role and the person's data are kept; `PUT` and the sign-in syncs change the role and never the status. `created_at` is the person's **Joined** date (C-1050) |
+| status | text not null default `active` CHECK in (`active`,`suspended`) | (phase 5, P5-APIGAP-4, D-399, C-1051, SEC-138; migration `20261201000258_workspace_access_status.sql`) a workspace owner's suspension of this person **in this workspace only**. A `suspended` row grants nothing: the `effective_workspace_access` view drops the direct row **and** the person's group-derived rows for this workspace (FIX-234, D-477, migration `20261201000282_org_role_administers.sql`: an org owner/admin's real binding can be suspended like anyone's, and grants nothing while suspended). The binding, its role and the person's data are kept; `PUT` and the sign-in syncs change the role and never the status. `created_at` is the person's **Joined** date (C-1050) |
 
 ### `workspace_pending_access`
 (phase 5, P5-UX-5, D-325, SEC-128, C-919, C-920; migration `20261201000249_workspace_pending_access.sql`) Access a workspace owner gave to an e-mail address that is not yet an active member of the organization (`04 §Workspace access by e-mail`). Applied at a sign-in and deleted; it never makes anyone an organization member. The gateway role gets nothing on this table.
@@ -206,6 +208,21 @@ owner cannot be demoted or removed).
 | role | text not null CHECK in (`member`,`approver`) | a pending row never carries `owner` (SEC-128) |
 | invited_by | uuid FK→users (set null) | the owner who added it |
 | expires_at | timestamptz not null | `created_at + PENDING_ACCESS_TTL` (30 days); an index on it serves the sweeper |
+
+### `workspace_emergency_access`
+(phase 5, FIX-236, D-478, C-1164, SEC-154; migration `20261201000283_workspace_emergency_access.sql`) One organization owner's emergency read access (break-glass) to one workspace of their organization, with a reason, for 1–24 hours. **Active** means `ended_at IS NULL AND expires_at > now()`, evaluated on every use — never cached, never only by the sweep. Rows are kept 400 days for the history views, then the nightly sweep deletes them; the audit rows stay under the audit's own retention. The gateway role gets nothing on this table.
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk | |
+| org_id | uuid not null FK→organizations (cascade) | the workspace's organization; index `(org_id, opened_at DESC)` |
+| workspace_id | uuid not null FK→workspaces (cascade) | the one workspace the grant covers; index `(workspace_id, opened_at DESC)` |
+| user_id | uuid not null FK→users (cascade) | the opener; partial unique `(workspace_id, user_id) WHERE ended_at IS NULL` — one active grant per (workspace, person), which serializes two owners opening at once (the loser gets 409) |
+| reason | text not null CHECK `char_length(reason) BETWEEN 10 AND 500` | why; sanitized at the route, carried in the notifications and the audit row |
+| opened_at | timestamptz not null default now() | index (plain, for the 400-day retention sweep) |
+| expires_at | timestamptz not null | `opened_at + hours` (1–24); partial index `WHERE ended_at IS NULL` serves the minute expiry job; CHECK `expires_at > opened_at` |
+| ended_at | timestamptz null | set by an early end, the expiry job or the access-lost hook |
+| ended_by | uuid FK→users (set null) | who ended it early; null for `expired` and `access_lost` |
+| end_reason | text null CHECK in (`ended`,`expired`,`access_lost`) | null while active; CHECK: `ended_at` and `end_reason` are null or set together |
 
 ### `groups`
 (phase 4, P4-GRP-1, D-130) Directory groups: flat, per org (`04 §Groups`). A table with no rows changes nothing about the access law.
@@ -314,7 +331,7 @@ Device-style CLI login.
 | id | uuid pk | |
 | org_id | uuid null | |
 | workspace_id | uuid null | |
-| actor_kind | text CHECK in (`user`,`service`,`agent`,`system`,`instance_admin`) | |
+| actor_kind | text CHECK in (`user`,`service`,`agent`,`system`,`instance_admin`,`connector`) | (phase 6, P6-PINGS, C-1186; migration `20261201000297_connection_token_expiry.sql`) `connector`: a connector writing a rotated token back (`connection.credential_rotate`) |
 | actor_id | uuid null | |
 | actor_label | text not null | denormalized email/name |
 | action | text not null | dotted, e.g. `secret.create`, `plugin.approve`, `approval.decide` |
@@ -400,6 +417,12 @@ Audit writes are best-effort and never fail the action (logged on failure). (pha
 | last_test_result | text null CHECK in (`ok`,`rejected`,`unreachable`,`unexpected`) | what Test said; shown as "Test passed … ago", never as the account working |
 | limit_level | text null CHECK in (`read`,`ask`,`act`) | (phase 5, P5-UX-11, D-353, C-990) the limit of an organization's account: no agent's access may exceed it. Set only for organization scope (`workspace_id IS NULL`), null otherwise; migration `20261201000251_app_connections_limit_level.sql` fills it from `access` (`read` → `read`, `write` → `act`). `access` stays in step (`read` for `read`, `write` otherwise) and keeps being what the gateway enforces |
 | config | jsonb null CHECK (`config IS NULL OR jsonb_typeof(config) = 'object'`) | (phase 5, P5-WEBHOOK-2, D-320, C-909; migration `20261201000243_app_connections_config.sql`) the core-owned configuration of a send-mode secret-link connection (an outgoing webhook): the `WebhookConfig` of `aurora-webhook` (template, slots, headers, method, signing flag, `rate`, preset id). Non-null only for such a connection; **holds no secret**: the URL, the secret values and the signing secret are sealed in the credential JSON (`credential_keys` lists `url`, `secret_values`, `signing_secret` by name). The API enforces ≤ `WEBHOOK_CONFIG_MAX` (32 KiB). The gateway reads it under its table-level `SELECT`, with the org's `settings.outgoing_webhooks` (`{ enabled, per_minute_max, per_day_max }`), at every send. A reconnect without a configuration keeps it |
+| token_expires_at | timestamptz null | (phase 6, P6-PINGS, D-519(b), C-1187; migration `20261201000297_connection_token_expiry.sql`) the expiry of a pasted token as the platform reports it: reported by the connector of a presence the connection backs (`POST /v1/connector/presence-report`) and set by every rotation write-back. Not the OAuth `credentials_expires_at` (which drives the gateway's refresh and stays untouched) |
+| token_renewal | text null CHECK in (`automatic`,`manual`) | (phase 6, C-1187) whether the connector renews the token itself; null = not known |
+| token_renewal_reason | text null CHECK in (`not_supported`,`refused`,`missing_scope`,`no_expiry`,`failed`,`unsaved_rotation`) | (phase 6, C-1187) why renewal is `manual`; null otherwise. `unsaved_rotation`: a new token was made and could not be stored; no later report overwrites it, only storing a token ends it |
+| token_expiry_notified_for | timestamptz null | (phase 6, D-519(f), C-1187) the `token_expires_at` value the expiry e-mail was last sent for, so one e-mail goes per expiry date; churn column |
+| token_unsaved_at | timestamptz null | (phase 6, C-1187) since when the stored token has had to be replaced (`unsaved_rotation`), whatever `token_expires_at` says; cleared when a token is stored (the write-back, a reconnect) |
+| token_unsaved_notified_at | timestamptz null | (phase 6, C-1187) when the one "replace this token now" e-mail was claimed; cleared with `token_unsaved_at`; churn column |
 | index | (org_id, workspace_id, app_id) | |
 
 ### `app_oauth_clients` (BYOC)
@@ -836,12 +859,25 @@ Pruning: the API's `counters_prune` due-work arm (every 60 s, any replica, `FOR 
 | requester_user_id | uuid null FK→users (set null) | |
 | origin_conversation_id | uuid FK→conversations (cascade) | where the report goes |
 | task_conversation_id | uuid FK→conversations (cascade) | conversation on the receiving agent |
-| status | text CHECK in (`queued`,`open`,`completed`,`cancelled`,`expired`) | |
+| status | text CHECK in (`queued`,`open`,`waiting`,`completed`,`cancelled`,`expired`) | `waiting` (FIX-253, D-490(b)): a wake is registered (an armed `process_watch` or a one-time schedule created from the task conversation, or a pending approval); the wake resumes the task to `open` |
 | messages_used | int not null default 0 | |
 | message_budget | int not null | |
+| wakes_used | int not null default 0 CHECK (>= 0) | (FIX-253) wake-ups so far; each is also counted in `messages_used` |
 | report | text null | |
 | expires_at | timestamptz not null | |
-| partial unique | (from_agent_id, to_agent_id) WHERE status=`open` | |
+| partial unique | (from_agent_id, to_agent_id) WHERE status in (`open`,`waiting`) | a waiting task holds the pair's slot (FIX-253, migration `20261201000287`) |
+
+(FIX-288, D-509, migration `20261201000293`) The SQL function `peer_task_card_home(task uuid, max_depth integer) → uuid` is the conversation a task's approval is reported to: up the task origins while the same person asked (`07`). A live task opened from a task conversation also holds that conversation's task `waiting`.
+
+### `peer_held_wakes`
+(FIX-288, D-509) Wake-ups of a delegating task held while its agent is frozen; a row is deleted when it is delivered, or when its task has ended.
+
+| Column | Type | Notes |
+|---|---|---|
+| task_id | uuid FK→peer_tasks (cascade) | the task to wake |
+| source | text not null | `approval:<id>` or `report:<task id>`; primary key with `task_id` |
+| about_task | uuid not null | the task the event is about (the wake turn's door) |
+| text | text not null | the wake turn's text (a report in it is fenced and sanitized, as in `peer_tasks.report`) |
 
 ---
 
@@ -873,6 +909,8 @@ Pruning: the API's `counters_prune` due-work arm (every 60 s, any replica, `FOR 
 | eval_judge_test_result, eval_judge_test_reason, eval_judge_test_ms, eval_judge_tested_at | text null (`ok` or `failed`), text null, bigint null, timestamptz null | (P5-REFINE-20, C-1101) the last test of the grader, written with the judge in the same transaction; display data, never the provider's text |
 | avatar_blob_key | text null | the avatar's `blobs.key`; a reference the orphan-blob sweep honours (FIX-223, D-466); partial index `agents_avatar_blob_key_idx` (avatar_blob_key) WHERE avatar_blob_key IS NOT NULL (migration `20261201000274`, which also clears pointers to blobs that no longer exist) |
 | avatar_public_key | text null | unguessable, rotating; gates the public avatar GET; partial index (avatar_public_key) WHERE avatar_public_key IS NOT NULL |
+| template_id, template_name, template_version | text null | (phase 6, P6-TPL-3, C-1112) agent-template provenance as text (no FK): deleting a source or template changes no agent. Set at creation; at an apply only `template_version` moves; all three null after the detach (`DELETE /v1/agents/{agent}/template`) |
+| template_inputs | jsonb null | (phase 6, P6-TPL-3, C-1112) the checked input values, reused to render update offers (a needed input renders as `{input.<id>}`) |
 | resource_overrides | jsonb null | `ResourceProfile` (instance admins only) |
 | home_sync_generation | bigint not null default 0 | desired projection generation |
 | created_by | uuid null FK→users (set null) | |
@@ -919,7 +957,7 @@ One row per template repository an instance admin added. No signing key (D-435(b
 | homepage, contact | text null, text null | from the manifest's `repo` |
 | packages_url | text not null | the manifest's `packages.url` template (`{id}`, `{version}`) |
 | manifest | jsonb not null | the last accepted manifest as parsed (the dashboard reads this, never the live source) |
-| last_head_sha | text null | the head commit the last successful check compared |
+| last_head_sha | text null | the head commit the last successful check compared. A check that could not store something it read (`template_not_stored`) does not set it, and clears it when it already named that head, so the next check reads the head again |
 | update_interval | text not null default `1d` CHECK in (`6h`,`12h`,`1d`,`1w`,`2w`,`1mo`,`never`) | `never` = manual checks only |
 | status | text not null default `ok` CHECK in (`ok`,`check_failed`) | |
 | check_failed_at, check_failed_reason | timestamptz null, text null (≤ 200 chars) | sanitized; never a token or a URL with credentials |
@@ -962,15 +1000,42 @@ One row per template repository an instance admin added. No signing key (D-435(b
 | unique | (agent_template_id, version) (`agent_template_versions_uq`) | a version string that was `rejected` is never ingested again |
 | index | (agent_template_id, created_at desc) | |
 
+### `agent_helper_files` (phase 6, P6-TPL-6, D-456(e), D-457(d), C-1143; a template's helper files on an agent)
+One row per helper file of an agent (C-1141's `helpers/<path>`): projected read-only at `.aurora/helpers/<path>` (`0555` when `executable`, else `0444`). Written only through the API's `agent_helpers::replace_all` / `delete` in the caller's transaction (P6-TPL-3 from templates, the DELETE route); no agent tool exists.
+| Column | Type | Notes |
+|---|---|---|
+| agent_id | uuid not null FK→agents (cascade) | pk part |
+| path | text not null | the C-1141 helper path below `helpers/`; pk part |
+| content | bytea not null | the file's bytes, copied byte for byte (no placeholders) |
+| executable | boolean not null | |
+| sha256 | text not null | hex digest of `content` |
+| size | integer not null | |
+
+### `agent_template_parts` (phase 6, P6-TPL-3, D-457(f), C-1112; what an agent last took from its template)
+One row per part an agent last wrote from a template, written at creation and at each apply (C-1112). A part's `content_sha256` is diffed against the offered version's part hashes to build the update offer; the agent does not change until the person applies one.
+| Column | Type | Notes |
+|---|---|---|
+| agent_id | uuid not null FK→agents (cascade) | pk part |
+| kind | text not null CHECK in (`instructions`,`skill`,`helpers`,`library_skill`) | pk part |
+| key | text not null default `` | pk part: empty for `instructions` and `helpers`, the skill name for `skill`, the C-1104 `skill_ref_key` for `library_skill` |
+| content_sha256 | text not null | the C-1104 part hash of what was last written from the template (after rendering, for `library_skill` the hash of the ref key); a library skill's content is never compared |
+
 ### `org_disabled_agent_templates` (phase 6, P6-TPL-2, C-1109)
 | Column | Type | Notes |
 |---|---|---|
 | org_id | uuid not null FK→organizations (cascade) | pk part |
 | template_id | text not null | pk part; keyed by the template id (not a FK), so a source removed and added again keeps the organization's choice |
 | disabled_by | uuid null FK→users (set null) | |
-| created_at | timestamptz not null default now() | |
 
-The gateway role gets nothing on these tables.
+### `agent_template_update_notices` (phase 6, FIX-251, D-488(a); the update notice's dedup)
+One row per (workspace, version) the update notice went out for: the row IS the dedup, so a withdrawal and a re-offer of the same version never tells the workspace's people again. Keyed by the template id (no FK), like the provenance. The dashboard reads the rows whose offer still stands (the template offered, the version its newest approved one, the organization's switch off, at least one agent behind) as the workspace's in-app notice.
+| Column | Type | Notes |
+|---|---|---|
+| workspace_id | uuid not null FK→workspaces (cascade) | pk part |
+| template_id | text not null | pk part; the `<id>` of `template.yaml` |
+| version | text not null | pk part; the version that was announced |
+
+The gateway role gets nothing on these tables. (`created_at` is implicit, 03 §Conventions.)
 
 ---
 
@@ -1020,6 +1085,7 @@ The gateway role gets nothing on these tables.
 | send_now_requested_at | timestamptz null | |
 | error_code | text null | open vocabulary |
 | error_message | text null | |
+| idle_usage_n | bigint not null default 0 | (FIX-253, migration `20261201000287`) **unused since FIX-257** (`idle_usage_events` replaces it): neither read nor written, kept for replicas of the previous release (`15`, expand → contract) |
 | usage | jsonb null | `{ input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, model, provider }`. (phase 5, P4-LLM) It also holds `endpoint_id`. (phase 5, P5-MODELS-2, D-304, C-879) It also holds `by_model: [{ model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens }]` and an optional `unverified_models: true`. The totals are the sum of `by_model`, and `model` is the default (`10 §Usage and metering`) |
 | model_basis | jsonb null | (phase 5, P5-MODELS-2, D-304) what the dispatcher chose: `{ provider, endpoint_id, model, roles?, key_id? }` (`roles` = the resolved role model ids; (C-1100) `key_id` = the secret the selection chose, never returned by a route). The trust rule at turn end reads the default and the roles from here, never from the harness. Null before the migration and never read for a turn that is not `role = 'turn'` |
 | dispatched_at, started_at, finished_at | timestamptz null | |
@@ -1038,6 +1104,16 @@ The gateway role gets nothing on these tables.
 | index | (agent_id, created_at desc, id desc) WHERE role=`turn` | (phase 5, P5-REFINE-9, C-1083) the agent timeline's turn source; migration `20261201000267`, which also adds `(agent_id, created_at desc, id desc)` on `approvals`, `action_approvals` and `agent_access_requests`, `(from_agent_id, …)` and `(to_agent_id, …)` on `peer_tasks`, and on `request_log` `(turn_id) WHERE turn_id IS NOT NULL` and `(agent_id, ts desc) WHERE turn_id IS NULL` |
 | trace_context | text null CHECK (trace_context ~ `'^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'`) | (phase 5, FIX-146, D-232, C-732) the W3C `traceparent` of the span that inserted the turn (`repo/turns.rs`; NULL when there is no valid one). Written only by the API at insert and never updated; never taken from a sandbox or supervisor (SEC-88). Read by the runner plane (work items carry it, `16 §W5`), the API's supervisor-report and channel-event handling, and copied onto the turn's context credential at mint (`gateway_credentials.trace_context`) for the gateway, so their spans are children of the turn's context. A follow-up promoted to a turn keeps the follow-up's value. Migration `20261201000150_turn_trace_context.sql` |
 
+### `idle_usage_events`
+(FIX-257, migration `20261201000291`) Which idle usage events of a turn (`turn.idle.events`,
+`16 §W5`) were added to `usage_daily`: one row per event, so a report that arrives after a later
+one is still counted and a redelivery counts nothing twice.
+
+| Column | Type | Notes |
+|---|---|---|
+| turn_id | uuid FK→turns (cascade) | pk part; the anchor turn |
+| n | bigint | pk part; the event's number in the idle watch |
+
 ### `turn_answer_buffers`
 | Column | Type | Notes |
 |---|---|---|
@@ -1055,6 +1131,7 @@ The gateway role gets nothing on these tables.
 | redacted_at | timestamptz null | set when the payload was replaced by the redaction marker `{ "redacted": true, "redacted_at", "redacted_by", "reason"? }` (≤64 KiB bound unchanged); phase 2, RFE-010 |
 | redacted_by_user_id | uuid null FK→users (set null) | phase 2, RFE-010 |
 | index | (turn_id, seq) WHERE turn_id IS NOT NULL | (phase 5, P5-REFINE-9) a turn's events without scanning its conversation (the agent timeline); migration `20261201000267` |
+| index | (conversation_id, (payload->>'event')) WHERE type = `notice` AND payload->>'event' IS NOT NULL | (FIX-257) the duplicate check of an idle background list (`16 §W5` `turn.idle.events`); migration `20261201000291` |
 
 ### `transcript_search`
 (phase 5, P5-CHAT-4, D-229) One row per searchable durable event, written in the transaction that appends it (`transcript::append_durable_event` is the only insert path). Migration `20261201000172_transcript_search.sql`.
@@ -1157,6 +1234,11 @@ Phase 0 blob backend (`postgres`).
 | locked | boolean not null default false | the agent cannot save or delete this memory (409 `memory_locked`); people can; counts toward `MEMORY_MAX_PER_AGENT` (P6-MEMLOCK, C-1148) |
 | locked_at | timestamptz null | set when `locked` becomes true, cleared when false |
 | locked_by | uuid null FK→users (set null) | the person who locked it; null for an API key without a user and for a person who was later deleted |
+| added_by | jsonb not null default `{"kind":"unknown"}` | (P5-MEMORY-1, C-1169) who created it, ids only: `{ kind: person\|api_key\|agent\|template\|import\|unknown, user_id?, api_key_id?, conversation_id?, template?: { name, version } }`; dangling ids ok, no FKs; names are looked up at read time. Back-filled from revision 1 when it is still kept |
+| changed_by | jsonb not null default `{"kind":"unknown"}` | who wrote the current content (every save and restore; a lock is not a change); back-filled from the newest revision |
+| last_used_at | timestamptz null | (D-497(b)) the agent's latest recorded use (`memory_get`, or the turn-start recall of a delivered turn); never a dashboard or API read |
+| last_used_conversation_id | uuid null | the conversation of that use (dangling ok) |
+| last_used_marks | jsonb not null default `{}` | conversation id → time of the last use recorded there, entries older than an hour dropped at the next write: at most one write per memory, conversation and hour, by one conditional update that never touches `updated_at` |
 
 A lock writes no `memory_revisions` row (it is not a content change); it is audited (`memory.lock` / `memory.unlock`) and bumps the agent's home-sync generation (P6-MEMLOCK, C-1148).
 
@@ -1169,10 +1251,11 @@ A lock writes no `memory_revisions` row (it is not a content change); it is audi
 | op | text CHECK in (`save`,`restore`) | |
 | author_kind | text CHECK in (`user`,`agent`) | |
 | author_user_id | uuid null | |
-| author_label | text not null | |
+| author_label | text not null | an agent's name or a person's display name (never an e-mail address since P5-MEMORY-1; the API derives `author_label` at read time, so an older stored address is never returned) |
+| author_api_key_id | uuid null | (P5-MEMORY-1, C-1170) the API key the revision was written through; null for older revisions (dangling ok) |
 | title, description | text null | |
 | content | text not null | |
-| provenance | jsonb not null default `{}` | `{ conversation_id?, turn_id?, restored_from? }` (dangling ok) |
+| provenance | jsonb not null default `{}` | `{ source: dashboard\|api\|tool\|harvest\|template\|restore, conversation_id?, turn_id?, restored_from?, template?, template_version? }` (dangling ok) |
 | redacted_at | timestamptz null | content replaced by `[redacted]` in place |
 | redacted_by | uuid null | |
 
@@ -1184,7 +1267,8 @@ A lock writes no `memory_revisions` row (it is not a content change); it is audi
 | agent_id | uuid null FK→agents (cascade) | set ⇒ agent-tier skill; null ⇒ org skill, or a workspace skill when `workspace_id` is set |
 | workspace_id | uuid null FK→workspaces (cascade) | (phase 3, RFE-020, D-64) non-null ⇒ **workspace-tier** skill (`10 §Skills`). CHECK `skills_one_tier`: `workspace_id IS NULL OR agent_id IS NULL` (agent skills keep it null; their workspace is the agent's). Tier = agent (`agent_id` set) \| workspace (`workspace_id` set) \| org (both null). Deleting the workspace deletes its skills |
 | name | text not null | `[a-z0-9]+(-[a-z0-9]+)*` ≤64, immutable; `aurora-*` reserved |
-| description | text not null | single line ≤500 |
+| title | text null | (P5-SKILLS-1, C-1173, D-498) the display name: 1..80 characters of plain text on one line (`CHECK`: no control character); null ⇒ the folder name made readable. Library and app skills have none |
+| description | text not null | single line ≤1024 |
 | body | text not null | `SKILL.md` body |
 | enabled | bool not null default true | |
 | created_by_kind | text CHECK in (`user`,`agent`) | |
@@ -1210,6 +1294,30 @@ or its files bumps `workspaces.home_sync_generation` in the same transaction (pa
 of every agent's desired generation, so it reaches every agent of that workspace and no
 other workspace); `skill_files` is unchanged.
 
+### `agent_skills_off` (P5-SKILLS-1, D-499, C-1174; an inherited skill turned off for one agent)
+| Column | Type | Notes |
+|---|---|---|
+| agent_id | uuid FK→agents (cascade) | pk part |
+| skill_id | uuid FK→skills (cascade) | pk part; a workspace or organization skill that reaches the agent (the service refuses anything else) |
+| set_by | uuid null FK→users (set null) | who turned it off |
+| set_at | timestamptz not null default now() | |
+| index | (skill_id) (`agent_skills_off_skill_idx`) | |
+
+The row means **off only**: the skill is treated as not enabled for that agent (a lower tier's skill of the same name may then apply). One rule (`repo::skills::resolve`) serves the effective set, the projection, the skill tools and the eval fingerprint. A change bumps the agent's home-sync generation.
+
+### `skill_uses` (P5-SKILLS-1, D-505, C-1175; each time an agent loads a skill)
+| Column | Type | Notes |
+|---|---|---|
+| skill_id | uuid not null FK→skills (cascade) | |
+| agent_id | uuid not null FK→agents (cascade) | |
+| conversation_id | uuid null FK→conversations (set null) | a deleted conversation keeps the use |
+| turn_id | uuid null FK→turns (set null) | |
+| at | timestamptz not null default now() | |
+| partial unique | (turn_id, skill_id) where turn_id not null (`skill_uses_turn_skill_uq`) | one use per turn and skill |
+| index | (agent_id, skill_id, at DESC); (skill_id, at); (conversation_id) where not null; (at) | the agent's view, "used by", pruning |
+
+Pruned after `SKILL_USE_RETENTION_DAYS` (90) by the daily retention pass.
+
 ### `skill_files`
 | Column | Type | Notes |
 |---|---|---|
@@ -1231,6 +1339,8 @@ other workspace); `skill_files` is unchanged.
 | repo | text null CHECK null or 1..500 chars | the display form `host/path` derived from `url` (was `owner/name`) |
 | ref | text null | validated ref; null = the repository's default branch |
 | path | text not null default `` | directory holding the skill directories, ≤ 4 segments |
+| default_branch | text null CHECK null or 1..200 chars | the repository's default branch name as the last read learnt it, for a library without a `ref` (the DTO shows it only then) |
+| source_epoch | integer not null default 0 | bumped when `url`, `ref` or `path` change; a refresh or browse writes only while it is the one it read, under `FOR SHARE` on the row (migration `20261201000292`, which also superseded every then-pending proposal, cleared `last_head_sha` and the counts, and made every library due) |
 | status | text not null default `active` CHECK in (`active`,`paused`,`error`,`over_budget`) | `paused` = an admin stopped refreshing; `error` is still refreshed (the job re-checks it). `over_budget` is **no longer written** (P5-SKLIB-2: the budget is per organization, `skill_library_org_state`); the CHECK keeps the value for one release |
 | last_head_sha, last_refresh_at, next_refresh_at | text null, timestamptz null, timestamptz | churn columns; `next_refresh_at` includes jitter and error backoff (15 min → 1 h → 6 h). `last_head_sha` is the head the last refresh *compared* (an add of a commit other than that head clears it) |
 | refresh_failures | integer not null default 0 | consecutive failed refreshes: drives the backoff (reset by a success) (D-154) |
@@ -1238,6 +1348,7 @@ other workspace); `skill_files` is unchanged.
 | refresh_lease_until, lease_owner | timestamptz null, uuid null | the per-library lease of the refresh job (`LIBRARY_LEASE`) |
 | check_requested_at | timestamptz null | the last "Check now" (at most once per `LIBRARY_CHECK_NOW_INTERVAL`, 429 `library_check_too_soon`) (D-154) |
 | head_epoch | integer not null default 0 | bumped whenever an add clears `last_head_sha`; a refresh writes its head only if the epoch is the one it read (compare-and-set; FIX-096) |
+| skills_offered, skills_unavailable | integer null, integer null | (P5-SKILLS-1, C-1176) skill folders that can / cannot be added, at the last read of the repository (create, address change, browse, refresh); null before the first read since the columns exist (`CHECK` ≥ 0) |
 | created_by_user_id | uuid null FK→users (set null) | |
 | unique | (coalesce(org_id, nil uuid), label) (`skill_libraries_label_uq`); (coalesce(org_id, nil uuid), url, coalesce(ref, ''), path) where url is not null (`skill_libraries_url_uq`, 409 `library_exists`) | an instance library is one scope |
 | index | (org_id); (next_refresh_at) where status in (active, error, over_budget) | |
@@ -1255,7 +1366,7 @@ other workspace); `skill_files` is unchanged.
 |---|---|---|
 | library_id | uuid FK→skill_libraries (cascade) | pk part |
 | commit_sha | text | pk part; a commit the library's ref pointed at (recorded by refresh, browse, create, patch) |
-| seen_at | timestamptz not null default now() | the newest 20 per library are kept (`HEADS_KEPT`) |
+| seen_at | timestamptz not null default now() | the newest 20 per library are kept (`HEADS_KEPT`); all are deleted when `url`, `ref` or `path` change |
 | index | (library_id, seen_at desc) | |
 
 ### `skill_library_updates` (phase 4, P4-GSL, D-148; proposed updates)
@@ -1270,6 +1381,7 @@ other workspace); `skill_files` is unchanged.
 | proposed | jsonb null | for `changed`: `{ body, description, files: [{ path, content_b64, executable }], blobs }` validated; bounded by the skill limits; null for `removed`/`invalid` |
 | content_sha256 | bytea null | what an approval must quote: SHA-256 of the canonical proposed state (`changed`), or of the marker (`removed`) or of the blob set and reason (`invalid`): the same repository state hashes the same, which is also how a rejection is remembered |
 | reason | text null | sanitized validation failure for `invalid` |
+| reason_code | text null CHECK in the `SkillInvalidReason` values | the same failure as a code (`05 §Skill libraries`); set with `reason` |
 | bytes | integer not null default 0 | size of `proposed` in bytes, summed for the per-org open-proposal budget `LIBRARY_PENDING_BYTES_PER_ORG` (D-154) |
 | decided_at, decided_by_user_id | timestamptz null, uuid null FK→users (set null) | |
 | unique | (skill_id) where status = `pending` (`skill_library_updates_pending_uq`) | |
@@ -1297,16 +1409,17 @@ skills and, with them, their updates; deleting an org deletes its libraries.
 | gate_command | text null | ≤2 000 |
 | gate_description | text null | ≤200 |
 | enabled | bool not null default true | |
-| disabled_reason | text null CHECK in (`user`,`authorization`,`failures`) | |
+| disabled_reason | text null CHECK in (`user`,`authorization`,`failures`,`task_ended`) | (FIX-253 fixes2 G) `task_ended`: the delegated task behind a peer-created wake-up has ended |
 | disabled_by | uuid null FK→users (set null) | (phase 5, P5-REFINE-14, C-1096) the person whose own pause this is; cleared on resume |
 | consecutive_failures | int not null default 0 | |
 | creator_user_id | uuid null FK→users (set null) | fire-time authority anchor |
 | origin_conversation_id | uuid null FK→conversations (set null) | |
+| ends_at | timestamptz null | (FIX-253 fixes2 G) a peer-created wake-up's deadline: the delegated task's `expires_at`; the fire path skips and disables the schedule once the task has ended or this instant has passed, repeating or not; such a schedule takes no `cron` and no `run_at` at or after it (FIX-264, `10 §Schedules`) |
 | run_conversation_id | uuid null FK→conversations (set null) | created lazily |
 | next_fire_at | timestamptz null | |
 | fire_lease_until | timestamptz null | claim clock |
 | last_fire_at | timestamptz null | |
-| last_outcome | text null CHECK in (`ok`,`failed`,`skipped_busy`,`gated_quiet`,`skipped_frozen`,`waiting_paused`) | `skipped_frozen` (phase 2, RFE-006): fire skipped because the agent is effectively frozen (`10 §Schedules`); `schedule_runs.outcome` (open text) records `skipped_frozen` too; (phase 5, P5-SCHED-ONCE) `waiting_paused`: a due one-time schedule waits for the paused agent |
+| last_outcome | text null CHECK in (`ok`,`failed`,`skipped_busy`,`gated_quiet`,`skipped_frozen`,`waiting_paused`,`skipped_task_closed`) | `skipped_frozen` (phase 2, RFE-006): fire skipped because the agent is effectively frozen (`10 §Schedules`); `schedule_runs.outcome` (open text) records `skipped_frozen` too; (phase 5, P5-SCHED-ONCE) `waiting_paused`: a due one-time schedule waits for the paused agent; (FIX-253 fixes2 G) `skipped_task_closed`: the fire skipped because the delegated task behind the schedule has ended |
 | anchor | text not null default `creator` CHECK in (`creator`,`workspace`) | fire-time authority: the creator's access (`creator`) or "an active owner exists" (`workspace`); `creator_user_id` stays as provenance (`04 §Fire-time authority`) |
 | check | `(cron IS NULL) <> (run_at IS NULL)`; `completed_at IS NULL OR run_at IS NOT NULL` | (phase 5, P5-SCHED-ONCE, C-1092) |
 | index | `schedules_completed_idx (completed_at) WHERE completed_at IS NOT NULL` | (phase 5, P5-SCHED-ONCE) retention and the reminder push |
@@ -1606,6 +1719,10 @@ The assignments revision (`13 §3.1`, C-456) is the sequence `connector_assignme
 | credentials_version | bigint not null default 1 | |
 | status | text CHECK in (`pending_setup`,`active`,`disabled`,`needs_attention`) | |
 | status_reason | text null | |
+| connection_id | uuid null FK→app_connections | (phase 6, P6-PINGS, D-494, C-1185; migration `20261201000296_channel_pings.sql`) the app connection whose token this presence uses (`13 §5.13`); set only for a `dedicated` presence of a connector whose manifest names a backing connection, and then `credentials_ref` is null (CHECK `connection_id IS NULL OR credentials_ref IS NULL`). The FK is `ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED` (as built, P6-PING-1: checked at commit, so a workspace or agent delete that removes the presence and the connection together passes; a non-deferred check fails it, because the workspace cascade removes the connection before the presence); a plain delete of the connection is refused first by the API, 409 `connection_in_use` |
+| setup | jsonb null | (phase 6, C-1185) the non-secret `presence_setup` fields of the presence (Jira: `{ "projects": ["OPS", …] }`, at most 50 keys); validated against the manifest's field list on write; delivered to the connector in the config `Presence` as `setup` |
+| attached_at | timestamptz null | (phase 6, C-1180; migration `20261201000298_presence_attached_at.sql`) the presence's last re-attach; null until one. The config `Presence.attached_at` is `COALESCE(attached_at, created_at)` |
+| index | (connection_id) WHERE connection_id IS NOT NULL | |
 
 Presences are served by the replica that owns their integration (no
 presence-level ownership).
@@ -1638,7 +1755,7 @@ presence-level ownership).
 | integration_id | uuid FK→channel_integrations (cascade) | |
 | platform_user_ref | text not null | unique (integration_id, platform_user_ref) |
 | user_id | uuid FK→users (cascade) | |
-| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`) | |
+| method | text CHECK in (`verified_email`,`sign_in_link`,`admin`,`sso_username`) | (phase 6, C-1183) `sso_username`: the SSO-username auto-link (`13 §5.9`); at most one such link per (`integration_id`, `user_id`) (a partial unique index: a renamed platform account takes over no second link) |
 | handle | text null | (phase 5, P5-PERSON, D-402, C-1055; migration `20261201000259_person_timezone_link_handle.sql`) the platform handle (without `@`, one line, ≤ 80) the last `user.lookup` result returned for this `(integration_id, platform_user_ref)`; written only when the API reads such a result, no backfill. Shown in the turn context block's `Working for` line (C-1053) |
 
 ### `link_requests`
@@ -1666,6 +1783,7 @@ presence-level ownership).
 | thread_ref | text not null | `''` when the platform has no threads |
 | sender | jsonb not null | `{ "mode": "dedicated", "presence_id" } | { "mode": "shared" }` |
 | revision | bigint not null default 0 | |
+| history_after | text null | (phase 6, P6-PINGS, D-519(e), C-1181; migration `20261201000296_channel_pings.sql`) the `message_ref` of the last message the agent answered in this link (`13 §5.1` step 8); read as `history.read` `after` for every later turn of a `group` link on a platform with `history`; null until the first turn. Churn column |
 | unique | (integration_id, agent_id, space_ref, thread_ref) | |
 
 ### `reach_grants`
@@ -1815,16 +1933,21 @@ tables above in the same change (and this section shrinks).
 `blobs` (the Postgres backend table), `agents.avatar_blob_key` (avatars) and `plugin_blobs` are unchanged and stay in Postgres. No new table: S3 state is the bucket. The `attachments` index on `blob_key` serves the S3 orphan sweep (rows are looked up by `(blob_backend, blob_key)`). `GET /v1/admin/storage` reports bytes and counts **per backend** from `attachments` (never by listing the bucket).
 
 #### Agent templates (phase 6, P6-TEMPLATES, D-435, D-436, D-456, D-457, C-1106, C-1112, C-1143, SEC-146)
-Three migrations. The four P6-TPL-2 tables are in §5 (migration `20261201000278`). P6-TPL-6 creates `agent_helper_files`. P6-TPL-3 adds the `agents` columns and `agent_template_parts`. Full column lists are in C-1106, C-1143 and C-1112; summary:
-
-| Planned table / column | Type | Notes | Phase |
-|---|---|---|---|
-| `agent_helper_files` | table | `(agent_id, path)` pk: a template's helper files on an agent (`content` bytea, `executable`, `sha256`, `size`). Projected read-only at `.aurora/helpers/`; FK agent (cascade) | 6 (P6-TPL-6) |
-| `agents.template_id`, `.template_name`, `.template_version` | text null | Provenance as text (no FK): deleting a source or template changes no agent | 6 (P6-TPL-3) |
-| `agents.template_inputs` | jsonb null | The checked input values, reused to render update offers | 6 (P6-TPL-3) |
-| `agent_template_parts` | table | `(agent_id, kind, key)` pk. `kind` is one of `instructions`, `skill`, `helpers`, `library_skill`; `content_sha256` is the hash of what was last written from the template; FK agent (cascade) | 6 (P6-TPL-3) |
+Landed: the four P6-TPL-2 tables are in §5 (migration `20261201000278`), P6-TPL-6's `agent_helper_files` is in §5 next to them (migration `20261201000280`), and P6-TPL-3's `agents` provenance columns and `agent_template_parts` are in §5 (migration `20261201000281`). Full column lists are in C-1106, C-1143 and C-1112.
 
 The gateway role has no access to any of these tables.
+
+(Landed, P6-PING-1, D-493..D-495, D-519, C-1181, C-1183, C-1185, C-1187: `user_identities.username`,
+`user_links.method` `sso_username`, `channel_presences.connection_id`/`setup` and
+`thread_links.history_after` are in their tables above, migration `20261201000296_channel_pings.sql`;
+the `token_*` columns of `app_connections` are in its table, migration
+`20261201000297_connection_token_expiry.sql`.) The gateway role gets no new grant: it never reads the token columns, and its existing table-level
+`SELECT` on `app_connections` and column `UPDATE` list are unchanged (a rotation is written by the API
+on the connector's write-back, not by the gateway). `channel_integrations.config` gains the core-owned
+keys `sso_username_autolink` (bool, default false) and `identity_provider` (text, an OIDC provider id),
+and the connector's `poll_seconds`, `rotate_days_before`, `token_lifetime_days`; no schema change. The
+attention kinds `account_expiring` and `org_account_expiring` are computed on read (C-1080), so no
+CHECK changes.
 
 #### `secrets` (additional LLM providers; phase 5, D-138)
 | Planned column | Type | Notes | Phase |

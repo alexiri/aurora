@@ -1,0 +1,4 @@
+description: the same entry refuses every other channel of the host, Anaconda's own among them
+org: {uncredentialed_default: block, uncredentialed_allowlist: [{host: conda.anaconda.org, path: '/conda-forge/**'}]}
+facts: {host: conda.anaconda.org, port: 443, path: /anaconda/linux-64/repodata.json, method: GET, identity: {agent_id: 00000000-0000-0000-0000-000000000001}}
+expect: {verdict: block, reason: egress_denied}

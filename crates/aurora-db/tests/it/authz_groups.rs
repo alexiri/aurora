@@ -7,6 +7,7 @@ use aurora_db::authz::{
 };
 use aurora_db::repo::groups;
 use aurora_db::{DbError, PgPool};
+use aurora_testkit::TestDb;
 use uuid::Uuid;
 
 struct Fx {
@@ -108,26 +109,49 @@ async fn role(pool: &PgPool, u: Uuid, ws: Uuid) -> Option<WorkspaceRole> {
         .map(|a| a.effective_ws_role)
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn no_groups_gives_the_phase_0_to_3_answers(pool: PgPool) {
+#[tokio::test]
+async fn no_binding_no_access_even_for_an_org_owner() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let owner = member(&pool, f.org, "owner").await;
     let plain = member(&pool, f.org, "member").await;
     let bound = member(&pool, f.org, "member").await;
     bind(&pool, f.ws, bound, "approver").await;
-    assert_eq!(role(&pool, owner, f.ws).await, Some(WorkspaceRole::Owner));
+    // (FIX-234, D-477) The org role grants no workspace right: an org owner without a binding
+    // has none.
+    assert_eq!(role(&pool, owner, f.ws).await, None);
+    assert!(!can_use(&pool, owner, f.ws).await.unwrap());
+    assert!(!can_own(&pool, owner, f.ws).await.unwrap());
+    // ... and the gateway restates the view's law (the gateway role cannot read the views).
+    assert!(
+        !aurora_db::repo::gateway::can_use(&pool, f.ws, owner)
+            .await
+            .unwrap()
+    );
     assert_eq!(role(&pool, plain, f.ws).await, None);
     assert_eq!(
         role(&pool, bound, f.ws).await,
         Some(WorkspaceRole::Approver)
     );
     assert!(!can_use(&pool, plain, f.ws).await.unwrap());
+    assert!(can_use(&pool, bound, f.ws).await.unwrap());
     assert!(can_approve(&pool, bound, f.ws).await.unwrap());
     assert!(!can_own(&pool, bound, f.ws).await.unwrap());
+    // The gateway agrees with the view for everyone.
+    for u in [owner, plain, bound] {
+        assert_eq!(
+            aurora_db::repo::gateway::can_use(&pool, f.ws, u)
+                .await
+                .unwrap(),
+            can_use(&pool, u, f.ws).await.unwrap(),
+            "gateway can_use diverges from the view"
+        );
+    }
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn effective_role_matrix_is_the_strongest_never_a_sum(pool: PgPool) {
+#[tokio::test]
+async fn effective_role_matrix_is_the_strongest_never_a_sum() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let g1 = group(&pool, f.org, "one", None).await;
@@ -177,27 +201,36 @@ async fn effective_role_matrix_is_the_strongest_never_a_sum(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn org_role_mapping_admin_owns_everywhere_and_survives_direct_demotion(pool: PgPool) {
+#[tokio::test]
+async fn org_role_mapping_admin_reaches_no_workspace() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let ws2 = workspace(&pool, f.org).await;
     let u = member(&pool, f.org, "member").await;
     let g = group(&pool, f.org, "admins", Some("admin")).await;
     add(&pool, g, f.org, u).await.unwrap();
+    // (FIX-234, D-477) The `admin` org-role mapping gives the effective org role and nothing
+    // else: no workspace right on any workspace of the org.
     for ws in [f.ws, ws2] {
-        assert!(can_own(&pool, u, ws).await.unwrap());
+        assert!(!can_use(&pool, u, ws).await.unwrap());
+        assert!(!can_own(&pool, u, ws).await.unwrap());
+        assert!(
+            !aurora_db::repo::gateway::can_use(&pool, ws, u)
+                .await
+                .unwrap()
+        );
     }
     assert_eq!(
         authz::effective_org_role(&pool, u, f.org).await.unwrap(),
         Some(OrgRole::Admin)
     );
-    // A direct demotion (the row already says member) does not take the mapping away.
+    // A direct demotion (the row already says member) changes no workspace answer either.
     sqlx::query("UPDATE org_members SET role = 'member' WHERE user_id = $1")
         .bind(u)
         .execute(&pool)
         .await
         .unwrap();
-    assert!(can_own(&pool, u, f.ws).await.unwrap());
+    assert!(!can_use(&pool, u, f.ws).await.unwrap());
     // `owner` can never be mapped: the CHECK refuses it.
     let err = sqlx::query("UPDATE groups SET org_role = 'owner' WHERE id = $1")
         .bind(g)
@@ -224,8 +257,9 @@ async fn org_role_mapping_admin_owns_everywhere_and_survives_direct_demotion(poo
     );
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn suspended_member_derives_nothing_from_any_group(pool: PgPool) {
+#[tokio::test]
+async fn suspended_member_derives_nothing_from_any_group() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let g = group(&pool, f.org, "g", Some("admin")).await;
@@ -250,8 +284,9 @@ async fn suspended_member_derives_nothing_from_any_group(pool: PgPool) {
 /// D-175 (FIX-082): a `pending` membership (SCIM prepared it, the person has not signed in) is
 /// listed in groups but derives nothing from any of them, holds no direct binding's access, and
 /// is not an `active` member for any law; activation makes the group-derived access effective.
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn pending_member_derives_nothing_until_activated(pool: PgPool) {
+#[tokio::test]
+async fn pending_member_derives_nothing_until_activated() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     sqlx::query("UPDATE org_members SET status = 'pending' WHERE user_id = $1")
@@ -295,8 +330,9 @@ async fn pending_member_derives_nothing_until_activated(pool: PgPool) {
     assert!(can_own(&pool, u, f.ws).await.unwrap());
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn a_group_never_makes_a_non_member_a_member(pool: PgPool) {
+#[tokio::test]
+async fn a_group_never_makes_a_non_member_a_member() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let other = org(&pool).await;
     let stranger = member(&pool, other, "member").await;
@@ -316,8 +352,9 @@ async fn a_group_never_makes_a_non_member_a_member(pool: PgPool) {
     assert_eq!(groups::member_count(&pool, g).await.unwrap(), 0);
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn leaving_the_org_empties_every_membership(pool: PgPool) {
+#[tokio::test]
+async fn leaving_the_org_empties_every_membership() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let g1 = group(&pool, f.org, "a", None).await;
@@ -333,8 +370,54 @@ async fn leaving_the_org_empties_every_membership(pool: PgPool) {
     assert_eq!(groups::member_count(&pool, g2).await.unwrap(), 0);
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn same_org_composite_foreign_keys(pool: PgPool) {
+/// (FIX-261, D-501) Leaving deletes active bindings, never a suspended one: the row grants
+/// nothing, and after a re-join it still keeps group access off until a person lifts it.
+#[tokio::test]
+async fn leaving_the_org_keeps_a_suspension() {
+    let (_db, pool) = TestDb::with_pool().await;
+    let f = fx(&pool).await;
+    let other_ws = workspace(&pool, f.org).await;
+    let u = member(&pool, f.org, "member").await;
+    bind(&pool, f.ws, u, "owner").await;
+    bind(&pool, other_ws, u, "member").await;
+    sqlx::query(
+        "UPDATE workspace_access SET status = 'suspended' WHERE workspace_id = $1 AND user_id = $2",
+    )
+    .bind(f.ws)
+    .bind(u)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut c = pool.acquire().await.unwrap();
+    aurora_db::repo::members::remove(&mut c, f.org, u)
+        .await
+        .unwrap();
+    drop(c);
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT workspace_id, status FROM workspace_access WHERE user_id = $1")
+            .bind(u)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, vec![(f.ws, "suspended".to_owned())], "{rows:?}");
+    assert!(!can_use(&pool, u, f.ws).await.unwrap());
+
+    // Back in the org and in a bound group: still nothing there.
+    sqlx::query("INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'member')")
+        .bind(f.org)
+        .bind(u)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let g = group(&pool, f.org, "g", None).await;
+    gbind(&pool, g, f.ws, f.org, "owner").await.unwrap();
+    add(&pool, g, f.org, u).await.unwrap();
+    assert!(!can_use(&pool, u, f.ws).await.unwrap());
+}
+
+#[tokio::test]
+async fn same_org_composite_foreign_keys() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let other = org(&pool).await;
     let other_ws = workspace(&pool, other).await;
@@ -365,8 +448,9 @@ async fn same_org_composite_foreign_keys(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn approve_see_conversation_and_fire_time_for_group_only_access(pool: PgPool) {
+#[tokio::test]
+async fn approve_see_conversation_and_fire_time_for_group_only_access() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let owner = member(&pool, f.org, "owner").await;
     let approver = member(&pool, f.org, "member").await;
@@ -428,8 +512,9 @@ async fn approve_see_conversation_and_fire_time_for_group_only_access(pool: PgPo
     );
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn sources_explain_the_result(pool: PgPool) {
+#[tokio::test]
+async fn sources_explain_the_result() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     bind(&pool, f.ws, u, "member").await;
@@ -457,8 +542,9 @@ async fn sources_explain_the_result(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn idp_sync_sets_exactly_the_claim_and_never_creates_a_membership(pool: PgPool) {
+#[tokio::test]
+async fn idp_sync_sets_exactly_the_claim_and_never_creates_a_membership() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let other = org(&pool).await;
     let u = member(&pool, f.org, "member").await;
@@ -533,8 +619,9 @@ async fn idp_sync_sets_exactly_the_claim_and_never_creates_a_membership(pool: Pg
     assert!(!groups::is_member(&pool, a, u).await.unwrap());
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn manual_rows_are_untouched_by_the_idp_sync(pool: PgPool) {
+#[tokio::test]
+async fn manual_rows_are_untouched_by_the_idp_sync() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let manual = group(&pool, f.org, "manual", None).await;
@@ -570,8 +657,9 @@ async fn count_rows(pool: &PgPool, u: Uuid) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn idp_sync_stops_at_the_per_user_cap_and_is_stable(pool: PgPool) {
+#[tokio::test]
+async fn idp_sync_stops_at_the_per_user_cap_and_is_stable() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let mut gs = Vec::new();
@@ -580,7 +668,7 @@ async fn idp_sync_stops_at_the_per_user_cap_and_is_stable(pool: PgPool) {
     }
     let values: Vec<String> = (0..101).map(|n| format!("v{n}")).collect();
     let mut c = pool.acquire().await.unwrap();
-    let out = groups::sync_idp_memberships_report(&mut c, u, "cern", &values)
+    let out = groups::sync_idp_memberships_report(&mut c, u, "cern", &values, &[])
         .await
         .unwrap();
     assert_eq!(out.changes.len(), 100);
@@ -594,7 +682,7 @@ async fn idp_sync_stops_at_the_per_user_cap_and_is_stable(pool: PgPool) {
             .unwrap()
     );
     // a second sync keeps the same rows and adds/removes nothing
-    let again = groups::sync_idp_memberships_report(&mut c, u, "cern", &values)
+    let again = groups::sync_idp_memberships_report(&mut c, u, "cern", &values, &[])
         .await
         .unwrap();
     assert!(again.changes.is_empty());
@@ -602,8 +690,9 @@ async fn idp_sync_stops_at_the_per_user_cap_and_is_stable(pool: PgPool) {
     assert_eq!(count_rows(&pool, u).await, 100);
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn idp_sync_leaves_the_rows_of_a_suspended_membership_alone(pool: PgPool) {
+#[tokio::test]
+async fn idp_sync_leaves_the_rows_of_a_suspended_membership_alone() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     let a = idp_group_sql(&pool, f.org, 0).await;
@@ -632,8 +721,9 @@ async fn idp_sync_leaves_the_rows_of_a_suspended_membership_alone(pool: PgPool) 
     assert!(groups::is_member(&pool, a, u).await.unwrap());
 }
 
-#[sqlx::test(migrator = "aurora_db::MIGRATOR")]
-async fn uses_any_workspace_counts_group_granted_access(pool: PgPool) {
+#[tokio::test]
+async fn uses_any_workspace_counts_group_granted_access() {
+    let (_db, pool) = TestDb::with_pool().await;
     let f = fx(&pool).await;
     let u = member(&pool, f.org, "member").await;
     assert!(!authz::uses_any_workspace(&pool, u, f.org).await.unwrap());
@@ -671,4 +761,55 @@ async fn uses_any_workspace_counts_group_granted_access(pool: PgPool) {
         .await
         .unwrap();
     assert!(!authz::uses_any_workspace(&pool, u, f.org).await.unwrap());
+}
+
+/// (FIX-236, review LOW-12) The gateway's `can_use` (repo/gateway.rs) restates the
+/// `effective_workspace_access` law and never references `workspace_emergency_access`: an
+/// emergency grant is invisible to the gateway — the reader gets no agent/credential rights
+/// there (the grant is a C-1165 read-only exception on the control plane only). For contrast,
+/// the same user is an emergency reader and still holds no own access.
+#[tokio::test]
+async fn the_gateway_can_use_law_never_counts_an_emergency_grant() {
+    let (_db, pool) = TestDb::with_pool().await;
+    let o = org(&pool).await;
+    let ws = workspace(&pool, o).await;
+    let opener = member(&pool, o, "owner").await;
+
+    // An active grant for the org owner, who holds no workspace binding of their own.
+    sqlx::query(
+        "INSERT INTO workspace_emergency_access \
+         (id, org_id, workspace_id, user_id, reason, expires_at) \
+         VALUES ($1, $2, $3, $4, 'the gateway law test grant', now() + interval '1 hour')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(o)
+    .bind(ws)
+    .bind(opener)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The gateway: no speaker credential, no agent use — the grant changes nothing.
+    assert!(
+        !aurora_db::repo::gateway::can_use(&pool, ws, opener)
+            .await
+            .unwrap(),
+        "the gateway can_use never counts an emergency grant"
+    );
+    // Own access stays None (no WorkspaceAuth is derivable from the grant).
+    assert!(
+        authz::own_access(&pool, opener, ws)
+            .await
+            .unwrap()
+            .is_none(),
+        "an emergency grant is never own access"
+    );
+    // …while the control plane does see the reader.
+    assert!(
+        authz::emergency_reader(&pool, opener, ws)
+            .await
+            .unwrap()
+            .is_some(),
+        "the same user is the emergency reader on the control plane"
+    );
 }

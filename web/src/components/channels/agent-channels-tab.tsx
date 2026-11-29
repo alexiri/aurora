@@ -14,6 +14,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { inputClass } from "@/components/ui/field";
 import { CheckboxField } from "@/components/ui/form";
 import { Notice } from "@/components/ui/notice";
+import { TrackerAttachDialog } from "./tracker-attach-dialog";
+import { TrackerPresenceRow } from "./tracker-presence-row";
 import { ItemList, Section } from "@/components/ui/section";
 import { defaultValues, validateFields, visibleFields, type FieldValues } from "@/lib/api/apps";
 import {
@@ -30,17 +32,20 @@ import {
   type Listen,
   type Presence,
   type PresenceMode,
+  type PresenceOption,
   type SpaceBinding,
 } from "@/lib/api/channels";
+import { attachErrorText, isTrackerPresence, ownerOnlyText } from "@/lib/channels";
+import { ErrorNotice } from "@/components/ui/notice";
 import { usePatchAgent } from "@/lib/api/agents";
 import { dedicatedFields, formFields, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
-import { useOrg } from "@/lib/api/queries";
+import { useOrg, useWorkspace } from "@/lib/api/queries";
 import { orgRoutes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 import { isTalkable, NextSteps } from "./agent-next-steps";
 import { personName } from "@/lib/workspace-name";
-import { MutationError, StatusChip } from "./shared";
+import { channelError, MutationError, StatusChip } from "./shared";
 
 /** Empty state: the organization has no chat integration, so say who can create one. */
 function NoIntegration({ orgId }: { orgId?: string }) {
@@ -61,14 +66,49 @@ function NoIntegration({ orgId }: { orgId?: string }) {
   );
 }
 
-function AttachForm({ agentId, orgId }: { agentId: string; orgId?: string }) {
-  const options = usePresenceOptions(agentId);
-  const attach = useAttachPresence(agentId);
-  const [pickedIntegration, setIntegrationId] = useState("");
-  const [pickedMode, setMode] = useState<PresenceMode | "">("");
-  const [values, setValues] = useState<FieldValues>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
+/** (P6-PING-4) Connect the agent's own tracker account: for owners; members read why not. */
+function TrackerAttachCard({
+  agentId,
+  agentName,
+  workspaceName,
+  option,
+}: {
+  agentId: string;
+  agentName: string;
+  workspaceName: string;
+  option: PresenceOption;
+}) {
+  const [open, setOpen] = useState(false);
+  const allowed = option.can_attach.includes("dedicated");
+  return (
+    <div className="space-y-3 rounded-card border border-line bg-surface p-4 shadow-card sm:p-5">
+      <div>
+        <h3 className="font-display text-base font-semibold text-ink">
+          {option.connector_name} · {option.tenant_label}
+        </h3>
+        <p className="text-sm text-ink-2">
+          {agentName} answers when someone tags its own {option.connector_name} account.
+        </p>
+      </div>
+      <Button type="button" disabled={!allowed} onClick={() => setOpen(true)}>
+        Connect {agentName}&apos;s {option.connector_name} account
+      </Button>
+      {allowed ? null : <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, option.connector_name)}</p>}
+      {open ? (
+        <TrackerAttachDialog
+          agentId={agentId}
+          agentName={agentName}
+          workspaceName={workspaceName}
+          option={option}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
 
+function AttachForms({ agentId, orgId, agentName, workspaceName }: { agentId: string; orgId?: string; agentName: string; workspaceName: string }) {
+  const options = usePresenceOptions(agentId);
   if (options.isPending) return <Loading />;
   if (options.isError) return <ErrorState error={options.error} onRetry={() => options.refetch()} />;
   if (options.data.items.length === 0) return <NoIntegration orgId={orgId} />;
@@ -76,10 +116,34 @@ function AttachForm({ agentId, orgId }: { agentId: string; orgId?: string }) {
   if (usable.length === 0) {
     return <p className="text-sm text-muted">No active integration is left to attach to.</p>;
   }
+  const chat = usable.filter((o) => !o.connection);
+  return (
+    <div className="space-y-4">
+      {usable
+        .filter((o) => o.connection)
+        .map((o) => (
+          <TrackerAttachCard key={o.integration_id} agentId={agentId} agentName={agentName} workspaceName={workspaceName} option={o} />
+        ))}
+      {chat.length > 0 ? <AttachForm agentId={agentId} usable={chat} agentName={agentName} workspaceName={workspaceName} /> : null}
+    </div>
+  );
+}
+
+function AttachForm({ agentId, usable, agentName, workspaceName }: { agentId: string; usable: PresenceOption[]; agentName: string; workspaceName: string }) {
+  const attach = useAttachPresence(agentId);
+  const [pickedIntegration, setIntegrationId] = useState("");
+  const [pickedMode, setMode] = useState<PresenceMode | "">("");
+  const [values, setValues] = useState<FieldValues>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   // One integration → preselected; a shared bot is the only mode with no fields, so it is preselected too.
   const integrationId = pickedIntegration || (usable.length === 1 ? usable[0]!.integration_id : "");
   const integration = usable.find((o) => o.integration_id === integrationId);
   const modes = integration?.modes ?? [];
+  // (C-1182) The agent's own bot needs an owner: the choice stays visible, disabled, with the reason.
+  const allowed = (m: PresenceMode) => integration?.can_attach.includes(m) ?? false;
+  const ownerOnly = integration && modes.includes("dedicated") && !allowed("dedicated");
+  const platform = integration?.connector_name ?? "";
   const mode: PresenceMode | "" = pickedMode || (modes.length === 1 && modes[0] === "shared" ? "shared" : "");
   const dedicated = integration ? formFields((integration.presence_setup as { dedicated?: unknown }).dedicated) : [];
   const fields = mode === "dedicated" ? dedicated : [];
@@ -99,6 +163,8 @@ function AttachForm({ agentId, orgId }: { agentId: string; orgId?: string }) {
           setIntegrationId("");
           setMode("");
           setValues({});
+          // The request held the bot's credentials: drop it.
+          attach.reset();
         },
       },
     );
@@ -149,9 +215,14 @@ function AttachForm({ agentId, orgId }: { agentId: string; orgId?: string }) {
               }}
             >
               <option value="">Select…</option>
-              {modes.includes("dedicated") ? <option value="dedicated">Dedicated bot for this agent</option> : null}
+              {modes.includes("dedicated") ? (
+                <option value="dedicated" disabled={!allowed("dedicated")}>
+                  Dedicated bot for this agent
+                </option>
+              ) : null}
               {modes.includes("shared") ? <option value="shared">Shared bot</option> : null}
             </select>
+            {ownerOnly ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
           </div>
         )
       ) : null}
@@ -163,15 +234,35 @@ function AttachForm({ agentId, orgId }: { agentId: string; orgId?: string }) {
           onChange={(n, v) => setValues((p) => ({ ...p, [n]: v }))}
         />
       ) : null}
-      <MutationError error={attach.error} />
-      <Button type="submit" disabled={!integration || !mode || attach.isPending}>
+      <ErrorNotice
+        error={attach.error}
+        format={(e) => attachErrorText(e, { agent: agentName, workspace: workspaceName, platform, host: integration?.tenant_label ?? "" }) ?? channelError(e)}
+      />
+      <Button type="submit" disabled={!integration || !mode || !allowed(mode) || attach.isPending}>
         {attach.isPending ? "Attaching…" : "Attach"}
       </Button>
     </form>
   );
 }
 
-function PresenceRow({ agentId, p, connector }: { agentId: string; p: Presence; connector?: ConnectorInfo }) {
+function PresenceRow({
+  agentId,
+  agentName,
+  workspaceName,
+  canOwn,
+  p,
+  connector,
+}: {
+  agentId: string;
+  agentName: string;
+  workspaceName: string;
+  canOwn: boolean;
+  p: Presence;
+  connector?: ConnectorInfo;
+}) {
+  const platform = connector?.display_name ?? p.connector_id;
+  // (C-1182) Re-attaching the agent's own bot is for owners, like attaching it; detaching stays open to members.
+  const ownerOnly = p.mode === "dedicated" && !canOwn;
   const reattach = useReattachPresence(agentId);
   const detach = useDetachPresence(agentId);
   const fields = connector && p.mode === "dedicated" ? dedicatedFields(connector) : [];
@@ -197,7 +288,7 @@ function PresenceRow({ agentId, p, connector }: { agentId: string; p: Presence; 
         <Button
           variant="outline"
           size="sm"
-          disabled={reattach.isPending}
+          disabled={reattach.isPending || ownerOnly}
           onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
         >
           Re-attach
@@ -206,6 +297,7 @@ function PresenceRow({ agentId, p, connector }: { agentId: string; p: Presence; 
           Detach
         </Button>
       </div>
+      {ownerOnly ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
       <ConfirmDialog
         open={detaching}
         onOpenChange={setDetaching}
@@ -240,13 +332,17 @@ function PresenceRow({ agentId, p, connector }: { agentId: string; p: Presence; 
           </Button>
         </form>
       ) : null}
-      <MutationError error={reattach.error ?? detach.error} />
+      <ErrorNotice
+        error={reattach.error ?? detach.error}
+        format={(e) => attachErrorText(e, { agent: agentName, workspace: workspaceName, platform, host: p.tenant_label }) ?? channelError(e)}
+      />
     </li>
   );
 }
 
-function Presences({ agentId, orgId, canOwn }: { agentId: string; orgId?: string; canOwn: boolean }) {
+function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string }) {
   const q = usePresences(agentId);
+  const workspaceName = useWorkspace(wsId).data?.name ?? "this workspace";
   const connectors = useConnectors();
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -257,15 +353,39 @@ function Presences({ agentId, orgId, canOwn }: { agentId: string; orgId?: string
         <EmptyState title="Not attached anywhere">Attach this agent to a chat platform below.</EmptyState>
       ) : (
         <ItemList aria-label="Presence list">
-          {q.data.items.map((p) => (
-            <PresenceRow key={p.id} agentId={agentId} p={p} connector={byId.get(p.connector_id)} />
-          ))}
+          {q.data.items.map((p) =>
+            isTrackerPresence(p) ? (
+              <TrackerPresenceRow
+                key={p.id}
+                agentId={agentId}
+                agentName={agentName}
+                workspaceName={workspaceName}
+                wsId={wsId}
+                orgId={orgId}
+                canOwn={canOwn}
+                presence={p}
+                connector={byId.get(p.connector_id)}
+              />
+            ) : (
+              <PresenceRow
+                key={p.id}
+                agentId={agentId}
+                agentName={agentName}
+                workspaceName={workspaceName}
+                canOwn={canOwn}
+                p={p}
+                connector={byId.get(p.connector_id)}
+              />
+            ),
+          )}
         </ItemList>
       )}
       {canOwn
-        ? q.data.items.filter(isTalkable).map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
+        ? q.data.items
+            .filter((p) => isTalkable(p) && !isTrackerPresence(p))
+            .map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
         : null}
-      <AttachForm agentId={agentId} orgId={orgId} />
+      <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} />
     </Section>
   );
 }
@@ -446,11 +566,11 @@ export function NoChatYet({ agentName, wsId }: { agentName?: string; wsId?: stri
 }
 
 /** Presences, space bindings, reach requests and progress in chat: the Chats group of the Automations page. */
-export function ChannelsBody({ agentId, orgId, canOwn, wsId, narrationCards = false }: { agentId: string; orgId?: string; canOwn: boolean; wsId?: string; narrationCards?: boolean }) {
+export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn, wsId, narrationCards = false }: { agentId: string; agentName?: string; orgId?: string; canOwn: boolean; wsId?: string; narrationCards?: boolean }) {
   return (
     <div className="space-y-8">
       <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />
-      <Presences agentId={agentId} orgId={orgId} canOwn={canOwn} />
+      <Presences agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} />
       {/* (P5-REFINE-3, P5-REFINE-14) Space bindings and Reach requests are Expert. */}
       {canOwn ? (
         <Altitude id="chat.bindings" level="expert">
@@ -488,5 +608,5 @@ export function AgentChannelsTab({
   if (options.data && options.data.items.length === 0 && presences.data && presences.data.items.length === 0) {
     return <NoChatYet agentName={agentName} wsId={wsId} />;
   }
-  return <ChannelsBody agentId={agentId} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />;
+  return <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />;
 }

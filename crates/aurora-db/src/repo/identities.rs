@@ -77,6 +77,65 @@ pub async fn insert<'e, E: PgExecutor<'e>>(
     Ok(())
 }
 
+/// (P6-PINGS, C-1183) The SSO username of an identity as of its latest sign-in (null: none).
+pub async fn set_username<'e, E: PgExecutor<'e>>(
+    exec: E,
+    provider: &str,
+    subject: &str,
+    username: Option<&str>,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE user_identities SET username = $3 WHERE provider_id = $1 AND subject = $2")
+        .bind(provider)
+        .bind(subject)
+        .bind(username)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
+
+/// (C-1183) The **active** members of `org` whose identity at `provider` has this username,
+/// compared case-insensitively (ASCII case only: no trimming and no Unicode folding). At most
+/// two rows: the caller links only on exactly one.
+pub async fn active_members_by_username<'e, E: PgExecutor<'e>>(
+    exec: E,
+    provider: &str,
+    org: Uuid,
+    username: &str,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT u.id FROM user_identities i
+           JOIN users u ON u.id = i.user_id AND u.disabled_at IS NULL
+           JOIN org_members m ON m.user_id = u.id AND m.org_id = $2 AND m.status = 'active'
+          WHERE i.provider_id = $1
+            AND translate(i.username, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+              = translate($3, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+            AND lower(i.username) = lower($3)
+          LIMIT 2",
+    )
+    .bind(provider)
+    .bind(org)
+    .bind(username)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (C-1183) Whether any active member of `org` has a username from `provider`.
+pub async fn any_member_username<'e, E: PgExecutor<'e>>(
+    exec: E,
+    provider: &str,
+    org: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_identities i
+           JOIN org_members m ON m.user_id = i.user_id AND m.org_id = $2 AND m.status = 'active'
+          WHERE i.provider_id = $1 AND i.username IS NOT NULL)",
+    )
+    .bind(provider)
+    .bind(org)
+    .fetch_one(exec)
+    .await?)
+}
+
 pub struct NewSsoUser<'a> {
     pub id: Uuid,
     /// Already trimmed and lower-cased.

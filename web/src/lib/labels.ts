@@ -26,12 +26,71 @@ export function label<Key extends string>(table: Record<Key, LabelEntry<never>>,
   return entry.label;
 }
 
-/** (P5-SKLIB-3, D-450(e)) A skill library's status (`SkillLibrary.status`); "Can't be read" carries the reason beside it. */
+/** (D-450(e), D-506) A skill library's status (`SkillLibrary.status`); "Needs attention" carries the reason on the card. */
 export const LIBRARY_STATUS = {
-  active: { label: "Active" },
+  active: { label: "Up to date" },
   paused: { label: "Paused" },
-  error: { label: "Can't be read" },
-  over_budget: { label: "Pending updates over budget" },
+  error: { label: "Needs attention" },
+  over_budget: { label: "Over budget" },
+} satisfies LabelTable;
+
+/**
+ * (C-2, FIX-279) Why a library skill can't be added, or an update of one can't be used (`reason_code`). The server's own
+ * text is never shown or read: it is rule text with paths in it. The numbers are the limits of a skill.
+ */
+export const SKILL_INVALID_REASON = {
+  too_large: { label: "This skill is larger than 300,000 characters, the most a skill may hold." },
+  body_too_large: { label: "Its instructions are longer than 48,000 characters, the most a skill’s instructions may be." },
+  file_too_large: { label: "One of its files is too large: a text file may be at most 160 KB (less with many line breaks, quotes or special characters), and any other file about 140 KB." },
+  too_many_files: { label: "It has more than 50 files, the most a skill may hold." },
+  unsupported_path: { label: "Some of its file names use characters Aurora can’t store, or sit too many folders deep." },
+  unsupported_entry: { label: "It holds a link, a submodule or another kind of file a skill can’t hold." },
+  skill_md: { label: "Its SKILL.md is missing, misnamed or not written the way a skill needs." },
+  description_too_long: { label: "Its description is longer than 1,024 characters, the most a skill’s description may be." },
+  bad_name: { label: "Its folder name can’t be used as a skill name." },
+  unknown_size: { label: "Aurora couldn’t read all of it to check its size, so it can’t be added." },
+} satisfies LabelTable;
+
+/** The sentence for a `reason_code`; `fallback` for none, or for one this page doesn't know. */
+export function skillInvalidWords(code: string | null | undefined, fallback = "This skill can’t be added."): string {
+  return code && Object.hasOwn(SKILL_INVALID_REASON, code) ? SKILL_INVALID_REASON[code as keyof typeof SKILL_INVALID_REASON].label : fallback;
+}
+
+/** (C-1114) An agent template source's last read (`AgentTemplateSource.status`); the reason sits beside "Can't be read". */
+export const TEMPLATE_SOURCE_STATUS = {
+  ok: { label: "Ok" },
+  check_failed: { label: "Can't be read" },
+} satisfies LabelTable;
+
+/** (C-1114) The repository's newest version of a template (`AdminTemplateView.head_state`). */
+export const TEMPLATE_HEAD_STATE = {
+  ok: { label: "Up to date" },
+  needs_newer_aurora: { label: "Needs a newer Aurora" },
+  invalid: { label: "Has problems" },
+} satisfies LabelTable;
+
+/** (C-1114) What a check of one source did (`TemplateSourceCheckResult.status`): a failed read is a result, not an error. */
+export const TEMPLATE_CHECK_STATUS = {
+  updated: { label: "Updated" },
+  up_to_date: { label: "Up to date" },
+  failed: { label: "Couldn't be read" },
+} satisfies LabelTable;
+
+/** (C-1107, C-1108) A template found in a repository (`SourceTemplateView.state`, `PreviewTemplateView.state`). */
+export const TEMPLATE_FOUND_STATE = {
+  new: { label: "New" },
+  ingested: { label: "Stored" },
+  id_taken: { label: "The id is used by another source" },
+  invalid: { label: "Can't be used" },
+} satisfies LabelTable;
+
+/** (C-1108) A stored template version (`TemplateVersionListItem.status`). */
+export const TEMPLATE_VERSION_STATUS = {
+  awaiting_package: { label: "Waiting for its package" },
+  pending_approval: { label: "Waiting for review" },
+  approved: { label: "Approved" },
+  rejected: { label: "Rejected" },
+  invalid: { label: "Invalid" },
 } satisfies LabelTable;
 
 /** Gateway decisions of the request log (`request_log.decision`, docs/03). */
@@ -315,6 +374,7 @@ COVERED.LinkPolicy = LINK_POLICY;
 export const PEER_TASK_STATUS = {
   queued: { label: "waiting its turn" },
   open: { label: "in progress" },
+  waiting: { label: "waiting for its wake-up" },
   completed: { label: "completed" },
   cancelled: { label: "cancelled" },
   expired: { label: "ran out of time" },
@@ -459,10 +519,18 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "agent.freeze": named("paused", "the agent", "an agent", "important"),
   "agent.unfreeze": named("resumed", "the agent", "an agent"),
   "agent.token_regenerate": named("made a new token for", "the agent", "an agent", "important"),
+  // (P6-TPL-2/3/6, C-1112, C-1143) What a template does to an agent, and its helper files.
+  "agent.helpers_remove": named("removed a helper file from", "the agent", "an agent"),
+  "agent.template_apply": named("applied a template update to", "the agent", "an agent"),
+  "agent.template_detach": named("detached the template from", "the agent", "an agent"),
   "workspace.create": named("created", "the workspace", "a workspace"),
   "workspace.delete": named("deleted", "the workspace", "a workspace", "important"),
   "workspace.freeze": named("paused", "the workspace", "the workspace", "important"),
   "workspace.unfreeze": named("resumed", "the workspace", "the workspace"),
+  // (FIX-236, C-1164) Emergency read access: metadata only — the workspace's name stays out, the row's target is its id.
+  "workspace.emergency_access.open": plain("opened emergency read access to the workspace", "important"),
+  "workspace.emergency_access.end": plain("ended emergency read access to the workspace", "important"),
+  "workspace.emergency_access.expire": plain("let emergency read access to the workspace expire", "important"),
   "workspace_access.set": {
     // (batch 6) A person with no earlier binding (`previous_role: null`) was added, not changed; no row is written when nothing changed.
     sentence: (actor, t, m) =>
@@ -474,6 +542,19 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
     weight: "important",
   },
   "workspace_access.remove": { sentence: (actor, t) => `${actor} removed ${t ?? "a person"} from the workspace`, weight: "important" },
+  "workspace_access.personal_owner": {
+    // (FIX-234 review 4) The system re-bound the person as owner of their personal workspace
+    // when their membership returned (`metadata.from`: the previous role or `none`).
+    sentence: (actor, t, m) =>
+      `${actor} made ${t ?? "a person"} the owner of their personal workspace (previous role: ${typeof m?.from === "string" ? m.from : "none"})`,
+    weight: "important",
+  },
+  "workspace_access.self_grant": {
+    // (FIX-234, C-1161) An administrator gave themselves access. The row's target is that person or a group, so the
+    // sentence names neither; `metadata.via` is `group` when the access comes through a group.
+    sentence: (actor, _t, m) => `${actor} gave themselves access to the workspace${role(m) ? ` as ${role(m)}` : ""}${m.via === "group" ? " through a group" : ""}`,
+    weight: "important",
+  },
   "workspace_access.suspend": { sentence: (actor, t) => `${actor} suspended ${t ?? "a person"}`, weight: "important" },
   "workspace_access.restore": { sentence: (actor, t) => `${actor} restored ${t ?? "a person"}`, weight: "routine" },
   "workspace.access.grant": {
@@ -497,6 +578,7 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "connect.exchange": named("connected", "the app", "an app"),
   "connection.create": named("connected", "the account", "an account"),
   "connection.delete": named("removed", "the account", "an account", "important"),
+  "connection.credential_rotate": plain("renewed an agent's account token on a chat platform"),
   "connection.update": named("changed", "the account", "an account"),
   "connection.disable": named("turned off", "the account", "an account", "important"),
   "connection.enable": named("turned on", "the account", "an account"),
@@ -514,7 +596,25 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "ssh_key.delete": { sentence: (actor, t) => `${actor} removed ${t ? `the SSH key ${t}` : "an SSH key"}`, weight: "important" },
   "approval.decide": { sentence: (actor) => `${actor} answered an approval`, weight: "routine" },
   "action_approval.decide": { sentence: (actor) => `${actor} answered an approval`, weight: "routine" },
+  // (FIX-252) From a delegated task's origin card: ask the deciders by mail, or give up.
+  "approval.ask_approver": { sentence: (actor) => `${actor} asked for an approver on an approval`, weight: "routine" },
+  "peer_task.cancel": { sentence: (actor) => `${actor} cancelled a delegated task`, weight: "routine" },
   "skill.library.add": { sentence: (actor, t) => `${actor} added ${t ? `the skill library ${t}` : "a skill library"}`, weight: "routine" },
+  // (P6-TPL-2, C-1106) The instance administrators' template catalogue and the organizations' switches.
+  "agent_template.approve": named("approved a new version of", "the template", "a template", "important"),
+  "agent_template.reject": named("rejected a new version of", "the template", "a template", "important"),
+  "agent_template.update": {
+    sentence: (actor, t, m) => `${actor} ${m.offered === false ? "withdrew" : "offered"} ${t ? `the template ${t}` : "a template"}${m.offered === false ? "" : " again"}`,
+    weight: "important",
+  },
+  "agent_template.ingest": named("took in a new version of", "the template", "a template", "important"),
+  "agent_template_source.add": named("connected", "the template source", "a template source", "important"),
+  "agent_template_source.update": named("changed", "the template source", "a template source", "important"),
+  "agent_template_source.remove": named("removed", "the template source", "a template source", "important"),
+  "org.template_availability": {
+    sentence: (actor, _t, m) => `${actor} turned ${m.enabled === false ? "off" : "on"} a template for the organization`,
+    weight: "routine",
+  },
   // (P5-REFINE-18 #11, admin-10) What instance administrators did, for the Administration audit log.
   "instance_settings.update": {
     sentence: (actor, _t, m) => `${actor} changed the ${settingsAreaWords(m.section)} settings`,
@@ -673,9 +773,13 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "channel_integration.create": named("connected", "the chat platform", "a chat platform"),
   "channel_integration.update": named("changed", "the chat platform", "a chat platform"),
   "channel_integration.delete": named("disconnected", "the chat platform", "a chat platform", "important"),
+  "channel_integration.doorbell_rotate": plain("made a new webhook secret for a chat platform", "important"),
   "channel_integration.autolink_enable": plain("turned on linking people by verified e-mail on a chat platform", "important"),
   "channel_integration.autolink_disable": plain("turned off linking people by verified e-mail on a chat platform", "important"),
+  "channel_integration.username_autolink_enable": plain("turned on linking people by their sign-in username on a chat platform", "important"),
+  "channel_integration.username_autolink_disable": plain("turned off linking people by their sign-in username on a chat platform", "important"),
   "channel_presence.attach": plain("put an agent on a chat platform"),
+  "channel_presence.update": plain("changed what an agent watches on a chat platform"),
   "channel_presence.detach": plain("took an agent off a chat platform"),
   "channel_presence.reattach": plain("put an agent back on a chat platform"),
   "channel.credential_dead": { sentence: () => "A chat platform stopped accepting its credential", weight: "important" },
@@ -686,6 +790,8 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "dm_default.set": plain("chose which agent answers their direct messages"),
   // Conversations, memory, skills, schedules, evals
   "conversation.delete": plain("deleted a conversation", "important"),
+  "conversation.emergency_view": plain("read a conversation through emergency access", "important"),
+  "workspace.emergency_read": plain("read something in a workspace through emergency access", "important"),
   "conversation.export": plain("exported a conversation", "important"),
   "conversation.rename": plain("renamed a conversation"),
   "conversation.owner_view": plain("read someone else's conversation", "important"),
@@ -704,6 +810,9 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "skill.delete": named("deleted", "the skill", "a skill", "important"),
   "skill.file.put": plain("saved a file in a skill"),
   "skill.file.delete": plain("deleted a file from a skill"),
+  // The per-agent switch: the row carries the skill's name and the agent's id, not the agent's name.
+  "skill.agent_off": { sentence: (actor, t) => `${actor} turned off ${t ? `the skill ${t}` : "a skill"} for an agent`, weight: "routine" },
+  "skill.agent_on": { sentence: (actor, t) => `${actor} turned ${t ? `the skill ${t}` : "a skill"} back on for an agent`, weight: "routine" },
   "skill_library.create": named("added", "the skill library", "a skill library"),
   "skill_library.update": named("changed", "the skill library", "a skill library"),
   "skill_library.delete": named("removed", "the skill library", "a skill library", "important"),
@@ -810,7 +919,7 @@ export function auditActionLabel(action: string): string {
 /** Where an action belongs in the filter's list, by what it is about. */
 const AUDIT_GROUPS: [string, string[]][] = [
   ["People and sign-in", ["user", "session", "cli_login", "instance_admin", "org_role", "user_link", "user_token", "invitation", "scim", "scim_token", "oauth_client", "member", "workspace_access", "workspace.access", "group", "group_access", "group_member", "admin.user"]],
-  ["Agents", ["agent", "agent_link", "reach", "reach_grant", "ssh_key", "ssh_session", "preview", "api_key", "push", "push_subscription"]],
+  ["Agents", ["agent", "agent_link", "agent_template", "agent_template_source", "reach", "reach_grant", "ssh_key", "ssh_session", "preview", "api_key", "push", "push_subscription"]],
   ["Apps and accounts", ["plugin", "addon", "addon_source", "app_instance", "app_setup_request", "connect", "connection", "grant", "secret", "secret_stores", "trusted_key", "account", "policy", "approval", "action_approval"]],
   ["Chat platforms", ["channel", "channel_integration", "channel_presence", "connector", "admin.connector", "presence", "space_binding", "dm_default"]],
   ["Conversations, memory and skills", ["conversation", "transcript_event", "attachment", "memory", "skill", "skill_library", "schedule", "webhook", "eval", "automation"]],
@@ -818,7 +927,7 @@ const AUDIT_GROUPS: [string, string[]][] = [
 ];
 
 /** What only an instance administrator does: not offered on a workspace's or an organization's audit. */
-const INSTANCE_ONLY = ["instance_settings.", "placement.", "plugin.", "addon", "trusted_key.", "admin.", "connector.", "runner.", "scim", "secret_stores.", "instance_admin.", "oauth_client.", "push.vapid", "org_role.", "channel.credential_dead", "user.admit_by_claim"];
+const INSTANCE_ONLY = ["instance_settings.", "placement.", "plugin.", "addon", "trusted_key.", "admin.", "connector.", "runner.", "scim", "secret_stores.", "instance_admin.", "oauth_client.", "push.vapid", "org_role.", "channel.credential_dead", "user.admit_by_claim", "agent_template"];
 
 export interface AuditFilterGroup {
   group: string;
@@ -866,6 +975,7 @@ const MACHINE_ACTORS: Record<string, string> = {
   "addon-source-poll": "App source check",
   "app-setup-requests": "App requests",
   "channel-deprovision": "Chat platform clean-up",
+  "emergency-access-expiry": "Emergency access expiry",
   "user-token": "Chat accounts",
   "aurora-api push rotate-vapid": "Push notification keys",
   "plugin-builtin": "Built-in apps",
@@ -889,6 +999,8 @@ function nameFromAddress(label: string): string {
 export function auditActor(e: { actor_kind?: string; actor_label: string; actor_name?: string | null }): { name: string; full: string } {
   const kind = e.actor_kind ?? "user";
   if (kind === "system") return { name: "Aurora", full: MACHINE_ACTORS[e.actor_label] ?? (e.actor_label.startsWith("connector:") ? "A chat platform" : "Aurora") };
+  // (P6-PINGS, C-1186) A chat platform's connector writing a renewed token back.
+  if (kind === "connector") return { name: "A chat platform", full: "A chat platform" };
   // A person with no display name is stored by their address (actor_name too): their name is then the address's local part.
   const given = e.actor_name?.trim();
   const person = given ? (given.includes("@") ? personName(given) : given) : e.actor_label ? nameFromAddress(e.actor_label) : "Someone";

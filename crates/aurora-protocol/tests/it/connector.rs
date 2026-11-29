@@ -92,6 +92,7 @@ fn message_posted_event_roundtrip() -> R {
             display_name: "Ann".into(),
             email: None,
             email_verified: Some(true),
+            handle: None,
         },
         text: "hi <@bot:B1>".into(),
         mentions: vec![Mention {
@@ -220,11 +221,149 @@ fn validation_bounds() {
         target: CredentialTarget {
             integration_id: Some(Uuid::nil()),
             presence_id: Some(Uuid::nil()),
+            connection_id: None,
         },
         expected_version: 1,
         credentials: json!({}),
+        expires_at: None,
     };
     assert!(both.validate().is_err());
+}
+
+/// (C-1180) `item.addressed` round-trips; an empty or over-long title and a non-`https` URL are
+/// invalid.
+#[test]
+fn item_addressed_round_trips_and_is_bounded() -> R {
+    let body = ItemAddressed {
+        space: space(),
+        thread_ref: "proj#1".into(),
+        item: Item {
+            reference: "proj#1".into(),
+            kind: ItemKind::MergeRequest,
+            title: "Disk full".into(),
+            url: "https://git.test/p/-/merge_requests/1".into(),
+        },
+        actor: Author {
+            reference: "U1".into(),
+            kind: AuthorKind::Person,
+            display_name: "Ann".into(),
+            email: None,
+            email_verified: None,
+            handle: Some("@ann".into()),
+        },
+        reason: AddressReason::ReviewRequested,
+        message_ref: None,
+        addressed_bot_ref: "bot".into(),
+    };
+    let ev = InboundEvent::new(
+        "e1",
+        Uuid::nil(),
+        EventKind::ItemAddressed,
+        "2026-01-01T00:00:00Z",
+        &body,
+    )?;
+    let back: InboundEvent = serde_json::from_str(&serde_json::to_string(&ev)?)?;
+    assert_eq!(back.parse()?, EventPayload::ItemAddressed(body.clone()));
+    assert_eq!(serde_json::to_value(&ev)?["kind"], json!("item.addressed"));
+    assert_eq!(ev.payload["reason"], json!("review_requested"));
+    assert_eq!(ev.payload["item"]["kind"], json!("merge_request"));
+    body.validate()?;
+    let mut long = body.clone();
+    long.item.title = "x".repeat(MAX_ITEM_TITLE_CHARS + 1);
+    assert!(long.validate().is_err());
+    let mut http = body.clone();
+    http.item.url = "http://git.test/x".into();
+    assert!(http.validate().is_err());
+    let mut empty = body;
+    empty.item.title = String::new();
+    assert!(empty.validate().is_err());
+    Ok(())
+}
+
+/// (C-1181, C-1185, C-1186) The new optional fields serialize only when set.
+#[test]
+fn reply_history_after_and_connection_targets_serialize() -> R {
+    let h = HistoryReadOp {
+        space_ref: "s".into(),
+        thread_ref: Some("t".into()),
+        limit: 20,
+        before: None,
+        after: Some("m1".into()),
+    };
+    assert_eq!(serde_json::to_value(&h)?["after"], json!("m1"));
+    let p: MessagePostOp = serde_json::from_value(json!({
+        "target": {"space_ref": "C1"}, "sender": "shared", "content": {}, "op_marker": "m",
+        "reply_to": "m1", "mention_speaker": {"handle": "@ann"}
+    }))?;
+    assert_eq!(p.reply_to.as_deref(), Some("m1"));
+    assert_eq!(
+        p.mention_speaker.as_ref().map(|s| s.handle.as_str()),
+        Some("@ann")
+    );
+    let plain: MessagePostOp = serde_json::from_value(json!({
+        "target": {"space_ref": "C1"}, "sender": "shared", "content": {}, "op_marker": "m"
+    }))?;
+    let wire = serde_json::to_value(&plain)?;
+    assert!(wire.get("reply_to").is_none() && wire.get("mention_speaker").is_none());
+    let conn = CredentialsRequest {
+        target: CredentialTarget {
+            integration_id: None,
+            presence_id: None,
+            connection_id: Some(Uuid::nil()),
+        },
+        expected_version: 1,
+        credentials: json!({"token": "t"}),
+        expires_at: Some("2027-01-01T00:00:00Z".into()),
+    };
+    conn.validate()?;
+    let mut wrong = conn.clone();
+    wrong.target = CredentialTarget {
+        integration_id: Some(Uuid::nil()),
+        presence_id: None,
+        connection_id: None,
+    };
+    assert!(
+        wrong.validate().is_err(),
+        "expires_at needs a connection target"
+    );
+    let report: PresenceReport = serde_json::from_value(json!({
+        "presence_id": Uuid::nil(),
+        "token": {"expires_at": null, "renewal": "manual", "reason": "no_expiry"},
+        "poll": {"state": "slowed", "interval_secs": 60}
+    }))?;
+    report.validate()?;
+    let bad: PresenceReport = serde_json::from_value(json!({
+        "presence_id": Uuid::nil(), "token": {"expires_at": null, "renewal": "sometimes"}
+    }))?;
+    assert!(bad.validate().is_err());
+    Ok(())
+}
+
+/// (C-1180, C-1182, C-1185) The three new capabilities and the backing connection.
+#[test]
+fn manifest_phase6_capabilities() -> R {
+    let m: ConnectorManifest = serde_json::from_value(json!({
+        "package": {"id": "x", "version": "1", "contract": 1, "publisher": "p"},
+        "about": {"name": "X"},
+        "capabilities": {"dm": false, "open_spaces": true, "addressed": ["assigned"]},
+        "presence_setup": {"dedicated": {"fields": [], "connection": {
+            "app_id": "a", "method_id": "token", "credential_field": "access_token",
+            "account_metadata": "username"}}}
+    }))?;
+    assert!(!m.has_dm());
+    assert!(m.open_spaces());
+    assert_eq!(m.addressed_reasons(), vec!["assigned".to_owned()]);
+    assert_eq!(
+        m.presence_connection()?.map(|c| c.credential_field),
+        Some("access_token".to_owned())
+    );
+    let old: ConnectorManifest = serde_json::from_value(json!({
+        "package": {"id": "x", "version": "1", "contract": 1, "publisher": "p"},
+        "about": {"name": "X"}, "capabilities": {"threads": true}
+    }))?;
+    assert!(old.has_dm() && !old.open_spaces() && old.addressed_reasons().is_empty());
+    assert!(old.presence_connection()?.is_none());
+    Ok(())
 }
 
 #[test]
