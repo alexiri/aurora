@@ -72,7 +72,7 @@ family data like every family. Snapshot tests pin both. Agent-facing text cites 
 
 ### 6. Visibility and read routes (C-1196, C-1197)
 - `domains::friction::visibility`: one function used by every read (list, issue, reports, and later the export and
-  history). Instance view: every issue; text only where `report.shared && org shares now`. Organization view: issues
+  history). Instance view: every issue; text only where the report's organization shares now (D-527(f), the owner's "now only": no `shared` column is stored). Organization view: issues
   with a reporter row of the organization; its own reports; its own figures plus `global`.
 - Routes: `GET /v1/admin/tool-problems`, `…/{id}`, `…/{id}/reports` (IA) and the three `/v1/orgs/{org}/tool-problems`
   routes (org owner/admin in their own right; an instance admin without a role there gets 404, the D-234 rule). Every
@@ -108,8 +108,9 @@ particular:
 - each refused target in SEC-181 (1)'s list returns byte-identical `target_unknown`;
 - evidence never includes another turn's rows; flagged rows are flagged; the summary has no `path` or `host`;
 - two concurrent filings of one fingerprint make one issue;
-- an instance admin sees no text of an organization that was off at filing, nor of one that turned sharing off later,
-  and does see reports filed after it turned it on; an organization never sees another's name or text;
+- an instance admin sees no text of an organization that doesn't share now (including one that shared at filing and
+  turned it off later), and does see every report of an organization that shares now, including reports filed while
+  it was off (D-527(f)); an organization never sees another's name or text;
 - after deleting the request-log rows of a report, the issue's `signals` are unchanged;
 - a conversation's deletion deletes its reports and leaves the counters;
 - the registry records a `platform_tool_calls` row for a success and a failure, and a forced insert failure still
@@ -128,7 +129,7 @@ Security review with an Opus reviewer before merge, against SEC-181 (1) and (2).
 - `target::resolve` is the only resolver; every refusal is the same bytes; no lookup outside what the agent can use.
 - Evidence is chosen by the server from this turn only; ids from the agent are impossible (the schema has none).
 - Text is sanitized and redacted before the insert; nothing renders it as Markdown or HTML in any response.
-- One visibility function serves every read; the shared rule is "at filing and now"; no route returns another
+- One visibility function serves every read; the sharing rule is "the organization shares now"; no route returns another
   organization's name, label or text to an organization.
 - The tool result carries nothing written by another agent.
 - `platform_tool_calls` holds no argument or result text.

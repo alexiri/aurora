@@ -1532,7 +1532,7 @@ long it lives.
   (D-525). It never holds content of the conversation beyond what the agent wrote into the three
   texts, and the tool's description and the instruction paragraph tell it to write none.
 - **Who reads it**: the organization's owners and admins, and instance admins only when the
-  organization shares (`settings.share_tool_problems`, default on, at filing and now; D-527(f)). The
+  organization shares (`settings.share_tool_problems`, default on, read at the time of reading; D-527(f)). The
   agent's people do not see its reports in this version (D-472(i)), and nothing of a report reaches
   any agent (SEC-181).
 - **Retention**: a report is deleted after `tool_problems.report_retention_days` (default 90; the

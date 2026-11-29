@@ -2009,7 +2009,6 @@ has taken one of these numbers when a brief is placed, it takes the next free on
 | flagged | bool not null default false | evidence holds a policy decision (C-1193) | 6 |
 | evidence | jsonb not null default `{}` | `{ request_log_ids: [uuid] (≤ 10), tool_call_ids: [uuid] (≤ 10) }`, ids only | 6 |
 | evidence_summary | jsonb not null default `[]` | `[{ signal, count, operation, policy }]`, no path, host or body; outlives the request log (D-525) | 6 |
-| shared | bool not null | the organization's `share_tool_problems` at filing (C-1198) | 6 |
 | repeats | int not null default 0 | same agent, target, category and UTC day (C-1193) | 6 |
 | day | date not null | the UTC day of filing | 6 |
 | created_at | timestamptz not null default now() | | 6 |

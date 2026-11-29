@@ -1171,8 +1171,8 @@ Every database test takes its database from `aurora_testkit::TestDb`.)
   a different major version, category or signal opens another; the `policy_refusal` signal; the automatic title;
   counters, distinct counts and versions; counters unchanged after a report is deleted.
 - **Visibility** (C-1196, SEC-181 (2)): an instance admin's lists, issue, reports and export hold no text of an
-  organization that does not share (off at filing; on at filing then turned off), and do once it is on for reports filed
-  while on; an organization sees only issues its agents reported, never another's name or text, and an instance admin
+  organization that does not share now (including one that shared at filing and then turned it off), and do once it is
+  on, for every report including those filed while it was off; an organization sees only issues its agents reported, never another's name or text, and an instance admin
   without an organization role gets 404 on its routes; evidence links only on readable reports.
 - **Retention** (C-1198): reports go after the setting's days and with their conversation, agent, workspace and
   organization; an organization's deletion removes its reporter rows and states, never the global counters; the evidence

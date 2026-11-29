@@ -3419,8 +3419,8 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
 - C-1196 **Who sees what, and the read shapes** (P6-FRIC-1A; D-472(c), (d), (i), D-527(f), (m)). One function decides
   every read (`domains::friction::visibility`):
   - **Instance admins** see every issue, its counters and structured fields, and a report's **text** (`tried`,
-    `happened`, `workaround`) only when `shared` is true on the report (its organization shared at filing) **and** the
-    organization's `share_tool_problems` is on now.
+    `happened`, `workaround`) only when the organization's `share_tool_problems` is on now (D-527(f), the owner's
+    "now only"; nothing about sharing is stored on the report).
   - **Organization owners and admins** (own right, FIX-234; an instance admin without that role gets 404) see the
     issues with at least one reporter row of their organization, with their organization's figures, the global
     counters, and their own organization's reports with text. Never another organization's name, label or text.
@@ -3462,7 +3462,7 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
   - Organization setting **`share_tool_problems`**: `PATCH /v1/orgs/{org}` `{ settings: { share_tool_problems: bool } }`,
     org `owner`/`admin`, stored as `organizations.settings.tool_problems.share` (absent = `true`),
     `Org.settings.share_tool_problems`; critical audit `org.tool_problems_sharing.update` `{ share }`. Turning it off hides
-    every report's text from instance admins at once; turning it on shares only reports filed while it is on.
+    every report's text from instance admins at once; turning it on shares every report, including those filed while it was off.
   - **Retention**: a daily sweep deletes reports older than the setting, in batches; reports go with their conversation,
     agent, workspace and organization (foreign keys). Counters and reporter rows stay; an organization's deletion removes
     its reporter rows, its triage state and its share of the per-organization figures, never the global counters. An
