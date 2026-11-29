@@ -46,7 +46,8 @@ Read first:
 ### 1. Grouped size pickers (Instructions › Advanced, Expert)
 - Read `GET /v1/agents/{a}/models/by-key` (C-1210) with the existing query helper; refetch when the default model
   changes (the turn dialect may change).
-- Each size select: "Same as the default" (unset), "Use the endpoint's setting (<model> | none)" as today, then one
+- Each size select: "Same as the default" (unset, the one unset choice, as since P5-REFINE-12; amended 2026-11-29: the
+  second option this brief listed did not exist and would have saved the same null), then one
   `<optgroup>` per key, labelled with the key's name, the default key first with "(default key)" appended. Options of
   the default key show the model's display name or id; options of another key read "<key name> · <model>". Never show
   `harness_model_id`. The value is the pair `{ secret_id, model }` (encode it in the option value the way
@@ -70,6 +71,10 @@ Read first:
 - When the harness maps no roles, the existing "Not used by <harness>" note stays and nothing is fetched.
 
 ### 2. Readiness lines (Access › Model readiness)
+(Amended 2026-11-29: the section has been on no page since P5-POLISH-6, D-385, and stays unmounted; Access is unchanged.
+The component says the lines below. On Instructions, one problem line shows under a size picker only when readiness
+leaves that size out of the next turn; no list, no ready lines, no role warnings. The mocked journey sets Strongest
+from a second key, saves, reloads, sees it still chosen, then breaks that key and sees the one line.)
 - The default line names the default key ("from the key <key name>").
 - Each size: "<Size>: <model>, from the key <key name>" (and "from the endpoint" / "set on this agent" as today).
 - A dropped size: `droppedRoleWarning` plus its reason in words (`not_granted` "its key is no longer given to this
@@ -138,3 +143,64 @@ in `web/tests/model-levels.test.tsx` (new) and the existing `model-roles-instruc
 ## Completion report
 (lane: screenshots or the axe and 390 px results; how the pair is encoded in the option value; the error sentences as
 shipped; anything in `14` that differs as built, amended in place.)
+
+**Built (lane `p6-mix-3`, 2026-11-29).** No API or Rust change.
+- Pickers: `model-roles-fields.tsx`, `instructions-tab.tsx`, `useModelsByKey` (`lib/api/conversations.ts`). The
+  query key holds the saved default model and program. A grant change also refreshes the agent's model lists, and saving
+  the agent now refreshes readiness (it did not, so a problem line could outlive the choice it was about). Changing the
+  default model in the form no longer resets or disables the sizes: each choice carries its key, and the server checks.
+- Option value: `<secret_id>\u0000<model>` (`encodeSize`/`decodeSize`, `lib/model-roles.ts`); `""` is unset.
+- Readiness component, turn error with **Restart** (`RestartComputer`, `chat/status-rows.tsx`), fingerprint diff
+  ("<model> (key <name>)", the D-426 size names; the "Subagent model" value now reads as a size name or "Same as the
+  default" instead of `large`/`inherit`). No new primitive.
+
+**Decisions during the lane (coordinator, 2026-11-29).** One unset option, "Same as the default" (§1 amended). The full
+readiness section stays unmounted (D-385); Instructions shows only per-size problem lines (§2 amended; `14` amended).
+
+**Error sentences as shipped** (`<Size>` is Strongest, Everyday or Fastest model):
+- `model_level_key_unusable`: "<Size>'s key (<key>) can't be used now: <reason>." The reason is "it is not given to
+  this agent", "it was refused by its AI service", "its AI service couldn't be reached", the readiness reason
+  sentence in lower case, or "it isn't usable".
+- `model_level_dialect_mismatch`: "<Size> needs a key whose AI service speaks the format <program> uses. <key> doesn't."
+- `model_level_id_collision`: "<key>'s name clashes with a model of the default key. Rename the key to use it here."
+- `model_roles_invalid`, and a key refusal that names no size (group): "These sizes couldn't be saved. Reload the page
+  and choose again." The server's message is never shown for these, since it could hold a prefixed id.
+- `model_id_invalid` and `llm_model_not_allowed` keep their earlier sentences.
+- Turn: "<Agent>'s computer couldn't reach its AI models. Restart the computer."
+- Problem line: "<Size> can't be used: <why>. Pick another key or model.", where <why> is "its key <key> is no longer
+  given to this agent", "the AI service of its key <key> no longer speaks the format <program> uses", "<model> is no
+  longer allowed with its key <key>", or "its key <key> isn't usable[, because <reason>]".
+
+**Limits to know.**
+- A model the key no longer lists (`role_not_served`) gets **no** problem line: the API still sends it (C-1026), so
+  "can't be used" would be untrue, and D-385 keeps role warnings off Instructions. The coordinator's example sentence
+  "<key> doesn't serve <model> any more" is therefore not shipped. The picker shows such a stored model as "(not
+  available now)" when the key's listing lacks it.
+- A dropped size's key is not named by readiness. For a key no longer granted, the line says "its key" unless the page
+  still knows the name.
+- The next turn removes a dropped size from the agent, so its line goes with it. With no default model, readiness
+  reports no dropped sizes and no line shows.
+- §3 usage: no view renders a turn's `by_model`, and the aggregate `UsageModel` has no `secret_id`, so there is nothing
+  per key to show. The coordinator will brief the API side as a follow-up.
+- `translated` (P6-MIX-4): the groups' flag is typed and rendered. `DefaultModel`/`RoleView` have no such field yet;
+  the component reads a `translated` field or warning if one is there (tested with a fixture).
+
+**Fail-first.** `tests/model-levels.test.tsx` before the code: 23 failed; 8 passed (the 7 file greps for "router",
+which guard against adding it, and "fetches no listing for a program that maps no sizes"). The problem-line round before
+its code: all 8 new tests failed.
+
+**Tests (all passed; the full pipeline is left to CI).**
+- `test.sh web vitest`: the 28 files that match the touched surfaces plus `audit-actions`, `arbitrary-values`,
+  `ui-text` and `labels`: 365 passed. After a last type-only fix in `model-levels.test.tsx`, that file and the four
+  guards again: 64 passed.
+- Moved with the UI: `model-roles-instructions` (grouped listing, pair values, the new sentences), `credential-access`
+  ("<Size>: <model>"), `evals-page` (size names, "(key …)", "Same as the default"), `e2e/support/mock-api.ts`
+  (`models/by-key`). Nothing skipped or loosened.
+- `test.sh web playwright e2e/model-levels.spec.ts --project=mocked`: 4 passed (light and dark, 1280 and 390 px; no
+  horizontal scroll, no serious or critical axe violation, no "router" or prefixed id in the page text). Screenshots
+  checked at dark 390 and light 1280: the long chosen model is cut short in the select (whole in `title`), and the
+  problem line wraps under Strongest. No other Playwright spec was run.
+- `pnpm typecheck` clean; `pnpm lint` 0 errors (7 warnings, none from this change); eslint on the touched folders and
+  new tests clean; `extract-schema.py --check` up to date; `guards/run-all.sh` all passed. No Rust, schema or generated
+  file touched.
+- No security review (the brief asks for none).

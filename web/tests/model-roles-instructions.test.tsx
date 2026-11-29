@@ -27,6 +27,18 @@ const models = {
     { endpoint_id: "other", model_id: "elsewhere", provider: "litellm", dialects: [] },
   ],
 };
+/** (P6-MIX-3, C-1210) The sizes' lists: the default key's models, and a second key's. */
+const keyGroup = (secret_id: string, key_name: string, ids: string[], over: Record<string, unknown> = {}) => ({
+  secret_id, key_name, scope: "workspace", endpoint_id: "gw", provider: "litellm", default_key: false, prefix: null, translated: false, error: null,
+  items: ids.map((id) => ({ model_id: id, harness_model_id: id, display_name: null })),
+  ...over,
+});
+const byKey = {
+  dialect: "anthropic_messages",
+  groups: [keyGroup("key-default", "Team", ["claude-opus", "claude-sonnet"], { default_key: true }), keyGroup("key-other", "Other", ["claude-opus"], { prefix: "other" })],
+};
+/** The option value of a size: the key and the model. */
+const pick = (model: string, secret = "key-default") => `${secret}\u0000${model}`;
 const harnesses = (roles: string[]) => ({
   default: "claude-code",
   items: [
@@ -64,6 +76,7 @@ function mockFetch(routes: Record<string, () => Response>) {
 }
 const base = (roles: string[] = ["large", "medium", "small"]) => ({
   "GET /v1/agents/a1/models": () => json(200, models),
+  "GET /v1/agents/a1/models/by-key": () => json(200, byKey),
   "GET /v1/harnesses": () => json(200, harnesses(roles)),
   "GET /v1/agents/a1/model-readiness": () => json(200, readiness()),
 });
@@ -72,15 +85,17 @@ beforeEach(() => {
   calls.length = 0;
 });
 const patches = () => calls.filter((c) => c.method === "PATCH");
-/** A role select once the endpoint's models have loaded into it. */
+/** A role select once the keys' models have loaded into it. */
 async function roleSelect(name: string): Promise<HTMLSelectElement> {
   const el = (await screen.findByLabelText(name)) as HTMLSelectElement;
-  await waitFor(() => expect(within(el).getByRole("option", { name: "claude-opus" })).toBeInTheDocument());
+  // The grouped list, not the stored choice's own option, which is there while it loads.
+  await waitFor(() => expect(el.querySelector("optgroup")).not.toBeNull());
+  expect(within(el).getByRole("option", { name: "claude-opus" })).toBeInTheDocument();
   return el;
 }
 
 describe("Instructions: model roles (P5-MODELS-3)", () => {
-  it("labels the default model, lists the endpoint's models per role named by what they do (behaviour-5)", async () => {
+  it("labels the default model, lists the keys' models per role named by what they do (behaviour-5)", async () => {
     mockFetch(base());
     wrap(<InstructionsTab agent={agent()} wsId="w1" />);
     expect(screen.getByLabelText("Model")).toBeInTheDocument();
@@ -101,10 +116,10 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
     expect(screen.queryAllByTestId("role-warning")).toHaveLength(0);
   });
 
-  it("saves roles with the default endpoint and the subagent default; clearing them sends null", async () => {
+  it("saves a size with its key and the subagent default", async () => {
     mockFetch({ ...base(), "PATCH /v1/agents/a1": () => json(200, agent()) });
     wrap(<InstructionsTab agent={agent()} wsId="w1" />);
-    fireEvent.change(await roleSelect("Fastest model"), { target: { value: "claude-sonnet" } });
+    fireEvent.change(await roleSelect("Fastest model"), { target: { value: pick("claude-sonnet") } });
     fireEvent.change(screen.getByLabelText("Subagents use"), { target: { value: "small" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches()).toHaveLength(1));
@@ -117,7 +132,7 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
     const stored = agent({ model_roles: { large: { secret_id: "key-other", model: "claude-opus" }, medium: null, small: null } });
     wrap(<InstructionsTab agent={stored} wsId="w1" />);
     await roleSelect("Strongest model");
-    fireEvent.change(screen.getByLabelText("Fastest model"), { target: { value: "claude-sonnet" } });
+    fireEvent.change(screen.getByLabelText("Fastest model"), { target: { value: pick("claude-sonnet") } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches()).toHaveLength(1));
     expect((patches()[0]!.body as { model_roles: unknown }).model_roles).toEqual({
@@ -182,24 +197,30 @@ describe("Instructions: model roles (P5-MODELS-3)", () => {
         json(422, { error: { code: "llm_model_not_allowed", message: "no", details: { field: "model_roles.large", model: "claude-opus", allowed_models: [] } } }),
     });
     wrap(<InstructionsTab agent={agent()} wsId="w1" />);
-    fireEvent.change(await roleSelect("Strongest model"), { target: { value: "claude-opus" } });
+    fireEvent.change(await roleSelect("Strongest model"), { target: { value: pick("claude-opus") } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const field = await screen.findByLabelText("Strongest model");
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
     expect(screen.getByText("claude-opus is not allowed on this endpoint.")).toBeInTheDocument();
 
-    // (P6-MIX-1, C-1207) The new refusals name the size's field; the API's own words are shown.
-    for (const code of ["model_level_key_unusable", "model_level_dialect_mismatch", "model_level_id_collision"]) {
+    // (P6-MIX-3, C-1207) The key's refusals name the size's field in the dashboard's own words, not the API's.
+    const sentences = {
+      model_level_key_unusable: "Strongest model's key (Team) can't be used now: it isn't usable.",
+      model_level_dialect_mismatch: "Strongest model needs a key whose AI service speaks the format Claude Code uses. Team doesn't.",
+      model_level_id_collision: "Team's name clashes with a model of the default key. Rename the key to use it here.",
+    };
+    for (const [code, sentence] of Object.entries(sentences)) {
       cleanup();
       mockFetch({
         ...base(),
         "PATCH /v1/agents/a1": () => json(422, { error: { code, message: `refused: ${code}`, details: { field: "model_roles.large" } } }),
       });
       wrap(<InstructionsTab agent={agent()} wsId="w1" />);
-      fireEvent.change(await roleSelect("Strongest model"), { target: { value: "claude-opus" } });
+      fireEvent.change(await roleSelect("Strongest model"), { target: { value: pick("claude-opus") } });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(screen.getByLabelText("Strongest model")).toHaveAttribute("aria-invalid", "true"));
-      expect(screen.getByText(`refused: ${code}`)).toBeInTheDocument();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(screen.queryByText(`refused: ${code}`)).toBeNull();
     }
   });
 

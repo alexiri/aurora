@@ -16,7 +16,7 @@ import { useWorkspace } from "@/lib/api/queries";
 import { isEmergencyReader } from "@/lib/emergency";
 import { newIdempotencyKey } from "@/lib/chat/idempotency";
 import { clockTime, type Block, type Row, type ToolCall } from "@/lib/chat/layout";
-import type { TranscriptState } from "@/lib/chat/transcript";
+import { MODEL_CONNECTION_CODE, type TranscriptState } from "@/lib/chat/transcript";
 import { cn } from "@/lib/utils";
 
 import { ActionApprovalNote, ApprovalCard } from "./approval-card";
@@ -25,7 +25,7 @@ import { AutomationMessage, automationDisplay } from "./automation-message";
 import { excerptOf, useChatActions } from "./chat-actions";
 import { MemoryCard } from "./memory-card";
 import { QuoteStrip, quoteOf } from "./quote-strip";
-import { ErrorBlock, RetryStart, isRetryableCode } from "./status-rows";
+import { ErrorBlock, RestartComputer, RetryStart, isRetryableCode } from "./status-rows";
 import { ToolCallGroup } from "./tool-call-group";
 import type { AgentIdent } from "./types";
 
@@ -361,21 +361,41 @@ function BlockView({
       if (block.ev.type === "error") {
         const code = s(p.code);
         return retryProps ? (
-          <TurnErrorWithRetry code={code} message={s(p.message)} detail={s(p.detail)} base={base} wsId={wsId} {...retryProps} />
+          <TurnErrorWithRetry code={code} message={s(p.message)} detail={s(p.detail)} base={base} wsId={wsId} agentName={agent?.name} {...retryProps} />
         ) : (
-          <TurnError code={code} message={s(p.message)} detail={s(p.detail)} base={base} wsId={wsId} agentId={agentId} />
+          <TurnError code={code} message={s(p.message)} detail={s(p.detail)} base={base} wsId={wsId} agentId={agentId} agentName={agent?.name} />
         );
       }
       const code = s(p.error_code);
-      return retryProps ? <TurnErrorWithRetry code={code} base={base} wsId={wsId} {...retryProps} /> : <TurnError code={code} base={base} wsId={wsId} agentId={agentId} />;
+      return retryProps ? (
+        <TurnErrorWithRetry code={code} base={base} wsId={wsId} agentName={agent?.name} {...retryProps} />
+      ) : (
+        <TurnError code={code} base={base} wsId={wsId} agentId={agentId} agentName={agent?.name} />
+      );
     }
   }
 }
 
 /** The error block, with the owner-only links ("Agent access") decided from the caller's role in the workspace. */
-function TurnError({ code, message, detail, base, wsId, agentId }: { code: string; message?: string; detail?: string; base: string; wsId: string; agentId?: string }) {
+function TurnError({
+  code,
+  message,
+  detail,
+  base,
+  wsId,
+  agentId,
+  agentName,
+}: {
+  code: string;
+  message?: string;
+  detail?: string;
+  base: string;
+  wsId: string;
+  agentId?: string;
+  agentName?: string;
+}) {
   const ws = useWorkspace(wsId);
-  return <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} canOwn={ws.data?.my_role === "owner"} />;
+  return <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} agentName={agentName} canOwn={ws.data?.my_role === "owner"} />;
 }
 
 /** The error block with **Retry now** (FIX-029, C-615): the chat's start-failure codes, agent-side. */
@@ -386,6 +406,7 @@ function TurnErrorWithRetry({
   base,
   wsId,
   agentId,
+  agentName,
   turnId,
   convId,
   state,
@@ -397,6 +418,7 @@ function TurnErrorWithRetry({
   base: string;
   wsId: string;
   agentId: string;
+  agentName?: string;
   /** The failed turn: its text (from its `turn.queued` event) is re-posted after a 202 (C-615). */
   turnId: string;
   convId: string;
@@ -409,10 +431,17 @@ function TurnErrorWithRetry({
   // (C-615) Only the start-failure codes the retry endpoint accepts get the button (C-585, C-610).
   // (FIX-277) Never for an emergency reader: the button reads the agent's computer and restarts it.
   if (!isRetryableCode(code) || isEmergencyReader(ws.data)) {
-    return <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} canOwn={ws.data?.my_role === "owner"} />;
+    // (P6-MIX-3) The turn reached no model: restarting the computer is the fix. Only once the role is known, so an
+    // emergency reader never sees the button.
+    const restartable = code === MODEL_CONNECTION_CODE && !!ws.data && !isEmergencyReader(ws.data);
+    return (
+      <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} agentName={agentName} canOwn={ws.data?.my_role === "owner"}>
+        {restartable ? <RestartComputer agentId={agentId} /> : null}
+      </ErrorBlock>
+    );
   }
   return (
-    <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} canOwn={ws.data?.my_role === "owner"}>
+    <ErrorBlock code={code} message={message} detail={detail} base={base} agentId={agentId} agentName={agentName} canOwn={ws.data?.my_role === "owner"}>
       <RetryStart
         agentId={agentId}
         // (C-615) The failed turn stays failed; the re-posted text opens the next turn.

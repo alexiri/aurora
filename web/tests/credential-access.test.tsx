@@ -195,9 +195,10 @@ describe("model readiness on the Access tab", () => {
     tab();
     const list = await screen.findByRole("list", { name: "Model roles" });
     const rows = within(list).getAllByRole("listitem").map((r) => r.textContent);
-    expect(rows[0]).toContain("Strongest modelclaude-opusset on this agent");
-    expect(rows[1]).toContain("Everyday modelglm-4.6from the endpoint");
-    expect(rows[2]).toContain("Fastest modelnonenot set");
+    // (P6-MIX-3) "<Size>: <model>", then where it comes from (the key's name is in model-levels.test.tsx).
+    expect(rows[0]).toContain("Strongest model: claude-opusset on this agent");
+    expect(rows[1]).toContain("Everyday model: glm-4.6from the endpoint");
+    expect(rows[2]).toContain("Fastest model: nonenot set");
     const notes = screen.getAllByTestId("role-warning").map((n) => n.textContent ?? "");
     expect(notes.some((t) => t.includes("Strongest model (claude-opus) is not allowed for your organization"))).toBe(true);
     expect(notes.some((t) => t.includes("Fastest model is not set. On this endpoint, subagents and background requests may ask for a model it does not serve."))).toBe(true);
