@@ -138,8 +138,15 @@ pub async fn reconcile_once(
     let mut doomed: Vec<(ManagedObject, &'static str)> = Vec::new();
     let mut strays: Vec<StrayObject> = Vec::new();
     let mut foreign: Vec<ManagedObject> = Vec::new();
+    let mut homes: Vec<ManagedObject> = Vec::new();
 
     for o in objects {
+        // A home holds the agent's files and outlives its assignment (a lost runner leaves the
+        // sandbox with no runner), so neither its labels nor the assignments decide about it.
+        if o.kind == ObjectKind::Home {
+            homes.push(o);
+            continue;
+        }
         if o.runner.as_deref() != Some(runner.as_str()) {
             foreign.push(o);
             continue;
@@ -164,22 +171,42 @@ pub async fn reconcile_once(
         }
     }
 
-    // Installation sweep: other runner labels (or none).
+    // Installation sweep: other runner labels (or none), and every home.
     let ids: Vec<Uuid> = foreign
         .iter()
+        .chain(&homes)
         .filter_map(|o| o.sandbox_id)
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let known: HashSet<Uuid> = if ids.is_empty() {
-        HashSet::new()
+    let (known, existing) = if ids.is_empty() {
+        (HashSet::new(), None)
     } else {
-        api.check_sandboxes(ids).await?.into_iter().collect()
+        let r = api.check_sandboxes(ids).await?;
+        (
+            r.known.into_iter().collect::<HashSet<_>>(),
+            r.existing.map(|e| e.into_iter().collect::<HashSet<_>>()),
+        )
     };
     for o in foreign {
         if !o.sandbox_id.is_some_and(|s| known.contains(&s)) {
             doomed.push((o, "orphan of this installation"));
         }
+    }
+    // A home goes only when no sandbox has its id, which is so once its agent is deleted. An
+    // answer that does not say (an older API), or a home that names no sandbox, proves nothing.
+    match &existing {
+        Some(existing) => doomed.extend(
+            homes
+                .into_iter()
+                .filter(|o| o.sandbox_id.is_some_and(|s| !existing.contains(&s)))
+                .map(|o| (o, "agent deleted")),
+        ),
+        None if homes.iter().any(|o| o.sandbox_id.is_some()) => tracing::warn!(
+            "the control plane did not say which sandboxes exist; no home volume is removed \
+             (upgrade the API)"
+        ),
+        None => {}
     }
 
     let grace = chrono::Duration::from_std(ctx.grace).unwrap_or(chrono::Duration::MAX);

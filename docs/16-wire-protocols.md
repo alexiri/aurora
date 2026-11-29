@@ -64,7 +64,7 @@ All requests: `Authorization: Bearer aur_…`; after registration also
 | `POST /attachments` | headers `X-Aurora-Sandbox`, `X-Aurora-Boot`, `X-Aurora-Conversation`, `X-Aurora-Turn`, `X-Aurora-Filename`, `X-Aurora-Caption?`; body = file bytes → `{ attachment_id }` |
 | `GET /attachments/{id}` | inbound file bytes for delivery (only attachments bound to turns delivered to this runner's sandboxes) |
 | `GET /sandboxes` | → `{ sandboxes: [{ sandbox_id, agent_id, boot_id?, desired: "running"|"stopped"|"deleted", home_ref }] }` for this runner |
-| `POST /sandboxes/check` | `{ sandbox_ids: [] }` → `{ known: [] }` (installation sweep) |
+| `POST /sandboxes/check` | `{ sandbox_ids: [] }` (≤ 10 000) → `{ known: [], existing?: [] }` (installation sweep). `known`: sandboxes of this runner. `existing`: ids with a sandbox row, whoever holds it; a runner removes a home only for an id not in it, and removes none when it is absent (older API) |
 | `POST /strays` | `{ objects: [{ sandbox_id?, boot_id?, container_ref, created_at }] }` |
 | `POST /retire` | clean shutdown of this replica |
 

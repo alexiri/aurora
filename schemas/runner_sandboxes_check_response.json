@@ -1,7 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "existing": {
+      "description": "The ids that have a sandbox at all, whichever runner holds it (or none). A runner removes\na home only for an id missing from this list; absent (an older API), it removes no home.",
+      "items": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "known": {
+      "description": "The ids that are sandboxes of the calling runner.",
       "items": {
         "format": "uuid",
         "type": "string"

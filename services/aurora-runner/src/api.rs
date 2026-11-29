@@ -212,12 +212,13 @@ impl ApiClient {
         Ok(r.sandboxes)
     }
 
-    pub async fn check_sandboxes(&self, ids: Vec<Uuid>) -> Result<Vec<Uuid>, ApiError> {
+    pub async fn check_sandboxes(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> Result<SandboxesCheckResponse, ApiError> {
         let req = SandboxesCheckRequest { sandbox_ids: ids };
-        let r: SandboxesCheckResponse = self
-            .call(Method::POST, "/sandboxes/check", Some(&req))
-            .await?;
-        Ok(r.known)
+        self.call(Method::POST, "/sandboxes/check", Some(&req))
+            .await
     }
 
     pub async fn strays(&self, req: &StraysRequest) -> Result<(), ApiError> {

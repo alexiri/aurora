@@ -73,10 +73,17 @@ removes its home volume ([runners.md §Reconcile and orphans](runners.md#reconci
 manage the Role yourself, add the verb no later than you roll the runner: without it the runner only
 logs a warning per object. Upgrade the chart before (or with) the next token rotation.
 
-*Release-note text:* "The runner's Role in the sandbox namespace now has `patch` on Pods and
-PersistentVolumeClaims. After a runner token change the runner relabels its own sandboxes and home
-volumes, which were previously left behind when their agent was deleted. A restored or cloned
-installation needs its own sandbox namespace."
+**Home volumes are removed only for deleted agents.** Before this release, a runner that had been lost
+for more than about 90 s while a start or a turn was pending could, once back, remove the home volume of an
+agent that still existed. The API now says which sandboxes exist, and the runner removes a home only for
+one that does not. Roll the runner right after the API: an old runner keeps the old behaviour. Until the
+API is upgraded, a new runner removes no home volume at all.
+
+*Release-note text:* "Fixed: after a lost runner, cleanup could delete the home volume of an agent that
+still existed; upgrade the runners together with the API. The runner's Role in the sandbox namespace now
+has `patch` on Pods and PersistentVolumeClaims: after a runner token change the runner relabels its own
+sandboxes and home volumes, which were previously left behind when their agent was deleted. A restored or
+cloned installation needs its own sandbox namespace."
 
 ## Rules that make a rolling upgrade safe
 

@@ -1125,6 +1125,56 @@ async fn rotated_pass(
     b: &KubernetesBackend,
     assigned: &[(Uuid, Option<Uuid>)],
 ) -> aurora_runner::reconcile::ReconcileOutcome {
+    let ids: Vec<Uuid> = assigned.iter().map(|a| a.0).collect();
+    pass(
+        b,
+        NEW_INSTALLATION,
+        assigned,
+        json!({ "known": ids, "existing": ids }),
+    )
+    .await
+}
+
+/// A home whose sandbox no runner holds (after a lost runner) is kept; it goes once the agent is
+/// deleted. An API that does not say which sandboxes exist gets no home removed.
+#[tokio::test]
+async fn a_home_goes_only_when_no_sandbox_row_has_its_id() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let sbx = Uuid::now_v7();
+    let home = format!("home-{sbx}");
+    b.provision_home(sbx, &home, 1).await.unwrap();
+
+    for check in [
+        json!({ "known": [], "existing": [sbx] }),
+        // An older API.
+        json!({ "known": [] }),
+    ] {
+        let out = pass(&b, OLD_INSTALLATION, &[], check).await;
+        assert!(out.destroyed.is_empty(), "{out:?}");
+        assert_eq!(
+            fake.names("persistentvolumeclaims"),
+            std::slice::from_ref(&home)
+        );
+    }
+
+    let out = pass(
+        &b,
+        OLD_INSTALLATION,
+        &[],
+        json!({ "known": [], "existing": [] }),
+    )
+    .await;
+    assert_eq!(out.destroyed, std::slice::from_ref(&home));
+    assert!(fake.names("persistentvolumeclaims").is_empty());
+}
+
+async fn pass(
+    b: &KubernetesBackend,
+    installation: &str,
+    assigned: &[(Uuid, Option<Uuid>)],
+    check: Value,
+) -> aurora_runner::reconcile::ReconcileOutcome {
     let server = MockServer::start().await;
     let sandboxes = assigned
         .iter()
@@ -1141,10 +1191,9 @@ async fn rotated_pass(
         .respond_with(ResponseTemplate::new(200).set_body_json(SandboxesResponse { sandboxes }))
         .mount(&server)
         .await;
-    let known: Vec<Uuid> = assigned.iter().map(|a| a.0).collect();
     Mock::given(method("POST"))
         .and(path("/v1/runner/sandboxes/check"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "known": known })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(check))
         .mount(&server)
         .await;
     let retry = RetryPolicy {
@@ -1166,7 +1215,7 @@ async fn rotated_pass(
     );
     let ctx = ReconcileCtx {
         runner_id: Uuid::nil(),
-        installation: NEW_INSTALLATION,
+        installation,
         mode: OrphanReap::Reap,
         grace: Duration::ZERO,
         now: chrono::Utc::now(),

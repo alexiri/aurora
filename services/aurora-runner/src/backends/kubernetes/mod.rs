@@ -953,8 +953,8 @@ impl Backend for KubernetesBackend {
                 "persistentvolumeclaims",
                 self.pvcs().patch(name, &params, &patch).await.map(drop),
             ),
-            // A patch answers with the object, and the runner never reads a Secret (FIX-094).
-            // A boot Secret is removed with its Pod, which selects it by the Pod's name.
+            // The Role has no `patch` on Secrets and needs none: a boot Secret is removed with
+            // its Pod, which selects it by the Pod's name.
             ObjectKind::Secret => return Ok(false),
         };
         match result {

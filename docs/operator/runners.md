@@ -142,7 +142,11 @@ For production (docs/11 §Backend kubernetes). The Helm chart sets `runner.backe
 
 #### Private sandbox registry
 
-The runner never reads or creates these Secrets, and its RBAC is unchanged. Create them in the
+The runner never creates these Secrets and its code does not use their contents; this feature
+adds nothing to its RBAC. Its Role does hold `list` on Secrets in the sandbox namespace (cleanup
+of boot Secrets), and a list returns each Secret's data, so the runner's service account **can**
+read every Secret there, these included. Keep only Secrets the runner may see in that namespace.
+Create them in the
 **sandbox namespace** (`runner.k8s.namespace`, default `aurora-sandboxes`) before the first
 sandbox starts. The chart's own `imagePullSecrets` (for the service images) live in the release
 namespace and Secrets are namespaced, so they do not apply to sandbox Pods; the chart does not
@@ -200,11 +204,15 @@ holds. It does not run real sandboxes. Do not use it in production.
 
 ## Reconcile and orphans
 
-The oldest live replica reconciles every `reconcile_interval_secs`. It destroys runner-managed
-objects whose sandbox the API no longer knows, and sweeps objects with this installation's
-fingerprint that the API does not know, once they are older than `orphan_grace_secs`. An API
+The oldest live replica reconciles every `reconcile_interval_secs`. It destroys containers and
+boot Secrets whose sandbox the API no longer assigns to it or does not know for it, once they are
+older than `orphan_grace_secs`. **A home volume is destroyed only once its agent is deleted** (the
+API says no sandbox has its id). A runner that was lost for a while keeps the homes of agents that
+still exist, and so does a runner talking to an API too old to say which sandboxes exist. An API
 error aborts the sweep with no deletions. Set `runner.orphan_reap = "log_only"` to log instead
-of deleting (docs/11 §Reconcile and orphan reaping).
+of deleting (docs/11 §Reconcile and orphan reaping). **Upgrade runners with the API:** a runner
+from before this rule can still remove the home of an agent that exists, after the runner was lost
+while a start or a turn was pending.
 
 Cleanup touches only objects labelled with this runner's current token hash
 (`aurora.installation`). After a token change the runner first relabels its own volumes and Pods:

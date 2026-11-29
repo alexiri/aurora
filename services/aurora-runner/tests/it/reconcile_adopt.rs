@@ -77,10 +77,16 @@ async fn rig() -> Rig {
 }
 
 impl Rig {
-    /// The API's expected set for this runner; `sandboxes/check` knows exactly those ids.
+    /// The API's expected set for this runner; `sandboxes/check` knows exactly those ids, and
+    /// no other sandbox exists.
     async fn assigned(&self, sandboxes: Vec<SandboxAssignment>) {
+        let ids: Vec<Uuid> = sandboxes.iter().map(|a| a.sandbox_id).collect();
+        self.answers(sandboxes, json!({ "known": ids, "existing": ids }))
+            .await;
+    }
+
+    async fn answers(&self, sandboxes: Vec<SandboxAssignment>, check: serde_json::Value) {
         self.server.reset().await;
-        let known: Vec<Uuid> = sandboxes.iter().map(|a| a.sandbox_id).collect();
         Mock::given(method("GET"))
             .and(path("/v1/runner/sandboxes"))
             .respond_with(ResponseTemplate::new(200).set_body_json(SandboxesResponse { sandboxes }))
@@ -88,7 +94,7 @@ impl Rig {
             .await;
         Mock::given(method("POST"))
             .and(path("/v1/runner/sandboxes/check"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "known": known })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(check))
             .mount(&self.server)
             .await;
         Mock::given(method("POST"))
@@ -366,4 +372,75 @@ async fn log_only_relabels_and_destroys_nothing() {
 
     let out = r.reconcile(OrphanReap::Reap).await;
     assert_eq!(out.destroyed, ["pod-stale"]);
+}
+
+/// After a lost runner the API holds the sandbox for no runner (`runner_id` NULL): it is in
+/// neither the assignments nor `known`, but the agent and its files still exist.
+#[tokio::test]
+async fn a_home_survives_while_its_sandbox_exists_whoever_holds_it() {
+    let r = rig().await;
+    let sbx = Uuid::new_v4();
+    // As the real backends label homes (no runner label), and one with this runner's.
+    r.backend
+        .insert_object(object(ObjectKind::Home, "home-a", Some(sbx), Some(&r.fp)));
+    r.backend.insert_object(ManagedObject {
+        runner: Some(r.runner_id.to_string()),
+        ..object(ObjectKind::Home, "home-own-label", Some(sbx), Some(&r.fp))
+    });
+    r.answers(vec![], json!({ "known": [], "existing": [sbx] }))
+        .await;
+
+    for mode in [OrphanReap::LogOnly, OrphanReap::Reap] {
+        let out = r.reconcile(mode).await;
+        assert!(
+            out.destroyed.is_empty() && out.would_destroy.is_empty(),
+            "{out:?}"
+        );
+    }
+
+    // The agent is deleted: no sandbox row has the id any more.
+    r.assigned(vec![]).await;
+    let mut destroyed = r.reconcile(OrphanReap::Reap).await.destroyed;
+    destroyed.sort();
+    assert_eq!(destroyed, ["home-a", "home-own-label"]);
+}
+
+/// An older API does not say which sandboxes exist: no home goes, and the rest of the pass is as
+/// before.
+#[tokio::test]
+async fn without_existing_in_the_answer_no_home_is_removed() {
+    let r = rig().await;
+    let sbx = Uuid::new_v4();
+    r.backend
+        .insert_object(object(ObjectKind::Home, "home-a", Some(sbx), Some(&r.fp)));
+    r.backend.insert_object(ManagedObject {
+        runner: Some(r.runner_id.to_string()),
+        ..object(ObjectKind::Home, "home-own-label", Some(sbx), Some(&r.fp))
+    });
+    // A home that says no sandbox at all cannot be proven gone either.
+    r.backend
+        .insert_object(object(ObjectKind::Home, "home-nameless", None, Some(&r.fp)));
+    r.backend.insert_object(object(
+        ObjectKind::Container,
+        "orphan-pod",
+        Some(sbx),
+        Some(&r.fp),
+    ));
+    r.backend.insert_object(object(
+        ObjectKind::Secret,
+        "orphan-secret",
+        Some(sbx),
+        Some(&r.fp),
+    ));
+    r.answers(vec![], json!({ "known": [] })).await;
+
+    let mut destroyed = r.reconcile(OrphanReap::Reap).await.destroyed;
+    destroyed.sort();
+    assert_eq!(destroyed, ["orphan-pod", "orphan-secret"]);
+
+    // Even from a newer API, a home without a sandbox id stays.
+    r.assigned(vec![]).await;
+    let mut destroyed = r.reconcile(OrphanReap::Reap).await.destroyed;
+    destroyed.sort();
+    assert_eq!(destroyed, ["home-a", "home-own-label"]);
 }

@@ -158,10 +158,13 @@ gVisor or Kata recommended), node selector and tolerations from config.
 - Unschedulable Pods (`PodScheduled=False`, reason `Unschedulable`) → hold
 `waiting_for_capacity`.
 - Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and
-PVCs, create/list/delete Secrets (no `get`, `watch` or `patch`: a patch answers
-with the object, and the runner never reads a Secret) and read Events in the
-sandbox namespace; get Services in the core namespace. `patch` is used only to
-update `aurora.installation` (§Reconcile and orphan reaping).
+PVCs, create/list/delete Secrets (no `get`, `watch`, `patch` or `update`) and
+read Events in the sandbox namespace; get Services in the core namespace.
+`patch` is used only to update `aurora.installation` (§Reconcile and orphan
+reaping). `list` on Secrets returns each Secret's data, so the runner's service
+account **can read every Secret in the sandbox namespace**; the runner's code
+uses only their names and labels. It stays because cleanup finds boot Secrets by
+label (a `deletecollection` would answer with the objects too).
 
 ### Backend `fake`
 
@@ -741,14 +744,22 @@ reconciler corrects it. **Podman** (and Docker) fix labels at creation, so nothi
 is relabelled there: the runner warns once per process about each such home volume,
 and the operator removes it by hand.
 
-2. Destroy managed objects of **this runner** whose sandbox the control plane no
- longer knows (agent deleted: container, Secret and home), and containers of
- stale boots.
-3. **Installation sweep**: objects bearing this installation's fingerprint but
- another (or no) runner label, whose sandbox id the control plane does not
- know (`POST /v1/runner/sandboxes/check`) and older than `ORPHAN_GRACE`, are
- destroyed. Any API error aborts the sweep with **zero destruction**.
- `runner.orphan_reap = log_only` logs instead.
+2. Destroy managed containers and Secrets of **this runner** whose sandbox the
+ control plane no longer assigns to it, and containers of stale boots.
+3. **Installation sweep**: containers and Secrets bearing this installation's
+ fingerprint but another (or no) runner label, whose sandbox id the control plane
+ does not know for this runner (`known` of `POST /v1/runner/sandboxes/check`) and
+ older than `ORPHAN_GRACE`, are destroyed. Any API error aborts the sweep with
+ **zero destruction**. `runner.orphan_reap = log_only` logs instead.
+
+**Homes** have their own rule, because a home holds the agent's files and a
+sandbox can be assigned to no runner while its agent still exists (a lost runner
+clears the assignment, `§Start readiness deadline`). A home is destroyed **only
+when no sandbox row has its id anywhere**: its id is missing from `existing` of
+`sandboxes/check` (rows go only with their agent). Neither the assignment, `known`
+nor the runner label decides it. When the answer has **no `existing`** (an older
+API), **no home is destroyed**. A home without a sandbox id label is never
+destroyed. `ORPHAN_GRACE` and `log_only` apply as above.
 4. Report containers running without an expected boot (`stray`) so the API can
  fail/record them.
 
