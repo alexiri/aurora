@@ -137,7 +137,8 @@ async fn view(s: &AppState, c: &Caller, a: &AgentRow) -> Result<SandboxView, Api
 async fn view_full(s: &AppState, a: &AgentRow) -> Result<SandboxView, ApiError> {
     let agent = a.id;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    let Some(r) = hosted::sandbox_view(&mut conn, agent).await? else {
+    let default_harness = s.ops().hosted.default_harness.clone();
+    let Some(r) = hosted::sandbox_view(&mut conn, agent, &default_harness).await? else {
         let idle = idle_stop_after_secs(s);
         return Ok(SandboxView {
             computer: ComputerView::build(&ComputerFacts {

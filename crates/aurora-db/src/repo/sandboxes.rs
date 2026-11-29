@@ -49,15 +49,20 @@ fn reaches_home(r: &str) -> String {
     )
 }
 
-/// (D-524) Sandbox `s` is down with a home on record, and no connected runner may start it and
-/// reach that home: the agent waits. `{online}` is the placeholder of the replica online window.
-pub(crate) fn waits_for_runner(online: &str) -> String {
+/// (D-524) Sandbox `s` is down with a home on record, and no connected runner may start it,
+/// reach that home and run the agent's harness (the start arm's conditions): the agent waits.
+/// `{online}` and `{harness}` are the placeholders of the replica online window and the default
+/// harness id.
+pub(crate) fn waits_for_runner(online: &str, harness: &str) -> String {
     format!(
         "(s.home_backend IS NOT NULL AND s.state IN ('unprovisioned','stopped','failed')
           AND NOT EXISTS (SELECT 1 FROM runners hr
               JOIN runner_replicas hp ON hp.runner_id = hr.id AND hp.retired_at IS NULL
                   AND hp.last_seen_at > now() - make_interval(secs => {online})
-              WHERE (s.runner_id IS NULL OR s.runner_id = hr.id) AND {reaches}))",
+              WHERE (s.runner_id IS NULL OR s.runner_id = hr.id) AND {reaches}
+                AND coalesce(hr.capabilities->'harnesses' ? coalesce(
+                    (SELECT ha.harness FROM agents ha WHERE ha.id = s.agent_id), {harness}),
+                    false)))",
         reaches = reaches_home("hr"),
     )
 }
@@ -1007,16 +1012,14 @@ pub async fn agent_start_failures(
 }
 
 /// (D-524) A boot that runs is on its home, which from now on holds the agent's files: records
-/// where it is, from what its runner registered. The holder keeps a known location when it
-/// stops saying one.
+/// where it is, from what its runner registered. A holder that no longer says where it is may
+/// have moved, so an earlier location is not kept: only the holder may start the sandbox until
+/// it reports one again.
 async fn record_home(conn: &mut PgConnection, sandbox: Uuid) -> Result<(), DbError> {
     sqlx::query(
         "UPDATE sandboxes s SET home_backend = r.backend,
-             home_location = CASE
-                 WHEN r.backend <> 'kubernetes' THEN NULL
-                 WHEN s.home_runner_id = r.id
-                     THEN coalesce(r.capabilities->>'home_location', s.home_location)
-                 ELSE r.capabilities->>'home_location' END,
+             home_location = CASE WHEN r.backend = 'kubernetes'
+                 THEN r.capabilities->>'home_location' END,
              home_runner_id = r.id
          FROM runners r WHERE s.id = $1 AND r.id = s.runner_id AND r.backend IS NOT NULL",
     )

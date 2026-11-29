@@ -2578,7 +2578,19 @@ impl Rig {
 
     /// (Re-)registers the runner: a new replica.
     async fn join(&self, c: &mut Computer, backend: &str, location: Option<&str>) {
+        self.join_with_harnesses(c, backend, location, json!(["fake"]))
+            .await;
+    }
+
+    async fn join_with_harnesses(
+        &self,
+        c: &mut Computer,
+        backend: &str,
+        location: Option<&str>,
+        harnesses: Value,
+    ) {
         let mut capabilities = caps(4);
+        capabilities["harnesses"] = harnesses;
         capabilities["backend"] = json!(backend);
         if let Some(l) = location {
             capabilities["home_location"] = json!(l);
@@ -2785,6 +2797,65 @@ async fn a_home_with_no_known_place_stays_until_its_runner_reports_one() {
     r.silence(&a).await;
     r.next_message(agent, sandbox).await;
     assert_eq!(r.claimed_by(&b).await.0, sandbox);
+}
+
+/// A holder that registers without saying where it is may have moved: the boot it then runs
+/// records no location, so the old one is not left behind for another runner to match.
+#[tokio::test]
+async fn a_holder_that_stops_saying_where_it_is_leaves_no_stale_location() {
+    let r = rig().await;
+    let mut a = r.computer("k8s-a", "kubernetes", Some(HERE)).await;
+    let (agent, sandbox, _) = r.ran_then_lost(&a, "moved-holder").await;
+    r.join(&mut a, "kubernetes", None).await;
+    let (_, boot) = r.claimed_by(&a).await;
+    r.says_running(&a, sandbox, boot).await;
+    let location: Option<String> =
+        sqlx::query_scalar("SELECT home_location FROM sandboxes WHERE id = $1")
+            .bind(sandbox)
+            .fetch_one(r.h.pool())
+            .await
+            .unwrap();
+    assert_eq!(location, None);
+
+    r.lose(&a, agent, sandbox, boot).await;
+    let b = r.computer("k8s-b", "kubernetes", Some(HERE)).await;
+    assert!(
+        r.start_for(&b).await.is_none(),
+        "the old place no longer says where the home is"
+    );
+}
+
+/// A runner that reaches the home but cannot run the agent's harness cannot start it: the
+/// agent waits for its computer, it is not "at capacity".
+#[tokio::test]
+async fn an_agent_whose_runner_lacks_its_harness_is_shown_as_waiting() {
+    let r = rig().await;
+    let mut a = r.computer("host-a", "podman", None).await;
+    let (agent, _, turn) = r.ran_then_lost(&a, "no-harness").await;
+    // Another runner offers the harness (so the agent's harness is not "unavailable"), but
+    // it cannot reach the home.
+    r.computer("host-b", "podman", None).await;
+    r.join_with_harnesses(&mut a, "podman", None, json!(["codex"]))
+        .await;
+    assert!(r.start_for(&a).await.is_none());
+    assert!(r.waiting_for_runner(agent).await);
+
+    sqlx::query("UPDATE turns SET created_at = now() - interval '301 seconds' WHERE id = $1")
+        .bind(turn)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(sweep(&r).await.turns_failed, 1);
+    let (_, code, message) = turn_error(&r, turn).await;
+    assert_eq!(code.as_deref(), Some("runner_unavailable"));
+    let message = message.unwrap();
+    assert!(
+        message.starts_with("Waiting for its computer to come back") && message.contains("harness"),
+        "{message}"
+    );
+
+    r.join(&mut a, "podman", None).await;
+    assert!(!r.waiting_for_runner(agent).await);
 }
 
 /// A start that never ran left nothing worth keeping: any runner takes the next one.

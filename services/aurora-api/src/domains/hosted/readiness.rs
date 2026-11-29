@@ -28,7 +28,7 @@ const REASON_MAX: usize = 1000;
 
 /// (D-524) The reason of a turn whose agent waits for the runner that can reach its home.
 const WAITING_FOR_RUNNER: &str = "Waiting for its computer to come back: no connected runner can \
-    reach the agent's files. An instance admin can check Admin › Runners.";
+    both reach the agent's files and run its harness. An instance admin can check Admin › Runners.";
 
 /// What the sweep did (for logs and tests).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -146,8 +146,8 @@ pub fn classify(
     let r = match state {
         // The sandbox is ready: dispatch takes the turn; nothing to explain.
         "running" if t.channel_held && t.harness_ready && t.home_synced => return None,
-        // (D-524) Its home is on a runner that is not connected: no other may start it. A
-        // `failed` sandbox keeps a more specific reason than the lost runner.
+        // (D-524) No connected runner can both reach its home and start it. A `failed` sandbox
+        // keeps a more specific reason than the lost runner.
         "unprovisioned" | "stopped" | "failed"
             if t.waiting_for_runner
                 && (state != "failed"
@@ -379,6 +379,7 @@ pub async fn overdue_snapshot(s: &AppState) -> Result<Vec<OverdueTurn>, ApiError
         &mut conn,
         ready_secs as f64,
         limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64(),
+        &s.ops().hosted.default_harness,
         LIMIT,
     )
     .await?)

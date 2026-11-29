@@ -182,9 +182,10 @@ that is given up as lost (`runner_gone`) loses its binding, not the home.
 **Where a home is** is recorded when a boot reports `running`: `home_backend` and
 `home_runner_id` (the runner of that boot) and, for Kubernetes, `home_location`,
 the runner's registered `<sandbox namespace>/<namespace uid>`. A start that never
-ran records nothing, and any runner may take the next one. The holder keeps a
-recorded location when it stops sending one. A Kubernetes runner that registers with
-a location fills it in for the homes it holds that have none.
+ran records nothing, and any runner may take the next one. Each boot that runs
+**overwrites** the location, with none when its runner registered none (the holder
+may have moved, so the old place is not kept). A Kubernetes runner that registers
+with a location fills it in for the homes it holds that have none.
 
 **Who may claim a sandbox with a recorded home** (the start arm, on top of the
 `runner_id` binding): a runner of the same backend and
@@ -196,7 +197,7 @@ a location fills it in for the homes it holds that have none.
 | `podman` and any other backend (a volume stays on its host) | the holder only |
 
 So a holder redeployed into another namespace or cluster is refused too. When no
-connected runner qualifies, the agent **waits**: its turns stay queued up to the
+connected runner that qualifies also runs the agent's harness, the agent **waits**: its turns stay queued up to the
 usual deadline and then fail as `runner_unavailable` with "Waiting for its computer
 to come back: …", and `computer.waiting_for_runner` (C-1192) makes the dashboard say
 so. `home_runner_id` has no foreign key, so removing a runner leaves its Podman

@@ -96,6 +96,34 @@ runners: a runner from before this release can still remove a newer boot of an a
 from it. An agent whose lost runner was already forgotten at the time of the upgrade is not tied to one,
 so its next start can go to any runner.
 
+**A Kubernetes runner that is offline at the upgrade never records where its homes are.** The
+migration can record only which runner holds each home; the location arrives when that runner next
+registers. Until then only it may start those agents, so they wait ("Waiting for its computer to
+come back") even if another runner uses the same namespace. They resume when it returns. If it will
+not, and you know its homes are in a namespace another runner serves, set the location yourself.
+Take the value from a runner of **that** namespace, and check first that the claims are there
+(`kubectl -n <namespace> get pvc home-<sandbox_id>`): a wrong value starts agents on empty homes.
+
+```sql
+-- Where each runner says its homes are, and who waits for the offline one.
+SELECT name, capabilities->>'home_location' AS location FROM runners;
+SELECT s.id AS sandbox_id, s.agent_id, s.state FROM sandboxes s JOIN runners r ON r.id = s.home_runner_id
+ WHERE r.name = '<offline runner>' AND s.home_backend = 'kubernetes' AND s.home_location IS NULL;
+
+-- Record the location, and release the sandboxes that are down from the offline runner.
+UPDATE sandboxes s SET home_location = '<namespace/uid>',
+       runner_id = CASE WHEN s.state IN ('stopped', 'failed') THEN NULL ELSE s.runner_id END,
+       owner_replica_id = CASE WHEN s.state IN ('stopped', 'failed') THEN NULL ELSE s.owner_replica_id END
+  FROM runners r
+ WHERE r.id = s.home_runner_id AND r.name = '<offline runner>'
+   AND s.home_backend = 'kubernetes' AND s.home_location IS NULL;
+```
+
+**The runner needs `patch` on Pods to start anything.** Every sandbox Pod is created with a
+scheduling gate that the runner removes with a patch. The chart's Role has had the verb since the
+token-change release; with a Role of your own that lacks it, every start fails as `pod_refused` and
+names the permission. Upgrade the chart before, or with, the runner.
+
 *Release-note text:* "An agent whose runner is lost keeps its files: on Kubernetes another runner in the
 same namespace takes over its home volume, and otherwise the agent waits for its runner and the dashboard
 says so. The runner's Role in the sandbox namespace now has `get` on that namespace."

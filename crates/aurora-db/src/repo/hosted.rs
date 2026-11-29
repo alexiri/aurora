@@ -115,6 +115,7 @@ pub async fn overdue_turns(
     conn: &mut PgConnection,
     secs: f64,
     online_secs: f64,
+    default_harness: &str,
     limit: i64,
 ) -> Result<Vec<OverdueTurn>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -141,11 +142,12 @@ pub async fn overdue_turns(
            AND NOT {frozen}
          ORDER BY t.created_at LIMIT $3",
         frozen = super::freeze::frozen_agent_sql("t.agent_id"),
-        waits = super::sandboxes::waits_for_runner("$2"),
+        waits = super::sandboxes::waits_for_runner("$2", "$4"),
     )))
     .bind(secs)
     .bind(online_secs)
     .bind(limit)
+    .bind(default_harness)
     .fetch_all(conn)
     .await?)
 }
@@ -1046,6 +1048,7 @@ pub async fn backfill_boot_image(
 pub async fn sandbox_view(
     conn: &mut PgConnection,
     agent: Uuid,
+    default_harness: &str,
 ) -> Result<Option<SandboxViewRow>, DbError> {
     let sql = format!(
         "SELECT s.id, s.state, s.boot_id, s.runner_id,
@@ -1078,11 +1081,12 @@ pub async fn sandbox_view(
                   AND x.port BETWEEN 1024 AND 65535), '{{}}') AS shared_share_ids
          FROM sandboxes s WHERE s.agent_id = $1",
         engaged_age = super::sandboxes::ENGAGED_AGE,
-        waits = super::sandboxes::waits_for_runner("$2"),
+        waits = super::sandboxes::waits_for_runner("$2", "$3"),
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(&*sql))
         .bind(agent)
         .bind(aurora_core::limits::REPLICA_ONLINE_THRESHOLD.as_secs_f64())
+        .bind(default_harness)
         .fetch_optional(conn)
         .await?)
 }

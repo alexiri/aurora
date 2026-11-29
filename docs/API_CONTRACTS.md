@@ -3340,7 +3340,8 @@ Rule: `11 §Homes`, `16 §W5`, `17` (SEC-180). Migration `20261201000299`.
   - `POST /v1/runner/work`: a `sandbox.start` for a sandbox with a recorded home goes only to a runner that reaches it
     (`11 §Homes`). No shape change.
   - `SandboxView.computer` (C-1059) gains `waiting_for_runner: boolean`, for every caller who can use the agent: the sandbox is
-    `unprovisioned`, `stopped` or `failed`, has a recorded home, and no connected runner may start it and reach that home.
+    `unprovisioned`, `stopped` or `failed`, has a recorded home, and no connected runner may start it, reach that home and run
+    the agent's harness.
   - A queued turn past its deadline while that holds fails as `runner_unavailable` with a message that starts "Waiting for its
     computer to come back". A `failed` sandbox with another failure code keeps its own reason.
 
