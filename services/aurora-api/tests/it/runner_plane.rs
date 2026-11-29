@@ -892,6 +892,56 @@ async fn sandboxes_check_knows_only_the_callers_sandboxes() {
     assert_eq!(own, [sb]);
 }
 
+/// FIX-303: `existing` answers whether a sandbox row exists at all, so a runner removes a home only
+/// once its agent is deleted. After a lost runner the sandbox is held by no runner (not `known`)
+/// and still exists.
+#[tokio::test]
+async fn sandboxes_check_says_which_sandboxes_exist_whoever_holds_them() {
+    let r = rig().await;
+    let rep = r.register("runner-a", 4).await;
+    let agent = r.agent_with_turn("lost").await;
+    let w = r.work(rep, 0).await;
+    let item = first(&w, "sandbox.start");
+    let sb: Uuid = item["sandbox_id"].as_str().unwrap().parse().unwrap();
+    let boot: Uuid = item["boot_id"].as_str().unwrap().parse().unwrap();
+    let check = async || {
+        let (s, v) = r
+            .call(
+                Some(rep),
+                "/v1/runner/sandboxes/check",
+                Some(json!({"sandbox_ids": [sb, Uuid::now_v7()]})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v
+    };
+    let v = check().await;
+    assert_eq!((&v["known"], &v["existing"]), (&json!([sb]), &json!([sb])));
+
+    let mut conn = r.h.pool().acquire().await.unwrap();
+    aurora_db::repo::sandboxes::fail_attempt(
+        &mut conn,
+        sb,
+        boot,
+        "runner_unavailable",
+        "gone",
+        true,
+    )
+    .await
+    .unwrap()
+    .expect("the attempt ends");
+    let v = check().await;
+    assert_eq!((&v["known"], &v["existing"]), (&json!([]), &json!([sb])));
+
+    sqlx::query("DELETE FROM agents WHERE id = $1")
+        .bind(agent)
+        .execute(r.h.pool())
+        .await
+        .unwrap();
+    let v = check().await;
+    assert_eq!((&v["known"], &v["existing"]), (&json!([]), &json!([])));
+}
+
 #[tokio::test]
 async fn failed_start_backs_off() {
     let r = rig().await;

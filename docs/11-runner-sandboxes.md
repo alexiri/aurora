@@ -82,6 +82,8 @@ pub trait SandboxBackend: Send + Sync {
     async fn inspect(&self, sandbox_id: Uuid) -> Result<Option<Observation>, BackendError>;     // running?, boot_id, phase, observed resources
     async fn list_managed(&self) -> Result<Vec<ManagedObject>, BackendError>;                  // every object with aurora labels, any runner
     async fn destroy(&self, obj: &ManagedObject) -> Result<(), BackendError>;
+    // sets only `aurora.installation` on a home or container; `false` = nothing changed
+    async fn set_installation(&self, obj: &ManagedObject, installation: &str) -> Result<bool, BackendError>;
 }
 ```
 
@@ -155,8 +157,14 @@ limits from the profile, optional `runtimeClassName` (`runner.k8s.runtime_class`
 gVisor or Kata recommended), node selector and tolerations from config.
 - Unschedulable Pods (`PodScheduled=False`, reason `Unschedulable`) → hold
 `waiting_for_capacity`.
-- Runner RBAC (from the chart): create/get/list/watch/delete Pods, PVCs and
-Secrets in the sandbox namespace; get Services in the core namespace.
+- Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and
+PVCs, create/list/delete Secrets (no `get`, `watch`, `patch` or `update`) and
+read Events in the sandbox namespace; get Services in the core namespace.
+`patch` is used only to update `aurora.installation` (§Reconcile and orphan
+reaping). `list` on Secrets returns each Secret's data, so the runner's service
+account **can read every Secret in the sandbox namespace**; the runner's code
+uses only their names and labels. It stays because cleanup finds boot Secrets by
+label (a `deletecollection` would answer with the objects too).
 
 ### Backend `fake`
 
@@ -710,20 +718,57 @@ peer to the runner's existing listener and nothing to the sandboxes namespace.
 Every `RECONCILE_INTERVAL`, by the oldest live replica:
 
 1. `GET /v1/runner/sandboxes` — the control plane's expected set for this runner
- (sandbox ids, current boot ids, desired state).
-2. Destroy managed objects of **this runner** whose sandbox the control plane no
- longer knows (agent deleted: container, Secret and home), and containers of
- stale boots.
-3. **Installation sweep**: objects bearing this installation's fingerprint but
- another (or no) runner label, whose sandbox id the control plane does not
- know (`POST /v1/runner/sandboxes/check`) and older than `ORPHAN_GRACE`, are
- destroyed. Any API error aborts the sweep with **zero destruction**.
- `runner.orphan_reap = log_only` logs instead.
+ (sandbox ids, current boot ids, desired state, `home_ref`).
+
+**Adoption (D-522, SEC-179).** `aurora.installation` is the hash of the runner's
+token, so after a token change (a rotation, D-211) the runner's own older homes and
+containers would look like another installation's and never be removed. `runner_id`
+survives the change. After both lists (the substrate's and step 1) have succeeded,
+and before any filter on the installation label, the runner sets that label to the
+current hash on an object only if **all** of these hold:
+
+- it is `aurora.managed` and has an `aurora.installation` label that differs from
+  the current one;
+- its `aurora.sandbox` id is in this runner's expected set;
+- for a **home**, its name equals that assignment's `home_ref`;
+- for a **container** (Pod), its `aurora.runner` label is this runner's id.
+
+The same pass then treats it as this installation's. Everything else with another
+label stays untouched; `sandboxes/check` is not used for adoption. Secrets are
+never relabelled (a boot Secret is removed with its Pod, which selects it by the
+Pod's name). A failed relabel is logged and leaves that object untouched; the pass
+goes on. `log_only` adopts too, because relabelling destroys nothing. An adopted
+running container is counted as running from then on. While a replica still on the
+old token is the reconciler it may set a label back; the next pass of a new-token
+reconciler corrects it. **Podman** (and Docker) fix labels at creation, so nothing
+is relabelled there: the runner warns once per process about each such home volume,
+and the operator removes it by hand.
+
+2. Destroy managed containers and Secrets of **this runner** whose sandbox the
+ control plane no longer assigns to it, and containers of stale boots.
+3. **Installation sweep**: containers and Secrets bearing this installation's
+ fingerprint but another (or no) runner label, whose sandbox id the control plane
+ does not know for this runner (`known` of `POST /v1/runner/sandboxes/check`) and
+ older than `ORPHAN_GRACE`, are destroyed. Any API error aborts the sweep with
+ **zero destruction**. `runner.orphan_reap = log_only` logs instead.
+
+**Homes** have their own rule, because a home holds the agent's files and a
+sandbox can be assigned to no runner while its agent still exists (a lost runner
+clears the assignment, `§Start readiness deadline`). A home is destroyed **only
+when no sandbox row has its id anywhere**: its id is missing from `existing` of
+`sandboxes/check` (rows go only with their agent). Neither the assignment, `known`
+nor the runner label decides it. When the answer has **no `existing`** (an older
+API), **no home is destroyed**. A home without a sandbox id label is never
+destroyed. `ORPHAN_GRACE` and `log_only` apply as above.
 4. Report containers running without an expected boot (`stray`) so the API can
  fail/record them.
 
 Two installations sharing a daemon or cluster never touch each other's objects
-(different fingerprints).
+(different fingerprints), **provided their databases are not copies of each other**.
+Copies share sandbox ids, so also home names: a restored or cloned installation
+(for example production restored into a staging install) needs **its own sandbox
+namespace** (or daemon). Sharing one was already unsafe (the copy mounts the
+original's home), and adoption would also let the copy delete it.
 
 ## Sandbox image
 

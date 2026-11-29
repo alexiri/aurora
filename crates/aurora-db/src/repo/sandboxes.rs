@@ -1417,6 +1417,18 @@ pub async fn known_ids(
     )
 }
 
+/// Which of `ids` have a sandbox row at all, whichever runner holds it, or none. A row goes only
+/// with its agent, so this (not [`known_ids`]) decides whether a home may be removed: a sandbox
+/// whose runner was lost has `runner_id` NULL while its agent and files still exist.
+pub async fn existing_ids(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Uuid>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM sandboxes WHERE id = ANY($1)")
+            .bind(ids)
+            .fetch_all(conn)
+            .await?,
+    )
+}
+
 /// Sandboxes of the runner that are occupying slots.
 pub async fn occupied(conn: &mut PgConnection, runner: Uuid) -> Result<i64, DbError> {
     Ok(sqlx::query_scalar(

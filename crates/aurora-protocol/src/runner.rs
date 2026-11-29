@@ -1632,7 +1632,12 @@ pub struct SandboxesCheckRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SandboxesCheckResponse {
+    /// The ids that are sandboxes of the calling runner.
     pub known: Vec<Uuid>,
+    /// The ids that have a sandbox at all, whichever runner holds it (or none). A runner removes
+    /// a home only for an id missing from this list; absent (an older API), it removes no home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

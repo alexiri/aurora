@@ -2,7 +2,8 @@
 //!
 //! This is the only module that names a container runtime.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -80,6 +81,8 @@ pub struct PodmanBackend {
     /// Where [`install_seccomp_profile`] wrote the sandbox seccomp profile (D-394, SEC-137).
     seccomp_path: String,
     s: PodmanSettings,
+    /// Home volumes this process has already warned it cannot relabel.
+    warned_homes: Mutex<HashSet<String>>,
 }
 
 /// File name of the sandbox seccomp profile, written next to the podman socket.
@@ -310,7 +313,16 @@ impl PodmanBackend {
             socket: path,
             seccomp_path,
             s,
+            warned_homes: Mutex::default(),
         })
+    }
+
+    /// Whether this is the first time this process warns about the volume `name`.
+    fn first_warning(&self, name: &str) -> bool {
+        self.warned_homes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_owned())
     }
 
     fn container_name(sandbox_id: Uuid) -> String {
@@ -804,6 +816,26 @@ impl Backend for PodmanBackend {
             ObjectKind::Secret => Ok(()),
         }
     }
+
+    /// Podman (and Docker) fix a container's and a volume's labels when it is created, so
+    /// nothing is changed here, and nothing more is removed than before: a home keeps the old
+    /// hash and is left alone for good. That is worth saying once.
+    async fn set_installation(
+        &self,
+        obj: &ManagedObject,
+        _installation: &str,
+    ) -> Result<bool, BackendError> {
+        if obj.kind == ObjectKind::Home && self.first_warning(&obj.reference) {
+            tracing::warn!(
+                volume = %obj.reference,
+                sandbox_id = ?obj.sandbox_id,
+                "this home volume carries the hash of an earlier runner token and volume labels \
+                 cannot be changed: it is not removed when its agent is deleted; remove it by hand \
+                 then"
+            );
+        }
+        Ok(false)
+    }
 }
 
 #[cfg(test)]
@@ -908,6 +940,179 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Labels are fixed at creation: relabelling changes nothing (no daemon call is made, the
+    /// socket here answers none) and a home volume is warned about once per process.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn relabelling_is_refused_and_each_home_is_warned_about_once() {
+        let b = PodmanBackend {
+            docker: Docker::connect_with_unix("/dev/null", 5, bollard::API_DEFAULT_VERSION)
+                .unwrap(),
+            socket: "/dev/null".into(),
+            seccomp_path: String::new(),
+            s: PodmanSettings {
+                socket: None,
+                network: "n".into(),
+                hosts: BTreeMap::new(),
+                installation: "new".into(),
+                allow_external_network: false,
+                dev_supervisor_binary: None,
+                max_sandboxes: 1,
+                capacity_wait: Duration::ZERO,
+            },
+            warned_homes: Mutex::default(),
+        };
+        for kind in [ObjectKind::Home, ObjectKind::Container] {
+            let obj = ManagedObject {
+                kind,
+                reference: format!("{kind:?}"),
+                sandbox_id: Some(Uuid::nil()),
+                boot_id: None,
+                runner: None,
+                installation: Some("old".into()),
+                created_at: Utc::now(),
+                running: false,
+            };
+            assert!(!b.set_installation(&obj, "new").await.unwrap());
+            assert!(!b.set_installation(&obj, "new").await.unwrap());
+        }
+        let warned = b.warned_homes.lock().unwrap().clone();
+        assert_eq!(warned, HashSet::from(["Home".to_owned()]));
+        assert!(!b.first_warning("Home") && b.first_warning("other"));
+    }
+
+    /// A fake engine on a unix socket: no containers, the given home volumes, and a record of
+    /// the volumes deleted.
+    #[allow(clippy::unwrap_used)]
+    fn fake_engine(
+        socket: &std::path::Path,
+        volumes: Vec<serde_json::Value>,
+    ) -> std::sync::Arc<Mutex<Vec<String>>> {
+        use axum::response::IntoResponse as _;
+        let deleted = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (volumes, record) = (std::sync::Arc::new(Mutex::new(volumes)), deleted.clone());
+        let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
+            let (volumes, record) = (volumes.clone(), record.clone());
+            async move {
+                let path = req.uri().path().to_owned();
+                if path.ends_with("/containers/json") {
+                    axum::Json(serde_json::json!([])).into_response()
+                } else if path.ends_with("/volumes") {
+                    let v = volumes.lock().unwrap().clone();
+                    axum::Json(serde_json::json!({ "Volumes": v })).into_response()
+                } else if req.method() == http::Method::DELETE && path.contains("/volumes/") {
+                    let name = path.rsplit('/').next().unwrap().to_owned();
+                    volumes.lock().unwrap().retain(|v| v["Name"] != name);
+                    record.lock().unwrap().push(name);
+                    http::StatusCode::NO_CONTENT.into_response()
+                } else {
+                    http::StatusCode::NOT_IMPLEMENTED.into_response()
+                }
+            }
+        });
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        deleted
+    }
+
+    /// A home volume is removed only once no sandbox row has its id: not while no runner holds
+    /// the sandbox (after a lost runner), and not when the API does not say which exist.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_home_volume_goes_only_when_no_sandbox_row_has_its_id() {
+        use crate::reconcile::{ReconcileCtx, reconcile_once};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let dir = std::env::temp_dir().join(format!("aurora-fake-engine-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("engine.sock");
+        let sbx = Uuid::new_v4();
+        let home = format!("aurora-home-{sbx}");
+        let deleted = fake_engine(
+            &socket,
+            vec![serde_json::json!({
+                "Name": home, "Driver": "local", "Mountpoint": "/v", "Scope": "local",
+                "Options": {}, "CreatedAt": "2026-01-01T00:00:00Z",
+                "Labels": {"aurora.managed": "true", "aurora.installation": "current",
+                           "aurora.sandbox": sbx.to_string()},
+            })],
+        );
+        let socket = socket.to_string_lossy().into_owned();
+        let b = PodmanBackend {
+            docker: Docker::connect_with_unix(&socket, 5, bollard::API_DEFAULT_VERSION).unwrap(),
+            socket: socket.clone(),
+            seccomp_path: String::new(),
+            s: PodmanSettings {
+                socket: Some(socket.clone()),
+                network: "n".into(),
+                hosts: BTreeMap::new(),
+                installation: "current".into(),
+                allow_external_network: false,
+                dev_supervisor_binary: None,
+                max_sandboxes: 1,
+                capacity_wait: Duration::ZERO,
+            },
+            warned_homes: Mutex::default(),
+        };
+
+        let server = MockServer::start().await;
+        let retry = crate::api::RetryPolicy {
+            attempts: 1,
+            initial: Duration::from_millis(1),
+            max: Duration::from_millis(1),
+        };
+        let api = crate::api::ApiClient::new(&server.uri(), "aur_t", retry).unwrap();
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let (sink, _) = crate::reporter::spawn(
+            std::sync::Arc::new(crate::api::ApiClient::new(&server.uri(), "aur_t", retry).unwrap()),
+            rx,
+        );
+        let exec = crate::executor::Executor::new(
+            std::sync::Arc::new(crate::backends::fake::FakeBackend::new(1)),
+            std::sync::Arc::new(crate::hub::StubHub::default()),
+            sink,
+            crate::executor::ExecutorSettings::default(),
+        );
+        let ctx = ReconcileCtx {
+            runner_id: Uuid::new_v4(),
+            installation: "current",
+            mode: aurora_config::OrphanReap::Reap,
+            grace: Duration::from_secs(3600),
+            now: Utc::now(),
+        };
+
+        for (check, gone) in [
+            // The runner was lost: no runner holds the sandbox, but it exists.
+            (serde_json::json!({ "known": [], "existing": [sbx] }), false),
+            // An older API.
+            (serde_json::json!({ "known": [] }), false),
+            // The agent was deleted.
+            (serde_json::json!({ "known": [], "existing": [] }), true),
+        ] {
+            server.reset().await;
+            Mock::given(method("GET"))
+                .and(path("/v1/runner/sandboxes"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "sandboxes": [] })),
+                )
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1/runner/sandboxes/check"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(check.clone()))
+                .mount(&server)
+                .await;
+            reconcile_once(&api, &b, &exec, &ctx).await.unwrap();
+            let want: Vec<String> = gone.then(|| home.clone()).into_iter().collect();
+            assert_eq!(*deleted.lock().unwrap(), want, "{check}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// SEC-26 / SEC-34: the rendered container spec is hardened (no live podman needed).
     #[test]
     #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -932,6 +1137,7 @@ mod tests {
             socket: "/dev/null".into(),
             seccomp_path: "/run/podman/aurora-sandbox-seccomp.json".into(),
             s,
+            warned_homes: Mutex::default(),
         };
         let req = StartRequest {
             sandbox_id: Uuid::nil(),
@@ -977,6 +1183,7 @@ mod tests {
             socket: b.socket.clone(),
             seccomp_path: b.seccomp_path.clone(),
             s: dev,
+            warned_homes: Mutex::default(),
         };
         assert_eq!(
             b2.host_config(&req).binds,

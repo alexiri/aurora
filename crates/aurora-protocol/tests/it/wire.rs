@@ -222,6 +222,8 @@ fn other_calls_roundtrip() -> R {
         {"sandbox_id": U1, "agent_id": U2, "boot_id": U3, "desired": "running", "home_ref": "h"}]}))?;
     rt::<SandboxesCheckRequest>(json!({"sandbox_ids": [U1]}))?;
     rt::<SandboxesCheckResponse>(json!({"known": [U1]}))?;
+    rt::<SandboxesCheckResponse>(json!({"known": [], "existing": [U1]}))?;
+    rt::<SandboxesCheckResponse>(json!({"known": [], "existing": []}))?;
     rt::<StraysRequest>(
         json!({"objects": [{"container_ref": "c", "created_at": "2026-01-01T00:00:00Z"}]}),
     )?;

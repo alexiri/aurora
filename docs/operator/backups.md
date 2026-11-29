@@ -100,5 +100,11 @@ Restore in this order. It is a generic order. It is not a tested runbook.
    means the keyring is wrong.
 8. Restore home volumes for the agents you need, and start them from the dashboard.
 
+**A restored copy that runs beside the original** (a staging install made from production data,
+or a rehearsal restore) **needs its own sandbox namespace** (`runner.k8s.namespace`), or its own
+Podman daemon. The copy has the same sandbox ids and home volume names, so in a shared namespace
+it mounts the original's homes, and deleting an agent in the copy deletes the original's volume
+([runners.md §Reconcile and orphans](runners.md#reconcile-and-orphans)).
+
 Helm: if your external database is restored to a new cluster, create the Secrets first, with the
 restored keys, and then install. The chart uses the existing Secret and does not generate new keys.

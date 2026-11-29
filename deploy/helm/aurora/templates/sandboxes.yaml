@@ -43,17 +43,23 @@ spec:
 {{- if .Values.runner.enabled }}
 ---
 # Runner RBAC (docs/11 Backend kubernetes): Pods/PVCs/Secrets in the sandbox namespace.
-# Secrets: the runner creates a boot Secret per start and lists/deletes them for cleanup; it never
-# reads one by name or watches them (FIX-094: no get/watch; `list` stays because cleanup selects by label).
+# Secrets: the runner creates a boot Secret per start and lists and deletes them for cleanup. It has
+# no get or watch (FIX-094), but `list` returns each Secret's data: this account CAN read every Secret
+# in the sandbox namespace. The runner's code uses only their names and labels. `list` stays because
+# cleanup has to find boot Secrets by label (a `deletecollection` answers with the objects too).
+# Keep no other secret in this namespace than ones the runner may see.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $full }}-runner
   namespace: {{ $ns }}
 rules:
+  # `patch` (Pods and home claims only): after a token change the runner updates the installation
+  # label on its own objects. Never on Secrets: nothing needs it, and it would let this account change
+  # a boot document.
   - apiGroups: [""]
     resources: [pods, persistentvolumeclaims]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch, patch, delete]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, list, delete]

@@ -69,6 +69,20 @@ for d in docs:
         for r in d["spec"].get("egress") or []:
             if "to" in r and not r["to"]:
                 fail("an egress rule with an empty `to` allows every destination")
+# the runner relabels its own Pods and home claims after a token change (patch). On Secrets it gets no
+# get, watch, patch or update. (`list`, which cleanup needs, still returns their data.)
+for d in docs:
+    if d["kind"] == "Role" and d["metadata"]["name"].endswith("-runner"):
+        verbs = {}
+        for rule in d["rules"]:
+            for res in rule["resources"]:
+                verbs.setdefault(res, set()).update(rule["verbs"])
+        for res in ("pods", "persistentvolumeclaims"):
+            if "patch" not in verbs.get(res, set()):
+                fail("runner Role %s needs `patch` on %s, got %s" % (d["metadata"]["name"], res, sorted(verbs.get(res, []))))
+        bad = verbs.get("secrets", set()) & {"get", "watch", "patch", "update", "*"}
+        if bad or "*" in verbs:
+            fail("runner Role %s must not hold %s on secrets" % (d["metadata"]["name"], sorted(bad) or "wildcard resources"))
 # hook Roles name their Secrets
 for d in docs:
     if d["kind"] == "Role" and d["metadata"]["name"].endswith(("-hooks", "-hooks-ca")):

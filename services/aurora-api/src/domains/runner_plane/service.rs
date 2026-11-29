@@ -390,6 +390,7 @@ pub async fn sandboxes_check(
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
     Ok(SandboxesCheckResponse {
         known: sandboxes::known_ids(&mut conn, runner.id, &req.sandbox_ids).await?,
+        existing: Some(sandboxes::existing_ids(&mut conn, &req.sandbox_ids).await?),
     })
 }
 

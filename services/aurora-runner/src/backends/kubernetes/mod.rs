@@ -14,7 +14,7 @@ use aurora_protocol::runner::{
 };
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::core::v1::{Event, PersistentVolumeClaim, Pod, Secret, Service, Toleration};
-use kube::api::{DeleteParams, ListParams, PostParams};
+use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, ResourceExt};
 use uuid::Uuid;
 
@@ -931,6 +931,41 @@ impl Backend for KubernetesBackend {
                     .delete(&obj.reference, &DeleteParams::default())
                     .await,
             ),
+        }
+    }
+
+    async fn set_installation(
+        &self,
+        obj: &ManagedObject,
+        installation: &str,
+    ) -> Result<bool, BackendError> {
+        // A merge patch of this one label: nothing else on the object changes.
+        let patch = Patch::Merge(serde_json::json!({
+            "metadata": { "labels": { LABEL_INSTALLATION: installation } }
+        }));
+        let (name, params) = (obj.reference.as_str(), PatchParams::default());
+        let (resource, result) = match obj.kind {
+            ObjectKind::Container => (
+                "pods",
+                self.pods().patch(name, &params, &patch).await.map(drop),
+            ),
+            ObjectKind::Home => (
+                "persistentvolumeclaims",
+                self.pvcs().patch(name, &params, &patch).await.map(drop),
+            ),
+            // The Role has no `patch` on Secrets and needs none: a boot Secret is removed with
+            // its Pod, which selects it by the Pod's name.
+            ObjectKind::Secret => return Ok(false),
+        };
+        match result {
+            Ok(()) => Ok(true),
+            Err(e) if code(&e) == Some(404) => Ok(false),
+            Err(e) if code(&e) == Some(403) => Err(other(format!(
+                "the runner's Role needs the `patch` verb on `{resource}` in namespace `{}` \
+                 (upgrade the Helm chart): {e}",
+                self.s.namespace
+            ))),
+            Err(e) => Err(other(e)),
         }
     }
 }

@@ -45,9 +45,16 @@ Platform › Runners** shows the capacity table and has a **Rotate token** actio
    runner Deployment (`kubectl rollout restart`).
 3. The old token works until the grace ends (the runners list shows "old token valid until");
    after that it gets `401`. A second rotation inside the grace replaces the first old token.
-   Roll within the grace: the sandboxes' `aurora.installation` label is the hash of the **new**
-   token, so a runner still on the old token no longer recognises sandboxes the API started
-   after the rotation as its own until it is rolled.
+   Roll within the grace. Each sandbox object carries `aurora.installation`, the hash of a runner
+   token. Once a runner runs the **new** token, its next reconcile pass sets that label on its own
+   volumes and Pods (those the API assigns to it), so cleanup, restarts and the
+   `max_sandboxes` count keep seeing them (docs/11 §Reconcile and orphan reaping). Until a
+   runner is rolled, it does not recognise objects labelled with the other hash.
+   **Kubernetes: upgrade the Helm chart first, or in the same rollout**, so the runner's Role has
+   `patch` on `pods` and `persistentvolumeclaims`. Without it the runner logs a warning naming the
+   object and the missing permission, and leaves the object as it was. **Podman:** labels cannot be
+   changed, so older home volumes are warned about once and not removed with their agent
+   ([§Volumes cleanup no longer sees](#volumes-cleanup-no-longer-sees)).
 4. With `AURORA_BOOTSTRAP_RUNNER_TOKEN` set, the API re-applies that value to the runner `default`
    at every start, which undoes a rotation of `default`: change the configured value as well.
 
@@ -127,7 +134,7 @@ For production (docs/11 §Backend kubernetes). The Helm chart sets `runner.backe
 | `runner.k8s.core_namespace` | the runner pod's own namespace, else `default` | Where the gateway and runner Services are looked up. Helm renders this as the release namespace. |
 | `runner.k8s.gateway_service` | `aurora-gateway` | Service for the gateway proxy. Helm renders `<fullname>-gateway-proxy`. |
 | `runner.k8s.runner_service` | `aurora-runner` | Service for the runner. Helm renders `<fullname>-runner`. |
-| `runner.k8s.storage_class` | unset | StorageClass of each home PVC (`ReadWriteOnce`). A cluster may have **no default StorageClass** (e.g. CERN Magnum with the manila CephFS classes — none is marked default there), so the class must be pinned here (Helm `runner.k8s.storageClass`): a claim created while the value is unset stays unprovisionable. A claim that pins an explicit class overrides the hint in `home_volume_unbound` messages (FIX-049). |
+| `runner.k8s.storage_class` | unset | StorageClass of each home PVC (`ReadWriteOnce`). A cluster may have **no default StorageClass** (e.g. CERN Magnum with the manila CephFS classes — none is marked default there), so the class must be pinned here (Helm `runner.k8s.storageClass`): a claim created while the value is unset stays unprovisionable. A claim that pins an explicit class overrides the hint in `home_volume_unbound` messages (FIX-049). With a `Retain` reclaim policy the volume (and its storage) stays after the runner deletes the PVC; remove it yourself. |
 | `runner.k8s.runtime_class` | unset | RuntimeClass of each sandbox Pod. gVisor or Kata recommended. |
 | `runner.k8s.node_selector` | `{}` | Labels that sandbox Pods must match. Helm renders `runner.k8s.nodeSelector` here. |
 | `runner.k8s.tolerations` | `[]` | Tolerations of each sandbox Pod, as TOML tables. Helm renders `runner.k8s.tolerations` here. |
@@ -135,7 +142,11 @@ For production (docs/11 §Backend kubernetes). The Helm chart sets `runner.backe
 
 #### Private sandbox registry
 
-The runner never reads or creates these Secrets, and its RBAC is unchanged. Create them in the
+The runner never creates these Secrets and its code does not use their contents; this feature
+adds nothing to its RBAC. Its Role does hold `list` on Secrets in the sandbox namespace (cleanup
+of boot Secrets), and a list returns each Secret's data, so the runner's service account **can**
+read every Secret there, these included. Keep only Secrets the runner may see in that namespace.
+Create them in the
 **sandbox namespace** (`runner.k8s.namespace`, default `aurora-sandboxes`) before the first
 sandbox starts. The chart's own `imagePullSecrets` (for the service images) live in the release
 namespace and Secrets are namespaced, so they do not apply to sandbox Pods; the chart does not
@@ -193,11 +204,54 @@ holds. It does not run real sandboxes. Do not use it in production.
 
 ## Reconcile and orphans
 
-The oldest live replica reconciles every `reconcile_interval_secs`. It destroys runner-managed
-objects whose sandbox the API no longer knows, and sweeps objects with this installation's
-fingerprint that the API does not know, once they are older than `orphan_grace_secs`. An API
+The oldest live replica reconciles every `reconcile_interval_secs`. It destroys containers and
+boot Secrets whose sandbox the API no longer assigns to it or does not know for it, once they are
+older than `orphan_grace_secs`. **A home volume is destroyed only once its agent is deleted** (the
+API says no sandbox has its id). A runner that was lost for a while keeps the homes of agents that
+still exist, and so does a runner talking to an API too old to say which sandboxes exist. An API
 error aborts the sweep with no deletions. Set `runner.orphan_reap = "log_only"` to log instead
-of deleting (docs/11 §Reconcile and orphan reaping).
+of deleting (docs/11 §Reconcile and orphan reaping). **Upgrade runners with the API:** a runner
+from before this rule can still remove the home of an agent that exists, after the runner was lost
+while a start or a turn was pending.
+
+Cleanup touches only objects labelled with this runner's current token hash
+(`aurora.installation`). After a token change the runner first relabels its own volumes and Pods:
+those whose sandbox the API assigns to it (a volume must also carry the assigned home name, a Pod
+this runner's id). Each is logged at `info` ("adopted this runner's object"). `log_only` relabels
+too, because that destroys nothing. Secrets are not relabelled; a boot Secret goes with its Pod.
+A boot Secret whose Pod had already disappeared before the token change stays until that agent's
+next start; if the agent is deleted first, remove the Secret by hand
+(`kubectl -n aurora-sandboxes get secrets -l aurora.managed=true -L aurora.installation,aurora.pod`).
+
+**A restored or cloned installation needs its own sandbox namespace** (`runner.k8s.namespace`),
+or its own Podman daemon. A copy of a database has the same sandbox ids and home names as the
+original: in a shared namespace it mounts the original's home volumes, and deleting an agent in
+the copy deletes the original's volume.
+
+### Volumes cleanup no longer sees
+
+A home volume whose agent was deleted **while its label held an old hash** (before this
+relabelling existed, or on Podman) stays for good: nothing tells it apart from another
+installation's volume. **First make sure no other installation uses the namespace (or Podman
+daemon).** Then list the home volumes with their labels (read-only):
+
+```sh
+# Kubernetes
+kubectl -n aurora-sandboxes get pvc -l aurora.managed=true -L aurora.installation,aurora.sandbox
+# Podman
+podman volume ls --filter label=aurora.managed=true --format '{{.Name}} {{.Labels}}'
+```
+
+and the sandboxes the installation still has:
+
+```sh
+psql "$AURORA_DATABASE_URL" -At -c 'SELECT id FROM sandboxes;'
+```
+
+A volume whose `aurora.sandbox` id is **not** in that list belongs to no agent of this
+installation. Check what you are about to remove (and take a snapshot if in doubt) before
+`kubectl -n aurora-sandboxes delete pvc <name>` or `podman volume rm <name>`. A volume whose id
+**is** in the list belongs to an agent that still exists: keep it.
 
 ## Troubleshooting: a turn is stuck on "Sandbox starting" (FIX-025, D-158)
 

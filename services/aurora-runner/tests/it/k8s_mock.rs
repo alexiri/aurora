@@ -1,7 +1,8 @@
 //! Kubernetes backend against an in-memory fake API server (no cluster needed).
 //!
-//! The fake implements just what the backend uses: get/list/create/delete of Pods, Secrets and
-//! PVCs in a namespace, label selectors, and `get Service`. Pod statuses are scripted.
+//! The fake implements just what the backend uses: get/list/create/delete (and merge patch) of
+//! Pods, Secrets and PVCs in a namespace, label selectors, and `get Service`. Pod statuses are
+//! scripted.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
@@ -10,15 +11,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aurora_config::OrphanReap;
 use aurora_protocol::common::SecretString;
-use aurora_protocol::runner::{SandboxResources, SandboxSpec};
-use aurora_runner::backend::{Backend, BackendError, HoldCallback, ObjectKind, StartRequest};
+use aurora_protocol::runner::{
+    DesiredState, SandboxAssignment, SandboxResources, SandboxSpec, SandboxesResponse,
+};
+use aurora_runner::api::{ApiClient, RetryPolicy};
+use aurora_runner::backend::{
+    Backend, BackendError, HoldCallback, ManagedObject, ObjectKind, StartRequest,
+};
+use aurora_runner::backends::fake::FakeBackend;
 use aurora_runner::backends::kubernetes::{KubernetesBackend, KubernetesSettings, PodConfig};
+use aurora_runner::executor::{Executor, ExecutorSettings};
+use aurora_runner::hub::StubHub;
+use aurora_runner::reconcile::{ReconcileCtx, reconcile_once};
+use aurora_runner::reporter;
 use http::{Method, Request, Response};
 use kube::Client;
 use kube::client::Body;
 use serde_json::{Value, json};
 use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const NS: &str = "sbx";
 const CORE: &str = "core";
@@ -51,6 +65,7 @@ struct State {
     reads: BTreeMap<String, usize>,
     quota_hits: usize,
     deletes: Vec<(String, String, Option<u64>)>,
+    patches: Vec<(String, String, Value)>,
     creates: Vec<(String, String)>,
     secret_bodies: Vec<Value>,
     /// (FIX-094) Fault injection: `(kind, method, named)` → the next `n` such requests answer
@@ -77,6 +92,24 @@ fn json_body(code: u16, v: &Value) -> Response<Body> {
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_vec(v).unwrap()))
         .unwrap()
+}
+
+fn merge(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = json!({});
+    }
+    let target = target.as_object_mut().unwrap();
+    for (k, v) in patch {
+        if v.is_null() {
+            target.remove(k);
+        } else {
+            merge(target.entry(k.clone()).or_insert(Value::Null), v);
+        }
+    }
 }
 
 fn matches_selector(obj: &Value, selector: &str) -> bool {
@@ -277,6 +310,20 @@ impl Fake {
                 match st.objects.remove(&(kind.to_string(), name.to_string())) {
                     Some(o) => {
                         st.deletes.push((kind.to_string(), name.to_string(), grace));
+                        json_body(200, &o)
+                    }
+                    None => status_body(404, "NotFound", "not found"),
+                }
+            }
+            // A JSON merge patch (RFC 7386); every body is kept for the tests.
+            (Method::PATCH, [name]) => {
+                let patch: Value = serde_json::from_slice(&body).unwrap();
+                st.patches
+                    .push((kind.to_string(), name.to_string(), patch.clone()));
+                match st.objects.get_mut(&(kind.to_string(), name.to_string())) {
+                    Some(o) => {
+                        merge(o, &patch);
+                        let o = o.clone();
                         json_body(200, &o)
                     }
                     None => status_body(404, "NotFound", "not found"),
@@ -1060,6 +1107,251 @@ async fn provision_home_is_idempotent_and_validates_the_name() {
     assert_eq!(pvc["spec"]["accessModes"][0], "ReadWriteOnce");
     assert!(b.provision_home(sbx, "../etc", 1).await.is_err());
     assert!(b.provision_home(sbx, "Home_X", 1).await.is_err());
+}
+
+/// The token hash of [`settings`], and of the token after a rotation.
+const OLD_INSTALLATION: &str = "0123456789abcdef";
+const NEW_INSTALLATION: &str = "fedcba9876543210";
+
+fn rotated_backend(fake: &Fake, max: u32) -> KubernetesBackend {
+    let mut s = settings(max, Duration::ZERO);
+    s.pod.installation = NEW_INSTALLATION.into();
+    KubernetesBackend::with_client(fake.client(), s)
+}
+
+/// One reconcile pass of the rotated runner (runner id nil, as [`request`] labels it) against an
+/// API that assigns it `assigned`.
+async fn rotated_pass(
+    b: &KubernetesBackend,
+    assigned: &[(Uuid, Option<Uuid>)],
+) -> aurora_runner::reconcile::ReconcileOutcome {
+    let ids: Vec<Uuid> = assigned.iter().map(|a| a.0).collect();
+    pass(
+        b,
+        NEW_INSTALLATION,
+        assigned,
+        json!({ "known": ids, "existing": ids }),
+    )
+    .await
+}
+
+/// A home whose sandbox no runner holds (after a lost runner) is kept; it goes once the agent is
+/// deleted. An API that does not say which sandboxes exist gets no home removed.
+#[tokio::test]
+async fn a_home_goes_only_when_no_sandbox_row_has_its_id() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = backend(&fake, 4, Duration::ZERO);
+    let sbx = Uuid::now_v7();
+    let home = format!("home-{sbx}");
+    b.provision_home(sbx, &home, 1).await.unwrap();
+
+    for check in [
+        json!({ "known": [], "existing": [sbx] }),
+        // An older API.
+        json!({ "known": [] }),
+    ] {
+        let out = pass(&b, OLD_INSTALLATION, &[], check).await;
+        assert!(out.destroyed.is_empty(), "{out:?}");
+        assert_eq!(
+            fake.names("persistentvolumeclaims"),
+            std::slice::from_ref(&home)
+        );
+    }
+
+    let out = pass(
+        &b,
+        OLD_INSTALLATION,
+        &[],
+        json!({ "known": [], "existing": [] }),
+    )
+    .await;
+    assert_eq!(out.destroyed, std::slice::from_ref(&home));
+    assert!(fake.names("persistentvolumeclaims").is_empty());
+}
+
+async fn pass(
+    b: &KubernetesBackend,
+    installation: &str,
+    assigned: &[(Uuid, Option<Uuid>)],
+    check: Value,
+) -> aurora_runner::reconcile::ReconcileOutcome {
+    let server = MockServer::start().await;
+    let sandboxes = assigned
+        .iter()
+        .map(|(sandbox, boot)| SandboxAssignment {
+            sandbox_id: *sandbox,
+            agent_id: Uuid::new_v4(),
+            boot_id: *boot,
+            desired: DesiredState::Running,
+            home_ref: format!("home-{sandbox}"),
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/v1/runner/sandboxes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(SandboxesResponse { sandboxes }))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/runner/sandboxes/check"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(check))
+        .mount(&server)
+        .await;
+    let retry = RetryPolicy {
+        attempts: 1,
+        initial: Duration::from_millis(1),
+        max: Duration::from_millis(1),
+    };
+    let api = ApiClient::new(&server.uri(), "aur_new", retry).unwrap();
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let (sink, _) = reporter::spawn(
+        Arc::new(ApiClient::new(&server.uri(), "aur_new", retry).unwrap()),
+        rx,
+    );
+    let exec = Executor::new(
+        Arc::new(FakeBackend::new(1)),
+        Arc::new(StubHub::default()),
+        sink,
+        ExecutorSettings::default(),
+    );
+    let ctx = ReconcileCtx {
+        runner_id: Uuid::nil(),
+        installation,
+        mode: OrphanReap::Reap,
+        grace: Duration::ZERO,
+        now: chrono::Utc::now(),
+    };
+    reconcile_once(&api, b, &exec, &ctx).await.unwrap()
+}
+
+#[tokio::test]
+async fn after_a_token_change_home_and_pod_are_adopted_and_later_removed() {
+    let fake = Fake::with(Behaviour::Run);
+    let (sbx, boot) = (Uuid::now_v7(), Uuid::now_v7());
+    let pod = backend(&fake, 4, Duration::ZERO)
+        .start(&request(sbx, boot), &Holds::default())
+        .await
+        .unwrap()
+        .0;
+    let home = format!("home-{sbx}");
+    let labels_of =
+        |kind: &str, name: &str| fake.get(kind, name).unwrap()["metadata"]["labels"].clone();
+    let pod_before = labels_of("pods", &pod);
+    let home_before = labels_of("persistentvolumeclaims", &home);
+    let secret_before = labels_of("secrets", &format!("boot-{boot}"));
+    let b = rotated_backend(&fake, 1);
+
+    let out = rotated_pass(&b, &[(sbx, Some(boot))]).await;
+
+    assert_eq!(out.adopted, [pod.clone(), home.clone()]);
+    assert!(out.destroyed.is_empty(), "{out:?}");
+    // Only the one label changed, by a merge patch holding only that label.
+    for (kind, name, mut before) in [
+        ("pods", &pod, pod_before),
+        ("persistentvolumeclaims", &home, home_before),
+    ] {
+        assert_eq!(before["aurora.installation"], OLD_INSTALLATION);
+        before["aurora.installation"] = json!(NEW_INSTALLATION);
+        assert_eq!(labels_of(kind, name), before);
+    }
+    {
+        let st = fake.0.lock().unwrap();
+        let body = json!({"metadata": {"labels": {"aurora.installation": NEW_INSTALLATION}}});
+        assert_eq!(
+            st.patches,
+            [
+                ("pods".to_owned(), pod.clone(), body.clone()),
+                ("persistentvolumeclaims".to_owned(), home.clone(), body),
+            ],
+            "the boot Secret is never patched"
+        );
+        assert!(st.deletes.is_empty());
+    }
+    assert_eq!(labels_of("secrets", &format!("boot-{boot}")), secret_before);
+    // The adopted Pod counts against max_sandboxes again.
+    let err = b
+        .start(&request(Uuid::now_v7(), Uuid::now_v7()), &Holds::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BackendError::Capacity(_)), "{err:?}");
+
+    // The agent is deleted: Pod, its old-label boot Secret and the home all go.
+    rotated_pass(&b, &[]).await;
+    assert!(fake.names("pods").is_empty());
+    assert!(fake.names("persistentvolumeclaims").is_empty());
+    assert!(!fake.names("secrets").contains(&format!("boot-{boot}")));
+}
+
+#[tokio::test]
+async fn a_role_without_patch_is_named_and_the_pass_goes_on() {
+    let fake = Fake::with(Behaviour::Run);
+    let sbx = Uuid::now_v7();
+    let home = format!("home-{sbx}");
+    backend(&fake, 4, Duration::ZERO)
+        .provision_home(sbx, &home, 1)
+        .await
+        .unwrap();
+    // An orphan the rotated runner already owns: unknown sandbox, its own label.
+    let orphan = Uuid::now_v7();
+    let orphan_home = format!("home-{orphan}");
+    let b = rotated_backend(&fake, 4);
+    b.provision_home(orphan, &orphan_home, 1).await.unwrap();
+
+    // The backend's own error says which permission and where.
+    fake.fail_next("persistentvolumeclaims", "PATCH", true, 1, 403);
+    let obj = b
+        .list_managed()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|o| o.reference == home)
+        .unwrap();
+    let err = b
+        .set_installation(&obj, NEW_INSTALLATION)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("`patch`") && err.contains("`persistentvolumeclaims`") && err.contains(NS),
+        "{err}"
+    );
+
+    fake.fail_next("persistentvolumeclaims", "PATCH", true, 1, 403);
+    let out = rotated_pass(&b, &[(sbx, None)]).await;
+    assert!(out.adopted.is_empty(), "{out:?}");
+    assert_eq!(out.destroyed, [orphan_home]);
+    assert_eq!(
+        fake.names("persistentvolumeclaims"),
+        std::slice::from_ref(&home)
+    );
+    let kept = fake.get("persistentvolumeclaims", &home).unwrap();
+    assert_eq!(
+        kept["metadata"]["labels"]["aurora.installation"],
+        OLD_INSTALLATION
+    );
+}
+
+#[tokio::test]
+async fn relabelling_a_missing_object_is_not_an_error_and_a_secret_is_never_patched() {
+    let fake = Fake::with(Behaviour::Run);
+    let b = rotated_backend(&fake, 4);
+    let mut obj = ManagedObject {
+        kind: ObjectKind::Home,
+        reference: "gone".into(),
+        sandbox_id: Some(Uuid::now_v7()),
+        boot_id: None,
+        runner: None,
+        installation: Some(OLD_INSTALLATION.into()),
+        created_at: chrono::Utc::now(),
+        running: false,
+    };
+    for kind in [ObjectKind::Home, ObjectKind::Container] {
+        obj.kind = kind;
+        assert!(!b.set_installation(&obj, NEW_INSTALLATION).await.unwrap());
+    }
+    let patched = fake.0.lock().unwrap().patches.len();
+    obj.kind = ObjectKind::Secret;
+    assert!(!b.set_installation(&obj, NEW_INSTALLATION).await.unwrap());
+    assert_eq!(fake.0.lock().unwrap().patches.len(), patched);
 }
 
 fn runner_config(k8s_toml: &str) -> aurora_config::RunnerConfig {

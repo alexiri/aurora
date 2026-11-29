@@ -3315,6 +3315,18 @@ interface PresenceProbe { account: { handle: string; display_name: string }; tok
 | POST `/v1/connector/credentials` (connection target) | connector | C-1186 | 200 `{ version }` | 403 `credential_target_forbidden`; 409 `stale_version`; 503 |
 | POST `/v1/connector/presence-report` | connector | C-1187 | 200 `{ ok: true }` | 403; 404 |
 
+### FIX-303 (which sandboxes still exist; D-522, SEC-179)
+
+Rule: `11 §Reconcile and orphan reaping`, `16 §W5`, `17` (SEC-179). No migration.
+
+- C-1191 **`POST /v1/runner/sandboxes/check` also says which sandboxes exist.** Request unchanged (`{ sandbox_ids: Uuid[] }`, at most
+  10 000, above → 400 `invalid_request`). Response `{ known: Uuid[], existing?: Uuid[] }`: `known` is unchanged (the ids that are
+  sandboxes **of the calling runner**); `existing` is the ids that have a sandbox row at all, whichever runner holds it, or none
+  does. Sandbox rows go only with their agent. A runner removes a **home** only for an id missing from `existing`, and removes no
+  home when the field is absent (an older API). Containers and secrets keep using `known`. An older runner ignores the field and
+  keeps its old rule. `schemas/runner_sandboxes_check_response.json` is regenerated. `existing` tells a runner whether an id it
+  already holds exists anywhere (it can learn nothing about ids it does not know; ids are UUIDv7).
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._
