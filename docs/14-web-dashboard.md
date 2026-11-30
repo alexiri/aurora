@@ -4168,6 +4168,44 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
 - Test ids: `tracker-connect-server`, `tracker-attach`, `tracker-attach-account`, `tracker-attach-projects`,
   `tracker-attach-access`, `tracker-presence-row`, `account-renewal-line`.
 
+### 15. Connected for every organization (phase 6, P6-ICH-3, D-532, D-533, C-1215..C-1222)
+
+An instance admin connects a Mattermost team, a GitLab server or a Jira server once, and the organizations it serves
+use it (`13 §5.14`). Vocabulary: "connected for every organization" / "for selected organizations", **Use in <Org>**,
+"Connected by your instance admins". Never "instance integration", "scope" or "tenant" on screen.
+
+- **Administration › Chat platforms** (`/admin/chat-platforms`): each available platform's tile (Mattermost, GitLab,
+  Jira) opens its page, which gains the section **Connected for organizations**: a `DataTable` of its instance
+  integrations (label, "Every organization" or "3 organizations", agents connected, status) and **Connect for
+  organizations**. Connect reuses the organization's stepper (`integration-stepper.tsx`; the same steps, Check,
+  guided choices and the doorbell's one-time display) with one more step, **Who uses it**: "Every organization"
+  (default) or "Selected organizations" (a searchable multi-select of organizations). A 409 for a team an
+  organization already connected says "<Org> already connected <Label>." with **Make it available to every
+  organization** (promote, below).
+- **An instance integration's page** (the row): settings as the organization's integration page has them (the
+  auto-link switches and identity provider, now with "every organization that uses <Label>" in the consequence
+  text; credentials; doorbell), **Who uses it** (change; the confirm counts per organization from `usage`: "Physics
+  loses 4 agents' connections, 2 channels and 11 people's direct-message choice. Nothing is deleted; they come back
+  if you add Physics again."), **Linked people** (all links, with the method and the person's organizations), and
+  **Delete** (a typed confirmation with the counts across organizations).
+- **Promote**: the platform page's **Connected by an organization** fold lists every organization's integrations
+  of this platform (`?scope=org`) with **Make available to every organization…**: a dialog with **Who uses it** and
+  the sentence "Agents, linked people and channels stay as they are. <Org>'s owners are told." The 409 path above
+  opens the same dialog.
+- **Organization › Chat platforms** (`/o/<org>/chat-platforms`): an offered instance integration is a row of its
+  platform with "Connected by your instance admins", the agents of this organization on it, and the switch **Use in
+  <Org>** (owners and admins). Switching it off confirms with this organization's counts (`usage_here`) and "Your
+  agents stop answering on <Label> until you switch it back on. Nothing is deleted." Its settings are not shown,
+  only who set it up ("your instance admins"). **Connect** for that platform still connects another team or server.
+  The 409 on an organization's Connect reads as `13 §5.8` says. Members see the row as they see an org row.
+- **Agent › Chat** (attach), **Account › Chat platforms** (links, direct-message choice), **the link page**: instance
+  integrations appear like any other, by their label. Wherever a person's agent choices span more than one
+  organization (the link page's question, the direct-message choice) each option adds " · <Org>".
+- **A presence that is not served** shows the badge "Paused for <Org>" with "<Org> doesn't use <Label> at the moment."
+  and no Re-attach.
+- Test ids: `instance-integrations`, `instance-connect`, `instance-who-uses`, `instance-promote`,
+  `instance-linked-people`, `org-instance-row`, `org-use-switch`, `presence-not-served`.
+
 ### Rules for every screen in this section
 
 - §Visual design applies: tokens, shared primitives, both themes, no horizontal scroll at 390 px, axe-clean.

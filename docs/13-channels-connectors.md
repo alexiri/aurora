@@ -26,7 +26,7 @@ owns the chat platform.** The core contains no platform names (CI-enforced).
 | Entity | Meaning |
 |--------|---------|
 | **Connector** | A registered platform implementation (`connectors`): id, announced signed manifest, replicas, approval status. |
-| **Integration** | An org's link to one platform tenant with the org-level credential (`channel_integrations`). `tenant_ref` is globally unique per connector (first org wins). May carry a **shared bot** identity. |
+| **Integration** | An org's link to one platform tenant with the org-level credential (`channel_integrations`). `tenant_ref` is globally unique per connector (first org wins). May carry a **shared bot** identity. (phase 6, P6-INSTCHAT, D-532) Or an **instance integration** (`org_id` null), created by an instance admin and serving every organization or selected ones (§5.14); the tenant is still bound once. |
 | **Presence** | An agent on an integration. `dedicated`: its own bot (credentials on the presence; (phase 6, P6-PINGS, D-494, C-1185) or, for a connector whose manifest names a backing app connection, the agent's own platform account whose token is that **app connection's** credential, `connection_id`, §5.13). `shared`: served by the integration's shared bot (default display name `agents.default_name`, i.e. `Daneel`). |
 | **Space binding** | Shared bot: which agent answers in a space, listen mode, follow-up rule. Created/changed only by a `can_own` user of the agent's workspace. |
 | **DM default** | Shared bot: which agent a person's top-level DMs go to. |
@@ -880,7 +880,11 @@ Org owners/admins: choose a connector → form from `integration_setup` → `POS
 /v1/orgs/{org}/channel-integrations` stores the credential (`seal`), status
 `validating`, and runs a correlated `credentials.validate`; success sets
 `tenant_ref`, label, shared bot and `active`; a `tenant_ref` already bound to
-another org → 409 `tenant_already_bound`. Credential rotation by connectors goes
+another org → 409 `tenant_already_bound`. (phase 6, P6-INSTCHAT, C-1216) The 409 says `bound_scope: "org" |
+"instance"`; a tenant bound at the instance reads "<Label> is already connected for every organization by your
+instance admins." (or "…for some organizations; ask your instance admins." when this organization is not offered
+it). Instance admins create instance integrations the same way under `/v1/admin/channel-integrations` (§5.14).
+Credential rotation by connectors goes
 through `POST /v1/connector/credentials` (CAS on `credentials_version`).
 
 (FIX-127, C-710/C-711/C-712, D-217/D-218) **Guided setup.** The dashboard first calls `POST
@@ -1257,6 +1261,95 @@ org owner or admin makes a new one (`POST /v1/channel-integrations/{id}/doorbell
 object; critical audit `channel_integration.doorbell_rotate`): the core serves only the new one from
 then on, so the old one stops working when the connector reads its next config.
 
+### 5.14 Instance integrations (phase 6, P6-INSTCHAT, D-532, D-533, C-1215..C-1222, SEC-183)
+
+An integration has a **scope**. An **org integration** (`org_id` set) is everything above, unchanged. An **instance
+integration** (`org_id` null) is created by an instance admin and serves organizations the instance admin chooses.
+One tenant is still bound once (`UNIQUE (connector_id, tenant_ref)`): to one organization or to the instance. Every
+connector type can have instance integrations, issue trackers included (D-533(i)); the shared-bot rules below apply
+only where the integration has a shared bot.
+
+**Served organizations.** An instance integration `serves` either `all` organizations (the default) or `selected`
+ones (`channel_integration_orgs.selected`). An organization the instance admin offers it to is **offered**; an
+offered organization whose owners and admins have not switched it off (`channel_integration_orgs.switched_off`, the
+**Use in <Org>** switch, tighten-only) is **served**. An org integration serves its own organization only.
+`served(integration, org)` is the one predicate every rule below uses; there is one implementation of it.
+
+**What follows the agent's organization.** Every per-organization rule applied to channel traffic takes the
+**agent's** organization, never the integration's (which is null): attaching (the integration must serve the agent's
+organization, else 422 `integration_not_served`), space bindings (`bindings.create`: the integration serves the
+agent's organization), card clicks (§5.5: the integration serves the subject's organization; the access law on the
+subject's workspace is unchanged), a connection-backed presence (§5.13: the connection is in the agent's
+organization), freeze, the attachment quota, audit rows that name an agent, the deprovision op's `org_id`, and the
+seal context of a presence's credentials (the agent's organization; for an org integration that is the same
+organization as today, so nothing is re-sealed).
+
+**Not served.** When an organization stops being served (the instance admin removes it, switches `serves` to
+`selected` without it, or the organization switches it off), nothing is deleted:
+- `GET /v1/connector/config` omits every presence whose agent's organization is not served, so dedicated bots go
+  quiet at the host and the shared bot stops answering for those agents. The presence row keeps its status; views show
+  `served: false`, and the agent's "where you talk" fragment and messaging tools leave the integration out (as for an
+  inactive presence).
+- Inbound (§5.1 step 3): a thread link or DM default that resolves to an unserved agent posts once per (space or
+  thread, person) per `FREEZE_REPLY_INTERVAL`, in platform voice, "<Agent> can't answer here any more." and stops; a
+  DM default to an unserved agent is otherwise ignored, as a default that is no longer the person's own agent is. A
+  space binding of an unserved agent routes nothing and does **not** block binding another agent to that space; binding
+  another agent there removes it (audit `space_binding.delete`, `reason: "replaced_not_served"`).
+- Served again: everything resumes as it was. The owners and admins of an organization removed by the instance admin
+  get one e-mail naming the integration and the number of affected agents; the owners of the affected agents'
+  workspaces get the presence notice that `credential_dead` sends.
+
+**Linking (§5.9) on an instance integration.** A user link serves the person in every served organization. The rules
+that say "an active member of the integration's org" read "an active member of a served organization": the sign-in
+link's preview and confirm (else 403 `not_org_member`), the admin link (target user), the verified-e-mail auto-link
+and the SSO-username auto-link (whose "exactly one" counts the active members of every served organization; the
+settings' "No member of <org> has a username…" reads "No member of an organization that uses <Label> has…"). The
+auto-link switches and `identity_provider` are **instance admin** settings on an instance integration, audited
+critical as today, and their consequence text names "every organization that uses <Label>". Links on an instance
+integration are created and deleted by instance admins (and each person deletes their own under Account); an
+organization's owners and admins list the links of their own members, read-only (403 `instance_integration` on
+create or delete).
+
+**The shared bot across organizations** (§5.1 step 3, §5.3, §5.4, §5.9). A person's **own agents** (D-473) on an
+instance integration are their own agents with a shared presence here in **every served organization they belong
+to**. When a person's choices (the `dm_default.choose` picker, `agents`, `use`, the link page's question,
+`GET /v1/me/dm-default-options`) span more than one organization, each names its organization too:
+`Name (@handle) · Workspace · Org` (text fallback `` `handle` (Name · Workspace · Org) ``); otherwise they read as
+today. The direct-message reply for a person with no agent checks every served organization and names the owners of
+the person's own served organizations. The channel reply "not set up" names **nobody** on an instance integration:
+"This channel isn't set up. An owner of an agent's workspace can set it up with `bind`, or from <external_url>."
+`binding.choose` offers the workspaces of served organizations where the person is `can_own` in their own right;
+`bind` by an organization admin binds agents of that admin's organization only.
+
+**Sealing.** An instance integration's credentials and doorbell secret are sealed with `SealContext.org_id` = the nil
+UUID (as instance settings' secrets are; `08 §1`), purpose and owner as for an org integration. A person's user token
+(§5.11) on an instance integration is sealed the same way: one token serves the person in every organization
+(D-533(m)). The deprovision op's copy stays bound to the op.
+
+**Promote.** An instance admin turns an org integration into an instance one, in place (C-1219): the row keeps its id,
+tenant, shared bot, presences, links, bindings, thread links, DM defaults and user tokens; `org_id` becomes null;
+`serves` and the selected list are set as asked (with `selected`, the former organization is always selected). Its
+credentials, doorbell secret and user tokens are re-sealed under the nil UUID: new copies sealed before the
+transaction, the refs swapped in it, the old ones discarded after commit (the new ones discarded if it aborts). The
+org-admin settings (auto-link switches, `identity_provider`) keep their values and become instance admin settings.
+The former organization's owners and admins get one e-mail. Audit `channel_integration.promote` (critical) in the
+instance log and the former organization's log. There is no demotion.
+
+**Deleting** an instance integration is C-362's delete (every dedicated presence's self-contained deprovision op in
+the delete's transaction, payload `org_id` = the agent's organization), by an instance admin; the owners of every
+affected workspace get one e-mail.
+
+**Audit.** The integration's own events (`channel_integration.create|update|delete|autolink_*|username_autolink_*|
+doorbell_rotate|promote`, `user_link.create|delete` by an instance admin) go to the instance log (`audit_log.org_id`
+null, actor `instance_admin`). `channel_integration.serve` / `.unserve` (the instance admin changes the served set;
+metadata: the organization ids) go to the instance log and to each affected organization's log.
+`channel_integration.org_use_off` / `.org_use_on` (the organization's switch) go to that organization's log.
+Everything that names an agent goes to the agent's organization's log, as today.
+
+**Connector contract.** The config feed's Integration of an instance integration carries `org_id` = the nil UUID (the
+field stays a required UUID, so existing connectors keep working) and `scope: "instance"` (optional; absent means
+`org`). A connector must not use `org_id` for anything; nothing it does depends on organizations (invariant 7).
+
 ## 6. Invariants (enforced by the core)
 
 1. **The core authorizes; the platform never does** — speakers, reach,
@@ -1288,6 +1381,13 @@ then on, so the old one stops working when the connector reads its next config.
    context, replies); where a platform has no private
    channel (`dm: false`) nothing is posted for an unlinked or unauthorized author
    and no sign-in link is ever written where others can read it.
+7. (phase 6, P6-INSTCHAT, D-532, SEC-183) **An instance integration widens nothing between
+   organizations.** Through it nobody in organization A sees an agent, workspace, binding, link,
+   presence or member of organization B, except a binding's agent and workspace in a space where the
+   bot announced it; every list on an instance integration is filtered to the caller's organizations
+   (instance admins see all). Speaker and clicker authorization stay on the agent's workspace; an
+   unserved organization's presences are left out of the connector's config, so its agents stop at the
+   host. Connectors never depend on an integration's organization.
 
 ## 7. The fake connector and conformance suite
 
@@ -1316,6 +1416,9 @@ then on, so the old one stops working when the connector reads its next config.
   every connector with `history`: `history.read` with `after`, and context since
   the last answer on a second mention in a thread; for every connector that sends
   `author.handle`: the SSO-username link.
+- (phase 6, P6-INSTCHAT, C-1221) Every connector: an integration whose `org_id` is
+  the nil UUID and whose `scope` is `"instance"` is served exactly as an org
+  integration (sockets, events, operations, credential write-back).
 - The phase 0 end-to-end suite runs the **real core** with the fake connector
   and the fake harness.
 

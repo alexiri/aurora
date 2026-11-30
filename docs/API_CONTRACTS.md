@@ -573,7 +573,7 @@ interface ConnectorAdmin { id: string; display_name: string; status: ConnectorSt
 interface ConnectorInfo { id: string; display_name: string; icon_url: string; setup_guide_md: string | null;
   capabilities: Record<string, unknown>; integration_setup: { fields: FormField[] }; presence_setup: { dedicated?: { fields: FormField[] } } }
 type IntegrationStatus = "validating" | "active" | "needs_attention" | "disabled";
-interface ChannelIntegration { id: Uuid; org_id: Uuid; connector_id: string; tenant_ref: string; tenant_label: string;
+interface ChannelIntegration { id: Uuid; org_id: Uuid /* phase 6, C-1215: Uuid | null, plus scope, serves, served_org_ids, in_use, usage_here, editable */; connector_id: string; tenant_ref: string; tenant_label: string;
   config: Record<string, unknown> /* without credentials; `_capabilities` included */; shared_bot: { handle: string; display_name: string } | null;
   status: IntegrationStatus; status_reason: string | null; created_at: Timestamp; updated_at: Timestamp }
 interface Presence { id: Uuid; agent_id: Uuid; integration_id: Uuid; connector_id: string; tenant_label: string; mode: "dedicated" | "shared";
@@ -4021,6 +4021,85 @@ listing).
 | GET / PATCH `/v1/agents/{agent}` `model_roles` | S/K (as `model`) | C-1207 | 200 `Agent` | 400; 403; 404; 422 `model_level_key_unusable`, `model_level_dialect_mismatch`, `model_level_id_collision`, `model_id_invalid`, `llm_model_not_allowed`, `model_roles_invalid` |
 | GET `/v1/agents/{agent}/model-readiness` | S/K `can_own` | C-1209 (C-1214) | 200 `ModelReadiness` | 403; 404 |
 | GET `/v1/agents/{agent}/models/by-key` | S/K `can_own` | C-1210 | 200 `{ dialect, groups }` | 403; 404; 422 `not_hosted` |
+
+### Phase 6 — P6-INSTCHAT (chat platforms and issue trackers connected once, for every organization; D-532, D-533, SEC-183)
+
+Rule: `13 §5.14` (and the amended `§2`, `§5.8`, `§6` invariant 7, `§7`); `03` (`channel_integrations.org_id` null,
+`serves`, `channel_integration_orgs`; migration `20261201000306`); `05` (the rows below); `04 §Audit`, `§Permissions`;
+`14` (Administration › Chat platforms, the organization's Chat platforms, labels); `17` SEC-183; `18 §Instance
+integrations`. Briefs P6-ICH-1 (data, routes, sealing, contract), P6-ICH-2 (traffic, linking, shared bot, not
+served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
+
+- C-1215 **`ChannelIntegration` gains its scope** (amends the shared schema). `org_id: Uuid | null` (null for an
+  instance integration); `scope: "org" | "instance"`; for an instance integration also `serves: "all" | "selected"`,
+  and, only for instance admins, `served_org_ids: Uuid[]` (the selected list; `[]` with `all`). Read by an
+  organization's owners and admins through C-1220 it also carries `in_use: boolean` (served here) and `usage_here: {
+  presences, bindings, dm_defaults }` (this organization's agents only); `editable: false`. `Presence` gains
+  `served: boolean` (false while the agent's organization is not served, `13 §5.14`). Existing readers of org
+  integrations see `scope: "org"` and nothing else new.
+- C-1216 **Instance admin routes** (`InstanceAdmin`; `write` class for writes; session or API key).
+  - `GET /v1/admin/channel-integrations?connector_id=&scope=instance|org&cursor=` → `Page<AdminChannelIntegration>`:
+    `ChannelIntegration & { org: { id, name } | null, usage: [{ org_id, org_name, presences, bindings, dm_defaults }] }`
+    (`usage` per organization with any, so the served-organizations and delete confirmations can count without a
+    preview route). `scope=org` lists every organization's integrations of the connector (the promote picker).
+  - `POST /v1/admin/channel-integrations` `{ connector_id, config, credentials, serves?: "all" | "selected",
+    org_ids?: Uuid[] }` → 201 `ChannelIntegration & { doorbell: Doorbell | null }`: C-33's synchronous validation,
+    FIX-300's doorbell, sealed under the nil UUID (`13 §5.14` *Sealing*). `org_ids` only with `selected`, each an
+    existing organization (422 `invalid_request` naming the field). 409 `tenant_already_bound` with `bound_scope`
+    and, here only, `org: { id, name }` and `promotable: true` when the tenant is an organization's.
+  - `POST /v1/admin/channel-integrations:probe` → C-711 unchanged in shape.
+  - The org route `POST /v1/orgs/{org}/channel-integrations` answers 409 `tenant_already_bound` with `bound_scope:
+    "org" | "instance"` (no organization named) and `offered: boolean` when `instance`.
+- C-1217 **Served organizations.** `PUT /v1/admin/channel-integrations/{id}/served-orgs` `{ serves: "all" | "selected",
+  org_ids?: Uuid[] }` (instance admin; an instance integration, else 409 `not_instance_integration`) → 200
+  `ChannelIntegration`. Rows are written as `03` says (switches kept); audit `channel_integration.serve` /
+  `.unserve` with the organizations that gained or lost the offer; an organization that lost it gets the e-mail of
+  `13 §5.14` *Not served*. The organization's switch: `PUT /v1/orgs/{org}/channel-integrations/{id}/use` `{ in_use:
+  boolean }` (org owner or admin; an instance integration offered to the organization, else 404) → 200 `{ in_use }`;
+  audit `channel_integration.org_use_off|org_use_on` in the organization's log. Neither route deletes anything.
+- C-1218 **Routes by scope.** `GET/PATCH/DELETE /v1/channel-integrations/{id}`, `POST …/{id}/doorbell-secret`: an
+  org integration keeps today's rule (owner or admin of its organization); an instance integration needs an
+  instance admin, except `GET`, which an owner or admin of an offered organization may read (C-1220's view). The
+  auto-link fields of `PATCH` (`verified_email_autolink`, `sso_username_autolink`, `identity_provider`) follow the
+  same rule. `DELETE` of an instance integration is C-362's delete; payloads' `org_id` = the agent's organization.
+  User links: `GET /v1/channel-integrations/{id}/user-links` on an instance integration lists all links for an
+  instance admin and only the links of the caller's organization's members for an org owner or admin;
+  `POST …/user-links` and `DELETE /v1/user-links/{id}` on an instance integration are instance admin only (403
+  `instance_integration` otherwise; a person still deletes their own link through `/v1/me/channel-links`).
+- C-1219 **Promote.** `POST /v1/admin/channel-integrations/{id}/promote` `{ serves: "all" | "selected", org_ids?:
+  Uuid[] }` on an **org** integration (409 `not_org_integration` otherwise) → 200 `ChannelIntegration` with `scope:
+  "instance"`; with `selected` the former organization is added to `org_ids`. Re-sealing as `13 §5.14` *Promote*
+  (503 `secret_store_unavailable` and nothing changed when a seal fails). Audit `channel_integration.promote`
+  (critical; metadata: the former organization) in the instance log and the former organization's log; one e-mail to
+  that organization's owners and admins.
+- C-1220 **Organizations see the instance integrations that serve them.** `GET /v1/orgs/{org}/channel-integrations`
+  (owner or admin) also lists instance integrations **offered** to the organization, with `scope: "instance"`,
+  `in_use`, `usage_here`, `editable: false`, and without `served_org_ids`. `GET /v1/connector-availability` gains,
+  per connector type, `instance_integrations: [{ integration_id, tenant_label, in_use }]` (offered to the caller's
+  organization); `can_connect` stays true for the type (another tenant can still be connected) and the readiness line
+  for a type with one reads "Connected for every organization by your instance admins". `GET
+  /v1/agents/{agent}/presence-options` (C-39) lists the agent's organization's integrations and the instance
+  integrations serving it, each item with `scope`. The member view of the organization's Chat platforms and
+  `platforms_for_user` (my chat platforms) include served instance integrations.
+- C-1221 **Connector contract** (`13 §4`, `crates/aurora-protocol` `Integration`, `schemas/connector_config_response.json`):
+  the config feed's Integration of an instance integration has `org_id` = the nil UUID and `scope: "instance"`
+  (optional, absent = `"org"`; a widening, the contract version is unchanged). Presences whose agent's organization
+  is not served are omitted. The conformance case of `13 §7`.
+- C-1222 **People's choices across organizations.** `GET /v1/me/dm-default-options` items gain `org_name` (they already
+  carry `org_id`) and span every served organization of an instance integration; the link page's question (C-1147),
+  the picker card, `agents` and `use` replies add ` · Org` to each choice when the choices span more than one
+  organization (`13 §5.14`). `PUT /v1/me/dm-defaults` accepts an own agent of any served organization
+  (422 `integration_not_served` for an agent whose organization is not served). `POST /v1/agents/{agent}/presences`
+  and `POST /v1/agents/{agent}/space-bindings` answer 422 `integration_not_served` likewise.
+
+| Method & path | Auth | Contract | Response | Errors |
+|---|---|---|---|---|
+| GET/POST `/v1/admin/channel-integrations` | S/K instance admin | C-1216 | 200 `Page<AdminChannelIntegration>`; 201 | 409 `tenant_already_bound`; 422 `credentials_invalid`, `invalid_request`; 503 `connector_unavailable`, `secret_store_unavailable` |
+| POST `/v1/admin/channel-integrations:probe` | S/K instance admin | C-1216 (C-711) | 200 | as C-711 |
+| PUT `/v1/admin/channel-integrations/{id}/served-orgs` | S/K instance admin | C-1217 | 200 `ChannelIntegration` | 404; 409 `not_instance_integration`; 422 |
+| POST `/v1/admin/channel-integrations/{id}/promote` | S/K instance admin | C-1219 | 200 `ChannelIntegration` | 404; 409 `not_org_integration`; 422; 503 `secret_store_unavailable` |
+| PUT `/v1/orgs/{org}/channel-integrations/{id}/use` | S/K org owner/admin | C-1217 | 200 `{ in_use }` | 404 |
+| GET/PATCH/DELETE `/v1/channel-integrations/{id}`, POST `…/doorbell-secret`, `…/user-links` | by scope | C-1218 | as before | 403 `instance_integration` |
 
 ## Shared schemas
 

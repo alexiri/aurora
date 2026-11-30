@@ -1267,6 +1267,39 @@ and `tests/conformance.rs` router cases; `services/aurora-gateway/tests/it/pipel
   `model_connection_unavailable` copy, no page text containing "router" and no prefixed id shown, both themes, 390 px,
   axe clean.
 
+### Instance integrations (phase 6, P6-INSTCHAT, P6-ICH-1..4, D-532, D-533, C-1215..C-1222, SEC-183)
+(Where it lives: `services/aurora-api/tests/it/channels_instance.rs` (new) beside `channels_mgmt.rs`,
+`channels_inbox.rs`, `channels_cards.rs`, `channels_open_spaces.rs`; `crates/aurora-db/tests/it/deletion.rs` and the
+migration; `crates/aurora-connector-sdk` conformance for C-1221; `web/tests/instance-integrations.test.tsx` and the
+mocked Playwright journey. The tests that pin the org scope today stay and keep passing for org integrations; each gets
+its instance counterpart beside it, none is loosened.)
+- **Data** (`20261201000306`): `org_id` null accepted only with the new CHECK; a second integration on a bound tenant
+  refused whichever scope either has; org deletion leaves instance rows and removes the organization's
+  `channel_integration_orgs` rows; `served()` for `all`, `selected`, switched off, and an org integration.
+- **Routes** (C-1216..C-1220): instance admin only on the admin routes (an org owner 403); create, probe, the 409 bodies
+  for both scopes (no organization named to an org caller); served orgs and the org switch (404 for an organization not
+  offered); promote keeps the id, presences, links, bindings, thread links, DM defaults and user tokens, and the old
+  credential refs no longer open (`secret_store_unavailable` leaves everything unchanged); C-1218's rule on every
+  integration route for both scopes; user links filtered to the caller's members for an org admin, 403 on create and
+  delete.
+- **Traffic** (`13 §5.14`, C-1222, SEC-183): two organizations A and B served by one instance integration with the fake
+  connector: each one's agents attach, bind and answer; a person in both gets both organizations' own agents in the
+  picker with " · Org"; a person in one gets only theirs, without the organization; A's admin `bind` cannot bind B's
+  agent; a card for B's approval is refused to a linked A member without access; the channel "not set up" reply names
+  nobody; the attachment quota and audit rows are the agent's organization's; the deprovision op of B's dedicated
+  presence carries B.
+- **Not served**: B switched off → B's presences leave `/v1/connector/config`, an event resolving to B's agent posts the
+  line once per interval and creates no turn, B's binding does not block binding A's agent there (and is removed with
+  `replaced_not_served`), attach and DM default 422 `integration_not_served`; switched on → everything resumes.
+- **Linking**: confirm by a member of a served organization only; both auto-links count candidates over served
+  organizations only (an unserved organization's member is not linked, even as the only match).
+- **Connector contract** (C-1221): an integration with the nil `org_id` and `scope: "instance"` runs the whole
+  conformance suite with the fake connector; the Mattermost connector deserializes it.
+- **Web** (P6-ICH-3): Administration's **Connected for organizations** table and Connect with **Who uses it**; the
+  promote dialog from the fold and from the 409; the served-organizations confirm with counts; the organization row
+  with **Use in <Org>** and its confirm; " · Org" on choices that span organizations; the "Paused for <Org>" badge;
+  no screen text says "instance integration", "scope" or "tenant"; both themes, 390 px, axe clean.
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on

@@ -2253,6 +2253,27 @@ The migrations land with P5-MODELS-1 and -2 (next free numbers when placed); the
 
 Migration `20261201000303_agents_model_roles_v2.sql` rewrote every v1 row in the same transaction as the new CHECK: each v1 role `{ endpoint_id, <role>: id }` became `{ <role>: { secret_id, model: id } }` with the key the gateway would have injected for that agent on that endpoint — the agent's granted `kind = 'llm'` secret (of the agent's organization, organization- or own-workspace-scoped) with `llm_endpoint_id = endpoint_id`, an `active` one first (the gateway injects no other, so a revoked key never takes sizes that worked on a live one), then workspace scope before organization scope, then oldest (`created_at`, `id`). With no active key one of the others is taken, and dropped with a notice at the next turn. A row with no granted key there became `null`: its roles could never apply. `agents.subagent_model` and its CHECK are unchanged (D-528(c)). The `trg_agents_home_bump` trigger (migration `20261201000245`) already covers the column; the migration adds `secrets_llm_key_home_bump` (a rename or status change of an LLM key bumps its agents) and `grants_llm_key_home_bump` (an LLM key granted or removed, its deletion included, bumps the agent).
 
+#### Instance integrations (phase 6, P6-INSTCHAT, P6-ICH-1, D-532, D-533, C-1215, SEC-183)
+| Planned column | Type | Notes | Phase |
+|---|---|---|---|
+| channel_integrations.org_id | uuid **null** FK→organizations (restrict) | `NOT NULL` dropped: null = an **instance integration** (`13 §5.14`), as `app_instances.org_id` null = instance-wide. `UNIQUE (connector_id, tenant_ref)` unchanged: a tenant is bound once, to one organization or to the instance. Org deletion (`ORG_CASCADE_TABLES`, `DELETE … WHERE org_id = $1`) never touches an instance row | 6 (P6-ICH-1) |
+| channel_integrations.serves | text not null default `'all'` CHECK in (`all`,`selected`) | meaningful only when `org_id` is null; CHECK `channel_integrations_serves_check`: `org_id IS NULL OR serves = 'all'` | 6 (P6-ICH-1) |
+
+| Planned table `channel_integration_orgs` | Type | Notes | Phase |
+|---|---|---|---|
+| integration_id | uuid FK→channel_integrations (cascade) | an **instance** integration (the service refuses a row for an org integration) | 6 (P6-ICH-1) |
+| org_id | uuid FK→organizations (cascade) | PRIMARY KEY (integration_id, org_id); index on `org_id` | 6 (P6-ICH-1) |
+| selected | boolean not null default `false` | the instance admin offers it to this organization when `serves = 'selected'` | 6 (P6-ICH-1) |
+| switched_off | boolean not null default `false` | the organization's **Use in <Org>** switch is off (tighten-only) | 6 (P6-ICH-1) |
+| switched_off_by | uuid null FK→users (set null) | | 6 (P6-ICH-1) |
+| switched_off_at | timestamptz null | | 6 (P6-ICH-1) |
+
+`served(i, o)` = `i.org_id = o` or (`i.org_id IS NULL` and (`i.serves = 'all'` or the row's `selected`) and not the
+row's `switched_off`). A row with both flags false is deleted. Migration `20261201000306_instance_integrations.sql`
+(take the next free number if it is gone when the lane starts). `crates/aurora-db/tests/it/deletion.rs` (the cascade
+list against `pg_constraint`) gains the new table. No gateway database role grant: the gateway reads none of these.
+When P6-ICH-1 lands the rows move into `§channel_integrations` and a new `§channel_integration_orgs` above.
+
 #### Narration cards and user tokens (phase 5, P4-NARR, P4-UTOK, D-279..D-284, SEC-111..SEC-113)
 
 Migrations `20261201000231` (P4-NARR) and `…000232`, `…000233` (P4-UTOK); `…000234` and `…000235` are unused and

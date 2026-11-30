@@ -1,9 +1,10 @@
-# P6-INSTCHAT: Chat platforms and issue trackers connected once, for every organization — **proposal, spec batch (Opus) later — phase 6**
+# P6-INSTCHAT: Chat platforms and issue trackers connected once, for every organization — **specified — phase 6**
 
-> **Status: proposal (2026-11-30).** The owner decided that an instance admin can connect a chat platform for
+> **Status: specified (2026-11-30).** The owner decided that an instance admin can connect a chat platform for
 > every organization (D-532): "that's not going to work for us. I think we're going to have to enable
-> instance-level connectors." Q-P6-ICH-1..13 below are open, each with a recommendation. Like the other
-> proposals, this one takes no C, SEC or migration numbers until its spec batch.
+> instance-level connectors." Then (D-533): "Q-P6-ICH-12: do it now. all other recommendations are accepted." The
+> spec is `13 §5.14` (normative; where it and this proposal differ, `13` wins), C-1215..C-1222, SEC-183, migration
+> `20261201000306`; briefs P6-ICH-1..4. The questions below are answered as recommended.
 
 ## Goal
 
@@ -292,7 +293,7 @@ workspace.
 
 P6-ICH-1 before -2; -3 after -1's routes; -4 last. Security review (Opus) of -1 and -2 before merge.
 
-## Questions for the owner
+## Questions for the owner (all answered 2026-11-30: D-533, every recommendation accepted; Q-P6-ICH-12 "do it now")
 
 - **Q-P6-ICH-1 — Model.** One table, `org_id` null for an instance integration, a tenant bound once (instance or
   one organization). *Recommendation: yes* (the alternatives are under Rejected).
