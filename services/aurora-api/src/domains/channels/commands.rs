@@ -4,7 +4,9 @@
 //! authorizes (§5.5); `approve`/`deny` need `can_approve` (phase 2, RFE-012) on the approval's workspace.
 
 use super::inbox::send::{self, Ctx};
-use super::inbox::{Retry, approval_code_matches, approval_code_prefix, ignored, outcome};
+use super::inbox::{
+    Retry, approval_code_matches, approval_code_prefix, choice_text, ignored, outcome, spans_orgs,
+};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::inbox::InboxError;
@@ -12,7 +14,10 @@ use aurora_core::sanitize;
 use aurora_db::authz;
 use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_presences::{self, PresenceAgent};
-use aurora_db::repo::{approvals, dm_defaults, space_bindings, thread_links, user_links};
+use aurora_db::repo::{
+    approvals, channel_integrations as integrations, dm_defaults, space_bindings, thread_links,
+    user_links,
+};
 use aurora_protocol::connector::{CommandInvoked, Sender};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -42,7 +47,7 @@ pub async fn handle(
     // Replies come from the shared bot, else from the first active dedicated bot.
     let sender = if ctx.shared_ref().is_some() {
         Sender::shared()
-    } else if let Some(p) = all.first() {
+    } else if let Some(p) = all.iter().find(|p| p.served) {
         Sender::Presence {
             presence_id: p.presence_id,
         }
@@ -138,7 +143,7 @@ impl Cmd<'_> {
     ) -> Result<Vec<&'a PresenceAgent>, InboxError> {
         let pool = &self.state.pool;
         let mut out: Vec<&PresenceAgent> = Vec::new();
-        for p in all {
+        for p in all.iter().filter(|p| p.served) {
             if out
                 .iter()
                 .any(|o| o.agent_id == p.agent_id && o.mode == p.mode)
@@ -171,16 +176,10 @@ impl Cmd<'_> {
         if list.is_empty() {
             self.reply("No agents are available to you here.").await?;
         } else {
+            let span = spans_orgs(list.iter().copied());
             let lines: Vec<String> = list
                 .iter()
-                .map(|p| {
-                    format!(
-                        "- `{}` ({} · {})",
-                        sanitize::label(&p.agent_handle),
-                        sanitize::label(&p.agent_name),
-                        sanitize::label(&p.workspace_name)
-                    )
-                })
+                .map(|p| format!("- {}", choice_text(p, span)))
                 .collect();
             self.reply(&format!("Agents you can reach here:\n{}", lines.join("\n")))
                 .await?;
@@ -201,16 +200,10 @@ impl Cmd<'_> {
             .collect();
         // Handles are unique only per workspace: several own matches set nothing (D-473(d)).
         if matches.len() > 1 {
+            let span = spans_orgs(matches.iter().map(|p| **p));
             let lines: Vec<String> = matches
                 .iter()
-                .map(|p| {
-                    format!(
-                        "- `{}` ({} · {})",
-                        sanitize::label(&p.agent_handle),
-                        sanitize::label(&p.agent_name),
-                        sanitize::label(&p.workspace_name)
-                    )
-                })
+                .map(|p| format!("- {}", choice_text(p, span)))
                 .collect();
             let base = self.state.config.external_url.trim_end_matches('/');
             self.reply(&format!(
@@ -279,7 +272,7 @@ impl Cmd<'_> {
             "user_link.delete",
             Outcome::Success,
         )
-        .org_opt(l.org_id)
+        .org_opt(l.org_id) // `None`: an instance integration, the instance log.
         .target("user_link", l.id)
         .metadata(
             json!({"integration_id": l.integration_id, "user_id": l.user_id, "via": "command"}),
@@ -312,7 +305,9 @@ impl Cmd<'_> {
         };
         let want = handle_of(args);
         let mut candidates = Vec::new();
-        for p in all.iter().filter(|p| p.mode == "shared") {
+        // Served organizations' agents only; `can_own` is the access law on the agent's
+        // workspace, so an organization's admin binds nobody else's agent (13 §5.14).
+        for p in all.iter().filter(|p| p.mode == "shared" && p.served) {
             if p.agent_handle.to_lowercase() == want
                 && authz::can_own(pool, user, p.workspace_id).await.retry()?
             {
@@ -324,40 +319,35 @@ impl Cmd<'_> {
                 .await?;
             return Ok(outcome("bind_not_found"));
         };
-        let res = space_bindings::insert(
-            pool,
-            &space_bindings::NewBinding {
-                id: Uuid::now_v7(),
-                integration_id: self.ctx.id(),
-                space_ref: &self.c.space.reference,
-                space_label: &sanitize::label(&self.c.space.label),
-                agent_id: p.agent_id,
-                listen: "mentions",
-                bound_by_user_id: Some(user),
-            },
+        // The binding, the one it replaces and their audit rows are one transaction.
+        let event = AuditEvent::new(
+            AuditActor::system(self.ctx.integ.connector_id.clone()).with_source("channel"),
+            "space_binding.create",
+            Outcome::Success,
         )
-        .await;
-        match res {
-            Ok(()) => {}
-            Err(aurora_db::DbError::UniqueViolation { .. }) => {
+        .org(p.org_id)
+        .workspace(p.workspace_id)
+        .target("space_binding", p.agent_id)
+        .metadata(json!({"integration_id": self.ctx.id(), "space_ref": self.c.space.reference, "user_id": user}));
+        let label = sanitize::label(&self.c.space.label);
+        let new = space_bindings::NewBinding {
+            id: Uuid::now_v7(),
+            integration_id: self.ctx.id(),
+            space_ref: &self.c.space.reference,
+            space_label: &label,
+            agent_id: p.agent_id,
+            listen: "mentions",
+            bound_by_user_id: Some(user),
+        };
+        match super::bindings::bind_space(self.state, &new, &event).await {
+            Ok(true) => {}
+            Ok(false) => {
                 self.reply("This space already has an agent. Use `unbind` first.")
                     .await?;
                 return Ok(outcome("already_bound"));
             }
-            Err(e) => return Err(InboxError::Retry(e.to_string())),
+            Err(e) => return Err(InboxError::Retry(e.message().to_owned())),
         }
-        audit::record(
-            self.state,
-            AuditEvent::new(
-                AuditActor::system(self.ctx.integ.connector_id.clone()).with_source("channel"),
-                "space_binding.create",
-                Outcome::Success,
-            )
-            .org(self.ctx.org_id()?)
-            .workspace(p.workspace_id)
-            .target("space_binding", p.agent_id)
-            .metadata(json!({"integration_id": self.ctx.id(), "space_ref": self.c.space.reference, "user_id": user})),
-        );
         let mut conn = self.conn().await?;
         send::say(
             &mut conn,
@@ -412,7 +402,6 @@ impl Cmd<'_> {
             "space_binding.delete",
             Outcome::Success,
         )
-        .org(self.ctx.org_id()?)
         .target("space_binding", b.agent_id)
         .metadata(json!({
             "integration_id": self.ctx.id(),
@@ -421,8 +410,9 @@ impl Cmd<'_> {
             "user_id": user,
             "via": "channel"
         }));
+        // The row names an agent: the agent's organization's log.
         if let Some(a) = &agent {
-            ev = ev.workspace(a.workspace_id);
+            ev = ev.org(a.org_id).workspace(a.workspace_id);
         }
         audit::insert_tx(&mut tx, &ev)
             .await
@@ -462,8 +452,12 @@ impl Cmd<'_> {
             let Some(conv) = a.conversation_id else {
                 continue;
             };
+            // As a card click (§5.5): the integration serves the subject's organization.
             if approval_code_matches(a.id, code)
                 && thread_links::exists_in_space(pool, conv, self.ctx.id(), &self.c.space.reference)
+                    .await
+                    .retry()?
+                && integrations::served(pool, self.ctx.id(), a.org_id)
                     .await
                     .retry()?
             {
@@ -493,6 +487,9 @@ impl Cmd<'_> {
                     )
                     .await
                     .retry()?
+                    && integrations::served(pool, self.ctx.id(), a.org_id)
+                        .await
+                        .retry()?
                 {
                     self.reply("Only approvers can decide this.").await?;
                     return Ok(outcome("approver_required"));

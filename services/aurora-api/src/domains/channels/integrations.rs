@@ -33,20 +33,18 @@ pub(super) async fn view_of(
     r: &IntegrationRow,
 ) -> Result<ChannelIntegration, ApiError> {
     let mut out = view(r);
-    match r.org_id {
-        Some(org) if sso_autolink_on(&r.config) => {
-            let provider = r
-                .config
-                .get("identity_provider")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            out.sso_username_seen =
-                Some(identities::any_member_username(&s.pool, provider, org).await?);
-        }
-        Some(_) => {}
-        None => {
-            out.served_org_ids = Some(repo::selected_org_ids(&s.pool, r.id).await?);
-        }
+    if sso_autolink_on(&r.config) {
+        let provider = r
+            .config
+            .get("identity_provider")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        // Over the members of every organization the integration serves (13 §5.14).
+        out.sso_username_seen =
+            Some(identities::any_member_username(&s.pool, provider, r.id).await?);
+    }
+    if r.is_instance() {
+        out.served_org_ids = Some(repo::selected_org_ids(&s.pool, r.id).await?);
     }
     Ok(out)
 }

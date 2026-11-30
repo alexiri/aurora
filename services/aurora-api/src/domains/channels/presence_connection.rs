@@ -114,18 +114,18 @@ fn read_only_account() -> ApiError {
 }
 
 /// (13 §5.13 *Host access*) Whether the connection behind a presence may be handed to the host:
-/// active, the manifest's app and token method, on the integration's own server, and not limited
-/// to reading.
+/// active, in the **agent's** organization (13 §5.14), the manifest's app and token method, on
+/// the integration's own server, and not limited to reading.
 pub fn connection_usable(
     c: &ConnectionRow,
     spec: &PresenceConnection,
     snap: Option<&Snapshot>,
     integration: &IntegrationRow,
+    agent_org: Uuid,
 ) -> bool {
     c.status == "active"
         && !limited_to_reading(c)
-        // P6-ICH-2: the **agent's** organization (an instance integration has none).
-        && Some(c.org_id) == integration.org_id
+        && c.org_id == agent_org
         && right_kind(c, spec, snap)
         && same_server(connection_server(c, snap), &integration.tenant_ref)
 }
@@ -176,10 +176,10 @@ async fn validate_token(
     integration: &IntegrationRow,
     token: &str,
     probe: bool,
+    // The agent's: the copy is sealed under it.
+    org: Uuid,
 ) -> Result<CredentialsValidateResult, ApiError> {
     let op = Uuid::now_v7();
-    // P6-ICH-2: checking a token on an instance integration (attach refuses it before this).
-    let org = super::require_org_integration(integration.org_id)?;
     let ctx = token_copy_ctx(op, org);
     let sealed = s
         .vault
@@ -442,7 +442,15 @@ pub async fn probe(
             .1
         }
     };
-    let res = validate_token(s, &p.connector.id, p.integration, &token, true).await?;
+    let res = validate_token(
+        s,
+        &p.connector.id,
+        p.integration,
+        &token,
+        true,
+        agent.org_id,
+    )
+    .await?;
     let choices = res
         .choices
         .iter()
@@ -536,7 +544,15 @@ pub async fn attach(
         Source::Pasted(t) => *t,
         Source::Existing(_, t) => t.as_str(),
     };
-    let res = validate_token(s, &p.connector.id, p.integration, token, false).await?;
+    let res = validate_token(
+        s,
+        &p.connector.id,
+        p.integration,
+        token,
+        false,
+        agent.org_id,
+    )
+    .await?;
     let who = account_of(res, p.integration)?;
     let level = req.grant.as_ref().map(|g| g.level);
     let (prepared, connection_id) = match &source {
@@ -631,7 +647,7 @@ async fn write_attach(
             let row = connections::get(&mut *tx, connection_id)
                 .await?
                 .ok_or_else(not_givable)?;
-            if !connection_usable(&row, &p.spec, snap, p.integration)
+            if !connection_usable(&row, &p.spec, snap, p.integration, agent.org_id)
                 || row.workspace_id.is_some_and(|w| w != agent.workspace_id)
             {
                 return Err(not_givable());
@@ -714,7 +730,7 @@ pub async fn reattach(
         return Err(read_only_account());
     }
     let row = found
-        .filter(|r| connection_usable(r, &p.spec, snap.as_ref(), p.integration))
+        .filter(|r| connection_usable(r, &p.spec, snap.as_ref(), p.integration, presence.org_id))
         .ok_or_else(|| {
             ApiError::unprocessable(
                 CONNECTION_UNAVAILABLE,
@@ -727,7 +743,15 @@ pub async fn reattach(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(not_givable)?;
-    let res = validate_token(s, &p.connector.id, p.integration, &token, false).await?;
+    let res = validate_token(
+        s,
+        &p.connector.id,
+        p.integration,
+        &token,
+        false,
+        presence.org_id,
+    )
+    .await?;
     let who = account_of(res, p.integration)?;
     if presence
         .platform_user_ref
@@ -782,7 +806,9 @@ pub async fn views(s: &AppState, rows: &[PresenceRow]) -> Result<Vec<Presence>, 
             .await?
             .as_ref()
             .and_then(connection_spec)
-            .is_some_and(|spec| connection_usable(&conn, &spec, snap.as_ref(), &integration));
+            .is_some_and(|spec| {
+                connection_usable(&conn, &spec, snap.as_ref(), &integration, row.org_id)
+            });
         if !usable {
             view.status = PresenceStatus::NeedsAttention;
             view.status_reason = Some(CONNECTION_UNAVAILABLE.to_owned());
@@ -830,7 +856,7 @@ pub async fn option_spec(
         let Some(row) = connections::get(&s.pool, id).await? else {
             continue;
         };
-        if !connection_usable(&row, &spec, snap, integration)
+        if !connection_usable(&row, &spec, snap, integration, agent.org_id)
             || crate::domains::connections::service::visible(c, s, id)
                 .await
                 .is_err()

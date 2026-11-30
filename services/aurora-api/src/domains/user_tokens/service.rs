@@ -7,6 +7,7 @@ use super::end;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent};
 use crate::domains::channels::inbox::send::Ctx;
+use crate::domains::connectors::integration_seal_org;
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::http::auth::{Caller, SessionCaller};
 use aurora_channels::Capability;
@@ -97,8 +98,17 @@ pub async fn create(
     let manifest = connectors::get(&s.pool, &integ.connector_id)
         .await?
         .and_then(|k| crate::domains::connectors::effective_manifest(&k));
-    // P6-ICH-2: a token on an instance integration (sealed under the nil organization).
-    let org = crate::domains::channels::require_org_integration(integ.org_id)?;
+    // On an instance integration one token serves the person in every organization it serves:
+    // they must be in one of them.
+    if integ.is_instance()
+        && !channel_integrations::is_member_of_served_org(&s.pool, integ.id, c.user_id).await?
+    {
+        return Err(crate::domains::channels::not_served());
+    }
+    // The organization the value is sealed under: the nil one for an instance integration
+    // (13 §5.14 *Sealing*).
+    let owner = integ.owner_org();
+    let org = integration_seal_org(owner);
     if !Ctx::new(integ.clone(), manifest)
         .caps
         .has(&Capability::UserTokens)
@@ -170,6 +180,16 @@ pub async fn create(
     }
 
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    // The seal was made before this transaction. A promote takes the row `FOR UPDATE`, so with
+    // it share-locked the two serialize: a token is never kept under another scope's seal.
+    if channel_integrations::lock_owner_shared(&mut tx, integ.id).await? != Some(owner) {
+        drop(tx);
+        return refuse(ApiError::conflict(
+            "conflict",
+            "The platform connection changed meanwhile. Try again.",
+        ))
+        .await;
+    }
     if repo::lock_and_count_live(&mut tx, c.user_id).await? >= USER_TOKENS_PER_PERSON as i64 {
         drop(tx);
         return refuse(limit()).await;
@@ -200,7 +220,9 @@ pub async fn create(
     audit::record(
         s,
         AuditEvent::by(c, "user_token.create")
-            .org(org)
+            // Names no agent: the integration's log (the instance one for an instance
+            // integration).
+            .org_opt(owner)
             .target("user_token", token_id)
             .metadata(json!({"integration_id": integ.id})),
     );
@@ -285,10 +307,13 @@ pub async fn grant(s: &AppState, c: &SessionCaller, id: Uuid, agent: Uuid) -> Re
     // 404 for an agent the caller cannot see (or in another organization than the integration),
     // 403 for a visible one the caller may not use.
     c.workspace(s, agent_row.workspace_id).await?;
-    // P6-ICH-2: agents of any organization an instance integration serves.
-    let token_org = crate::domains::channels::require_org_integration(token.org_id)?;
-    if agent_row.org_id != token_org {
-        return Err(ApiError::not_found("Agent not found."));
+    // Agents of any organization the token's integration serves (13 §5.11, §5.14).
+    if !channel_integrations::served(&s.pool, token.integration_id, agent_row.org_id).await? {
+        return Err(if token.org_id.is_some() {
+            ApiError::not_found("Agent not found.")
+        } else {
+            crate::domains::channels::not_served()
+        });
     }
     if token.status != "active" {
         return Err(ApiError::conflict(
@@ -306,7 +331,8 @@ pub async fn grant(s: &AppState, c: &SessionCaller, id: Uuid, agent: Uuid) -> Re
         audit::record(
             s,
             AuditEvent::by(c, "user_token.grant")
-                .org_opt(token.org_id)
+                // The row names an agent: the agent's organization's log.
+                .org(agent_row.org_id)
                 .target("user_token", id)
                 .metadata(json!({"agent_id": agent})),
         );
@@ -334,10 +360,11 @@ pub async fn ungrant(
     tx.commit().await.map_err(DbError::from)?;
     discards.run(s).await;
     if removed {
+        let agent_org = agents::get(&s.pool, agent).await?.map(|a| a.org_id);
         audit::record(
             s,
             AuditEvent::by(c, "user_token.ungrant")
-                .org_opt(token.org_id)
+                .org_opt(agent_org.or(token.org_id))
                 .target("user_token", id)
                 .metadata(json!({"agent_id": agent})),
         );

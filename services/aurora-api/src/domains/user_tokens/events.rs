@@ -4,7 +4,7 @@
 
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
-use aurora_db::repo::users;
+use aurora_db::repo::{agents, users};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -47,6 +47,21 @@ pub fn record_send(
             Some(u) => owner_actor(&s, u).await,
             None => AuditActor::system("user-token"),
         };
+        // The row names an agent: it goes to the agent's organization's log. `org` is the
+        // copy's seal organization, which is the nil one on an instance integration.
+        let agent = meta
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .and_then(|a| a.parse::<Uuid>().ok());
+        let agent_org = match agent {
+            Some(a) => agents::get(&s.pool, a)
+                .await
+                .ok()
+                .flatten()
+                .map(|a| a.org_id),
+            None => None,
+        };
+        let org = agent_org.or((!org.is_nil()).then_some(org));
         let ev = AuditEvent::new(
             actor,
             "user_token.send",
@@ -56,7 +71,7 @@ pub fn record_send(
                 Outcome::Failure
             },
         )
-        .org(org)
+        .org_opt(org)
         .target("user_token", token)
         .metadata(json!({
             "outcome": if ok { "sent" } else { "failed" },

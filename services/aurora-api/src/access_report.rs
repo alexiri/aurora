@@ -257,28 +257,36 @@ async fn failing_automations(
 
 /// Channel objects that tie a person to an agent of a workspace they have no own access to
 /// (item 3): space bindings (`bound_by`), DM defaults and direct thread links (the linked
-/// person, via `user_links`).
+/// person, via `user_links`). Those of the organization's agents on integrations that serve it
+/// (13 §5.14): its own and instance ones.
 async fn channel_ties(
     conn: &mut sqlx::PgConnection,
     org: Uuid,
 ) -> Result<Vec<ChannelTie>, ApiError> {
-    let bindings: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> = sqlx::query_as(
-        "SELECT b.space_label, a.id, a.name, w.id, w.name, p.id, p.display_name \
+    // The agent is the organization's, and the integration serves it.
+    let ours = format!(
+        "a.org_id = $1 AND {}",
+        aurora_db::repo::channel_integrations::served_sql("i", "a.org_id")
+    );
+    let bindings: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT b.space_label, a.id, a.name, w.id, w.name, p.id, p.display_name \
          FROM space_bindings b \
          JOIN agents a ON a.id = b.agent_id \
          JOIN workspaces w ON w.id = a.workspace_id \
          JOIN channel_integrations i ON i.id = b.integration_id \
          JOIN users p ON p.id = b.bound_by_user_id \
-             WHERE i.org_id = $1 \
+             WHERE {ours} \
                AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
-                               WHERE o.workspace_id = w.id AND o.user_id = b.bound_by_user_id)",
-    )
-    .bind(org)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(DbError::from)?;
-    let dms: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> = sqlx::query_as(
-        "SELECT coalesce(l.handle, d.platform_user_ref), a.id, a.name, w.id, w.name, \
+                               WHERE o.workspace_id = w.id AND o.user_id = b.bound_by_user_id)"
+        )))
+        .bind(org)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+    let dms: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT coalesce(l.handle, d.platform_user_ref), a.id, a.name, w.id, w.name, \
          p.id, p.display_name \
          FROM dm_defaults d \
          JOIN agents a ON a.id = d.agent_id \
@@ -287,16 +295,17 @@ async fn channel_ties(
          JOIN user_links l ON l.integration_id = i.id \
               AND l.platform_user_ref = d.platform_user_ref \
          JOIN users p ON p.id = l.user_id \
-         WHERE i.org_id = $1 \
+         WHERE {ours} \
            AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
-                           WHERE o.workspace_id = w.id AND o.user_id = p.id)",
-    )
-    .bind(org)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(DbError::from)?;
-    let threads: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> = sqlx::query_as(
-        "SELECT t.thread_ref, a.id, a.name, w.id, w.name, p.id, p.display_name \
+                           WHERE o.workspace_id = w.id AND o.user_id = p.id)"
+        )))
+        .bind(org)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
+    let threads: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT t.thread_ref, a.id, a.name, w.id, w.name, p.id, p.display_name \
          FROM thread_links t \
          JOIN agents a ON a.id = t.agent_id \
          JOIN workspaces w ON w.id = a.workspace_id \
@@ -306,15 +315,15 @@ async fn channel_ties(
          JOIN user_links l ON l.integration_id = i.id \
               AND l.platform_user_ref = cp.platform_user_ref \
          JOIN users p ON p.id = l.user_id \
-         WHERE i.org_id = $1 AND t.kind = 'direct' \
+         WHERE {ours} AND t.kind = 'direct' \
            AND t.sender->>'mode' = 'dedicated' \
            AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
-                           WHERE o.workspace_id = w.id AND o.user_id = p.id)",
-    )
-    .bind(org)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(DbError::from)?;
+                           WHERE o.workspace_id = w.id AND o.user_id = p.id)"
+        )))
+        .bind(org)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(DbError::from)?;
     let mut out: Vec<ChannelTie> = bindings
         .into_iter()
         .map(

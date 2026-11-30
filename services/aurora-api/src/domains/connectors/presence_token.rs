@@ -77,7 +77,7 @@ pub async fn backings(
         let live = presence_live(&p.status, p.status_reason.as_deref());
         let usable = match (&spec, row, integration) {
             (Some(spec), Some(row), Some(i))
-                if live && connection_usable(&row, spec, snap.as_ref(), i) =>
+                if live && connection_usable(&row, spec, snap.as_ref(), i, p.org_id) =>
             {
                 Some(row)
             }
@@ -223,7 +223,11 @@ async fn locked_write(
         .await?
         .ok_or_else(forbidden)?;
     let snap: Option<Snapshot> = registry::active_typed(s).await?;
-    if !connection_usable(&row, spec, snap.as_ref(), &integration) {
+    let agent_org = aurora_db::repo::channel_presences::get(&s.pool, presence_id)
+        .await?
+        .ok_or_else(forbidden)?
+        .org_id;
+    if !connection_usable(&row, spec, snap.as_ref(), &integration, agent_org) {
         return Err(forbidden());
     }
     // 4. Replace only the manifest's field, seal before the transaction, swap in it.

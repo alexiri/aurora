@@ -18,6 +18,7 @@ use crate::domains::action_approvals::service::{self as approvals, NewAction};
 use crate::domains::channels::messaging::{
     self as m, Fail, For, RKind, Where, recipient_json, resolve_recipient,
 };
+use crate::domains::connectors::integration_seal_org;
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, Content};
 use aurora_core::limits::USER_TOKEN_PENDING_MAX;
@@ -25,7 +26,9 @@ use aurora_core::sanitize;
 use aurora_db::DbError;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::user_tokens::{self as repo, UserTokenRow};
-use aurora_db::repo::{agents, conversations, thread_links, turns, user_links, users};
+use aurora_db::repo::{
+    agents, channel_integrations, conversations, thread_links, turns, user_links, users,
+};
 use aurora_protocol::connector::{MessagePostOp, Sender, Target, UserFooter};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -74,10 +77,10 @@ pub async fn standing(
     token: &UserTokenRow,
     agent: Uuid,
 ) -> Result<bool, DbError> {
-    // P6-ICH-2: a token on an instance integration (no organization) does not send yet.
-    if token.org_id.is_none()
-        || token.status != "active"
+    // The integration must still serve the agent's organization (13 §5.14).
+    if token.status != "active"
         || !repo::has_grant(&mut *conn, token.id, agent).await?
+        || !channel_integrations::served_agent(&mut *conn, token.integration_id, agent).await?
     {
         return Ok(false);
     }
@@ -321,8 +324,9 @@ impl ActionHandler for SendAsMe {
         if !standing(tx, &token, p.agent_id).await.map_err(db)? {
             return Err(gone());
         }
-        // P6-ICH-2: sending with a token on an instance integration (refused by `standing`).
-        let token_org = token.org_id.ok_or_else(gone)?;
+        // What the token and its copy are sealed under (the nil organization on an instance
+        // integration); it is also the op's `user_org_id`.
+        let token_org = integration_seal_org(token.org_id);
         let agent = agents::get(&mut *tx, p.agent_id)
             .await
             .map_err(db)?

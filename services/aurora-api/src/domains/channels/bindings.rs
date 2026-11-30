@@ -4,7 +4,7 @@
 use super::dto::*;
 use super::inbox::send::{self, Ctx};
 use crate::app::AppState;
-use crate::audit::{self, AuditEvent};
+use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::conversations::service::load_agent;
 use crate::http::auth::{Caller, require_own};
@@ -115,6 +115,49 @@ pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
     Ok(())
 }
 
+/// Binds an agent to a space, the one way for the dashboard, the `bind` command and the
+/// `binding.choose` card: in one transaction it removes a binding whose agent's organization is
+/// not served (13 §5.14 *Not served*), inserts the new one and writes `event` and the removal's
+/// audit row. The removal's row goes to the removed agent's organization's log under a platform
+/// actor: it names nobody of the organization that took the space (SEC-183 (3)).
+/// `Ok(false)`: the space already has a binding; nothing changed.
+pub(super) async fn bind_space(
+    s: &AppState,
+    new: &repo::NewBinding<'_>,
+    event: &AuditEvent,
+) -> Result<bool, ApiError> {
+    let failed = |e: aurora_db::DbError| {
+        tracing::error!(error = %e, "space binding audit write failed");
+        audit::unavailable()
+    };
+    let mut tx = audit::begin(s).await?;
+    if let Some(old) = repo::take_unserved(&mut tx, new.integration_id, new.space_ref).await? {
+        let removed = AuditEvent::new(
+            AuditActor::system("space-binding").with_source("channel"),
+            "space_binding.delete",
+            Outcome::Success,
+        )
+        .org(old.org_id)
+        .workspace(old.workspace_id)
+        .target("space_binding", old.id)
+        .metadata(json!({
+            "integration_id": new.integration_id,
+            "space_ref": new.space_ref,
+            "agent_id": old.agent_id,
+            "reason": "replaced_not_served",
+        }));
+        audit::insert_tx(&mut tx, &removed).await.map_err(failed)?;
+    }
+    match repo::insert(&mut *tx, new).await {
+        Ok(()) => {}
+        Err(aurora_db::DbError::UniqueViolation { .. }) => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    audit::insert_tx(&mut tx, event).await.map_err(failed)?;
+    tx.commit().await.map_err(aurora_db::DbError::from)?;
+    Ok(true)
+}
+
 // ----------------------------------------------------- dashboard creation (FIX-127, C-713/C-714)
 
 const SPACES_SCAN: u32 = 200;
@@ -148,26 +191,39 @@ fn unavailable() -> ApiError {
     )
 }
 
-/// The active integration the person may use for binding, plus their linked chat account.
-/// An active integration of an org the caller belongs to, with that organization; anything else
-/// is a 404.
+/// An active integration offered to an organization the caller belongs to, with the ones of
+/// those it **serves** (13 §5.14). Anything else is a 404, indistinguishable from a missing
+/// one; one that serves none of the caller's organizations is 422 `integration_not_served`.
 async fn visible_integration(
     s: &AppState,
     c: &Caller,
     integration: Uuid,
-) -> Result<(IntegrationRow, Uuid), ApiError> {
+) -> Result<(IntegrationRow, Vec<Uuid>), ApiError> {
     let not_found = integration_not_found;
     let integ = integrations_repo::get(&s.pool, integration)
         .await?
         .filter(|i| i.status == "active")
         .ok_or_else(not_found)?;
-    // P6-ICH-2: bindings on an instance integration, over the organizations it serves.
-    let org = super::require_org_integration(integ.org_id)?;
-    // Another org's integration is indistinguishable from a missing one.
-    if !c.org(s, org).await.is_ok() {
+    let mut offered = false;
+    let mut served = Vec::new();
+    for (org, _) in integrations_repo::offered_orgs_of_user(&s.pool, integration, c.user_id).await?
+    {
+        // An API key acts in its own organization only.
+        if c.org(s, org).await.is_err() {
+            continue;
+        }
+        offered = true;
+        if integrations_repo::served(&s.pool, integration, org).await? {
+            served.push(org);
+        }
+    }
+    if !offered {
         return Err(not_found());
     }
-    Ok((integ, org))
+    if served.is_empty() {
+        return Err(super::not_served());
+    }
+    Ok((integ, served))
 }
 
 async fn linked_account(
@@ -247,8 +303,12 @@ pub async fn my_spaces(
         ));
     }
     // The role first: someone who cannot bind is told so, not asked to link an account.
-    let (integ, org) = visible_integration(s, c, integration).await?;
-    if !aurora_db::authz::owns_any_workspace(&s.pool, c.user_id, org).await? {
+    let (integ, orgs) = visible_integration(s, c, integration).await?;
+    let mut owns = false;
+    for org in orgs {
+        owns = owns || aurora_db::authz::owns_any_workspace(&s.pool, c.user_id, org).await?;
+    }
+    if !owns {
         return Err(ApiError::forbidden("Workspace owner role required."));
     }
     let me = linked_account(s, c, &integ).await?;
@@ -308,9 +368,15 @@ pub async fn create(
     req: CreateBindingRequest,
 ) -> Result<SpaceBinding, ApiError> {
     let agent = owned_agent(s, c, agent).await?;
-    let (integ, org) = visible_integration(s, c, req.integration_id).await?;
-    if org != agent.org_id {
-        return Err(integration_not_found());
+    let (integ, _) = visible_integration(s, c, req.integration_id).await?;
+    // The integration serves the **agent's** organization. Another organization's own
+    // integration is as a missing one.
+    if !integrations_repo::served(&s.pool, integ.id, agent.org_id).await? {
+        return Err(if integ.is_instance() {
+            super::not_served()
+        } else {
+            integration_not_found()
+        });
     }
     // (C-1182) A space of an open-spaces platform is not a room an agent's bot is invited into.
     let manifest = aurora_db::repo::connectors::get(&s.pool, &integ.connector_id)
@@ -410,47 +476,36 @@ pub async fn create(
     let id = Uuid::now_v7();
     let label = sanitize::label(&sp.label);
     let listen = req.listen.unwrap_or(Listen::Mentions);
-    let res = repo::insert(
-        &s.pool,
-        &repo::NewBinding {
-            id,
-            integration_id: integ.id,
-            space_ref: &space_ref,
-            space_label: &label,
-            agent_id: agent.id,
-            listen: listen.as_str(),
-            bound_by_user_id: Some(c.user_id),
-        },
-    )
-    .await;
-    match res {
-        Ok(()) => {}
-        Err(aurora_db::DbError::UniqueViolation { .. }) => {
-            let same = repo::active_binding(&s.pool, integ.id, &space_ref)
-                .await?
-                .is_some_and(|b| b.agent_id == agent.id);
-            return Err(if same {
-                ApiError::conflict(
-                    "already_bound",
-                    "This agent is already bound to that space.",
-                )
-            } else {
-                ApiError::conflict(
-                    "space_already_bound",
-                    "That space already has an agent. Unbind it first.",
-                )
-            });
-        }
-        Err(e) => return Err(e.into()),
-    }
-    audit::record(
-        s,
-        AuditEvent::by(c, "space_binding.create")
+    let new = repo::NewBinding {
+        id,
+        integration_id: integ.id,
+        space_ref: &space_ref,
+        space_label: &label,
+        agent_id: agent.id,
+        listen: listen.as_str(),
+        bound_by_user_id: Some(c.user_id),
+    };
+    let event = AuditEvent::by(c, "space_binding.create")
         .org(agent.org_id)
         .workspace(agent.workspace_id)
         .target("space_binding", agent.id)
-        .metadata(json!({"integration_id": integ.id, "space_ref": space_ref, "user_id": c.user_id, "via": "dashboard"})),
-    );
+        .metadata(json!({"integration_id": integ.id, "space_ref": space_ref, "user_id": c.user_id, "via": "dashboard"}));
+    if !bind_space(s, &new, &event).await? {
+        let same = repo::active_binding(&s.pool, integ.id, &space_ref)
+            .await?
+            .is_some_and(|b| b.agent_id == agent.id);
+        return Err(if same {
+            ApiError::conflict(
+                "already_bound",
+                "This agent is already bound to that space.",
+            )
+        } else {
+            ApiError::conflict(
+                "space_already_bound",
+                "That space already has an agent. Unbind it first.",
+            )
+        });
+    }
     let manifest = connectors::get(&s.pool, &integ.connector_id)
         .await?
         .and_then(|r| crate::domains::connectors::effective_manifest(&r));

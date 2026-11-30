@@ -91,12 +91,18 @@ fn denied<T>(m: impl Into<String>) -> Result<T, Fail> {
 
 // ------------------------------------------------------------------ presences
 
-/// The agent's `active` presences (dedicated and shared).
+/// A presence the agent can use now: active, on an integration that serves its organization
+/// (13 §5.14 *Not served*: one that does not is left out, as an inactive presence is).
+fn usable(p: &PresenceRow) -> bool {
+    p.status == "active" && p.served
+}
+
+/// The agent's usable presences (dedicated and shared).
 pub async fn active_presences(pool: &PgPool, agent: Uuid) -> Result<Vec<PresenceRow>, DbError> {
     Ok(channel_presences::list_for_agent(pool, agent)
         .await?
         .into_iter()
-        .filter(|p| p.status == "active")
+        .filter(usable)
         .collect())
 }
 
@@ -131,7 +137,7 @@ pub async fn load_platform(
     let presence = channel_presences::list_for_agent(&mut *conn, agent)
         .await?
         .into_iter()
-        .find(|p| p.integration_id == integration && p.status == "active");
+        .find(|p| p.integration_id == integration && usable(p));
     let Some(presence) = presence else {
         return denied("You have no active presence on that platform.");
     };
@@ -145,7 +151,7 @@ pub async fn load_platform(
         .await?
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     Ok(Platform {
-        ctx: Ctx::new(integ, manifest),
+        ctx: Ctx::new(integ, manifest).speaking_for(agent),
         presence,
     })
 }
@@ -188,7 +194,7 @@ pub async fn resolve_platform(
     let active: Vec<PresenceRow> = channel_presences::list_for_agent(&mut *conn, agent)
         .await?
         .into_iter()
-        .filter(|p| p.status == "active")
+        .filter(usable)
         .collect();
     if active.is_empty() {
         return denied("You have no active chat presence.");
@@ -1290,12 +1296,13 @@ pub async fn edit_my_message(
             .await?
             .unwrap_or(false);
     let content = compose(&agent, &platform, &own.sender, text, direct);
-    let payload = json!(MessageUpdateOp {
+    let mut payload = json!(MessageUpdateOp {
         space_ref: own.space_ref,
         message_ref: own.message_ref,
         sender: own.sender.clone(),
         content: json!(content),
     });
+    platform.ctx.mark(&mut payload);
     let op = ops::enqueue(
         &mut tx,
         NewOp {

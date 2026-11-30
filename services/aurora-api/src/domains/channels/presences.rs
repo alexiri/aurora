@@ -5,7 +5,7 @@ use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
 use super::presence_connection::{self as backed, Platform};
-use super::{capability_enabled, map_correlated, require_org_integration};
+use super::{capability_enabled, map_correlated, not_served};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connect::fields;
@@ -107,6 +107,7 @@ pub fn view(r: &PresenceRow) -> Presence {
         } else {
             PresencePoll::Normal
         },
+        served: r.served,
     }
 }
 
@@ -236,12 +237,12 @@ pub async fn options(
         let rows = integ_repo::page_for_org(&s.pool, agent.org_id, after, 200).await?;
         let n = rows.len();
         after = rows.last().map(|r| (r.created_at, r.id));
-        // P6-ICH-2: the instance integrations serving the agent's organization (C-1220); until
-        // then attaching to one is refused, so none is offered.
-        for integ in rows
-            .iter()
-            .filter(|i| i.status == "active" && i.org_id.is_some())
-        {
+        for integ in rows.iter().filter(|i| i.status == "active") {
+            // The organization's own, and the instance integrations that serve it (C-1220):
+            // an offered one it switched off is listed for the organization, not offered here.
+            if !integ_repo::served(&s.pool, integ.id, agent.org_id).await? {
+                continue;
+            }
             let connector = connectors::get(&s.pool, &integ.connector_id).await?;
             let active = connector.as_ref().is_some_and(|r| r.status == "active");
             let manifest = connector
@@ -280,6 +281,11 @@ pub async fn options(
                 modes,
                 presence_setup,
                 attached: attached.contains(&integ.id),
+                scope: if integ.is_instance() {
+                    ChannelScope::Instance
+                } else {
+                    ChannelScope::Org
+                },
             });
         }
         if n < 200 {
@@ -321,9 +327,11 @@ fn manual_fields(manifest: Option<&Value>) -> Vec<FormField> {
         .unwrap_or_default()
 }
 
-/// The active integration of the agent's organization an attach or probe names, with its
-/// connector, after the caller passed [`attach_role`] for `mode` (checked first: someone who
-/// may not attach learns nothing about the integration they named).
+/// The active integration an attach or probe names, serving the agent's organization, with
+/// its connector, after the caller passed [`attach_role`] for `mode` (checked first: someone
+/// who may not attach learns nothing about the integration they named). Another
+/// organization's own integration is unknown; an instance integration that does not serve the
+/// agent's organization is 422 `integration_not_served`.
 async fn integration_for_attach(
     s: &AppState,
     c: &Caller,
@@ -331,9 +339,14 @@ async fn integration_for_attach(
     integration: Uuid,
     mode: PresenceMode,
 ) -> Result<(integ_repo::IntegrationRow, Option<connectors::ConnectorRow>), ApiError> {
-    let integ = integ_repo::get(&s.pool, integration)
-        .await?
-        .filter(|i| i.org_id.is_none_or(|o| o == agent.org_id));
+    let mut served = false;
+    let integ = match integ_repo::get(&s.pool, integration).await? {
+        Some(i) => {
+            served = integ_repo::served(&s.pool, i.id, agent.org_id).await?;
+            (served || i.is_instance()).then_some(i)
+        }
+        None => None,
+    };
     let connector = match &integ {
         Some(i) => connectors::get(&s.pool, &i.connector_id).await?,
         None => None,
@@ -345,8 +358,9 @@ async fn integration_for_attach(
     require_attach(s, c, agent, mode, &platform).await?;
     let integ =
         integ.ok_or_else(|| unprocessable_field("/integration_id", "unknown integration"))?;
-    // P6-ICH-2: attach when the instance integration serves the agent's organization.
-    require_org_integration(integ.org_id)?;
+    if !served {
+        return Err(not_served());
+    }
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -835,8 +849,9 @@ pub async fn reattach(
         &integ.connector_id,
     );
     require_attach(s, c, &agent, PresenceMode::parse(&row.mode), &platform).await?;
-    // P6-ICH-2: re-attach on an instance integration that serves the agent's organization.
-    require_org_integration(integ.org_id)?;
+    if !row.served {
+        return Err(not_served());
+    }
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",

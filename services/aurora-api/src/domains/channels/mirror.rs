@@ -99,7 +99,8 @@ async fn mirror(
     let manifest = connectors::get(&mut *conn, &integ.connector_id)
         .await?
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
-    let ctx = Ctx::new(integ, manifest);
+    // Everything the mirror posts is the agent's turn speaking.
+    let ctx = Ctx::new(integ, manifest).speaking_for(t.agent_id);
     let Ok(sender) = serde_json::from_value::<Sender>(link.sender.clone()) else {
         return Ok(());
     };
@@ -300,7 +301,10 @@ async fn access_request_line(
     if tl.kind != "direct" {
         return Ok(());
     }
-    let Some(ctx) = ctx_of(conn, tl.integration_id).await? else {
+    let Some(ctx) = ctx_of(conn, tl.integration_id)
+        .await?
+        .map(|c| c.speaking_for(tl.agent_id))
+    else {
         return Ok(());
     };
     let Ok(sender) = serde_json::from_value::<Sender>(tl.sender.clone()) else {
@@ -367,7 +371,10 @@ async fn platform_note(
     let Some(tl) = thread_links::latest_for_conversation(&mut *conn, conversation_id).await? else {
         return Ok(());
     };
-    let Some(ctx) = ctx_of(conn, tl.integration_id).await? else {
+    let Some(ctx) = ctx_of(conn, tl.integration_id)
+        .await?
+        .map(|c| c.speaking_for(tl.agent_id))
+    else {
         return Ok(());
     };
     let Ok(sender) = serde_json::from_value::<Sender>(tl.sender.clone()) else {
@@ -491,7 +498,10 @@ async fn set_working(
     let Some(link) = link_of(conn, t, proactive).await? else {
         return Ok(());
     };
-    let Some(ctx) = ctx_of(conn, link.integration_id).await? else {
+    let Some(ctx) = ctx_of(conn, link.integration_id)
+        .await?
+        .map(|c| c.speaking_for(t.agent_id))
+    else {
         return Ok(());
     };
     if !ctx.caps.has(&aurora_channels::Capability::NativeStatus) {

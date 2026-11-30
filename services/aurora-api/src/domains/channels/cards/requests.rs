@@ -41,26 +41,36 @@ impl CardsImpl {
 }
 
 /// Picker entries for agent ids with their handle and workspace (FIX-230, D-473(d)); unknown ids
-/// are dropped. Ordered by workspace name, then agent name.
-async fn choices(tx: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<AgentChoice>, ApiError> {
-    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT a.id, a.name, a.handle, w.name
+/// are dropped. Ordered by organization, workspace name, then agent name. With `name_orgs`, a
+/// list whose agents belong to several organizations names each one's (13 §5.14).
+async fn choices(
+    tx: &mut PgConnection,
+    ids: &[Uuid],
+    name_orgs: bool,
+) -> Result<Vec<AgentChoice>, ApiError> {
+    let rows: Vec<(Uuid, String, String, String, Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, a.name, a.handle, w.name, o.id, o.name
            FROM agents a JOIN workspaces w ON w.id = a.workspace_id
+           JOIN organizations o ON o.id = a.org_id
           WHERE a.id = ANY($1)
-          ORDER BY lower(w.name), w.id, lower(a.name), a.id",
+          ORDER BY lower(o.name), o.id, lower(w.name), w.id, lower(a.name), a.id",
     )
     .bind(ids)
     .fetch_all(&mut *tx)
     .await
     .map_err(DbError::from)?;
+    let span = name_orgs && rows.windows(2).any(|w| w[0].4 != w[1].4);
     Ok(rows
         .into_iter()
-        .map(|(agent_id, label, handle, workspace_name)| AgentChoice {
-            agent_id,
-            label,
-            handle,
-            workspace_name,
-        })
+        .map(
+            |(agent_id, label, handle, workspace_name, _, org)| AgentChoice {
+                agent_id,
+                label,
+                handle,
+                workspace_name,
+                org_name: span.then_some(org),
+            },
+        )
         .collect())
 }
 
@@ -88,7 +98,7 @@ impl CardRequests for CardsImpl {
         tx: &mut PgConnection,
         req: BindingChoose,
     ) -> Result<(), ApiError> {
-        let agents = choices(tx, &req.allowed_agent_ids).await?;
+        let agents = choices(tx, &req.allowed_agent_ids, false).await?;
         if agents.is_empty() {
             return Ok(());
         }
@@ -123,6 +133,7 @@ impl CardRequests for CardsImpl {
                     req.actor_ref,
                     bucket(REQUEST_WINDOW_SECS)
                 ),
+                speaks_for: None,
             },
         )
         .await?;
@@ -134,7 +145,7 @@ impl CardRequests for CardsImpl {
         tx: &mut PgConnection,
         req: DmDefaultChoose,
     ) -> Result<(), ApiError> {
-        let agents = choices(tx, &req.allowed_agent_ids).await?;
+        let agents = choices(tx, &req.allowed_agent_ids, true).await?;
         if agents.is_empty() {
             return Ok(());
         }
@@ -164,6 +175,7 @@ impl CardRequests for CardsImpl {
                     req.user_ref,
                     bucket(REQUEST_WINDOW_SECS)
                 ),
+                speaks_for: None,
             },
         )
         .await?;
@@ -204,6 +216,7 @@ impl CardRequests for CardsImpl {
                         owner,
                         bucket(REACH_WINDOW_SECS)
                     ),
+                    speaks_for: Some(req.agent_id),
                 },
             )
             .await?;

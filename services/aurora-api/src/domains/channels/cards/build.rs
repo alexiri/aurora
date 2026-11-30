@@ -275,8 +275,12 @@ fn options(agents: &[AgentChoice]) -> Vec<(String, String)> {
         .iter()
         .take(MAX_OPTIONS)
         .map(|a| {
+            let place = match &a.org_name {
+                Some(org) => format!("{} · {org}", a.workspace_name),
+                None => a.workspace_name.clone(),
+            };
             (
-                agent_option_label(&a.label, &a.handle, &a.workspace_name),
+                agent_option_label(&a.label, &a.handle, &place),
                 a.agent_id.to_string(),
             )
         })

@@ -203,7 +203,12 @@ pub async fn set_served_orgs(
         .await?
         .into_iter()
         .collect();
+    let served_before: BTreeSet<Uuid> = repo::served_org_ids(&mut *tx, id)
+        .await?
+        .into_iter()
+        .collect();
     repo::set_serves(&mut tx, id, serves.as_str(), &org_ids).await?;
+    let stopped = stopped_being_served(&mut tx, id, &served_before).await?;
     let after: BTreeSet<Uuid> = repo::offered_org_ids(&mut *tx, id)
         .await?
         .into_iter()
@@ -219,8 +224,10 @@ pub async fn set_served_orgs(
             audit::unavailable()
         })?;
     }
+    crate::domains::connectors::ops::drop_unserved(&mut tx, None, Some(id)).await?;
     // Read before the commit, so that a failure here changes nothing.
-    let notices = lost_offer_notices(s, &mut tx, &row, &lost).await?;
+    let mut notices = lost_offer_notices(s, &mut tx, &row, &lost).await?;
+    notices.extend(owner_notices(s, &mut tx, &row, &stopped).await?);
     tx.commit().await.map_err(DbError::from)?;
     notices.dispatch(s);
     let row = repo::get(&s.pool, id).await?.ok_or_else(not_found)?;
@@ -239,7 +246,7 @@ pub async fn set_use(
 ) -> Result<IntegrationUse, ApiError> {
     c.org(s, org).await?.require_admin()?;
     let mut tx = audit::begin(s).await?;
-    repo::get_for_update(&mut tx, id)
+    let row = repo::get_for_update(&mut tx, id)
         .await?
         .filter(|r| r.org_id.is_none() && r.status != "validating")
         .ok_or_else(not_found)?;
@@ -247,6 +254,12 @@ pub async fn set_use(
         return Err(not_found());
     }
     if repo::set_switched_off(&mut tx, id, org, !in_use, c.user_id).await? {
+        // Switched off while it was served: its agents stop being reachable there.
+        let mut notices = Notice::default();
+        if !in_use {
+            crate::domains::connectors::ops::drop_unserved(&mut tx, None, Some(id)).await?;
+            notices = owner_notices(s, &mut tx, &row, &[org]).await?;
+        }
         presences::bump_integration_agents(&mut tx, id).await?;
         let action = if in_use {
             "channel_integration.org_use_on"
@@ -261,8 +274,22 @@ pub async fn set_use(
             audit::unavailable()
         })?;
         tx.commit().await.map_err(DbError::from)?;
+        notices.dispatch(s);
     }
     Ok(IntegrationUse { in_use })
+}
+
+/// Of the organizations served `before`, those the integration does not serve any more.
+async fn stopped_being_served(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    before: &BTreeSet<Uuid>,
+) -> Result<Vec<Uuid>, ApiError> {
+    let now: BTreeSet<Uuid> = repo::served_org_ids(&mut *conn, id)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(before.difference(&now).copied().collect())
 }
 
 // -------------------------------------------------------------------- promote
@@ -466,6 +493,10 @@ pub async fn promote(
 pub struct Notice(Vec<Mail>);
 
 impl Notice {
+    fn extend(&mut self, other: Notice) {
+        self.0.extend(other.0);
+    }
+
     /// Call right after the commit.
     pub fn dispatch(self, state: &AppState) {
         if self.0.is_empty() {
@@ -517,6 +548,82 @@ fn org_page(s: &AppState, slug: &str) -> String {
         "{}/o/{slug}/chat-platforms",
         s.config.external_url.trim_end_matches('/')
     )
+}
+
+/// The agents named in one notice; more are counted.
+const NOTICE_AGENTS_MAX: usize = 10;
+
+/// (13 §5.14 *Not served*) For the organizations in `stopped`, which are not served any more:
+/// one e-mail to each own-right owner of each workspace with an agent on the integration,
+/// naming the platform and that workspace's agents there. Nothing about any other workspace or
+/// organization (SEC-183 (3)).
+async fn owner_notices(
+    s: &AppState,
+    conn: &mut sqlx::PgConnection,
+    row: &IntegrationRow,
+    stopped: &[Uuid],
+) -> Result<Notice, ApiError> {
+    if stopped.is_empty() {
+        return Ok(Notice::default());
+    }
+    type Row = (String, Uuid, String, String, String, String);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT u.email::text, w.id, w.name, o.slug, w.slug, a.name
+           FROM channel_presences p
+           JOIN agents a ON a.id = p.agent_id
+           JOIN workspaces w ON w.id = a.workspace_id
+           JOIN organizations o ON o.id = a.org_id
+           JOIN own_workspace_access x ON x.workspace_id = w.id AND x.role = 'owner'
+           JOIN users u ON u.id = x.user_id AND u.disabled_at IS NULL
+          WHERE p.integration_id = $1 AND a.org_id = ANY($2)
+          ORDER BY u.email, w.id, lower(a.name), a.id",
+    )
+    .bind(row.id)
+    .bind(stopped)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    // `(e-mail, workspace)` → (workspace name, slugs, agent names).
+    let mut by_owner: BTreeMap<(String, Uuid), (String, String, String, Vec<String>)> =
+        BTreeMap::new();
+    for (email, ws, ws_name, org_slug, ws_slug, agent) in rows {
+        by_owner
+            .entry((email, ws))
+            .or_insert_with(|| (ws_name, org_slug, ws_slug, Vec::new()))
+            .3
+            .push(name(&agent));
+    }
+    let label = name(&row.tenant_label);
+    let base = s.config.external_url.trim_end_matches('/');
+    Ok(Notice(
+        by_owner
+            .into_iter()
+            .map(|((email, _), (ws_name, org_slug, ws_slug, agents))| {
+                let mut list = agents
+                    .iter()
+                    .take(NOTICE_AGENTS_MAX)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if agents.len() > NOTICE_AGENTS_MAX {
+                    list = format!("{list} and {} more", agents.len() - NOTICE_AGENTS_MAX);
+                }
+                let subject = format!("{list} can't be reached on {label}");
+                let body = format!(
+                    "{label} can't be used for your organization any more. These agents of the \
+                     workspace \"{}\" can't be reached there while this lasts: {list}. Nothing \
+                     was deleted: everything comes back when {label} can be used again.",
+                    name(&ws_name)
+                );
+                Mail::new(
+                    &email,
+                    &subject,
+                    &body,
+                    &format!("{base}/o/{org_slug}/w/{ws_slug}/agents"),
+                )
+            })
+            .collect(),
+    ))
 }
 
 /// (13 §5.14 *Not served*) One e-mail to the owners and admins of each organization the

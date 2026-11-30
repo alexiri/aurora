@@ -17,7 +17,6 @@ use uuid::Uuid;
 use super::integrations::{
     Rights, integration_event, load_admin, load_by_scope, only_instance_admins,
 };
-use super::require_org_integration;
 
 const LINK_CONSTRAINT: &str = "user_links_integration_id_platform_user_ref_key";
 const REF_MAX: usize = 512;
@@ -134,20 +133,15 @@ pub async fn admin_create(
             "must be 1-512 characters",
         ));
     }
-    // (13 §5.14 *Linking*) On an instance integration: a member of a served organization.
-    let member = match integ.org_id {
-        Some(org) => authz::org_membership(&s.pool, req.user_id, org)
-            .await?
-            .is_some_and(|m| m.is_active()),
-        None => integ_repo::is_member_of_served_org(&s.pool, integration, req.user_id).await?,
-    };
-    if !member {
+    // (13 §5.14 *Linking*) An active member of a served organization.
+    if !integ_repo::is_member_of_served_org(&s.pool, integration, req.user_id).await? {
         return Err(ApiError::invalid_field(
             "Invalid request.",
             "/user_id",
-            match integ.org_id {
-                Some(_) => "not an active member of the organization",
-                None => "not an active member of an organization that uses this platform",
+            if integ.is_instance() {
+                "not an active member of an organization that uses this platform"
+            } else {
+                "not an active member of the organization"
             },
         ));
     }
@@ -156,7 +150,7 @@ pub async fn admin_create(
         .await
         .map_err(|e| conflict_code(e, &[(LINK_CONSTRAINT, "already_linked")]))?;
     queue_handle_lookup(&mut tx, integration, id, refl).await;
-    let ev = integration_event(c, integ.org_id, "user_link.create")
+    let ev = integration_event(c, integ.owner_org(), "user_link.create")
         .target("user_link", id)
         .metadata(
             json!({"integration_id": integration, "user_id": req.user_id, "method": "admin"}),
@@ -245,9 +239,32 @@ fn link_expired() -> ApiError {
     ApiError::gone("link_expired", "This link has expired or was already used.")
 }
 
+/// Who may link their chat account on an integration, and choose who answers them there: an
+/// active member of an organization it serves (13 §5.14 *Linking*). Anyone else is 403
+/// `not_org_member` on an instance integration; on an organization's own, that organization is
+/// not there for them.
+async fn require_linker(
+    s: &AppState,
+    c: &SessionCaller,
+    integ: &integ_repo::IntegrationRow,
+) -> Result<(), ApiError> {
+    if integ_repo::is_member_of_served_org(&s.pool, integ.id, c.user_id).await? {
+        return Ok(());
+    }
+    Err(if integ.is_instance() {
+        ApiError::new(
+            http::StatusCode::FORBIDDEN,
+            "not_org_member",
+            "You are not a member of an organization that uses this platform.",
+        )
+    } else {
+        ApiError::not_found("Organization not found.")
+    })
+}
+
 /// `GET /channel-links/preview?token=` (FIX-112): which chat account the link binds, so the person
-/// confirms knowingly. Same 410 for unknown/used/expired tokens; the caller must be a member of the
-/// integration's organization (as for confirming), so the page never describes a chat account to
+/// confirms knowingly. Same 410 for unknown/used/expired tokens; the caller must be someone who
+/// could confirm it ([`require_linker`]), so the page never describes a chat account to
 /// someone who could not link it.
 pub async fn preview(
     s: &AppState,
@@ -264,8 +281,7 @@ pub async fn preview(
     let integ = integ_repo::get(&s.pool, lr.integration_id)
         .await?
         .ok_or_else(link_expired)?;
-    // P6-ICH-2: a member of a served organization of an instance integration.
-    c.org(s, require_org_integration(integ.org_id)?).await?;
+    require_linker(s, c, &integ).await?;
     Ok(LinkPreview {
         integration_id: integ.id,
         connector_id: integ.connector_id,
@@ -298,10 +314,7 @@ pub async fn confirm(
     let integ = integ_repo::get(&mut *tx, lr.integration_id)
         .await?
         .ok_or_else(expired)?;
-    // Only members of the integration's organization can link into it.
-    // P6-ICH-2: a member of a served organization of an instance integration.
-    let integ_org = require_org_integration(integ.org_id)?;
-    c.org(s, integ_org).await?;
+    require_linker(s, c, &integ).await?;
     if req.platform_user_ref != lr.platform_user_ref {
         return Err(ApiError::unprocessable(
             "link_reference_mismatch",
@@ -340,8 +353,9 @@ pub async fn confirm(
         None => None,
     };
     link_requests::mark_used(&mut *tx, lr.id, c.user_id).await?;
+    // On an instance integration the link belongs to no organization: the instance log.
     let ev = AuditEvent::by(c, "user_link.create")
-        .org(integ_org)
+        .org_opt(integ.owner_org())
         .target("user_link", link_id)
         .metadata(json!({"integration_id": integ.id, "method": "sign_in_link"}));
     audit::commit_critical(tx, &ev).await?;
@@ -378,7 +392,9 @@ fn agent_not_reachable() -> ApiError {
 
 /// (FIX-220, D-461(b), C-37, C-36) The one rule for "this agent answers the person's DMs with the
 /// shared bot", enforced on the server inside the caller's transaction. The agent must exist and
-/// belong to the integration's organization (never trusted from the UI). A person who has access to
+/// be of an organization the integration serves (never trusted from the UI). An own agent of
+/// an organization an instance integration does not serve is 422 `integration_not_served`
+/// (C-1222). A person who has access to
 /// the agent's workspace in their own right (`own_access`, FIX-230/D-473: not an org admin's
 /// implicit owner role) may have it attached to the shared bot when it is not yet and the integration
 /// offers the shared mode: exactly the right C-34 attach already gives. A person who reaches it only
@@ -392,22 +408,26 @@ async fn agent_choice(
     agent_id: Uuid,
     refs: &[String],
 ) -> Result<(agents::AgentRow, Option<Uuid>), ApiError> {
-    // P6-ICH-2: an agent of an organization an instance integration serves.
-    let integ_org = require_org_integration(integ.org_id)?;
     let agent = agents::get(&mut *conn, agent_id)
         .await?
-        .filter(|a| a.org_id == integ_org)
         .ok_or_else(agent_not_reachable)?;
     // D-473(a): "own" access (a direct or group binding), not the implicit owner role of an admin.
     let can_use = authz::own_access(&mut *conn, user, agent.workspace_id)
         .await?
         .is_some();
+    let reachable = can_use
+        || reach_grants::approved_person_reach(&mut *conn, agent.id, integ.id, refs).await?;
+    if !integ_repo::served(&mut *conn, integ.id, agent.org_id).await? {
+        return Err(if reachable && integ.is_instance() {
+            super::not_served()
+        } else {
+            agent_not_reachable()
+        });
+    }
     let attached = channel_presences::active_shared(&mut *conn, agent.id, integ.id)
         .await?
         .is_some();
     if attached {
-        let reachable = can_use
-            || reach_grants::approved_person_reach(&mut *conn, agent.id, integ.id, refs).await?;
         return if reachable {
             Ok((agent, None))
         } else {
@@ -424,9 +444,10 @@ async fn agent_choice(
 
 /// `GET /me/dm-defaults/options?integration_id=` (FIX-220, C-1147): which agents the caller may
 /// choose to answer their DMs with the integration's shared bot, for the sign-in link page and the
-/// account page. The caller must be an active member of the integration's organization (the C-36
-/// preview's rule). Empty with `shared_bot: null` when the integration is not active, has no shared
-/// bot or the shared mode is off.
+/// account page: their own agents of every organization it serves (13 §5.14), each naming its
+/// organization. The caller must be someone who could link there (the C-36 preview's rule).
+/// Empty with `shared_bot: null` when the integration is not active, has no shared bot or the
+/// shared mode is off.
 pub async fn dm_default_options(
     s: &AppState,
     c: &SessionCaller,
@@ -435,13 +456,11 @@ pub async fn dm_default_options(
     let integ = integ_repo::get(&s.pool, integration)
         .await?
         .ok_or_else(|| ApiError::not_found("Integration not found."))?;
-    // P6-ICH-2: own agents across the served organizations, with `org_name` (C-1222).
-    let integ_org = require_org_integration(integ.org_id)?;
-    c.org(s, integ_org).await?;
+    require_linker(s, c, &integ).await?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
     if !super::presences::offers_shared(&mut conn, &integ).await? {
         return Ok(DmDefaultOptions {
-            org_id: integ_org,
+            org_id: integ.owner_org(),
             shared_bot: None,
             items: Vec::new(),
         });
@@ -454,7 +473,7 @@ pub async fn dm_default_options(
     };
     let handle = text("handle").unwrap_or_default();
     let display_name = text("display_name").unwrap_or_else(|| handle.clone());
-    let items = agents::list_own_in_org(&mut *conn, integ_org, c.user_id, integ.id)
+    let items = agents::list_own_served(&mut *conn, integ.id, c.user_id)
         .await?
         .into_iter()
         .map(|r| DmDefaultOption {
@@ -464,10 +483,12 @@ pub async fn dm_default_options(
             workspace_id: r.workspace_id,
             workspace_name: r.workspace_name,
             attached: r.attached,
+            org_id: r.org_id,
+            org_name: r.org_name,
         })
         .collect();
     Ok(DmDefaultOptions {
-        org_id: integ_org,
+        org_id: integ.owner_org(),
         shared_bot: Some(SharedBotRef {
             handle,
             display_name,

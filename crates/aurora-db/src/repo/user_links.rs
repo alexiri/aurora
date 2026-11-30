@@ -72,8 +72,8 @@ pub async fn page_for_integration<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// [`page_for_integration`], only the links of people who are members of one of `orgs`
-/// (C-1218: what an organization's owners and admins see on an instance integration).
+/// [`page_for_integration`], only the links of people who are **active** members of one of
+/// `orgs` (C-1218: what an organization's owners and admins see on an instance integration).
 pub async fn page_for_integration_members<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
@@ -85,7 +85,8 @@ pub async fn page_for_integration_members<'e, E: PgExecutor<'e>>(
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE l.integration_id=$1
            AND EXISTS (SELECT 1 FROM org_members om
-                        WHERE om.user_id = l.user_id AND om.org_id = ANY($5))
+                        WHERE om.user_id = l.user_id AND om.org_id = ANY($5)
+                          AND om.status = 'active')
            AND ($2::timestamptz IS NULL OR (l.created_at, l.id) < ($2, $3))
          ORDER BY l.created_at DESC, l.id DESC LIMIT $4"
     )))

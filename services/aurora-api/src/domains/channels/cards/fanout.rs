@@ -177,6 +177,7 @@ async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
             dashboard_url: Some(approvals_url),
             approval_code: Some(super::approval_code(id)),
             dedupe_key: format!("approval:{id}"),
+            speaks_for: Some(row.agent_id),
         },
     )
     .await?;
@@ -225,6 +226,7 @@ async fn post_action_approval(state: &AppState, id: Uuid) -> Result<bool, ApiErr
             dashboard_url: Some(approvals_url),
             approval_code: Some(super::approval_code(id)),
             dedupe_key: format!("action_approval:{id}"),
+            speaks_for: Some(row.agent_id),
         },
     )
     .await?;

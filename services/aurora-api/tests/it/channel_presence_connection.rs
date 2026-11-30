@@ -582,6 +582,58 @@ async fn the_host_gets_no_token_when_any_condition_fails() {
     }
 }
 
+/// (P6-ICH-2, 13 §5.14) On an instance integration the connection behind a presence is in the
+/// **agent's** organization: probe, attach, the feed, the views and the connector's write-back
+/// work, and a connection of another organization is never handed out.
+#[tokio::test]
+async fn an_instance_integrations_backed_presence_takes_the_agents_organizations_connection() {
+    let w = world().await;
+    let (s, v) =
+        w.m.admin(
+            Method::POST,
+            &format!("/v1/admin/channel-integrations/{}/promote", w.integ),
+            Some(json!({"serves": "all"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let agent = w.agent("rex").await;
+    let path = format!("/v1/agents/{agent}/presences:probe");
+    let body = json!({"integration_id": w.integ, "connection": {"token": CANARY}});
+    let ((s, v), ops) = tokio::join!(
+        w.call(&w.owner, Method::POST, &path, Some(body)),
+        w.play(1, |_| account(ACCOUNT)),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(ops[0]["payload"]["credentials"]["token"], CANARY);
+
+    let (presence, connection) = w.attached(agent).await;
+    let served = w.served_presence(presence).await;
+    assert_eq!(served["credentials"], json!({"token": CANARY}), "{served}");
+    let (_, list) = w
+        .call(
+            &w.owner,
+            Method::GET,
+            &format!("/v1/agents/{agent}/presences"),
+            None,
+        )
+        .await;
+    assert_eq!(list["items"][0]["status"], "active", "{list}");
+    assert_eq!(list["items"][0]["served"], true, "{list}");
+    let (s, v) = w.write_back(w.replica, connection, 1).await;
+    assert_eq!(s, 200, "{v}");
+
+    let other = w.m.h.org().await;
+    sqlx::query("UPDATE app_connections SET org_id = $2, workspace_id = NULL WHERE id = $1")
+        .bind(connection)
+        .bind(other)
+        .execute(w.m.h.pool())
+        .await
+        .unwrap();
+    let served = w.served_presence(presence).await;
+    assert!(served.get("credentials").is_none(), "{served}");
+    assert_eq!(served["status_reason"], "connection_unavailable");
+}
+
 /// (C-1180) The host learns when a presence was attached: its creation, then its last
 /// re-attach, and the config's ETag moves with it.
 #[tokio::test]

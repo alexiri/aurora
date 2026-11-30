@@ -27,7 +27,7 @@ use aurora_crypto::DerivedKeys;
 use aurora_db::DbError;
 use aurora_db::bus::Channel;
 use aurora_db::repo::channel_cards::{self as repo, CardRow, NewCard};
-use aurora_db::repo::channel_ops::{self as ops, InsertOp};
+use aurora_db::repo::channel_ops::{self as ops, InsertOp, SPEAKS_FOR};
 use aurora_db::repo::{channel_integrations as integrations, connectors};
 use aurora_protocol::connector::{MessagePostOp, MessageUpdateOp, Sender, Target};
 use chrono::Utc;
@@ -199,6 +199,9 @@ pub struct NewPost<'a> {
     /// Set for approval cards: enables `approve`/`deny` text fallbacks.
     pub approval_code: Option<String>,
     pub dedupe_key: String,
+    /// The agent the card is about (13 §5.14: not shown while its organization is not
+    /// served); `None` for the platform's own menus.
+    pub speaks_for: Option<Uuid>,
 }
 
 /// Queue the card's `message.post` and its `channel_cards` row. `false` = already posted
@@ -244,7 +247,7 @@ pub async fn post_card(
         }
     };
     let op_id = Uuid::now_v7();
-    let payload = to_json(&MessagePostOp {
+    let mut payload = to_json(&MessagePostOp {
         target,
         sender: p.sender,
         content: to_json(&content)?,
@@ -255,6 +258,14 @@ pub async fn post_card(
         reply_to: None,
         mention_speaker: None,
     })?;
+    // Read only on an instance integration: an organization's own always serves its agents.
+    if let Some(agent) = p.speaks_for
+        && integrations::get(&mut *conn, p.integration_id)
+            .await?
+            .is_some_and(|i| i.is_instance())
+    {
+        payload[SPEAKS_FOR] = json!(agent);
+    }
     if !enqueue(
         conn,
         p.integration_id,
@@ -371,14 +382,20 @@ async fn send_settle(
     dedupe: &str,
 ) -> Result<(), ApiError> {
     use aurora_channels::capability::SettleMode;
-    let sender = match ops::get(&mut *conn, card.post_op_id).await? {
-        Some(op) => op
-            .payload
-            .get("sender")
-            .cloned()
-            .and_then(|s| serde_json::from_value(s).ok())
-            .unwrap_or_else(Sender::shared),
-        None => Sender::shared(),
+    let posted = ops::get(&mut *conn, card.post_op_id).await?;
+    let sender = posted
+        .as_ref()
+        .and_then(|op| op.payload.get("sender"))
+        .cloned()
+        .and_then(|s| serde_json::from_value(s).ok())
+        .unwrap_or_else(Sender::shared);
+    // The edit speaks for whom the card speaks for.
+    let speaks_for = posted.and_then(|op| op.payload.get(SPEAKS_FOR).cloned());
+    let mark = |mut payload: Value| {
+        if let Some(agent) = &speaks_for {
+            payload[SPEAKS_FOR] = agent.clone();
+        }
+        payload
     };
     let edit = caps.settle_mode() == SettleMode::EditInPlace
         && !card.space_ref.starts_with(DM_PREFIX)
@@ -388,12 +405,12 @@ async fn send_settle(
         let content = Content::card(Card {
             blocks: vec![aurora_channels::Block::text(summary)],
         });
-        let payload = to_json(&MessageUpdateOp {
+        let payload = mark(to_json(&MessageUpdateOp {
             space_ref: card.space_ref.clone(),
             message_ref: message_ref.to_owned(),
             sender,
             content: to_json(&content)?,
-        })?;
+        })?);
         enqueue(
             conn,
             card.integration_id,
@@ -413,7 +430,7 @@ async fn send_settle(
                 thread_ref: (!card.thread_ref.is_empty()).then(|| card.thread_ref.clone()),
             },
         };
-        let payload = to_json(&MessagePostOp {
+        let payload = mark(to_json(&MessagePostOp {
             target,
             sender,
             content: to_json(&Content::platform(summary))?,
@@ -423,7 +440,7 @@ async fn send_settle(
             user_footer: None,
             reply_to: None,
             mention_speaker: None,
-        })?;
+        })?);
         enqueue(
             conn,
             card.integration_id,
