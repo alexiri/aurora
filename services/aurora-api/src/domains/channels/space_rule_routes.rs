@@ -75,26 +75,9 @@ async fn agent_scope(s: &AppState, c: &Caller, agent: Uuid) -> Result<Scope, Api
 }
 
 /// An instance admin acts as one only in their own session, never through an API key.
+/// It lets them edit lists; it shows them nothing a member could not see.
 pub(super) fn is_instance_admin(c: &Caller) -> bool {
     c.is_instance_admin && c.is_session()
-}
-
-/// An owner or admin of the organization that owns the integration (never anyone for an
-/// instance integration).
-async fn owner_org_admin(s: &AppState, c: &Caller, owner_org: Option<Uuid>) -> bool {
-    match owner_org {
-        Some(org) => c
-            .org(s, org)
-            .await
-            .is_ok_and(|auth| auth.require_admin().is_ok()),
-        None => false,
-    }
-}
-
-/// Whether the caller sees every space of the integration's bot, private ones included: an
-/// instance admin, or an admin of the integration's own organization (C-1225).
-pub(super) async fn sees_every_space(s: &AppState, c: &Caller, owner_org: Option<Uuid>) -> bool {
-    is_instance_admin(c) || owner_org_admin(s, c, owner_org).await
 }
 
 // ------------------------------------------------------------------------ private labels
@@ -218,34 +201,23 @@ fn view(row: RuleRow, shows_label: bool) -> ChannelSpaceRule {
 }
 
 /// The entries as this caller may read them: a private channel's label only for its members,
-/// instance admins and the integration's own organization's admins (SEC-184 (5)).
+/// whatever their role (SEC-184 (5)).
 async fn views(
     s: &AppState,
     c: &Caller,
     rows: Vec<RuleRow>,
 ) -> Result<Vec<ChannelSpaceRule>, ApiError> {
-    let mut all_of: BTreeMap<Uuid, bool> = BTreeMap::new();
-    let mut unsure = BTreeSet::new();
-    for row in rows.iter().filter(|r| r.space_kind != "channel") {
-        let all = match all_of.get(&row.integration_id) {
-            Some(all) => *all,
-            None => {
-                let all = sees_every_space(s, c, row.integration_org_id).await;
-                all_of.insert(row.integration_id, all);
-                all
-            }
-        };
-        // An integration that is not active answers no membership question.
-        if !all && row.integration_status == "active" {
-            unsure.insert((row.integration_id, row.space_ref.clone()));
-        }
-    }
+    // An integration that is not active answers no membership question.
+    let unsure: BTreeSet<(Uuid, String)> = rows
+        .iter()
+        .filter(|r| r.space_kind != "channel" && r.integration_status == "active")
+        .map(|r| (r.integration_id, r.space_ref.clone()))
+        .collect();
     let mine = member_of(s, c, &unsure).await?;
     Ok(rows
         .into_iter()
         .map(|row| {
             let shows = row.space_kind == "channel"
-                || all_of.get(&row.integration_id) == Some(&true)
                 || mine.contains(&(row.integration_id, row.space_ref.clone()));
             view(row, shows)
         })
@@ -325,28 +297,26 @@ async fn choosable(
     match space.kind {
         SpaceKind::Channel => {}
         SpaceKind::Private => {
-            if !sees_every_space(s, c, integ.owner_org()).await {
-                let accounts = chat_accounts(s, c, integ.id).await?;
-                if accounts.is_empty() {
-                    return Err(bindings::link_required());
-                }
-                let members = bindings::call(
-                    s,
-                    integ.id,
-                    "space.members",
-                    json!(SpaceMembersOp {
-                        space_ref: space_ref.to_owned()
-                    }),
-                )
-                .await;
-                let members = match members {
-                    Ok(v) => bindings::members_of(v)?,
-                    Err(CorrelatedError::Unavailable) => return Err(bindings::unavailable()),
-                    Err(CorrelatedError::Failed { .. }) => return Err(not_listable()),
-                };
-                if !members.iter().any(|m| accounts.contains(m)) {
-                    return Err(not_listable());
-                }
+            let accounts = chat_accounts(s, c, integ.id).await?;
+            if accounts.is_empty() {
+                return Err(bindings::link_required());
+            }
+            let members = bindings::call(
+                s,
+                integ.id,
+                "space.members",
+                json!(SpaceMembersOp {
+                    space_ref: space_ref.to_owned()
+                }),
+            )
+            .await;
+            let members = match members {
+                Ok(v) => bindings::members_of(v)?,
+                Err(CorrelatedError::Unavailable) => return Err(bindings::unavailable()),
+                Err(CorrelatedError::Failed { .. }) => return Err(not_listable()),
+            };
+            if !members.iter().any(|m| accounts.contains(m)) {
+                return Err(not_listable());
             }
         }
         // Direct and group conversations, and kinds this build does not know.

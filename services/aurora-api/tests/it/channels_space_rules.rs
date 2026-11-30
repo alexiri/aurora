@@ -203,6 +203,21 @@ async fn agent_row(w: &W, agent: Uuid, integ: Uuid, space: &str, kind: &str, eff
     .unwrap();
 }
 
+/// Posting the private channel `space` is answered exactly as posting one the bot is not in.
+async fn refused_as_unknown(w: &W, who: &str, url: &str, integ: Uuid, space: &str) {
+    let (s, unknown) = post(w, who, url, entry(integ, "C9", "deny")).await;
+    assert_eq!(
+        (s, code(&unknown)),
+        (422, "space_not_listable"),
+        "{unknown}"
+    );
+    let (s, v) = post(w, who, url, entry(integ, space, "deny")).await;
+    assert_eq!(s, 422, "{space}: {v}");
+    for field in ["code", "message", "details"] {
+        assert_eq!(v["error"][field], unknown["error"][field], "{space}: {v}");
+    }
+}
+
 fn items(v: &Value) -> &Vec<Value> {
     v["items"].as_array().unwrap()
 }
@@ -534,7 +549,7 @@ async fn only_a_listable_space_of_a_serving_integration_can_be_listed() {
 }
 
 #[tokio::test]
-async fn a_private_channel_can_be_listed_by_its_members_and_the_integrations_admins() {
+async fn a_private_channel_can_be_listed_only_by_its_members_whatever_their_role() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
     let url = org_rules(w.org);
@@ -552,14 +567,26 @@ async fn a_private_channel_can_be_listed_by_its_members_and_the_integrations_adm
     assert_eq!(s, 201, "{v}");
     assert_eq!(v["space_kind"], "private");
     assert_eq!(v["space_label"], "secret-plans");
-    // The instance admin sees every space of the bot.
-    let (s, v) = post(&w, &w.root, ADMIN_RULES, entry(integ, "P2", "deny")).await;
-    assert_eq!(s, 201, "{v}");
-    // So do the admins of an organization's own integration.
+    // The same for the instance admin, and for the admins of an organization's own
+    // integration (D-539): without a chat account, then with one that is not in the channel,
+    // then as a member.
     let own = w.integration(&w.fake, "T2").await;
-    let (s, v) = post(&w, &w.owner, &url, entry(own, "P2", "deny")).await;
-    assert_eq!(s, 201, "{v}");
-    // But not a workspace owner of that organization.
+    for (who, email, integration, list) in [
+        (&w.root, "root@x.io", integ, ADMIN_RULES),
+        (&w.owner, "owner@x.io", own, url.as_str()),
+    ] {
+        let user = user_id(&w, email).await;
+        let (s, v) = post(&w, who, list, entry(integration, "P2", "deny")).await;
+        assert_eq!((s, code(&v)), (409, "link_required"), "{email}: {v}");
+        link(&w, integration, user, &format!("U-nobody-{user}")).await;
+        refused_as_unknown(&w, who, list, integration, "P2").await;
+        link(&w, integration, user, "U-other").await;
+        let (s, v) = post(&w, who, list, entry(integration, "P2", "deny")).await;
+        assert_eq!(s, 201, "{email}: {v}");
+        assert_eq!(v["space_label"], "secret-other", "{v}");
+        refused_as_unknown(&w, who, list, integration, "P1").await;
+    }
+    // Nor does a workspace owner of that organization.
     let (s, v) = post(&w, &w.wsowner, &ws_rules(w.ws), entry(own, "P2", "deny")).await;
     assert_eq!((s, code(&v)), (409, "link_required"), "{v}");
 }
@@ -848,13 +875,26 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
         assert_eq!((s, code(&v)), (409, "already_listed"), "{v}");
         assert!(!v.to_string().contains("secret-plans"), "{v}");
     }
-    // An instance admin reads every label.
-    row(&w, "instance", None, None, integ, "P2", "private", "deny").await;
+    // An instance admin is no exception (D-539): without a chat account no private label, with
+    // one the labels of the channels it is in.
+    for space in ["P1", "P2"] {
+        row(&w, "instance", None, None, integ, space, "private", "deny").await;
+    }
     let (_, v) = get(&w, &w.root, ADMIN_RULES).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
+    assert_eq!(label_of(&v, "P2"), &Value::Null, "{v}");
+    assert!(!v.to_string().contains("label-P"), "{v}");
+    link(&w, integ, user_id(&w, "root@x.io").await, "U-other").await;
+    let (_, v) = get(&w, &w.root, ADMIN_RULES).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
     assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
-    // So do the admins of the integration's own organization, and not its workspace owners.
+
+    // Nor are the admins of the integration's own organization, in a list or in the effective
+    // rule.
     let own = w.integration(&w.fake, "T2").await;
-    row(&w, "org", Some(w.org), None, own, "P2", "private", "deny").await;
+    for space in ["P1", "P2"] {
+        row(&w, "org", Some(w.org), None, own, space, "private", "deny").await;
+    }
     row(
         &w,
         "workspace",
@@ -866,10 +906,41 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
         "deny",
     )
     .await;
-    let (_, v) = get(&w, &other_c, &format!("{url}?integration_id={own}")).await;
-    assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
-    let (_, v) = get(&w, &w.wsowner, &ws_rules(w.ws)).await;
+    let own_list = format!("{url}?integration_id={own}");
+    let (_, v) = get(&w, &other_c, &own_list).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
     assert_eq!(label_of(&v, "P2"), &Value::Null, "{v}");
+    assert!(!v.to_string().contains("label-P"), "{v}");
+    let agent = w.agent("a1").await;
+    let effective = format!("/v1/agents/{agent}/channel-rules?integration_id={own}");
+    for who in [&w.owner, &w.wsowner] {
+        let (s, v) = get(&w, who, &effective).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["entries"].as_array().unwrap().len(), 3, "{v}");
+        assert!(!v.to_string().contains("label-P"), "{v}");
+        let (_, v) = get(&w, who, &ws_rules(w.ws)).await;
+        assert_eq!(label_of(&v, "P2"), &Value::Null, "{v}");
+    }
+    link(&w, own, other, "U-other").await;
+    let (_, v) = get(&w, &other_c, &own_list).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
+    assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
+    link(&w, own, user_id(&w, "owner@x.io").await, "U-member").await;
+    let (_, v) = get(&w, &w.owner, &effective).await;
+    let labels: Vec<(&str, &Value)> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["space_ref"].as_str().unwrap(), &e["space_label"]))
+        .collect();
+    for (space, label) in labels {
+        let want = if space == "P1" {
+            json!("label-P1")
+        } else {
+            Value::Null
+        };
+        assert_eq!(label, &want, "{space}: {v}");
+    }
 }
 
 async fn membership_questions(w: &W) -> i64 {
@@ -1411,12 +1482,26 @@ fn picker(integ: Uuid) -> String {
 }
 
 #[tokio::test]
-async fn the_picker_shows_an_instance_admin_every_space_the_bot_is_in() {
+async fn the_picker_shows_an_instance_admin_only_the_private_channels_they_are_in() {
     let w = W::new().await;
     let integ = instance(&w, "T1", json!({})).await;
+    let root = user_id(&w, "root@x.io").await;
+    // Without a chat account, then with one that is in no private channel (D-539).
+    for linked in [false, true] {
+        if linked {
+            link(&w, integ, root, "U-nobody").await;
+        }
+        let (s, v) = get(&w, &w.root, &picker(integ)).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(refs(&v), ["C1", "C2"], "{v}");
+        assert!(!v.to_string().contains("secret"), "{v}");
+        let (_, v) = get(&w, &w.root, &format!("{}&query=secret", picker(integ))).await;
+        assert!(items(&v).is_empty(), "{v}");
+    }
+    link(&w, integ, root, "U-member").await;
     let (s, v) = get(&w, &w.root, &picker(integ)).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(refs(&v), ["C1", "C2", "P1", "P2"], "{v}");
+    assert_eq!(refs(&v), ["C1", "C2", "P1"], "{v}");
     assert_eq!(items(&v)[0]["label"], "town");
     assert_eq!(items(&v)[0]["kind"], "channel");
     assert_eq!(items(&v)[0]["member_count"], 150);
@@ -1424,7 +1509,7 @@ async fn the_picker_shows_an_instance_admin_every_space_the_bot_is_in() {
     assert_eq!(items(&v)[2]["kind"], "private");
     // The query goes to the platform.
     let (_, v) = get(&w, &w.root, &format!("{}&query=secret", picker(integ))).await;
-    assert_eq!(refs(&v), ["P1", "P2"], "{v}");
+    assert_eq!(refs(&v), ["P1"], "{v}");
 }
 
 #[tokio::test]
@@ -1447,13 +1532,19 @@ async fn the_picker_shows_others_public_channels_and_their_own_private_ones() {
         let own = if chat == "U-member" { "P1" } else { "P2" };
         assert_eq!(refs(&v), ["C1", "C2", own], "{v}");
     }
-    // The admins of the integration's own organization see every space; its workspace owners
-    // do not.
+    // The admins of the integration's own organization are no exception (D-539), no more than
+    // its workspace owners.
     let own = w.integration(&w.fake, "T2").await;
+    for who in [&w.owner, &w.admin, &w.wsowner] {
+        let (s, v) = get(&w, who, &picker(own)).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(refs(&v), ["C1", "C2"], "{v}");
+        assert!(!v.to_string().contains("secret"), "{v}");
+    }
+    // An admin who is a member sees that channel.
+    link(&w, own, user_id(&w, "adm@x.io").await, "U-other").await;
     let (_, v) = get(&w, &w.admin, &picker(own)).await;
-    assert_eq!(refs(&v), ["C1", "C2", "P1", "P2"], "{v}");
-    let (_, v) = get(&w, &w.wsowner, &picker(own)).await;
-    assert_eq!(refs(&v), ["C1", "C2"], "{v}");
+    assert_eq!(refs(&v), ["C1", "C2", "P2"], "{v}");
 }
 
 #[tokio::test]

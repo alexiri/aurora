@@ -4221,9 +4221,8 @@ SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL
   - A value above the effective value of the levels above is 422 `channel_limit_above_ceiling` (`details: { ceiling,
     level }`). Audit `channel_limits.update` (level, before, after).
   - Picker: `GET /v1/integrations/{id}/spaces?for=rules&query=&limit=` → `{ items: [{ space_ref, label, kind:
-    "channel"|"private", member_count?: int }] }`: for instance admins and the integration's own organization's
-    owners and admins every space the bot is in; for others the bot's `channel` spaces plus the `private` ones the
-    caller's linked account is a member of (409 `link_required` only when they have no link and ask for private
+    "channel"|"private", member_count?: int }] }`: for every caller (FIX-316, D-539: instance and organization admins
+    included) the bot's `channel` spaces plus the `private` ones the caller's linked account is a member of (409 `link_required` only when they have no link and ask for private
     ones; public channels are listed without a link). `mine=true` keeps its meaning (C-714) and its items gain
     `member_count?` and, with `agent_id=`, `closed: Closed | null` for that agent.
   - `Closed = { reason: "denied"|"not_allowed"|"too_many_members"|"member_count_unknown", level:

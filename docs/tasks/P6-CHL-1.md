@@ -116,10 +116,10 @@ List pages filter `space_label` to `null` for private channels the reader may no
 
 ### 6. The picker (C-1225)
 `GET /v1/integrations/{id}/spaces?for=rules&query=&limit=`:
-- **Instance admins**, and owners/admins of the integration's own organization (org integration): every space in the
-  bot's `spaces.list`.
-- **Anyone else** who may edit rules at some level for this integration: the `channel` spaces, plus the `private`
-  ones their linked account is a member of (`space.members`, as `my_spaces` does).
+- **Everyone** who may edit rules at some level for this integration, instance and organization admins included:
+  the `channel` spaces, plus the `private` ones their linked account is a member of (`space.members`, as
+  `my_spaces` does). (FIX-316, D-539: this brief first gave instance admins and the integration's own
+  organization's admins every space; that exception is withdrawn.)
 
 Items carry `member_count` where the connector sent it. `mine=true` keeps its behaviour and gains `member_count?`.
 Its `agent_id=` / `closed` part is P6-CHL-2's.
@@ -145,7 +145,7 @@ Its `agent_id=` / `closed` part is P6-CHL-2's.
   - `channel_limit_above_ceiling` at org and workspace;
   - instance → org → workspace clamping and the `{ value, level }` report;
   - the picker for:
-    - an instance admin (all spaces);
+    - an instance admin (public, plus private only as a member; FIX-316);
     - an org admin of an instance integration (public, plus private only as a member);
     - a workspace owner (same);
   - a private label hidden (`null`) in another organization admin's list;
@@ -165,7 +165,7 @@ Never skip, loosen or delete a test.
 Opus review against SEC-184 (3) and (5):
 - tighten-only at every write;
 - no route leaks another organization's entries or a private label;
-- the picker's two views;
+- the picker (no role sees a private channel it is not in; FIX-316);
 - `space_open`'s fail-closed branch.
 
 ## Placement

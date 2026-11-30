@@ -1486,10 +1486,11 @@ count it does not have (bindings, outbound messages).
 **Who sees what.** Rule lists and limits are read by the people who edit them at that level, and by the owners of
 the affected workspaces as the effective rule (`GET /v1/agents/{agent}/channel-rules`): its four levels' limits, and the
 entries that close or restrict spaces of the agent's integrations, each with the space's label. Choosing a space for
-an entry uses the bot's own view (`spaces.list`): instance admins, and an org integration's own organization's owners
-and admins, see every space the bot is in; anyone else sees the bot's public channels plus the private ones their own
-linked account is a member of. A private channel's label is never shown to someone who is not a member, except
-instance admins and the integration's own organization's admins.
+an entry uses the bot's own view (`spaces.list`): **everyone** (instance admins and organization admins included) sees
+the bot's public channels plus the private ones their own linked account is a member of. A private channel's label is
+never shown to someone who is not a member of it, whatever their role (FIX-316, D-539: no administrator reads which
+private channels an agent or bot is in; D-477). An entry for a private channel the reader is not in shows as "a private
+channel" with no label.
 
 **Audit.** `channel_space_rule.create` / `.delete` (level, integration, the space's label for a public channel; for a
 private channel its ref and kind only; effect) in the level's log (the instance log, the organization's, the
