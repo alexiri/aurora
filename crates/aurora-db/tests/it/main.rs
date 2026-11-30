@@ -7,6 +7,7 @@ mod app_setup_request_reason_migration;
 mod audit_actor_kind_migration;
 mod authz_groups;
 mod avatar_blob_refs_migration;
+mod channel_space_rules;
 mod conversations_threads_migration;
 mod counters_build;
 mod db;

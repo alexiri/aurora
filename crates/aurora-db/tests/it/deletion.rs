@@ -83,6 +83,31 @@ async fn served_organization_rows_cascade_from_both_sides() {
     );
 }
 
+/// (P6-CHL-1, C-1223) `channel_space_rules` is in neither list either: every entry goes by the
+/// database with its integration, organization or workspace, and the person who made it may be
+/// erased.
+#[tokio::test]
+async fn channel_space_rules_cascade_from_every_scope() {
+    let (_db, pool) = TestDb::with_pool().await;
+    let cascades: Vec<(String, String)> = sqlx::query_as(
+        "SELECT confrelid::regclass::text, confdeltype::text FROM pg_constraint
+          WHERE contype = 'f' AND conrelid = 'channel_space_rules'::regclass
+          ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cascades,
+        vec![
+            ("channel_integrations".to_owned(), "c".to_owned()),
+            ("organizations".to_owned(), "c".to_owned()),
+            ("users".to_owned(), "n".to_owned()),
+            ("workspaces".to_owned(), "c".to_owned()),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn every_restrict_child_of_workspaces_is_handled_by_workspace_deletion() {
     let (_db, pool) = TestDb::with_pool().await;
