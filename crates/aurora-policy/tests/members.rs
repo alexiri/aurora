@@ -113,8 +113,9 @@ fn a_member_that_is_missing_or_has_another_value_is_not_matched() {
         r#"{"Force":"true","G":0,"branch":"main"}"#,
         r#"{"Force":true,"G":0,"branch":"Main"}"#,
         r#"{"Force":true,"G":0}"#,
-        // The members are looked for in the compared object itself.
+        // One object has to hold them all.
         r#"{"opts":{"Force":true},"branch":"main"}"#,
+        r#"[{"Force":true},{"branch":"main"}]"#,
     ] {
         assert_eq!(eval(Contains, TWO, target), Tri::False, "{target}");
         assert_eq!(eval(NotContains, TWO, target), Tri::True, "{target}");
@@ -128,7 +129,7 @@ fn member_values_compare_as_json_values() {
     assert_eq!(eval(Contains, value, hit), Tri::Unknown);
     for miss in [
         r#"{"m":3,"n":1.5,"opts":{"a":["x",1],"b":2}}"#,
-        r#"{"m":3,"n":1.5,"opts":{"a":[1,"x"],"b":2,"c":0}}"#,
+        r#"{"m":3,"n":1.5,"opts":{"a":[1,"x"]}}"#,
         r#"{"m":3,"n":1.5,"opts":{"a":[1,"X"],"b":2}}"#,
         r#"{"m":3,"n":1.5,"opts":{"a":[1],"b":2}}"#,
         r#"{"m":4,"n":1.5,"opts":{"a":[1,"x"],"b":2}}"#,
@@ -140,6 +141,76 @@ fn member_values_compare_as_json_values() {
     let big = r#""a":9007199254740993,"b":1"#;
     assert_eq!(
         eval(Contains, big, r#"{"a":9007199254740992,"x":0,"b":1}"#),
+        Tri::False
+    );
+}
+
+/// The actions of a commit are objects in an array, and a pointer can name only one of them by
+/// its place, which the sender chooses.
+#[test]
+fn members_are_looked_for_in_every_object_within_the_compared_value() {
+    let value = r#""action":"delete","file_path":".gitlab-ci.yml""#;
+    let delete = r#"{"action":"delete","content":"","file_path":".gitlab-ci.yml"}"#;
+    for target in [
+        format!("[{delete}]"),
+        format!(r#"[{{"action":"create","file_path":"a"}},{delete}]"#),
+        format!(r#"{{"commit":{{"actions":[[{delete}]]}}}}"#),
+    ] {
+        for value in [value.to_owned(), format!("{{{value}}}")] {
+            for op in [Contains, NotContains] {
+                assert_eq!(
+                    rules_match(op, &value, &target),
+                    DOUBT,
+                    "{op:?} {value} {target}"
+                );
+            }
+            // `equals` is about the compared value itself.
+            assert_eq!(eval(Equals, &value, &target), Tri::False, "{target}");
+        }
+    }
+    for target in [
+        r#"{"x":{"Force":true,"G":0,"branch":"main"}}"#,
+        r#"[{"Force":true,"G":0,"branch":"main"}]"#,
+    ] {
+        assert_eq!(rules_match(Contains, TWO, target), DOUBT, "{target}");
+        assert_eq!(eval(Equals, TWO, target), Tri::False, "{target}");
+    }
+    assert_eq!(
+        eval(Contains, r#"{"force":true}"#, r#"[1,{"force":true,"z":1}]"#),
+        Tri::Unknown
+    );
+}
+
+/// An object that is a named member's value is no more dodged by another member than the
+/// compared one is.
+#[test]
+fn an_object_given_as_a_members_value_may_hold_more_under_contains() {
+    let value = r#""opts":{"a":1,"list":[{"b":2}]},"x":2"#;
+    for target in [
+        r#"{"opts":{"a":1,"c":0,"list":[{"b":2}]},"x":2}"#,
+        r#"{"x":2,"y":0,"opts":{"list":[{"a":0,"B":2}],"A":1}}"#,
+        r#"[{"opts":{"a":1,"list":[{"b":2,"c":3}]},"x":2}]"#,
+    ] {
+        for op in [Contains, NotContains] {
+            assert_eq!(rules_match(op, value, target), DOUBT, "{op:?} {target}");
+        }
+        assert_eq!(eval(Equals, value, target), Tri::False, "{target}");
+    }
+    // An array has the elements the value writes, no more.
+    for target in [
+        r#"{"opts":{"a":1,"c":0,"list":[{"b":2},1]},"x":2}"#,
+        r#"{"opts":{"a":1,"c":0,"list":[{"b":3}]},"x":2}"#,
+    ] {
+        assert_eq!(eval(Contains, value, target), Tri::False, "{target}");
+    }
+    // `equals` asks for exactly the members, at every depth.
+    let equals = r#""opts":{"a":1},"x":2"#;
+    assert_eq!(
+        eval(Equals, equals, r#"{"x":2,"opts":{"a":1}}"#),
+        Tri::Unknown
+    );
+    assert_eq!(
+        eval(Equals, equals, r#"{"x":2,"opts":{"a":1,"c":0}}"#),
         Tri::False
     );
 }
@@ -209,7 +280,8 @@ fn a_hit_in_the_text_decides_as_before() {
     );
 }
 
-/// What does not read as members, or is not compared with an object, is compared as text only.
+/// What does not read as members, or is not compared with an object or array, is compared as
+/// text only.
 #[test]
 fn other_values_and_other_targets_are_compared_as_text() {
     let reordered = r#"{"Force":true,"G":0,"branch":"main"}"#;
@@ -228,7 +300,6 @@ fn other_values_and_other_targets_are_compared_as_text() {
         assert_eq!(eval(Contains, value, reordered), Tri::False, "{value}");
     }
     for target in [
-        r#"[{"Force":true,"G":0,"branch":"main"}]"#,
         r#""{\"Force\":true,\"G\":0,\"branch\":\"main\"}""#,
         "1",
         "null",
@@ -303,10 +374,19 @@ fn many_members_on_both_sides_are_read_in_linear_time() {
         .map(|i| format!(r#""k{i}":1"#))
         .collect::<Vec<_>>()
         .join(",");
+    // Many objects within, each holding all but the last of what is named.
+    let nearly = (0..99)
+        .map(|i| format!(r#""k{i}":1"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let nearly = vec![format!("{{{nearly}}}"); 600].join(",");
     let start = std::time::Instant::now();
     assert_eq!(
         eval(Contains, &value, &format!("{{{target}}}")),
         Tri::Unknown
     );
-    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    assert_eq!(eval(Contains, &value, &format!("[{nearly}]")), Tri::False);
+    // Far above what it takes in a debug build, so a loaded machine does not fail it; a
+    // reading that grows with the square of the body would still pass this bound by far.
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
 }

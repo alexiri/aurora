@@ -84279,6 +84279,7 @@
           "inert",
           "overridden_by_org",
           "condition_fields_unreadable",
+          "condition_raw_fields",
           "rule_applies_to_all_agents",
           "user_rule_needs_speaker",
           "user_rule_no_agent_fallback",
