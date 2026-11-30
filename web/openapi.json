@@ -53762,6 +53762,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "org_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The organizations of the caller's (active memberships only) that it serves; empty when\n`in_use` is false."
+          },
           "tenant_label": {
             "type": "string"
           }
@@ -71192,6 +71200,13 @@
                 "method": {
                   "$ref": "#/components/schemas/LinkMethod"
                 },
+                "orgs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IntegrationOrg"
+                  },
+                  "description": "Only when an instance administrator lists the links of an instance integration: the\norganizations it serves that the linked person is an active member of (by name)."
+                },
                 "platform_user_ref": {
                   "type": "string"
                 },
@@ -84922,6 +84937,13 @@
           },
           "method": {
             "$ref": "#/components/schemas/LinkMethod"
+          },
+          "orgs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationOrg"
+            },
+            "description": "Only when an instance administrator lists the links of an instance integration: the\norganizations it serves that the linked person is an active member of (by name)."
           },
           "platform_user_ref": {
             "type": "string"

@@ -9587,6 +9587,11 @@ export interface components {
             in_use: boolean;
             /** Format: uuid */
             integration_id: string;
+            /**
+             * @description The organizations of the caller's (active memberships only) that it serves; empty when
+             *     `in_use` is false.
+             */
+            org_ids?: string[];
             tenant_label: string;
         };
         /** @description (C-1187) A chat presence that uses this connection's token. */
@@ -15210,6 +15215,11 @@ export interface components {
                 /** Format: uuid */
                 integration_id: string;
                 method: components["schemas"]["LinkMethod"];
+                /**
+                 * @description Only when an instance administrator lists the links of an instance integration: the
+                 *     organizations it serves that the linked person is an active member of (by name).
+                 */
+                orgs?: components["schemas"]["IntegrationOrg"][];
                 platform_user_ref: string;
                 tenant_label: string;
                 user: components["schemas"]["UserRef"];
@@ -19515,6 +19525,11 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             method: components["schemas"]["LinkMethod"];
+            /**
+             * @description Only when an instance administrator lists the links of an instance integration: the
+             *     organizations it serves that the linked person is an active member of (by name).
+             */
+            orgs?: components["schemas"]["IntegrationOrg"][];
             platform_user_ref: string;
             tenant_label: string;
             user: components["schemas"]["UserRef"];

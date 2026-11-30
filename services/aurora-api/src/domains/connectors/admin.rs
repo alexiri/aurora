@@ -345,6 +345,8 @@ pub async fn availability(
                     integration_id: *integration_id,
                     tenant_label: tenant_label.clone(),
                     in_use: *in_use,
+                    // Filled by the route, which knows whose organizations these are.
+                    org_ids: None,
                 },
             )
             .collect()

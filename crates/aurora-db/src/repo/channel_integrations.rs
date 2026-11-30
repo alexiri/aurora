@@ -529,12 +529,15 @@ pub async fn get_owned_presence<'e, E: PgExecutor<'e>>(
     replica: Uuid,
     id: Uuid,
 ) -> Result<Option<OwnedPresence>, DbError> {
-    Ok(sqlx::query_as(
+    // (SEC-183 (5)) As in the config feed: a presence of an organization that is not served is
+    // not there, whatever a connector's older config says.
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.id, a.org_id, p.credentials_version
            FROM channel_presences p JOIN channel_integrations ci ON ci.id=p.integration_id
            JOIN agents a ON a.id=p.agent_id
-          WHERE p.id=$1 AND ci.connector_id=$2 AND ci.owner_replica_id=$3",
-    )
+          WHERE p.id=$1 AND ci.connector_id=$2 AND ci.owner_replica_id=$3 AND {served}",
+        served = served_sql("ci", "a.org_id"),
+    )))
     .bind(id)
     .bind(connector_id)
     .bind(replica)
