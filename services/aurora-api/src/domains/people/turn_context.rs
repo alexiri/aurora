@@ -80,7 +80,7 @@ async fn turn_platform(
     let active: Vec<Uuid> = channel_presences::list_for_agent(&mut *conn, agent)
         .await?
         .into_iter()
-        .filter(|p| p.status == "active")
+        .filter(|p| p.status == "active" && p.served)
         .map(|p| p.integration_id)
         .collect();
     if let Some(l) = link

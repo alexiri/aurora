@@ -58264,7 +58264,9 @@
           "handle",
           "workspace_id",
           "workspace_name",
-          "attached"
+          "attached",
+          "org_id",
+          "org_name"
         ],
         "properties": {
           "agent_id": {
@@ -58279,6 +58281,14 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "(C-1222) The agent's organization: the choices of an instance integration span several."
+          },
+          "org_name": {
             "type": "string"
           },
           "workspace_id": {
@@ -58305,9 +58315,12 @@
             }
           },
           "org_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
-            "description": "The integration's organization (the sign-in link page links to that organization's\nworkspaces when the person has no agent yet)."
+            "description": "The integration's organization (the sign-in link page links to that organization's\nworkspaces when the person has no agent yet); `null` for an instance integration\n(C-1222)."
           },
           "shared_bot": {
             "oneOf": [
@@ -74062,7 +74075,8 @@
           "mode",
           "status",
           "created_at",
-          "poll"
+          "poll",
+          "served"
         ],
         "properties": {
           "agent_id": {
@@ -74107,6 +74121,10 @@
           "poll": {
             "$ref": "#/components/schemas/PresencePoll",
             "description": "(C-1187) `slowed` while its polling was slowed to keep within the platform's limits."
+          },
+          "served": {
+            "type": "boolean",
+            "description": "(C-1215) False while the integration does not serve the agent's organization: the\npresence keeps its status, and the platform is silent for the agent."
           },
           "setup": {
             "type": [
@@ -74274,6 +74292,7 @@
           "modes",
           "presence_setup",
           "attached",
+          "scope",
           "can_attach"
         ],
         "properties": {
@@ -74318,6 +74337,10 @@
           "presence_setup": {
             "type": "object",
             "description": "`{ dedicated?: { fields: FormField[] } }`."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ChannelScope",
+            "description": "(C-1220) `instance` for an integration the instance admins connected for several\norganizations."
           },
           "tenant_label": {
             "type": "string"

@@ -12,6 +12,10 @@ use http::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+// P6-ICH-2: traffic, linking, the shared bot across organizations and "not served" (same world).
+#[path = "channels_instance_traffic.rs"]
+mod traffic;
+
 const SECRET: &str = "SECRET-credential-123";
 const ADMIN_BASE: &str = "/v1/admin/channel-integrations";
 
@@ -1555,23 +1559,30 @@ async fn promote_changes_nothing_when_the_secret_store_is_unavailable() {
 /// Until P6-ICH-2 moves the traffic rules onto `served()`, they refuse an instance integration
 /// instead of falling back to some organization.
 #[tokio::test]
-async fn traffic_routes_refuse_an_instance_integration() {
+async fn traffic_routes_refuse_an_instance_integration_that_does_not_serve_the_organization() {
     let w = W::new().await;
     let id = instance(&w, "T1", json!({})).await;
     let a1 = w.agent("a1").await;
+    let (s, v) = switch(&w, &w.owner, w.org, id, false).await;
+    assert_eq!(s, 200, "{v}");
     for mode in ["shared", "dedicated"] {
         let (s, v) = w.attach(&w.owner, a1, id, mode).await;
         assert_eq!(s, 422, "{v}");
         assert_eq!(code(&v), "integration_not_served");
     }
     link(&w, id, w.users.owner, "UO").await;
-    for (who, method, path, body) in [
-        (
+    // The choices are for members of a served organization (as the sign-in link's page).
+    let (s, v) = w
+        .call(
             &w.owner,
             Method::GET,
-            format!("/v1/me/dm-default-options?integration_id={id}"),
+            &format!("/v1/me/dm-default-options?integration_id={id}"),
             None,
-        ),
+        )
+        .await;
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(code(&v), "not_org_member");
+    for (who, method, path, body) in [
         (
             &w.owner,
             Method::PUT,

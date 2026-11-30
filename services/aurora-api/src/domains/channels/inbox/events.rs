@@ -73,14 +73,18 @@ async fn bot_added(
     }
     let sender = Sender::shared();
     let mut conn = pool.acquire().await.retry()?;
-    if space_bindings::active_binding(pool, ctx.id(), &p.space.reference)
+    // A binding of an unserved agent does not block another (13 §5.14 *Not served*).
+    if let Some(b) = space_bindings::active_binding(pool, ctx.id(), &p.space.reference)
         .await
         .retry()?
-        .is_some()
+        && integrations::served_agent(pool, ctx.id(), b.agent_id)
+            .await
+            .retry()?
     {
         return Ok(ignored("already_bound"));
     }
-    // The adder, if linked, who owns agents with a shared presence here.
+    // The adder, if linked, who owns agents with a shared presence here, of served
+    // organizations only.
     let mut allowed = Vec::new();
     let mut actor = None;
     if let Some(r) = p.actor_ref.as_deref()
@@ -91,6 +95,7 @@ async fn bot_added(
             .retry()?
         {
             if pa.mode == "shared"
+                && pa.served
                 && !allowed.contains(&pa.agent_id)
                 // FIX-230, D-473(b): offered only from workspaces the adder is in in their own
                 // right (not an org admin's implicit owner role) that they can also own.
@@ -108,10 +113,14 @@ async fn bot_added(
         actor = Some((l.user_id, r.to_owned()));
     }
     let (Some((actor_user_id, actor_ref)), false) = (actor, allowed.is_empty()) else {
-        let who = super::speaker::owner_names(state, ctx).await?;
-        let text = format!(
-            "I'm not set up in this space yet. Ask {who} to bind an agent here (`bind <handle>`)."
-        );
+        let text = if ctx.integ.is_instance() {
+            super::speaker::nameless_not_set_up(state)
+        } else {
+            let who = super::speaker::owner_names(state, ctx, None).await?;
+            format!(
+                "I'm not set up in this space yet. Ask {who} to bind an agent here (`bind <handle>`)."
+            )
+        };
         send::say(
             &mut conn,
             ctx,

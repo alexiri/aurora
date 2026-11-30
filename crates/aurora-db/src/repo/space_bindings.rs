@@ -2,7 +2,7 @@
 
 use crate::DbError;
 use chrono::{DateTime, Utc};
-use sqlx::PgExecutor;
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -125,6 +125,37 @@ pub async fn deactivate<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool
     .await?
     .rows_affected()
         > 0)
+}
+
+/// A binding another one replaces because its agent's organization is not served.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Replaced {
+    pub id: Uuid,
+    pub agent_id: Uuid,
+    pub org_id: Uuid,
+    pub workspace_id: Uuid,
+}
+
+/// (13 §5.14 *Not served*) Deactivate the space's active binding when the integration does not
+/// serve its agent's organization: it routes nothing and must not block another agent there.
+/// Call in the transaction that inserts the new binding; the caller audits what is returned.
+pub async fn take_unserved(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    space_ref: &str,
+) -> Result<Option<Replaced>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE space_bindings b SET active=false, updated_at=now()
+           FROM agents a, channel_integrations i
+          WHERE b.integration_id=$1 AND b.space_ref=$2 AND b.active
+            AND a.id = b.agent_id AND i.id = b.integration_id AND NOT {served}
+        RETURNING b.id, b.agent_id, a.org_id, a.workspace_id",
+        served = crate::repo::channel_integrations::served_sql("i", "a.org_id"),
+    )))
+    .bind(integration)
+    .bind(space_ref)
+    .fetch_optional(conn)
+    .await?)
 }
 
 pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {

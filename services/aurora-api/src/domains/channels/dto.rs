@@ -346,6 +346,9 @@ pub struct Presence {
     pub setup: Option<serde_json::Value>,
     /// (C-1187) `slowed` while its polling was slowed to keep within the platform's limits.
     pub poll: PresencePoll,
+    /// (C-1215) False while the integration does not serve the agent's organization: the
+    /// presence keeps its status, and the platform is silent for the agent.
+    pub served: bool,
 }
 
 /// One integration an agent may attach a presence to (C-39): metadata only.
@@ -361,6 +364,9 @@ pub struct PresenceOption {
     pub presence_setup: serde_json::Value,
     /// The agent already has a presence on this integration.
     pub attached: bool,
+    /// (C-1220) `instance` for an integration the instance admins connected for several
+    /// organizations.
+    pub scope: ChannelScope,
     /// (C-1182) The modes the caller may attach: a dedicated presence needs `can_own`.
     pub can_attach: Vec<PresenceMode>,
     /// (C-1182) The app connection a dedicated presence here is backed by, with the
@@ -696,14 +702,19 @@ pub struct DmDefaultOption {
     /// The agent already has an active shared presence on the integration; choosing one that does
     /// not attaches it.
     pub attached: bool,
+    /// (C-1222) The agent's organization: the choices of an instance integration span several.
+    pub org_id: Uuid,
+    pub org_name: String,
 }
 
 /// `GET /me/dm-default-options?integration_id=` (FIX-220, C-1147).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DmDefaultOptions {
     /// The integration's organization (the sign-in link page links to that organization's
-    /// workspaces when the person has no agent yet).
-    pub org_id: Uuid,
+    /// workspaces when the person has no agent yet); `null` for an instance integration
+    /// (C-1222).
+    #[schema(required = true)]
+    pub org_id: Option<Uuid>,
     /// `null` (and `items` empty) when the integration is not active, has no shared bot or the
     /// shared mode is off.
     pub shared_bot: Option<SharedBotRef>,

@@ -119,6 +119,49 @@ pub struct Claimed {
     pub user_meta: Option<serde_json::Value>,
 }
 
+/// The internal payload key of an op that speaks **for an agent** (its answers, cards,
+/// narration, tool posts) on an instance integration; a claim never hands it to the connector.
+pub const SPEAKS_FOR: &str = "speaks_for";
+
+/// The `error_code` of an op dropped because the integration does not serve the agent's
+/// organization.
+pub const NOT_SERVED: &str = "integration_not_served";
+
+/// (13 §5.14 *Not served*) Settle, as `dropped` with [`NOT_SERVED`], every op not yet in a
+/// connector's hands that would show something on the platform for an agent whose organization
+/// the integration does not serve. Removals (a reaction, a status, a deleted message) still go.
+/// `connector` / `integration` narrow the pass. Returns the ops settled; the caller wakes their
+/// correlated waiters.
+pub async fn drop_unserved(
+    conn: &mut PgConnection,
+    connector: Option<&str>,
+    integration: Option<Uuid>,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE channel_ops o
+            SET status = 'dropped', error_code = $3, completed_at = now(), lease_until = NULL,
+                updated_at = now(),
+                result = jsonb_build_object('error', jsonb_build_object('code', $3,
+                    'message', 'the platform connection does not serve the agent''s organization'))
+           FROM channel_integrations i, agents a
+          WHERE i.id = o.integration_id
+            AND a.id = COALESCE(o.payload->>'speaks_for',
+                                o.payload->'user_meta'->>'agent_id')::uuid
+            AND ($1::text IS NULL OR o.connector_id = $1)
+            AND ($2::uuid IS NULL OR o.integration_id = $2)
+            AND o.kind IN ('message.post', 'message.update', 'reaction.add', 'status.set')
+            AND (o.status = 'pending' OR (o.status = 'claimed' AND o.lease_until < now()))
+            AND NOT {served}
+        RETURNING o.id",
+        served = crate::repo::channel_integrations::served_sql("i", "a.org_id"),
+    )))
+    .bind(connector)
+    .bind(integration)
+    .bind(NOT_SERVED)
+    .fetch_all(conn)
+    .await?)
+}
+
 /// `SKIP LOCKED` claim of up to `max` due ops of `connector_id` that `replica` may run: ops of
 /// integrations it owns, or without an integration. Also takes over `claimed` ops whose lease
 /// lapsed. A non-null `lease_until` on the old row (lapsed claim, possibly already reset to
@@ -166,6 +209,7 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
                       THEN o.payload - 'credentials_ref' - 'org_id'
                       WHEN jsonb_typeof(o.payload) = 'object'
                       THEN o.payload - 'user_credential_ref' - 'user_org_id' - 'user_meta'
+                           - 'speaks_for'
                       ELSE o.payload
                  END AS payload,
                  CASE WHEN o.kind = 'presence.deprovision'

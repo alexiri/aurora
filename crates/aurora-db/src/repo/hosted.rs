@@ -1532,16 +1532,18 @@ pub async fn home_presences(
     conn: &mut PgConnection,
     agent: Uuid,
 ) -> Result<Vec<HomePresence>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT i.connector_id AS platform, i.tenant_label, p.mode,
                 COALESCE(p.handle, i.shared_bot->>'handle') AS handle, i.tenant_ref
          FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
-         WHERE p.agent_id = $1 AND i.status = 'active'
+         JOIN agents a ON a.id = p.agent_id
+         WHERE p.agent_id = $1 AND i.status = 'active' AND {served}
            AND (p.status = 'active'
                 OR (p.connection_id IS NOT NULL AND p.status = 'needs_attention'
                     AND p.status_reason = 'poll_slowed'))
          ORDER BY i.connector_id, i.tenant_label, p.id",
-    )
+        served = crate::repo::channel_integrations::served_sql("i", "a.org_id"),
+    )))
     .bind(agent)
     .fetch_all(conn)
     .await?)

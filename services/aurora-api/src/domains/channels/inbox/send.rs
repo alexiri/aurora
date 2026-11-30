@@ -6,6 +6,7 @@ use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, CapabilitySet, Content};
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::channel_integrations::IntegrationRow;
+use aurora_db::repo::channel_ops::SPEAKS_FOR;
 use aurora_protocol::connector::{
     MentionSpeaker, MessagePostOp, MessageUpdateOp, OutFile, ReactionOp, Sender, Space, StatusOp,
     Target,
@@ -38,6 +39,7 @@ pub struct Ctx {
     pub integ: IntegrationRow,
     pub caps: CapabilitySet,
     pub manifest: Option<Value>,
+    speaks_for: Option<Uuid>,
 }
 
 impl Ctx {
@@ -51,15 +53,26 @@ impl Ctx {
             integ,
             caps,
             manifest,
+            speaks_for: None,
         }
     }
 
-    /// The organization of an org integration, for the rules that still read it. An instance
-    /// integration has none and fails here, never a fallback (P6-ICH-2 replaces every caller).
-    pub fn org_id(&self) -> Result<Uuid, super::InboxError> {
-        self.integ
-            .org_id
-            .ok_or_else(|| super::InboxError::Fatal("integration_not_served".to_owned()))
+    /// What is posted through this speaks **for the agent** (its answers, cards, narration,
+    /// tool posts), not as the platform: on an instance integration such an op is dropped
+    /// while the agent's organization is not served (13 §5.14 *Not served*).
+    #[must_use]
+    pub fn speaking_for(mut self, agent: Uuid) -> Self {
+        self.speaks_for = Some(agent);
+        self
+    }
+
+    /// Mark `payload` with the agent it speaks for, where that matters.
+    pub fn mark(&self, payload: &mut Value) {
+        if self.integ.is_instance()
+            && let Some(agent) = self.speaks_for
+        {
+            payload[SPEAKS_FOR] = json!(agent);
+        }
     }
 
     pub fn id(&self) -> Uuid {
@@ -198,7 +211,8 @@ pub async fn post(conn: &mut PgConnection, ctx: &Ctx, p: Post) -> Result<Option<
         );
         return Ok(None);
     }
-    let payload = post_payload(&p)?;
+    let mut payload = post_payload(&p)?;
+    ctx.mark(&mut payload);
     ops::enqueue(
         conn,
         NewOp {
@@ -231,7 +245,9 @@ pub async fn edit_into(
         sender: p.sender.clone(),
         content: to_value(&p.content)?,
     })?;
-    payload[ops::REPOST_KEY] = json!({"dedupe_key": repost_dedupe, "post": post_payload(&p)?});
+    let mut repost = post_payload(&p)?;
+    ctx.mark(&mut repost);
+    payload[ops::REPOST_KEY] = json!({"dedupe_key": repost_dedupe, "post": repost});
     enqueue_kind(conn, ctx, "message.update", &p.sender, payload, p.dedupe).await
 }
 
@@ -360,9 +376,10 @@ async fn enqueue_kind(
     ctx: &Ctx,
     kind: &str,
     sender: &Sender,
-    payload: Value,
+    mut payload: Value,
     dedupe: String,
 ) -> Result<Uuid, ApiError> {
+    ctx.mark(&mut payload);
     ops::enqueue(
         conn,
         NewOp {

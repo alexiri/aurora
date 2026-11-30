@@ -129,6 +129,20 @@ pub(super) async fn notify(
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// Drop the queued ops of agents whose organization their integration no longer serves
+/// ([`ops::drop_unserved`]) and wake whoever waits for one.
+pub async fn drop_unserved(
+    conn: &mut PgConnection,
+    connector: Option<&str>,
+    integration: Option<Uuid>,
+) -> Result<(), ApiError> {
+    for id in ops::drop_unserved(conn, connector, integration).await? {
+        tracing::info!(op_id = %id, reason = ops::NOT_SERVED, "operation dropped");
+        notify_op_result(conn, id).await?;
+    }
+    Ok(())
+}
+
 /// Tell correlated waiters that op `id` reached a terminal state.
 pub async fn notify_op_result(conn: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
     notify(conn, Channel::OpResult, &json!({"op_id": id})).await
@@ -385,6 +399,11 @@ async fn claim(
     };
     let deadline = Instant::now() + wait;
     loop {
+        // (13 §5.14 *Not served*) First: nothing queued for an agent whose organization is no
+        // longer served is handed out.
+        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+        drop_unserved(&mut conn, Some(&c.connector.id), None).await?;
+        drop(conn);
         let rows = ops::claim(
             &s.pool,
             &c.connector.id,

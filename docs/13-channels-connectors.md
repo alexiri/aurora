@@ -1350,6 +1350,32 @@ Everything that names an agent goes to the agent's organization's log, as today.
 field stays a required UUID, so existing connectors keep working) and `scope: "instance"` (optional; absent means
 `org`). A connector must not use `org_id` for anything; nothing it does depends on organizations (invariant 7).
 
+**As built (P6-ICH-2).** Where these amend the paragraphs above, they win.
+
+- **A default that is not served.** In a direct message, a default that is still the person's own agent but whose
+  organization is not served posts the "can't answer here any more." line and stops: there is no fall-through to the
+  person's other agents (`use <handle>`, which offers served agents only, changes it). The default is never deleted.
+  The line is posted after the listen gate and before anyone is prompted to link, refused or recorded as a reach
+  request; its limiter is the frozen line's, keyed apart from it.
+- **Nothing goes out either.** An operation that speaks for an agent (answers, files, the failure line, narration,
+  approval and reach cards and their edits, the working status and added reactions, tool posts, `send_as_me`) and is
+  not yet in a connector's hands when its agent's organization stops being served is settled `dropped` with
+  `error_code: "integration_not_served"`: when the switch or the served set changes, and again before every claim for
+  what was queued later. It is never left pending and never retried. Removals (a reaction, a status, a deleted
+  message) still go. Approvals stay pending and can be decided in the dashboard. The op payload marks the agent with
+  the internal key `speaks_for` (instance integrations only), which a claim never hands to the connector.
+- **The notice to workspace owners.** `credential_dead` sends no such notice: it writes the audit row and refreshes
+  the agent's home, and the "notice to affected agents' operators" of §4.2 is **still unbuilt** (not built here). When
+  an organization stops being served (its switch goes off, or a change of the served set), each own-right owner of
+  each affected workspace gets one e-mail naming the platform and that workspace's agents on it, and nothing about
+  any other workspace or organization. No attention item.
+- **A connector's write-backs** about a presence whose agent's organization is not served are as for an unknown
+  presence: `POST /v1/connector/credentials` (404 `not_found` for a presence target, 403
+  `credential_target_forbidden` for a connection target) and `POST /v1/connector/presence-report` (404).
+- **Audit of a person's token** (§5.11): rows that name an agent (`user_token.grant|ungrant|send`) go to the agent's
+  organization's log; the token's own rows go to the integration's log (the instance log for an instance one).
+- **Deleting an organization** also ends the grants its agents hold on tokens of instance integrations.
+
 ## 6. Invariants (enforced by the core)
 
 1. **The core authorizes; the platform never does** — speakers, reach,

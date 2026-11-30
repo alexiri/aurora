@@ -244,7 +244,10 @@ async fn target_of(conn: &mut PgConnection, t: &TurnRow) -> Result<Option<Target
     let Some(link) = link_of(conn, t, false).await? else {
         return Ok(None);
     };
-    let Some(ctx) = ctx_of(conn, link.integration_id).await? else {
+    let Some(ctx) = ctx_of(conn, link.integration_id)
+        .await?
+        .map(|c| c.speaking_for(t.agent_id))
+    else {
         return Ok(None);
     };
     // (D-495(d), D-519(e)) Never where the platform's posts are a permanent record people are
@@ -421,13 +424,17 @@ async fn enqueue_update(
     content: Content,
     dedupe: String,
 ) -> Result<(), ApiError> {
-    let payload = serde_json::to_value(MessageUpdateOp {
+    let mut payload = serde_json::to_value(MessageUpdateOp {
         space_ref: space.to_owned(),
         message_ref: message_ref.to_owned(),
         sender: sender.clone(),
         content: serde_json::to_value(&content).map_err(|e| ApiError::internal(e.to_string()))?,
     })
     .map_err(|e| ApiError::internal(e.to_string()))?;
+    // An update speaks for whom the card it edits speaks for.
+    if let Some(agent) = post.payload.get(channel_ops::SPEAKS_FOR) {
+        payload[channel_ops::SPEAKS_FOR] = agent.clone();
+    }
     ops::enqueue(
         conn,
         NewOp {

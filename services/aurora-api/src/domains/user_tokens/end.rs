@@ -109,10 +109,11 @@ pub async fn for_agent(
     agent: Uuid,
     actor: &AuditActor,
 ) -> Result<Discards, ApiError> {
-    let tokens: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT g.user_token_id, i.org_id FROM user_token_agents g
+    // Each row names the agent: its organization's log.
+    let tokens: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT g.user_token_id, a.org_id FROM user_token_agents g
            JOIN user_tokens t ON t.id = g.user_token_id
-           JOIN channel_integrations i ON i.id = t.integration_id
+           JOIN agents a ON a.id = g.agent_id
           WHERE g.agent_id = $1 FOR UPDATE OF t",
     )
     .bind(agent)
@@ -123,7 +124,7 @@ pub async fn for_agent(
     for (token, org) in tokens {
         discards.extend(end_grant(tx, token, agent).await?);
         let ev = AuditEvent::new(actor.clone(), "user_token.ungrant", Outcome::Success)
-            .org_opt(org)
+            .org(org)
             .target("user_token", token)
             .metadata(json!({"agent_id": agent, "reason": "agent_deleted"}));
         audit::insert_tx(tx, &ev).await.map_err(audit_failed)?;
@@ -142,6 +143,28 @@ pub async fn for_workspace(
            JOIN agents a ON a.id = g.agent_id WHERE a.workspace_id = $1",
     )
     .bind(workspace)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(aurora_db::DbError::from)?;
+    let mut discards = Discards::default();
+    for agent in agents {
+        discards.extend(for_agent(tx, agent, actor).await?);
+    }
+    Ok(discards)
+}
+
+/// Deletion of an organization: every grant its agents hold ends with them, also on the tokens
+/// of instance integrations, which outlive it ([`for_org`] ends the tokens of its own).
+pub async fn for_org_agents(
+    tx: &mut PgConnection,
+    org: Uuid,
+    actor: &AuditActor,
+) -> Result<Discards, ApiError> {
+    let agents: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT g.agent_id FROM user_token_agents g
+           JOIN agents a ON a.id = g.agent_id WHERE a.org_id = $1",
+    )
+    .bind(org)
     .fetch_all(&mut *tx)
     .await
     .map_err(aurora_db::DbError::from)?;

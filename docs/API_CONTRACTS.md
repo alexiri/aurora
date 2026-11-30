@@ -4141,7 +4141,29 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
 - Until P6-ICH-2 these answer 422 `integration_not_served` for an instance integration: attach, presence probe and
   re-attach, the DM-default options and `PUT`, space bindings and my spaces, the sign-in link's preview and confirm,
   adding a user token. Messages posted on one are ignored (`integration_not_served`), card clicks that need an
-  organization are refused, and `send_as_me` is not eligible.
+  organization are refused, and `send_as_me` is not eligible. (P6-ICH-2 ended this.)
+
+**As built (P6-ICH-2).** Where these amend the entries and rows above, they win.
+
+- C-1215: `Presence.served` is built (always present).
+- C-1220: each `PresenceOption` has `scope`; the options list the agent's organization's own integrations and the
+  instance integrations **serving** it (an offered one that is switched off is not listed).
+- C-1222: `GET /v1/me/dm-default-options` items have `org_id` **and** `org_name`, both required (they carried
+  neither before). The top-level `org_id` is required but **nullable**: `null` for an instance integration. The same
+  value `sso_username_seen` (C-1183) is now also on an instance integration's own view. On an instance integration
+  someone who is no active member of a served organization gets 403 `not_org_member` from the options, the sign-in
+  link's preview and its confirm; on an organization's own integration the answer stays 404, as before.
+  `PUT /v1/me/dm-defaults` and a confirm with `agent_id` answer 422 `integration_not_served` only for an agent that
+  would otherwise be reachable by the caller; any other agent stays 422 `agent_not_reachable`.
+- C-1222 / C-713: `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces` answer 404 for an
+  integration offered to none of the caller's organizations, and 422 `integration_not_served` for one that serves
+  none of them or (the POST) not the agent's. `POST /v1/presences/{id}/reattach` answers 422
+  `integration_not_served` while the presence is not served.
+- C-853: `POST /v1/me/user-tokens` on an instance integration needs the caller to be in a served organization (else
+  422 `integration_not_served`), and answers 409 `conflict`, keeping nothing, when the integration was promoted or
+  removed while the token was being verified. `PUT …/agents/{agent}` is 422 `integration_not_served` for an agent of
+  an organization an instance integration does not serve (404 as before on an organization's own).
+- C-1218: an organization's owners and admins see the links of their **active** members only.
 
 ## Shared schemas
 

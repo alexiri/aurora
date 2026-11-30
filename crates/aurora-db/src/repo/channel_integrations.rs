@@ -45,6 +45,22 @@ impl std::fmt::Debug for IntegrationRow {
     }
 }
 
+impl IntegrationRow {
+    /// An instance integration (docs/13 §5.14).
+    #[must_use]
+    pub fn is_instance(&self) -> bool {
+        self.org_id.is_none()
+    }
+
+    /// The organization that **owns** the integration, `None` for an instance one: the log of
+    /// the integration's own audit events and the wire fields that name it. Never a way to
+    /// decide whether an organization may use the integration: that is [`served`].
+    #[must_use]
+    pub fn owner_org(&self) -> Option<Uuid> {
+        self.org_id
+    }
+}
+
 const COLS: &str = "id, org_id, serves, connector_id, tenant_ref, tenant_label, config, \
     credentials_ref, credentials_version, shared_bot, status, status_reason, owner_replica_id, \
     owner_lease_until, created_at, updated_at";
@@ -108,6 +124,70 @@ pub async fn offered<'e, E: PgExecutor<'e>>(
     org: Uuid,
 ) -> Result<bool, DbError> {
     holds(exec, &offered_sql("i", "$2"), integration, org).await
+}
+
+/// Does the integration serve the **agent's** organization (`false` for an unknown agent or
+/// integration)? The question every rule about an agent's channel traffic asks.
+pub async fn served_agent<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    agent: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_integrations i, agents a
+          WHERE i.id = $1 AND a.id = $2 AND {})",
+        served_sql("i", "a.org_id")
+    )))
+    .bind(integration)
+    .bind(agent)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// Every organization the integration serves, by id.
+pub async fn served_org_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT o.id FROM organizations o, channel_integrations i
+          WHERE i.id = $1 AND {} ORDER BY o.id",
+        served_sql("i", "o.id")
+    )))
+    .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The organizations the integration serves that `user` is an active member of, by id.
+pub async fn served_orgs_of_user<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    user: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT m.org_id FROM org_members m, channel_integrations i
+          WHERE i.id = $1 AND m.user_id = $2 AND m.status = 'active' AND {} ORDER BY m.org_id",
+        served_sql("i", "m.org_id")
+    )))
+    .bind(integration)
+    .bind(user)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The integration's owning organization, with the row share-locked: it cannot be promoted or
+/// deleted while the caller's transaction is open. `None`: the integration is gone.
+pub async fn lock_owner_shared(
+    conn: &mut PgConnection,
+    integration: Uuid,
+) -> Result<Option<Option<Uuid>>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT org_id FROM channel_integrations WHERE id = $1 FOR SHARE")
+            .bind(integration)
+            .fetch_optional(conn)
+            .await?,
+    )
 }
 
 /// Every organization an instance integration is offered to, by id.
@@ -989,17 +1069,20 @@ pub async fn platforms_for_user<'e, E: PgExecutor<'e>>(
     user: Uuid,
     only_org: Option<Uuid>,
 ) -> Result<Vec<MyPlatformRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT COALESCE(c.type_id, c.id) AS kind, c.display_name,
                 NULLIF(i.shared_bot->>'handle', '') AS bot_handle,
                 EXISTS (SELECT 1 FROM user_links l
                          WHERE l.integration_id = i.id AND l.user_id = $1) AS linked
            FROM channel_integrations i
            JOIN connectors c ON c.id = i.connector_id
-           JOIN org_members m ON m.org_id = i.org_id AND m.user_id = $1 AND m.status = 'active'
-          WHERE i.status = 'active' AND ($2::uuid IS NULL OR i.org_id = $2)
+          WHERE i.status = 'active'
+            AND EXISTS (SELECT 1 FROM org_members m
+                         WHERE m.user_id = $1 AND m.status = 'active'
+                           AND ($2::uuid IS NULL OR m.org_id = $2) AND {})
           ORDER BY c.display_name, i.created_at, i.id",
-    )
+        served_sql("i", "m.org_id")
+    )))
     .bind(user)
     .bind(only_org)
     .fetch_all(exec)
