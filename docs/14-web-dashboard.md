@@ -3373,8 +3373,34 @@ Schedules · Webhooks · Chats** with counts, and one list. Empty: "No automatio
 - **Chats**: the empty state "<Agent> isn't in any chat yet / Only organization owners and admins can connect a chat platform." has
   **Ask an admin** to connect the platforms the instance has connectors for, an optional **Why do you need it?** (500 characters)
   and **Send request**; afterwards "Asked an admin · Undo". The request goes to every admin who can do it, so no admin's name is in
-  the control. With a chat platform the page has a **Chats** group under the list: presences, progress in chat (Set up), space bindings
-  and reach requests (Expert).
+  the control. With a chat platform the page has a **Chats** group under the list: presences, channel names or their count, progress
+  in chat and reach requests. What each viewer sees and what is gated is below (*Where an agent is in chat*).
+- (FIX-314, D-537) A chat row's *when* also names the bot and, for the shared bot, the channels: "In chats on Mattermost ·
+  Shared bot @aurora · in 3 channels", "In chats on Mattermost · Own bot @ops-helper" (an agent's own bot is not bound to
+  channels, so it has no count; a paused row adds "· not answering").
+
+## Where an agent is in chat (FIX-314, D-537, C-1229..C-1231)
+
+- **One summary line** (`components/channels/chat-summary.tsx`): the platform's icon (named for assistive technology), the
+  platform tenant's label, the bot's `@handle`, the state (**On**, **Needs attention**, **Setting up**, **Off**, or
+  **Paused** while the organization doesn't use the platform) and, for the shared bot, "in N channels" ("in 1 channel", "in
+  no channels"). The state is always a word. A tracker account has no channels.
+- **Who sees what.** Everyone who can use the agent sees where it is. The names of the channels it is bound in are for the
+  workspace's owners, and for an organization's owners and admins (`administers`), who read and change nothing. Anyone else
+  reads "Answers in 3 channels. Workspace owners can see which." ("Answers in no channels yet." at zero). An emergency
+  reader sees no chats.
+- **Where.** (1) The agent's header, under the name, one line per chat, each a link to Automations' chats
+  (`?tab=channels`; a bring-your-own agent: `?tab=connect`); nothing when the agent is in no chat. (2) The workspace's
+  Agents cards, from one list for the workspace; a failed read says so above the cards. (3) The organization's Chat
+  platforms page, under each connection: "Agents on <label>", each with its name (a link to the agent), workspace, bot,
+  state and channels; "No agent of <Org> is on it yet." when there is none. (4) A bring-your-own agent has no Automations
+  page: its Computer: Connect page has the same **Presences** list and channel names or count.
+- **View levels.** The presence rows (platform, tenant, bot, state) show at every level. Attaching, detaching,
+  re-attaching, the tracker account's changes, the next steps and progress in chat are Set up; the controls of each bound
+  channel (listening, follow-ups, remove) and reach requests are Expert. Each gated block shows the standard line that
+  opens it in place. The channel names are not gated.
+- **Errors.** A failed read of the agent's chats shows the standard error with a retry; the filter then reads **Chats**
+  with no count, and the page never says there are none.
 
 ## Onboarding (phase 4, P4-ONB-2, D-141)
 
@@ -4221,8 +4247,9 @@ use it (`13 §5.14`). Vocabulary: "connected for every organization" / "for sele
   deleted.". `usage` doesn't say that an organization had switched the connection off itself, so such an organization
   is counted too. **Delete** types the label ("chat platform" or "server" name) and its button is **Delete for every
   organization**. **Linked people** shows "—" for a person who is in no served organization.
-- **The organization's row** says how many of its agents are on it ("4 agents of Acme are on it."; the API gives a
-  count, not the agents). It has a read-only **Linked people** button (its own active members' links, C-1218; an
+- **The organization's row** lists its agents on it (FIX-314, C-1231: name, workspace, bot, state, channels; "No agent of
+  Acme is on it yet."), in place of the earlier bare count; only this organization's agents, never another's. It has a
+  read-only **Linked people** button (its own active members' links, C-1218; an
   organization's own connections keep **User links**). The platform's tile
   reads "Connected for every organization by your instance admins" while one of that platform is offered to the
   organization (switched off too). **Members** see a row (label, platform, "Connected by your instance admins", no

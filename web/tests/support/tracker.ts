@@ -147,6 +147,7 @@ export const trackerPresence = (over: Record<string, unknown> = {}) => ({
   status_reason: null,
   poll: "normal",
   served: true,
+  bindings: { count: 0 },
   setup: null,
   connection: { id: "c1", label: "Night Manager", scope: "workspace" },
   created_at: T,

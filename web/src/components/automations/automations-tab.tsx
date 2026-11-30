@@ -12,7 +12,6 @@ import { WebhookRow } from "@/components/automations/webhook-row";
 import { ChannelsBody, NoChatYet } from "@/components/channels/agent-channels-tab";
 import { isPaused, PausedPresence } from "@/components/channels/presence-paused";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
-import { Altitude } from "@/components/ui/altitude";
 import { BulkSelectAll, useBulkOn, useSelection } from "@/components/ui/bulk-bar";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -27,6 +26,7 @@ import { useDetachPresence, usePresenceOptions, usePresences, type Presence } fr
 import { useConnectors } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
 import { isTrackerPresence, trackerStateText } from "@/lib/channels";
+import { botText, channelsText } from "@/lib/chat-presence";
 import { useSchedules } from "@/lib/api/schedules";
 import { useWebhooks } from "@/lib/api/webhooks";
 import { useWhoCan } from "@/lib/api/who-can";
@@ -46,12 +46,14 @@ function ChatRow({ agentId, agentName, p, platform, orgId }: { agentId: string; 
   // (P6-PING-4) An agent's own tracker account has no channel: its words are the account's.
   const tracker = isTrackerPresence(p);
   const openLabel = tracker ? "Open settings" : "Open channel";
+  // (FIX-314, D-537) The bot, and for the shared bot how many channels it is bound in.
+  const inChats = [`In chats on ${platform}`, botText(p.mode, p.handle), channelsText(p.mode, p.bindings.count)].filter(Boolean).join(" · ");
   return (
     <RowShell
       kind="chat"
       name={`${platform} · ${p.tenant_label}`}
       on={on}
-      when={paused ? `In chats on ${platform} · not answering` : tracker ? trackerStateText(p) : on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
+      when={tracker && !paused ? trackerStateText(p) : paused ? `${inChats} · not answering` : on ? inChats : `${inChats} · not answering yet`}
       notices={
         <>
           {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
@@ -166,6 +168,8 @@ export function AutomationsTab({
   const chats = presences.data?.items ?? [];
   const platformOf = (p: Presence) => connectors.data?.items.find((c) => c.id === p.connector_id)?.display_name ?? "a chat platform";
   const hasPlatform = (options.data?.items.length ?? 0) > 0 || chats.length > 0;
+  // (FIX-314) A failed read of the chats is said as one, never counted as none.
+  const chatsFailed = !readOnly && presences.isError;
   const total = sch.length + hooks.length + chats.length;
   const show = (k: Exclude<AutomationFilter, "all">) => filter === "all" || filter === k;
   const picked: BulkAutomation[] = [
@@ -191,10 +195,10 @@ export function AutomationsTab({
     </Button>
   );
   const filters: { value: AutomationFilter; label: string }[] = [
-    { value: "all", label: `All ${total}` },
+    { value: "all", label: chatsFailed ? "All" : `All ${total}` },
     { value: "schedules", label: `Schedules ${sch.length}` },
     { value: "webhooks", label: `Webhooks ${hooks.length}` },
-    ...(readOnly ? [] : [{ value: "chats" as const, label: `Chats ${chats.length}` }]),
+    ...(readOnly ? [] : [{ value: "chats" as const, label: chatsFailed ? "Chats" : `Chats ${chats.length}` }]),
   ];
 
   return (
@@ -211,7 +215,7 @@ export function AutomationsTab({
       ) : null}
       {creating === "webhook" ? <WebhookForm agentId={agentId} agentName={agentName} canOwn={canOwn} onDone={() => setCreating(null)} onReveal={setReveal} /> : null}
 
-      {total === 0 && !creating ? (
+      {total === 0 && !creating && !chatsFailed ? (
         <EmptyState title="No automations yet" when={readOnly ? undefined : `${agentName} can run on a schedule, when something calls it, or in a chat.`} action={newButton} />
       ) : null}
 
@@ -241,21 +245,21 @@ export function AutomationsTab({
                 : null}
               {show("chats") ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} orgId={orgId} />) : null}
             </ItemList>
-          ) : (
+          ) : chatsFailed && filter === "chats" ? null : (
             <p className="text-sm text-muted">Nothing of this kind yet.</p>
           )}
         </>
       ) : null}
 
-      {/* The Chats set-up: with a chat platform (or a chat the agent is in) it is the presences, bindings and reach; without, the ask. */}
+      {/* The Chats group: with a chat platform (or a chat the agent is in) it is the presences, channels and reach; without, the ask. */}
       {/* Only an organization owner or admin can connect a platform, so with none the Chats group is where everyone else (a personal-workspace owner included) asks for one (channels-3). */}
-      {!readOnly && show("chats") && (hasPlatform || filter === "chats" || !canConnect) ? (
+      {!readOnly && show("chats") && (chatsFailed || hasPlatform || filter === "chats" || !canConnect) ? (
         <div id="chats" ref={chatsRef} className="scroll-mt-4 space-y-3 pt-2">
           <h3 className="font-display text-base font-semibold text-ink">Chats</h3>
-          {hasPlatform ? (
-            <Altitude id="chat.setup" level="setup">
-              <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
-            </Altitude>
+          {chatsFailed ? (
+            <ErrorState error={presences.error} onRetry={() => void presences.refetch()} />
+          ) : hasPlatform ? (
+            <ChannelsBody agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} narrationCards={narrationCards} />
           ) : (
             <NoChatYet agentName={agentName} wsId={wsId} />
           )}

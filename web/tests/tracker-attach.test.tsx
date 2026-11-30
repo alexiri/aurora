@@ -283,6 +283,7 @@ describe("who may give an agent its own account", () => {
     poll: "normal",
     setup: null,
     connection: null,
+    bindings: { count: 0 },
     created_at: "2026-11-28T10:00:00Z",
   };
 

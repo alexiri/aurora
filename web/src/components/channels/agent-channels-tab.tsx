@@ -36,6 +36,8 @@ import {
   type SpaceBinding,
 } from "@/lib/api/channels";
 import { attachErrorText, isTrackerPresence, ownerOnlyText } from "@/lib/channels";
+import { useAltitude } from "@/lib/altitude";
+import { answersInText, botText } from "@/lib/chat-presence";
 import { ErrorNotice } from "@/components/ui/notice";
 import { usePatchAgent } from "@/lib/api/agents";
 import { dedicatedFields, formFields, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
@@ -254,6 +256,7 @@ function PresenceRow({
   p,
   connector,
   orgId,
+  manage,
 }: {
   agentId: string;
   agentName: string;
@@ -262,6 +265,8 @@ function PresenceRow({
   p: Presence;
   connector?: ConnectorInfo;
   orgId?: string;
+  /** (FIX-314) The setup controls show (Set up, or the gated line was opened); the row itself shows at every level. */
+  manage: boolean;
 }) {
   const platform = connector?.display_name ?? p.connector_id;
   const paused = isPaused(p);
@@ -278,9 +283,8 @@ function PresenceRow({
     <li className="space-y-3 p-3 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium text-ink">{connector?.display_name ?? p.connector_id}</span>
-        <span className="text-sm text-ink-2">{p.tenant_label}</span>
-        <span className="text-xs text-muted">{p.mode}</span>
-        {p.handle ? <code className="font-mono text-xs text-ink-2">{p.handle}</code> : null}
+        <span className="min-w-0 break-all text-sm text-ink-2">{p.tenant_label}</span>
+        <span className="min-w-0 break-all text-sm text-ink-2">{botText(p.mode, p.handle)}</span>
         {paused ? null : <StatusChip status={p.status} />}
       </div>
       {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
@@ -289,22 +293,24 @@ function PresenceRow({
           {p.status_reason}
         </Notice>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        {paused ? null : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={reattach.isPending || ownerOnly}
-            onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
-          >
-            Re-attach
+      {manage ? (
+        <div className="flex flex-wrap gap-2">
+          {paused ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={reattach.isPending || ownerOnly}
+              onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
+            >
+              Re-attach
+            </Button>
+          )}
+          <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
+            Detach
           </Button>
-        )}
-        <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
-          Detach
-        </Button>
-      </div>
-      {ownerOnly && !paused ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
+        </div>
+      ) : null}
+      {manage && ownerOnly && !paused ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
       <ConfirmDialog
         open={detaching}
         onOpenChange={setDetaching}
@@ -347,7 +353,7 @@ function PresenceRow({
   );
 }
 
-function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string }) {
+function Presences({ agentId, orgId, canOwn, agentName, wsId, manage }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string; manage: boolean }) {
   const q = usePresences(agentId);
   const workspaceName = useWorkspace(wsId).data?.name ?? "this workspace";
   const connectors = useConnectors();
@@ -357,7 +363,7 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
   return (
     <Section id="presences" title="Presences" description="Where this agent is present on chat platforms.">
       {q.data.items.length === 0 ? (
-        <EmptyState title="Not attached anywhere">Attach this agent to a chat platform below.</EmptyState>
+        <EmptyState title="Not attached anywhere">{manage ? "Attach this agent to a chat platform below." : undefined}</EmptyState>
       ) : (
         <ItemList aria-label="Presence list">
           {q.data.items.map((p) =>
@@ -372,10 +378,12 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
                 canOwn={canOwn}
                 presence={p}
                 connector={byId.get(p.connector_id)}
+                manage={manage}
               />
             ) : (
               <PresenceRow
                 key={p.id}
+                manage={manage}
                 agentId={agentId}
                 agentName={agentName}
                 workspaceName={workspaceName}
@@ -388,19 +396,32 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
           )}
         </ItemList>
       )}
+    </Section>
+  );
+}
+
+/** The setup of the chats: what comes after attaching (owners) and attaching another one. */
+function PresenceSetup({ agentId, orgId, canOwn, agentName, wsId }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string }) {
+  const q = usePresences(agentId);
+  const workspaceName = useWorkspace(wsId).data?.name ?? "this workspace";
+  // The list above says why when the read fails.
+  if (!q.data) return null;
+  return (
+    <>
       {canOwn
         ? q.data.items
             .filter((p) => isTalkable(p) && !isTrackerPresence(p) && !isPaused(p))
             .map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
         : null}
       <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} />
-    </Section>
+    </>
   );
 }
 
 const LISTEN: Listen[] = ["mentions", "all"];
 
-function Bindings({ agentId }: { agentId: string }) {
+/** `manage` shows each channel's controls; without it the list is the names, to read. */
+function Bindings({ agentId, manage }: { agentId: string; manage: boolean }) {
   const q = useSpaceBindings(agentId);
   const patch = usePatchSpaceBinding(agentId);
   const del = useDeleteSpaceBinding(agentId);
@@ -415,43 +436,47 @@ function Bindings({ agentId }: { agentId: string }) {
         <ItemList aria-label="Space binding list">
           {q.data.items.map((b) => (
             <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm sm:px-4">
-              <span className="font-medium text-ink">{b.space_label}</span>
-              <label className="flex items-center gap-2 text-ink-2">
-                Listen
-                <select
-                  aria-label={`Listen mode for ${b.space_label}`}
-                  className={inputClass + " w-auto"}
-                  value={b.listen}
-                  disabled={patch.isPending}
-                  onChange={(e) => patch.mutate({ id: b.id, body: { listen: e.target.value as Listen } })}
-                >
-                  {LISTEN.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center gap-2 text-ink-2">
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-accent"
-                  checked={b.followups_need_mention}
-                  disabled={patch.isPending}
-                  onChange={(e) => patch.mutate({ id: b.id, body: { followups_need_mention: e.target.checked } })}
-                />
-                Follow-ups need a mention
-              </label>
-              <Button
-                variant="outline"
-                size="sm"
-                className="sm:ml-auto"
-                aria-label={`Remove binding ${b.space_label}`}
-                disabled={del.isPending}
-                onClick={() => setRemoving(b)}
-              >
-                Remove
-              </Button>
+              <span className="min-w-0 break-all font-medium text-ink">{b.space_label}</span>
+              {manage ? (
+                <>
+                  <label className="flex items-center gap-2 text-ink-2">
+                    Listen
+                    <select
+                      aria-label={`Listen mode for ${b.space_label}`}
+                      className={inputClass + " w-auto"}
+                      value={b.listen}
+                      disabled={patch.isPending}
+                      onChange={(e) => patch.mutate({ id: b.id, body: { listen: e.target.value as Listen } })}
+                    >
+                      {LISTEN.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-ink-2">
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-accent"
+                      checked={b.followups_need_mention}
+                      disabled={patch.isPending}
+                      onChange={(e) => patch.mutate({ id: b.id, body: { followups_need_mention: e.target.checked } })}
+                    />
+                    Follow-ups need a mention
+                  </label>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="sm:ml-auto"
+                    aria-label={`Remove binding ${b.space_label}`}
+                    disabled={del.isPending}
+                    onClick={() => setRemoving(b)}
+                  >
+                    Remove
+                  </Button>
+                </>
+              ) : null}
             </li>
           ))}
         </ItemList>
@@ -573,21 +598,75 @@ export function NoChatYet({ agentName, wsId }: { agentName?: string; wsId?: stri
   );
 }
 
-/** Presences, space bindings, reach requests and progress in chat: the Chats group of the Automations page. */
-export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn, wsId, narrationCards = false }: { agentId: string; agentName?: string; orgId?: string; canOwn: boolean; wsId?: string; narrationCards?: boolean }) {
+/**
+ * (FIX-314, D-537, C-1229) Which channels the agent answers in. The **names** are for the workspace's owners, and for an
+ * organization's owners and admins (`administers`), who change nothing: a name can be a private channel the reader is not
+ * in. Everyone else reads how many there are. Only an owner's controls are gated (Expert).
+ */
+function ChannelNames({ agentId, canOwn, wsId }: { agentId: string; canOwn: boolean; wsId?: string }) {
+  const workspace = useWorkspace(wsId);
+  const presences = usePresences(agentId);
+  const alt = useAltitude();
+  const [opened, setOpened] = useState(false);
+  const shared = (presences.data?.items ?? []).filter((p) => p.mode === "shared");
+  const count = shared.reduce((n, p) => n + p.bindings.count, 0);
+  if (canOwn || workspace.data?.administers) {
+    return (
+      <div className="space-y-3">
+        <Bindings agentId={agentId} manage={canOwn && (alt.allows("expert") || opened)} />
+        {canOwn && count > 0 ? (
+          <Altitude id="chat.bindings" level="expert" label="Listening, follow-ups and removing channels" onOpen={() => setOpened(true)}>
+            {null}
+          </Altitude>
+        ) : null}
+      </div>
+    );
+  }
+  // Until the workspace is read, it isn't known whether this person may read the names.
+  if (shared.length === 0 || (wsId && workspace.isPending)) return null;
+  return <p className="text-sm text-ink-2">{answersInText(count)}</p>;
+}
+
+/**
+ * Presences, space bindings, reach requests and progress in chat: the Chats group of the Automations page. The presences
+ * show at every view level; what sets them up is behind one line (FIX-314). A bring-your-own agent (`byo`) has the
+ * presences and the channels, without reach requests or progress in chat.
+ */
+export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn, wsId, narrationCards = false, byo = false }: { agentId: string; agentName?: string; orgId?: string; canOwn: boolean; wsId?: string; narrationCards?: boolean; byo?: boolean }) {
+  const alt = useAltitude();
+  const [setupOpened, setSetupOpened] = useState(false);
+  const manage = alt.allows("setup") || setupOpened;
   return (
     <div className="space-y-8">
-      <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />
-      <Presences agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} />
-      {/* (P5-REFINE-3, P5-REFINE-14) Space bindings and Reach requests are Expert. */}
-      {canOwn ? (
-        <Altitude id="chat.bindings" level="expert">
-          <Bindings agentId={agentId} />
-        </Altitude>
-      ) : null}
-      <Altitude id="chat.reach" level="expert">
-        <Reach agentId={agentId} canOwn={canOwn} />
+      <Presences agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} manage={manage} />
+      <Altitude id="chat.setup" level="setup" label={byo ? "Attach and detach chats" : "Attach, detach and progress in chat"} onOpen={() => setSetupOpened(true)}>
+        <PresenceSetup agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} />
+        {byo ? null : <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />}
       </Altitude>
+      {/* (P5-REFINE-3, P5-REFINE-14) The channels' controls and the reach requests are Expert. */}
+      <ChannelNames agentId={agentId} canOwn={canOwn} wsId={wsId} />
+      {byo ? null : (
+        <Altitude id="chat.reach" level="expert">
+          <Reach agentId={agentId} canOwn={canOwn} />
+        </Altitude>
+      )}
+    </div>
+  );
+}
+
+/**
+ * (FIX-314, D-537) A bring-your-own agent has no Automations page: its chats are on its Connect page. Nothing when it is
+ * in no chat and the organization has no chat platform to attach it to.
+ */
+export function ByoChats(props: { agentId: string; agentName: string; orgId?: string; canOwn: boolean; wsId?: string }) {
+  const options = usePresenceOptions(props.agentId);
+  const presences = usePresences(props.agentId);
+  if (presences.isPending) return <Loading />;
+  if (presences.data && presences.data.items.length === 0 && (options.data?.items.length ?? 0) === 0) return null;
+  return (
+    <div id="chats" className="space-y-3">
+      <h3 className="font-display text-base font-semibold text-ink">Chats</h3>
+      <ChannelsBody {...props} byo />
     </div>
   );
 }

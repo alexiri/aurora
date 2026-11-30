@@ -2831,7 +2831,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Presences of an agent (`can_use`). */
+        /** Presences of an agent (`can_use`, or `can_administer` read-only). */
         get: operations["listAgentPresences"];
         put?: never;
         /**
@@ -3120,7 +3120,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Space bindings of an agent (`can_own`). */
+        /** Space bindings of an agent (`can_own`, or `can_administer` read-only). */
         get: operations["listAgentSpaceBindings"];
         put?: never;
         /**
@@ -5499,6 +5499,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/channel-integrations/{id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's agents on a connection (C-1231; organization owner or admin). The
+         *     connection is the organization's own or one offered to it; another organization's agents are
+         *     never listed.
+         */
+        get: operations["listOrgChannelIntegrationAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/channel-integrations/{id}/use": {
         parameters: {
             query?: never;
@@ -7321,6 +7342,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{ws}/agent-chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the agents of a workspace are in chat (C-1230; `can_use` or `can_administer`). */
+        get: operations["listWorkspaceAgentChats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{ws}/agent-templates": {
         parameters: {
             query?: never;
@@ -8581,6 +8619,11 @@ export interface components {
          */
         AgentAiKeys: {
             items: components["schemas"]["AgentAiKey"][];
+        };
+        AgentChats: {
+            /** Format: uuid */
+            agent_id: string;
+            presences: components["schemas"]["PresenceSummary"][];
         };
         /** @description A link seen from one of its two agents. */
         AgentLink: {
@@ -12401,6 +12444,25 @@ export interface components {
             to: string;
             totals: components["schemas"]["UsageCounters"];
         };
+        /** @description One of an organization's agents on a connection. */
+        IntegrationAgent: {
+            agent_handle: string;
+            /** Format: uuid */
+            agent_id: string;
+            agent_name: string;
+            /** Format: int64 */
+            bindings_count: number;
+            handle?: string | null;
+            mode: components["schemas"]["PresenceMode"];
+            served: boolean;
+            status: components["schemas"]["PresenceStatus"];
+            /** Format: uuid */
+            workspace_id: string;
+            workspace_name: string;
+        };
+        IntegrationAgentList: {
+            items: components["schemas"]["IntegrationAgent"][];
+        };
         IntegrationOrg: {
             /** Format: uuid */
             id: string;
@@ -16118,6 +16180,11 @@ export interface components {
         Presence: {
             /** Format: uuid */
             agent_id: string;
+            /**
+             * @description (C-1229) How many channels the agent is bound in on this integration; their names are a
+             *     separate read.
+             */
+            bindings: components["schemas"]["PresenceBindings"];
             connection?: components["schemas"]["PresenceConnectionRef"] | null;
             connector_id: string;
             /** Format: date-time */
@@ -16140,6 +16207,13 @@ export interface components {
             status: components["schemas"]["PresenceStatus"];
             status_reason?: string | null;
             tenant_label: string;
+        };
+        PresenceBindings: {
+            /**
+             * Format: int64
+             * @description The agent's active space bindings.
+             */
+            count: number;
         };
         PresenceCandidate: {
             account?: string | null;
@@ -16213,6 +16287,25 @@ export interface components {
         };
         /** @enum {string} */
         PresenceStatus: "pending_setup" | "active" | "disabled" | "needs_attention";
+        /** @description One chat an agent is in, as a list shows it: no channel names. */
+        PresenceSummary: {
+            /**
+             * Format: int64
+             * @description The agent's active space bindings on this integration.
+             */
+            bindings_count: number;
+            connector_id: string;
+            handle?: string | null;
+            /** Format: uuid */
+            integration_id: string;
+            mode: components["schemas"]["PresenceMode"];
+            /** @description The platform's display name. */
+            platform_label: string;
+            /** @description False while the integration does not serve the agent's organization. */
+            served: boolean;
+            status: components["schemas"]["PresenceStatus"];
+            tenant_label: string;
+        };
         PreviewAddonSourceRequest: {
             url: string;
         };
@@ -19845,6 +19938,9 @@ export interface components {
             timezone: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        WorkspaceAgentChats: {
+            items: components["schemas"]["AgentChats"][];
         };
         /**
          * @description (FIX-234, C-1162) `Workspace.audience`: the workspace's people in their own right and its
@@ -43299,6 +43395,64 @@ export interface operations {
             };
         };
     };
+    listOrgChannelIntegrationAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationAgentList"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     setChannelIntegrationUse: {
         parameters: {
             query?: never;
@@ -51756,6 +51910,54 @@ export interface operations {
             };
             /** @description audit_unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listWorkspaceAgentChats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgentChats"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

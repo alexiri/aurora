@@ -1,3 +1,4 @@
+import type { PresenceSummary } from "@/lib/api/channels";
 import type { Agent } from "@/lib/api/queries";
 
 import { AgentCard } from "./agents/agent-card";
@@ -16,7 +17,10 @@ export function AgentsList({
   wsId,
   orgId,
   chat = true,
+  inChat,
 }: {
+  /** (FIX-314) Where each agent is in chat, by agent id. */
+  inChat?: ReadonlyMap<string, readonly PresenceSummary[]>;
   agents: readonly Agent[];
   base?: string;
   showTokenBadges?: boolean;
@@ -40,6 +44,7 @@ export function AgentsList({
           wsId={wsId}
           orgId={orgId}
           chat={chat}
+          inChat={inChat?.get(a.id)}
         />
       ))}
     </CardGrid>

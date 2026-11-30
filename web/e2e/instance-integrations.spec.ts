@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { serious } from "./support/axe";
-import { agent, id, mattermostConnector, mattermostType, mockApi, org } from "./support/mock-api";
+import { agent, id, mattermostConnector, mattermostType, mockApi, org, ws } from "./support/mock-api";
 import { overflow, titled, type Scheme } from "./support/open";
 
 // P6-ICH-3 (`14 §15`, C-1215..C-1222), on the mock API: a chat platform connected once for every organization or
@@ -52,8 +52,14 @@ const choice = (n: number, name: string, workspace: string, from: { id: string; 
 
 const presence = {
   id: id(930), agent_id: agent.id, integration_id: id(901), connector_id: "mattermost", tenant_label: LABEL, mode: "shared", handle: "@aurora",
-  status: "active", status_reason: null, poll: "normal", setup: null, connection: null, created_at: now, served: false,
+  status: "active", status_reason: null, poll: "normal", setup: null, connection: null, created_at: now, served: false, bindings: { count: 2 },
 };
+
+/** (FIX-314, C-1231) The organization's agents on the offered connection: long names that must wrap at 390 px. */
+const onIt = [
+  { agent_id: id(950), agent_name: "Daneel", agent_handle: "daneel", workspace_id: ws.id, workspace_name: "Main workspace", mode: "shared", handle: "aurora", status: "active", served: true, bindings_count: 2 },
+  { agent_id: id(951), agent_name: "Operations-night-shift-assistant-for-the-physics-department", agent_handle: "nightshift", workspace_id: ws.id, workspace_name: "Main workspace", mode: "dedicated", handle: "operations-night-shift-assistant", status: "needs_attention", served: true, bindings_count: 0 },
+];
 
 interface Options {
   /** The choices of the person's agents span two organizations. */
@@ -106,6 +112,7 @@ async function mock(page: Page, opts: Options) {
       return json({ in_use: inUse });
     }
     if (p === `/v1/orgs/${org.id}/channel-integrations`) return json({ items: [offered(inUse)], next_cursor: null });
+    if (p === `/v1/orgs/${org.id}/channel-integrations/${id(901)}/agents`) return json({ items: onIt });
     if (p === "/v1/me/channel-links") {
       return json({ items: [{ id: id(941), integration_id: id(901), connector_id: "mattermost", tenant_label: LABEL, platform_user_ref: "u-7c2a91f04b", method: "sign_in_link", created_at: now }] });
     }
@@ -258,6 +265,8 @@ for (const scheme of ["light", "dark"] as const) {
       const row = page.getByTestId("org-instance-row");
       await expect(row).toContainText("Connected by your instance admins");
       await expect(page.getByText("Connected for every organization by your instance admins")).toBeVisible();
+      // (FIX-314, C-1231) This organization's agents on it, in place of a bare count.
+      await expect(row.getByRole("list", { name: `Agents on ${LABEL}` }).getByRole("listitem").first()).toContainText("Main workspace · Shared bot @aurora · On · in 2 channels");
       await clean(page, "org-instance-row", "org-row");
       const use = row.getByRole("switch", { name: `Use in ${org.name}` });
       await use.click();

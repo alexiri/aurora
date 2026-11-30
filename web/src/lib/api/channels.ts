@@ -34,6 +34,9 @@ export interface AlreadyBound {
 export type IntegrationOwner = { kind: "org"; orgId: string } | { kind: "instance" };
 export type NewIntegration = S["CreateIntegrationRequest"] & { serves?: ServesMode; org_ids?: string[] };
 export type PresenceOption = S["PresenceOption"];
+/** (C-1230) One chat of an agent as the workspace's list gives it, and (C-1231) one of an organization's agents on a connection. */
+export type PresenceSummary = S["PresenceSummary"];
+export type IntegrationAgent = S["IntegrationAgent"];
 export type PresenceMode = S["PresenceMode"];
 export type SpaceBinding = S["SpaceBinding"];
 export type UserLink = S["UserLink"];
@@ -51,6 +54,9 @@ export const channelKeys = {
   bindings: (agent: string) => ["agents", agent, "space-bindings"] as const,
   mySpaces: (integration: string) => ["channel-integrations", integration, "my-spaces"] as const,
   reach: (agent: string) => ["agents", agent, "reach"] as const,
+  workspaceChats: (ws: string) => ["workspaces", ws, "agent-chats"] as const,
+  /** Under the organization's integrations, so whatever changes those reads this again. */
+  integrationAgents: (org: string, integration: string) => ["orgs", org, "channel-integrations", integration, "agents"] as const,
   myLinks: ["me", "channel-links"] as const,
   myPlatforms: ["me", "chat-platforms"] as const,
   dmDefaults: ["me", "dm-defaults"] as const,
@@ -195,6 +201,25 @@ export function usePresences(agent: string, enabled = true) {
   });
 }
 
+/** (C-1230) Where the workspace's agents are in chat, in one read. Disabled without a workspace id. */
+export function useWorkspaceAgentChats(wsId: string | undefined) {
+  return useQuery({
+    queryKey: channelKeys.workspaceChats(wsId ?? ""),
+    enabled: !!wsId,
+    queryFn: () => unwrap(api.GET("/v1/workspaces/{ws}/agent-chats", { params: { path: { ws: wsId! } } })),
+    retry: retryUnlessClientError,
+  });
+}
+
+/** (C-1231) The organization's agents on one connection (organization owners and admins). */
+export function useIntegrationAgents(orgId: string, integration: string) {
+  return useQuery({
+    queryKey: channelKeys.integrationAgents(orgId, integration),
+    queryFn: () => unwrap(api.GET("/v1/orgs/{org}/channel-integrations/{id}/agents", { params: { path: { org: orgId, id: integration } } })),
+    retry: retryUnlessClientError,
+  });
+}
+
 export function usePresenceOptions(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.presenceOptions(agent),
@@ -301,7 +326,7 @@ export function useMySpaces(integration: string, enabled: boolean) {
 /** Bind the agent to a space from the dashboard (C-713). */
 export function useCreateSpaceBinding(agent: string) {
   return useInvalidatingMutation((body: S["CreateBindingRequest"]) =>
-    unwrap(api.POST("/v1/agents/{agent}/space-bindings", { params: { path: { agent } }, body })), channelKeys.bindings(agent));
+    unwrap(api.POST("/v1/agents/{agent}/space-bindings", { params: { path: { agent } }, body })), channelKeys.bindings(agent), channelKeys.presences(agent));
 }
 
 export function usePatchSpaceBinding(agent: string) {
@@ -310,7 +335,7 @@ export function usePatchSpaceBinding(agent: string) {
 }
 
 export function useDeleteSpaceBinding(agent: string) {
-  return useInvalidatingMutation((id: string) => unwrap(api.DELETE("/v1/space-bindings/{id}", { params: { path: { id } } })), channelKeys.bindings(agent));
+  return useInvalidatingMutation((id: string) => unwrap(api.DELETE("/v1/space-bindings/{id}", { params: { path: { id } } })), channelKeys.bindings(agent), channelKeys.presences(agent));
 }
 
 export function useReach(agent: string) {

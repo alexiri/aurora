@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { Avatar } from "@/components/agent-avatar";
 import { TokenBadges } from "@/components/agents/token-badges";
+import { ChatSummary } from "@/components/channels/chat-summary";
+import type { PresenceSummary } from "@/lib/api/channels";
 import { AttentionChip } from "@/components/ui/attention-chip";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -23,7 +25,10 @@ export function AgentCard({
   wsId,
   orgId,
   chat = false,
+  inChat,
 }: {
+  /** (FIX-314, C-1230) Where the agent is in chat; no line when it is in none. */
+  inChat?: readonly PresenceSummary[];
   agent: Agent;
   /** The agent's page; without it the name is plain text. */
   href?: string;
@@ -75,6 +80,7 @@ export function AgentCard({
         </div>
       ) : null}
       {wsId && orgId ? <AgentSummary wsId={wsId} orgId={orgId} agent={a} className="space-y-0.5 text-sm text-ink-2" /> : null}
+      {inChat?.length ? <ChatSummary items={inChat.map((p) => ({ ...p, channels: p.bindings_count }))} className="flex-col" /> : null}
       {chat && href ? (
         <div className="mt-auto pt-1">
           <Link href={href} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label={`Chat with ${a.name}`}>

@@ -339,7 +339,7 @@ describe("AgentChannelsTab", () => {
   it("detaches and re-attaches a presence", async () => {
     const calls = setup({
       "GET /v1/agents/a1/presences": () =>
-        json(200, { items: [{ id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "slack", tenant_label: "Acme Slack", mode: "shared", handle: null, status: "needs_attention", status_reason: "token revoked", served: true, created_at: T }] }),
+        json(200, { items: [{ id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "slack", tenant_label: "Acme Slack", mode: "shared", handle: null, status: "needs_attention", status_reason: "token revoked", served: true, bindings: { count: 0 }, created_at: T }] }),
       "POST /v1/presences/p1/reattach": () => json(200, {}),
       "DELETE /v1/presences/p1": () => json(204, null),
     });
