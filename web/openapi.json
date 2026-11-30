@@ -27840,6 +27840,19 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "agent_id",
+            "in": "query",
+            "description": "With `mine=true`: each item also says whether it is closed for this agent (`can_own`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -56035,6 +56048,45 @@
           }
         }
       },
+      "Closed": {
+        "type": "object",
+        "description": "A closed space (C-1225).",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "level": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleLevel",
+                "description": "The level that closes it; `null` for `member_count_unknown`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "member_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ClosedReason"
+          }
+        }
+      },
       "ClosedBy": {
         "type": "object",
         "description": "(C-1081) The person who declined, by display name only.",
@@ -56054,6 +56106,16 @@
           "org_admin",
           "instance_admin",
           "system"
+        ]
+      },
+      "ClosedReason": {
+        "type": "string",
+        "description": "Why a space is closed.",
+        "enum": [
+          "denied",
+          "not_allowed",
+          "too_many_members",
+          "member_count_unknown"
         ]
       },
       "ComputerView": {
@@ -66627,6 +66689,17 @@
           "bot_present": {
             "type": "boolean",
             "description": "Always true: `spaces.list` is the bot's own view (C-714)."
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closed",
+                "description": "Only with `agent_id=`: why the space is closed for that agent, `null` when it is open\n(C-1225). Absent without `agent_id=`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "kind": {
             "type": "string",
@@ -82114,6 +82187,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Closed",
+                "description": "Why the rules close this space for the agent now (C-1225); `null` while it is open. A\nbinding of a closed space routes nothing until it opens again."
               },
               {
                 "type": "null"

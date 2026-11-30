@@ -40,6 +40,24 @@ const FULL: [&str; 7] = [
     "reactions",
 ];
 
+/// Answers every `space.info` until the test ends.
+fn answer_space_info(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        loop {
+            let _ = sqlx::query(
+                "UPDATE channel_ops SET status='done', completed_at=now(),
+                    result=jsonb_build_object('space', jsonb_build_object(
+                        'ref', payload->>'space_ref', 'kind', 'channel',
+                        'label', payload->>'space_ref', 'member_count', 3))
+                  WHERE kind='space.info' AND status='pending'",
+            )
+            .execute(&pool)
+            .await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+}
+
 fn caps(names: &[&str]) -> Value {
     let mut m = serde_json::Map::new();
     for n in names {
@@ -96,6 +114,8 @@ impl W {
         let gw = Uuid::now_v7();
         sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
             .bind(gw).execute(p).await.unwrap();
+        // (P6-CHL-2) The platform knows how big its spaces are: every one a channel of three.
+        answer_space_info(p.clone());
         W {
             h,
             org,

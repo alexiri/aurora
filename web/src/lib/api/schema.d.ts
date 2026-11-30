@@ -10077,6 +10077,15 @@ export interface components {
             id: string;
             used_by_methods: components["schemas"]["MethodRef"][];
         };
+        /** @description A closed space (C-1225). */
+        Closed: {
+            level?: components["schemas"]["RuleLevel"] | null;
+            /** Format: int32 */
+            limit?: number | null;
+            /** Format: int32 */
+            member_count?: number | null;
+            reason: components["schemas"]["ClosedReason"];
+        };
         /** @description (C-1081) The person who declined, by display name only. */
         ClosedBy: {
             display_name: string;
@@ -10086,6 +10095,11 @@ export interface components {
          * @enum {string}
          */
         ClosedByRole: "org_admin" | "instance_admin" | "system";
+        /**
+         * @description Why a space is closed.
+         * @enum {string}
+         */
+        ClosedReason: "denied" | "not_allowed" | "too_many_members" | "member_count_unknown";
         /** @description (P5-REFINE-4, C-1059) What a person sees of the computer (the header and the Computer page). */
         ComputerView: {
             /** @description `stopped` or `unprovisioned` with no failure (the header's "Asleep"). */
@@ -13472,6 +13486,7 @@ export interface components {
         MySpace: {
             /** @description Always true: `spaces.list` is the bot's own view (C-714). */
             bot_present: boolean;
+            closed?: components["schemas"]["Closed"] | null;
             /** @description `channel` or `private`. */
             kind: string;
             label: string;
@@ -18467,6 +18482,7 @@ export interface components {
             /** Format: uuid */
             agent_id: string;
             bound_by?: components["schemas"]["UserRef"] | null;
+            closed?: components["schemas"]["Closed"] | null;
             /** Format: date-time */
             created_at: string;
             followups_need_mention: boolean;
@@ -40404,6 +40420,8 @@ export interface operations {
                 query?: string | null;
                 /** @description 1..=50, default 25. */
                 limit?: number | null;
+                /** @description With `mine=true`: each item also says whether it is closed for this agent (`can_own`). */
+                agent_id?: string | null;
             };
             header?: never;
             path: {

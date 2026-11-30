@@ -72,8 +72,10 @@ const COLS: &str = "id, org_id, serves, connector_id, tenant_ref, tenant_label, 
 /// written in the code (an alias, a column, a placeholder), never input.
 #[must_use]
 pub fn offered_sql(i: &str, org: &str) -> String {
+    // The first arm is never NULL (an instance integration's `org_id` is), so the predicate is
+    // a boolean where it is selected as a column too, not only in a `WHERE`.
     format!(
-        "({i}.org_id = {org} OR ({i}.org_id IS NULL AND ({i}.serves = 'all' OR EXISTS (
+        "(({i}.org_id IS NOT NULL AND {i}.org_id = {org}) OR ({i}.org_id IS NULL AND ({i}.serves = 'all' OR EXISTS (
             SELECT 1 FROM channel_integration_orgs cio
              WHERE cio.integration_id = {i}.id AND cio.org_id = {org} AND cio.selected))))"
     )
