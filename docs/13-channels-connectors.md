@@ -1408,21 +1408,23 @@ Town Square and Off-Topic when it joins a team). This section decides, for one a
 answers or posts there at all. A space where it may not is **closed** for that agent, and a closed space is **silent**:
 nothing is posted, reacted or sent privately because of anything said there.
 
-**Rules, at three levels.** Each level holds a **member limit** and, per integration, a list of **entries**
-(`allow` or `deny`, one per space):
+**Rules, at four levels.** Each level holds a **member limit** and, per integration, a list of **entries**
+(`allow` or `deny`, one per space). (D-536: the owner added the agent level.)
 
 | Level | Member limit | Entries | Who edits |
 |---|---|---|---|
 | instance | instance setting `channels.max_members` (default **100**, 2..1 000 000) | `channel_space_rules` with `level = instance` | instance admins |
 | organization | `organizations.settings.channels.max_members` (null = inherit) | `level = org` | org owners and admins |
 | workspace | `workspaces.channel_max_members` (null = inherit) | `level = workspace` | `can_own` in the workspace's own right (D-473) |
+| agent | `agents.channel_max_members` (null = inherit) | `level = agent` | `can_own` in the agent's workspace, in its own right (D-473) |
 
 A limit below the instance can only be lower than the effective value above it at write time (422
 `channel_limit_above_ceiling`, `details.ceiling`, `details.level`); a later tightening above clamps it (the effective
-value is the minimum of all three). Entries name a space of one integration; an organization's and a workspace's
-entries may name only spaces of integrations that serve the organization (`served`, §5.14).
+value is the minimum of all four). Entries name a space of one integration; an organization's, a workspace's and an
+agent's entries may name only spaces of integrations that serve the organization (`served`, §5.14).
 
-**The levels that apply.** For an agent: the instance, the **agent's** organization and the **agent's** workspace.
+**The levels that apply.** For an agent: the instance, the **agent's** organization, the **agent's** workspace and
+the **agent** itself.
 Before an agent is known (the shared bot in a space with no binding, `bot.added`, a command typed in a space): the
 instance and, for an org integration, the integration's organization (for an instance integration, the instance
 only).
@@ -1439,7 +1441,7 @@ only).
    sent none and `space.info` failed) → closed, `reason: member_count_unknown`. On an `open_spaces` platform (an issue
    tracker) step 4 does not apply: a tracker's spaces are projects, not rooms.
 
-Otherwise the space is open. The function reads the database (three indexed lookups); nothing is cached across
+Otherwise the space is open. The function reads the database (a few indexed lookups); nothing is cached across
 events, so a list change applies to the next event.
 
 **Member counts.** Connectors of chat platforms report a space's member count: `Space.member_count` on every event
@@ -1473,7 +1475,7 @@ count it does not have (bindings, outbound messages).
 - **Catch-up** (`20 §Transport`) replays events into the same inbound rules; nothing extra.
 
 **Who sees what.** Rule lists and limits are read by the people who edit them at that level, and by the owners of
-the affected workspaces as the effective rule (`GET /v1/agents/{agent}/channel-rules`): its levels' limits, and the
+the affected workspaces as the effective rule (`GET /v1/agents/{agent}/channel-rules`): its four levels' limits, and the
 entries that close or restrict spaces of the agent's integrations, each with the space's label. Choosing a space for
 an entry uses the bot's own view (`spaces.list`): instance admins, and an org integration's own organization's owners
 and admins, see every space the bot is in; anyone else sees the bot's public channels plus the private ones their own
@@ -1481,7 +1483,8 @@ linked account is a member of. A private channel's label is never shown to someo
 instance admins and the integration's own organization's admins.
 
 **Audit.** `channel_space_rule.create` / `.delete` (level, integration, space label, effect) in the level's log (the
-instance log, the organization's, the workspace's organization's); `channel_limits.update` (level, before, after).
+instance log, the organization's, the workspace's or agent's organization's); `channel_limits.update` (level, before,
+after).
 Not security-critical: a rule only narrows what the rest of this document allows.
 
 ## 6. Invariants (enforced by the core)

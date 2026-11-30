@@ -1,12 +1,13 @@
 # P6-CHL-3: Channel lists — the "Where agents answer" screens (phase 6, P6-CHANLIST, D-534, C-1223..C-1227)
 
 ## Why
-P6-CHL-1 adds the rules: allow and deny lists, and a member limit, at three levels. P6-CHL-2 applies them to the
+P6-CHL-1 adds the rules: allow and deny lists, and a member limit, at four levels (instance, organization,
+workspace, agent). P6-CHL-2 applies them to the
 traffic. This brief gives each level a place to edit them, and shows people why an agent is silent in a space.
 
 Read first:
 - `docs/tasks/P6-CHANLIST.md`;
-- `13 §5.15` (*Rules, at three levels*, *Who sees what*);
+- `13 §5.15` (*Rules, at four levels*, *Who sees what*);
 - `API_CONTRACTS` C-1224, C-1225, C-1227;
 - `14 §Visual design` (tokens, primitives, page patterns, both themes, 390 px with no horizontal scroll);
 - `14 §15` (P6-ICH-3's instance and organization screens: the closest neighbour; copy its structure);
@@ -63,6 +64,10 @@ Placement:
   are one per integration in use.
 - **Workspace:** Settings › General, a card after Bring-your-own agents. Owners only. Read-only for others, or
   hidden: follow the BYO field's rule.
+- **Agent** (D-536): the agent's Channels tab, the same card for the agent's own limit and lists (owners of its
+  workspace). The section 2 "Where <Agent> answers" disclosure sits under it and shows the levels above.
+  - Lists here are one per platform the agent is on.
+  - The limit's hint names the workspace's (or a higher level's) ceiling.
 
 ### 2. Why an agent is silent
 - **Agent › Channels tab:**
