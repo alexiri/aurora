@@ -10,6 +10,7 @@ import { WebhookForm, type WebhookReveal } from "@/components/automations/webhoo
 import { WebhookRevealDialog } from "@/components/automations/webhook-reveal";
 import { WebhookRow } from "@/components/automations/webhook-row";
 import { ChannelsBody, NoChatYet } from "@/components/channels/agent-channels-tab";
+import { isPaused, PausedPresence } from "@/components/channels/presence-paused";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
 import { Altitude } from "@/components/ui/altitude";
 import { BulkSelectAll, useBulkOn, useSelection } from "@/components/ui/bulk-bar";
@@ -35,8 +36,10 @@ import { WhoCan } from "@/components/ui/who-can";
 type NewKind = "schedule" | "webhook" | "chat";
 
 /** (P5-REFINE-14) A chat the agent is in, as a row: the platform, where, On or Paused; the setup is in the Chats group below. */
-function ChatRow({ agentId, agentName, p, platform }: { agentId: string; agentName: string; p: Presence; platform: string }) {
-  const on = p.status === "active" || p.status === "needs_attention";
+function ChatRow({ agentId, agentName, p, platform, orgId }: { agentId: string; agentName: string; p: Presence; platform: string; orgId?: string }) {
+  // (P6-ICH-3) The agent's organization doesn't use the platform at the moment: the row is paused and says so.
+  const paused = isPaused(p);
+  const on = !paused && (p.status === "active" || p.status === "needs_attention");
   const detach = useDetachPresence(agentId);
   const [removing, setRemoving] = useState(false);
   const openChannel = () => document.getElementById("chats")?.scrollIntoView({ block: "start" });
@@ -48,10 +51,11 @@ function ChatRow({ agentId, agentName, p, platform }: { agentId: string; agentNa
       kind="chat"
       name={`${platform} · ${p.tenant_label}`}
       on={on}
-      when={tracker ? trackerStateText(p) : on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
+      when={paused ? `In chats on ${platform} · not answering` : tracker ? trackerStateText(p) : on ? `In chats on ${platform}` : `In chats on ${platform} · not answering yet`}
       notices={
         <>
-          {p.status_reason && !tracker ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
+          {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
+          {p.status_reason && !tracker && !paused ? <p className="text-sm text-ink-2">{p.status_reason}</p> : null}
           <ErrorNotice error={detach.error} />
         </>
       }
@@ -235,7 +239,7 @@ export function AutomationsTab({
               {show("webhooks")
                 ? hooks.map((w) => <WebhookRow key={w.id} agentId={agentId} agentName={agentName} w={w} agentBase={agentBase} wsId={wsId} canOwn={canOwn} onReveal={setReveal} select={pick(w.id)} readOnly={readOnly} />)
                 : null}
-              {show("chats") ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} />) : null}
+              {show("chats") ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} orgId={orgId} />) : null}
             </ItemList>
           ) : (
             <p className="text-sm text-muted">Nothing of this kind yet.</p>

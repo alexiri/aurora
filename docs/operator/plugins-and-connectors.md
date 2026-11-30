@@ -160,6 +160,42 @@ What a managed connector can and cannot do:
 The API routes behind the dashboard: `GET /v1/admin/connector-types`, `POST /v1/admin/connectors`
 with `"managed": true`, and `PATCH /v1/admin/connectors/{id}` (docs/05).
 
+### Connecting a platform for every organization
+
+One Mattermost team, GitLab server or Jira server can be connected **once**. If one organization
+connects it, no other organization can. When several organizations share it, an instance
+administrator connects it instead, under **Administration › Chat platforms**, on the platform's
+page. Design: [docs/13 §5.14](../13-channels-connectors.md#514-instance-integrations-phase-6-p6-instchat-d-532-d-533-c-1215c-1222-sec-183).
+
+- **Who uses it.** Every organization (the default) or the organizations you select. You can change
+  this later. Nothing is deleted when an organization drops out: its agents stop answering on the
+  platform, and everything comes back when you offer it to them again. The organization's owners and
+  admins get an e-mail.
+- **Organizations can switch it off.** An organization's owners and admins can switch it off for
+  their own organization (**Use in <organization>**). They cannot switch on something you do not
+  offer them, and they cannot change the connection, its credentials or its settings. They see only
+  their own agents on it and their own members' linked accounts.
+- **You manage it.** Its credentials, webhook secret, automatic account linking and linked accounts
+  are instance-administrator settings. Turning on automatic linking trusts the platform for the
+  members of every organization that uses the connection. Its audit events are in the instance audit
+  log.
+- **Already connected by one organization? Promote it, do not delete and reconnect it.** Promoting
+  keeps the shared bot, the agents attached to it, space bindings, linked accounts, direct-message
+  choices and people's own chat tokens. Deleting removes all of them, including the agents' own bot
+  accounts. The former organization stays one of those that use it, and its owners and admins get an
+  e-mail. Promoting cannot be undone. If the secret store is unavailable, the promote is refused and
+  nothing changes.
+- Organizations can still connect platforms of their own that nobody else has connected.
+
+In this release the messages, linking and agent attachments on such a connection are still being
+built: until then they are refused, including on a promoted connection. Do not promote a connection
+people are using before that work is in your release.
+
+The API routes: `GET`/`POST /v1/admin/channel-integrations`,
+`PUT /v1/admin/channel-integrations/{id}/served-orgs`,
+`POST /v1/admin/channel-integrations/{id}/promote` and
+`PUT /v1/orgs/{org}/channel-integrations/{id}/use` (docs/05).
+
 ### Connector-host tokens
 
 A connector host proves itself to the API with an `auh_…` token (`AURORA_CONNECTOR_HOST_TOKEN`).

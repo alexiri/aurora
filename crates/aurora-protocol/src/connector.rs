@@ -397,10 +397,25 @@ pub struct SharedBot {
     pub display_name: String,
 }
 
+/// (C-1221) Who an integration belongs to. Informational: a connector does the same for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationScope {
+    /// One organization's.
+    Org,
+    /// Connected by an instance administrator for several organizations.
+    Instance,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Integration {
     pub id: Uuid,
+    /// The nil UUID for an instance integration. It authorizes nothing: a connector must not
+    /// use it for anything.
     pub org_id: Uuid,
+    /// (C-1221) `instance` for an instance integration; absent means `org`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<IntegrationScope>,
     pub tenant_ref: String,
     pub tenant_label: String,
     #[serde(default)]

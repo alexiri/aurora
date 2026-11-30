@@ -158,7 +158,7 @@ impl W {
             .state
             .vault
             .seal(
-                &aurora_api::domains::connectors::integration_seal_ctx(id, self.org),
+                &aurora_api::domains::connectors::integration_seal_ctx(id, Some(self.org)),
                 Secret::from(b"{}".to_vec()),
             )
             .await

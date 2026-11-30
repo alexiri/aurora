@@ -15,14 +15,14 @@ export interface MattermostMock {
 }
 
 const integration = {
-  id: "00000000-0000-4000-8000-000000000701", org_id: org.id, connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",
+  id: "00000000-0000-4000-8000-000000000701", org_id: org.id, scope: "org", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",
   tenant_label: "@daneel on chat.example.com", config: { server_url: "https://chat.example.com", team: "alpha" }, shared_bot: { handle: "daneel", display_name: "Daneel" },
   status: "active", status_reason: null, created_at: now, updated_at: now,
 };
 
 const presence = {
   id: "00000000-0000-4000-8000-000000000702", agent_id: agent.id, integration_id: integration.id, connector_id: "mattermost",
-  tenant_label: integration.tenant_label, mode: "shared", handle: "@daneel", status: "active", status_reason: null, created_at: now,
+  tenant_label: integration.tenant_label, mode: "shared", handle: "@daneel", status: "active", status_reason: null, served: true, created_at: now,
 };
 
 /** Integration-setup fields of the real Mattermost connector (docs/20) as `GET /v1/connectors` serves them. */
@@ -110,7 +110,7 @@ export async function mockMattermostFlow(page: Page, opts: FlowOptions = {}): Pr
       return json({
         items: opts.noIntegration
           ? []
-          : [{ integration_id: integration.id, connector_id: "mattermost", connector_name: "Mattermost", tenant_label: integration.tenant_label,
+          : [{ integration_id: integration.id, scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: integration.tenant_label,
               modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: attached || opts.attached === true }],
       });
     }

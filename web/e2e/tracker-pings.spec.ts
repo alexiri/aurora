@@ -43,13 +43,13 @@ const jira = {
 };
 
 const integration = {
-  id: "00000000-0000-4000-8000-000000000901", org_id: org.id, connector_id: "jira", tenant_ref: `https://${host}`, tenant_label: host,
+  id: "00000000-0000-4000-8000-000000000901", org_id: org.id, scope: "org", connector_id: "jira", tenant_ref: `https://${host}`, tenant_label: host,
   config: { server_url: `https://${host}` }, shared_bot: null, status: "active", status_reason: null, created_at: now, updated_at: now,
 };
 
 const presence = {
   id: "00000000-0000-4000-8000-000000000902", agent_id: agent.id, integration_id: integration.id, connector_id: "jira", tenant_label: host,
-  mode: "dedicated", handle: "@nightmanager", status: "disabled", status_reason: "credential_dead", poll: "normal", setup: { projects: ["OPS"] },
+  mode: "dedicated", handle: "@nightmanager", status: "disabled", status_reason: "credential_dead", poll: "normal", served: true, setup: { projects: ["OPS"] },
   connection: { id: "00000000-0000-4000-8000-000000000903", label: "Night Manager", scope: "workspace" }, created_at: now,
 };
 
@@ -57,7 +57,7 @@ const token = { expires_at: "2027-03-01T00:00:00Z", renewal: "manual", renewal_r
 
 const option = (canAttach: string[]) => ({
   integration_id: integration.id, connector_id: "jira", connector_name: "Jira Data Center", tenant_label: host,
-  modes: ["dedicated"], can_attach: canAttach, presence_setup: jira.presence_setup,
+  scope: "org", modes: ["dedicated"], can_attach: canAttach, presence_setup: jira.presence_setup,
   connection: { app_id: "jira-dc", app_name: "Jira Data Center", method_id: "token", candidates: [{ id: presence.connection.id, label: "Night Manager", account: "nightmanager", scope: "workspace" }] },
   attached: false,
 });

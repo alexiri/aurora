@@ -10,11 +10,12 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Section } from "@/components/ui/section";
 import { Select } from "@/components/ui/select";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/unwrap";
 import { useDmDefaultOptions, useDmDefaults, useMyChannelLinks, useMyChatPlatforms, useSetDmDefault, useUnlinkMine } from "@/lib/api/channels";
 import { useSession } from "@/lib/api/queries";
 import { linkMethodLabel } from "@/lib/channels";
+import { agentChoiceLabel, spansOrganizations } from "@/lib/chat-platforms";
 
 import { MutationError } from "./shared";
 
@@ -95,11 +96,13 @@ function PlatformsSection() {
 function DmAgentSelect({
   linkId,
   integrationId,
+  label,
   current,
   setDefault,
 }: {
   linkId: string;
   integrationId: string;
+  label: string;
   current: string | null | undefined;
   setDefault: ReturnType<typeof useSetDmDefault>;
 }) {
@@ -107,6 +110,12 @@ function DmAgentSelect({
   const selectId = `dm-${linkId}`;
   const bot = options.data?.shared_bot;
   const items = options.data?.items ?? [];
+  const spans = spansOrganizations(items);
+  // (C-1222) A connection of the instance admins that serves none of the person's organizations: nothing to choose, and
+  // reloading would not change it.
+  if (options.error instanceof ApiError && options.error.code === "not_org_member") {
+    return <p className="text-sm text-ink-2">None of your organizations uses {label} at the moment.</p>;
+  }
   return (
     <div className="max-w-md space-y-1.5">
       <Field
@@ -123,7 +132,7 @@ function DmAgentSelect({
           <option value="">{current ? "Select…" : "None chosen"}</option>
           {items.map((a) => (
             <option key={a.agent_id} value={a.agent_id}>
-              {`${a.name} (@${a.handle}) · ${a.workspace_name}${a.attached ? "" : ` · will be added to @${bot?.handle ?? ""}`}`}
+              {`${agentChoiceLabel(a, spans)}${a.attached ? "" : ` · will be added to @${bot?.handle ?? ""}`}`}
             </option>
           ))}
         </Select>
@@ -187,6 +196,7 @@ export function AccountChannelsView() {
                   <DmAgentSelect
                     linkId={l.id}
                     integrationId={l.integration_id}
+                    label={l.tenant_label}
                     current={d?.agent_id}
                     setDefault={setDefault}
                   />

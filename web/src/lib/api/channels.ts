@@ -5,12 +5,34 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
 import { useInvalidatingMutation } from "./mutations";
+import { fetchAllPages, PAGE_LIMIT } from "./paging";
 import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
 type S = components["schemas"];
 export type ChannelIntegration = S["ChannelIntegration"];
+/** (C-1216) An integration as an instance admin lists it: with its organization and what each organization has on it. */
+export type AdminChannelIntegration = S["AdminChannelIntegration"];
+export type ServesMode = S["ServesMode"];
+/** `served` is false while the agent's organization doesn't use the integration (`13 §5.14`). */
 export type Presence = S["Presence"];
+export type DmDefaultOption = S["DmDefaultOption"];
+/** The admin 409 `tenant_already_bound`, and the organization's own (C-1216). */
+export interface AlreadyBound {
+  bound_scope?: S["ChannelScope"];
+  offered?: boolean;
+  org?: { id: string; name: string } | null;
+  promotable?: boolean;
+  integration_id?: string;
+  tenant_label?: string;
+}
+
+/**
+ * Whose integration a screen is making or changing: an organization's, or (by an instance admin) one connected for every
+ * organization or selected ones. The routes to create and probe differ; the routes by id are the same (C-1218).
+ */
+export type IntegrationOwner = { kind: "org"; orgId: string } | { kind: "instance" };
+export type NewIntegration = S["CreateIntegrationRequest"] & { serves?: ServesMode; org_ids?: string[] };
 export type PresenceOption = S["PresenceOption"];
 export type PresenceMode = S["PresenceMode"];
 export type SpaceBinding = S["SpaceBinding"];
@@ -22,6 +44,7 @@ export type MySpace = S["MySpace"];
 
 export const channelKeys = {
   integrations: (org: string) => ["orgs", org, "channel-integrations"] as const,
+  adminIntegrations: ["admin", "channel-integrations"] as const,
   userLinks: (integration: string) => ["channel-integrations", integration, "user-links"] as const,
   presences: (agent: string) => ["agents", agent, "presences"] as const,
   presenceOptions: (agent: string) => ["agents", agent, "presence-options"] as const,
@@ -51,14 +74,20 @@ export function useIntegrations(orgId: string | undefined) {
 /** The create response also carries the server's webhook, once (C-1190); `null` when the platform has none. */
 export type CreatedIntegration = S["CreatedChannelIntegration"];
 
-export function useCreateIntegration(orgId: string) {
+/** The list an owner's changes show up in. */
+const listKey = (owner: IntegrationOwner) =>
+  owner.kind === "org" ? channelKeys.integrations(owner.orgId) : channelKeys.adminIntegrations;
+
+export function useCreateIntegration(owner: IntegrationOwner) {
   const qc = useQueryClient();
   return useMutation({
     // The response holds a one-time webhook secret: it must not stay in the mutation cache.
     gcTime: 0,
-    mutationFn: (body: S["CreateIntegrationRequest"]): Promise<CreatedIntegration> =>
-      unwrap(api.POST("/v1/orgs/{org}/channel-integrations", { params: { path: { org: orgId } }, body })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: channelKeys.integrations(orgId) }),
+    mutationFn: (body: NewIntegration): Promise<CreatedIntegration> =>
+      owner.kind === "org"
+        ? unwrap(api.POST("/v1/orgs/{org}/channel-integrations", { params: { path: { org: owner.orgId } }, body }))
+        : unwrap(api.POST("/v1/admin/channel-integrations", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: listKey(owner) }),
   });
 }
 
@@ -72,40 +101,81 @@ export function useRegenerateDoorbell() {
 }
 
 /** Check credentials and list the choices a field takes from the platform (C-711); stores nothing. */
-export function useProbeIntegration(orgId: string) {
+export function useProbeIntegration(owner: IntegrationOwner) {
   return useMutation({
     gcTime: 0,
     mutationFn: (body: S["ProbeIntegrationRequest"]) =>
-      unwrap(api.POST("/v1/orgs/{org}/channel-integrations:probe", { params: { path: { org: orgId } }, body })),
+      owner.kind === "org"
+        ? unwrap(api.POST("/v1/orgs/{org}/channel-integrations:probe", { params: { path: { org: owner.orgId } }, body }))
+        : unwrap(api.POST("/v1/admin/channel-integrations:probe", { body })),
   });
 }
 
-export function usePatchIntegration(orgId: string) {
+export function usePatchIntegration(owner: IntegrationOwner) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: S["PatchIntegrationRequest"] }) =>
       unwrap(api.PATCH("/v1/channel-integrations/{id}", { params: { path: { id } }, body })),
-    onSettled: () => qc.invalidateQueries({ queryKey: channelKeys.integrations(orgId) }),
+    onSettled: () => qc.invalidateQueries({ queryKey: listKey(owner) }),
   });
 }
 
-export function useDeleteIntegration(orgId: string) {
+export function useDeleteIntegration(owner: IntegrationOwner) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
       unwrap(api.DELETE("/v1/channel-integrations/{id}", { params: { path: { id } } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: channelKeys.integrations(orgId) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: listKey(owner) }),
   });
+}
+
+/** (C-1216) Every connection of one platform: the instance's own (`instance`) or the organizations' (`org`). */
+export function useAdminIntegrations(connectorId: string, scope: "instance" | "org", enabled = true) {
+  return useQuery({
+    queryKey: [...channelKeys.adminIntegrations, connectorId, scope] as const,
+    queryFn: () =>
+      fetchAllPages((cursor) =>
+        unwrap(api.GET("/v1/admin/channel-integrations", { params: { query: { connector_id: connectorId, scope, limit: PAGE_LIMIT, cursor } } })),
+      ),
+    enabled,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** (C-1217) Who uses an instance integration. Deletes nothing. */
+export function useSetServedOrgs() {
+  return useInvalidatingMutation(
+    ({ id, body }: { id: string; body: S["ServedOrgsRequest"] }) =>
+      unwrap(api.PUT("/v1/admin/channel-integrations/{id}/served-orgs", { params: { path: { id } }, body })),
+    channelKeys.adminIntegrations,
+  );
+}
+
+/** (C-1219) Turn an organization's integration into one for every organization or selected ones. */
+export function usePromoteIntegration() {
+  return useInvalidatingMutation(
+    ({ id, body }: { id: string; body: S["ServedOrgsRequest"] }) =>
+      unwrap(api.POST("/v1/admin/channel-integrations/{id}/promote", { params: { path: { id } }, body })),
+    channelKeys.adminIntegrations,
+  );
+}
+
+/** (C-1217) The organization's own switch, "Use in <Org>". */
+export function useSetOrgUse(orgId: string) {
+  return useInvalidatingMutation(
+    ({ id, in_use }: { id: string; in_use: boolean }) =>
+      unwrap(api.PUT("/v1/orgs/{org}/channel-integrations/{id}/use", { params: { path: { org: orgId, id } }, body: { in_use } })),
+    channelKeys.integrations(orgId),
+    ["connector-availability"],
+  );
 }
 
 export function useIntegrationUserLinks(integration: string, enabled: boolean) {
   return useQuery({
     queryKey: channelKeys.userLinks(integration),
     queryFn: () =>
-      unwrap(
-        api.GET("/v1/channel-integrations/{id}/user-links", {
-          params: { path: { id: integration }, query: { limit: 200 } },
-        }),
+      fetchAllPages<{ items: UserLink[]; next_cursor?: string | null }>((cursor) =>
+        unwrap(api.GET("/v1/channel-integrations/{id}/user-links", { params: { path: { id: integration }, query: { limit: PAGE_LIMIT, cursor } } })),
       ),
     enabled,
     retry: retryUnlessClientError,

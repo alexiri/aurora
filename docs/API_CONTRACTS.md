@@ -4047,6 +4047,9 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
     FIX-300's doorbell, sealed under the nil UUID (`13 §5.14` *Sealing*). `org_ids` only with `selected`, each an
     existing organization (422 `invalid_request` naming the field). 409 `tenant_already_bound` with `bound_scope`
     and, here only, `org: { id, name }` and `promotable: true` when the tenant is an organization's.
+    (amended for P6-ICH-3) With them, also here only, `integration_id` (the organization's integration, the one to
+    promote) and `tenant_label`; the organization route's 409 below is unchanged and names no organization and no
+    integration.
   - `POST /v1/admin/channel-integrations:probe` → C-711 unchanged in shape.
   - The org route `POST /v1/orgs/{org}/channel-integrations` answers 409 `tenant_already_bound` with `bound_scope:
     "org" | "instance"` (no organization named) and `offered: boolean` when `instance`.
@@ -4066,6 +4069,10 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   instance admin and only the links of the caller's organization's members for an org owner or admin;
   `POST …/user-links` and `DELETE /v1/user-links/{id}` on an instance integration are instance admin only (403
   `instance_integration` otherwise; a person still deletes their own link through `/v1/me/channel-links`).
+  (amended for P6-ICH-3) `UserLink` gains `orgs?: [{ id, name }]`, present only when an instance admin lists an
+  instance integration's links (possibly empty): the organizations the integration **serves** (not merely is offered
+  to) that the linked person is an active member of, by name. Absent everywhere else, including an organization
+  admin's filtered list, the person's own links and the create's answer.
 - C-1219 **Promote.** `POST /v1/admin/channel-integrations/{id}/promote` `{ serves: "all" | "selected", org_ids?:
   Uuid[] }` on an **org** integration (409 `not_org_integration` otherwise) → 200 `ChannelIntegration` with `scope:
   "instance"`; with `selected` the former organization is added to `org_ids`. Re-sealing as `13 §5.14` *Promote*
@@ -4076,7 +4083,9 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   (owner or admin) also lists instance integrations **offered** to the organization, with `scope: "instance"`,
   `in_use`, `usage_here`, `editable: false`, and without `served_org_ids`. `GET /v1/connector-availability` gains,
   per connector type, `instance_integrations: [{ integration_id, tenant_label, in_use }]` (offered to the caller's
-  organization); `can_connect` stays true for the type (another tenant can still be connected) and the readiness line
+  organization; (amended for P6-ICH-3) each item also has `org_ids?: Uuid[]`, always sent, possibly empty: the
+  caller's organizations (active memberships; an API key: its own) that the integration serves, offered and not
+  switched off, never any other organization); `can_connect` stays true for the type (another tenant can still be connected) and the readiness line
   for a type with one reads "Connected for every organization by your instance admins". `GET
   /v1/agents/{agent}/presence-options` (C-39) lists the agent's organization's integrations and the instance
   integrations serving it, each item with `scope`. The member view of the organization's Chat platforms and
@@ -4100,6 +4109,61 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
 | POST `/v1/admin/channel-integrations/{id}/promote` | S/K instance admin | C-1219 | 200 `ChannelIntegration` | 404; 409 `not_org_integration`; 422; 503 `secret_store_unavailable` |
 | PUT `/v1/orgs/{org}/channel-integrations/{id}/use` | S/K org owner/admin | C-1217 | 200 `{ in_use }` | 404 |
 | GET/PATCH/DELETE `/v1/channel-integrations/{id}`, POST `…/doorbell-secret`, `…/user-links` | by scope | C-1218 | as before | 403 `instance_integration` |
+
+**As built (P6-ICH-1).** Where these amend the entries and rows above, they win.
+
+- C-1216, C-1217, C-1219: the `/v1/admin/channel-integrations*` routes are **session only**, as every `/admin` route
+  (the table's "S/K instance admin" reads "S instance admin"). The same rule holds on the routes by scope: only an
+  instance administrator's **session** changes an instance integration. An API key of that person acts with its
+  organization's rights (C-1220's read).
+- C-1215: `Presence.served` is not built yet (P6-ICH-2). `serves` is on every instance integration;
+  `sso_username_seen` is absent on one until P6-ICH-2.
+- C-1217: `serves: "all"` clears the selection; `org_ids` with `all` is 422. The switch writes and audits only when it
+  changes. The `serve`/`unserve` row in an organization's log names that organization only (`metadata.org_ids`); the
+  instance log's row names all of them. These two and `org_use_off|on` are not security-critical, but commit with
+  their change. An integration still being validated is 404 to organizations.
+- C-1218: a plain member of an offered organization is 403 and anyone else 404. An owner or admin of **several**
+  offered organizations who `GET`s the integration by id gets the read-only view without `in_use` and `usage_here`
+  (each belongs to one organization; the organization list has them). `DELETE /v1/user-links/{id}` is 403
+  `instance_integration` only for a link of a member of the caller's organization, 404 for any other. A change or
+  delete authorized before a promote committed is 409 `conflict`.
+- C-1219: 409 `conflict` while the integration is being validated, or when its credentials or its people's tokens
+  changed while they were being re-sealed. Ended tokens whose value is not discarded yet are re-sealed too; a token
+  value that no longer opens is left as it is.
+- C-1220: `GET /v1/connector-availability` has no organization parameter, so `instance_integrations` (always present,
+  possibly empty) lists those offered to **any** of the caller's organizations (an API key: its own), `in_use` when
+  one of them is served. The readiness line is the dashboard's wording (P6-ICH-3); `next_step` is unchanged. `scope`
+  on presence options and served instance integrations there and in "my chat platforms" are P6-ICH-2's: until then
+  the options list no instance integration.
+- C-1221: the feed omits the **space bindings** of unserved organizations' agents too. A credential write-back
+  (`POST /v1/connector/credentials`) for a presence whose agent's organization is not served is 404 `not_found`, as for
+  an unknown presence, and changes nothing.
+- Until P6-ICH-2 these answer 422 `integration_not_served` for an instance integration: attach, presence probe and
+  re-attach, the DM-default options and `PUT`, space bindings and my spaces, the sign-in link's preview and confirm,
+  adding a user token. Messages posted on one are ignored (`integration_not_served`), card clicks that need an
+  organization are refused, and `send_as_me` is not eligible. (P6-ICH-2 ended this.)
+
+**As built (P6-ICH-2).** Where these amend the entries and rows above, they win.
+
+- C-1215: `Presence.served` is built (always present).
+- C-1220: each `PresenceOption` has `scope`; the options list the agent's organization's own integrations and the
+  instance integrations **serving** it (an offered one that is switched off is not listed).
+- C-1222: `GET /v1/me/dm-default-options` items have `org_id` **and** `org_name`, both required (they carried
+  neither before). The top-level `org_id` is required but **nullable**: `null` for an instance integration. The same
+  value `sso_username_seen` (C-1183) is now also on an instance integration's own view. On an instance integration
+  someone who is no active member of a served organization gets 403 `not_org_member` from the options, the sign-in
+  link's preview and its confirm; on an organization's own integration the answer stays 404, as before.
+  `PUT /v1/me/dm-defaults` and a confirm with `agent_id` answer 422 `integration_not_served` only for an agent that
+  would otherwise be reachable by the caller; any other agent stays 422 `agent_not_reachable`.
+- C-1222 / C-713: `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces` answer 404 for an
+  integration offered to none of the caller's organizations, and 422 `integration_not_served` for one that serves
+  none of them or (the POST) not the agent's. `POST /v1/presences/{id}/reattach` answers 422
+  `integration_not_served` while the presence is not served.
+- C-853: `POST /v1/me/user-tokens` on an instance integration needs the caller to be in a served organization (else
+  422 `integration_not_served`), and answers 409 `conflict`, keeping nothing, when the integration was promoted or
+  removed while the token was being verified. `PUT …/agents/{agent}` is 422 `integration_not_served` for an agent of
+  an organization an instance integration does not serve (404 as before on an organization's own).
+- C-1218: an organization's owners and admins see the links of their **active** members only.
 
 ## Shared schemas
 

@@ -58,15 +58,30 @@ pub async fn ensure_agent_active(conn: &mut PgConnection, agent: Uuid) -> Result
     }
 }
 
-/// Last "paused" reply per (integration, space, thread, person); in-process, so a replica
+/// A platform line that says why an agent will not answer, sent at most once per interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SilentLine {
+    /// "… is paused by an administrator."
+    Paused,
+    /// "… can't answer here any more." (13 §5.14 *Not served*)
+    NotServed,
+}
+
+/// Last such reply per (line, integration, space, thread, person); in-process, so a replica
 /// replies at most once per interval and the worst case across replicas is one per replica.
-type ReplyKey = (Uuid, String, String, String);
+type ReplyKey = (SilentLine, Uuid, String, String, String);
 type Replies = std::sync::Mutex<std::collections::HashMap<ReplyKey, std::time::Instant>>;
 static REPLIES: std::sync::OnceLock<Replies> = std::sync::OnceLock::new();
 
-/// Whether a "paused by an administrator" reply should go out now for this (space/thread,
-/// person) (`FREEZE_REPLY_INTERVAL`, docs/13 §5.1 step 2a). Records the reply when it returns `true`.
-pub fn should_reply_paused(integration: Uuid, space: &str, thread: &str, person: &str) -> bool {
+/// Whether `line` should go out now for this (space/thread, person)
+/// (`FREEZE_REPLY_INTERVAL`, docs/13 §5.1 step 2a). Records the reply when it returns `true`.
+pub fn should_reply(
+    line: SilentLine,
+    integration: Uuid,
+    space: &str,
+    thread: &str,
+    person: &str,
+) -> bool {
     let map = REPLIES.get_or_init(Default::default);
     let Ok(mut m) = map.lock() else { return true };
     let now = std::time::Instant::now();
@@ -75,6 +90,7 @@ pub fn should_reply_paused(integration: Uuid, space: &str, thread: &str, person:
         m.retain(|_, t| now.duration_since(*t) < interval);
     }
     let key = (
+        line,
         integration,
         space.to_owned(),
         thread.to_owned(),

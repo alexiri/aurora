@@ -5,7 +5,7 @@ use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
 use super::presence_connection::{self as backed, Platform};
-use super::{capability_enabled, map_correlated};
+use super::{capability_enabled, map_correlated, not_served};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connect::fields;
@@ -107,6 +107,7 @@ pub fn view(r: &PresenceRow) -> Presence {
         } else {
             PresencePoll::Normal
         },
+        served: r.served,
     }
 }
 
@@ -237,6 +238,11 @@ pub async fn options(
         let n = rows.len();
         after = rows.last().map(|r| (r.created_at, r.id));
         for integ in rows.iter().filter(|i| i.status == "active") {
+            // The organization's own, and the instance integrations that serve it (C-1220):
+            // an offered one it switched off is listed for the organization, not offered here.
+            if !integ_repo::served(&s.pool, integ.id, agent.org_id).await? {
+                continue;
+            }
             let connector = connectors::get(&s.pool, &integ.connector_id).await?;
             let active = connector.as_ref().is_some_and(|r| r.status == "active");
             let manifest = connector
@@ -275,6 +281,11 @@ pub async fn options(
                 modes,
                 presence_setup,
                 attached: attached.contains(&integ.id),
+                scope: if integ.is_instance() {
+                    ChannelScope::Instance
+                } else {
+                    ChannelScope::Org
+                },
             });
         }
         if n < 200 {
@@ -316,9 +327,11 @@ fn manual_fields(manifest: Option<&Value>) -> Vec<FormField> {
         .unwrap_or_default()
 }
 
-/// The active integration of the agent's organization an attach or probe names, with its
-/// connector, after the caller passed [`attach_role`] for `mode` (checked first: someone who
-/// may not attach learns nothing about the integration they named).
+/// The active integration an attach or probe names, serving the agent's organization, with
+/// its connector, after the caller passed [`attach_role`] for `mode` (checked first: someone
+/// who may not attach learns nothing about the integration they named). Another
+/// organization's own integration is unknown; an instance integration that does not serve the
+/// agent's organization is 422 `integration_not_served`.
 async fn integration_for_attach(
     s: &AppState,
     c: &Caller,
@@ -326,9 +339,14 @@ async fn integration_for_attach(
     integration: Uuid,
     mode: PresenceMode,
 ) -> Result<(integ_repo::IntegrationRow, Option<connectors::ConnectorRow>), ApiError> {
-    let integ = integ_repo::get(&s.pool, integration)
-        .await?
-        .filter(|i| i.org_id == agent.org_id);
+    let mut served = false;
+    let integ = match integ_repo::get(&s.pool, integration).await? {
+        Some(i) => {
+            served = integ_repo::served(&s.pool, i.id, agent.org_id).await?;
+            (served || i.is_instance()).then_some(i)
+        }
+        None => None,
+    };
     let connector = match &integ {
         Some(i) => connectors::get(&s.pool, &i.connector_id).await?,
         None => None,
@@ -340,6 +358,9 @@ async fn integration_for_attach(
     require_attach(s, c, agent, mode, &platform).await?;
     let integ =
         integ.ok_or_else(|| unprocessable_field("/integration_id", "unknown integration"))?;
+    if !served {
+        return Err(not_served());
+    }
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -451,7 +472,7 @@ pub async fn attach(
             memory::bump_agent_sync(&mut tx, agent_id).await?;
             tx.commit().await.map_err(DbError::from)?;
             if let Some(p) = parsed
-                && let Err(e) = validate_manual(s, &integ, id, &p.credentials).await
+                && let Err(e) = validate_manual(s, &integ, id, agent.org_id, &p.credentials).await
             {
                 // Like C-33: the half-created presence does not stay behind.
                 if let Err(d) = delete_row(s, id, agent_id).await {
@@ -666,6 +687,7 @@ async fn validate_manual(
     s: &AppState,
     integ: &integ_repo::IntegrationRow,
     presence: Uuid,
+    agent_org: Uuid,
     credentials: &serde_json::Map<String, Value>,
 ) -> Result<(), ApiError> {
     let credentials = Value::Object(credentials.clone());
@@ -701,10 +723,7 @@ async fn validate_manual(
     let bytes = serde_json::to_vec(&credentials).map_err(|e| ApiError::internal(e.to_string()))?;
     let sealed = s
         .vault
-        .seal(
-            &presence_seal_ctx(presence, integ.org_id),
-            Secret::from(bytes),
-        )
+        .seal(&presence_seal_ctx(presence, agent_org), Secret::from(bytes))
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let bot = res.shared_bot.as_ref();
@@ -726,12 +745,22 @@ async fn validate_manual(
             Ok(())
         }
         Ok(false) => {
-            discard(s, integ.org_id, presence, true, &sealed.to_column()).await;
+            discard(
+                s,
+                &presence_seal_ctx(presence, agent_org),
+                &sealed.to_column(),
+            )
+            .await;
             Err(ApiError::not_found("Presence not found."))
         }
         Err(e) => {
             drop(tx);
-            discard(s, integ.org_id, presence, true, &sealed.to_column()).await;
+            discard(
+                s,
+                &presence_seal_ctx(presence, agent_org),
+                &sealed.to_column(),
+            )
+            .await;
             Err(map_insert(e))
         }
     }
@@ -788,7 +817,7 @@ pub async fn detach(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
     }
     dep.committed(s).await;
     if let Some(sealed) = &row.credentials_ref {
-        discard(s, row.org_id, row.id, true, sealed).await;
+        discard(s, &presence_seal_ctx(row.id, row.org_id), sealed).await;
     }
     audit_presence(
         s,
@@ -820,6 +849,9 @@ pub async fn reattach(
         &integ.connector_id,
     );
     require_attach(s, c, &agent, PresenceMode::parse(&row.mode), &platform).await?;
+    if !row.served {
+        return Err(not_served());
+    }
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -873,7 +905,7 @@ pub async fn reattach(
             tx.commit().await.map_err(DbError::from)?;
         } else {
             let parsed = fields::parse(&defs, &fields_in.unwrap_or_default())?;
-            validate_manual(s, &integ, id, &parsed.credentials).await?;
+            validate_manual(s, &integ, id, row.org_id, &parsed.credentials).await?;
         }
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
@@ -937,12 +969,12 @@ pub async fn on_provision_done(
             sp.commit().await.map_err(DbError::from)?;
             memory::bump_agent_sync(tx, p.agent_id).await?;
             if let Some(old) = p.credentials_ref {
-                discard(s, p.org_id, p.id, true, &old).await;
+                discard(s, &presence_seal_ctx(p.id, p.org_id), &old).await;
             }
         }
         Err(_) => {
             sp.rollback().await.map_err(DbError::from)?;
-            discard(s, p.org_id, p.id, true, &col).await;
+            discard(s, &presence_seal_ctx(p.id, p.org_id), &col).await;
             repo::set_status(&mut *tx, p.id, "needs_attention", Some("identity_in_use")).await?;
         }
     }
@@ -981,7 +1013,7 @@ pub async fn on_credential_dead(
         }
     } else if let Some(i) = integration {
         if let Some(row) = integ_repo::get(&mut *tx, i).await? {
-            org = Some(row.org_id);
+            org = row.org_id;
         }
         repo::bump_agents_of_integration(tx, i).await?;
     }

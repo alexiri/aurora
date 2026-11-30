@@ -51,7 +51,7 @@ const slack = {
   presence_setup: {},
 };
 const integ = {
-  id: "i1", org_id: "o1", connector_id: "slack", tenant_ref: "T1", tenant_label: "Acme Slack", config: {},
+  id: "i1", org_id: "o1", scope: "org", connector_id: "slack", tenant_ref: "T1", tenant_label: "Acme Slack", config: {},
   shared_bot: { handle: "@aurora", display_name: "Aurora" }, status: "active", status_reason: null, created_at: T, updated_at: T,
 };
 
@@ -263,7 +263,7 @@ describe("AgentChannelsTab", () => {
       "GET /v1/agents/a1/presence-options": () =>
         json(200, {
           items: [
-            { integration_id: "i1", connector_id: "slack", connector_name: "Slack", tenant_label: "Acme Slack",
+            { integration_id: "i1", scope: "org", connector_id: "slack", connector_name: "Slack", tenant_label: "Acme Slack",
               modes: [...(caps.presence_dedicated ? ["dedicated"] : []), ...(caps.presence_shared ? ["shared"] : [])],
               can_attach: [...(caps.presence_dedicated ? ["dedicated"] : []), ...(caps.presence_shared ? ["shared"] : [])],
               presence_setup: {}, attached: false },
@@ -339,7 +339,7 @@ describe("AgentChannelsTab", () => {
   it("detaches and re-attaches a presence", async () => {
     const calls = setup({
       "GET /v1/agents/a1/presences": () =>
-        json(200, { items: [{ id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "slack", tenant_label: "Acme Slack", mode: "shared", handle: null, status: "needs_attention", status_reason: "token revoked", created_at: T }] }),
+        json(200, { items: [{ id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "slack", tenant_label: "Acme Slack", mode: "shared", handle: null, status: "needs_attention", status_reason: "token revoked", served: true, created_at: T }] }),
       "POST /v1/presences/p1/reattach": () => json(200, {}),
       "DELETE /v1/presences/p1": () => json(204, null),
     });
@@ -358,7 +358,7 @@ describe("AgentChannelsTab", () => {
 
 // (FIX-220, C-1147) `GET /v1/me/dm-default-options`.
 const dmItem = (agent_id: string, name: string, handle: string, attached: boolean) => ({
-  agent_id, name, handle, workspace_id: "w1", workspace_name: "Main", attached,
+  agent_id, name, handle, org_id: "o1", org_name: "Acme", workspace_id: "w1", workspace_name: "Main", attached,
 });
 const dmOptions = (items: ReturnType<typeof dmItem>[], bot: boolean = true) => ({
   org_id: "o1",

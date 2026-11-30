@@ -27,7 +27,7 @@ function mockFetch(patch: (body: unknown) => Response) {
       // attach to (without it the tab becomes one empty state as soon as the queries load).
       if (key === "GET /v1/agents/a1/presence-options") {
         return json(200, {
-          items: [{ integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "chat.example.com", modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false }],
+          items: [{ integration_id: "i1", scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "chat.example.com", modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false }],
         });
       }
       if (input.method === "GET") return json(200, { items: [] });

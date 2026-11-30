@@ -549,6 +549,15 @@ pub async fn delete_org(
             &crate::audit::AuditActor::system("org-delete"),
         )
         .await?;
+        // And the grants its agents hold on other tokens (those of instance integrations).
+        token_discards.extend(
+            crate::domains::user_tokens::end::for_org_agents(
+                &mut tx,
+                org_id,
+                &crate::audit::AuditActor::system("org-delete"),
+            )
+            .await?,
+        );
         // (FIX-097) The managed values of the org's secrets, connections and OAuth clients
         // lose their rows with the cascade: collect them now, discard after the commit.
         refs = orgs::managed_refs(&mut tx, org_id, None).await?;

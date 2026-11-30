@@ -1619,6 +1619,34 @@ const ROWS: &[Row] = &[
         false,
     ),
     r("DELETE", "/v1/user-links/{id}", G::Admin, false),
+    // (P6-ICH-1, C-1216..C-1219) instance integrations; the routes by scope above are asserted
+    // for both scopes in it/channels_instance.rs.
+    r("GET", "/v1/admin/channel-integrations", G::Inst, false),
+    r("POST", "/v1/admin/channel-integrations", G::Inst, false),
+    r(
+        "POST",
+        "/v1/admin/channel-integrations:probe",
+        G::Inst,
+        false,
+    ),
+    r(
+        "PUT",
+        "/v1/admin/channel-integrations/{id}/served-orgs",
+        G::Inst,
+        false,
+    ),
+    r(
+        "POST",
+        "/v1/admin/channel-integrations/{id}/promote",
+        G::Inst,
+        false,
+    ),
+    r(
+        "PUT",
+        "/v1/orgs/{org}/channel-integrations/{id}/use",
+        G::Admin,
+        false,
+    ),
     // FIX-127 (C-711..C-713).
     r(
         "POST",
@@ -2243,6 +2271,12 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
             json!({"connector_id": "matrix-none", "config": {}, "credentials": {"token": "x"}})
         }
         ("PATCH", "/v1/channel-integrations/{id}") => json!({"status": "disabled"}),
+        ("POST", "/v1/admin/channel-integrations" | "/v1/admin/channel-integrations:probe") => {
+            json!({"connector_id": "matrix-none", "config": {}, "credentials": {"token": "x"}})
+        }
+        ("PUT", "/v1/admin/channel-integrations/{id}/served-orgs")
+        | ("POST", "/v1/admin/channel-integrations/{id}/promote") => json!({"serves": "all"}),
+        ("PUT", "/v1/orgs/{org}/channel-integrations/{id}/use") => json!({"in_use": false}),
         ("POST", "/v1/channel-integrations/{id}/user-links") => {
             json!({"platform_user_ref": "U1", "user_id": fx.victim})
         }

@@ -75,8 +75,20 @@
           "type": "string"
         },
         "org_id": {
+          "description": "The nil UUID for an instance integration. It authorizes nothing: a connector must not\nuse it for anything.",
           "format": "uuid",
           "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "(C-1221) `instance` for an instance integration; absent means `org`."
         },
         "shared_bot": {
           "anyOf": [
@@ -107,6 +119,21 @@
         "status"
       ],
       "type": "object"
+    },
+    "IntegrationScope": {
+      "description": "(C-1221) Who an integration belongs to. Informational: a connector does the same for both.",
+      "oneOf": [
+        {
+          "const": "org",
+          "description": "One organization's.",
+          "type": "string"
+        },
+        {
+          "const": "instance",
+          "description": "Connected by an instance administrator for several organizations.",
+          "type": "string"
+        }
+      ]
     },
     "ListenMode": {
       "maxLength": 64,

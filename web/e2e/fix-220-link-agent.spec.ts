@@ -18,7 +18,7 @@ const PREVIEW = {
 const OPTIONS = {
   org_id: "00000000-0000-4000-8000-0000000000aa",
   shared_bot: { handle: "daneel", display_name: "Daneel" },
-  items: [{ agent_id: AGENT, name: "Rex", handle: "rex", workspace_id: "00000000-0000-4000-8000-0000000000f1", workspace_name: "Main", attached: false }],
+  items: [{ agent_id: AGENT, name: "Rex", handle: "rex", org_id: "00000000-0000-4000-8000-000000000001", org_name: "Acme",workspace_id: "00000000-0000-4000-8000-0000000000f1", workspace_name: "Main", attached: false }],
 };
 const LINK = {
   id: "00000000-0000-4000-8000-0000000000d1", integration_id: INTEG, connector_id: "mattermost", tenant_label: "Acme Chat",

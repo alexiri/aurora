@@ -18,6 +18,7 @@ use crate::domains::action_approvals::service::{self as approvals, NewAction};
 use crate::domains::channels::messaging::{
     self as m, Fail, For, RKind, Where, recipient_json, resolve_recipient,
 };
+use crate::domains::connectors::integration_seal_org;
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, Content};
 use aurora_core::limits::USER_TOKEN_PENDING_MAX;
@@ -25,7 +26,9 @@ use aurora_core::sanitize;
 use aurora_db::DbError;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::user_tokens::{self as repo, UserTokenRow};
-use aurora_db::repo::{agents, conversations, thread_links, turns, user_links, users};
+use aurora_db::repo::{
+    agents, channel_integrations, conversations, thread_links, turns, user_links, users,
+};
 use aurora_protocol::connector::{MessagePostOp, Sender, Target, UserFooter};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -74,7 +77,11 @@ pub async fn standing(
     token: &UserTokenRow,
     agent: Uuid,
 ) -> Result<bool, DbError> {
-    if token.status != "active" || !repo::has_grant(&mut *conn, token.id, agent).await? {
+    // The integration must still serve the agent's organization (13 §5.14).
+    if token.status != "active"
+        || !repo::has_grant(&mut *conn, token.id, agent).await?
+        || !channel_integrations::served_agent(&mut *conn, token.integration_id, agent).await?
+    {
         return Ok(false);
     }
     let link =
@@ -317,6 +324,9 @@ impl ActionHandler for SendAsMe {
         if !standing(tx, &token, p.agent_id).await.map_err(db)? {
             return Err(gone());
         }
+        // What the token and its copy are sealed under (the nil organization on an instance
+        // integration); it is also the op's `user_org_id`.
+        let token_org = integration_seal_org(token.org_id);
         let agent = agents::get(&mut *tx, p.agent_id)
             .await
             .map_err(db)?
@@ -336,7 +346,7 @@ impl ActionHandler for SendAsMe {
         let copy = custody::copy_for_send(
             ctx.state,
             token.id,
-            token.org_id,
+            token_org,
             token.token_ref.as_deref().ok_or_else(gone)?,
             op_id,
         )
@@ -370,7 +380,7 @@ impl ActionHandler for SendAsMe {
         if let Some(o) = payload.as_object_mut() {
             // Internal keys: stripped at claim, never sent to the connector.
             o.insert("user_credential_ref".into(), json!(copy.to_column()));
-            o.insert("user_org_id".into(), json!(token.org_id));
+            o.insert("user_org_id".into(), json!(token_org));
             o.insert(
                 "user_meta".into(),
                 json!({
@@ -400,7 +410,7 @@ impl ActionHandler for SendAsMe {
         })?;
         if queued != op_id {
             // A replay: the first execution queued the post and holds the copy of record.
-            custody::discard_unused_copy(ctx.state, op_id, token.org_id, &copy).await;
+            custody::discard_unused_copy(ctx.state, op_id, token_org, &copy).await;
         }
         Ok(ActionOutcome {
             line: format!(

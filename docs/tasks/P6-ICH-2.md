@@ -108,5 +108,118 @@ Opus review against SEC-183 (1)–(5): the `rg` of item 1; each list filtered to
 D-533; C-1218, C-1220, C-1222; SEC-183.
 
 ## Completion report
-(lane: the `rg` result and any survivor with its reason; the test names proving SEC-183 (1)–(5); the "not served" line's
-rate limiter; anything in C-1222 that differs as built, amended in place under "As built".)
+Built on `alexiri/p6-ich-2`, over `alexiri/p6-ich-1`, with its follow-up `f30a83bb` (F5) merged in. Scope items 1–9 are
+done, with the P6-ICH-1 review's F1–F4 and the two write-back checks the coordinator added. The Opus security review is
+still to come.
+
+### `rg` of Scope item 1
+`rg -n 'integ\.org_id|integration\.org_id|i\.org_id' services/aurora-api/src crates/aurora-db/src`. No path under
+`domains/channels`, `domains/user_tokens`, `people`, `me`, `access_report.rs` or `app_setup_requests` matches. What is
+left:
+
+| Where | Why it stays |
+|---|---|
+| `connectors/plane.rs` (4 lines) | the config feed: the integration's seal context and C-1221's wire `org_id` / `scope` (P6-ICH-1) |
+| `secrets_migrate.rs` (user tokens) | the seal context of a token |
+| `repo/channel_integrations.rs` (2) | `instance_offered_to` and `page_for_org`: P6-ICH-1's offered/listing helpers |
+| `repo/channel_presences.rs` (`integration_org_id`) | the seal context of the integration's credentials in a deprovision |
+| `repo/user_links.rs` (`UserLinkRow.org_id`) | the org routes' authorization of a link delete, and the link's audit log |
+| `repo/user_tokens.rs` lines 33, 357, 406 | a token's and an ended token's seal organization, and the log of the token's own audit rows |
+| `repo/user_tokens.rs` `live_ids_for_org` | unchanged, as Scope item 7 says: tokens on the organization's **own** integrations end with it |
+| `repo/user_tokens.rs` `live_ids_for_user_in_org` | the same rule for a SCIM deprovisioning: one organization does not end a token that serves others (its use for that organization's agents already fails the access law) |
+| `repo/{app_instances,invitations,usage}.rs`, `apps/setup.rs`, `connect/service.rs`, `oauth_clients/service.rs` | other tables aliased `i` (app instances, invitations) |
+
+`require_org_integration`, `send::Ctx::org_id()` and `agents::list_own_in_org` are gone. Two named accessors replace
+the remaining reads that are not decisions: `IntegrationRow::is_instance()` and `owner_org()` (the log of the
+integration's own audit rows and the wire `org_id`; its doc says it never decides who may use an integration).
+
+### SEC-183 (1)–(5)
+(`t::` = `services/aurora-api/tests/it/channels_instance_traffic.rs`, a submodule `traffic` of `channels_instance`.)
+- **(1)** one predicate: the `rg` above; `served_sql` is the only implementation (feed, presence rows, inbound
+  routing, choices, bindings, links, reports, queued ops). `t::reports_count_the_instance_integrations_that_serve`,
+  `t::each_organizations_agents_attach_bind_and_answer`,
+  `t::attach_bindings_and_dm_default_of_an_unserved_organization_are_422`.
+- **(2)** `t::a_card_click_needs_the_access_law_and_a_served_organization` (A's linked member refused on B's approval;
+  B's approver refused while B is not served; the typed code too).
+- **(3)** `t::an_organizations_owner_reads_nothing_of_another_organization` (presences, bindings, options, usage),
+  `t::a_pending_or_suspended_members_link_is_not_listed_to_the_organization` (with P6-ICH-1's
+  `an_organization_sees_its_own_members_links_and_changes_none`),
+  `t::choices_name_the_organization_only_when_they_span_several` (B's member gets only B's agents, no organization),
+  `t::an_organization_admin_binds_only_its_own_organizations_agents`,
+  `t::the_not_set_up_replies_name_nobody_of_another_organization`,
+  `t::an_unserved_binding_routes_nothing_blocks_nobody_and_is_replaced` (the removed binding's audit row names nobody),
+  `t::the_owners_of_affected_workspaces_are_told_when_an_organization_stops_being_served`.
+- **(4)** `t::auto_links_count_members_of_served_organizations_only`,
+  `t::the_sign_in_link_needs_a_member_of_a_served_organization`.
+- **(5)** `t::an_unserved_agent_gets_no_turn_and_one_line_per_interval`, `t::every_inbound_event_kind_follows_served`,
+  `t::queued_posts_of_an_unserved_agent_are_dropped`,
+  `t::an_unserved_agent_is_left_out_of_its_home_and_tools_and_its_views_say_so`;
+  `channel_presence_connection::{an_unserved_presences_connection_takes_no_write_back,
+  a_report_about_an_unserved_presence_is_not_found}`.
+
+### P6-ICH-1 review findings
+- **F1** (commands): `bind`, `use`, `approve`/`deny` and `agents` follow `served()`; a binding, the unserved one it
+  replaces and their audit rows are one transaction (`bindings::bind_space`, also used by the dashboard and the
+  `binding.choose` card). `t::bind_and_use_leave_nothing_behind_for_an_unserved_organization`,
+  `t::a_binding_from_chat_is_not_kept_without_its_audit_row` (an org integration),
+  `t::a_card_click_needs_the_access_law_and_a_served_organization`.
+- **F2** (`bot.added`): `t::the_not_set_up_replies_name_nobody_of_another_organization`,
+  `t::every_inbound_event_kind_follows_served`. `setup_owners` also takes the organizations to name and skips unserved
+  agents.
+- **F3** (token added across a promote): the insert's transaction share-locks the integration row and re-reads its
+  owner. `t::a_token_added_across_a_promote_is_refused_and_discarded` (it answered 201 before).
+- **F4** (links of inactive members): `t::a_pending_or_suspended_members_link_is_not_listed_to_the_organization`.
+- The per-event-kind test the review asked for: `t::every_inbound_event_kind_follows_served` (`message.posted`,
+  `item.addressed`, `command.invoked`, `action.invoked`, `bot.added`, `bot.removed`, `presence.removed`; its
+  `action.invoked` step only shows a refusal, the served rule for clicks is in the card test).
+
+### The "not served" line's rate limiter
+`freeze::service::should_reply(SilentLine::NotServed, …)`: the frozen line's in-process limiter, once per
+(integration, space, thread, person) per `FREEZE_REPLY_INTERVAL` and per replica, keyed apart from the paused line.
+
+### As built
+C-1222 and the other contract differences are under **As built (P6-ICH-2)** in `API_CONTRACTS.md`; behaviour under
+**As built (P6-ICH-2)** at the end of `13 §5.14` (the coordinator's answers: the default that is not served, nothing
+goes out either, the owners' notice with `credential_dead`'s promised notice still unbuilt, the write-backs).
+
+One consequence of "dropped, never retried": an approval card queued (or posted by the fan-out) while the agent's
+organization is not served is not posted again after it is served again. The approval stays pending and is decided in
+the dashboard or, where it has a card already, there.
+
+**Outside the brief's "Owns"** (needed for the rules above): `channels/{mirror, narration, messaging, integrations,
+instance}.rs`, `freeze/service.rs`, `connectors/{ops, presence_token}.rs`, `user_tokens/events.rs`, `aurora-db`
+`repo/{channel_ops, channel_integrations, space_bindings, app_setup_requests, hosted}.rs`. No web source was edited;
+only the generated `openapi.json` and `schema.d.ts`.
+
+**Tests that existed.** One P6-ICH-1 test pinned the interim refusal and now proves the same refusals for an
+organization that is not served:
+`traffic_routes_refuse_an_instance_integration_that_does_not_serve_the_organization` (the DM-default options answer is
+now 403 `not_org_member`). Nothing was skipped or loosened. No file was rewritten with a script; `cargo fmt` only.
+
+**Seen failing first.** The new tests, before the implementation: 23 of 41 failed. Many failed only because attaching
+to an instance integration was still refused; F1's audit test, F3 and F4 failed on the behaviour itself, as did later
+the two write-back tests. So afterwards four guards were disabled at once (the inbound `served()` re-check, the
+nameless `bot.added` reply, the card click's `served()` check, dropping queued ops): 5 of the 22 traffic tests failed
+(`the_not_set_up…`, `queued_posts…`, `a_card_click…`, `every_inbound…`, `an_unserved_agent_gets_no_turn…`) and the
+code was restored from the last commit.
+
+**Gates:**
+- `scripts/dev/test.sh p6-ich-2 rust -p aurora-api channels_ channel_ user_tokens tenancy org_role_admin openapi
+  --no-fail-fast` (the final code): 355 run, 355 passed.
+- `scripts/dev/test.sh p6-ich-2 rust -p aurora-api channels_ channel_ user_tokens tenancy org_role_admin openapi
+  narration connector freeze access_report app_setup secrets_migrate permission_matrix scim deletion admin_delete audit
+  foundation jobs picker_fallback agent_text cards turn_context messaging me_ evals_refusal peer outgoing
+  --no-fail-fast`: 965 run, 960 passed. The 5 failures were 3 `connect::…` tests that need the gitignored fixture
+  packages and 2 checks of mine that matched a short handle inside random ids. After
+  `scripts/dev/heavy.sh p6-ich-2 bash scripts/fixtures/build.sh` and the two assertions fixed:
+  `scripts/dev/test.sh p6-ich-2 rust -p aurora-api connect:: channels_instance channel_presence_connection
+  --no-fail-fast`: 155 run, 155 passed. After this wider run only a type was named in `channels/instance.rs` (clippy);
+  the first command above ran after it.
+- `scripts/dev/test.sh p6-ich-2 rust -p aurora-db --no-fail-fast`: 88 run, 88 passed.
+- `scripts/dev/heavy.sh p6-ich-2 cargo clippy -p aurora-api -p aurora-db --all-targets -- -D warnings`: clean.
+- `UPDATE_OPENAPI=1 scripts/dev/test.sh p6-ich-2 rust -p aurora-api openapi_matches_checked_in`, then `pnpm gen:api`
+  (through `heavy.sh`); `pnpm typecheck`: clean, with no web source change.
+- `cargo fmt --check`, `python3 scripts/extract-schema.py --check` and `bash scripts/guards/run-all.sh`: pass. No
+  migration.
+- Not run: the rest of `aurora-api`, the other crates (none changed), web tests, lint and build, Playwright. CI is the
+  full gate.

@@ -11,6 +11,7 @@ use crate::domains::channels::card_requests::{DmDefaultChoose, ReachDecide, card
 use crate::domains::connectors::inbox::InboxError;
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::conversations::service::{self as conv, NewMessage};
+use crate::domains::freeze::service::SilentLine;
 use aurora_channels::{Capability, Content};
 use aurora_core::limits::{ATTACH_IN_COUNT, ATTACH_IN_FILE_MAX, TURN_TEXT_MAX};
 use aurora_core::sanitize;
@@ -159,6 +160,50 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         }
     }
 
+    // 3a. (13 §5.14, SEC-183 (5)) The connector's config may be stale: `served()` is asked
+    // again for the resolved agent before anything reaches it. One platform-voice line per
+    // (space or thread, person) per interval; no turn, no link prompt, no reach request.
+    if !integrations::served(pool, iid, agent.org_id)
+        .await
+        .retry()?
+    {
+        if !crate::domains::freeze::service::should_reply(
+            SilentLine::NotServed,
+            iid,
+            &m.space.reference,
+            &thread_key,
+            &m.author.reference,
+        ) {
+            return Ok(ignored("not_served"));
+        }
+        let mut conn = pool.acquire().await.retry()?;
+        send::post(
+            &mut conn,
+            &ctx,
+            send::Post {
+                sender: routed.sender.clone(),
+                target: send::space_target(
+                    &m.space.reference,
+                    ctx.thread_of(m.thread_ref.as_deref().unwrap_or("")),
+                ),
+                content: Content::platform(&format!(
+                    "{} can't answer here any more.",
+                    sanitize::label(&agent.name)
+                )),
+                files: Vec::new(),
+                ephemeral_to: None,
+                dedupe: format!("not-served:{}", row.event_id),
+                reply: has_message.then(|| send::ReplyTo {
+                    message_ref: m.message_ref.clone(),
+                    speaker_handle: m.author.handle.clone().filter(|_| !is_dm),
+                }),
+            },
+        )
+        .await
+        .retry()?;
+        return Ok(outcome("not_served"));
+    }
+
     // 4. Speaker.
     let sp = match speaker {
         Some(s) => s,
@@ -215,7 +260,8 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             .await
             .retry()?
         {
-            if crate::domains::freeze::service::should_reply_paused(
+            if crate::domains::freeze::service::should_reply(
+                SilentLine::Paused,
                 iid,
                 &m.space.reference,
                 &thread_key,
@@ -610,7 +656,8 @@ async fn route(
         {
             return Ok(routed(a, sender, None));
         }
-        // The single agent this person owns or reaches, else a picker.
+        // The single agent this person owns or reaches, among served organizations, else a
+        // picker.
         let user = match sp {
             Speaker::User(u) => u,
             Speaker::NeedsLink => {
@@ -637,7 +684,7 @@ async fn route(
             Speaker::Bot => return Ok(Route::Stop(ignored("bot_without_target"))),
         };
         let mut reachable = Vec::new();
-        for p in &shared {
+        for p in shared.iter().filter(|p| p.served) {
             if reachable
                 .iter()
                 .any(|r: &&PresenceAgent| r.agent_id == p.agent_id)
@@ -709,9 +756,10 @@ async fn route(
     let binding = space_bindings::active_binding(pool, iid, &m.space.reference)
         .await
         .retry()?;
+    // A binding of an unserved agent routes nothing (13 §5.14 *Not served*).
     let bound = binding
         .as_ref()
-        .and_then(|b| shared.iter().find(|p| p.agent_id == b.agent_id));
+        .and_then(|b| shared.iter().find(|p| p.agent_id == b.agent_id && p.served));
     let (Some(b), Some(_)) = (binding.as_ref(), bound) else {
         if m.bot_mentioned {
             not_set_up(event_id, state, ctx, m, &sender, reply_thread).await?;
@@ -725,20 +773,33 @@ async fn route(
     }
 }
 
+/// (13 §5.14) Whether a person's choices span organizations: only then does each name its own.
+pub(crate) fn spans_orgs<'a>(choices: impl IntoIterator<Item = &'a PresenceAgent>) -> bool {
+    let mut orgs = choices.into_iter().map(|p| p.org_id);
+    let first = orgs.next();
+    orgs.any(|o| Some(o) != first)
+}
+
+/// One choice in text: `` `handle` (Name · Workspace) ``, with ` · Org` when `name_org`.
+pub(crate) fn choice_text(p: &PresenceAgent, name_org: bool) -> String {
+    let org = if name_org {
+        format!(" · {}", sanitize::label(&p.org_name))
+    } else {
+        String::new()
+    };
+    format!(
+        "`{}` ({} · {}{org})",
+        sanitize::label(&p.agent_handle),
+        sanitize::label(&p.agent_name),
+        sanitize::label(&p.workspace_name)
+    )
+}
+
 /// (FIX-230, D-473(d)) The text picker for a platform without cards: every choice names its
-/// agent and workspace, `` `handle` (Name · Workspace) ``.
+/// agent and workspace, and its organization when they span several.
 fn picker_fallback_text(many: &[&PresenceAgent]) -> String {
-    let handles: Vec<String> = many
-        .iter()
-        .map(|p| {
-            format!(
-                "`{}` ({} · {})",
-                sanitize::label(&p.agent_handle),
-                sanitize::label(&p.agent_name),
-                sanitize::label(&p.workspace_name)
-            )
-        })
-        .collect();
+    let span = spans_orgs(many.iter().copied());
+    let handles: Vec<String> = many.iter().map(|p| choice_text(p, span)).collect();
     format!(
         "Which agent should answer your direct messages? Reply `use <handle>` with one of: {}.",
         handles.join(", ")
@@ -764,11 +825,22 @@ async fn dm_not_set_up(
         return Ok(());
     }
     let base = state.config.external_url.trim_end_matches('/');
-    let usable = agents::list_own_in_org(&state.pool, ctx.integ.org_id, user, ctx.id())
+    let usable = agents::list_own_served(&state.pool, ctx.id(), user)
         .await
         .retry()?;
     let text = if usable.is_empty() {
-        let who = speaker::owner_names(state, ctx).await?;
+        // (13 §5.14) On an instance integration: the owners of the person's own served
+        // organizations only (SEC-183 (3)).
+        let orgs = if ctx.integ.is_instance() {
+            Some(
+                integrations::served_orgs_of_user(&state.pool, ctx.id(), user)
+                    .await
+                    .retry()?,
+            )
+        } else {
+            None
+        };
+        let who = speaker::owner_names(state, ctx, orgs.as_deref()).await?;
         format!(
             "You don't have an agent here yet. Create one in Aurora ({base}), or ask {who} to add you to a workspace that has one."
         )
@@ -801,10 +873,14 @@ async fn not_set_up(
     sender: &Sender,
     thread: &str,
 ) -> Result<(), InboxError> {
-    let who = speaker::owner_names(state, ctx).await?;
-    let text = format!(
-        "No agent is set up here yet. Ask {who} to add one (they can use `bind <handle>` in the space or the dashboard)."
-    );
+    let text = if ctx.integ.is_instance() {
+        speaker::nameless_not_set_up(state)
+    } else {
+        let who = speaker::owner_names(state, ctx, None).await?;
+        format!(
+            "No agent is set up here yet. Ask {who} to add one (they can use `bind <handle>` in the space or the dashboard)."
+        )
+    };
     let mut conn = state.pool.acquire().await.retry()?;
     send::say(
         &mut conn,
@@ -979,7 +1055,7 @@ async fn notify_owners(
         return Ok(());
     }
     let mut owners = Vec::new();
-    for (uid, _) in channel_presences::setup_owners(pool, ctx.id(), 50)
+    for (uid, _) in channel_presences::setup_owners(pool, ctx.id(), Some(&[r.agent.org_id]), 50)
         .await
         .retry()?
     {
@@ -1320,6 +1396,9 @@ mod picker_fallback_tests {
             agent_name: name.into(),
             workspace_id: Uuid::nil(),
             workspace_name: ws.into(),
+            org_id: Uuid::nil(),
+            org_name: "Org".into(),
+            served: true,
         }
     }
 

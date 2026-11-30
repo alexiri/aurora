@@ -234,6 +234,7 @@ async fn mentions_resolve_inbound_and_stay_live_outbound() {
     let integration = Integration {
         id,
         org_id: uuid::Uuid::nil(),
+        scope: None,
         tenant_ref: format!("mm.test/{}", e.team),
         tenant_label: "T".into(),
         config: json!({"server_url": url}),

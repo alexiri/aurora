@@ -11,7 +11,12 @@ use uuid::Uuid;
 #[derive(Clone, sqlx::FromRow)]
 pub struct IntegrationRow {
     pub id: Uuid,
-    pub org_id: Uuid,
+    /// The organization of an **org integration**; `None` for an **instance integration**
+    /// (docs/13 §5.14). Never read it to decide whether an organization may use the
+    /// integration: that is [`served`].
+    pub org_id: Option<Uuid>,
+    /// `all` | `selected`; meaningful for an instance integration only.
+    pub serves: String,
     pub connector_id: String,
     pub tenant_ref: String,
     pub tenant_label: String,
@@ -40,9 +45,423 @@ impl std::fmt::Debug for IntegrationRow {
     }
 }
 
-const COLS: &str = "id, org_id, connector_id, tenant_ref, tenant_label, config, credentials_ref, \
-    credentials_version, shared_bot, status, status_reason, owner_replica_id, owner_lease_until, \
-    created_at, updated_at";
+impl IntegrationRow {
+    /// An instance integration (docs/13 §5.14).
+    #[must_use]
+    pub fn is_instance(&self) -> bool {
+        self.org_id.is_none()
+    }
+
+    /// The organization that **owns** the integration, `None` for an instance one: the log of
+    /// the integration's own audit events and the wire fields that name it. Never a way to
+    /// decide whether an organization may use the integration: that is [`served`].
+    #[must_use]
+    pub fn owner_org(&self) -> Option<Uuid> {
+        self.org_id
+    }
+}
+
+const COLS: &str = "id, org_id, serves, connector_id, tenant_ref, tenant_label, config, \
+    credentials_ref, credentials_version, shared_bot, status, status_reason, owner_replica_id, \
+    owner_lease_until, created_at, updated_at";
+
+// ------------------------------------------------- which organizations (docs/13 §5.14)
+
+/// SQL form of `offered(i, o)`: the integration of row alias `i` is the organization `org`'s own,
+/// or an instance integration the instance admin offers to it. `i` and `org` are SQL expressions
+/// written in the code (an alias, a column, a placeholder), never input.
+#[must_use]
+pub fn offered_sql(i: &str, org: &str) -> String {
+    format!(
+        "({i}.org_id = {org} OR ({i}.org_id IS NULL AND ({i}.serves = 'all' OR EXISTS (
+            SELECT 1 FROM channel_integration_orgs cio
+             WHERE cio.integration_id = {i}.id AND cio.org_id = {org} AND cio.selected))))"
+    )
+}
+
+/// SQL form of `served(i, o)`, **the one predicate** every organization question on an
+/// integration uses (SEC-183 (1)): [`offered_sql`], and for an instance integration the
+/// organization has not switched it off.
+#[must_use]
+pub fn served_sql(i: &str, org: &str) -> String {
+    format!(
+        "({offered} AND ({i}.org_id IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM channel_integration_orgs cio
+             WHERE cio.integration_id = {i}.id AND cio.org_id = {org} AND cio.switched_off)))",
+        offered = offered_sql(i, org),
+    )
+}
+
+async fn holds<'e, E: PgExecutor<'e>>(
+    exec: E,
+    predicate: &str,
+    integration: Uuid,
+    org: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_integrations i WHERE i.id = $1 AND {predicate})"
+    )))
+    .bind(integration)
+    .bind(org)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// Does the integration serve the organization (`false` for an unknown integration)?
+pub async fn served<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    org: Uuid,
+) -> Result<bool, DbError> {
+    holds(exec, &served_sql("i", "$2"), integration, org).await
+}
+
+/// Is the integration the organization's own, or an instance integration offered to it (whether
+/// or not the organization switched it off)?
+pub async fn offered<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    org: Uuid,
+) -> Result<bool, DbError> {
+    holds(exec, &offered_sql("i", "$2"), integration, org).await
+}
+
+/// Does the integration serve the **agent's** organization (`false` for an unknown agent or
+/// integration)? The question every rule about an agent's channel traffic asks.
+pub async fn served_agent<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    agent: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_integrations i, agents a
+          WHERE i.id = $1 AND a.id = $2 AND {})",
+        served_sql("i", "a.org_id")
+    )))
+    .bind(integration)
+    .bind(agent)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// Every organization the integration serves, by id.
+pub async fn served_org_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT o.id FROM organizations o, channel_integrations i
+          WHERE i.id = $1 AND {} ORDER BY o.id",
+        served_sql("i", "o.id")
+    )))
+    .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The organizations the integration serves that `user` is an active member of, by id.
+pub async fn served_orgs_of_user<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    user: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT m.org_id FROM org_members m, channel_integrations i
+          WHERE i.id = $1 AND m.user_id = $2 AND m.status = 'active' AND {} ORDER BY m.org_id",
+        served_sql("i", "m.org_id")
+    )))
+    .bind(integration)
+    .bind(user)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The integration's owning organization, with the row share-locked: it cannot be promoted or
+/// deleted while the caller's transaction is open. `None`: the integration is gone.
+pub async fn lock_owner_shared(
+    conn: &mut PgConnection,
+    integration: Uuid,
+) -> Result<Option<Option<Uuid>>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT org_id FROM channel_integrations WHERE id = $1 FOR SHARE")
+            .bind(integration)
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+/// Every organization an instance integration is offered to, by id.
+pub async fn offered_org_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT o.id FROM organizations o, channel_integrations i
+          WHERE i.id = $1 AND {} ORDER BY o.id",
+        offered_sql("i", "o.id")
+    )))
+    .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The organizations `user` is an active member of (the effective roles) that the integration
+/// is offered to, with the effective organization role, by organization id.
+pub async fn offered_orgs_of_user<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    user: Uuid,
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT m.org_id, m.role FROM effective_org_members m, channel_integrations i
+          WHERE i.id = $1 AND m.user_id = $2 AND {} ORDER BY m.org_id",
+        offered_sql("i", "m.org_id")
+    )))
+    .bind(integration)
+    .bind(user)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// Is `user` an active member of an organization the integration serves?
+pub async fn is_member_of_served_org<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    user: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM org_members m, channel_integrations i
+          WHERE i.id = $1 AND m.user_id = $2 AND m.status = 'active' AND {})",
+        served_sql("i", "m.org_id")
+    )))
+    .bind(integration)
+    .bind(user)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// The instance admin's selection of an integration that `serves` `selected`, by id.
+pub async fn selected_org_ids<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT org_id FROM channel_integration_orgs
+          WHERE integration_id = $1 AND selected ORDER BY org_id",
+    )
+    .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The instance admin's choice: `serves` and, for `selected`, the organizations. The
+/// organizations' own switches are kept; a row with both flags false is removed. Call inside a
+/// transaction that holds the integration's row ([`get_for_update`]).
+pub async fn set_serves(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    serves: &str,
+    org_ids: &[Uuid],
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE channel_integrations SET serves = $2, updated_at = now() WHERE id = $1")
+        .bind(integration)
+        .bind(serves)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE channel_integration_orgs SET selected = false
+          WHERE integration_id = $1 AND selected AND NOT (org_id = ANY($2))",
+    )
+    .bind(integration)
+    .bind(org_ids)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO channel_integration_orgs (integration_id, org_id, selected)
+         SELECT $1, o.id, true FROM organizations o WHERE o.id = ANY($2)
+         ON CONFLICT (integration_id, org_id) DO UPDATE SET selected = true",
+    )
+    .bind(integration)
+    .bind(org_ids)
+    .execute(&mut *conn)
+    .await?;
+    prune_org_rows(conn, integration).await
+}
+
+/// The organization's **Use in <Org>** switch. Returns whether it changed. Call inside a
+/// transaction that holds the integration's row.
+pub async fn set_switched_off(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    org: Uuid,
+    off: bool,
+    by: Uuid,
+) -> Result<bool, DbError> {
+    let was: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_integration_orgs
+          WHERE integration_id = $1 AND org_id = $2 AND switched_off)",
+    )
+    .bind(integration)
+    .bind(org)
+    .fetch_one(&mut *conn)
+    .await?;
+    if was == off {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO channel_integration_orgs
+             (integration_id, org_id, switched_off, switched_off_by, switched_off_at)
+         VALUES ($1, $2, $3, CASE WHEN $3 THEN $4::uuid END, CASE WHEN $3 THEN now() END)
+         ON CONFLICT (integration_id, org_id) DO UPDATE
+            SET switched_off = excluded.switched_off,
+                switched_off_by = excluded.switched_off_by,
+                switched_off_at = excluded.switched_off_at",
+    )
+    .bind(integration)
+    .bind(org)
+    .bind(off)
+    .bind(by)
+    .execute(&mut *conn)
+    .await?;
+    prune_org_rows(conn, integration).await?;
+    Ok(true)
+}
+
+async fn prune_org_rows(conn: &mut PgConnection, integration: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "DELETE FROM channel_integration_orgs
+          WHERE integration_id = $1 AND NOT selected AND NOT switched_off",
+    )
+    .bind(integration)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// What one organization's agents have on an integration (C-1216 `usage`, C-1215 `usage_here`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OrgUsage {
+    pub integration_id: Uuid,
+    pub org_id: Uuid,
+    pub org_name: String,
+    pub presences: i64,
+    pub bindings: i64,
+    pub dm_defaults: i64,
+}
+
+/// Per integration and per organization with any: its agents' presences, space bindings and
+/// people's DM defaults. `only_org` restricts the answer to one organization.
+pub async fn usage<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integrations: &[Uuid],
+    only_org: Option<Uuid>,
+) -> Result<Vec<OrgUsage>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT u.integration_id, a.org_id, o.name AS org_name,
+                count(*) FILTER (WHERE u.what = 'p') AS presences,
+                count(*) FILTER (WHERE u.what = 'b') AS bindings,
+                count(*) FILTER (WHERE u.what = 'd') AS dm_defaults
+           FROM (SELECT integration_id, agent_id, 'p' AS what FROM channel_presences
+                  WHERE integration_id = ANY($1)
+                 UNION ALL
+                 SELECT integration_id, agent_id, 'b' FROM space_bindings
+                  WHERE integration_id = ANY($1) AND active
+                 UNION ALL
+                 SELECT integration_id, agent_id, 'd' FROM dm_defaults
+                  WHERE integration_id = ANY($1)) u
+           JOIN agents a ON a.id = u.agent_id
+           JOIN organizations o ON o.id = a.org_id
+          WHERE $2::uuid IS NULL OR a.org_id = $2
+          GROUP BY u.integration_id, a.org_id, o.name
+          ORDER BY u.integration_id, o.name, a.org_id",
+    )
+    .bind(integrations)
+    .bind(only_org)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The instance integrations of any connector offered to one of `orgs`: `(connector_id, id,
+/// tenant_label, served by one of them)`, oldest first (C-1220, connector availability).
+pub async fn instance_offered_to<'e, E: PgExecutor<'e>>(
+    exec: E,
+    orgs: &[Uuid],
+) -> Result<Vec<(String, Uuid, String, bool)>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.connector_id, i.id, i.tenant_label,
+                EXISTS (SELECT 1 FROM unnest($1::uuid[]) s(id) WHERE {served}) AS in_use
+           FROM channel_integrations i
+          WHERE i.org_id IS NULL AND i.status <> 'validating'
+            AND EXISTS (SELECT 1 FROM unnest($1::uuid[]) s(id) WHERE {offered})
+          ORDER BY i.created_at, i.id",
+        served = served_sql("i", "s.id"),
+        offered = offered_sql("i", "s.id"),
+    )))
+    .bind(orgs)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The integration that holds a tenant, if any (the unique key).
+pub async fn by_tenant<'e, E: PgExecutor<'e>>(
+    exec: E,
+    connector_id: &str,
+    tenant_ref: &str,
+) -> Result<Option<IntegrationRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM channel_integrations WHERE connector_id=$1 AND tenant_ref=$2"
+    )))
+    .bind(connector_id)
+    .bind(tenant_ref)
+    .fetch_optional(exec)
+    .await?)
+}
+
+/// Keyset page for the instance administration, newest first: every integration, or those of
+/// one scope (`Some(true)`: instance integrations).
+pub async fn page_for_admin<'e, E: PgExecutor<'e>>(
+    exec: E,
+    connector_id: Option<&str>,
+    instance: Option<bool>,
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> Result<Vec<IntegrationRow>, DbError> {
+    let (t, id) = after.unzip();
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM channel_integrations
+          WHERE ($1::text IS NULL OR connector_id = $1)
+            AND ($2::boolean IS NULL OR (org_id IS NULL) = $2)
+            AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4))
+          ORDER BY created_at DESC, id DESC LIMIT $5"
+    )))
+    .bind(connector_id)
+    .bind(instance)
+    .bind(t)
+    .bind(id)
+    .bind(limit)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (C-1219) Promote in place: `org_id` becomes null and the credential reference is swapped for
+/// the one sealed under the instance. `serves` and the selection follow with [`set_serves`].
+pub async fn make_instance<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    credentials_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_integrations
+            SET org_id=NULL, credentials_ref=$2, credentials_version=credentials_version+1,
+                updated_at=now()
+          WHERE id=$1",
+    )
+    .bind(id)
+    .bind(credentials_ref)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
 
 pub async fn get<'e, E: PgExecutor<'e>>(
     exec: E,
@@ -179,6 +598,7 @@ pub async fn cas_presence_credentials<'e, E: PgExecutor<'e>>(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OwnedPresence {
     pub id: Uuid,
+    /// The **agent's** organization: a presence's credentials are sealed under it.
     pub org_id: Uuid,
     pub credentials_version: i64,
 }
@@ -189,11 +609,15 @@ pub async fn get_owned_presence<'e, E: PgExecutor<'e>>(
     replica: Uuid,
     id: Uuid,
 ) -> Result<Option<OwnedPresence>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT p.id, ci.org_id, p.credentials_version
+    // (SEC-183 (5)) As in the config feed: a presence of an organization that is not served is
+    // not there, whatever a connector's older config says.
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.id, a.org_id, p.credentials_version
            FROM channel_presences p JOIN channel_integrations ci ON ci.id=p.integration_id
-          WHERE p.id=$1 AND ci.connector_id=$2 AND ci.owner_replica_id=$3",
-    )
+           JOIN agents a ON a.id=p.agent_id
+          WHERE p.id=$1 AND ci.connector_id=$2 AND ci.owner_replica_id=$3 AND {served}",
+        served = served_sql("ci", "a.org_id"),
+    )))
     .bind(id)
     .bind(connector_id)
     .bind(replica)
@@ -317,6 +741,7 @@ pub async fn claim_owned(
 pub struct FeedPresence {
     pub id: Uuid,
     pub integration_id: Uuid,
+    /// The **agent's** organization (the seal context of the presence's credentials).
     pub org_id: Uuid,
     pub mode: String,
     pub platform_user_ref: Option<String>,
@@ -347,13 +772,14 @@ impl std::fmt::Debug for FeedPresence {
     }
 }
 
-/// `active` presences of the given integrations.
+/// `active` presences of the given integrations whose agent's organization is served
+/// (SEC-183 (5): an unserved organization's agents are not in the connector's config at all).
 pub async fn active_presences<'e, E: PgExecutor<'e>>(
     exec: E,
     integration_ids: &[Uuid],
 ) -> Result<Vec<FeedPresence>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT p.id, p.integration_id, ci.org_id, p.mode, p.platform_user_ref, p.handle,
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.id, p.integration_id, a.org_id, p.mode, p.platform_user_ref, p.handle,
                 p.credentials_ref, p.credentials_version, p.status,
                 a.id AS agent_id, a.handle AS agent_handle, a.name AS agent_name,
                 a.avatar_public_key AS agent_avatar_public_key, p.connection_id, p.setup,
@@ -361,13 +787,14 @@ pub async fn active_presences<'e, E: PgExecutor<'e>>(
            FROM channel_presences p
            JOIN channel_integrations ci ON ci.id=p.integration_id
            JOIN agents a ON a.id=p.agent_id
-          WHERE p.integration_id = ANY($1)
+          WHERE p.integration_id = ANY($1) AND {served}
             AND (p.status='active'
                  -- A connection-backed presence stays in the feed while it is slowed or its
                  -- connection is unusable: without credentials then (13 §5.13).
                  OR (p.connection_id IS NOT NULL AND p.status='needs_attention'))
           ORDER BY p.created_at, p.id",
-    )
+        served = served_sql("ci", "a.org_id"),
+    )))
     .bind(integration_ids)
     .fetch_all(exec)
     .await?)
@@ -388,11 +815,17 @@ pub async fn active_bindings<'e, E: PgExecutor<'e>>(
     exec: E,
     integration_ids: &[Uuid],
 ) -> Result<Vec<FeedBinding>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT id, integration_id, space_ref, agent_id, listen, followups_need_mention
-           FROM space_bindings WHERE integration_id = ANY($1) AND active
-          ORDER BY created_at, id",
-    )
+    // As the presences: a binding of an unserved organization's agent is not served.
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT b.id, b.integration_id, b.space_ref, b.agent_id, b.listen,
+                b.followups_need_mention
+           FROM space_bindings b
+           JOIN channel_integrations ci ON ci.id=b.integration_id
+           JOIN agents a ON a.id=b.agent_id
+          WHERE b.integration_id = ANY($1) AND b.active AND {served}
+          ORDER BY b.created_at, b.id",
+        served = served_sql("ci", "a.org_id"),
+    )))
     .bind(integration_ids)
     .fetch_all(exec)
     .await?)
@@ -402,7 +835,8 @@ pub async fn active_bindings<'e, E: PgExecutor<'e>>(
 
 pub struct NewIntegration<'a> {
     pub id: Uuid,
-    pub org_id: Uuid,
+    /// `None` creates an instance integration (`serves` `all` until [`set_serves`]).
+    pub org_id: Option<Uuid>,
     pub connector_id: &'a str,
     /// Placeholder until `credentials.validate` answers (`UNIQUE (connector_id, tenant_ref)`).
     pub tenant_ref: &'a str,
@@ -430,7 +864,8 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewIntegration<'_>) -> R
     Ok(())
 }
 
-/// Keyset page of an org's integrations, newest first.
+/// Keyset page of what an organization sees, newest first: its own integrations and the
+/// instance integrations offered to it (C-1220; one still being validated is not listed).
 pub async fn page_for_org<'e, E: PgExecutor<'e>>(
     exec: E,
     org: Uuid,
@@ -439,9 +874,11 @@ pub async fn page_for_org<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<IntegrationRow>, DbError> {
     let (t, id) = after.unzip();
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM channel_integrations
-          WHERE org_id=$1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
-          ORDER BY created_at DESC, id DESC LIMIT $4"
+        "SELECT {COLS} FROM channel_integrations i
+          WHERE {offered} AND (i.org_id IS NOT NULL OR i.status <> 'validating')
+            AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+          ORDER BY created_at DESC, id DESC LIMIT $4",
+        offered = offered_sql("i", "$1"),
     )))
     .bind(org)
     .bind(t)
@@ -552,20 +989,65 @@ pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, Db
         > 0)
 }
 
-/// Sealed credential references of an integration and its presences (to discard on delete).
+/// Sealed credential references of an integration and its presences (to discard on delete):
+/// `(presence, its agent's organization, reference)`, both `None` for the integration's own.
 pub async fn sealed_refs<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
-) -> Result<Vec<(Option<Uuid>, String)>, DbError> {
+) -> Result<Vec<(Option<Uuid>, Option<Uuid>, String)>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT NULL::uuid, credentials_ref FROM channel_integrations WHERE id=$1
+        "SELECT NULL::uuid, NULL::uuid, credentials_ref FROM channel_integrations WHERE id=$1
          UNION ALL
-         SELECT id, credentials_ref FROM channel_presences
-          WHERE integration_id=$1 AND credentials_ref IS NOT NULL",
+         SELECT p.id, a.org_id, p.credentials_ref
+           FROM channel_presences p JOIN agents a ON a.id=p.agent_id
+          WHERE p.integration_id=$1 AND p.credentials_ref IS NOT NULL",
     )
     .bind(integration)
     .fetch_all(exec)
     .await?)
+}
+
+/// (C-1219) The sealed references of the people's chat tokens on an integration, oldest first:
+/// `(token id, reference)`. Ended tokens whose value is not discarded yet are included.
+pub async fn user_token_refs<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, token_ref FROM user_tokens
+          WHERE integration_id=$1 AND token_ref IS NOT NULL ORDER BY id",
+    )
+    .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// [`user_token_refs`], locking the rows for the rest of the transaction.
+pub async fn user_token_refs_for_update(
+    conn: &mut PgConnection,
+    integration: Uuid,
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, token_ref FROM user_tokens
+          WHERE integration_id=$1 AND token_ref IS NOT NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(integration)
+    .fetch_all(conn)
+    .await?)
+}
+
+/// Put another sealed copy of a token's value in place.
+pub async fn swap_user_token_ref<'e, E: PgExecutor<'e>>(
+    exec: E,
+    token: Uuid,
+    token_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE user_tokens SET token_ref=$2, updated_at=now() WHERE id=$1")
+        .bind(token)
+        .bind(token_ref)
+        .execute(exec)
+        .await?;
+    Ok(())
 }
 
 /// (P5-REFINE-6, C-1089) A connected chat platform a person can link: one row per active
@@ -587,17 +1069,20 @@ pub async fn platforms_for_user<'e, E: PgExecutor<'e>>(
     user: Uuid,
     only_org: Option<Uuid>,
 ) -> Result<Vec<MyPlatformRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT COALESCE(c.type_id, c.id) AS kind, c.display_name,
                 NULLIF(i.shared_bot->>'handle', '') AS bot_handle,
                 EXISTS (SELECT 1 FROM user_links l
                          WHERE l.integration_id = i.id AND l.user_id = $1) AS linked
            FROM channel_integrations i
            JOIN connectors c ON c.id = i.connector_id
-           JOIN org_members m ON m.org_id = i.org_id AND m.user_id = $1 AND m.status = 'active'
-          WHERE i.status = 'active' AND ($2::uuid IS NULL OR i.org_id = $2)
+          WHERE i.status = 'active'
+            AND EXISTS (SELECT 1 FROM org_members m
+                         WHERE m.user_id = $1 AND m.status = 'active'
+                           AND ($2::uuid IS NULL OR m.org_id = $2) AND {})
           ORDER BY c.display_name, i.created_at, i.id",
-    )
+        served_sql("i", "m.org_id")
+    )))
     .bind(user)
     .bind(only_org)
     .fetch_all(exec)

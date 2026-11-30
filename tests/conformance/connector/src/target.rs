@@ -42,6 +42,9 @@ pub struct StartOptions {
     pub capabilities: Option<Vec<String>>,
     /// (phase 6) The fake connector as an issue tracker (`open_spaces`).
     pub open_spaces: bool,
+    /// (C-1221) Serve the integration as an instance integration: the nil `org_id` and
+    /// `scope: "instance"`.
+    pub instance: bool,
 }
 
 /// A running fake core + connector under test + platform driver.
@@ -201,7 +204,11 @@ impl Harness {
 
     /// Registers, approves, waits until serving, and seeds the bot user.
     pub async fn ready(opts: StartOptions) -> Result<Self> {
+        let instance = opts.instance;
         let h = Self::start_fake(opts).await?;
+        if instance {
+            h.core.serve_as_instance(h.integration)?;
+        }
         h.approve_and_wait().await?;
         h.driver
             .add_user(crate::driver::UserSpec::bot(BOT_REF))

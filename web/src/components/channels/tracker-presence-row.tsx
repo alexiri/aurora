@@ -16,6 +16,7 @@ import type { ConnectorInfo } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
 import { attachErrorText, tagLine, trackerStateText } from "@/lib/channels";
 
+import { isPaused, PausedPresence } from "./presence-paused";
 import { ProjectPicker } from "./project-picker";
 import { channelError } from "./shared";
 import { asksProjects, projectsOf } from "./tracker-attach-dialog";
@@ -88,7 +89,8 @@ export function TrackerPresenceRow({
   const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const dead = presence.status_reason === "credential_dead";
+  const paused = isPaused(presence);
+  const dead = !paused && presence.status_reason === "credential_dead";
   // The organization's shared account is reconnected by an organization admin; a workspace's own by its owners.
   const shared = presence.connection?.scope === "organization";
   const org = useOrg(shared && dead ? orgId : undefined);
@@ -106,9 +108,13 @@ export function TrackerPresenceRow({
           <code className="break-all font-mono text-xs text-ink-2">{handle}</code>
           <span className="break-all text-sm text-ink-2">{presence.tenant_label}</span>
         </div>
-        <StatusLine tone={listening ? "ok" : dead || presence.status_reason === "connection_unavailable" ? "fail" : "idle"}>{state}</StatusLine>
+        {paused ? (
+          <PausedPresence orgId={orgId} label={presence.tenant_label} />
+        ) : (
+          <StatusLine tone={listening ? "ok" : dead || presence.status_reason === "connection_unavailable" ? "fail" : "idle"}>{state}</StatusLine>
+        )}
         <RenewalLine token={account.data?.token} />
-        {presence.status === "active" ? <p className="text-sm text-ink-2">{tagLine(handle, presence.tenant_label, agentName)}</p> : null}
+        {presence.status === "active" && !paused ?<p className="text-sm text-ink-2">{tagLine(handle, presence.tenant_label, agentName)}</p> : null}
         {dead && shared && org.data && !orgAdmin ? (
           <p className="text-sm text-ink-2">An admin of the organization replaces this token.</p>
         ) : null}
@@ -119,7 +125,7 @@ export function TrackerPresenceRow({
             Replace token
           </Button>
         ) : null}
-        {canOwn && asksProjects(connector?.presence_setup) ? (
+        {canOwn && !paused && asksProjects(connector?.presence_setup) ? (
           <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
             Projects…
           </Button>

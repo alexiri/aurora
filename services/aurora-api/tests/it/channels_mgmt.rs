@@ -20,36 +20,38 @@ fn base64_key() -> String {
     base64::engine::general_purpose::STANDARD.encode([b'a'; 32])
 }
 
-struct Conn {
-    id: String,
-    tok: String,
-    replica: Uuid,
+pub(crate) struct Conn {
+    pub(crate) id: String,
+    pub(crate) tok: String,
+    pub(crate) replica: Uuid,
 }
 
-struct W {
-    h: Harness,
-    org: Uuid,
-    ws: Uuid,
-    fake: Conn,
-    manual: Conn,
-    owner: String,
-    admin: String,
-    wsowner: String,
-    wsmember: String,
-    plain: String,
-    outsider: String,
-    users: Users,
+pub(crate) struct W {
+    pub(crate) h: Harness,
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
+    pub(crate) fake: Conn,
+    pub(crate) manual: Conn,
+    pub(crate) owner: String,
+    pub(crate) admin: String,
+    pub(crate) wsowner: String,
+    pub(crate) wsmember: String,
+    pub(crate) plain: String,
+    pub(crate) outsider: String,
+    pub(crate) users: Users,
+    /// The instance administrator's session (it provisions the connectors).
+    pub(crate) root: String,
 }
 
-struct Users {
-    owner: Uuid,
-    wsowner: Uuid,
-    wsmember: Uuid,
-    plain: Uuid,
-    outsider: Uuid,
+pub(crate) struct Users {
+    pub(crate) owner: Uuid,
+    pub(crate) wsowner: Uuid,
+    pub(crate) wsmember: Uuid,
+    pub(crate) plain: Uuid,
+    pub(crate) outsider: Uuid,
 }
 
-fn hd(c: &str) -> [(&str, &str); 2] {
+pub(crate) fn hd(c: &str) -> [(&str, &str); 2] {
     [("cookie", c), ("origin", ORIGIN)]
 }
 
@@ -66,7 +68,7 @@ fn manifest(id: &str, presence_setup: Value) -> Value {
     })
 }
 
-async fn plane(
+pub(crate) async fn plane(
     h: &Harness,
     tok: &str,
     replica: Option<Uuid>,
@@ -85,13 +87,13 @@ async fn plane(
 }
 
 impl W {
-    async fn new() -> W {
+    pub(crate) async fn new() -> W {
         Self::build(None).await
     }
 
     /// As `new`, with a memory store as the default secret store (so a test can make it
     /// unavailable and count its managed values).
-    async fn with_memory_store() -> (W, std::sync::Arc<aurora_secrets::MemoryStore>) {
+    pub(crate) async fn with_memory_store() -> (W, std::sync::Arc<aurora_secrets::MemoryStore>) {
         let mem = std::sync::Arc::new(aurora_secrets::MemoryStore::new("memory"));
         (Self::build(Some(mem.clone())).await, mem)
     }
@@ -226,17 +228,29 @@ impl W {
             ws,
             fake,
             manual,
+            root: admin_c,
         }
     }
 
-    async fn call(&self, who: &str, m: Method, path: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) async fn call(
+        &self,
+        who: &str,
+        m: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
         let (s, _, v) = self.h.send(m, path, &hd(who), body).await;
         (s.as_u16(), v)
     }
 
     /// Plays the connector: claims ops of `c` and answers each with `f(op)` until `expect`
     /// were answered (or 8 s passed). Returns the answered ops.
-    async fn serve(&self, c: &Conn, expect: usize, f: impl Fn(&Value) -> Value) -> Vec<Value> {
+    pub(crate) async fn serve(
+        &self,
+        c: &Conn,
+        expect: usize,
+        f: impl Fn(&Value) -> Value,
+    ) -> Vec<Value> {
         let mut seen = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(8);
         while seen.len() < expect && Instant::now() < deadline {
@@ -285,13 +299,13 @@ impl W {
         (s, v, ops)
     }
 
-    fn create_body(&self, c: &Conn) -> Value {
+    pub(crate) fn create_body(&self, c: &Conn) -> Value {
         json!({"connector_id": c.id, "config": {"region": "eu"}, "credentials": {"token": SECRET}})
     }
 
     /// An active integration with a shared bot, owned by the connector's replica (it has
     /// polled its config, which is what makes ops of the integration claimable).
-    async fn integration(&self, c: &Conn, tenant: &str) -> Uuid {
+    pub(crate) async fn integration(&self, c: &Conn, tenant: &str) -> Uuid {
         let (s, v, _) = self
             .create_integration(
                 c,
@@ -306,11 +320,11 @@ impl W {
         v["id"].as_str().unwrap().parse().unwrap()
     }
 
-    async fn agent(&self, handle: &str) -> Uuid {
+    pub(crate) async fn agent(&self, handle: &str) -> Uuid {
         self.h.hosted_agent(self.org, self.ws, handle).await
     }
 
-    async fn count(&self, sql: &str) -> i64 {
+    pub(crate) async fn count(&self, sql: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .fetch_one(self.h.pool())
             .await
@@ -325,7 +339,7 @@ impl W {
             .unwrap()
     }
 
-    async fn feed_etag(&self, c: &Conn) -> String {
+    pub(crate) async fn feed_etag(&self, c: &Conn) -> String {
         let (s, hm, v) = plane(
             &self.h,
             &c.tok,
@@ -339,7 +353,13 @@ impl W {
         hm.get("etag").unwrap().to_str().unwrap().to_owned()
     }
 
-    async fn attach(&self, who: &str, agent: Uuid, integ: Uuid, mode: &str) -> (u16, Value) {
+    pub(crate) async fn attach(
+        &self,
+        who: &str,
+        agent: Uuid,
+        integ: Uuid,
+        mode: &str,
+    ) -> (u16, Value) {
         self.call(
             who,
             Method::POST,
@@ -350,7 +370,7 @@ impl W {
     }
 
     /// A dedicated presence whose provisioning completed with the bot `bot_ref`.
-    async fn dedicated(&self, agent: Uuid, integ: Uuid, bot_ref: &str) -> Uuid {
+    pub(crate) async fn dedicated(&self, agent: Uuid, integ: Uuid, bot_ref: &str) -> Uuid {
         let (s, v) = self.attach(&self.owner, agent, integ, "dedicated").await;
         assert_eq!(s, 201, "{v}");
         let pid: Uuid = v["id"].as_str().unwrap().parse().unwrap();
@@ -365,7 +385,10 @@ impl W {
         pid
     }
 
-    async fn ops_of(&self, kind: &str) -> Vec<(Uuid, Option<Uuid>, Option<Uuid>, String, Value)> {
+    pub(crate) async fn ops_of(
+        &self,
+        kind: &str,
+    ) -> Vec<(Uuid, Option<Uuid>, Option<Uuid>, String, Value)> {
         sqlx::query_as(
             "SELECT id, integration_id, presence_id, status, payload FROM channel_ops WHERE kind=$1 ORDER BY created_at",
         )
@@ -376,7 +399,7 @@ impl W {
     }
 }
 
-fn validate_ok(tenant: &str) -> Value {
+pub(crate) fn validate_ok(tenant: &str) -> Value {
     json!({"outcome": "ok", "data": {
         "tenant_ref": tenant, "tenant_label": format!("Tenant {tenant}"),
         "shared_bot": {"platform_user_ref": "B1", "handle": "daneel", "display_name": "Daneel"}}})
@@ -2618,7 +2641,7 @@ fn failed_total() -> f64 {
 }
 
 impl W {
-    async fn second_replica(&self, c: &Conn) -> Conn {
+    pub(crate) async fn second_replica(&self, c: &Conn) -> Conn {
         let id = Uuid::now_v7();
         sqlx::query("INSERT INTO connector_replicas (id, connector_id, version, last_seen_at) VALUES ($1,$2,'1.0.0',now())")
             .bind(id)
@@ -2634,7 +2657,7 @@ impl W {
     }
 
     /// One claim by `c` without waiting.
-    async fn claim_now(&self, c: &Conn) -> Vec<Value> {
+    pub(crate) async fn claim_now(&self, c: &Conn) -> Vec<Value> {
         let (s, _, v) = plane(
             &self.h,
             &c.tok,
@@ -2648,7 +2671,7 @@ impl W {
         v["ops"].as_array().unwrap().clone()
     }
 
-    async fn report(&self, c: &Conn, op: &Value, mut result: Value) {
+    pub(crate) async fn report(&self, c: &Conn, op: &Value, mut result: Value) {
         result["op_id"] = op["op_id"].clone();
         let (s, _, v) = plane(
             &self.h,
@@ -2663,7 +2686,10 @@ impl W {
     }
 
     /// The deprovision op of a presence: `(id, integration_id, status, error_code, payload)`.
-    async fn dep_op(&self, presence: Uuid) -> (Uuid, Option<Uuid>, String, Option<String>, Value) {
+    pub(crate) async fn dep_op(
+        &self,
+        presence: Uuid,
+    ) -> (Uuid, Option<Uuid>, String, Option<String>, Value) {
         sqlx::query_as(
             "SELECT id, integration_id, status, error_code, payload FROM channel_ops
               WHERE kind='presence.deprovision' AND presence_id=$1",
@@ -2674,12 +2700,12 @@ impl W {
         .unwrap()
     }
 
-    async fn delete_ok(&self, path: &str, body: Option<Value>) {
+    pub(crate) async fn delete_ok(&self, path: &str, body: Option<Value>) {
         let (s, v) = self.call(&self.owner, Method::DELETE, path, body).await;
         assert_eq!(s, 204, "{v}");
     }
 
-    async fn ws_slug(&self, ws: Uuid) -> String {
+    pub(crate) async fn ws_slug(&self, ws: Uuid) -> String {
         sqlx::query_scalar("SELECT slug FROM workspaces WHERE id=$1")
             .bind(ws)
             .fetch_one(self.h.pool())
@@ -2706,7 +2732,7 @@ impl W {
         None
     }
 
-    async fn agent_in(&self, ws: Uuid, handle: &str) -> Uuid {
+    pub(crate) async fn agent_in(&self, ws: Uuid, handle: &str) -> Uuid {
         self.h.hosted_agent(self.org, ws, handle).await
     }
 }
@@ -2982,7 +3008,7 @@ async fn deprovision_copy_is_bound_to_the_op_context() {
     );
     for ctx in [
         presence_seal_ctx(p1, w.org),
-        integration_seal_ctx(integ, w.org),
+        integration_seal_ctx(integ, Some(w.org)),
         op_seal_ctx(Uuid::now_v7(), w.org),
         op_seal_ctx(op, Uuid::now_v7()),
     ] {

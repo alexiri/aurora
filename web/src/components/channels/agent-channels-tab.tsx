@@ -44,6 +44,7 @@ import { orgRoutes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 import { isTalkable, NextSteps } from "./agent-next-steps";
+import { isPaused, PausedPresence } from "./presence-paused";
 import { personName } from "@/lib/workspace-name";
 import { channelError, MutationError, StatusChip } from "./shared";
 
@@ -252,6 +253,7 @@ function PresenceRow({
   canOwn,
   p,
   connector,
+  orgId,
 }: {
   agentId: string;
   agentName: string;
@@ -259,8 +261,10 @@ function PresenceRow({
   canOwn: boolean;
   p: Presence;
   connector?: ConnectorInfo;
+  orgId?: string;
 }) {
   const platform = connector?.display_name ?? p.connector_id;
+  const paused = isPaused(p);
   // (C-1182) Re-attaching the agent's own bot is for owners, like attaching it; detaching stays open to members.
   const ownerOnly = p.mode === "dedicated" && !canOwn;
   const reattach = useReattachPresence(agentId);
@@ -277,27 +281,30 @@ function PresenceRow({
         <span className="text-sm text-ink-2">{p.tenant_label}</span>
         <span className="text-xs text-muted">{p.mode}</span>
         {p.handle ? <code className="font-mono text-xs text-ink-2">{p.handle}</code> : null}
-        <StatusChip status={p.status} />
+        {paused ? null : <StatusChip status={p.status} />}
       </div>
-      {p.status_reason ? (
+      {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
+      {p.status_reason && !paused ? (
         <Notice tone="pending" role="status">
           {p.status_reason}
         </Notice>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={reattach.isPending || ownerOnly}
-          onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
-        >
-          Re-attach
-        </Button>
+        {paused ? null : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reattach.isPending || ownerOnly}
+            onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
+          >
+            Re-attach
+          </Button>
+        )}
         <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
           Detach
         </Button>
       </div>
-      {ownerOnly ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
+      {ownerOnly && !paused ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
       <ConfirmDialog
         open={detaching}
         onOpenChange={setDetaching}
@@ -375,6 +382,7 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
                 canOwn={canOwn}
                 p={p}
                 connector={byId.get(p.connector_id)}
+                orgId={orgId}
               />
             ),
           )}
@@ -382,7 +390,7 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
       )}
       {canOwn
         ? q.data.items
-            .filter((p) => isTalkable(p) && !isTrackerPresence(p))
+            .filter((p) => isTalkable(p) && !isTrackerPresence(p) && !isPaused(p))
             .map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
         : null}
       <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} />

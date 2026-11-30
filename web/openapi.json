@@ -2761,6 +2761,507 @@
         ]
       }
     },
+    "/v1/admin/channel-integrations": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Every integration for the instance administration (C-1216), with each organization's use of\nit. `scope=org` lists the organizations' own (the ones that can be promoted).",
+        "operationId": "adminListChannelIntegrations",
+        "parameters": [
+          {
+            "name": "connector_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`instance` or `org`; both when absent.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "instance",
+                "org"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminChannelIntegration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Connect a tenant once for every organization or selected ones (C-1216). Validated and its\n`doorbell` shown as the organization create's. 409 `tenant_already_bound` (here with the\norganization that holds it), 422 `credentials_invalid` | `invalid_request`, 503\n`connector_unavailable` | `secret_store_unavailable`.",
+        "operationId": "adminCreateChannelIntegration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInstanceIntegrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedChannelIntegration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/channel-integrations/{id}/promote": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Turn an organization's integration into an instance one, keeping everything (C-1219). 409\n`not_org_integration`, 503 `secret_store_unavailable` (nothing changed).",
+        "operationId": "adminPromoteChannelIntegration",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServedOrgsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelIntegration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/channel-integrations/{id}/served-orgs": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Choose which organizations an instance integration is offered to (C-1217). Nothing is\ndeleted. 409 `not_instance_integration`.",
+        "operationId": "adminSetChannelIntegrationServedOrgs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServedOrgsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelIntegration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/channel-integrations:probe": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The organization probe (C-711) for the instance administrator.",
+        "operationId": "adminProbeChannelIntegration",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeIntegrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeIntegrationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/connector-host-tokens": {
       "get": {
         "tags": [
@@ -21391,7 +21892,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Get one integration (org owner/admin). Credentials are never returned.",
+        "summary": "Get one integration: an organization's by its owners and admins; an instance integration by\ninstance administrators, and by an offered organization's owners and admins (their view,\nC-1220). Credentials are never returned.",
         "operationId": "getChannelIntegration",
         "parameters": [
           {
@@ -21535,7 +22036,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Replace config/credentials (re-validated) or set `status` to `active` | `disabled`.",
+        "summary": "Replace config/credentials (re-validated) or set `status` to `active` | `disabled`. An\ninstance integration is changed by instance administrators only (403 `instance_integration`).",
         "operationId": "patchChannelIntegration",
         "parameters": [
           {
@@ -21746,7 +22247,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "List the user links of an integration (org owner/admin).",
+        "summary": "List the user links of an integration (org owner/admin). On an instance integration an\norganization's owners and admins see only their own members' links.",
         "operationId": "listIntegrationUserLinks",
         "parameters": [
           {
@@ -21842,7 +22343,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Link a platform user to an Aurora user (org owner/admin). 409 `already_linked`.",
+        "summary": "Link a platform user to an Aurora user (org owner/admin; on an instance integration an\ninstance administrator, else 403 `instance_integration`). 409 `already_linked`.",
         "operationId": "createIntegrationUserLink",
         "parameters": [
           {
@@ -31640,6 +32141,104 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/channel-integrations/{id}/use": {
+      "put": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The organization's **Use in <Org>** switch of an instance integration offered to it (org\nowner/admin; C-1217). Tighten-only; nothing is deleted.",
+        "operationId": "setChannelIntegrationUse",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationUse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -49290,6 +49889,41 @@
           }
         }
       },
+      "AdminChannelIntegration": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChannelIntegration"
+          },
+          {
+            "type": "object",
+            "required": [
+              "org",
+              "usage"
+            ],
+            "properties": {
+              "org": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/IntegrationOrg",
+                    "description": "The organization of an organization's integration; null for an instance one."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "usage": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/IntegrationOrgUsage"
+                },
+                "description": "Per organization with any agent, binding or direct-message choice on it."
+              }
+            }
+          }
+        ],
+        "description": "An integration as the instance administration lists it (C-1216)."
+      },
       "AdminOrg": {
         "type": "object",
         "description": "One organization in the instance-admin list (operator view: no org data).",
@@ -53111,6 +53745,36 @@
         },
         "additionalProperties": false
       },
+      "AvailableInstanceIntegration": {
+        "type": "object",
+        "description": "(C-1220) A platform the instance administrators already connected.",
+        "required": [
+          "integration_id",
+          "tenant_label",
+          "in_use"
+        ],
+        "properties": {
+          "in_use": {
+            "type": "boolean",
+            "description": "It serves one of the caller's organizations (offered, and not switched off there)."
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The organizations of the caller's (active memberships only) that it serves; empty when\n`in_use` is false."
+          },
+          "tenant_label": {
+            "type": "string"
+          }
+        }
+      },
       "BackedPresence": {
         "type": "object",
         "description": "(C-1187) A chat presence that uses this connection's token.",
@@ -53615,6 +54279,7 @@
         "required": [
           "id",
           "org_id",
+          "scope",
           "connector_id",
           "tenant_ref",
           "tenant_label",
@@ -53635,13 +54300,40 @@
             "type": "string",
             "format": "date-time"
           },
+          "editable": {
+            "type": "boolean",
+            "description": "`false` on an instance integration read through an organization's rights."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "in_use": {
+            "type": "boolean",
+            "description": "An instance integration as one organization's owners and admins read it: whether it\nserves that organization (offered, and not switched off)."
+          },
           "org_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for an instance integration."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ChannelScope"
+          },
+          "served_org_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Instance integrations only, and only for instance administrators: the selected\norganizations (empty with `serves: \"all\"`)."
+          },
+          "serves": {
+            "$ref": "#/components/schemas/ServesMode",
+            "description": "Instance integrations only."
           },
           "shared_bot": {
             "oneOf": [
@@ -53675,8 +54367,20 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "usage_here": {
+            "$ref": "#/components/schemas/IntegrationUsage",
+            "description": "With `in_use`: this organization's agents only."
           }
         }
+      },
+      "ChannelScope": {
+        "type": "string",
+        "description": "(C-1215) Whose an integration is.",
+        "enum": [
+          "org",
+          "instance"
+        ]
       },
       "CheckIngestedView": {
         "type": "object",
@@ -55022,7 +55726,8 @@
           "setup_state",
           "host_running",
           "can_connect",
-          "next_step"
+          "next_step",
+          "instance_integrations"
         ],
         "properties": {
           "can_connect": {
@@ -55045,6 +55750,13 @@
               "string",
               "null"
             ]
+          },
+          "instance_integrations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvailableInstanceIntegration"
+            },
+            "description": "(C-1220) The instance integrations of this type offered to one of the caller's\norganizations. `can_connect` stays about connecting another tenant."
           },
           "name": {
             "type": "string"
@@ -56223,6 +56935,49 @@
               "null"
             ],
             "description": "`manual` (default) or `idp` (D-156); `scim` groups are created by the IdP."
+          }
+        }
+      },
+      "CreateInstanceIntegrationRequest": {
+        "type": "object",
+        "description": "`POST /admin/channel-integrations` (C-1216): the organization create's body, and who may\nuse it.",
+        "required": [
+          "connector_id",
+          "credentials"
+        ],
+        "properties": {
+          "config": {
+            "type": "object",
+            "description": "Non-secret settings from the connector's `integration_setup` form."
+          },
+          "connector_id": {
+            "type": "string"
+          },
+          "credentials": {
+            "type": "object",
+            "description": "Platform credentials. Write-only: never returned."
+          },
+          "org_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "With `serves: \"selected\"` only."
+          },
+          "serves": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServesMode",
+                "description": "Default `all`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -57509,7 +58264,9 @@
           "handle",
           "workspace_id",
           "workspace_name",
-          "attached"
+          "attached",
+          "org_id",
+          "org_name"
         ],
         "properties": {
           "agent_id": {
@@ -57524,6 +58281,14 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "(C-1222) The agent's organization: the choices of an instance integration span several."
+          },
+          "org_name": {
             "type": "string"
           },
           "workspace_id": {
@@ -57550,9 +58315,12 @@
             }
           },
           "org_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid",
-            "description": "The integration's organization (the sign-in link page links to that organization's\nworkspaces when the person has no agent yet)."
+            "description": "The integration's organization (the sign-in link page links to that organization's\nworkspaces when the person has no agent yet); `null` for an instance integration\n(C-1222)."
           },
           "shared_bot": {
             "oneOf": [
@@ -61696,6 +62464,54 @@
           }
         }
       },
+      "IntegrationOrg": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "IntegrationOrgUsage": {
+        "type": "object",
+        "description": "One organization's use of an instance integration (C-1216).",
+        "required": [
+          "org_id",
+          "org_name",
+          "presences",
+          "bindings",
+          "dm_defaults"
+        ],
+        "properties": {
+          "bindings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dm_defaults": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "org_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "org_name": {
+            "type": "string"
+          },
+          "presences": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "IntegrationStatus": {
         "type": "string",
         "enum": [
@@ -61704,6 +62520,41 @@
           "needs_attention",
           "disabled"
         ]
+      },
+      "IntegrationUsage": {
+        "type": "object",
+        "description": "(C-1215) What one organization's agents have on an instance integration.",
+        "required": [
+          "presences",
+          "bindings",
+          "dm_defaults"
+        ],
+        "properties": {
+          "bindings": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dm_defaults": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "presences": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "IntegrationUse": {
+        "type": "object",
+        "description": "The organization's **Use in <Org>** switch (C-1217).",
+        "required": [
+          "in_use"
+        ],
+        "properties": {
+          "in_use": {
+            "type": "boolean"
+          }
+        }
       },
       "Invitation": {
         "type": "object",
@@ -66266,6 +67117,58 @@
           }
         }
       },
+      "Page_AdminChannelIntegration": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ChannelIntegration"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "org",
+                    "usage"
+                  ],
+                  "properties": {
+                    "org": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/IntegrationOrg",
+                          "description": "The organization of an organization's integration; null for an instance one."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "usage": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IntegrationOrgUsage"
+                      },
+                      "description": "Per organization with any agent, binding or direct-message choice on it."
+                    }
+                  }
+                }
+              ],
+              "description": "An integration as the instance administration lists it (C-1216)."
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Page_AdminOrg": {
         "type": "object",
         "required": [
@@ -67144,6 +68047,7 @@
               "required": [
                 "id",
                 "org_id",
+                "scope",
                 "connector_id",
                 "tenant_ref",
                 "tenant_label",
@@ -67164,13 +68068,40 @@
                   "type": "string",
                   "format": "date-time"
                 },
+                "editable": {
+                  "type": "boolean",
+                  "description": "`false` on an instance integration read through an organization's rights."
+                },
                 "id": {
                   "type": "string",
                   "format": "uuid"
                 },
+                "in_use": {
+                  "type": "boolean",
+                  "description": "An instance integration as one organization's owners and admins read it: whether it\nserves that organization (offered, and not switched off)."
+                },
                 "org_id": {
-                  "type": "string",
-                  "format": "uuid"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid",
+                  "description": "Null for an instance integration."
+                },
+                "scope": {
+                  "$ref": "#/components/schemas/ChannelScope"
+                },
+                "served_org_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "description": "Instance integrations only, and only for instance administrators: the selected\norganizations (empty with `serves: \"all\"`)."
+                },
+                "serves": {
+                  "$ref": "#/components/schemas/ServesMode",
+                  "description": "Instance integrations only."
                 },
                 "shared_bot": {
                   "oneOf": [
@@ -67204,6 +68135,10 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "usage_here": {
+                  "$ref": "#/components/schemas/IntegrationUsage",
+                  "description": "With `in_use`: this organization's agents only."
                 }
               }
             }
@@ -70278,6 +71213,13 @@
                 "method": {
                   "$ref": "#/components/schemas/LinkMethod"
                 },
+                "orgs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IntegrationOrg"
+                  },
+                  "description": "Only when an instance administrator lists the links of an instance integration: the\norganizations it serves that the linked person is an active member of (by name)."
+                },
                 "platform_user_ref": {
                   "type": "string"
                 },
@@ -73133,7 +74075,8 @@
           "mode",
           "status",
           "created_at",
-          "poll"
+          "poll",
+          "served"
         ],
         "properties": {
           "agent_id": {
@@ -73178,6 +74121,10 @@
           "poll": {
             "$ref": "#/components/schemas/PresencePoll",
             "description": "(C-1187) `slowed` while its polling was slowed to keep within the platform's limits."
+          },
+          "served": {
+            "type": "boolean",
+            "description": "(C-1215) False while the integration does not serve the agent's organization: the\npresence keeps its status, and the platform is silent for the agent."
           },
           "setup": {
             "type": [
@@ -73345,6 +74292,7 @@
           "modes",
           "presence_setup",
           "attached",
+          "scope",
           "can_attach"
         ],
         "properties": {
@@ -73389,6 +74337,10 @@
           "presence_setup": {
             "type": "object",
             "description": "`{ dedicated?: { fields: FormField[] } }`."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ChannelScope",
+            "description": "(C-1220) `instance` for an integration the instance admins connected for several\norganizations."
           },
           "tenant_label": {
             "type": "string"
@@ -77302,6 +78254,37 @@
             "type": "string"
           }
         }
+      },
+      "ServedOrgsRequest": {
+        "type": "object",
+        "description": "`PUT …/served-orgs` (C-1217) and `POST …/promote` (C-1219).",
+        "required": [
+          "serves"
+        ],
+        "properties": {
+          "org_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "With `serves: \"selected\"` only."
+          },
+          "serves": {
+            "$ref": "#/components/schemas/ServesMode"
+          }
+        }
+      },
+      "ServesMode": {
+        "type": "string",
+        "description": "(C-1215) Which organizations an instance integration is offered to.",
+        "enum": [
+          "all",
+          "selected"
+        ]
       },
       "SetDirectionBody": {
         "type": "object",
@@ -83977,6 +84960,13 @@
           },
           "method": {
             "$ref": "#/components/schemas/LinkMethod"
+          },
+          "orgs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationOrg"
+            },
+            "description": "Only when an instance administrator lists the links of an instance integration: the\norganizations it serves that the linked person is an active member of (by name)."
           },
           "platform_user_ref": {
             "type": "string"

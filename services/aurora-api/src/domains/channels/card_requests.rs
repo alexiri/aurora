@@ -18,6 +18,8 @@ pub struct AgentChoice {
     pub handle: String,
     /// The workspace the agent lives in: every choice names it.
     pub workspace_name: String,
+    /// The agent's organization, set only when the choices span several (13 §5.14).
+    pub org_name: Option<String>,
 }
 
 /// `binding.choose`: DM the person who added the shared bot a select of agents they own.

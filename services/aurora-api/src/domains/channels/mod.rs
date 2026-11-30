@@ -21,6 +21,7 @@ pub mod deprovision;
 pub mod doorbell;
 mod dto;
 pub mod inbox;
+mod instance;
 mod integrations;
 mod links;
 pub mod messaging;
@@ -66,6 +67,15 @@ pub(crate) fn map_correlated(e: CorrelatedError) -> ApiError {
             }
         }
     }
+}
+
+/// 422 `integration_not_served`: an integration that does not serve the organization in
+/// question.
+pub(crate) fn not_served() -> ApiError {
+    ApiError::unprocessable(
+        "integration_not_served",
+        "This platform can't be used for that here.",
+    )
 }
 
 /// A JSON object (or `null`, read as `{}`) of at most `max` serialized bytes.

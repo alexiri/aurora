@@ -3,11 +3,13 @@
 //! `credentials_ref` values are sealed references; nothing here decrypts them.
 
 use crate::DbError;
+use crate::repo::channel_integrations::served_sql;
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
-/// A presence joined with its integration (connector, tenant label, org).
+/// A presence joined with its integration (connector, tenant label) and its agent's
+/// organization (`org_id`: where its audit rows go and what its credentials are sealed under).
 #[derive(Clone, sqlx::FromRow)]
 pub struct PresenceRow {
     pub id: Uuid,
@@ -27,6 +29,9 @@ pub struct PresenceRow {
     /// (phase 6, C-1185) The app connection whose token a connection-backed presence uses.
     pub connection_id: Option<Uuid>,
     pub setup: Option<serde_json::Value>,
+    /// (13 §5.14) The integration serves the agent's organization. While it does not, the
+    /// presence keeps its status but the platform is silent for the agent.
+    pub served: bool,
 }
 
 impl std::fmt::Debug for PresenceRow {
@@ -42,15 +47,20 @@ impl std::fmt::Debug for PresenceRow {
     }
 }
 
-const SELECT: &str =
-    "SELECT p.id, p.agent_id, p.integration_id, p.mode, p.platform_user_ref, p.handle,
+fn select() -> String {
+    format!(
+        "SELECT p.id, p.agent_id, p.integration_id, p.mode, p.platform_user_ref, p.handle,
         p.credentials_ref, p.credentials_version, p.status, p.status_reason, p.created_at,
-        i.connector_id, i.tenant_label, i.org_id, p.connection_id, p.setup
-    FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id";
+        i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup, {served} AS served
+    FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
+    JOIN agents pa ON pa.id = p.agent_id",
+        served = served_sql("i", "pa.org_id"),
+    )
+}
 
 pub async fn get<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<PresenceRow>, DbError> {
     Ok(
-        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE p.id=$1")))
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{} WHERE p.id=$1", select())))
             .bind(id)
             .fetch_optional(exec)
             .await?,
@@ -63,7 +73,8 @@ pub async fn get_for_update(
     id: Uuid,
 ) -> Result<Option<PresenceRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE p.id=$1 FOR UPDATE OF p"
+        "{} WHERE p.id=$1 FOR UPDATE OF p",
+        select()
     )))
     .bind(id)
     .fetch_optional(conn)
@@ -75,7 +86,8 @@ pub async fn list_for_agent<'e, E: PgExecutor<'e>>(
     agent: Uuid,
 ) -> Result<Vec<PresenceRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE p.agent_id=$1 ORDER BY p.created_at, p.id"
+        "{} WHERE p.agent_id=$1 ORDER BY p.created_at, p.id",
+        select()
     )))
     .bind(agent)
     .fetch_all(exec)
@@ -87,7 +99,8 @@ pub async fn list_for_integration<'e, E: PgExecutor<'e>>(
     integration: Uuid,
 ) -> Result<Vec<PresenceRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE p.integration_id=$1 ORDER BY p.created_at, p.id"
+        "{} WHERE p.integration_id=$1 ORDER BY p.created_at, p.id",
+        select()
     )))
     .bind(integration)
     .fetch_all(exec)
@@ -255,7 +268,8 @@ pub async fn active_shared<'e, E: PgExecutor<'e>>(
     integration: Uuid,
 ) -> Result<Option<PresenceRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE p.agent_id=$1 AND p.integration_id=$2 AND p.mode='shared' AND p.status='active'"
+        "{} WHERE p.agent_id=$1 AND p.integration_id=$2 AND p.mode='shared' AND p.status='active'",
+        select()
     )))
     .bind(agent)
     .bind(integration)
@@ -271,7 +285,12 @@ pub struct DeprovisionTarget {
     pub connector_id: String,
     pub agent_id: Uuid,
     pub handle: Option<String>,
+    /// The **agent's** organization: the op's `org_id` (its credential copy's seal context and
+    /// the failure audit's scope).
     pub org_id: Uuid,
+    /// The integration's own organization (`None`: an instance integration); only the seal
+    /// context of its credentials is taken from it.
+    pub integration_org_id: Option<Uuid>,
     /// The bot's platform user; `None` while provisioning never produced one.
     pub platform_user_ref: Option<String>,
     pub tenant_ref: String,
@@ -284,7 +303,8 @@ pub struct DeprovisionTarget {
 }
 
 const TARGETS: &str = "SELECT p.id AS presence_id, p.integration_id, i.connector_id, p.agent_id,
-        p.handle, i.org_id, p.platform_user_ref, i.tenant_ref, i.tenant_label, i.config,
+        p.handle, a.org_id, i.org_id AS integration_org_id, p.platform_user_ref, i.tenant_ref,
+        i.tenant_label, i.config,
         i.credentials_ref AS integration_credentials_ref,
         p.connection_id IS NOT NULL AS connection_backed
     FROM channel_presences p
@@ -335,7 +355,7 @@ pub async fn dedicated_for_org<'e, E: PgExecutor<'e>>(
     org: Uuid,
 ) -> Result<Vec<DeprovisionTarget>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{TARGETS} AND i.org_id=$1 ORDER BY p.id"
+        "{TARGETS} AND a.org_id=$1 ORDER BY p.id"
     )))
     .bind(org)
     .fetch_all(exec)
@@ -417,49 +437,68 @@ pub struct PresenceAgent {
     pub workspace_id: Uuid,
     /// (FIX-230, D-473(d)) Every agent choice names its workspace.
     pub workspace_name: String,
+    /// The agent's organization, and its name: choices that span organizations name it.
+    pub org_id: Uuid,
+    pub org_name: String,
+    /// The integration serves the agent's organization. One that is not is never offered, and
+    /// nothing reaches its agent.
+    pub served: bool,
 }
 
+/// Every active presence of the integration, **served or not**: inbound routing resolves an
+/// unserved agent to say it cannot answer; every choice offered filters on `served`.
 pub async fn active_with_agents<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
 ) -> Result<Vec<PresenceAgent>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.id AS presence_id, p.mode, p.platform_user_ref, a.id AS agent_id,
                 a.handle AS agent_handle, a.name AS agent_name, a.workspace_id,
-                w.name AS workspace_name
+                w.name AS workspace_name, o.id AS org_id, o.name AS org_name,
+                {served} AS served
            FROM channel_presences p JOIN agents a ON a.id = p.agent_id
+           JOIN channel_integrations i ON i.id = p.integration_id
            JOIN workspaces w ON w.id = a.workspace_id
+           JOIN organizations o ON o.id = a.org_id
           WHERE p.integration_id=$1
             AND (p.status='active'
                  -- A slowed poll (C-1187) still receives what it polls.
                  OR (p.connection_id IS NOT NULL AND p.status='needs_attention'
                      AND p.status_reason='poll_slowed'))
           ORDER BY p.created_at, p.id",
-    )
+        served = served_sql("i", "a.org_id"),
+    )))
     .bind(integration)
     .fetch_all(exec)
     .await?)
 }
 
 /// Users who can own a workspace that has an active shared presence on the integration
-/// (org owners/admins and workspace owners), for "who can set this up" replies.
+/// (org owners/admins and workspace owners), for "who can set this up" replies. Only the
+/// workspaces of served organizations, and of `orgs` when given: whoever passes `None` on an
+/// instance integration would name people across organizations (SEC-183 (3)).
 pub async fn setup_owners<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
+    orgs: Option<&[Uuid]>,
     limit: i64,
 ) -> Result<Vec<(Uuid, String)>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT DISTINCT u.id, u.display_name
            FROM channel_presences p
+           JOIN channel_integrations i ON i.id = p.integration_id
            JOIN agents a ON a.id = p.agent_id
            JOIN workspaces w ON w.id = a.workspace_id
            JOIN effective_workspace_access ea ON ea.workspace_id = w.id AND ea.role = 'owner'
            JOIN users u ON u.id = ea.user_id
           WHERE p.integration_id=$1 AND p.mode='shared' AND p.status='active'
+            AND {served} AND ($3::uuid[] IS NULL OR a.org_id = ANY($3))
           ORDER BY u.display_name, u.id LIMIT $2",
-    )
+        served = served_sql("i", "a.org_id"),
+    )))
     .bind(integration)
     .bind(limit)
+    .bind(orgs)
     .fetch_all(exec)
     .await?)
 }

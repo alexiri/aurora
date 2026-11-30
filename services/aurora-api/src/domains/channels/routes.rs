@@ -1,7 +1,7 @@
 use super::dto::*;
-use super::{bindings, doorbell, integrations, links, presences, reach};
+use super::{bindings, doorbell, instance, integrations, links, presences, reach};
 use crate::app::AppState;
-use crate::http::auth::{Caller, SessionCaller};
+use crate::http::auth::{Caller, InstanceAdmin, SessionCaller};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
 use crate::http::pagination::{Page, PageParams};
@@ -22,6 +22,11 @@ pub fn router() -> OpenApiRouter<AppState> {
             patch_integration,
             delete_integration
         ))
+        .routes(routes!(admin_list_integrations, admin_create_integration))
+        .routes(routes!(admin_probe_integration))
+        .routes(routes!(admin_set_served_orgs))
+        .routes(routes!(admin_promote_integration))
+        .routes(routes!(set_integration_use))
         .routes(routes!(list_user_links, create_user_link))
         .routes(routes!(delete_user_link))
         .routes(routes!(list_presences, attach_presence))
@@ -134,7 +139,130 @@ async fn probe_integration(
     Ok(Json(integrations::probe(&s, &c, org, req).await?))
 }
 
-/// Get one integration (org owner/admin). Credentials are never returned.
+/// Every integration for the instance administration (C-1216), with each organization's use of
+/// it. `scope=org` lists the organizations' own (the ones that can be promoted).
+#[utoipa::path(get, path = "/admin/channel-integrations",
+    operation_id = "adminListChannelIntegrations", tag = "admin",
+    params(AdminIntegrationFilter, PageParams),
+    responses((status = 200, body = Page<AdminChannelIntegration>),
+        (status = 403, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn admin_list_integrations(
+    _c: InstanceAdmin,
+    State(s): State<AppState>,
+    Query(filter): Query<AdminIntegrationFilter>,
+    Query(p): Query<PageParams>,
+) -> Result<Json<Page<AdminChannelIntegration>>, ApiError> {
+    let p = p.resolve()?;
+    Ok(Json(instance::list(&s, filter, p).await?))
+}
+
+/// Connect a tenant once for every organization or selected ones (C-1216). Validated and its
+/// `doorbell` shown as the organization create's. 409 `tenant_already_bound` (here with the
+/// organization that holds it), 422 `credentials_invalid` | `invalid_request`, 503
+/// `connector_unavailable` | `secret_store_unavailable`.
+#[utoipa::path(post, path = "/admin/channel-integrations",
+    operation_id = "adminCreateChannelIntegration", tag = "admin",
+    request_body = CreateInstanceIntegrationRequest,
+    responses((status = 201, body = CreatedChannelIntegration), (status = 403, body = ErrorEnvelope),
+        (status = 409, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
+        (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn admin_create_integration(
+    c: InstanceAdmin,
+    State(s): State<AppState>,
+    Json(req): Json<CreateInstanceIntegrationRequest>,
+) -> Result<
+    (
+        StatusCode,
+        [(HeaderName, &'static str); 1],
+        Json<CreatedChannelIntegration>,
+    ),
+    ApiError,
+> {
+    Ok((
+        StatusCode::CREATED,
+        NO_STORE,
+        Json(instance::create(&s, &c, req).await?),
+    ))
+}
+
+/// The organization probe (C-711) for the instance administrator.
+#[utoipa::path(post, path = "/admin/channel-integrations:probe",
+    operation_id = "adminProbeChannelIntegration", tag = "admin",
+    request_body = ProbeIntegrationRequest,
+    responses((status = 200, body = ProbeIntegrationResponse), (status = 403, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope), (status = 502, body = ErrorEnvelope),
+        (status = 503, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn admin_probe_integration(
+    _c: InstanceAdmin,
+    State(s): State<AppState>,
+    Json(req): Json<ProbeIntegrationRequest>,
+) -> Result<Json<ProbeIntegrationResponse>, ApiError> {
+    Ok(Json(instance::probe(&s, req).await?))
+}
+
+/// Choose which organizations an instance integration is offered to (C-1217). Nothing is
+/// deleted. 409 `not_instance_integration`.
+#[utoipa::path(put, path = "/admin/channel-integrations/{id}/served-orgs",
+    operation_id = "adminSetChannelIntegrationServedOrgs", tag = "admin",
+    params(("id" = Uuid, Path, description = "Integration id")),
+    request_body = ServedOrgsRequest,
+    responses((status = 200, body = ChannelIntegration), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn admin_set_served_orgs(
+    c: InstanceAdmin,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ServedOrgsRequest>,
+) -> Result<Json<ChannelIntegration>, ApiError> {
+    Ok(Json(instance::set_served_orgs(&s, &c, id, req).await?))
+}
+
+/// Turn an organization's integration into an instance one, keeping everything (C-1219). 409
+/// `not_org_integration`, 503 `secret_store_unavailable` (nothing changed).
+#[utoipa::path(post, path = "/admin/channel-integrations/{id}/promote",
+    operation_id = "adminPromoteChannelIntegration", tag = "admin",
+    params(("id" = Uuid, Path, description = "Integration id")),
+    request_body = ServedOrgsRequest,
+    responses((status = 200, body = ChannelIntegration), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
+    security(("session" = [])))]
+async fn admin_promote_integration(
+    c: InstanceAdmin,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ServedOrgsRequest>,
+) -> Result<Json<ChannelIntegration>, ApiError> {
+    Ok(Json(instance::promote(&s, &c, id, req).await?))
+}
+
+/// The organization's **Use in <Org>** switch of an instance integration offered to it (org
+/// owner/admin; C-1217). Tighten-only; nothing is deleted.
+#[utoipa::path(put, path = "/orgs/{org}/channel-integrations/{id}/use",
+    operation_id = "setChannelIntegrationUse", tag = "channels",
+    params(("org" = Uuid, Path, description = "Organization id"),
+        ("id" = Uuid, Path, description = "Integration id")),
+    request_body = IntegrationUse,
+    responses((status = 200, body = IntegrationUse), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn set_integration_use(
+    c: Caller,
+    State(s): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<IntegrationUse>,
+) -> Result<Json<IntegrationUse>, ApiError> {
+    Ok(Json(instance::set_use(&s, &c, org, id, req.in_use).await?))
+}
+
+/// Get one integration: an organization's by its owners and admins; an instance integration by
+/// instance administrators, and by an offered organization's owners and admins (their view,
+/// C-1220). Credentials are never returned.
 #[utoipa::path(get, path = "/channel-integrations/{id}", operation_id = "getChannelIntegration",
     tag = "channels",
     params(("id" = Uuid, Path, description = "Integration id")),
@@ -149,7 +277,8 @@ async fn get_integration(
     Ok(Json(integrations::get(&s, &c, id).await?))
 }
 
-/// Replace config/credentials (re-validated) or set `status` to `active` | `disabled`.
+/// Replace config/credentials (re-validated) or set `status` to `active` | `disabled`. An
+/// instance integration is changed by instance administrators only (403 `instance_integration`).
 #[utoipa::path(patch, path = "/channel-integrations/{id}", operation_id = "patchChannelIntegration",
     tag = "channels",
     params(("id" = Uuid, Path, description = "Integration id")),
@@ -184,7 +313,8 @@ async fn delete_integration(
 
 // ------------------------------------------------------------------- user links
 
-/// List the user links of an integration (org owner/admin).
+/// List the user links of an integration (org owner/admin). On an instance integration an
+/// organization's owners and admins see only their own members' links.
 #[utoipa::path(get, path = "/channel-integrations/{id}/user-links", operation_id = "listIntegrationUserLinks",
     tag = "channels",
     params(("id" = Uuid, Path, description = "Integration id"), PageParams),
@@ -201,7 +331,8 @@ async fn list_user_links(
     Ok(Json(links::list_for_integration(&s, &c, id, p).await?))
 }
 
-/// Link a platform user to an Aurora user (org owner/admin). 409 `already_linked`.
+/// Link a platform user to an Aurora user (org owner/admin; on an instance integration an
+/// instance administrator, else 403 `instance_integration`). 409 `already_linked`.
 #[utoipa::path(post, path = "/channel-integrations/{id}/user-links", operation_id = "createIntegrationUserLink",
     tag = "channels",
     params(("id" = Uuid, Path, description = "Integration id")),

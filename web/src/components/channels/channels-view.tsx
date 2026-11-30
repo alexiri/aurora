@@ -6,120 +6,27 @@ import { fmtDate } from "@/components/account/key-table";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-dialog";
-import { CheckboxField } from "@/components/ui/form";
 import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
-import { ItemList, ListRow, Section } from "@/components/ui/section";
-import {
-  useDeleteIntegration,
-  useDeleteUserLink,
-  useIntegrations,
-  useIntegrationUserLinks,
-  usePatchIntegration,
-  useRegenerateDoorbell,
-  type ChannelIntegration,
-} from "@/lib/api/channels";
-import { hasDoorbell, isTrackerConnector, linkMethodLabel, type Doorbell } from "@/lib/channels";
-import {
-  formFields,
-  hasCapability,
-  needsProbe,
-  useConnectorAvailability,
-  useConnectors,
-  type ConnectorInfo,
-} from "@/lib/api/connectors";
+import { Section } from "@/components/ui/section";
+import { useDeleteIntegration, useIntegrations, type ChannelIntegration, type IntegrationOwner } from "@/lib/api/channels";
+import { formFields, needsProbe, useConnectorAvailability, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
 import { askersPhrase } from "@/components/overview/setup-request-row";
 import { StatusLine } from "@/components/ui/status-line";
 import { useOrgSetupRequests, type AppSetupRequest } from "@/lib/api/app-setup-requests";
 import { useOrg, useSession } from "@/lib/api/queries";
+import { isTrackerConnector } from "@/lib/channels";
+import { EVERY_ORGANIZATION_LINE } from "@/lib/chat-platforms";
 
 import { ConnectorBlocked, NoConnectorsYet } from "./connector-blocked";
-import { DoorbellDialog } from "./doorbell-dialog";
+import { InstanceOrgRow } from "./instance-org-row";
 import { IntegrationDialog } from "./integration-dialog";
+import { IntegrationSettings } from "./integration-settings";
 import { IntegrationStepper } from "./integration-stepper";
-import { SsoSettings, ssoConfig, ssoOf } from "./sso-settings";
 import { TrackerStepper } from "./tracker-stepper";
 import { firstNameOf, personName } from "@/lib/workspace-name";
-import { MutationError, StatusChip } from "./shared";
-
-function UserLinks({ integration }: { integration: ChannelIntegration }) {
-  const q = useIntegrationUserLinks(integration.id, true);
-  const del = useDeleteUserLink(integration.id);
-  if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  if (q.data.items.length === 0) return <p className="text-sm text-muted">No linked users yet.</p>;
-  return (
-    <div className="space-y-2">
-      <ItemList aria-label={`User links for ${integration.tenant_label}`} className="shadow-none">
-        {q.data.items.map((l) => (
-          <ListRow
-            key={l.id}
-            actions={
-              <Button variant="outline" size="sm" disabled={del.isPending} onClick={() => del.mutate(l.id)}>
-                Unlink
-              </Button>
-            }
-          >
-            <span className="text-sm font-medium text-ink">{personName(l.user.display_name)}</span>
-            <code className="font-mono text-xs text-ink-2">{l.platform_user_ref}</code>
-            <span className="text-xs text-muted">{linkMethodLabel(l.method)}</span>
-          </ListRow>
-        ))}
-      </ItemList>
-      <MutationError error={del.error} />
-    </div>
-  );
-}
-
-const AUTOLINK_WARNING =
-  "This extends trust to the chat platform host: it can create links, and therefore speak and approve as any of your members whose verified email it asserts.";
-
-/** RFE-001: org-admin opt-in for verified-email auto-linking (default off), with a confirm step. */
-function AutolinkSwitch({
-  integration,
-  onChange,
-  pending,
-}: {
-  integration: ChannelIntegration;
-  onChange: (on: boolean) => void;
-  pending: boolean;
-}) {
-  const on = (integration.config as Record<string, unknown>).verified_email_autolink === true;
-  const [asking, setAsking] = useState<boolean | null>(null);
-  return (
-    <div className="space-y-2">
-      <CheckboxField
-        id={`autolink-${integration.id}`}
-        label="Link members automatically by verified email"
-        checked={on}
-        disabled={pending || asking !== null}
-        onChange={(v) => setAsking(v)}
-      />
-      {asking !== null ? (
-        <Notice tone="pending" role="alertdialog" aria-label="Confirm automatic linking" className="space-y-2">
-          <p>
-            {asking ? AUTOLINK_WARNING : "Members will be asked to sign in to link their accounts. Existing links stay."}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={pending}
-              onClick={() => {
-                onChange(asking);
-                setAsking(null);
-              }}
-            >
-              {asking ? "Confirm enable" : "Confirm disable"}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setAsking(null)}>
-              Cancel
-            </Button>
-          </div>
-        </Notice>
-      ) : null}
-    </div>
-  );
-}
+import { StatusChip } from "./shared";
+import { UserLinks } from "./user-links";
 
 function IntegrationRow({
   orgId,
@@ -132,21 +39,10 @@ function IntegrationRow({
   connector: ConnectorInfo | undefined;
   onUpdate: () => void;
 }) {
-  const patch = usePatchIntegration(orgId);
-  const del = useDeleteIntegration(orgId);
+  const owner: IntegrationOwner = { kind: "org", orgId };
+  const del = useDeleteIntegration(owner);
   const org = useOrg(orgId);
-  const regenerate = useRegenerateDoorbell();
-  const [doorbell, setDoorbell] = useState<Doorbell | null>(null);
   const [links, setLinks] = useState(false);
-  const disabled = integration.status === "disabled";
-  const tracker = isTrackerConnector(connector);
-  const platform = connector?.display_name ?? integration.connector_id;
-  /** A config change sends the whole config back, without the capabilities the connector narrowed. */
-  const patchConfig = (change: Record<string, unknown>) => {
-    const { _capabilities: _drop, ...rest } = integration.config as Record<string, unknown>;
-    void _drop;
-    patch.mutate({ id: integration.id, body: { config: { ...rest, ...change } as never } });
-  };
   return (
     <li className="space-y-3 rounded-card border border-line bg-surface p-4 shadow-card sm:p-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -156,69 +52,14 @@ function IntegrationRow({
         <span className="text-xs text-muted sm:ml-auto">Added {fmtDate(integration.created_at)}</span>
       </div>
       {integration.status_reason ? <Notice tone="pending">{integration.status_reason}</Notice> : null}
-      {tracker ? null : (
-        <>
-          <p className="text-sm text-ink-2">
-            Shared bot:{" "}
-            {integration.shared_bot ? (
-              <span>
-                {integration.shared_bot.display_name} <code className="font-mono text-xs">{integration.shared_bot.handle}</code>
-              </span>
-            ) : (
-              "none"
-            )}
-          </p>
-          <p className="text-xs text-muted">Access details: stored</p>
-        </>
-      )}
-      {connector && hasCapability(connector, "email_verified") ? (
-        <AutolinkSwitch integration={integration} pending={patch.isPending} onChange={(on) => patchConfig({ verified_email_autolink: on })} />
-      ) : null}
-      <SsoSettings
-        id={integration.id}
-        platform={platform}
-        server={integration.tenant_label}
-        tracker={tracker}
+      <IntegrationSettings
+        owner={owner}
+        integration={integration}
+        connector={connector}
         orgName={org.data?.name}
-        value={ssoOf(integration.config as Record<string, unknown>)}
-        seen={integration.sso_username_seen}
-        disabled={patch.isPending}
-        onChange={(v) => patchConfig(ssoConfig(v))}
-      />
-      <div className="flex flex-wrap gap-2">
-        {connector && !tracker ? (
-          <Button variant="outline" size="sm" onClick={onUpdate}>
-            Update credentials
-          </Button>
-        ) : null}
-        {connector && hasDoorbell(connector) ? (
-          <ConfirmAction
-            label="Generate a new secret"
-            size="sm"
-            variant="outline"
-            danger={false}
-            title="Generate a new webhook secret?"
-            description="The old secret stops working at once. Put the new one into the webhook on the server."
-            confirmLabel="Generate"
-            pending={regenerate.isPending}
-            onConfirm={() =>
-              regenerate.mutate(integration.id, {
-                onSuccess: (d) => {
-                  setDoorbell(d);
-                  regenerate.reset();
-                },
-              })
-            }
-          />
-        ) : null}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={patch.isPending}
-          onClick={() => patch.mutate({ id: integration.id, body: { status: disabled ? "active" : "disabled" } })}
-        >
-          {disabled ? "Turn on" : "Turn off"}
-        </Button>
+        onUpdate={onUpdate}
+        error={del.error}
+      >
         <Button variant="outline" size="sm" aria-expanded={links} onClick={() => setLinks((v) => !v)}>
           {links ? "Hide user links" : "User links"}
         </Button>
@@ -231,9 +72,7 @@ function IntegrationRow({
           pending={del.isPending}
           onConfirm={() => del.mutate(integration.id)}
         />
-      </div>
-      <MutationError error={patch.error ?? del.error ?? regenerate.error} />
-      <DoorbellDialog doorbell={doorbell} platform={platform} host={integration.tenant_label} onClose={() => setDoorbell(null)} />
+      </IntegrationSettings>
       {links ? <UserLinks integration={integration} /> : null}
     </li>
   );
@@ -262,6 +101,7 @@ export function ChannelsView({ orgId }: { orgId: string }) {
   const session = useSession();
   const [adding, setAdding] = useState<ConnectorInfo | null>(null);
   const [updating, setUpdating] = useState<ChannelIntegration | null>(null);
+  const owner: IntegrationOwner = { kind: "org", orgId };
 
   if (integrations.isPending || connectors.isPending) return <Loading />;
   if (integrations.isError) return <ErrorState error={integrations.error} onRetry={() => integrations.refetch()} />;
@@ -274,6 +114,8 @@ export function ChannelsView({ orgId }: { orgId: string }) {
   const admins = availability.data?.instance_admins ?? [];
   const isInstanceAdmin = session.data?.user.is_instance_admin === true;
   const updatingConnector = updating ? (byId.get(updating.connector_id) ?? null) : null;
+  // (P6-INSTCHAT, C-1220) Platforms the instance admins already connected for this organization.
+  const offered = new Set(integrations.data.items.filter((i) => i.scope === "instance").map((i) => i.connector_id));
 
   return (
     <div className="space-y-8">
@@ -294,7 +136,7 @@ export function ChannelsView({ orgId }: { orgId: string }) {
                   <img src={c.icon_url} alt="" width={36} height={36} className="size-9 shrink-0 rounded-control bg-subtle p-1.5" />
                   <span className="min-w-0 flex-1 basis-40">
                     <span className="block font-semibold text-ink">{c.display_name}</span>
-                    <span className="block text-sm text-ink-2">Ready · connector running</span>
+                    <span className="block text-sm text-ink-2">{offered.has(c.id) ? EVERY_ORGANIZATION_LINE : "Ready · connector running"}</span>
                   </span>
                   <StatusLine tone="ok">Ready</StatusLine>
                   <Button aria-label={`Connect ${c.display_name}`} onClick={() => setAdding(c)}>
@@ -341,32 +183,42 @@ export function ChannelsView({ orgId }: { orgId: string }) {
           <EmptyState title="No chat platforms connected yet">Pick a chat platform above to set one up.</EmptyState>
         ) : (
           <ul className="space-y-3">
-            {integrations.data.items.map((i) => (
-              <IntegrationRow
-                key={i.id}
-                orgId={orgId}
-                integration={i}
-                connector={byId.get(i.connector_id)}
-                onUpdate={() => setUpdating(i)}
-              />
-            ))}
+            {integrations.data.items.map((i) =>
+              i.scope === "instance" ? (
+                <InstanceOrgRow
+                  key={i.id}
+                  orgId={orgId}
+                  orgName={org.data?.name ?? "this organization"}
+                  integration={i}
+                  connector={byId.get(i.connector_id)}
+                />
+              ) : (
+                <IntegrationRow
+                  key={i.id}
+                  orgId={orgId}
+                  integration={i}
+                  connector={byId.get(i.connector_id)}
+                  onUpdate={() => setUpdating(i)}
+                />
+              ),
+            )}
           </ul>
         )}
       </Section>
 
       {adding ? (
         isTrackerConnector(adding) ? (
-          <TrackerStepper key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />
+          <TrackerStepper key={adding.id} owner={owner} connector={adding} onClose={() => setAdding(null)} />
         ) : needsProbe(formFields(adding.integration_setup)) ? (
-          <IntegrationStepper key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />
+          <IntegrationStepper key={adding.id} owner={owner} connector={adding} onClose={() => setAdding(null)} />
         ) : (
-          <IntegrationDialog key={adding.id} orgId={orgId} connector={adding} onClose={() => setAdding(null)} />
+          <IntegrationDialog key={adding.id} owner={owner} connector={adding} onClose={() => setAdding(null)} />
         )
       ) : null}
       {updating ? (
         <IntegrationDialog
           key={updating.id}
-          orgId={orgId}
+          owner={owner}
           connector={updatingConnector}
           existing={updating}
           onClose={() => setUpdating(null)}

@@ -214,8 +214,9 @@ const SOURCES: [Source; 13] = [
     },
     Source {
         purpose: Purpose::PresenceCredentials,
-        select: "SELECT p.id, i.org_id, NULL::uuid, p.credentials_ref \
-                 FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id \
+        // (13 §5.14) A presence's credentials are sealed under its **agent's** organization.
+        select: "SELECT p.id, a.org_id, NULL::uuid, p.credentials_ref \
+                 FROM channel_presences p JOIN agents a ON a.id = p.agent_id \
                  WHERE p.credentials_ref IS NOT NULL AND p.id > $1 ORDER BY p.id LIMIT $2",
         update: "UPDATE channel_presences SET credentials_ref = $2, \
                  credentials_version = credentials_version + 1, updated_at = now() \
@@ -394,10 +395,12 @@ async fn migrate_purpose(
                 counts.moved += 1;
                 continue;
             }
+            // No organization (an instance integration and its people's tokens, instance
+            // settings, instance libraries): the nil UUID, by the same rule as when sealed.
             let ctx = SealContext {
                 purpose: src.purpose,
                 owner_id: id,
-                org_id: org.unwrap_or_else(Uuid::nil),
+                org_id: crate::domains::connectors::integration_seal_org(org),
                 workspace_id: ws,
             };
             match move_row(pool, vault, opts, src, &ctx, &old, &col).await {

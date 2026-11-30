@@ -209,33 +209,39 @@ pub struct UsableAgentRow {
     pub workspace_name: String,
     /// The agent has an active shared presence on the integration.
     pub attached: bool,
+    /// The agent's organization (an instance integration offers agents of several).
+    pub org_id: Uuid,
+    pub org_name: String,
 }
 
-/// (FIX-220, C-1147, FIX-230/D-473) Agents of `org` in workspaces where `user` has access in their
-/// own right (`own_workspace_access`: not the implicit owner role of an org admin), sorted by
-/// workspace name, then agent name; `attached` says whether the agent already has an active shared
-/// presence on `integration`. One query, no per-workspace loop. The view joins people tables: call
-/// it from API code only, never from a function the gateway runs.
-pub async fn list_own_in_org<'e, E: PgExecutor<'e>>(
+/// (FIX-220, C-1147, FIX-230/D-473, 13 §5.14) Agents of the organizations `integration` serves,
+/// in workspaces where `user` has access in their own right (`own_workspace_access`: not the
+/// implicit owner role of an org admin), sorted by organization, workspace and agent name;
+/// `attached` says whether the agent already has an active shared presence on the integration.
+/// One query, no per-workspace loop. The view joins people tables: call it from API code only,
+/// never from a function the gateway runs.
+pub async fn list_own_served<'e, E: PgExecutor<'e>>(
     exec: E,
-    org: Uuid,
-    user: Uuid,
     integration: Uuid,
+    user: Uuid,
 ) -> Result<Vec<UsableAgentRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.id AS agent_id, a.name, a.handle, w.id AS workspace_id, w.name AS workspace_name,
                 EXISTS (SELECT 1 FROM channel_presences p
-                         WHERE p.agent_id = a.id AND p.integration_id = $3
-                           AND p.mode = 'shared' AND p.status = 'active') AS attached
+                         WHERE p.agent_id = a.id AND p.integration_id = i.id
+                           AND p.mode = 'shared' AND p.status = 'active') AS attached,
+                o.id AS org_id, o.name AS org_name
            FROM agents a
-           JOIN workspaces w ON w.id = a.workspace_id
+           JOIN workspaces w ON w.id = a.workspace_id AND w.org_id = a.org_id
+           JOIN organizations o ON o.id = a.org_id
            JOIN own_workspace_access ea ON ea.workspace_id = w.id AND ea.user_id = $2
-          WHERE a.org_id = $1 AND w.org_id = $1
-          ORDER BY lower(w.name), w.id, lower(a.name), a.id",
-    )
-    .bind(org)
-    .bind(user)
+           JOIN channel_integrations i ON i.id = $1
+          WHERE {}
+          ORDER BY lower(o.name), o.id, lower(w.name), w.id, lower(a.name), a.id",
+        crate::repo::channel_integrations::served_sql("i", "a.org_id")
+    )))
     .bind(integration)
+    .bind(user)
     .fetch_all(exec)
     .await?)
 }

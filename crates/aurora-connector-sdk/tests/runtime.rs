@@ -475,3 +475,75 @@ async fn rejected_token_stops_runtime() -> R {
     assert!(matches!(h.await?, Err(RuntimeError::Unauthorized(_))));
     Ok(())
 }
+
+/// (C-1221, docs/13 §7) An instance integration (`org_id` nil, `scope: "instance"`) is served
+/// exactly as an organization's: opened with its scope, and its operations run and are reported.
+#[tokio::test]
+async fn an_instance_integration_is_served_like_an_organizations() -> R {
+    let server = MockServer::start().await;
+    let (replica, integ) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    register_mock(replica).mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v1/connector/config"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "etag": "e1", "lease_secs": 30,
+            "integrations": [{
+                "id": integ, "org_id": Uuid::nil(), "scope": "instance", "tenant_ref": "t",
+                "tenant_label": "T", "credentials": {}, "status": "active"
+            }],
+            "presences": [], "space_bindings": []
+        })))
+        .mount(&server)
+        .await;
+    let op = Uuid::from_u128(3);
+    Mock::given(method("POST"))
+        .and(path("/v1/connector/ops/claim"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ops": [{
+            "op_id": op, "kind": "message.post", "integration_id": integ,
+            "attempt": 1, "lease_secs": 30,
+            "payload": {"target": {"space_ref": "C1", "thread_ref": ""}, "sender": "shared",
+                        "content": {"kind": "markdown", "text": "hi"},
+                        "op_marker": op.to_string()}
+        }]})))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/connector/ops/claim"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ops": []})))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/connector/ops/results"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/connector/retire"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&server)
+        .await;
+
+    let probe = Probe::new(Duration::ZERO);
+    let (tx, h) = spawn_run(&probe, cfg(&server.uri()));
+    assert!(wait_for(|| probe.opened.lock().map(|g| g.len()).unwrap_or(0) >= 1).await);
+    let mut reported = Vec::new();
+    for _ in 0..200 {
+        reported = bodies(&server, "/v1/connector/ops/results").await;
+        if !reported.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tx.send(true)?;
+    h.await??;
+    assert_eq!(
+        *probe.opened.lock().map_err(|e| e.to_string())?,
+        vec![integ]
+    );
+    assert_eq!(reported[0]["results"][0]["op_id"], json!(op));
+    assert_eq!(reported[0]["results"][0]["outcome"], "ok");
+    Ok(())
+}

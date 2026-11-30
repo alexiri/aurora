@@ -22,6 +22,7 @@ import {
 import { fmtDate, plural } from "@/lib/utils";
 
 import { ApprovalPanel } from "./approval-panel";
+import { InstanceIntegrationsSection } from "./instance-integrations";
 import { ConnectorError, ConnectorIcon, ConnectorNextStep, ConnectorStatusChip, ManagedBadge, settingErrors } from "./shared";
 import { initialValues, isSecretField, requiredErrors, settingText, typedValue } from "./setup-values";
 
@@ -256,7 +257,7 @@ function SettingsForm({ c, fields }: { c: ConnectorAdmin; fields: SetupField[] }
 }
 
 /** A managed connector: settings, enable/disable, host status, approval, delete. */
-export function ConnectorDetail({ c, onBack }: { c: ConnectorAdmin; onBack: () => void }) {
+export function ConnectorDetail({ c, onBack, onOpenIntegration }: { c: ConnectorAdmin; onBack: () => void; onOpenIntegration: (id: string) => void }) {
   const types = useConnectorTypes();
   const toggle = usePatchConnector();
   const del = useDeleteConnector();
@@ -303,6 +304,7 @@ export function ConnectorDetail({ c, onBack }: { c: ConnectorAdmin; onBack: () =
       <ConnectorNextStep c={c} />
       <ConnectorError error={toggle.error} />
       {c.status === "pending_approval" || c.update_pending ? <ApprovalPanel key={c.manifest_digest ?? "none"} c={c} /> : null}
+      <InstanceIntegrationsSection connector={c} onOpen={onOpenIntegration} />
       {/* Keyed by what the form was built from, so a reloaded type or saved settings reset it. */}
       <SettingsForm key={`${c.id}:${fields.map((f) => f.name).join(",")}`} c={c} fields={fields} />
       <HostStatus c={c} />

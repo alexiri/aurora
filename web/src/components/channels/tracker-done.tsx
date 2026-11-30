@@ -55,7 +55,7 @@ function PickAgent({ orgId, platform }: { orgId: string; platform: string }) {
 }
 
 /** The done screen of the server stepper. */
-export function TrackerDone({ orgId, connector, host, onClose }: { orgId: string; connector: ConnectorInfo; host: string; onClose: () => void }) {
+export function TrackerDone({ orgId, connector, host, onClose }: { orgId?: string; connector: ConnectorInfo; host: string; onClose: () => void }) {
   const [picking, setPicking] = useState(false);
   return (
     <div className="space-y-4" data-testid="connected-done">
@@ -63,7 +63,8 @@ export function TrackerDone({ orgId, connector, host, onClose }: { orgId: string
         {connector.display_name} at {host} is ready. People who own an agent&apos;s workspace can now connect the agent&apos;s own{" "}
         {connector.display_name} account.
       </Notice>
-      {picking ? (
+      {/* Connected by an instance admin for organizations: there is no one organization to pick an agent from. */}
+      {!orgId ? null : picking ? (
         <PickAgent orgId={orgId} platform={connector.display_name} />
       ) : (
         <Button type="button" onClick={() => setPicking(true)}>

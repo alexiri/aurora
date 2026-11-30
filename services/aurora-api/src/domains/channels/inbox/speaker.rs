@@ -7,8 +7,7 @@ use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::domains::connectors::inbox::InboxError;
 use aurora_core::sanitize;
-use aurora_db::authz;
-use aurora_db::repo::{identities, user_links, users};
+use aurora_db::repo::{channel_integrations, identities, user_links, users};
 use aurora_protocol::connector::{Sender, Space};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -89,10 +88,10 @@ async fn link_by_verified_email(
     if user.email_verified_at.is_none() || user.disabled_at.is_some() {
         return Ok(None);
     }
-    let member = authz::org_membership(pool, user.id, ctx.integ.org_id)
+    // An active member of an organization the integration serves (13 §5.14 *Linking*).
+    let member = channel_integrations::is_member_of_served_org(pool, ctx.id(), user.id)
         .await
-        .retry()?
-        .is_some_and(|m| m.is_active());
+        .retry()?;
     if !member {
         return Ok(None);
     }
@@ -130,10 +129,10 @@ async fn link_by_sso_username(
     if crate::domains::oidc::service::provider(state, provider).is_err() {
         return Ok(None);
     }
-    let members =
-        identities::active_members_by_username(&state.pool, provider, ctx.integ.org_id, username)
-            .await
-            .retry()?;
+    // "Exactly one" counts the active members of every served organization.
+    let members = identities::active_members_by_username(&state.pool, provider, ctx.id(), username)
+        .await
+        .retry()?;
     let [user] = members.as_slice() else {
         return Ok(None);
     };
@@ -152,7 +151,8 @@ async fn link_by_sso_username(
         "user_link.create",
         Outcome::Success,
     )
-    .org(ctx.integ.org_id)
+    // The integration's own event: the instance log for an instance integration.
+    .org_opt(ctx.integ.owner_org())
     .target("user_link", link_id)
     .metadata(json!({
         "via": "sso_username",
@@ -282,9 +282,23 @@ pub fn approval_code(id: Uuid) -> String {
     crate::domains::channels::cards::approval_code(id)
 }
 
-/// Names for "ask X or Y to set this up" replies.
-pub async fn owner_names(state: &AppState, ctx: &Ctx) -> Result<String, InboxError> {
-    let owners = aurora_db::repo::channel_presences::setup_owners(&state.pool, ctx.id(), 5)
+/// (13 §5.14) A channel's "not set up" reply on an instance integration: it names nobody
+/// (SEC-183 (3)).
+pub fn nameless_not_set_up(state: &AppState) -> String {
+    format!(
+        "This channel isn't set up. An owner of an agent's workspace can set it up with `bind`, or from {}",
+        state.config.external_url.trim_end_matches('/')
+    )
+}
+
+/// Names for "ask X or Y to set this up" replies: the owners of `orgs`' workspaces. `None` (any
+/// organization) is for an organization's own integration only.
+pub async fn owner_names(
+    state: &AppState,
+    ctx: &Ctx,
+    orgs: Option<&[Uuid]>,
+) -> Result<String, InboxError> {
+    let owners = aurora_db::repo::channel_presences::setup_owners(&state.pool, ctx.id(), orgs, 5)
         .await
         .retry()?;
     let names: Vec<String> = owners.iter().map(|(_, n)| sanitize::label(n)).collect();

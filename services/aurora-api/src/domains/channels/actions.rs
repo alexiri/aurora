@@ -241,11 +241,13 @@ impl Click<'_> {
         }
     }
 
-    /// Membership (`c.workspace`) / `can_own` of the clicker on a workspace, which must belong to
-    /// the integration's organization.
+    /// Membership (`c.workspace`) / `can_own` of the clicker on the subject's workspace, whose
+    /// organization the integration must serve (13 §5.14, SEC-183 (2)).
     async fn authorize(&self, c: &Caller, ws: Uuid, own: bool) -> Result<(), Stop> {
         let auth = c.workspace(self.state, ws).await?;
-        if auth.org_id != self.integ.org_id || (own && !auth.can_own()) {
+        let served =
+            channel_integrations::served(&self.state.pool, self.integ.id, auth.org_id).await?;
+        if !served || (own && !auth.can_own()) {
             return refuse("forbidden", "You do not have access to do that.");
         }
         Ok(())
@@ -484,35 +486,24 @@ impl Click<'_> {
                 }
                 self.consume(claims, exp).await?;
                 let space = space_ref.as_str();
-                let res = space_bindings::insert(
-                    &s.pool,
-                    &space_bindings::NewBinding {
-                        id: Uuid::now_v7(),
-                        integration_id: self.integ.id,
-                        space_ref: space,
-                        space_label: space,
-                        agent_id: agent.id,
-                        listen: "mentions",
-                        bound_by_user_id: Some(c.user_id),
-                    },
-                )
-                .await;
-                match res {
-                    Ok(()) => {}
-                    Err(DbError::UniqueViolation { .. }) => {
-                        return refuse("conflict", "This space is already bound to an agent.");
-                    }
-                    Err(e) => return Err(e.into()),
+                let new = space_bindings::NewBinding {
+                    id: Uuid::now_v7(),
+                    integration_id: self.integ.id,
+                    space_ref: space,
+                    space_label: space,
+                    agent_id: agent.id,
+                    listen: "mentions",
+                    bound_by_user_id: Some(c.user_id),
+                };
+                let event = AuditEvent::by(c, "space_binding.create")
+                    .org(agent.org_id)
+                    .workspace(agent.workspace_id)
+                    .target("space_binding", agent.id)
+                    .metadata(json!({"integration_id": self.integ.id, "space_ref": space,
+                    "agent_id": agent.id, "via": "channel"}));
+                if !super::bindings::bind_space(s, &new, &event).await? {
+                    return refuse("conflict", "This space is already bound to an agent.");
                 }
-                audit::record(
-                    s,
-                    AuditEvent::by(c, "space_binding.create")
-                        .org(agent.org_id)
-                        .workspace(agent.workspace_id)
-                        .target("space_binding", agent.id)
-                        .metadata(json!({"integration_id": self.integ.id, "space_ref": space,
-                        "agent_id": agent.id, "via": "channel"})),
-                );
                 Ok(Done::card(
                     "binding.choose",
                     card.id,

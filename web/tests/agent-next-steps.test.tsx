@@ -36,17 +36,17 @@ function mockFetch(routes: Record<string, Handler>) {
 
 const T = "2026-01-01T00:00:00Z";
 const integ = {
-  id: "i1", org_id: "o1", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha", tenant_label: "@daneel on chat.example.com",
+  id: "i1", org_id: "o1", scope: "org", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",tenant_label: "@daneel on chat.example.com",
   config: { server_url: "https://chat.example.com", team: "alpha" }, shared_bot: { handle: "daneel", display_name: "Daneel" },
   status: "active", status_reason: null, created_at: T, updated_at: T,
 };
 const presence = {
   id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: "@daneel on chat.example.com",
-  mode: "shared", handle: "@daneel", status: "active", created_at: T,
+  mode: "shared", handle: "@daneel", status: "active", served: true, created_at: T,
 };
 const option = {
   integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "@daneel on chat.example.com",
-  modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false,
+  modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false, scope: "org",
 };
 const spaces = {
   items: [

@@ -14,6 +14,7 @@ mod deletion;
 mod display_name_edited_migration;
 mod followup_controls_migration;
 mod gateway_grants;
+mod instance_integrations;
 mod membership_queries;
 mod memory_provenance_migration;
 mod migration_order;

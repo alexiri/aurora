@@ -13,12 +13,19 @@ import { AddConnectorFlow } from "./add-connector";
 import { ConnectorCard } from "./connector-card";
 import { ConnectorDetail } from "./connector-detail";
 import { HostTokens } from "./host-tokens";
+import { InstanceIntegrationPage } from "./instance-integration-page";
 import { PlatformsList } from "./platforms-list";
 import { SelfHostedProvision } from "./self-hosted-provision";
 
 export { ManifestDiff, ManifestSummary, diffManifest, type Change } from "./manifest-views";
 
-type View = { kind: "list" } | { kind: "add" } | { kind: "self-hosted" } | { kind: "detail"; id: string };
+type View =
+  | { kind: "list" }
+  | { kind: "add" }
+  | { kind: "self-hosted" }
+  | { kind: "detail"; id: string }
+  /** (P6-ICH-3) One connection the instance admins made, on platform `id`. */
+  | { kind: "integration"; id: string; integration: string };
 
 /** Admin → Connectors: the list, Add connector, the self-hosted path, and a managed connector's detail. */
 export function ConnectorsAdminView() {
@@ -30,11 +37,13 @@ export function ConnectorsAdminView() {
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
 
-  const detail = view.kind === "detail" ? q.data.items.find((c) => c.id === view.id) : undefined;
+  const detail = view.kind === "detail" || view.kind === "integration" ? q.data.items.find((c) => c.id === view.id) : undefined;
 
   let body;
-  if (view.kind === "detail" && detail) {
-    body = <ConnectorDetail c={detail} onBack={list} />;
+  if (view.kind === "integration" && detail) {
+    body = <InstanceIntegrationPage connector={detail} id={view.integration} onBack={() => setView({ kind: "detail", id: detail.id })} />;
+  } else if (view.kind === "detail" && detail) {
+    body = <ConnectorDetail c={detail} onBack={list} onOpenIntegration={(integration) => setView({ kind: "integration", id: detail.id, integration })} />;
   } else if (view.kind === "add") {
     body = (
       <>
@@ -79,7 +88,7 @@ export function ConnectorsAdminView() {
 
   return (
     <div className="space-y-8">
-      {view.kind === "detail" && detail ? null : (
+      {detail ? null : (
         <PageHeader
           title="Chat platforms"
           description="Where people can talk to agents."

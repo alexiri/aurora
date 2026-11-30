@@ -280,9 +280,8 @@ pub async fn agent_owned_refs(
             }),
     );
     let presences: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT p.id, i.org_id, p.credentials_ref \
+        "SELECT p.id, a.org_id, p.credentials_ref \
          FROM channel_presences p JOIN agents a ON a.id = p.agent_id \
-         JOIN channel_integrations i ON i.id = p.integration_id \
          WHERE p.credentials_ref IS NOT NULL AND a.org_id = $1 \
            AND ($2::uuid IS NULL OR a.workspace_id = $2) AND ($3::uuid IS NULL OR a.id = $3) \
          ORDER BY p.id",

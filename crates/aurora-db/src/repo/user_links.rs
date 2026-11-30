@@ -15,7 +15,8 @@ pub struct UserLinkRow {
     pub created_at: DateTime<Utc>,
     pub connector_id: String,
     pub tenant_label: String,
-    pub org_id: Uuid,
+    /// The integration's organization; `None` on an instance integration.
+    pub org_id: Option<Uuid>,
     pub user_display_name: String,
 }
 
@@ -67,6 +68,33 @@ pub async fn page_for_integration<'e, E: PgExecutor<'e>>(
     .bind(t)
     .bind(id)
     .bind(limit)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// [`page_for_integration`], only the links of people who are **active** members of one of
+/// `orgs` (C-1218: what an organization's owners and admins see on an instance integration).
+pub async fn page_for_integration_members<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    orgs: &[Uuid],
+    after: Option<(DateTime<Utc>, Uuid)>,
+    limit: i64,
+) -> Result<Vec<UserLinkRow>, DbError> {
+    let (t, id) = after.unzip();
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE l.integration_id=$1
+           AND EXISTS (SELECT 1 FROM org_members om
+                        WHERE om.user_id = l.user_id AND om.org_id = ANY($5)
+                          AND om.status = 'active')
+           AND ($2::timestamptz IS NULL OR (l.created_at, l.id) < ($2, $3))
+         ORDER BY l.created_at DESC, l.id DESC LIMIT $4"
+    )))
+    .bind(integration)
+    .bind(t)
+    .bind(id)
+    .bind(limit)
+    .bind(orgs)
     .fetch_all(exec)
     .await?)
 }

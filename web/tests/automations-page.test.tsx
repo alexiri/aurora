@@ -602,12 +602,12 @@ describe("a webhook row", () => {
 
 describe("Chats", () => {
   it("a chat the agent is in is a row: platform, On, Open channel, and Remove from channel… says what changes", async () => {
-    const presence = { id: "p1", agent_id: "a1", connector_id: "mattermost", integration_id: "i1", mode: "shared", status: "active", tenant_label: "chat.example.com", created_at: "2026-01-01T00:00:00Z" };
+    const presence = { id: "p1", agent_id: "a1", connector_id: "mattermost", integration_id: "i1", mode: "shared", status: "active", served: true, tenant_label: "chat.example.com", created_at: "2026-01-01T00:00:00Z" };
     const calls = mockApi({
       "GET /v1/agents/a1/schedules": page([]),
       "GET /v1/agents/a1/webhooks": page([]),
       "GET /v1/agents/a1/presences": page([presence]),
-      "GET /v1/agents/a1/presence-options": page([{ integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "chat.example.com", modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }]),
+      "GET /v1/agents/a1/presence-options": page([{ integration_id: "i1", scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "chat.example.com", modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }]),
       "DELETE /v1/presences/p1": () => json(204, null),
     });
     mount();

@@ -473,6 +473,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/channel-integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every integration for the instance administration (C-1216), with each organization's use of
+         *     it. `scope=org` lists the organizations' own (the ones that can be promoted).
+         */
+        get: operations["adminListChannelIntegrations"];
+        put?: never;
+        /**
+         * Connect a tenant once for every organization or selected ones (C-1216). Validated and its
+         *     `doorbell` shown as the organization create's. 409 `tenant_already_bound` (here with the
+         *     organization that holds it), 422 `credentials_invalid` | `invalid_request`, 503
+         *     `connector_unavailable` | `secret_store_unavailable`.
+         */
+        post: operations["adminCreateChannelIntegration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/channel-integrations/{id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn an organization's integration into an instance one, keeping everything (C-1219). 409
+         *     `not_org_integration`, 503 `secret_store_unavailable` (nothing changed).
+         */
+        post: operations["adminPromoteChannelIntegration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/channel-integrations/{id}/served-orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose which organizations an instance integration is offered to (C-1217). Nothing is
+         *     deleted. 409 `not_instance_integration`.
+         */
+        put: operations["adminSetChannelIntegrationServedOrgs"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/channel-integrations:probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The organization probe (C-711) for the instance administrator. */
+        post: operations["adminProbeChannelIntegration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/connector-host-tokens": {
         parameters: {
             query?: never;
@@ -3755,7 +3838,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get one integration (org owner/admin). Credentials are never returned. */
+        /**
+         * Get one integration: an organization's by its owners and admins; an instance integration by
+         *     instance administrators, and by an offered organization's owners and admins (their view,
+         *     C-1220). Credentials are never returned.
+         */
         get: operations["getChannelIntegration"];
         put?: never;
         post?: never;
@@ -3763,7 +3850,10 @@ export interface paths {
         delete: operations["deleteChannelIntegration"];
         options?: never;
         head?: never;
-        /** Replace config/credentials (re-validated) or set `status` to `active` | `disabled`. */
+        /**
+         * Replace config/credentials (re-validated) or set `status` to `active` | `disabled`. An
+         *     instance integration is changed by instance administrators only (403 `instance_integration`).
+         */
         patch: operations["patchChannelIntegration"];
         trace?: never;
     };
@@ -3794,10 +3884,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the user links of an integration (org owner/admin). */
+        /**
+         * List the user links of an integration (org owner/admin). On an instance integration an
+         *     organization's owners and admins see only their own members' links.
+         */
         get: operations["listIntegrationUserLinks"];
         put?: never;
-        /** Link a platform user to an Aurora user (org owner/admin). 409 `already_linked`. */
+        /**
+         * Link a platform user to an Aurora user (org owner/admin; on an instance integration an
+         *     instance administrator, else 403 `instance_integration`). 409 `already_linked`.
+         */
         post: operations["createIntegrationUserLink"];
         delete?: never;
         options?: never;
@@ -5397,6 +5493,26 @@ export interface paths {
          *     409 `tenant_already_bound`, 422 `credentials_invalid`, 503 `connector_unavailable`.
          */
         post: operations["createChannelIntegration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/channel-integrations/{id}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The organization's **Use in <Org>** switch of an instance integration offered to it (org
+         *     owner/admin; C-1217). Tighten-only; nothing is deleted.
+         */
+        put: operations["setChannelIntegrationUse"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8215,6 +8331,12 @@ export interface components {
             update_available: boolean;
             version: string;
         };
+        /** @description An integration as the instance administration lists it (C-1216). */
+        AdminChannelIntegration: components["schemas"]["ChannelIntegration"] & {
+            org: components["schemas"]["IntegrationOrg"] | null;
+            /** @description Per organization with any agent, binding or direct-message choice on it. */
+            usage: components["schemas"]["IntegrationOrgUsage"][];
+        };
         /** @description One organization in the instance-admin list (operator view: no org data). */
         AdminOrg: {
             /** Format: int64 */
@@ -9459,6 +9581,19 @@ export interface components {
             /** @description Default the workspace's time zone (as a schedule create). */
             timezone?: string | null;
         };
+        /** @description (C-1220) A platform the instance administrators already connected. */
+        AvailableInstanceIntegration: {
+            /** @description It serves one of the caller's organizations (offered, and not switched off there). */
+            in_use: boolean;
+            /** Format: uuid */
+            integration_id: string;
+            /**
+             * @description The organizations of the caller's (active memberships only) that it serves; empty when
+             *     `in_use` is false.
+             */
+            org_ids?: string[];
+            tenant_label: string;
+        };
         /** @description (C-1187) A chat presence that uses this connection's token. */
         BackedPresence: {
             agent: components["schemas"]["BackingAgent"];
@@ -9626,10 +9761,28 @@ export interface components {
             connector_id: string;
             /** Format: date-time */
             created_at: string;
+            /** @description `false` on an instance integration read through an organization's rights. */
+            editable?: boolean;
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            org_id: string;
+            /**
+             * @description An instance integration as one organization's owners and admins read it: whether it
+             *     serves that organization (offered, and not switched off).
+             */
+            in_use?: boolean;
+            /**
+             * Format: uuid
+             * @description Null for an instance integration.
+             */
+            org_id: string | null;
+            scope: components["schemas"]["ChannelScope"];
+            /**
+             * @description Instance integrations only, and only for instance administrators: the selected
+             *     organizations (empty with `serves: "all"`).
+             */
+            served_org_ids?: string[];
+            /** @description Instance integrations only. */
+            serves?: components["schemas"]["ServesMode"];
             shared_bot?: components["schemas"]["SharedBotInfo"] | null;
             /**
              * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
@@ -9642,7 +9795,14 @@ export interface components {
             tenant_ref: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description With `in_use`: this organization's agents only. */
+            usage_here?: components["schemas"]["IntegrationUsage"];
         };
+        /**
+         * @description (C-1215) Whose an integration is.
+         * @enum {string}
+         */
+        ChannelScope: "org" | "instance";
         /** @description One version that left `awaiting_package` in the check. */
         CheckIngestedView: {
             /** @description `pending_approval` | `invalid`. */
@@ -10098,6 +10258,11 @@ export interface components {
              */
             host_running: boolean;
             icon_url?: string | null;
+            /**
+             * @description (C-1220) The instance integrations of this type offered to one of the caller's
+             *     organizations. `can_connect` stays about connecting another tenant.
+             */
+            instance_integrations: components["schemas"]["AvailableInstanceIntegration"][];
             name: string;
             /**
              * @description (C-1068) For this caller: `connect` for an organization owner or admin of an `active`
@@ -10495,6 +10660,20 @@ export interface components {
             org_role?: string | null;
             /** @description `manual` (default) or `idp` (D-156); `scim` groups are created by the IdP. */
             source?: string | null;
+        };
+        /**
+         * @description `POST /admin/channel-integrations` (C-1216): the organization create's body, and who may
+         *     use it.
+         */
+        CreateInstanceIntegrationRequest: {
+            /** @description Non-secret settings from the connector's `integration_setup` form. */
+            config?: Record<string, never>;
+            connector_id: string;
+            /** @description Platform credentials. Write-only: never returned. */
+            credentials: Record<string, never>;
+            /** @description With `serves: "selected"` only. */
+            org_ids?: string[] | null;
+            serves?: components["schemas"]["ServesMode"] | null;
         };
         CreateIntegrationRequest: {
             /** @description Non-secret settings from the connector's `integration_setup` form. */
@@ -10918,6 +11097,12 @@ export interface components {
             attached: boolean;
             handle: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description (C-1222) The agent's organization: the choices of an instance integration span several.
+             */
+            org_id: string;
+            org_name: string;
             /** Format: uuid */
             workspace_id: string;
             workspace_name: string;
@@ -10928,9 +11113,10 @@ export interface components {
             /**
              * Format: uuid
              * @description The integration's organization (the sign-in link page links to that organization's
-             *     workspaces when the person has no agent yet).
+             *     workspaces when the person has no agent yet); `null` for an instance integration
+             *     (C-1222).
              */
-            org_id: string;
+            org_id: string | null;
             shared_bot?: components["schemas"]["SharedBotRef"] | null;
         };
         /**
@@ -12215,8 +12401,38 @@ export interface components {
             to: string;
             totals: components["schemas"]["UsageCounters"];
         };
+        IntegrationOrg: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One organization's use of an instance integration (C-1216). */
+        IntegrationOrgUsage: {
+            /** Format: int64 */
+            bindings: number;
+            /** Format: int64 */
+            dm_defaults: number;
+            /** Format: uuid */
+            org_id: string;
+            org_name: string;
+            /** Format: int64 */
+            presences: number;
+        };
         /** @enum {string} */
         IntegrationStatus: "validating" | "active" | "needs_attention" | "disabled";
+        /** @description (C-1215) What one organization's agents have on an instance integration. */
+        IntegrationUsage: {
+            /** Format: int64 */
+            bindings: number;
+            /** Format: int64 */
+            dm_defaults: number;
+            /** Format: int64 */
+            presences: number;
+        };
+        /** @description The organization's **Use in <Org>** switch (C-1217). */
+        IntegrationUse: {
+            in_use: boolean;
+        };
         /**
          * @description An invitation. The token is never part of a list or a `GET`: only the `201` of the create
          *     carries the link (C-1069, SEC-140).
@@ -13767,6 +13983,14 @@ export interface components {
             }[];
             next_cursor?: string | null;
         };
+        Page_AdminChannelIntegration: {
+            items: (components["schemas"]["ChannelIntegration"] & {
+                org: components["schemas"]["IntegrationOrg"] | null;
+                /** @description Per organization with any agent, binding or direct-message choice on it. */
+                usage: components["schemas"]["IntegrationOrgUsage"][];
+            })[];
+            next_cursor?: string | null;
+        };
         Page_AdminOrg: {
             items: {
                 /** Format: int64 */
@@ -14030,10 +14254,28 @@ export interface components {
                 connector_id: string;
                 /** Format: date-time */
                 created_at: string;
+                /** @description `false` on an instance integration read through an organization's rights. */
+                editable?: boolean;
                 /** Format: uuid */
                 id: string;
-                /** Format: uuid */
-                org_id: string;
+                /**
+                 * @description An instance integration as one organization's owners and admins read it: whether it
+                 *     serves that organization (offered, and not switched off).
+                 */
+                in_use?: boolean;
+                /**
+                 * Format: uuid
+                 * @description Null for an instance integration.
+                 */
+                org_id: string | null;
+                scope: components["schemas"]["ChannelScope"];
+                /**
+                 * @description Instance integrations only, and only for instance administrators: the selected
+                 *     organizations (empty with `serves: "all"`).
+                 */
+                served_org_ids?: string[];
+                /** @description Instance integrations only. */
+                serves?: components["schemas"]["ServesMode"];
                 shared_bot?: components["schemas"]["SharedBotInfo"] | null;
                 /**
                  * @description (C-1183) Present only while `config.sso_username_autolink` is on: whether an active
@@ -14046,6 +14288,8 @@ export interface components {
                 tenant_ref: string;
                 /** Format: date-time */
                 updated_at: string;
+                /** @description With `in_use`: this organization's agents only. */
+                usage_here?: components["schemas"]["IntegrationUsage"];
             }[];
             next_cursor?: string | null;
         };
@@ -14978,6 +15222,11 @@ export interface components {
                 /** Format: uuid */
                 integration_id: string;
                 method: components["schemas"]["LinkMethod"];
+                /**
+                 * @description Only when an instance administrator lists the links of an instance integration: the
+                 *     organizations it serves that the linked person is an active member of (by name).
+                 */
+                orgs?: components["schemas"]["IntegrationOrg"][];
                 platform_user_ref: string;
                 tenant_label: string;
                 user: components["schemas"]["UserRef"];
@@ -15881,6 +16130,11 @@ export interface components {
             mode: components["schemas"]["PresenceMode"];
             /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
             poll: components["schemas"]["PresencePoll"];
+            /**
+             * @description (C-1215) False while the integration does not serve the agent's organization: the
+             *     presence keeps its status, and the platform is silent for the agent.
+             */
+            served: boolean;
             /** @description (C-1185) Its non-secret settings. */
             setup?: Record<string, never> | null;
             status: components["schemas"]["PresenceStatus"];
@@ -15937,6 +16191,11 @@ export interface components {
             modes: components["schemas"]["PresenceMode"][];
             /** @description `{ dedicated?: { fields: FormField[] } }`. */
             presence_setup: Record<string, never>;
+            /**
+             * @description (C-1220) `instance` for an integration the instance admins connected for several
+             *     organizations.
+             */
+            scope: components["schemas"]["ChannelScope"];
             tenant_label: string;
         };
         PresenceOptionList: {
@@ -17230,6 +17489,17 @@ export interface components {
             app_id: string;
             name: string;
         };
+        /** @description `PUT …/served-orgs` (C-1217) and `POST …/promote` (C-1219). */
+        ServedOrgsRequest: {
+            /** @description With `serves: "selected"` only. */
+            org_ids?: string[] | null;
+            serves: components["schemas"]["ServesMode"];
+        };
+        /**
+         * @description (C-1215) Which organizations an instance integration is offered to.
+         * @enum {string}
+         */
+        ServesMode: "all" | "selected";
         /** @description `PUT /v1/agent-links/{id}/direction` (C-1085). */
         SetDirectionBody: {
             /**
@@ -19272,6 +19542,11 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             method: components["schemas"]["LinkMethod"];
+            /**
+             * @description Only when an instance administrator lists the links of an instance integration: the
+             *     organizations it serves that the linked person is an active member of (by name).
+             */
+            orgs?: components["schemas"]["IntegrationOrg"][];
             platform_user_ref: string;
             tenant_label: string;
             user: components["schemas"]["UserRef"];
@@ -21705,6 +21980,373 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListChannelIntegrations: {
+        parameters: {
+            query?: {
+                connector_id?: string;
+                /** @description `instance` or `org`; both when absent. */
+                scope?: "instance" | "org";
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor`. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AdminChannelIntegration"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateChannelIntegration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInstanceIntegrationRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedChannelIntegration"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminPromoteChannelIntegration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServedOrgsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelIntegration"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminSetChannelIntegrationServedOrgs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServedOrgsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelIntegration"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminProbeChannelIntegration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeIntegrationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeIntegrationResponse"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42648,6 +43290,68 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    setChannelIntegrationUse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Integration id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationUse"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationUse"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

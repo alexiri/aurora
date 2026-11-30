@@ -221,6 +221,7 @@ impl FakeCore {
         st.integrations.push(Integration {
             id,
             org_id: Uuid::now_v7(),
+            scope: None,
             tenant_ref: format!("tenant-{n}"),
             tenant_label: "Conformance Tenant".into(),
             config: json!({}),
@@ -256,6 +257,21 @@ impl FakeCore {
         st.integrations.push(integration);
         st.version += 1;
         id
+    }
+
+    /// (C-1221) Serves `integration` as the core serves an instance integration: the nil
+    /// `org_id` and `scope: "instance"`.
+    pub fn serve_as_instance(&self, integration: Uuid) -> anyhow::Result<()> {
+        let mut st = self.st();
+        let i = st
+            .integrations
+            .iter_mut()
+            .find(|i| i.id == integration)
+            .ok_or_else(|| anyhow::anyhow!("unknown integration"))?;
+        i.org_id = Uuid::nil();
+        i.scope = Some(IntegrationScope::Instance);
+        st.version += 1;
+        Ok(())
     }
 
     /// Adds a presence to what `GET /config` serves (a dedicated bot the core knows).

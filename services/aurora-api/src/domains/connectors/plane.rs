@@ -23,8 +23,8 @@ use aurora_db::repo::connectors::{self, ConnectorRow, Registration};
 use aurora_protocol::common::Validate;
 use aurora_protocol::connector::{
     AgentRef, Binding, ConfigResponse, ConnectorStatus as WireStatus, CredentialsRequest,
-    CredentialsResponse, DEFAULT_CONFIG_SECS, Integration, ListenMode, OkResponse, PollConfig,
-    Presence, PresenceMode, RegisterRequest, RegisterResponse, SharedBot,
+    CredentialsResponse, DEFAULT_CONFIG_SECS, Integration, IntegrationScope, ListenMode,
+    OkResponse, PollConfig, Presence, PresenceMode, RegisterRequest, RegisterResponse, SharedBot,
 };
 use aurora_registry::signature::verify_digest;
 use aurora_secrets::{SecretRef, ValueSource};
@@ -401,7 +401,9 @@ async fn do_config(
         served.insert(i.id);
         out.integrations.push(Integration {
             id: i.id,
-            org_id: i.org_id,
+            // (C-1221) The nil UUID for an instance integration; it authorizes nothing.
+            org_id: i.org_id.unwrap_or_else(Uuid::nil),
+            scope: i.org_id.is_none().then_some(IntegrationScope::Instance),
             tenant_ref: i.tenant_ref.clone(),
             tenant_label: i.tenant_label.clone(),
             config: i.config.clone(),

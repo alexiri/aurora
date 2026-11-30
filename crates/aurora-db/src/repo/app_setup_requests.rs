@@ -347,16 +347,18 @@ pub async fn open_of_asker<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// (C-1047) The organization has an `active` chat integration (of `connector` when given).
+/// (C-1047) An `active` chat integration (of `connector` when given) serves the organization:
+/// its own, or an instance integration (13 §5.14).
 pub async fn has_chat_platform<'e, E: PgExecutor<'e>>(
     exec: E,
     org: Uuid,
     connector: Option<&str>,
 ) -> Result<bool, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channel_integrations WHERE org_id = $1 AND status = 'active' \
-         AND ($2::text IS NULL OR connector_id = $2))",
-    )
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM channel_integrations i WHERE i.status = 'active' \
+         AND ($2::text IS NULL OR i.connector_id = $2) AND {})",
+        crate::repo::channel_integrations::served_sql("i", "$1")
+    )))
     .bind(org)
     .bind(connector)
     .fetch_one(exec)
