@@ -17,6 +17,17 @@ Read first:
 - D-534, D-473 (own-right `can_own`);
 - `17` SEC-184.
 
+**Amended 2026-11-30 (D-536): a fourth level, the agent.** Everything below that names the three levels also covers
+`level = agent`:
+- `channel_space_rules.agent_id`, FK cascade, set only for `agent`; `org_id` and `workspace_id` are set too;
+- `agents.channel_max_members`;
+- `PATCH /v1/agents/{agent}` `channel_max_members`, with `effective_channel_max_members` on the agent's GET;
+- `/v1/agents/{agent}/channel-space-rules` (`can_own` in the agent's workspace, in its own right);
+- `Levels.agent`;
+- the effective rule includes the agent's entries.
+
+The agent level's ceiling is its workspace's effective value. Read `13 §5.15` and C-1223..C-1225 as amended.
+
 ## What you will find (checked 2026-11-30, master 73842009)
 - `crates/aurora-db/migrations/`: the latest is `20261201000306_instance_integrations.sql`; yours is `…000307`.
   `channel_integrations` and `space_bindings` are in `20261105000010_channels.sql`.

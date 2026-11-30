@@ -23,7 +23,7 @@
   in any space they are in when mentioned.
 
 ## The model (summary of `13 §5.15`)
-- **Three levels:** instance, organization, workspace. Each has:
+- **Four levels:** instance, organization, workspace, and (owner, D-536) the agent itself. Each has:
   - a member limit (instance default 100; below that it can only be tightened);
   - per integration, `allow`/`deny` entries naming spaces.
 - **`space_open(levels, integration, space)`**, in order:
@@ -31,7 +31,7 @@
   2. A deny at any level closes the space.
   3. Every level with allow entries for that integration must allow the space; group DMs are exempt from this step.
   4. On chat platforms, the member count must not exceed the minimum limit. An unknown count closes the space.
-- **The levels that apply:** the agent's (instance, its organization, its workspace). Before an agent is known: the
+- **The levels that apply:** the agent's (instance, its organization, its workspace, the agent). Before an agent is known: the
   instance and the integration's own organization.
 - **A closed space is silent.** In it, nothing is:
   - replied, reacted to or sent privately;
@@ -64,6 +64,6 @@
 | FIX-313 | Private "not set up" replies | — | S |
 | P6-CHL-1 | Migration, repo, `space_open`, rule and limit routes, picker, effective rule | — (beside FIX-313) | M |
 | P6-CHL-2 | Contract (`member_count`, `space.info`), Mattermost and fake connectors, enforcement everywhere, `closed` on bindings | FIX-313, P6-CHL-1 | M–L |
-| P6-CHL-3 | Web: "Where agents answer" panels at three levels, closed spaces in the bind dialog and agent's channels | P6-CHL-1 (API); generated types again after P6-CHL-2 | M |
+| P6-CHL-3 | Web: "Where agents answer" panels at four levels, closed spaces in the bind dialog and agent's channels | P6-CHL-1 (API); generated types again after P6-CHL-2 | M |
 
 P6-CHL-1 and P6-CHL-2 need an Opus security review against SEC-184 before merge.
