@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { AgentAttentionChip } from "@/components/accounts/attention";
+import { ByoChats } from "@/components/channels/agent-channels-tab";
+import { ChatSummary } from "@/components/channels/chat-summary";
 import { AgentFreeze } from "@/components/freeze/freeze-sections";
 import { ErrorState, Loading } from "@/components/states";
 import { Avatar } from "@/components/agent-avatar";
@@ -17,6 +19,7 @@ import { ChevronLeftIcon, SettingsIcon } from "@/components/ui/icons";
 import { SubTabs } from "@/components/ui/sub-tabs";
 import { Tabs, tabId, tabPanelId } from "@/components/ui/tabs";
 import { useCanApprove } from "@/lib/api/approvals";
+import { usePresences } from "@/lib/api/channels";
 import { useAgents, useMe, useResolve, useWorkspace } from "@/lib/api/queries";
 import { useTabParam } from "@/lib/use-tab-param";
 import { isEmergencyReader } from "@/lib/emergency";
@@ -48,6 +51,13 @@ import { SettingsFrame } from "./settings-shell";
 import { SshPage } from "./ssh-page";
 import { TerminalTab } from "./terminal-tab";
 import { useInstance, useOrg } from "@/lib/api/queries";
+
+/** (FIX-314) The header's **In chat** lines, each a link to the agent's chats. */
+function HeaderChats({ agentId, href, onOpen }: { agentId: string; href: string; onOpen: () => void }) {
+  const presences = usePresences(agentId);
+  const items = (presences.data?.items ?? []).map((p) => ({ ...p, channels: p.bindings.count }));
+  return <ChatSummary items={items} href={href} onOpen={onOpen} />;
+}
 
 /** (P5-REFINE-3) Tells the page's scope how many pages the viewer's altitude leaves out of the navigation. */
 function HiddenPages({ availability, allows }: { availability: PageAvailability; allows: PageAllows }) {
@@ -245,6 +255,17 @@ export function AgentPage() {
             <AnswerFixAction agentId={agent.id} agentName={agent.name} wsId={wsId} base={base} />
           </div>
         )}
+        {/* (FIX-314, D-537) Where the agent is in chat, on every section; no row when it is in none. A reader's grant
+            doesn't cover chats. */}
+        {emergency ? null : (
+          <div className="order-3 w-full min-w-0 basis-full empty:hidden">
+            <HeaderChats
+              agentId={agent.id}
+              href={`${base}/agents/${agent.handle}?tab=${byo ? "connect" : "channels"}`}
+              onOpen={() => choosePage(byo ? "connect" : "channels")}
+            />
+          </div>
+        )}
         {/* This box draws the line and the strip overlaps it by 1 px: the strip clips what leaves it, so a tab's 2 px
             underline stays whole only inside it. */}
         <div className="order-4 w-full min-w-0 basis-full border-b border-line">
@@ -373,7 +394,13 @@ export function AgentPage() {
           ) : null}
           {tab === "access" && workspace.isPending ? <Loading /> : null}
           {tab === "manage" && workspace.data ? <ManagePage agent={agent} orgId={workspace.data.org_id} byo={byo} agentBase={`${base}/agents/${agent.handle}`} onDelete={() => setDeleteOpen(true)} /> : null}
-          {tab === "connect" && byo ?<ConnectTab agent={agent} wsId={wsId} canOwn={canOwn} /> : null}
+          {tab === "connect" && byo ? (
+            <div className="space-y-8">
+              <ConnectTab agent={agent} wsId={wsId} canOwn={canOwn} />
+              {/* `my_role` is the viewer's own access; an administrator who has none uses nothing here. */}
+              {emergency ? null : <ByoChats agentId={agent.id} agentName={agent.name} orgId={workspace.data?.org_id} canOwn={canOwn} canUse={!!workspace.data?.my_role} wsId={wsId} />}
+            </div>
+          ) : null}
         </div>
         </SettingsFrame>
       </div>

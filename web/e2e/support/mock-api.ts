@@ -881,6 +881,8 @@ export async function mockApi(
         next_cursor: null,
       });
     }
+    // (FIX-314, C-1231) The organization's agents on a connection: rows of their own shape, none by default.
+    if (/^\/v1\/orgs\/[^/]+\/channel-integrations\/[^/]+\/agents$/.test(p)) return json({ items: [] });
     if (p.endsWith("/agents")) return json({ items: [agent] });
     // P4-PRV-1: the agent's preview shares (the Previews tab; the sandbox view marks port 3000 shared).
     if (/^\/v1\/agents\/[^/]+\/previews$/.test(p)) return json({ shares: previewShares });

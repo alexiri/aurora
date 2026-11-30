@@ -35,7 +35,9 @@ import {
   type PresenceOption,
   type SpaceBinding,
 } from "@/lib/api/channels";
-import { attachErrorText, isTrackerPresence, ownerOnlyText } from "@/lib/channels";
+import { attachErrorText, isTrackerConnector, isTrackerPresence, ownerOnlyText } from "@/lib/channels";
+import { useAltitude } from "@/lib/altitude";
+import { answersInText, botText } from "@/lib/chat-presence";
 import { ErrorNotice } from "@/components/ui/notice";
 import { usePatchAgent } from "@/lib/api/agents";
 import { dedicatedFields, formFields, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
@@ -67,17 +69,22 @@ function NoIntegration({ orgId }: { orgId?: string }) {
   );
 }
 
-/** (P6-PING-4) Connect the agent's own tracker account: for owners; members read why not. */
+/**
+ * (P6-PING-4) Connect the agent's own tracker account: for owners; members read why not. With `hideDenied` (FIX-314, the
+ * bring-your-own agent's page) a member gets no button at all, only the reason.
+ */
 function TrackerAttachCard({
   agentId,
   agentName,
   workspaceName,
   option,
+  hideDenied,
 }: {
   agentId: string;
   agentName: string;
   workspaceName: string;
   option: PresenceOption;
+  hideDenied: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const allowed = option.can_attach.includes("dedicated");
@@ -91,9 +98,11 @@ function TrackerAttachCard({
           {agentName} answers when someone tags its own {option.connector_name} account.
         </p>
       </div>
-      <Button type="button" disabled={!allowed} onClick={() => setOpen(true)}>
-        Connect {agentName}&apos;s {option.connector_name} account
-      </Button>
+      {allowed || !hideDenied ? (
+        <Button type="button" disabled={!allowed} onClick={() => setOpen(true)}>
+          Connect {agentName}&apos;s {option.connector_name} account
+        </Button>
+      ) : null}
       {allowed ? null : <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, option.connector_name)}</p>}
       {open ? (
         <TrackerAttachDialog
@@ -108,7 +117,7 @@ function TrackerAttachCard({
   );
 }
 
-function AttachForms({ agentId, orgId, agentName, workspaceName }: { agentId: string; orgId?: string; agentName: string; workspaceName: string }) {
+function AttachForms({ agentId, orgId, agentName, workspaceName, hideDenied }: { agentId: string; orgId?: string; agentName: string; workspaceName: string; hideDenied: boolean }) {
   const options = usePresenceOptions(agentId);
   if (options.isPending) return <Loading />;
   if (options.isError) return <ErrorState error={options.error} onRetry={() => options.refetch()} />;
@@ -118,19 +127,28 @@ function AttachForms({ agentId, orgId, agentName, workspaceName }: { agentId: st
     return <p className="text-sm text-muted">No active integration is left to attach to.</p>;
   }
   const chat = usable.filter((o) => !o.connection);
+  // With `hideDenied`, a platform this person can't attach to in any way is no choice: only its reason is said.
+  const offered = hideDenied ? chat.filter((o) => o.can_attach.length > 0) : chat;
   return (
     <div className="space-y-4">
       {usable
         .filter((o) => o.connection)
         .map((o) => (
-          <TrackerAttachCard key={o.integration_id} agentId={agentId} agentName={agentName} workspaceName={workspaceName} option={o} />
+          <TrackerAttachCard key={o.integration_id} agentId={agentId} agentName={agentName} workspaceName={workspaceName} option={o} hideDenied={hideDenied} />
         ))}
-      {chat.length > 0 ? <AttachForm agentId={agentId} usable={chat} agentName={agentName} workspaceName={workspaceName} /> : null}
+      {chat
+        .filter((o) => !offered.includes(o) && o.modes.includes("dedicated"))
+        .map((o) => (
+          <p key={o.integration_id} className="text-sm text-ink-2">
+            {ownerOnlyText(workspaceName, agentName, o.connector_name)}
+          </p>
+        ))}
+      {offered.length > 0 ? <AttachForm agentId={agentId} usable={offered} agentName={agentName} workspaceName={workspaceName} hideDenied={hideDenied} /> : null}
     </div>
   );
 }
 
-function AttachForm({ agentId, usable, agentName, workspaceName }: { agentId: string; usable: PresenceOption[]; agentName: string; workspaceName: string }) {
+function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: { agentId: string; usable: PresenceOption[]; agentName: string; workspaceName: string; hideDenied: boolean }) {
   const attach = useAttachPresence(agentId);
   const [pickedIntegration, setIntegrationId] = useState("");
   const [pickedMode, setMode] = useState<PresenceMode | "">("");
@@ -144,6 +162,8 @@ function AttachForm({ agentId, usable, agentName, workspaceName }: { agentId: st
   // (C-1182) The agent's own bot needs an owner: the choice stays visible, disabled, with the reason.
   const allowed = (m: PresenceMode) => integration?.can_attach.includes(m) ?? false;
   const ownerOnly = integration && modes.includes("dedicated") && !allowed("dedicated");
+  // (FIX-314) With `hideDenied` the choice isn't offered at all; the reason stays.
+  const shownModes = hideDenied ? modes.filter(allowed) : modes;
   const platform = integration?.connector_name ?? "";
   const mode: PresenceMode | "" = pickedMode || (modes.length === 1 && modes[0] === "shared" ? "shared" : "");
   const dedicated = integration ? formFields((integration.presence_setup as { dedicated?: unknown }).dedicated) : [];
@@ -216,12 +236,12 @@ function AttachForm({ agentId, usable, agentName, workspaceName }: { agentId: st
               }}
             >
               <option value="">Select…</option>
-              {modes.includes("dedicated") ? (
+              {shownModes.includes("dedicated") ? (
                 <option value="dedicated" disabled={!allowed("dedicated")}>
                   Dedicated bot for this agent
                 </option>
               ) : null}
-              {modes.includes("shared") ? <option value="shared">Shared bot</option> : null}
+              {shownModes.includes("shared") ? <option value="shared">Shared bot</option> : null}
             </select>
             {ownerOnly ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
           </div>
@@ -254,6 +274,8 @@ function PresenceRow({
   p,
   connector,
   orgId,
+  manage,
+  hideDenied,
 }: {
   agentId: string;
   agentName: string;
@@ -262,6 +284,10 @@ function PresenceRow({
   p: Presence;
   connector?: ConnectorInfo;
   orgId?: string;
+  /** (FIX-314) The setup controls show (Set up, or the gated line was opened); the row itself shows at every level. */
+  manage: boolean;
+  /** (FIX-314) A control this person's rights don't allow is left out, not shown disabled. */
+  hideDenied: boolean;
 }) {
   const platform = connector?.display_name ?? p.connector_id;
   const paused = isPaused(p);
@@ -278,9 +304,9 @@ function PresenceRow({
     <li className="space-y-3 p-3 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium text-ink">{connector?.display_name ?? p.connector_id}</span>
-        <span className="text-sm text-ink-2">{p.tenant_label}</span>
-        <span className="text-xs text-muted">{p.mode}</span>
-        {p.handle ? <code className="font-mono text-xs text-ink-2">{p.handle}</code> : null}
+        <span className="min-w-0 break-all text-sm text-ink-2">{p.tenant_label}</span>
+        {/* A tracker's "bot" is an account. The connector says so: an administrator without own access gets a presence with no connection. */}
+        <span className="min-w-0 break-all text-sm text-ink-2">{botText(p.mode, p.handle, isTrackerConnector(connector))}</span>
         {paused ? null : <StatusChip status={p.status} />}
       </div>
       {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
@@ -289,22 +315,24 @@ function PresenceRow({
           {p.status_reason}
         </Notice>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        {paused ? null : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={reattach.isPending || ownerOnly}
-            onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
-          >
-            Re-attach
+      {manage ? (
+        <div className="flex flex-wrap gap-2">
+          {paused || (hideDenied && ownerOnly) ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={reattach.isPending || ownerOnly}
+              onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
+            >
+              Re-attach
+            </Button>
+          )}
+          <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
+            Detach
           </Button>
-        )}
-        <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
-          Detach
-        </Button>
-      </div>
-      {ownerOnly && !paused ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
+        </div>
+      ) : null}
+      {manage && ownerOnly && !paused ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
       <ConfirmDialog
         open={detaching}
         onOpenChange={setDetaching}
@@ -347,7 +375,7 @@ function PresenceRow({
   );
 }
 
-function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string }) {
+function Presences({ agentId, orgId, canOwn, agentName, wsId, manage, hideDenied }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string; manage: boolean; hideDenied: boolean }) {
   const q = usePresences(agentId);
   const workspaceName = useWorkspace(wsId).data?.name ?? "this workspace";
   const connectors = useConnectors();
@@ -357,7 +385,7 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
   return (
     <Section id="presences" title="Presences" description="Where this agent is present on chat platforms.">
       {q.data.items.length === 0 ? (
-        <EmptyState title="Not attached anywhere">Attach this agent to a chat platform below.</EmptyState>
+        <EmptyState title="Not attached anywhere">{manage ? "Attach this agent to a chat platform below." : undefined}</EmptyState>
       ) : (
         <ItemList aria-label="Presence list">
           {q.data.items.map((p) =>
@@ -372,10 +400,13 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
                 canOwn={canOwn}
                 presence={p}
                 connector={byId.get(p.connector_id)}
+                manage={manage}
               />
             ) : (
               <PresenceRow
                 key={p.id}
+                manage={manage}
+                hideDenied={hideDenied}
                 agentId={agentId}
                 agentName={agentName}
                 workspaceName={workspaceName}
@@ -388,19 +419,32 @@ function Presences({ agentId, orgId, canOwn, agentName, wsId }: { agentId: strin
           )}
         </ItemList>
       )}
+    </Section>
+  );
+}
+
+/** The setup of the chats: what comes after attaching (owners) and attaching another one. */
+function PresenceSetup({ agentId, orgId, canOwn, agentName, wsId, hideDenied }: { agentId: string; orgId?: string; canOwn: boolean; agentName: string; wsId?: string; hideDenied: boolean }) {
+  const q = usePresences(agentId);
+  const workspaceName = useWorkspace(wsId).data?.name ?? "this workspace";
+  // The list above says why when the read fails.
+  if (!q.data) return null;
+  return (
+    <>
       {canOwn
         ? q.data.items
             .filter((p) => isTalkable(p) && !isTrackerPresence(p) && !isPaused(p))
             .map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
         : null}
-      <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} />
-    </Section>
+      <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} hideDenied={hideDenied} />
+    </>
   );
 }
 
 const LISTEN: Listen[] = ["mentions", "all"];
 
-function Bindings({ agentId }: { agentId: string }) {
+/** `manage` shows each channel's controls; without it the list is the names, to read. */
+function Bindings({ agentId, manage }: { agentId: string; manage: boolean }) {
   const q = useSpaceBindings(agentId);
   const patch = usePatchSpaceBinding(agentId);
   const del = useDeleteSpaceBinding(agentId);
@@ -415,43 +459,47 @@ function Bindings({ agentId }: { agentId: string }) {
         <ItemList aria-label="Space binding list">
           {q.data.items.map((b) => (
             <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm sm:px-4">
-              <span className="font-medium text-ink">{b.space_label}</span>
-              <label className="flex items-center gap-2 text-ink-2">
-                Listen
-                <select
-                  aria-label={`Listen mode for ${b.space_label}`}
-                  className={inputClass + " w-auto"}
-                  value={b.listen}
-                  disabled={patch.isPending}
-                  onChange={(e) => patch.mutate({ id: b.id, body: { listen: e.target.value as Listen } })}
-                >
-                  {LISTEN.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center gap-2 text-ink-2">
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-accent"
-                  checked={b.followups_need_mention}
-                  disabled={patch.isPending}
-                  onChange={(e) => patch.mutate({ id: b.id, body: { followups_need_mention: e.target.checked } })}
-                />
-                Follow-ups need a mention
-              </label>
-              <Button
-                variant="outline"
-                size="sm"
-                className="sm:ml-auto"
-                aria-label={`Remove binding ${b.space_label}`}
-                disabled={del.isPending}
-                onClick={() => setRemoving(b)}
-              >
-                Remove
-              </Button>
+              <span className="min-w-0 break-all font-medium text-ink">{b.space_label}</span>
+              {manage ? (
+                <>
+                  <label className="flex items-center gap-2 text-ink-2">
+                    Listen
+                    <select
+                      aria-label={`Listen mode for ${b.space_label}`}
+                      className={inputClass + " w-auto"}
+                      value={b.listen}
+                      disabled={patch.isPending}
+                      onChange={(e) => patch.mutate({ id: b.id, body: { listen: e.target.value as Listen } })}
+                    >
+                      {LISTEN.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-ink-2">
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-accent"
+                      checked={b.followups_need_mention}
+                      disabled={patch.isPending}
+                      onChange={(e) => patch.mutate({ id: b.id, body: { followups_need_mention: e.target.checked } })}
+                    />
+                    Follow-ups need a mention
+                  </label>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="sm:ml-auto"
+                    aria-label={`Remove binding ${b.space_label}`}
+                    disabled={del.isPending}
+                    onClick={() => setRemoving(b)}
+                  >
+                    Remove
+                  </Button>
+                </>
+              ) : null}
             </li>
           ))}
         </ItemList>
@@ -573,21 +621,78 @@ export function NoChatYet({ agentName, wsId }: { agentName?: string; wsId?: stri
   );
 }
 
-/** Presences, space bindings, reach requests and progress in chat: the Chats group of the Automations page. */
-export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn, wsId, narrationCards = false }: { agentId: string; agentName?: string; orgId?: string; canOwn: boolean; wsId?: string; narrationCards?: boolean }) {
+/**
+ * (FIX-314, D-537, D-538, C-1229) Which channels the agent answers in. The **names** are for the workspace's owners in
+ * their own right (`canOwn`): a name can be a private channel the reader is not in. Everyone else, an organization's
+ * owners and admins included, reads how many there are. The names show at every level; their controls are Expert.
+ */
+function ChannelNames({ agentId, canOwn }: { agentId: string; canOwn: boolean }) {
+  const presences = usePresences(agentId);
+  const alt = useAltitude();
+  const [opened, setOpened] = useState(false);
+  const shared = (presences.data?.items ?? []).filter((p) => p.mode === "shared");
+  const count = shared.reduce((n, p) => n + p.bindings.count, 0);
+  if (canOwn) {
+    return (
+      <div className="space-y-3">
+        <Bindings agentId={agentId} manage={alt.allows("expert") || opened} />
+        {count > 0 ? (
+          <Altitude id="chat.bindings" level="expert" label="Listening, follow-ups and removing channels" onOpen={() => setOpened(true)}>
+            {null}
+          </Altitude>
+        ) : null}
+      </div>
+    );
+  }
+  if (shared.length === 0) return null;
+  return <p className="text-sm text-ink-2">{answersInText(count)}</p>;
+}
+
+/**
+ * Presences, space bindings, reach requests and progress in chat: the Chats group of the Automations page. The presences
+ * show at every view level; what sets them up is behind one line (FIX-314). A bring-your-own agent (`byo`) has the
+ * presences and the channels, without reach requests or progress in chat, and leaves out every control the viewer's
+ * rights don't allow: all of them without `canUse` (an administrator who is not one of the workspace's people).
+ */
+export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn, canUse = true, wsId, narrationCards = false, byo = false }: { agentId: string; agentName?: string; orgId?: string; canOwn: boolean; canUse?: boolean; wsId?: string; narrationCards?: boolean; byo?: boolean }) {
+  const alt = useAltitude();
+  const [setupOpened, setSetupOpened] = useState(false);
+  const manage = canUse && (alt.allows("setup") || setupOpened);
   return (
     <div className="space-y-8">
-      <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />
-      <Presences agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} />
-      {/* (P5-REFINE-3, P5-REFINE-14) Space bindings and Reach requests are Expert. */}
-      {canOwn ? (
-        <Altitude id="chat.bindings" level="expert">
-          <Bindings agentId={agentId} />
+      <Presences agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} manage={manage} hideDenied={byo} />
+      {/* Not even the line that would open them for someone who may use none. */}
+      {canUse ? (
+        <Altitude id="chat.setup" level="setup" label={byo ? "Attach and detach chats" : "Attach, detach and progress in chat"} onOpen={() => setSetupOpened(true)}>
+          <PresenceSetup agentId={agentId} agentName={agentName} orgId={orgId} canOwn={canOwn} wsId={wsId} hideDenied={byo} />
+          {byo ? null : <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />}
         </Altitude>
       ) : null}
-      <Altitude id="chat.reach" level="expert">
-        <Reach agentId={agentId} canOwn={canOwn} />
-      </Altitude>
+      {/* (P5-REFINE-3, P5-REFINE-14) The channels' controls and the reach requests are Expert. */}
+      <ChannelNames agentId={agentId} canOwn={canOwn} />
+      {byo ? null : (
+        <Altitude id="chat.reach" level="expert">
+          <Reach agentId={agentId} canOwn={canOwn} />
+        </Altitude>
+      )}
+    </div>
+  );
+}
+
+/**
+ * (FIX-314, D-537) A bring-your-own agent has no Automations page: its chats are on its Connect page. Nothing when it is
+ * in no chat and the organization has no chat platform to attach it to.
+ */
+export function ByoChats(props: { agentId: string; agentName: string; orgId?: string; canOwn: boolean; canUse: boolean; wsId?: string }) {
+  // The attach choices are for the workspace's people: nobody else asks for them.
+  const options = usePresenceOptions(props.agentId, props.canUse);
+  const presences = usePresences(props.agentId);
+  if (presences.isPending) return <Loading />;
+  if (presences.data && presences.data.items.length === 0 && (options.data?.items.length ?? 0) === 0) return null;
+  return (
+    <div id="chats" className="space-y-3">
+      <h3 className="font-display text-base font-semibold text-ink">Chats</h3>
+      <ChannelsBody {...props} byo />
     </div>
   );
 }

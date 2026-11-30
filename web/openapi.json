@@ -17236,7 +17236,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Presences of an agent (`can_use`).",
+        "summary": "Presences of an agent (`can_use`). A caller who only administers the workspace reads the\nsummary: `connection`, `setup` and `status_reason` are null and `poll` is `normal`.",
         "operationId": "listAgentPresences",
         "parameters": [
           {
@@ -32866,6 +32866,94 @@
         ]
       }
     },
+    "/v1/orgs/{org}/channel-integrations/{id}/agents": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The organization's agents on a connection (C-1231; organization owner or admin). The\nconnection is the organization's own or one offered to it; another organization's agents are\nnever listed.",
+        "operationId": "listOrgChannelIntegrationAgents",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Integration id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationAgentList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/channel-integrations/{id}/use": {
       "put": {
         "tags": [
@@ -45421,6 +45509,75 @@
         ]
       }
     },
+    "/v1/workspaces/{ws}/agent-chats": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Where the agents of a workspace are in chat (C-1230; `can_use` or `can_administer`).",
+        "operationId": "listWorkspaceAgentChats",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceAgentChats"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{ws}/agent-templates": {
       "get": {
         "tags": [
@@ -51958,6 +52115,25 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentAiKey"
+            }
+          }
+        }
+      },
+      "AgentChats": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "presences"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "presences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceSummary"
             }
           }
         }
@@ -63977,6 +64153,74 @@
           }
         }
       },
+      "IntegrationAgent": {
+        "type": "object",
+        "description": "One of an organization's agents on a connection.",
+        "required": [
+          "agent_id",
+          "agent_name",
+          "agent_handle",
+          "workspace_id",
+          "workspace_name",
+          "mode",
+          "status",
+          "served",
+          "bindings_count"
+        ],
+        "properties": {
+          "agent_handle": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_name": {
+            "type": "string"
+          },
+          "bindings_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "handle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot's handle. Null when it is a person's account (an issue tracker) and the caller\nhas no own access to the agent's workspace."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PresenceMode"
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PresenceStatus"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_name": {
+            "type": "string"
+          }
+        }
+      },
+      "IntegrationAgentList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IntegrationAgent"
+            }
+          }
+        }
+      },
       "IntegrationOrg": {
         "type": "object",
         "required": [
@@ -75776,12 +76020,17 @@
           "status",
           "created_at",
           "poll",
-          "served"
+          "served",
+          "bindings"
         ],
         "properties": {
           "agent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "bindings": {
+            "$ref": "#/components/schemas/PresenceBindings",
+            "description": "(C-1229) How many channels the agent is bound in on this integration; their names are a\nseparate read."
           },
           "connection": {
             "oneOf": [
@@ -75844,6 +76093,19 @@
           },
           "tenant_label": {
             "type": "string"
+          }
+        }
+      },
+      "PresenceBindings": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The agent's active space bindings."
           }
         }
       },
@@ -76106,6 +76368,58 @@
           "disabled",
           "needs_attention"
         ]
+      },
+      "PresenceSummary": {
+        "type": "object",
+        "description": "One chat an agent is in, as a list shows it: no channel names.",
+        "required": [
+          "integration_id",
+          "connector_id",
+          "platform_label",
+          "tenant_label",
+          "mode",
+          "status",
+          "served",
+          "bindings_count"
+        ],
+        "properties": {
+          "bindings_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The agent's active space bindings on this integration."
+          },
+          "connector_id": {
+            "type": "string"
+          },
+          "handle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The bot's handle. Null for a caller who only administers the workspace when it is a\nperson's account (an issue tracker)."
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PresenceMode"
+          },
+          "platform_label": {
+            "type": "string",
+            "description": "The platform's display name."
+          },
+          "served": {
+            "type": "boolean",
+            "description": "False while the integration does not serve the agent's organization."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PresenceStatus"
+          },
+          "tenant_label": {
+            "type": "string"
+          }
+        }
       },
       "PreviewAddonSourceRequest": {
         "type": "object",
@@ -87590,6 +87904,20 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "WorkspaceAgentChats": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentChats"
+            }
           }
         }
       },

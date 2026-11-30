@@ -8,9 +8,11 @@ import { Notice } from "@/components/ui/notice";
 import { SwitchField } from "@/components/ui/switch";
 import { useSetOrgUse, type ChannelIntegration } from "@/lib/api/channels";
 import { useConnectorAvailability, type ConnectorInfo } from "@/lib/api/connectors";
+import { isTrackerConnector } from "@/lib/channels";
 import { INSTANCE_ADMINS_LINE, usageText } from "@/lib/chat-platforms";
 
 import { platformName } from "./connector-blocked";
+import { IntegrationAgents } from "./integration-agents";
 import { MutationError, StatusChip } from "./shared";
 import { UserLinks } from "./user-links";
 
@@ -54,14 +56,11 @@ export function InstanceOrgRow({
   const here = integration.usage_here ?? { presences: 0, bindings: 0, dm_defaults: 0 };
   const counts = usageText(here);
   const label = integration.tenant_label;
-  const agents =
-    here.presences === 0
-      ? `No agent of ${orgName} is on it yet.`
-      : `${here.presences} ${here.presences === 1 ? "agent" : "agents"} of ${orgName} ${here.presences === 1 ? "is" : "are"} on it.`;
   return (
     <Row label={label} platform={connector?.display_name ?? integration.connector_id} chip={<StatusChip status={integration.status} />}>
       {integration.status_reason ? <Notice tone="neutral">{integration.status_reason}</Notice> : null}
-      <p className="text-sm text-ink-2">{agents}</p>
+      {/* (FIX-314, C-1231) This organization's agents on it, in place of a bare count. */}
+      <IntegrationAgents orgId={orgId} orgName={orgName} integration={integration} tracker={isTrackerConnector(connector)} />
       <div data-testid="org-use-switch">
         <SwitchField
           id={`use-${integration.id}`}

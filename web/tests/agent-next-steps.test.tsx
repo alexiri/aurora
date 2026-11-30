@@ -42,7 +42,7 @@ const integ = {
 };
 const presence = {
   id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: "@daneel on chat.example.com",
-  mode: "shared", handle: "@daneel", status: "active", served: true, created_at: T,
+  mode: "shared", handle: "@daneel", status: "active", served: true, bindings: { count: 0 }, created_at: T,
 };
 const option = {
   integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "@daneel on chat.example.com",
@@ -105,7 +105,7 @@ describe("next steps after attaching", () => {
 
     setup({}, [{ ...presence, mode: "dedicated" }]);
     wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
-    await screen.findByText("dedicated");
+    await screen.findByText("Own bot @daneel");
     expect(screen.queryByTestId("next-steps")).toBeNull();
     cleanup();
 

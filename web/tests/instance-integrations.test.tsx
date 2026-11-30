@@ -366,12 +366,19 @@ function orgPage(items: unknown[], extra: Record<string, Handler> = {}) {
 
 describe("Organization: a platform connected by the instance admins", () => {
   it("shows the row without settings and switches it off after a confirmation with this organization's counts", async () => {
-    const calls = orgPage([offered()], { "PUT /v1/orgs/o1/channel-integrations/i1/use": () => json(200, { in_use: false }) });
+    const onIt = { agent_id: "a1", agent_name: "Daneel", agent_handle: "daneel", workspace_id: "w1", workspace_name: "Main", mode: "shared", handle: "aurora", status: "active", served: true, bindings_count: 2 };
+    const calls = orgPage([offered()], {
+      "PUT /v1/orgs/o1/channel-integrations/i1/use": () => json(200, { in_use: false }),
+      "GET /v1/orgs/o1/channel-integrations/i1/agents": () => json(200, { items: [onIt] }),
+    });
     wrap(<ChannelsView orgId="o1" />);
     const row = await screen.findByTestId("org-instance-row");
     expect(row).toHaveTextContent("Connected by your instance admins");
     expect(row).toHaveTextContent("Mattermost");
-    expect(row).toHaveTextContent("4 agents of Acme are on it.");
+    // (FIX-314, C-1231) The organization's agents on it, in place of the bare count.
+    const list = await within(row).findByRole("list", { name: `Agents on ${LABEL}` });
+    expect(list).toHaveTextContent("Daneel");
+    expect(list).toHaveTextContent("Main · Shared bot @aurora · On · in 2 channels");
     for (const name of ["Update credentials", "Remove", "Turn off", "Generate a new secret"]) {
       expect(within(row).queryByRole("button", { name })).not.toBeInTheDocument();
     }
@@ -575,7 +582,7 @@ describe("The sign-in link page without an agent", () => {
 });
 
 describe("A presence that is not served", () => {
-  const presence = { id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: LABEL, mode: "shared", handle: "@aurora", status: "active", status_reason: null, created_at: T };
+  const presence = { id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: LABEL, mode: "shared", handle: "@aurora", status: "active", status_reason: null, bindings: { count: 0 }, created_at: T };
   function agentPage(presences: unknown[]) {
     return recordingFetch({
       "GET /v1/connectors": () => json(200, { items: [guided, gitlab] }),

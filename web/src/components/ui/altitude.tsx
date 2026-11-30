@@ -40,6 +40,7 @@ export function Altitude({
   allowed = true,
   label,
   promote = false,
+  onOpen,
   children,
 }: {
   id: AltitudeId;
@@ -47,6 +48,8 @@ export function Altitude({
   allowed?: boolean;
   label?: string;
   promote?: boolean;
+  /** The collapsed line was opened in place: for controls outside the block that the same line reveals. */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const known = isAltitudeId(id);
@@ -69,6 +72,7 @@ export function Altitude({
         className="min-h-9 text-accent-ink underline underline-offset-2 hover:no-underline"
         onClick={() => {
           setOpenedHere(true);
+          onOpen?.();
           noteOpened();
           window.dispatchEvent(new Event(OPENED_EVENT));
         }}

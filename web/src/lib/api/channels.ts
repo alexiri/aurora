@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
@@ -34,6 +34,9 @@ export interface AlreadyBound {
 export type IntegrationOwner = { kind: "org"; orgId: string } | { kind: "instance" };
 export type NewIntegration = S["CreateIntegrationRequest"] & { serves?: ServesMode; org_ids?: string[] };
 export type PresenceOption = S["PresenceOption"];
+/** (C-1230) One chat of an agent as the workspace's list gives it, and (C-1231) one of an organization's agents on a connection. */
+export type PresenceSummary = S["PresenceSummary"];
+export type IntegrationAgent = S["IntegrationAgent"];
 export type PresenceMode = S["PresenceMode"];
 export type SpaceBinding = S["SpaceBinding"];
 export type UserLink = S["UserLink"];
@@ -51,11 +54,30 @@ export const channelKeys = {
   bindings: (agent: string) => ["agents", agent, "space-bindings"] as const,
   mySpaces: (integration: string) => ["channel-integrations", integration, "my-spaces"] as const,
   reach: (agent: string) => ["agents", agent, "reach"] as const,
+  workspaceChats: (ws: string) => ["workspaces", ws, "agent-chats"] as const,
+  /** Under the organization's integrations, so whatever changes those reads this again. */
+  integrationAgents: (org: string, integration: string) => ["orgs", org, "channel-integrations", integration, "agents"] as const,
   myLinks: ["me", "channel-links"] as const,
   myPlatforms: ["me", "chat-platforms"] as const,
   dmDefaults: ["me", "dm-defaults"] as const,
   dmDefaultOptions: (integration: string) => ["me", "dm-default-options", integration] as const,
 };
+
+/** The lists that summarise many agents' chats: a workspace's (C-1230) and a connection's (C-1231). */
+const isChatSummary = (k: QueryKey): boolean =>
+  (k[0] === "workspaces" && k[2] === "agent-chats") || (k[0] === "orgs" && k[2] === "channel-integrations" && k[4] === "agents");
+
+/** A change to one agent's chats doesn't know which of those lists hold the agent, so every cached one is read again. */
+export const invalidateChatSummaries =(qc: QueryClient) => qc.invalidateQueries({ predicate: (q) => isChatSummary(q.queryKey) });
+
+/** `useInvalidatingMutation` for a change to where an agent is in chat: its own `keys` and the summaries. */
+function useChatMutation<V, R>(mutationFn: (vars: V) => Promise<R>, ...keys: QueryKey[]) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => Promise.all([...keys.map((queryKey) => qc.invalidateQueries({ queryKey })), invalidateChatSummaries(qc)]),
+  });
+}
 
 export function useIntegrations(orgId: string | undefined) {
   return useQuery({
@@ -195,6 +217,25 @@ export function usePresences(agent: string, enabled = true) {
   });
 }
 
+/** (C-1230) Where the workspace's agents are in chat, in one read. Disabled without a workspace id. */
+export function useWorkspaceAgentChats(wsId: string | undefined) {
+  return useQuery({
+    queryKey: channelKeys.workspaceChats(wsId ?? ""),
+    enabled: !!wsId,
+    queryFn: () => unwrap(api.GET("/v1/workspaces/{ws}/agent-chats", { params: { path: { ws: wsId! } } })),
+    retry: retryUnlessClientError,
+  });
+}
+
+/** (C-1231) The organization's agents on one connection (organization owners and admins). */
+export function useIntegrationAgents(orgId: string, integration: string) {
+  return useQuery({
+    queryKey: channelKeys.integrationAgents(orgId, integration),
+    queryFn: () => unwrap(api.GET("/v1/orgs/{org}/channel-integrations/{id}/agents", { params: { path: { org: orgId, id: integration } } })),
+    retry: retryUnlessClientError,
+  });
+}
+
 export function usePresenceOptions(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.presenceOptions(agent),
@@ -216,6 +257,7 @@ export function useAttachPresence(agent: string) {
       Promise.all([
         qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }),
         qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
+        invalidateChatSummaries(qc),
       ]),
   });
 }
@@ -230,7 +272,12 @@ export function useReattachPresence(agent: string) {
           body: fields ? { fields } : {},
         }),
       ),
-    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }), qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) })]),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }),
+        qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
+        invalidateChatSummaries(qc),
+      ]),
   });
 }
 
@@ -246,7 +293,7 @@ export const attachTrackerPresence = (agent: string, body: S["AttachPresenceRequ
 
 /** (C-1185) Change a presence's non-secret settings (a Jira agent's projects). */
 export function usePatchPresence(agent: string) {
-  return useInvalidatingMutation(
+  return useChatMutation(
     ({ id, setup }: { id: string; setup: Record<string, unknown> }) =>
       unwrap(api.PATCH("/v1/presences/{id}", { params: { path: { id } }, body: { setup: setup as never } })),
     channelKeys.presences(agent),
@@ -267,7 +314,12 @@ export function useDetachPresence(agent: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => unwrap(api.DELETE("/v1/presences/{id}", { params: { path: { id } } })),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }), qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) })]),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }),
+        qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
+        invalidateChatSummaries(qc),
+      ]),
   });
 }
 
@@ -300,8 +352,8 @@ export function useMySpaces(integration: string, enabled: boolean) {
 
 /** Bind the agent to a space from the dashboard (C-713). */
 export function useCreateSpaceBinding(agent: string) {
-  return useInvalidatingMutation((body: S["CreateBindingRequest"]) =>
-    unwrap(api.POST("/v1/agents/{agent}/space-bindings", { params: { path: { agent } }, body })), channelKeys.bindings(agent));
+  return useChatMutation((body: S["CreateBindingRequest"]) =>
+    unwrap(api.POST("/v1/agents/{agent}/space-bindings", { params: { path: { agent } }, body })), channelKeys.bindings(agent), channelKeys.presences(agent));
 }
 
 export function usePatchSpaceBinding(agent: string) {
@@ -310,7 +362,7 @@ export function usePatchSpaceBinding(agent: string) {
 }
 
 export function useDeleteSpaceBinding(agent: string) {
-  return useInvalidatingMutation((id: string) => unwrap(api.DELETE("/v1/space-bindings/{id}", { params: { path: { id } } })), channelKeys.bindings(agent));
+  return useChatMutation((id: string) => unwrap(api.DELETE("/v1/space-bindings/{id}", { params: { path: { id } } })), channelKeys.bindings(agent), channelKeys.presences(agent));
 }
 
 export function useReach(agent: string) {
@@ -384,6 +436,8 @@ export function useConfirmChannelLink() {
       qc.invalidateQueries({ queryKey: channelKeys.myLinks }),
       qc.invalidateQueries({ queryKey: channelKeys.dmDefaults }),
       qc.invalidateQueries({ queryKey: ["me", "dm-default-options"] }),
+      // With `agent_id` the confirm may attach that agent to the shared bot.
+      invalidateChatSummaries(qc),
     ]),
   });
 }
@@ -412,7 +466,7 @@ export function useDmDefaults() {
 
 export function useSetDmDefault() {
   // The PUT may attach the agent to the shared bot (C-1147), so the options' `attached` flags change too.
-  return useInvalidatingMutation(
+  return useChatMutation(
     (body: S["SetDmDefaultRequest"]) => unwrap(api.PUT("/v1/me/dm-defaults", { body })),
     channelKeys.dmDefaults,
     ["me", "dm-default-options"],

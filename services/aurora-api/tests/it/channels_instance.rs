@@ -30,7 +30,7 @@ pub(crate) struct B {
     member_id: Uuid,
 }
 
-const B_NAME: &str = "Beta-organization-name";
+pub(crate) const B_NAME: &str = "Beta-organization-name";
 const A_NAME: &str = "Alpha-organization-name";
 
 pub(crate) async fn org_b(w: &W) -> B {
@@ -133,7 +133,7 @@ async fn opens(w: &W, ctx: &SealContext, column: &str) -> bool {
 
 /// A presence written straight into the database (attaching to an instance integration is
 /// P6-ICH-2's); a dedicated one gets credentials sealed under the **agent's** organization.
-async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) -> Uuid {
+pub(crate) async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) -> Uuid {
     let id = Uuid::now_v7();
     let (user_ref, creds) = if mode == "dedicated" {
         let sealed = seal(
@@ -163,7 +163,7 @@ async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) 
     id
 }
 
-async fn binding(w: &W, agent: Uuid, integ: Uuid, space: &str) {
+pub(crate) async fn binding(w: &W, agent: Uuid, integ: Uuid, space: &str) {
     sqlx::query(
         "INSERT INTO space_bindings (id, integration_id, space_ref, space_label, agent_id)
          VALUES ($1,$2,$3,$3,$4)",

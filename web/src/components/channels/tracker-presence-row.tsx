@@ -71,6 +71,7 @@ export function TrackerPresenceRow({
   canOwn,
   presence,
   connector,
+  manage,
 }: {
   agentId: string;
   agentName: string;
@@ -80,6 +81,8 @@ export function TrackerPresenceRow({
   canOwn: boolean;
   presence: Presence;
   connector?: ConnectorInfo;
+  /** (FIX-314) The setup controls show (Set up, or the gated line was opened). */
+  manage: boolean;
 }) {
   const qc = useQueryClient();
   const platform = connector?.display_name ?? presence.connector_id;
@@ -119,21 +122,23 @@ export function TrackerPresenceRow({
           <p className="text-sm text-ink-2">An admin of the organization replaces this token.</p>
         ) : null}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {canReplace ? (
-          <Button size="sm" disabled={!account.data || reattach.isPending} onClick={() => setReplacing(true)}>
-            Replace token
+      {manage ? (
+        <div className="flex flex-wrap gap-2">
+          {canReplace ? (
+            <Button size="sm" disabled={!account.data || reattach.isPending} onClick={() => setReplacing(true)}>
+              Replace token
+            </Button>
+          ) : null}
+          {canOwn && !paused && asksProjects(connector?.presence_setup) ? (
+            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+              Projects…
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" disabled={detach.isPending} onClick={() => setLeaving(true)}>
+            Disconnect
           </Button>
-        ) : null}
-        {canOwn && !paused && asksProjects(connector?.presence_setup) ? (
-          <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-            Projects…
-          </Button>
-        ) : null}
-        <Button size="sm" variant="outline" disabled={detach.isPending} onClick={() => setLeaving(true)}>
-          Disconnect
-        </Button>
-      </div>
+        </div>
+      ) : null}
       <ErrorNotice
         error={error}
         format={(e) => attachErrorText(e, { agent: agentName, workspace: workspaceName, platform, host: presence.tenant_label }) ?? channelError(e)}
