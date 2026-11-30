@@ -56,13 +56,13 @@ export function PromoteDialog({ target, onClose, onDone }: { target: Promotable;
 export function promotableFrom(error: unknown): Promotable | null {
   if (!(error instanceof ApiError) || error.code !== "tenant_already_bound") return null;
   const d = error.details as AlreadyBound | null;
-  return d?.promotable && d.org && d.integration_id ? { id: d.integration_id, label: d.tenant_label ?? "this one", org: d.org } : null;
+  return d?.promotable && d.org && d.integration_id && d.tenant_label ? { id: d.integration_id, label: d.tenant_label, org: d.org } : null;
 }
 
 /** The create's refusal: an organization's connection offers to be promoted, every other error reads as usual. */
-export function CreateRefused({ error, onPromote }: { error: unknown; onPromote?: (target: Promotable) => void }) {
+export function CreateRefused({ error, label, onPromote }: { error: unknown; label?: string; onPromote?: (target: Promotable) => void }) {
   const target = onPromote ? promotableFrom(error) : null;
-  if (!target) return <MutationError error={error} />;
+  if (!target) return <MutationError error={error} label={label} />;
   return (
     <Notice tone="pending" role="alert" className="space-y-2">
       <p>

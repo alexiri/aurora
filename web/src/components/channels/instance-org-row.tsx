@@ -100,6 +100,7 @@ export function InstanceOrgRow({
 export function MemberChatPlatformRows({ orgId }: { orgId: string }) {
   const availability = useConnectorAvailability();
   const rows = (availability.data?.items ?? []).flatMap((t) =>
+    // A failed or older answer simply shows no row.
     (t.instance_integrations ?? []).filter((i) => i.org_ids?.includes(orgId)).map((i) => ({ ...i, platform: platformName(t) })),
   );
   if (rows.length === 0) return null;

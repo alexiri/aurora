@@ -62,8 +62,12 @@ export function channelError(err: unknown, label?: string): string {
   if (err instanceof ApiError) {
     if (err.code === "tenant_already_bound") {
       const bound = err.details as AlreadyBound | null;
-      if (bound?.bound_scope === "instance" && typeof bound.offered === "boolean") {
-        return connectedByInstanceText(label || "This workspace or server", bound.offered);
+      if (bound?.bound_scope === "instance") {
+        const what = label || "This workspace or server";
+        // `offered` comes only to an organization; the instance admin's own 409 has it in the table already (C-1216).
+        return typeof bound.offered === "boolean"
+          ? connectedByInstanceText(what, bound.offered)
+          : `${what} is already connected here. Open it under Connected for organizations.`;
       }
     }
     if (err.code === "invalid_request") {

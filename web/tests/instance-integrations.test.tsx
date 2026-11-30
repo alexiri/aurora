@@ -229,6 +229,19 @@ describe("Administration: Connected for organizations", () => {
     noForbiddenWords();
   });
 
+  it("says a team the instance admins already connected is in the table, not another organization's", async () => {
+    admin({
+      "POST /v1/admin/channel-integrations:probe": probeAnswer,
+      "POST /v1/admin/channel-integrations": () =>
+        json(409, { error: { code: "tenant_already_bound", message: "x", details: { bound_scope: "instance" } } }),
+    });
+    await guidedToWho();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText(`${LABEL} is already connected here. Open it under Connected for organizations.`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make it available to every organization" })).not.toBeInTheDocument();
+    noForbiddenWords();
+  });
+
   it("promotes from the Connected by an organization fold, keeping the organization selected", async () => {
     const own = { ...shared({ id: "i5", org_id: "o2", scope: "org", serves: undefined, tenant_label: "team.example.org" }), org: { id: "o2", name: "Physics" }, usage: [] };
     const calls = admin({ "POST /v1/admin/channel-integrations/i5/promote": () => json(200, shared({ id: "i5" })) }, { orgRows: [own] });

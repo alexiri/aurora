@@ -207,7 +207,7 @@ export function TrackerStepper({ owner, connector, onClose }: { owner: Integrati
         ) : step === "who" ? (
           <form className="space-y-3" onSubmit={connect} aria-busy={pending}>
             <WhoUsesChoice value={serving} onChange={(v) => { setServing(v); setWhoError(null); }} error={whoError} />
-            <CreateRefused error={create.error} onPromote={setPromoting} />
+            <CreateRefused error={create.error} label={reached ?? undefined} onPromote={setPromoting} />
             {create.isPending ? (
               <p role="status" className="text-sm text-ink-2">
                 Checking the server… this can take up to 10 seconds.

@@ -74,6 +74,68 @@ it in the same commit. Never skip, loosen or delete a test.
 D-532, D-533; C-1215..C-1222 (reads only).
 
 ## Completion report
-(lane: screens and components changed; how the stepper takes the scope; screenshots of both themes at 390 px for the
-admin table, the Who uses it step, the promote dialog and the organization row; anything in `14 §15` that differs as
-built, amended in place under "As built".)
+Built on `alexiri/p6-ich-3` over `alexiri/p6-ich-1` (c662f4c6), with its follow-up f30a83bb merged in. Scope items 1–6
+are done. P6-ICH-2 is not merged here yet (see *Waiting on P6-ICH-2*).
+
+**How the stepper takes the scope.** `lib/api/channels.ts` has `IntegrationOwner = { kind: "org", orgId } | { kind:
+"instance" }`. `IntegrationStepper`, `TrackerStepper` and `IntegrationDialog` take `owner` instead of `orgId`; the
+create, probe, patch and delete hooks pick the route and the list to refresh from it. For `instance` the steppers add
+the **Who uses it** step (the one-form dialog shows the choice in the form), send `serves` / `org_ids`, offer promote
+on the 409, and their done screens (`ConnectedDone`, `TrackerDone`) leave out the agent picker because `orgId` is
+absent. Nothing was copied.
+
+**Components** (`web/src/components/`):
+- New: `channels/who-uses.tsx` (the choice and its request body), `channels/promote-dialog.tsx` (dialog and the 409
+  notice), `channels/instance-org-row.tsx` (organization row and members' rows), `channels/presence-paused.tsx`,
+  `connectors/instance-integrations.tsx` (table, Connect for organizations, the **Connected by an organization** fold),
+  `connectors/instance-integration-page.tsx` (settings, who uses it, linked people, delete).
+- Moved out of `channels-view.tsx` so both pages share them: `channels/integration-settings.tsx` (shared bot, the
+  auto-link switches, credentials, webhook secret, on/off) and `channels/user-links.tsx` (now with `readOnly`).
+- Shared set: `ui/check-list.tsx`, a searchable multi-select with locked values, taken out of `ProjectPicker`, which
+  now uses it. It is used for projects and for organizations.
+- Changed: `channels/{channels-view, integration-stepper, tracker-stepper, integration-dialog, connected-done,
+  tracker-done, sso-settings, shared, agent-channels-tab, tracker-presence-row, account-channels-view,
+  link-confirm-view, project-picker}`, `connectors/{connectors-admin-view, connector-detail}`,
+  `automations/automations-tab` (the paused chat row; outside the *Owns* list), `org/org-topics` (members' rows);
+  `lib/api/{channels, connectors}.ts`, `lib/chat-platforms.ts` (the words).
+
+**Shapes.** Three that `14 §15` needs were missing from P6-ICH-1's first build; the coordinator had them added (merged,
+f30a83bb): the admin 409's `integration_id` and `tenant_label`, `UserLink.orgs`, and
+`AvailableInstanceIntegration.org_ids`.
+
+**Waiting on P6-ICH-2.** `Presence.served`, `DmDefaultOption.org_id` / `org_name` and the nullable top-level `org_id`
+of the DM-default options are typed by hand in `lib/api/channels.ts` (the coordinator sent their shape). When
+P6-ICH-2 is merged and `schema.d.ts` regenerated, drop those three type additions. Until its API is there, no
+presence reads paused, no choice names its organization, and the link page and the DM-default select get 422
+`integration_not_served` for an instance integration.
+
+**Tests.** New: `web/tests/instance-integrations.test.tsx` (26) and `web/e2e/instance-integrations.spec.ts` (14: seven
+journeys in both themes at 390 px, each with no horizontal scroll, axe clean, and the connect, page, organization and
+paused screens checked for "instance integration", "scope" and "tenant"). Seen failing first: against an empty stub
+for the one new import, 20 of the first 25 unit tests failed; the 5 that passed assert unchanged behaviour. The test of
+the admin's 409 for something already connected at the instance was added later and failed before its fix. The
+Playwright spec was written after the screens. Moved with the change: integration fixtures in `channels`,
+`channels-guided`, `agent-next-steps`, `tests/support/tracker.ts`, `e2e/tracker-pings.spec.ts` and
+`e2e/support/mattermost-flow.ts` gained `scope: "org"`; `connectors-admin` and `e2e/support/mock-api.ts` answer the new
+admin list with nothing. Nothing was skipped or loosened. All edits were made with the file tools.
+
+**Gates** (lane `p6-ich-3`):
+- `scripts/dev/test.sh p6-ich-3 web vitest <40 files>` (every test file that imports the changed screens, plus
+  `design-guards`, `copy-guard`, `altitude-registry`, `arbitrary-values`, `labels`, `bubble-muted-contrast`,
+  `button-link-contrast`, `audit-actions`, `api-error`, `person-name-guard`): 40 files, 602 tests passed.
+- `AURORA_E2E_WEB_PORT=4137 scripts/dev/test.sh p6-ich-3 web playwright e2e/instance-integrations.spec.ts
+  --project=mocked`: 14 passed (last run, with `ICH_SHOTS=docs/tasks/p6-ich-3-shots`).
+- The same with `fix-127-mattermost`, `tracker-pings`, `fix-220-link-agent`, `admin-attention`, `send-as-me`,
+  `ia-navigation`: 149 passed (before the f30a83bb merge); `instance-integrations`, `fix-127-mattermost`,
+  `tracker-pings` after it: 71 passed.
+- `stage4-axe`, `stage4-routes`, `stage2-narrow`, `fix-277-reader`, `fix-301-address-sync` with
+  `--grep "chat|connector|Chat|Connector|channel|Channel|link"`: 77 passed.
+- `scripts/dev/heavy.sh p6-ich-3 pnpm -C web typecheck`: clean. `… pnpm -C web lint`: 0 errors, 7 warnings in files
+  this brief did not add. `bash scripts/guards/run-all.sh`: all passed.
+- Not run: the production web build, the rest of the web unit and Playwright suites, anything against a real API.
+  CI is the full gate; P6-ICH-4 is the end-to-end.
+
+**Screenshots** (390 px, `docs/tasks/p6-ich-3-shots/`, `light-` and `dark-`): `admin-table`, `who-uses`, `promote`,
+`org-row`; also `connection-page`, `who-uses-confirm`, `org-switch-confirm`, `presence-paused`.
+
+**As built.** The differences from `14 §15` are under *As built (P6-ICH-3)* at the end of that section.

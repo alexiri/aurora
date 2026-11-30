@@ -14,8 +14,8 @@ export type ChannelIntegration = S["ChannelIntegration"];
 /** (C-1216) An integration as an instance admin lists it: with its organization and what each organization has on it. */
 export type AdminChannelIntegration = S["AdminChannelIntegration"];
 export type ServesMode = S["ServesMode"];
-// C-1222 and the shapes P6-ICH-3 asked for come with P6-ICH-2 and an update of P6-ICH-1: optional until the generated
-// schema has them.
+// C-1222 comes with P6-ICH-2: `served`, `org_id` / `org_name` and the nullable top-level `org_id` are typed here until
+// the generated schema has them.
 /** `served: false` while the agent's organization doesn't use the integration (`13 §5.14`). */
 export type Presence = S["Presence"] & { served?: boolean };
 export type DmDefaultOption = S["DmDefaultOption"] & { org_id?: string; org_name?: string };
@@ -40,8 +40,7 @@ export type NewIntegration = S["CreateIntegrationRequest"] & { serves?: ServesMo
 export type PresenceOption = S["PresenceOption"];
 export type PresenceMode = S["PresenceMode"];
 export type SpaceBinding = S["SpaceBinding"];
-/** `orgs`: for an instance admin on an instance integration, the served organizations the person is an active member of. */
-export type UserLink = S["UserLink"] & { orgs?: { id: string; name: string }[] };
+export type UserLink = S["UserLink"];
 export type DmDefault = S["DmDefault"];
 export type ReachGrant = S["ReachGrant"];
 export type Listen = S["Listen"];
