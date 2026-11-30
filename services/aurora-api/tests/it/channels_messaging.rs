@@ -23,6 +23,24 @@ struct W {
     member: Uuid,
 }
 
+/// Answers every `space.info` until the test ends.
+fn answer_space_info(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        loop {
+            let _ = sqlx::query(
+                "UPDATE channel_ops SET status='done', completed_at=now(),
+                    result=jsonb_build_object('space', jsonb_build_object(
+                        'ref', payload->>'space_ref', 'kind', 'channel',
+                        'label', payload->>'space_ref', 'member_count', 3))
+                  WHERE kind='space.info' AND status='pending'",
+            )
+            .execute(&pool)
+            .await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+}
+
 fn caps(names: &[&str]) -> Value {
     let mut c = serde_json::Map::new();
     for n in names {
@@ -55,6 +73,8 @@ impl W {
             sqlx::query("INSERT INTO user_links (id, integration_id, platform_user_ref, user_id, method) VALUES ($1,$2,$3,$4,'admin')")
                 .bind(Uuid::now_v7()).bind(integ).bind(r).bind(u).execute(p).await.unwrap();
         }
+        // (P6-CHL-2) The platform knows how big its spaces are: every one a channel of three.
+        answer_space_info(h.pool().clone());
         // The stranger is not a workspace user: linked but without can_use.
         W {
             h,
@@ -182,7 +202,7 @@ impl W {
         let pool = self.h.pool().clone();
         tokio::spawn(async move {
             loop {
-                let _ = sqlx::query("UPDATE channel_ops SET status='failed', error_code='unsupported', completed_at=now() WHERE correlation_id IS NOT NULL AND status='pending'")
+                let _ = sqlx::query("UPDATE channel_ops SET status='failed', error_code='unsupported', completed_at=now() WHERE correlation_id IS NOT NULL AND status='pending' AND kind <> 'space.info'")
                     .execute(&pool).await;
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -199,7 +219,7 @@ impl W {
         let pool = self.h.pool().clone();
         tokio::spawn(async move {
             loop {
-                let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, kind FROM channel_ops WHERE correlation_id IS NOT NULL AND status='pending'")
+                let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, kind FROM channel_ops WHERE correlation_id IS NOT NULL AND status='pending' AND kind <> 'space.info'")
                     .fetch_all(&pool).await.unwrap_or_default();
                 for (id, kind) in rows {
                     let result = match kind.as_str() {
@@ -360,10 +380,10 @@ async fn find_recipient_filters_and_pins() {
             {"ref": "B_X", "display_name": "Robot", "handle": "robot", "is_bot": true}
         ]),
         json!([
-            {"ref": "C_BOUND", "kind": "channel", "label": "ops"},
-            {"ref": "C_GRANTED", "kind": "channel", "label": "dev"},
-            {"ref": "C_PENDING", "kind": "channel", "label": "secret"},
-            {"ref": "C_OTHER", "kind": "channel", "label": "random"}
+            {"ref": "C_BOUND", "kind": "channel", "label": "ops", "member_count": 3},
+            {"ref": "C_GRANTED", "kind": "channel", "label": "dev", "member_count": 3},
+            {"ref": "C_PENDING", "kind": "channel", "label": "secret", "member_count": 3},
+            {"ref": "C_OTHER", "kind": "channel", "label": "random", "member_count": 3}
         ]),
         json!([]),
     );
@@ -933,7 +953,7 @@ async fn a_user_and_a_space_with_the_same_name_are_ambiguous() {
     w.bind_space("C_OPS").await;
     let r = w.responder(
         json!([{"ref": "U_OPS", "display_name": "Ops Person", "handle": "ops"}]),
-        json!([{"ref": "C_OPS", "kind": "channel", "label": "ops"}]),
+        json!([{"ref": "C_OPS", "kind": "channel", "label": "ops", "member_count": 3}]),
         json!([]),
     );
     let v = w
@@ -974,7 +994,7 @@ async fn read_conversation_takes_an_exact_space_name_unpinned() {
     w.bind_space("C_OPS").await;
     let r = w.responder(
         json!([]),
-        json!([{"ref": "C_OPS", "kind": "channel", "label": "ops"}]),
+        json!([{"ref": "C_OPS", "kind": "channel", "label": "ops", "member_count": 3}]),
         json!([{
             "message_ref": "m1", "at": "2026-11-07T10:00:00Z",
             "author": {"ref": "U1", "kind": "person", "display_name": "Eve"}, "text": "hi"

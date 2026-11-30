@@ -21,6 +21,8 @@
 //!   `space_ref` (the neutral result has only the message and thread refs).
 
 use super::inbox::send::{self, Ctx, Post};
+use super::space_facts;
+use super::space_rules::{self, Closed, Levels, SpaceFacts};
 use crate::app::AppState;
 use crate::domains::action_approvals::handlers::{
     ActionContext, ActionError, ActionHandler, ActionOutcome,
@@ -38,13 +40,15 @@ use aurora_db::repo::{
 };
 use aurora_db::{DbError, authz};
 use aurora_protocol::connector::{
-    HistoryReadOp, HistoryResult, MessageDeleteOp, MessageUpdateOp, OutFile, Sender, SpacesListOp,
-    SpacesResult, Target, UserLookupOp, UsersResult,
+    HistoryReadOp, HistoryResult, MessageDeleteOp, MessageUpdateOp, OutFile, Sender, Space,
+    SpacesListOp, SpacesResult, Target, UserLookupOp, UsersResult,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+use std::collections::BTreeSet;
+use std::time::Instant;
 use uuid::Uuid;
 
 /// Longest model text (raw characters) of one message; the platform limit may lower it.
@@ -405,6 +409,96 @@ pub async fn reachable(
     }
 }
 
+// ------------------------------------------------------------- closed spaces
+
+/// (C-1227) The tool error of a space the rules close for the agent.
+fn space_closed(label: &str, closed: Closed) -> Fail {
+    Fail::Coded(
+        "space_closed",
+        format!(
+            "Aurora does not post in ~{}: {}.",
+            sanitize::label(label),
+            closed.words()
+        ),
+    )
+}
+
+/// `space_open` for the agent (13 §5.15): on the count `listed` carries, else the one the core
+/// holds or `space.info` answers; one that cannot be had closes the space. No transaction may be
+/// open: this can wait for the platform.
+async fn closed_for(
+    s: &AppState,
+    agent: &AgentRow,
+    ctx: &Ctx,
+    space_ref: &str,
+    listed: Option<&Space>,
+) -> Result<Option<Closed>, Fail> {
+    let open_spaces = ctx.open_spaces();
+    let facts = match listed {
+        Some(space) if space.member_count.is_some() => SpaceFacts::of(space, open_spaces),
+        _ => {
+            let (mut facts, _) = space_facts::known(s, ctx.id(), space_ref, open_spaces).await?;
+            if let Some(space) = listed {
+                facts.kind = space.kind.clone();
+            }
+            facts
+        }
+    };
+    Ok(space_rules::space_open(
+        &s.pool,
+        s.ops().channels.max_members,
+        Levels::for_agent(agent),
+        &ctx.integ,
+        &facts,
+    )
+    .await?)
+}
+
+/// `Err(space_closed)` when the space is closed for the agent. No transaction of the caller's
+/// may hold anything the connector's answer needs.
+pub(crate) async fn require_open(
+    s: &AppState,
+    agent: &AgentRow,
+    platform: &Platform,
+    space_ref: &str,
+    label: &str,
+) -> Result<(), Fail> {
+    match closed_for(s, agent, &platform.ctx, space_ref, None).await? {
+        Some(closed) => Err(space_closed(label, closed)),
+        None => Ok(()),
+    }
+}
+
+/// What a post to `r` may do, decided before anything is held or queued (SEC-184 (4)).
+/// `Ok(Some(link))`: it is the turn's own thread, which is not asked about (the turn was
+/// accepted while the space was open). `Ok(None)`: a person, or a space the agent reaches that
+/// is open for it. A space it cannot reach is refused with `unreachable` (so nothing is asked
+/// about it), a closed one with `space_closed`. No transaction may be open.
+pub(crate) async fn outbound_gate(
+    s: &AppState,
+    agent: &AgentRow,
+    w: &Where,
+    r: &Recipient,
+    unreachable: fn(&Recipient, &Platform) -> String,
+) -> Result<Option<thread_links::ThreadLinkRow>, Fail> {
+    if r.kind != RKind::Space {
+        return Ok(None);
+    }
+    let mut conn = s.pool.acquire().await?;
+    let platform = load_platform(&mut conn, r.integration_id, agent.id).await?;
+    if let Some(link) = own_thread(&mut conn, w, r).await? {
+        return Ok(Some(link));
+    }
+    if !reachable(&mut conn, agent, r).await? {
+        return denied(unreachable(r, &platform));
+    }
+    drop(conn);
+    match closed_for(s, agent, &platform.ctx, &r.reference, None).await? {
+        Some(closed) => Err(space_closed(&r.label, closed)),
+        None => Ok(None),
+    }
+}
+
 /// The current thread link when `r` is its space (the own thread: always allowed).
 pub(crate) async fn own_thread(
     conn: &mut PgConnection,
@@ -574,6 +668,7 @@ pub async fn find_recipient(
     drop(conn);
     let found: Vec<Found> = lookup_and_pin(s, agent, w, &p, &query)
         .await?
+        .found
         .into_iter()
         .map(|c| c.found)
         .collect();
@@ -603,15 +698,23 @@ impl Candidate {
     }
 }
 
-/// Correlated `user.lookup` + `spaces.list` for `query`; the reachable hits are pinned as
-/// anchors of this conversation. No transaction is open during the platform wait.
+/// What a search found: the pinned candidates, and the spaces the agent reaches that are
+/// closed for it (never candidates; kept to say why when one is named exactly).
+struct Lookup {
+    found: Vec<Candidate>,
+    closed: Vec<(String, Closed)>,
+}
+
+/// Correlated `user.lookup` + `spaces.list` for `query`; the reachable hits that are open for
+/// the agent are pinned as anchors of this conversation. No transaction is open during the
+/// platform wait.
 async fn lookup_and_pin(
     s: &AppState,
     agent: &AgentRow,
     w: &Where,
     p: &Platform,
     query: &str,
-) -> Result<Vec<Candidate>, Fail> {
+) -> Result<Lookup, Fail> {
     let query = query.to_owned();
     let integ = p.ctx.id();
     let presence_id = (p.presence.mode != "shared").then_some(p.presence.id);
@@ -649,6 +752,33 @@ async fn lookup_and_pin(
         return denied("The platform could not be searched right now; try again later.");
     }
 
+    // (13 §5.15) A space closed for the agent is never a candidate. Decided before the
+    // transaction: a count the listing lacks is asked for.
+    let spaces: Vec<Space> = spaces.map(|r| r.spaces).unwrap_or_default();
+    let mut open = BTreeSet::new();
+    let mut closed = Vec::new();
+    for sp in &spaces {
+        s.channel_space_counts.put(integ, sp, Instant::now());
+        let r = Recipient {
+            integration_id: integ,
+            kind: RKind::Space,
+            reference: sp.reference.clone(),
+            label: sanitize::label(&sp.label),
+        };
+        let mut conn = s.pool.acquire().await?;
+        let may_reach = reachable(&mut conn, agent, &r).await?;
+        drop(conn);
+        if !may_reach {
+            continue;
+        }
+        match closed_for(s, agent, &p.ctx, &sp.reference, Some(sp)).await? {
+            Some(why) => closed.push((r.label, why)),
+            None => {
+                open.insert(sp.reference.clone());
+            }
+        }
+    }
+
     let mut tx = s.pool.begin().await?;
     let mut pinned = anchors::list_for_conversation(&mut *tx, w.conversation_id).await?;
     let mut found = Vec::new();
@@ -674,7 +804,8 @@ async fn lookup_and_pin(
             Some(u.handle),
         ));
     }
-    for sp in spaces.map(|r| r.spaces).unwrap_or_default() {
+    // Only the spaces just found open.
+    for sp in spaces.into_iter().filter(|sp| open.contains(&sp.reference)) {
         candidates.push((
             Recipient {
                 integration_id: integ,
@@ -743,7 +874,7 @@ async fn lookup_and_pin(
         });
     }
     tx.commit().await?;
-    Ok(found)
+    Ok(Lookup { found, closed })
 }
 
 /// How a recipient the model named is turned into something `resolve_to` accepts, before any
@@ -786,16 +917,29 @@ pub(crate) async fn resolve_recipient(
     if key.is_empty() {
         return nobody();
     }
-    let mut cands = lookup_and_pin(s, agent, w, &p, &key).await?;
+    let Lookup {
+        found: mut cands,
+        closed,
+    } = lookup_and_pin(s, agent, w, &p, &key).await?;
     if purpose == For::Read {
         cands.retain(|c| c.found.kind == "space");
     }
+    let mut exact = cands.iter().filter(|c| c.is_exact(&key));
+    match (exact.next(), exact.next()) {
+        (Some(one), None) => return Ok(one.found.alias.clone()),
+        // (C-1227) A space named exactly that is closed for the agent: say why.
+        (None, _) => {
+            if let Some((label, why)) = closed
+                .into_iter()
+                .find(|(label, _)| anchors::normalize(label) == key)
+            {
+                return Err(space_closed(&label, why));
+            }
+        }
+        (Some(_), Some(_)) => {}
+    }
     if cands.is_empty() {
         return nobody();
-    }
-    let mut exact = cands.iter().filter(|c| c.is_exact(&key));
-    if let (Some(one), None) = (exact.next(), exact.next()) {
-        return Ok(one.found.alias.clone());
     }
     let list: Vec<String> = cands
         .iter()
@@ -850,6 +994,14 @@ pub struct SendArgs<'a> {
     pub call_id: &'a str,
 }
 
+fn cannot_reach(r: &Recipient, platform: &Platform) -> String {
+    format!(
+        "You cannot reach {} on {}: nobody has allowed it.",
+        r.label,
+        platform.connector()
+    )
+}
+
 /// `send_message` (own thread allowed; otherwise `proactive_messaging` decides).
 pub async fn send_message(
     s: &AppState,
@@ -863,10 +1015,19 @@ pub async fn send_message(
     if a.to.trim().eq_ignore_ascii_case("me") {
         return send_to_me(s, &agent, w, a).await;
     }
-    // Before any transaction: an exact handle is looked up on the platform (correlated wait).
+    // Before any transaction: an exact handle is looked up on the platform (correlated wait),
+    // and the space is asked about (13 §5.15) before anything can be held or posted.
     let to = resolve_recipient(s, &agent, w, a.to, a.platform, For::Send).await?;
+    let mut conn = s.pool.acquire().await?;
+    let target = resolve_to(&mut conn, w, &to).await?;
+    drop(conn);
+    let own = outbound_gate(s, &agent, w, &target, cannot_reach).await?;
     let mut tx = s.pool.begin().await?;
     let r = resolve_to(&mut tx, w, &to).await?;
+    // `here` follows the conversation's newest thread: what was asked about is what is sent to.
+    if r.id() != target.id() {
+        return denied("The conversation moved to another thread; try again.");
+    }
     let recipient = recipient_json(&mut tx, w, &to, &r).await?;
     let platform = load_platform(&mut tx, r.integration_id, agent_id).await?;
     if let Some(name) = a.platform
@@ -881,7 +1042,8 @@ pub async fn send_message(
         return invalid(m);
     }
     let files = out_files(&mut tx, s, w.conversation_id, a.files).await?;
-    if let Some(link) = own_thread(&mut tx, w, &r).await? {
+    // The own thread is the gate's word: no other one skips the question it asked.
+    if let Some(link) = own {
         let op = post_message(
             &mut tx,
             &agent,
@@ -898,11 +1060,7 @@ pub async fn send_message(
         return Ok(json!({"status": "sent", "message_id": op, "recipient": recipient}));
     }
     if !reachable(&mut tx, &agent, &r).await? {
-        return denied(format!(
-            "You cannot reach {} on {}: nobody has allowed it.",
-            r.label,
-            platform.connector()
-        ));
+        return denied(cannot_reach(&r, &platform));
     }
     match agent.proactive_messaging.as_str() {
         "off" => {
@@ -1099,6 +1257,8 @@ pub async fn read_conversation(
     };
     let target = target.as_deref();
     let mut conn = s.pool.acquire().await?;
+    // A space that is not the turn's own thread: asked about before it is read (13 §5.15).
+    let mut asked = None;
     let (integration, space_ref, thread_ref) = match target {
         None => {
             let Some(l) = current_link(&mut conn, w).await? else {
@@ -1117,6 +1277,7 @@ pub async fn read_conversation(
                 .await?
                 .is_some_and(|b| b.agent_id == agent.id)
             {
+                asked = Some(r.label);
                 (r.integration_id, r.reference, String::new())
             } else {
                 return denied("You can only read this thread or a space bound to you.");
@@ -1127,6 +1288,11 @@ pub async fn read_conversation(
     drop(conn);
     if !platform.ctx.caps.has(&Capability::History) {
         return denied("This platform does not let you read conversation history.");
+    }
+    if let Some(label) = asked
+        && let Some(closed) = closed_for(s, agent, &platform.ctx, &space_ref, None).await?
+    {
+        return Err(space_closed(&label, closed));
     }
     let op = NewOp {
         kind: "history.read".to_owned(),
@@ -1392,13 +1558,14 @@ impl ActionHandler for SendMessage {
             tracing::error!(error = %e, "send_message payload unreadable");
             ActionError("Internal error.".into())
         })?;
-        run_frozen(tx, &p, ctx.approval.id)
+        run_frozen(ctx.state, tx, &p, ctx.approval.id)
             .await
             .map_err(action_error)
     }
 }
 
 async fn run_frozen(
+    s: &AppState,
     tx: &mut PgConnection,
     p: &Frozen,
     approval: Uuid,
@@ -1423,6 +1590,11 @@ async fn run_frozen(
             "{} can no longer be reached by this agent.",
             sanitize::label(&r.label)
         ));
+    }
+    // (SEC-184 (4)) Approving does not open a space that has closed since: a held send is
+    // never to the turn's own thread.
+    if kind == RKind::Space {
+        require_open(s, &agent, &platform, &r.reference, &r.label).await?;
     }
     post_message(
         tx,

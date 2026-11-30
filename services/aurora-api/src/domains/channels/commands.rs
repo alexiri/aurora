@@ -5,8 +5,10 @@
 
 use super::inbox::send::{self, Ctx};
 use super::inbox::{
-    Retry, approval_code_matches, approval_code_prefix, choice_text, ignored, outcome, spans_orgs,
+    Retry, approval_code_matches, approval_code_prefix, choice_text, ignored, outcome,
+    space_closed, spans_orgs,
 };
+use super::space_rules::Levels;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::inbox::InboxError;
@@ -41,6 +43,10 @@ pub async fn handle(
     ctx: &Ctx,
     c: CommandInvoked,
 ) -> Result<Value, InboxError> {
+    // (13 §5.15) Typed in a closed space: no reply and no effect, whatever the command is.
+    if let Some(out) = space_closed(state, ctx, Levels::before_agent(&ctx.integ), &c.space).await? {
+        return Ok(out);
+    }
     let all = channel_presences::active_with_agents(&state.pool, ctx.id())
         .await
         .retry()?;
@@ -319,6 +325,20 @@ impl Cmd<'_> {
                 .await?;
             return Ok(outcome("bind_not_found"));
         };
+        // (13 §5.15) A space the agent's rules close is not bound, and nothing says so.
+        if let Some(agent) = aurora_db::repo::agents::get(pool, p.agent_id)
+            .await
+            .retry()?
+            && let Some(out) = space_closed(
+                self.state,
+                self.ctx,
+                Levels::for_agent(&agent),
+                &self.c.space,
+            )
+            .await?
+        {
+            return Ok(out);
+        }
         // The binding, the one it replaces and their audit rows are one transaction.
         let event = AuditEvent::new(
             AuditActor::system(self.ctx.integ.connector_id.clone()).with_source("channel"),

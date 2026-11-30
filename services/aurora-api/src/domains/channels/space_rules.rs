@@ -60,6 +60,22 @@ pub struct Closed {
     pub member_count: Option<u32>,
 }
 
+impl Closed {
+    /// The reason in words, as the agent and the person binding a space read it (C-1227).
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self.reason {
+            ClosedReason::Denied => "it is on a deny list".to_owned(),
+            ClosedReason::NotAllowed => "it is not on the allow list".to_owned(),
+            ClosedReason::TooManyMembers => match self.limit {
+                Some(limit) => format!("it has more than {limit} members"),
+                None => "it has too many members".to_owned(),
+            },
+            ClosedReason::MemberCountUnknown => "its member count could not be read".to_owned(),
+        }
+    }
+}
+
 /// The member limit in force and the level that sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct EffectiveLimit {

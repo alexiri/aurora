@@ -1,19 +1,20 @@
 //! The inbox's other event kinds (docs/13 §5.1 "Other events", §5.3, §5.7).
 
-use super::{Retry, ignored, outcome, send};
+use super::{Retry, ignored, outcome, send, space_closed};
 use crate::app::AppState;
 use crate::domains::channels::card_requests::{BindingChoose, card_requests};
-use crate::domains::channels::commands;
+use crate::domains::channels::space_rules::Levels;
+use crate::domains::channels::{commands, space_facts};
 use crate::domains::connectors::inbox::InboxError;
 use aurora_core::sanitize;
 use aurora_db::authz;
 use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_presences::{self as presences};
 use aurora_db::repo::{
-    channel_integrations as integrations, connectors, memory, reach_grants, space_bindings,
+    agents, channel_integrations as integrations, connectors, memory, reach_grants, space_bindings,
     user_links,
 };
-use aurora_protocol::connector::{BotMembership, PresenceRemoved, Sender};
+use aurora_protocol::connector::{BotMembership, CommandInvoked, PresenceRemoved, Sender};
 use serde_json::{Value, json};
 
 pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, InboxError> {
@@ -38,10 +39,12 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     match row.kind.as_str() {
         "bot.added" => {
             let p: BotMembership = serde_json::from_value(row.payload.clone()).map_err(bad)?;
+            space_facts::observe(state, iid, &p.space).await.retry()?;
             bot_added(state, row, &ctx, p).await
         }
         "bot.removed" => {
             let p: BotMembership = serde_json::from_value(row.payload.clone()).map_err(bad)?;
+            space_facts::observe(state, iid, &p.space).await.retry()?;
             bot_removed(state, &ctx, p).await
         }
         "presence.removed" => {
@@ -49,7 +52,8 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             presence_removed(state, &ctx, p).await
         }
         "command.invoked" => {
-            let p = serde_json::from_value(row.payload.clone()).map_err(bad)?;
+            let p: CommandInvoked = serde_json::from_value(row.payload.clone()).map_err(bad)?;
+            space_facts::observe(state, iid, &p.space).await.retry()?;
             commands::handle(state, row, &ctx, p).await
         }
         // Recorded in the inbox row; no behaviour in phase 0.
@@ -70,6 +74,10 @@ async fn bot_added(
     }
     if p.space.kind.as_str() == "dm" {
         return Ok(ignored("dm"));
+    }
+    // (13 §5.15) Added to a closed space: nothing is sent and no binding is offered.
+    if let Some(out) = space_closed(state, ctx, Levels::before_agent(&ctx.integ), &p.space).await? {
+        return Ok(out);
     }
     let sender = Sender::shared();
     let mut conn = pool.acquire().await.retry()?;
@@ -106,6 +114,11 @@ async fn bot_added(
                 && authz::can_own(pool, l.user_id, pa.workspace_id)
                     .await
                     .retry()?
+                // (13 §5.15) Only agents the space is open for.
+                && let Some(agent) = agents::get(pool, pa.agent_id).await.retry()?
+                && space_closed(state, ctx, Levels::for_agent(&agent), &p.space)
+                    .await?
+                    .is_none()
             {
                 allowed.push(pa.agent_id);
             }

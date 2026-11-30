@@ -788,6 +788,112 @@ async fn the_owners_own_direct_conversation_and_own_thread_reach_the_approval_st
     assert_eq!(payload["owner_id"], json!(w.owner));
 }
 
+/// (P6-CHL-2, 13 §5.15, SEC-184 (4)) `send_as_me` to a space closed for the agent is refused
+/// before any approval; into the turn's own thread it is as before; a post held while the space
+/// was open is not sent once it has closed.
+#[tokio::test]
+async fn send_as_me_posts_nothing_in_a_closed_space() {
+    let w = W::new().await;
+    w.ready().await;
+    sqlx::query("INSERT INTO space_bindings (id, integration_id, space_ref, space_label, agent_id) VALUES ($1,$2,'C_NEWS','news',$3)")
+        .bind(Uuid::now_v7())
+        .bind(w.integ)
+        .bind(w.agent)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let news = format!("{}:space:C_NEWS", w.integ);
+    let propose = |to: String| {
+        let w = &w;
+        async move {
+            let r = registry()
+                .call(
+                    &w.ctx(w.agent, w.conv, Some(w.turn), &Uuid::now_v7().to_string()),
+                    "send_as_me",
+                    json!({"to": to, "text": "as you"}),
+                    Duration::from_secs(30),
+                )
+                .await;
+            serde_json::to_value(&r).unwrap()
+        }
+    };
+    // The count is not known (nobody answers `space.info` here), so it is closed.
+    let v = propose(news.clone()).await;
+    assert_eq!(v["error"]["code"], "space_closed", "{v}");
+    assert_eq!(
+        v["error"]["message"],
+        "Aurora does not post in ~C_NEWS: its member count could not be read.",
+        "{v}"
+    );
+    assert_eq!(w.approvals().await, 0);
+
+    // Open (the platform says how many are in it): held as before. It closes before the
+    // owner decides: approved, and nothing is posted.
+    let answer = async {
+        loop {
+            for op in w.claim().await {
+                if op["kind"] == "space.info" {
+                    w.report(
+                        &op,
+                        true,
+                        json!({"space": {"ref": "C_NEWS", "kind": "channel", "label": "news",
+                                         "member_count": 4}}),
+                        "",
+                    )
+                    .await;
+                }
+            }
+        }
+    };
+    let v = tokio::select! {
+        v = propose(news.clone()) => v,
+        () = answer => unreachable!(),
+    };
+    assert_eq!(
+        v["content"][0]["value"]["status"], "pending_approval",
+        "{v}"
+    );
+    let approval: Uuid = v["content"][0]["value"]["approval_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    for space in ["C_NEWS", "CHAN"] {
+        sqlx::query(
+            "INSERT INTO channel_space_rules (id, level, integration_id, space_ref, space_label,
+                 space_kind, effect)
+             VALUES ($1, 'instance', $2, $3, $3, 'channel', 'deny')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(w.integ)
+        .bind(space)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    }
+    let (s, v) = w.decide(approval, &w.owner_cookie, "approve").await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["status"], "failed", "{v}");
+    assert_eq!(w.posts().await, 0);
+
+    // The turn's own thread is not asked about, closed channel or not.
+    let (conv, _, turn) = w
+        .thread("group", "CHAN", "T9", w.owner, json!({"kind": "thread"}))
+        .await;
+    let v = w
+        .send_as_me_at(w.agent, conv, Some(turn), "in my own thread")
+        .await;
+    let own: Uuid = v["content"][0]["value"]["approval_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{v}"))
+        .parse()
+        .unwrap();
+    let (s, v) = w.decide(own, &w.owner_cookie, "approve").await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["status"], "executed", "{v}");
+    assert_eq!(w.posts().await, 1);
+}
+
 #[tokio::test]
 async fn nobody_else_and_no_other_door_can_start_a_send() {
     let w = W::new().await;

@@ -98,6 +98,9 @@ pub struct AppState {
     /// (P6-CHL-1, C-1224) Recent membership answers behind private channels' labels in rule
     /// lists.
     pub channel_labels: Arc<crate::domains::channels::label_membership::LabelMembership>,
+    /// (P6-CHL-2, C-1226) Member counts of chat spaces seen lately, for bindings and outbound
+    /// messages.
+    pub channel_space_counts: Arc<crate::domains::channels::space_facts::SpaceCounts>,
     /// (phase 4, P4-GSL; P5-SKLIB-1) git skill library: the browse cache and the refresh owner.
     pub library: Arc<crate::domains::skill_libraries::LibraryEnv>,
     /// (phase 5, P5-UX-14, C-943) The checks of Test only the gateway can make (a database login, a token
@@ -263,6 +266,7 @@ impl AppState {
             connect,
             card_requests,
             channel_labels: Arc::default(),
+            channel_space_counts: Arc::default(),
             library,
             account_gateway,
             settings: Arc::new(domains::settings::handle::SettingsHandle::new(None)),

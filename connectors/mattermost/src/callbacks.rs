@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::connector::Shared;
-use crate::events::space;
 use crate::integ::Integ;
 use crate::render::verify;
 

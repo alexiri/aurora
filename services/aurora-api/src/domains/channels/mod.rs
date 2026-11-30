@@ -34,6 +34,7 @@ mod reach;
 mod reach_notify;
 mod routes;
 pub(crate) mod sign_in_link;
+pub mod space_facts;
 pub(crate) mod space_rule_routes;
 pub mod space_rules;
 

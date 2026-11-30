@@ -120,6 +120,7 @@ mod tests {
                 reference: "p".into(),
                 kind: SpaceKind::Channel,
                 label: "g/p".into(),
+                member_count: None,
             },
             thread_ref: "g/p#1".into(),
             item: Item {

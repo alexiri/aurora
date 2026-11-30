@@ -127,6 +127,19 @@ integration config.
 - A WebSocket authentication reply without an error code is a platform fault, not
   a revoked token (`presence.removed` follows an explicit 401 only); a reaction in
   another team's channel is ignored like a post is.
+- (phase 6, P6-CHANLIST, C-1226) **Member counts** (`13 §5.15`). Every event's `space` of a
+  channel that is not a DM (`message.posted`, `command.invoked` from a post or `/aurora`,
+  `bot.added`; `bot.removed` carries none), every `spaces.list` item and the `space.info` answer
+  carry `member_count`: what `GET /api/v4/channels/{id}/stats?exclude_files_count=true` answers
+  as `member_count`, which is every member of the channel, bots included. It is read with the
+  shared bot's token (the admin token for a channel only a dedicated bot is in) and cached per
+  channel for 5 minutes, so a channel that grows past a limit is reported as grown within that
+  time. A failed or unreadable answer leaves the count out (the core then treats the channel as
+  closed), is remembered for 30 s, and is logged at `warn` at most once per channel per
+  5 minutes. `spaces.list` fills counts from the cache and reads at most 50 uncached ones per
+  call (8 at a time).
+- A `channel_converted` or `channel_updated` socket event forgets the cached channel, so a
+  channel made private is reported as private by the next event.
 - Events mapped:
 
 | Mattermost | Neutral event | Notes |
@@ -295,8 +308,9 @@ integration config.
   command token matches** the request's token among those serving the request's
   team (never "the first integration in the team"); an unknown team, an
   unknown token and a wrong token are all refused 403 alike. Emit
-  `command.invoked` with `name` = first word and `args`; respond with an
-  ephemeral "working…" acknowledgement; replies come as ops. A team has one
+  `command.invoked` with `name` = first word and `args`; respond `200 {}`, which
+  shows nothing (phase 6, C-1227: only the core knows whether the channel is
+  closed, where nothing at all may be said); replies come as ops. A team has one
   command per trigger, so when several integrations serve a team the one with
   the smallest id keeps `/aurora` and the others register `/aurora-<id suffix>`.
 - In DMs `!<command> args` and in channels `@bot <command> args` (for
@@ -312,7 +326,8 @@ integration config.
 | `reaction.add` / `remove` | `POST /api/v4/reactions` / `DELETE /api/v4/users/{bot}/posts/{post}/reactions/{emoji}` |
 | `file.fetch` | `GET /api/v4/files/{id}` (streamed, size-capped) → `PUT /v1/connector/files/{op_id}` |
 | `user.lookup` | `GET /api/v4/users/{id}` or `POST /api/v4/users/search` (team-scoped) |
-| `spaces.list` / `space.members` | `GET /api/v4/users/{bot}/teams/{team}/channels`, `POST /api/v4/channels/search` / `GET /api/v4/channels/{id}/members` |
+| `spaces.list` / `space.members` | `GET /api/v4/users/{bot}/teams/{team}/channels`, `POST /api/v4/channels/search` / `GET /api/v4/channels/{id}/members`; `spaces.list` items carry `member_count` (§Transport *Member counts*) |
+| `space.info` (phase 6, C-1226) | `GET /api/v4/channels/{id}` (read each time: the kind may have changed), `GET /api/v4/channels/{id}/members/{bot}` for the shared bot and then the dedicated ones, and `…/stats`. `not_found` for a deleted channel, another team's channel, or one none of the integration's bots is in |
 | `history.read` | `GET /api/v4/posts/{root}/thread` or `GET /api/v4/channels/{id}/posts`. (phase 6, P6-PINGS, D-519(e), C-1181; P6-PING-1) `after`: only the thread's posts with `create_at` after that post's (ties broken by id), at most the newest `limit` of them, returned oldest first; an `after` that is gone answers the newest `limit` |
 | `presence.provision` (admin) | `POST /api/v4/bots` (`username = <handle>` or `<handle>-agent` on collision), add to team, `POST /api/v4/users/{id}/tokens`, set image from `avatar_url` |
 | `presence.deprovision` | revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |

@@ -19,8 +19,10 @@ pub(crate) mod speaker;
 pub(crate) mod tagged;
 
 use crate::app::AppState;
+use crate::domains::channels::space_rules::{self, Levels, SpaceFacts};
 use crate::domains::connectors::inbox::{InboxError, InboxHandler};
 use aurora_db::repo::channel_inbox::InboxRow;
+use aurora_protocol::connector::Space;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -91,4 +93,30 @@ pub(crate) fn outcome(result: &str) -> Value {
 
 pub(crate) fn ignored(reason: &str) -> Value {
     json!({"result": "ignored", "reason": reason})
+}
+
+/// (docs/13 §5.15, SEC-184 (1)) The outcome that ends an event whose space is closed under
+/// `levels`, decided on what the event itself says about the space; `None`: open. A rule that
+/// cannot be read retries the event, never opens the space. Nothing may be posted, reacted,
+/// linked, granted or notified before this has answered.
+pub(crate) async fn space_closed(
+    state: &AppState,
+    ctx: &send::Ctx,
+    levels: Levels,
+    space: &Space,
+) -> Result<Option<Value>, InboxError> {
+    let closed = space_rules::space_open(
+        &state.pool,
+        state.ops().channels.max_members,
+        levels,
+        &ctx.integ,
+        &SpaceFacts::of(space, ctx.open_spaces()),
+    )
+    .await
+    .retry()?;
+    Ok(closed.map(|c| {
+        let mut out = ignored("space_closed");
+        out["closed"] = json!(c);
+        out
+    }))
 }
