@@ -169,7 +169,7 @@ async fn commands(
     let payload = CommandInvoked {
         name,
         args,
-        space: space(&channel),
+        space: integ.space_of(&channel).await,
         thread_ref: None,
         user_ref: get("user_id").to_owned(),
         response_ref: None,
@@ -185,7 +185,9 @@ async fn commands(
         integ.emit(id, EventKind::CommandInvoked, &payload),
     )
     .await;
-    Json(json!({"response_type": "ephemeral", "text": "Working…"})).into_response()
+    // (C-1227) An empty answer: only the core knows whether the channel is closed, where
+    // nothing at all may be said. Replies come as operations.
+    Json(json!({})).into_response()
 }
 
 async fn ready(State(shared): State<Arc<Shared>>) -> Response {
@@ -393,6 +395,10 @@ mod tests {
     }
 
     async fn post_form(w: &World, form: &[(&str, &str)]) -> StatusCode {
+        post_form_full(w, form).await.0
+    }
+
+    async fn post_form_full(w: &World, form: &[(&str, &str)]) -> (StatusCode, String) {
         let body = form
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -402,7 +408,13 @@ mod tests {
             .header("content-type", "application/x-www-form-urlencoded")
             .body(Body::from(body))
             .unwrap();
-        w.router.clone().oneshot(req).await.unwrap().status()
+        let res = w.router.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
     }
 
     /// The events the core was handed: `(integration id, kind)`.
@@ -505,7 +517,11 @@ mod tests {
         }
         assert!(emitted(&w).await.is_empty());
         // Two integrations serve team1: each one's token reaches that integration only.
-        assert_eq!(post_form(&w, &cmd("team1", "tok-b")).await, StatusCode::OK);
+        // (C-1227) The answer says nothing: the channel may be closed, which only the core knows.
+        assert_eq!(
+            post_form_full(&w, &cmd("team1", "tok-b")).await,
+            (StatusCode::OK, "{}".to_owned())
+        );
         assert_eq!(
             emitted(&w).await,
             vec![(w.b.to_string(), "command.invoked".to_owned())]

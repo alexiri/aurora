@@ -1,11 +1,13 @@
 //! Outbound operations (docs/20 §Operations).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use aurora_channels::{Capability, CapabilitySet, Content, FallbackContext, render_card};
 use aurora_connector_sdk::{ClientError, CoreClient};
 use aurora_protocol::common::Validate;
 use aurora_protocol::connector::*;
+use futures::StreamExt;
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -21,6 +23,10 @@ pub const MESSAGE_MAX_CHARS: usize = 16_383;
 pub const MAX_FILES: usize = 10;
 /// Posts searched for the op marker when `maybe_sent`.
 const MARKER_SEARCH: &str = "50";
+/// Most channels of one `spaces.list` whose uncached member count is read, and how many at once
+/// (docs/20 §Member counts).
+const LIST_COUNT_FETCHES: usize = 50;
+const LIST_COUNTS_IN_FLIGHT: usize = 8;
 
 fn err(code: ErrorCode, msg: impl Into<String>) -> OpError {
     OpError::new(code, msg)
@@ -677,7 +683,7 @@ async fn user_lookup(integ: &Arc<Integ>, l: UserLookupOp) -> R<Value> {
     Ok(json!({"users": users}))
 }
 
-async fn spaces_list(integ: &Arc<Integ>, l: SpacesListOp) -> R<Value> {
+pub(crate) async fn spaces_list(integ: &Arc<Integ>, l: SpacesListOp) -> R<Value> {
     let d = integ.snapshot();
     let v = integ
         .mm
@@ -688,8 +694,8 @@ async fn spaces_list(integ: &Arc<Integ>, l: SpacesListOp) -> R<Value> {
         .await?;
     let channels: Vec<MmChannel> = serde_json::from_value(v).map_err(bad_shape)?;
     let q = l.query.as_ref().map(|q| q.to_lowercase());
-    let spaces: Vec<Space> = channels
-        .iter()
+    let listed: Vec<MmChannel> = channels
+        .into_iter()
         .filter(|c| matches!(c.kind.as_str(), "O" | "P"))
         .filter(|c| {
             q.as_ref().is_none_or(|q| {
@@ -697,9 +703,53 @@ async fn spaces_list(integ: &Arc<Integ>, l: SpacesListOp) -> R<Value> {
             })
         })
         .take(l.limit as usize)
-        .map(crate::events::space)
         .collect();
+    // Counts from the cache; only the first few channels without one are asked about here (the
+    // core asks `space.info` for any other it needs).
+    let ask: HashSet<String> = listed
+        .iter()
+        .filter(|c| integ.cached_member_count(&c.id).is_none())
+        .take(LIST_COUNT_FETCHES)
+        .map(|c| c.id.clone())
+        .collect();
+    let spaces: Vec<Space> = futures::stream::iter(listed)
+        .map(|c| listed_space(integ.clone(), ask.contains(&c.id), c))
+        .buffered(LIST_COUNTS_IN_FLIGHT)
+        .collect()
+        .await;
     Ok(json!({"spaces": spaces}))
+}
+
+/// One `spaces.list` item: its count read when `fetch`, else whatever the cache holds.
+async fn listed_space(integ: Arc<Integ>, fetch: bool, c: MmChannel) -> Space {
+    if fetch {
+        return integ.space_of(&c).await;
+    }
+    let mut s = crate::events::space(&c);
+    s.member_count = integ.cached_member_count(&c.id).flatten();
+    s
+}
+
+/// (C-1226) One channel with its member count: a channel of this integration's team that one of
+/// its bots is in. Anything else is "not found", whatever the admin token could read.
+pub(crate) async fn space_info(integ: &Arc<Integ>, i: SpaceInfoOp) -> R<Value> {
+    let absent = || err(ErrorCode::NotFound, "no such channel");
+    need_id(&i.space_ref, "space")?;
+    let channel = integ.channel_now(&i.space_ref).await?;
+    if channel.delete_at != 0 || (!channel.team_id.is_empty() && channel.team_id != integ.team_id) {
+        return Err(absent());
+    }
+    let mut member = false;
+    for (bot, _) in integ.bots().list {
+        if integ.is_channel_member(&channel.id, &bot).await {
+            member = true;
+            break;
+        }
+    }
+    if !member {
+        return Err(absent());
+    }
+    Ok(json!({"space": integ.space_of(&channel).await}))
 }
 
 async fn space_members(integ: &Arc<Integ>, m: SpaceMembersOp) -> R<Value> {
@@ -812,6 +862,7 @@ pub async fn execute(
         OpPayload::UserLookup(l) => user_lookup(integ, l).await,
         OpPayload::SpacesList(l) => spaces_list(integ, l).await,
         OpPayload::SpaceMembers(m) => space_members(integ, m).await,
+        OpPayload::SpaceInfo(i) => space_info(integ, i).await,
         OpPayload::HistoryRead(h) => history_read(integ, h).await,
         OpPayload::PresenceProvision(p) => {
             need(integ, Capability::PresenceDedicated)?;
