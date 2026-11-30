@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
+import type { Closed } from "./channel-rules";
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
 import { useInvalidatingMutation } from "./mutations";
@@ -38,12 +39,14 @@ export type PresenceOption = S["PresenceOption"];
 export type PresenceSummary = S["PresenceSummary"];
 export type IntegrationAgent = S["IntegrationAgent"];
 export type PresenceMode = S["PresenceMode"];
-export type SpaceBinding = S["SpaceBinding"];
+/** `closed` says why the agent doesn't answer there. TODO(P6-CHL-2): in the generated type then. */
+export type SpaceBinding = S["SpaceBinding"] & { closed?: Closed | null };
 export type UserLink = S["UserLink"];
 export type DmDefault = S["DmDefault"];
 export type ReachGrant = S["ReachGrant"];
 export type Listen = S["Listen"];
-export type MySpace = S["MySpace"];
+/** With `agent_id` the list says which channels are closed for that agent. TODO(P6-CHL-2): `closed` in the generated type. */
+export type MySpace = S["MySpace"] & { closed?: Closed | null };
 
 export const channelKeys = {
   integrations: (org: string) => ["orgs", org, "channel-integrations"] as const,
@@ -52,7 +55,7 @@ export const channelKeys = {
   presences: (agent: string) => ["agents", agent, "presences"] as const,
   presenceOptions: (agent: string) => ["agents", agent, "presence-options"] as const,
   bindings: (agent: string) => ["agents", agent, "space-bindings"] as const,
-  mySpaces: (integration: string) => ["channel-integrations", integration, "my-spaces"] as const,
+  mySpaces: (integration: string, agent: string) => ["channel-integrations", integration, "my-spaces", agent] as const,
   reach: (agent: string) => ["agents", agent, "reach"] as const,
   workspaceChats: (ws: string) => ["workspaces", ws, "agent-chats"] as const,
   /** Under the organization's integrations, so whatever changes those reads this again. */
@@ -326,20 +329,21 @@ export function useDetachPresence(agent: string) {
 export function useSpaceBindings(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.bindings(agent),
-    queryFn: () => unwrap(api.GET("/v1/agents/{agent}/space-bindings", { params: { path: { agent } } })),
+    queryFn: async (): Promise<{ items: SpaceBinding[] }> => unwrap(api.GET("/v1/agents/{agent}/space-bindings", { params: { path: { agent } } })),
     enabled,
     retry: retryUnlessClientError,
   });
 }
 
-/** The spaces the caller is in where the integration's shared bot is present (C-714). */
-export function useMySpaces(integration: string, enabled: boolean) {
+/** The spaces the caller is in where the integration's shared bot is present (C-714), each with whether it is closed for the agent (C-1225). */
+export function useMySpaces(integration: string, agent: string, enabled: boolean) {
   return useQuery({
-    queryKey: channelKeys.mySpaces(integration),
-    queryFn: () =>
+    queryKey: channelKeys.mySpaces(integration, agent),
+    queryFn: async (): Promise<{ items: MySpace[] }> =>
       unwrap(
         api.GET("/v1/integrations/{id}/spaces", {
-          params: { path: { id: integration }, query: { mine: true } },
+          // TODO(P6-CHL-2): `agent_id` is in the generated query type then, and the cast goes.
+          params: { path: { id: integration }, query: { mine: true, agent_id: agent } as { mine: boolean } },
         }),
       ),
     enabled,

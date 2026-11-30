@@ -55,7 +55,8 @@ export const ALTITUDE_REGISTRY = {
   "auto.howto": { altitude: "setup", area: "Webhooks" },
   // (P5-REFINE-14) The Chats group of Automations: the body is Set up, Space bindings and Reach requests Expert.
   "chat.setup": { altitude: "setup", area: "Automations (Chats)" },
-  "chat.bindings": { altitude: "expert", area: "Automations (Chats)" },
+  "chat.rules": { altitude: "setup", area: "Automations (Chats)" },
+  "chat.bindings":{ altitude: "expert", area: "Automations (Chats)" },
   "chat.reach": { altitude: "expert", area: "Automations (Chats)" },
   "connect.othermethods": { altitude: "expert", area: "Connect journey" },
   "auto.verification": { altitude: "setup", area: "Webhooks" },

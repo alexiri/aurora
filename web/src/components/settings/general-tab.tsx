@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
+import { WorkspaceWhereAgentsAnswer } from "@/components/channels/where-agents-answer-levels";
 import { Altitude, AltitudeScope, MoreControlsLine } from "@/components/ui/altitude";
 import { Field, inputClass } from "@/components/ui/field";
 import { Form } from "@/components/ui/form";
@@ -119,6 +120,12 @@ export function GeneralTab({ workspace, canOwn }: { workspace: Workspace; canOwn
       ) : null}
       <MoreControlsLine />
     </Form>
+    {/* (P6-CHL-3) After Bring-your-own, for owners only, by that field's rule. It saves itself: not part of the form. */}
+    {canOwn && workspace.my_role === "owner" ? (
+      <div className="mt-8 max-w-2xl">
+        <WorkspaceWhereAgentsAnswer workspace={workspace} />
+      </div>
+    ) : null}
     </AltitudeScope>
   );
 }

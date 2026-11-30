@@ -47,6 +47,8 @@ import { cn } from "@/lib/utils";
 
 import { isTalkable, NextSteps } from "./agent-next-steps";
 import { isPaused, PausedPresence } from "./presence-paused";
+import { AgentWhereAgentsAnswer } from "./where-agents-answer-levels";
+import { ClosedLine, useRuleLevelHref } from "./where-agents-answer-why";
 import { personName } from "@/lib/workspace-name";
 import { channelError, MutationError, StatusChip } from "./shared";
 
@@ -434,7 +436,7 @@ function PresenceSetup({ agentId, orgId, canOwn, agentName, wsId, hideDenied }: 
       {canOwn
         ? q.data.items
             .filter((p) => isTalkable(p) && !isTrackerPresence(p) && !isPaused(p))
-            .map((p) => <NextSteps key={p.id} agentId={agentId} orgId={orgId} presence={p} />)
+            .map((p) => <NextSteps key={p.id} agentId={agentId} agentName={agentName} orgId={orgId} presence={p} />)
         : null}
       <AttachForms agentId={agentId} orgId={orgId} agentName={agentName} workspaceName={workspaceName} hideDenied={hideDenied} />
     </>
@@ -444,8 +446,9 @@ function PresenceSetup({ agentId, orgId, canOwn, agentName, wsId, hideDenied }: 
 const LISTEN: Listen[] = ["mentions", "all"];
 
 /** `manage` shows each channel's controls; without it the list is the names, to read. */
-function Bindings({ agentId, manage }: { agentId: string; manage: boolean }) {
+function Bindings({ agentId, agentName, orgId, wsId, manage }: { agentId: string; agentName: string; orgId?: string; wsId?: string; manage: boolean }) {
   const q = useSpaceBindings(agentId);
+  const levelHref = useRuleLevelHref(orgId, wsId);
   const patch = usePatchSpaceBinding(agentId);
   const del = useDeleteSpaceBinding(agentId);
   const [removing, setRemoving] = useState<SpaceBinding | null>(null);
@@ -499,6 +502,10 @@ function Bindings({ agentId, manage }: { agentId: string; manage: boolean }) {
                     Remove
                   </Button>
                 </>
+              ) : null}
+              {/* (P6-CHL-3) Why the agent is silent here: said at every view level, like the name. */}
+              {b.closed ? (
+                <ClosedLine id={`closed-${b.id}`} closed={b.closed} space={b.space_label} agentName={agentName} href={levelHref(b.closed.level)} />
               ) : null}
             </li>
           ))}
@@ -626,7 +633,7 @@ export function NoChatYet({ agentName, wsId }: { agentName?: string; wsId?: stri
  * their own right (`canOwn`): a name can be a private channel the reader is not in. Everyone else, an organization's
  * owners and admins included, reads how many there are. The names show at every level; their controls are Expert.
  */
-function ChannelNames({ agentId, canOwn }: { agentId: string; canOwn: boolean }) {
+function ChannelNames({ agentId, agentName, orgId, wsId, canOwn }: { agentId: string; agentName: string; orgId?: string; wsId?: string; canOwn: boolean }) {
   const presences = usePresences(agentId);
   const alt = useAltitude();
   const [opened, setOpened] = useState(false);
@@ -635,7 +642,7 @@ function ChannelNames({ agentId, canOwn }: { agentId: string; canOwn: boolean })
   if (canOwn) {
     return (
       <div className="space-y-3">
-        <Bindings agentId={agentId} manage={alt.allows("expert") || opened} />
+        <Bindings agentId={agentId} agentName={agentName} orgId={orgId} wsId={wsId} manage={alt.allows("expert") || opened} />
         {count > 0 ? (
           <Altitude id="chat.bindings" level="expert" label="Listening, follow-ups and removing channels" onOpen={() => setOpened(true)}>
             {null}
@@ -669,7 +676,13 @@ export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn,
         </Altitude>
       ) : null}
       {/* (P5-REFINE-3, P5-REFINE-14) The channels' controls and the reach requests are Expert. */}
-      <ChannelNames agentId={agentId} canOwn={canOwn} />
+      <ChannelNames agentId={agentId} agentName={agentName} orgId={orgId} wsId={wsId} canOwn={canOwn} />
+      {/* (P6-CHL-3, D-536) The agent's own member limit and channel lists: its workspace's owners in their own right. */}
+      {canOwn && canUse && wsId ? (
+        <Altitude id="chat.rules" level="setup" label="Member limit and channel lists">
+          <AgentWhereAgentsAnswer agentId={agentId} agentName={agentName} wsId={wsId} />
+        </Altitude>
+      ) : null}
       {byo ? null : (
         <Altitude id="chat.reach" level="expert">
           <Reach agentId={agentId} canOwn={canOwn} />

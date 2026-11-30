@@ -28,6 +28,7 @@ import { TrackerStepper } from "./tracker-stepper";
 import { firstNameOf, personName } from "@/lib/workspace-name";
 import { StatusChip } from "./shared";
 import { UserLinks } from "./user-links";
+import { OrgWhereAgentsAnswer } from "./where-agents-answer-levels";
 
 function IntegrationRow({
   orgId,
@@ -208,6 +209,9 @@ export function ChannelsView({ orgId }: { orgId: string }) {
           </ul>
         )}
       </Section>
+
+      {/* (P6-CHL-3) The organization's member limit and channel lists: its owners and admins. */}
+      {isOrgAdmin ? <OrgWhereAgentsAnswer orgId={orgId} /> : null}
 
       {adding ? (
         isTrackerConnector(adding) ? (

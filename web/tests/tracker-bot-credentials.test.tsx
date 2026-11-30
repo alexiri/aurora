@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { err, json } from "./support/api";
+import { agentRuleRoutes } from "./support/channel-rules";
 import { seedMoreControls } from "./support/render";
 import { mattermost, recordingFetch, workspace } from "./support/tracker";
 
@@ -33,6 +34,7 @@ const option = {
 
 async function attach(answer: () => Response) {
   const calls = recordingFetch({
+    ...agentRuleRoutes(),
     "GET /v1/connectors": () => json(200, { items: [mattermost] }),
     "GET /v1/workspaces/w1": () => json(200, workspace),
     "GET /v1/agents/a1/presences": () => json(200, { items: [] }),

@@ -106,7 +106,7 @@ for (const scheme of ["light", "dark"] as const) {
         expect(await axeClean(page)).toEqual([]);
         await field.selectOption("disabled");
         // At 390 px `next dev`'s own indicator can sit over Save and take the pointer, so the click is dispatched.
-        await page.getByRole("button", { name: "Save" }).dispatchEvent("click");
+        await page.getByRole("button", { name: "Save", exact: true }).dispatchEvent("click");
         await expect.poll(() => patches).toEqual([expect.objectContaining({ byo_posture: "disabled" })]);
         await page.reload();
         await expect(page.getByLabel("Bring-your-own agents")).toHaveValue("disabled");
