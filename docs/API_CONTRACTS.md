@@ -4167,6 +4167,77 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   an organization an instance integration does not serve (404 as before on an organization's own).
 - C-1218: an organization's owners and admins see the links of their **active** members only.
 
+## FIX-313: "not set up" replies are private (D-535)
+
+- C-1228 **Private set-up replies.** The shared bot's channel "not set up" reply (`13 §5.1` step 3) and its
+  `bot.added` reply (`§5.3`) are sent with the core's private notice (an ephemeral `message.post` with
+  `ephemeral_to` where the integration has `ephemeral`, else a `message.post` to the person's direct channel where it
+  has `dm`, else nothing), never as a post in the space. The channel reply is sent at most once per (integration,
+  space, person) per 10 minutes (the inbox outcome stays `not_set_up`; a suppressed one adds `throttled: true`). The
+  `bot.added` reply goes to the person who added the bot when the event names them (`BotMembership.actor_ref`), else
+  nothing. The texts are unchanged.
+
+### Phase 6 — P6-CHANLIST (where agents answer: channel allow and deny lists and a member limit; D-534, SEC-184)
+
+Rule: `13 §5.15` (and `§4.2` `space.info`, `Space.member_count`, `§5.1` step 3, `§5.3`, `§6` invariant 8); `03`
+(`channel_space_rules`, `workspaces.channel_max_members`; migration `20261201000307`); `05` (the rows below); `04
+§Audit`, `§Permissions`; `15` (instance setting section `channels`); `14` (the "Where agents answer" panels); `17`
+SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL-1 (data, API, `space_open`), P6-CHL-2
+(contract, connectors, enforcement), P6-CHL-3 (web). Reserved numbers C-1223..C-1227.
+
+- C-1223 **The rules' data.** Table `channel_space_rules` (`id`, `level` `instance|org|workspace`, `org_id` (set for
+  `org` and `workspace`), `workspace_id` (set for `workspace`), `integration_id` FK cascade, `space_ref`,
+  `space_label`, `effect` `allow|deny`, `created_by`, `created_at`; one entry per (level scope, integration, space);
+  at most 200 entries per (level scope, integration), 422 `too_many_entries`); `workspaces.channel_max_members int
+  null CHECK (≥ 2)`; the organization's limit in `organizations.settings.channels.max_members` (int ≥ 2 or absent);
+  the instance's in the instance setting `channels.max_members` (section `channels`, default 100, 2..1 000 000).
+  Deleting an integration, organization or workspace deletes its entries.
+- C-1224 **Rule routes.** `ChannelSpaceRule = { id, level, integration_id, integration_label, space_ref, space_label,
+  space_kind, effect, created_by_label, created_at }`.
+  - `GET /v1/admin/channel-space-rules?integration_id=&cursor=`, `POST /v1/admin/channel-space-rules`, `DELETE
+    /v1/admin/channel-space-rules/{id}` — `InstanceAdmin`.
+  - `GET|POST /v1/orgs/{org}/channel-space-rules`, `DELETE /v1/orgs/{org}/channel-space-rules/{id}` — org
+    `owner`/`admin`.
+  - `GET|POST /v1/workspaces/{ws}/channel-space-rules`, `DELETE /v1/workspaces/{ws}/channel-space-rules/{id}` —
+    `can_own` in the workspace's own right (D-473).
+  - POST body `{ integration_id, space_ref, effect }`. The space must be one the caller may choose (C-1225's picker
+    rule) and not a direct message or group DM (422 `space_not_listable`); the label and kind come from the
+    connector (`space.info`; 503 `connector_unavailable` when it cannot answer). An organization's or workspace's
+    entry needs an integration that serves the organization (422 `integration_not_served`); an existing entry for
+    the same space at that level is 409 `already_listed` with the entry's `id` (change = delete + create). Audit
+    `channel_space_rule.create` / `.delete`. List pages are `Page<ChannelSpaceRule>`; a private channel's
+    `space_label` is `null` for a reader who may not see it (C-1225).
+- C-1225 **Limits, the picker, the effective rule, and closed spaces.**
+  - Instance: `channels.max_members` through the instance settings routes (section `channels`).
+  - Organization: `PATCH /v1/orgs/{org}` `settings.channel_max_members` (int ≥ 2 or `null` = inherit; org
+    `owner`/`admin`); `GET` shows it and `effective_channel_max_members: { value, level }`.
+  - Workspace: `PATCH /v1/workspaces/{ws}` `channel_max_members` (int ≥ 2 or `null`; own-right `can_own`); `GET` shows
+    it and `effective_channel_max_members: { value, level }`.
+  - A value above the effective value of the levels above is 422 `channel_limit_above_ceiling` (`details: { ceiling,
+    level }`). Audit `channel_limits.update` (level, before, after).
+  - Picker: `GET /v1/integrations/{id}/spaces?for=rules&query=&limit=` → `{ items: [{ space_ref, label, kind:
+    "channel"|"private", member_count?: int }] }`: for instance admins and the integration's own organization's
+    owners and admins every space the bot is in; for others the bot's `channel` spaces plus the `private` ones the
+    caller's linked account is a member of (409 `link_required` only when they have no link and ask for private
+    ones; public channels are listed without a link). `mine=true` keeps its meaning (C-714) and its items gain
+    `member_count?` and, with `agent_id=`, `closed: Closed | null` for that agent.
+  - `Closed = { reason: "denied"|"not_allowed"|"too_many_members"|"member_count_unknown", level:
+    "instance"|"org"|"workspace"|null, limit?: int, member_count?: int }`.
+  - `SpaceBinding` gains `closed: Closed | null`.
+  - `GET /v1/agents/{agent}/channel-rules?integration_id=` (`can_own`) → `{ max_members: { value, level },
+    entries: [ChannelSpaceRule] }`: the effective rule for this agent (the instance's, its organization's and its
+    workspace's entries for that integration, labels filtered as above).
+  - `POST /v1/agents/{agent}/space-bindings` (and the `bind` command and `binding.choose`) refuse a closed space with
+    422 `space_closed`, `details: Closed`.
+- C-1226 **Connector contract.** `Space.member_count?: u32` on every event's space; `spaces.list` items'
+  `member_count?`; the correlated op `space.info { space_ref } → { space: Space }` (`13 §4.2`). Mattermost reads
+  `GET /api/v4/channels/{id}/stats?exclude_files_count=true` and caches it 5 minutes per channel (`20`); the fake
+  connector reports a configurable count (default 3).
+- C-1227 **Silence and outbound.** The inbox's `ignored` outcome gains `reason: "space_closed"` with `Closed`. Tool
+  error `space_closed` (`send_message`, `read_conversation`, `send_as_me`), text "Aurora does not post in
+  ~<space>: <reason>." with the reason in words ("it is on a deny list", "it is not on the allow list", "it has more
+  than <limit> members", "its member count could not be read"). `find_recipient` leaves closed spaces out.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

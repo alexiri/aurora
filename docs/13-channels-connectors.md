@@ -306,6 +306,13 @@ code `reserved_event_id`.
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `{ config, user_credential_ref }` (a per-op sealed copy of a person's token, §5.11; opened at claim and delivered as `user_credential`) → `{ platform_user_ref, handle }`; a platform `401` answers `credential_dead` |
 | `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities? }` — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
 | `space.members` listing for binding | (FIX-127) also used by `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces?mine=true` (§5.3) to check the caller's linked account is a member |
+| `space.info` (phase 6, P6-CHANLIST, C-1226) | `{ space_ref }` → `{ space: Space }` (`ref`, `kind`, `label`, `member_count`); correlated. Every connector of a platform without `open_spaces` implements it; `unsupported` or a failure leaves the count unknown (§5.15: closed). `spaces.list` items also carry `member_count` where the platform reports it |
+
+(phase 6, P6-CHANLIST, C-1226) **`Space.member_count`** (optional, integer ≥ 0) is the space's member count as the
+platform counts it, on every event that carries a `Space` (`message.posted`, `bot.added`, `bot.removed`,
+`message.edited`/`deleted`, `reaction.added`, `item.addressed`). Connectors of platforms without `open_spaces` send it
+for every space that is not a direct message; a missing count closes the space (§5.15). Older connectors that omit it
+keep working in direct messages only.
 
 (phase 6, P6-PINGS, C-1181, D-519(e)) `message.post` gains an optional `reply_to: message_ref`, on every platform. The core sets it only on a turn's answer, failure line, frozen line and "Working…" placeholder (§4.5), to the `message_ref` of the event that started the turn **in the same thread link** (never from text, never for a doorless turn). A connector with `threads` replies inside that message's discussion (where its `thread_ref` already places the post in a one-level thread, as on Mattermost, the post is the same as before); without `threads`, or when `reply_to` is the item itself (a tag in a description, an `item.addressed` event), it posts a new message in the thread that **starts with a mention of the speaker** (`mention_speaker: { handle }`, set by the core with `reply_to` in a `group` link). A `reply_to` that does not belong to `target.thread_ref` is refused `invalid` and nothing is posted. Reaction names (`reaction.add`) are the neutral set `eyes`, `white_check_mark`, `x`, `hourglass_flowing_sand` and (C-1184) `speak_no_evil` (🙊, the refusal, §5.13); for a `message_ref` that is an item's ref the connector reacts on the item.
 
@@ -587,7 +594,11 @@ idempotent). Steps:
    - **shared** bot in a channel: the active space binding → its agent; none →
      if the bot was mentioned, reply that the space is not set up and name who
      can set it up (owners of workspaces with shared presences on this
-     integration); stop.
+     integration); stop. (FIX-313, D-535, C-1228) The reply goes **privately** to
+     the author (an ephemeral post where `ephemeral` exists, else a direct message
+     where `dm` exists, else nothing), never to the space, at most once per
+     (integration, space, person) per 10 minutes; the outcome stays `not_set_up`.
+     (phase 6, P6-CHANLIST) In a closed space (§5.15) nothing is sent.
 4. **Speaker**: user link → Aurora user. No link:
    - Phase 0: when the event reports a platform-verified email equal to a
      verified Aurora user's email → create the link (`verified_email`).
@@ -747,9 +758,13 @@ On `bot.added`: if the adding person is linked and is `can_own` of ≥1 workspac
 does not count) with agents that have a shared presence on this integration, DM
 them a `binding.choose` select of those agents (options `Name (@handle) ·
 Workspace`); the choice creates the binding (listen
-`mentions`) and the bot announces itself in the space. Otherwise the bot posts
-that it is not set up and who can set it up. The `bind <handle>` command does
-the same from inside the space. Bindings can be edited/removed in the
+`mentions`) and the bot announces itself in the space. Otherwise the bot tells
+the person who added it, **privately** (FIX-313, D-535, C-1228: ephemeral, else a
+direct message, else nothing; never in the space, and nothing when the event does
+not say who added it), that it is not set up and who can set it up. The `bind
+<handle>` command does the same from inside the space. (phase 6, P6-CHANLIST) In
+a space closed by the rules of §5.15 `bot.added` sends nothing, and the select
+offers only agents for which the space is open. Bindings can be edited/removed in the
 dashboard by workspace owners. Removing the bot deactivates the binding;
 re-adding needs an owner again.
 
@@ -1386,6 +1401,89 @@ field stays a required UUID, so existing connectors keep working) and `scope: "i
 - **Deleting an organization** also ends the grants its agents hold on tokens of instance integrations (audit rows:
   above).
 
+### 5.15 Where agents answer: channel lists and the member limit (phase 6, P6-CHANLIST, D-534, C-1223..C-1227, SEC-184)
+
+A bot that is a member of a team is in that team's default channels (Mattermost adds every account, bots included, to
+Town Square and Off-Topic when it joins a team). This section decides, for one agent and one space, whether the agent
+answers or posts there at all. A space where it may not is **closed** for that agent, and a closed space is **silent**:
+nothing is posted, reacted or sent privately because of anything said there.
+
+**Rules, at three levels.** Each level holds a **member limit** and, per integration, a list of **entries**
+(`allow` or `deny`, one per space):
+
+| Level | Member limit | Entries | Who edits |
+|---|---|---|---|
+| instance | instance setting `channels.max_members` (default **100**, 2..1 000 000) | `channel_space_rules` with `level = instance` | instance admins |
+| organization | `organizations.settings.channels.max_members` (null = inherit) | `level = org` | org owners and admins |
+| workspace | `workspaces.channel_max_members` (null = inherit) | `level = workspace` | `can_own` in the workspace's own right (D-473) |
+
+A limit below the instance can only be lower than the effective value above it at write time (422
+`channel_limit_above_ceiling`, `details.ceiling`, `details.level`); a later tightening above clamps it (the effective
+value is the minimum of all three). Entries name a space of one integration; an organization's and a workspace's
+entries may name only spaces of integrations that serve the organization (`served`, §5.14).
+
+**The levels that apply.** For an agent: the instance, the **agent's** organization and the **agent's** workspace.
+Before an agent is known (the shared bot in a space with no binding, `bot.added`, a command typed in a space): the
+instance and, for an org integration, the integration's organization (for an instance integration, the instance
+only).
+
+**`space_open(levels, integration, space)`** — one function, used by every rule below:
+1. A **direct message** (`kind = dm`) is always open; no list or limit applies.
+2. A `deny` entry for the space at any applying level → closed, `reason: denied`, `level`.
+3. For each applying level that has at least one `allow` entry **for this integration**, the space must have an
+   `allow` entry at that level, else closed, `reason: not_allowed`, `level`. A **group DM** is exempt from this step
+   (it cannot be named in a list).
+4. On a platform without `open_spaces`: the space's **member count** must be at most the effective member limit (the
+   minimum over the applying levels), else closed, `reason: too_many_members`, `limit`, `member_count`, `level` (the
+   level whose limit is the minimum; the highest such level on a tie). A count the core does not know (the connector
+   sent none and `space.info` failed) → closed, `reason: member_count_unknown`. On an `open_spaces` platform (an issue
+   tracker) step 4 does not apply: a tracker's spaces are projects, not rooms.
+
+Otherwise the space is open. The function reads the database (three indexed lookups); nothing is cached across
+events, so a list change applies to the next event.
+
+**Member counts.** Connectors of chat platforms report a space's member count: `Space.member_count` on every event
+that carries a space, on `spaces.list` items, and in the answer of the correlated op `space.info` (§4.3). The count is
+the platform's own (Mattermost: `GET /api/v4/channels/{id}/stats?exclude_files_count=true` → `member_count`, cached by
+the connector for 5 minutes per channel, so a channel that grows past the limit closes within that time). The core
+keeps the last count it saw per (integration, space) in memory for 5 minutes and asks `space.info` when it needs a
+count it does not have (bindings, outbound messages).
+
+**Where it applies.**
+- **Inbound** (§5.1). Right after step 2 (echo guard), `space_open` with the levels known before an agent: closed →
+  stop, outcome `ignored`, `reason: space_closed`. After step 3 resolves an agent (a binding, a dedicated bot, a thread
+  link), `space_open` with the agent's levels, **before** step 2a's frozen line and the not-served line: closed → stop
+  the same way. Nothing is posted, no reaction, no link request, no reach grant, no owner notification. The same holds
+  for `item.addressed` (§5.13).
+- **`bot.added`** in a closed space (levels before an agent): nothing is sent, no binding is offered. The
+  `binding.choose` select offers only agents for which the space is open; none → as "not set up" (§5.3).
+- **Commands** typed in a closed space (`@bot …` and `/aurora …`): no reply, no effect; the slash command's HTTP
+  answer is empty. `bind <handle>` for an agent whose rules close the space does nothing and says nothing.
+- **Clicks** (§5.5) are not affected: a card already posted in a space that has since closed still works for an
+  authorized clicker; its updates are edits of that card.
+- **Bindings**: creating one (dashboard, `bind`, `binding.choose`) for a space closed for that agent is refused (422
+  `space_closed` with `details.reason`, `details.level` and, for the limit, `details.limit` and
+  `details.member_count`). An existing binding in a space that has closed stays, routes nothing, and its views carry
+  `closed` (the same fields); it works again when the space opens.
+- **Outbound** (§5.10): a space closed for the agent is never a `find_recipient` candidate; `send_message`,
+  `read_conversation` and `send_as_me` to it are refused with the tool error `space_closed` ("Aurora does not post in
+  ~<space>: <reason>."), before any approval. **Answers to the turn's own thread** (§5.2), its receipt, narration card
+  and approval cards still post: the turn was accepted while the space was open. A direct message (`to: "me"`, a
+  person) is never closed.
+- **Catch-up** (`20 §Transport`) replays events into the same inbound rules; nothing extra.
+
+**Who sees what.** Rule lists and limits are read by the people who edit them at that level, and by the owners of
+the affected workspaces as the effective rule (`GET /v1/agents/{agent}/channel-rules`): its levels' limits, and the
+entries that close or restrict spaces of the agent's integrations, each with the space's label. Choosing a space for
+an entry uses the bot's own view (`spaces.list`): instance admins, and an org integration's own organization's owners
+and admins, see every space the bot is in; anyone else sees the bot's public channels plus the private ones their own
+linked account is a member of. A private channel's label is never shown to someone who is not a member, except
+instance admins and the integration's own organization's admins.
+
+**Audit.** `channel_space_rule.create` / `.delete` (level, integration, space label, effect) in the level's log (the
+instance log, the organization's, the workspace's organization's); `channel_limits.update` (level, before, after).
+Not security-critical: a rule only narrows what the rest of this document allows.
+
 ## 6. Invariants (enforced by the core)
 
 1. **The core authorizes; the platform never does** — speakers, reach,
@@ -1424,6 +1522,12 @@ field stays a required UUID, so existing connectors keep working) and `scope: "i
    (instance admins see all). Speaker and clicker authorization stay on the agent's workspace; an
    unserved organization's presences are left out of the connector's config, so its agents stop at the
    host. Connectors never depend on an integration's organization.
+8. (phase 6, P6-CHANLIST, D-534, SEC-184) **A closed space is silent** (§5.15). Nothing said there reaches an
+   agent, creates a link request, reach grant or owner notification, or makes the core post, react or send
+   privately; no agent posts there except to finish a turn already accepted. A space whose member count is not
+   known is closed (direct messages and issue trackers excepted).
+9. (FIX-313, D-535) **Set-up replies are private.** The "not set up" replies (§5.1 step 3, §5.3) go only to the
+   person who mentioned the bot or added it, never to the space.
 
 ## 7. The fake connector and conformance suite
 
