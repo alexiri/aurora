@@ -91,7 +91,7 @@ External identities linked to a user (OIDC).
 | governance | jsonb not null default `{}` | org LLM and egress governance document (`08 §11.2`); `{}` = defaults derived from the instance; (phase 1, RFE-003) `egress.open_lane` = `enabled` \| `allowlist_only` \| `disabled` (default `enabled`), the org open-lane posture, not below the instance minimum (`08 §11.2`); (phase 2, RFE-025) `byo` = `{ "posture"?: "enabled"\|"owners_only"\|"disabled", "source_cidrs"?: [cidr], "require_context_credentials"?: bool }`, the org BYO posture, default source list and require-context default (`08 §11.2`, `§11.9`); (phase 3, RFE-013) `agent_tokens.max_age_days` = int 1…3650 \| absent, the org maximum age of BYO agent tokens; absent = none; never above the instance value (`08 §7`); no column, `governance` is `jsonb` |
 | governance_revision | bigint not null default 0 | optimistic concurrency for governance edits |
 | external_id | text unique not null | 32 random hex chars at creation; immutable; exposed to plugins as context variable `org_external_id` (e.g. AWS external id) |
-| settings | jsonb not null default `{}` | `{ "max_agents"?: int, "max_members"?: int, "sandbox_overrides"?: ResourceProfile, "retention"?: { "conversations_days"?: int\|null, "attachments_days"?: int\|null, "attachment_quota_mib"?: int\|null } }`; `retention` (phase 2, RFE-010/015): per-org retention and attachment limits, null/absent = keep forever / unlimited |
+| settings | jsonb not null default `{}` | `{ "max_agents"?: int, "max_members"?: int, "sandbox_overrides"?: ResourceProfile, "retention"?: { "conversations_days"?: int\|null, "attachments_days"?: int\|null, "attachment_quota_mib"?: int\|null } }`; `retention` (phase 2, RFE-010/015): per-org retention and attachment limits, null/absent = keep forever / unlimited; `channels` (phase 6, P6-CHL-1, C-1223) = `{ "max_members"?: int ≥ 2 }`, the organization's channel member limit; absent = inherit the instance's |
 | frozen_at | timestamptz null | (phase 2, RFE-006) set ⇒ frozen at this level (`04 §Freeze`); effective freeze of an agent = agent ∨ workspace ∨ org |
 | frozen_by_user_id | uuid null FK→users (set null) | (phase 2, RFE-006) |
 | frozen_reason | text null | (phase 2, RFE-006) 1..500 chars, sanitized; required when `frozen_at` is set |
@@ -146,6 +146,7 @@ owner cannot be demoted or removed).
 | memory_language | text not null default `english` | Postgres text-search configuration name or `simple`; validated against `pg_ts_config` |
 | home_sync_generation | bigint not null default 0 | bumped when a workspace setting affects projections |
 | byo_posture | text null CHECK in (`enabled`,`owners_only`,`disabled`) | (phase 2, RFE-025) null = inherit; can only tighten (`08 §11.9`) |
+| channel_max_members | int null CHECK (≥ 2) | (phase 6, P6-CHL-1, C-1223; migration `20261201000307`) the workspace's channel member limit; null = inherit. Written only at or below the effective value above it; a later tightening above clamps it (`13 §5.15`) |
 | frozen_at | timestamptz null | (phase 2, RFE-006) as on `organizations` |
 | frozen_by_user_id | uuid null FK→users (set null) | (phase 2, RFE-006) |
 | frozen_reason | text null | (phase 2, RFE-006) |
@@ -911,6 +912,7 @@ Pruning: the API's `counters_prune` due-work arm (every 60 s, any replica, `FOR 
 | avatar_public_key | text null | unguessable, rotating; gates the public avatar GET; partial index (avatar_public_key) WHERE avatar_public_key IS NOT NULL |
 | template_id, template_name, template_version | text null | (phase 6, P6-TPL-3, C-1112) agent-template provenance as text (no FK): deleting a source or template changes no agent. Set at creation; at an apply only `template_version` moves; all three null after the detach (`DELETE /v1/agents/{agent}/template`) |
 | template_inputs | jsonb null | (phase 6, P6-TPL-3, C-1112) the checked input values, reused to render update offers (a needed input renders as `{input.<id>}`) |
+| channel_max_members | int null CHECK (≥ 2) | (phase 6, P6-CHL-1, D-536, C-1223; migration `20261201000307`) the agent's channel member limit; null = inherit; at most its workspace's effective value at write time (`13 §5.15`) |
 | resource_overrides | jsonb null | `ResourceProfile` (instance admins only) |
 | home_sync_generation | bigint not null default 0 | desired projection generation |
 | created_by | uuid null FK→users (set null) | |
@@ -1774,6 +1776,32 @@ presence-level ownership).
 | active | bool not null default true | |
 | bound_by_user_id | uuid null FK→users (set null) | must be a workspace owner at bind time |
 | partial unique | (integration_id, space_ref) WHERE active | |
+
+### `channel_space_rules`
+(phase 6, P6-CHL-1, D-534, D-536, C-1223, SEC-184; migration `20261201000307_channel_space_rules.sql`) The allow and
+deny entries that decide where agents answer (`13 §5.15`). No gateway database role grant: the gateway reads none of
+these.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid pk | |
+| level | text not null CHECK in (`instance`,`org`,`workspace`,`agent`) | whose list the entry is on |
+| org_id | uuid null FK→organizations (cascade) | set for `org`, `workspace` and `agent` (CHECK `channel_space_rules_scope_check` ties the four scope columns to `level`) |
+| workspace_id | uuid null | set for `workspace` and `agent`; composite FK `(workspace_id, org_id)` → `workspaces (id, org_id)` (cascade), so the two always agree |
+| agent_id | uuid null FK→agents (cascade) | set for `agent` |
+| integration_id | uuid not null FK→channel_integrations (cascade) | |
+| space_ref | text not null CHECK 1–256 chars | the platform's reference |
+| space_label | text not null | sanitized, as the platform reported it when the entry was made |
+| space_kind | text not null CHECK in (`channel`,`private`) | as it was when the entry was made; decides who may read the label |
+| effect | text not null CHECK in (`allow`,`deny`) | |
+| created_by | uuid null FK→users (set null) | |
+| created_at | timestamptz not null default now() | |
+| unique | (level, coalesce(org_id, nil), coalesce(workspace_id, nil), coalesce(agent_id, nil), integration_id, space_ref) | `channel_space_rules_scope_space_uq`: one entry per level scope and space |
+| index | (integration_id, space_ref) | partial indexes on `org_id`, `workspace_id`, `agent_id` and `created_by` serve the cascades |
+
+At most 200 entries per (level scope, integration), enforced by the API under a per-list advisory lock. The member
+limits: the instance's is the instance setting `channels.max_members`; the organization's is
+`organizations.settings.channels.max_members`; `workspaces.channel_max_members` and `agents.channel_max_members`.
 
 ### `dm_defaults`
 | Column | Type | Notes |

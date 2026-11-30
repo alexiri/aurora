@@ -117,6 +117,8 @@ pub struct RawConfig {
     pub outgoing_webhooks: OutgoingWebhooksSection,
     /// (phase 6, P6-FRIC-1A, C-1198) tool-problem reports.
     pub tool_problems: ToolProblemsSection,
+    /// (phase 6, P6-CHL-1, C-1223) the instance's channel member limit.
+    pub channels: ChannelsSection,
     /// (phase 5, P4-SSH-1, D-239) SSH access to sandboxes: master switch, the public address
     /// people connect to, the certificate lifetime and the retired CA public keys.
     pub ssh: SshSection,
@@ -882,6 +884,26 @@ impl Default for TerminalSection {
             awake_cap_secs: 4 * 3600,
             wake_window_secs: 60,
             wake_wait_secs: 45,
+        }
+    }
+}
+
+/// The smallest and largest channel member limit (C-1223).
+pub const CHANNEL_MAX_MEMBERS_MIN: u32 = 2;
+pub const CHANNEL_MAX_MEMBERS_MAX: u32 = 1_000_000;
+
+/// `[channels]` (phase 6, P6-CHL-1, D-534, C-1223): where agents may answer on chat platforms.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChannelsSection {
+    /// The most members a chat space may have, 2..=1 000 000. Organizations and workspaces may
+    /// only set a lower one.
+    pub max_members: u32,
+}
+impl Default for ChannelsSection {
+    fn default() -> Self {
+        Self {
+            max_members: aurora_core::limits::CHANNEL_MAX_MEMBERS_DEFAULT,
         }
     }
 }

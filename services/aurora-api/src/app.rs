@@ -292,7 +292,8 @@ impl AppState {
         let limiter = self.api_limiter.clone();
         let connect = self.connect.clone();
         self.settings.on_swap(Arc::new(move |old, new| {
-            const PREFIXES: [&str; 12] = [
+            const PREFIXES: [&str; 13] = [
+                "channels.",
                 "tool_problems.",
                 "agents.",
                 "hosted.",

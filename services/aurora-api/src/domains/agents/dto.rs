@@ -50,6 +50,13 @@ pub struct Agent {
     /// the routes that read one agent fresh (`with_byo`); `false` where it is not computed
     /// (a fresh create, a default agent), and for an agent without a template.
     pub needs_update: bool,
+    /// (phase 6, P6-CHL-1, D-536, C-1225) The agent's own channel member limit (`null` =
+    /// inherit).
+    pub channel_max_members: Option<i32>,
+    /// (C-1225) The limit in force for the agent and the level that sets it; loaded by the
+    /// routes that read one agent fresh (with `byo`), `null` in lists.
+    pub effective_channel_max_members:
+        Option<crate::domains::channels::space_rules::EffectiveLimit>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -98,6 +105,8 @@ impl From<AgentRow> for Agent {
                 _ => None,
             },
             needs_update: false,
+            channel_max_members: a.channel_max_members,
+            effective_channel_max_members: None,
             created_at: a.created_at,
             updated_at: a.updated_at,
         }
@@ -209,6 +218,12 @@ pub struct PatchAgentRequest {
     /// Instance admins only.
     #[schema(value_type = Option<Object>)]
     pub resource_overrides: Option<serde_json::Value>,
+    /// (phase 6, P6-CHL-1, D-536, C-1225) The agent's channel member limit, at least 2;
+    /// `can_own` of the workspace. Absent = unchanged, `null` = inherit; above the workspace's
+    /// effective value → 422 `channel_limit_above_ceiling`.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub channel_max_members: Option<Option<i64>>,
 }
 
 #[derive(Serialize, ToSchema)]

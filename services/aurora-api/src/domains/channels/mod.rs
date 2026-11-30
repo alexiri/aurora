@@ -33,6 +33,8 @@ mod reach;
 mod reach_notify;
 mod routes;
 pub(crate) mod sign_in_link;
+pub(crate) mod space_rule_routes;
+pub mod space_rules;
 
 use aurora_core::{ApiError, sanitize};
 use serde_json::Value;

@@ -3,6 +3,7 @@
 
 use super::dto::*;
 use super::inbox::send::{self, Ctx};
+use super::space_rule_routes;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
@@ -14,9 +15,10 @@ use aurora_db::repo::channel_integrations::{self as integrations_repo, Integrati
 use aurora_db::repo::space_bindings::{self as repo, BindingRow};
 use aurora_db::repo::{channel_presences as presences, connectors, user_links};
 use aurora_protocol::connector::{
-    Sender, Space, SpaceKind, SpaceMembersOp, SpacesListOp, SpacesResult, UsersResult,
+    Sender, Space, SpaceKind, SpaceMembersOp, SpacesListOp, UsersResult,
 };
 use serde_json::json;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 fn view(r: &BindingRow) -> SpaceBinding {
@@ -163,7 +165,7 @@ pub(super) async fn bind_space(
 const SPACES_SCAN: u32 = 200;
 
 /// One correlated op against the integration (no presence: the shared bot's own view).
-async fn call(
+pub(super) async fn call(
     s: &AppState,
     integration: Uuid,
     kind: &str,
@@ -184,7 +186,7 @@ async fn call(
     .await
 }
 
-fn unavailable() -> ApiError {
+pub(super) fn unavailable() -> ApiError {
     ApiError::unavailable(
         "connector_unavailable",
         "The connector did not answer in time.",
@@ -235,16 +237,18 @@ async fn linked_account(
         .await?
         .into_iter()
         .next()
-        .ok_or_else(|| {
-            ApiError::conflict(
-                "link_required",
-                "Link your chat account first (Account › Channels).",
-            )
-        })?;
+        .ok_or_else(link_required)?;
     Ok(link.platform_user_ref)
 }
 
-fn members_of(v: serde_json::Value) -> Result<Vec<String>, ApiError> {
+pub(super) fn link_required() -> ApiError {
+    ApiError::conflict(
+        "link_required",
+        "Link your chat account first (Account › Channels).",
+    )
+}
+
+pub(super) fn members_of(v: serde_json::Value) -> Result<Vec<String>, ApiError> {
     let r: UsersResult = serde_json::from_value(v).map_err(|_| {
         ApiError::bad_gateway(
             "connector_error",
@@ -254,13 +258,29 @@ fn members_of(v: serde_json::Value) -> Result<Vec<String>, ApiError> {
     Ok(r.users.into_iter().map(|u| u.reference).collect())
 }
 
+/// One item of a `spaces.list` answer.
+#[derive(serde::Deserialize)]
+pub(super) struct ListedSpace {
+    #[serde(flatten)]
+    pub(super) space: Space,
+    /// TODO(P6-CHL-2): the contract's `Space.member_count`, read beside `Space` until it has the
+    /// field.
+    #[serde(default)]
+    pub(super) member_count: Option<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct ListedSpaces {
+    spaces: Vec<ListedSpace>,
+}
+
 /// The bot's spaces (the platform lists only spaces the bot is in), optionally filtered.
-async fn bot_spaces(
+pub(super) async fn bot_spaces(
     s: &AppState,
     integration: Uuid,
     query: Option<String>,
     limit: u32,
-) -> Result<Vec<Space>, ApiError> {
+) -> Result<Vec<ListedSpace>, ApiError> {
     let v = call(
         s,
         integration,
@@ -274,7 +294,7 @@ async fn bot_spaces(
             ApiError::bad_gateway("connector_error", "The platform could not list its spaces.")
         }
     })?;
-    Ok(serde_json::from_value::<SpacesResult>(v)
+    Ok(serde_json::from_value::<ListedSpaces>(v)
         .map_err(|_| {
             ApiError::bad_gateway(
                 "connector_error",
@@ -288,20 +308,152 @@ fn bindable(kind: &SpaceKind) -> bool {
     !matches!(kind, SpaceKind::Dm | SpaceKind::GroupDm)
 }
 
-/// `GET /v1/integrations/{id}/spaces?mine=true` (C-714).
-pub async fn my_spaces(
+/// `GET /v1/integrations/{id}/spaces`: `mine=true` (C-714) or `for=rules` (C-1225).
+pub async fn spaces(
     s: &AppState,
     c: &Caller,
     integration: Uuid,
     q: MySpacesQuery,
 ) -> Result<MySpacesList, ApiError> {
-    if q.mine != Some(true) {
-        return Err(ApiError::invalid_field(
+    match (q.mine, q.purpose.as_deref()) {
+        (Some(true), None) => my_spaces(s, c, integration, q).await,
+        (None, Some("rules")) => rule_spaces(s, c, integration, q).await,
+        _ => Err(ApiError::invalid_field(
             "Invalid request.",
             "/mine",
-            "must be true",
-        ));
+            "give mine=true or for=rules",
+        )),
     }
+}
+
+/// The query as sent to the platform, and how many spaces to ask for.
+fn search(q: MySpacesQuery) -> (Option<String>, u32) {
+    let limit = q.limit.unwrap_or(25).clamp(1, 50);
+    let query = q
+        .query
+        .map(|t| sanitize::one_line(&t, 100))
+        .filter(|t| !t.is_empty());
+    (query, limit)
+}
+
+fn picker_item(sp: ListedSpace) -> MySpace {
+    MySpace {
+        kind: if matches!(sp.space.kind, SpaceKind::Private) {
+            "private"
+        } else {
+            "channel"
+        }
+        .to_owned(),
+        label: sanitize::label(&sp.space.label),
+        space_ref: sp.space.reference,
+        bot_present: true,
+        member_count: sp.member_count,
+    }
+}
+
+/// `space.members` of each of these spaces, asked at once, in their order.
+async fn members_of_each(
+    s: &AppState,
+    integration: Uuid,
+    spaces: &[&ListedSpace],
+) -> Vec<Result<serde_json::Value, CorrelatedError>> {
+    futures::future::join_all(spaces.iter().map(|sp| {
+        call(
+            s,
+            integration,
+            "space.members",
+            json!(SpaceMembersOp {
+                space_ref: sp.space.reference.clone()
+            }),
+        )
+    }))
+    .await
+}
+
+/// An integration and whether the caller may edit an allow or deny list that can name its
+/// spaces: instance admins; owners and admins of an organization it serves; owners, in their
+/// own right, of a workspace of one (the agent level's editors are among them).
+async fn rule_integration(
+    s: &AppState,
+    c: &Caller,
+    integration: Uuid,
+) -> Result<IntegrationRow, ApiError> {
+    if space_rule_routes::is_instance_admin(c) {
+        return integrations_repo::get(&s.pool, integration)
+            .await?
+            .filter(|i| i.status == "active")
+            .ok_or_else(integration_not_found);
+    }
+    let (integ, served) = visible_integration(s, c, integration).await?;
+    for org in served {
+        if c.org(s, org).await?.require_admin().is_ok()
+            || aurora_db::authz::owns_any_workspace(&s.pool, c.user_id, org).await?
+        {
+            return Ok(integ);
+        }
+    }
+    Err(ApiError::forbidden(
+        "You can't edit a channel list for this platform.",
+    ))
+}
+
+/// The picker of the lists (C-1225): every space of the bot for instance admins and the admins
+/// of the integration's own organization; for others its public channels plus the private ones
+/// their own chat account is a member of.
+async fn rule_spaces(
+    s: &AppState,
+    c: &Caller,
+    integration: Uuid,
+    q: MySpacesQuery,
+) -> Result<MySpacesList, ApiError> {
+    let integ = rule_integration(s, c, integration).await?;
+    let every = space_rule_routes::sees_every_space(s, c, integ.owner_org()).await;
+    let (query, limit) = search(q);
+    let spaces: Vec<ListedSpace> = bot_spaces(s, integ.id, query, limit)
+        .await?
+        .into_iter()
+        .filter(|sp| matches!(sp.space.kind, SpaceKind::Channel | SpaceKind::Private))
+        .collect();
+    // The private spaces the caller is in, asked only of someone with a chat account.
+    let mut mine = BTreeSet::new();
+    if !every {
+        let accounts: Vec<String> = user_links::list_for_user_in(&s.pool, c.user_id, integ.id)
+            .await?
+            .into_iter()
+            .map(|l| l.platform_user_ref)
+            .collect();
+        if !accounts.is_empty() {
+            let private: Vec<&ListedSpace> = spaces
+                .iter()
+                .filter(|sp| sp.space.kind == SpaceKind::Private)
+                .collect();
+            let results = members_of_each(s, integ.id, &private).await;
+            for (sp, r) in private.into_iter().zip(results) {
+                let Ok(v) = r else { continue };
+                if members_of(v)?.iter().any(|m| accounts.contains(m)) {
+                    mine.insert(sp.space.reference.clone());
+                }
+            }
+        }
+    }
+    Ok(MySpacesList {
+        items: spaces
+            .into_iter()
+            .filter(|sp| {
+                every || sp.space.kind == SpaceKind::Channel || mine.contains(&sp.space.reference)
+            })
+            .map(picker_item)
+            .collect(),
+    })
+}
+
+/// `GET /v1/integrations/{id}/spaces?mine=true` (C-714).
+async fn my_spaces(
+    s: &AppState,
+    c: &Caller,
+    integration: Uuid,
+    q: MySpacesQuery,
+) -> Result<MySpacesList, ApiError> {
     // The role first: someone who cannot bind is told so, not asked to link an account.
     let (integ, orgs) = visible_integration(s, c, integration).await?;
     let mut owns = false;
@@ -312,27 +464,13 @@ pub async fn my_spaces(
         return Err(ApiError::forbidden("Workspace owner role required."));
     }
     let me = linked_account(s, c, &integ).await?;
-    let limit = q.limit.unwrap_or(25).clamp(1, 50);
-    let query = q
-        .query
-        .map(|t| sanitize::one_line(&t, 100))
-        .filter(|t| !t.is_empty());
-    let spaces: Vec<Space> = bot_spaces(s, integration, query, limit)
+    let (query, limit) = search(q);
+    let spaces: Vec<ListedSpace> = bot_spaces(s, integration, query, limit)
         .await?
         .into_iter()
-        .filter(|sp| bindable(&sp.kind))
+        .filter(|sp| bindable(&sp.space.kind))
         .collect();
-    let checks = spaces.iter().map(|sp| {
-        call(
-            s,
-            integration,
-            "space.members",
-            json!(SpaceMembersOp {
-                space_ref: sp.reference.clone()
-            }),
-        )
-    });
-    let results = futures::future::join_all(checks).await;
+    let results = members_of_each(s, integration, &spaces.iter().collect::<Vec<_>>()).await;
     if results
         .iter()
         .all(|r| matches!(r, Err(CorrelatedError::Unavailable)))
@@ -344,17 +482,7 @@ pub async fn my_spaces(
     for (sp, r) in spaces.into_iter().zip(results) {
         let Ok(v) = r else { continue };
         if members_of(v)?.iter().any(|m| m == &me) {
-            items.push(MySpace {
-                kind: if matches!(sp.kind, SpaceKind::Private) {
-                    "private"
-                } else {
-                    "channel"
-                }
-                .to_owned(),
-                label: sanitize::label(&sp.label),
-                space_ref: sp.reference,
-                bot_present: true,
-            });
+            items.push(picker_item(sp));
         }
     }
     Ok(MySpacesList { items })
@@ -430,6 +558,7 @@ pub async fn create(
     let listed = bot_spaces(s, integ.id, None, SPACES_SCAN)
         .await?
         .into_iter()
+        .map(|sp| sp.space)
         .find(|sp| sp.reference == space_ref);
     if let Some(sp) = &listed
         && !bindable(&sp.kind)
@@ -537,7 +666,7 @@ pub async fn create(
     Ok(view(&row))
 }
 
-fn integration_not_found() -> ApiError {
+pub(super) fn integration_not_found() -> ApiError {
     ApiError::new(
         http::StatusCode::NOT_FOUND,
         "integration_not_found",

@@ -174,11 +174,7 @@ async fn the_level_fixes_which_scope_columns_are_set() {
             .is_err()
     );
     let none = (None, None, None);
-    assert!(
-        insert(&pool, &w, "team", none, "C1", "deny")
-            .await
-            .is_err()
-    );
+    assert!(insert(&pool, &w, "team", none, "C1", "deny").await.is_err());
     assert!(
         insert(&pool, &w, "instance", none, "C1", "block")
             .await
@@ -221,8 +217,14 @@ async fn a_workspaces_and_an_agents_limit_are_at_least_two() {
     let (_db, pool) = TestDb::with_pool().await;
     let w = world(&pool).await;
     for (sql, id) in [
-        ("UPDATE workspaces SET channel_max_members = $2 WHERE id = $1", w.ws),
-        ("UPDATE agents SET channel_max_members = $2 WHERE id = $1", w.agent),
+        (
+            "UPDATE workspaces SET channel_max_members = $2 WHERE id = $1",
+            w.ws,
+        ),
+        (
+            "UPDATE agents SET channel_max_members = $2 WHERE id = $1",
+            w.agent,
+        ),
     ] {
         let set = |v: i32| sqlx::query(sql).bind(id).bind(v);
         assert!(set(1).execute(&pool).await.is_err(), "{sql}");
@@ -252,12 +254,11 @@ async fn entries_go_with_their_integration_organization_or_workspace_and_outlive
         .execute(&pool)
         .await
         .unwrap();
-    let authored: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM channel_space_rules WHERE created_by IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let authored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM channel_space_rules WHERE created_by IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!((authored, count(&pool).await), (0, 6));
 
     // An agent goes.

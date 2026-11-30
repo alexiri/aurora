@@ -69,6 +69,7 @@ pub struct RuleRow {
     pub integration_label: String,
     /// The organization that owns the integration; `None` for an instance integration.
     pub integration_org_id: Option<Uuid>,
+    pub integration_status: String,
     pub space_ref: String,
     pub space_label: String,
     /// `channel` | `private`, as it was when the entry was made.
@@ -78,9 +79,9 @@ pub struct RuleRow {
     pub created_at: DateTime<Utc>,
 }
 
-const SELECT: &str =
-    "SELECT r.id, r.level, r.integration_id, i.tenant_label AS integration_label,
-        i.org_id AS integration_org_id, r.space_ref, r.space_label, r.space_kind, r.effect,
+const SELECT: &str = "SELECT r.id, r.level, r.integration_id, i.tenant_label AS integration_label,
+        i.org_id AS integration_org_id, i.status AS integration_status, r.space_ref,
+        r.space_label, r.space_kind, r.effect,
         u.display_name AS created_by_name, r.created_at
     FROM channel_space_rules r
     JOIN channel_integrations i ON i.id = r.integration_id
@@ -163,9 +164,7 @@ pub async fn lock_list(
     integration: Uuid,
 ) -> Result<(), DbError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!(
-            "channel_space_rules:{scope:?}:{integration}"
-        ))
+        .bind(format!("channel_space_rules:{scope:?}:{integration}"))
         .execute(conn)
         .await?;
     Ok(())
