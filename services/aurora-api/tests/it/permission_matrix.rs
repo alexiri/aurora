@@ -1657,7 +1657,25 @@ const ROWS: &[Row] = &[
         false,
     ),
     r("GET", "/v1/connector-availability", G::Auth, false),
-    r("GET", "/v1/agents/{agent}/presences", G::WsUse, false),
+    // (FIX-314, C-1229..C-1231) Where an agent is in chat: its users and administrators.
+    r(
+        "GET",
+        "/v1/agents/{agent}/presences",
+        G::WsUseOrAdminister,
+        false,
+    ),
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/agent-chats",
+        G::WsUseOrAdminister,
+        false,
+    ),
+    r(
+        "GET",
+        "/v1/orgs/{org}/channel-integrations/{id}/agents",
+        G::Admin,
+        false,
+    ),
     r(
         "GET",
         "/v1/agents/{agent}/presence-options",

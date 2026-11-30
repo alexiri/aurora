@@ -13,6 +13,7 @@ import { MainAction } from "@/components/ui/main-action";
 import { PageHeader } from "@/components/ui/page-header";
 import { useAgentNeedsCounts } from "@/lib/api/agent-needs";
 import { useApprovalsStream } from "@/lib/api/approvals";
+import { useWorkspaceAgentChats } from "@/lib/api/channels";
 import { useAgents, useResolve, useWorkspace } from "@/lib/api/queries";
 import { queryKeys } from "@/lib/api/queries";
 import { isEmergencyReader } from "@/lib/emergency";
@@ -70,6 +71,9 @@ export function AgentsView() {
   const workspace = useWorkspace(wsId);
   // (P5-REFINE-11 item 11) Approvals waiting for the viewer, per agent row; nothing for a person who cannot decide.
   const needs = useAgentNeedsCounts(wsId);
+  // (FIX-314, C-1230) Where the agents are in chat, in one read; an emergency reader's grant doesn't cover chats.
+  const chats = useWorkspaceAgentChats(workspace.data && !isEmergencyReader(workspace.data) ? wsId : undefined);
+  const inChat = new Map((chats.data?.items ?? []).map((c) => [c.agent_id, c.presences]));
   const base = `/o/${org}/w/${ws}/agents`;
   const behind = (agents.data?.items ?? []).filter((a) => a.needs_update);
   // The agents the running walkthrough reviews, fixed when it starts: every apply refetches the
@@ -126,6 +130,7 @@ export function AgentsView() {
       />
       {agents.isPending ? <Loading /> : null}
       {agents.isError ? <ErrorState error={agents.error} onRetry={() => agents.refetch()} /> : null}
+      {chats.isError ? <ErrorState error={chats.error} onRetry={() => void chats.refetch()} /> : null}
       {!emergency && agents.data && (needsUpdateFilter || behind.length > 0) ? (
         <section className="space-y-2 rounded-card border border-line bg-surface p-4" data-testid="needs-update">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -164,6 +169,7 @@ export function AgentsView() {
           wsId={emergency ? undefined : wsId}
           orgId={emergency ? undefined : resolved.data?.org.id}
           chat={!emergency}
+          inChat={inChat}
         />
       ) : null}
       {reviewing ? (

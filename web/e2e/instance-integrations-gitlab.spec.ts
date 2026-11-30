@@ -152,7 +152,10 @@ test("2. an agent of each organization connects its own account", async () => {
     await pat.page.goto(`/o/${agent.org.slug}/chat-platforms`);
     const row = pat.page.getByTestId("org-instance-row").filter({ hasText: integration.label });
     await expect(row).toContainText("Connected by your instance admins", { timeout: 30_000 });
-    await expect(row).toContainText(`1 agent of ${agent.org.name} is on it.`);
+    // (FIX-314, C-1231) Its own agent on it, and not the other organization's.
+    const onIt = row.getByRole("list", { name: `Agents on ${integration.label}` });
+    await expect(onIt.getByRole("listitem")).toHaveCount(1);
+    await expect(onIt.getByRole("link", { name: agent.name })).toBeVisible();
   }
   // The tagger's GitLab account is pat's, as the instance admin linked it (C-1218): pat may use both agents, so only
   // the tagged account decides who wakes.

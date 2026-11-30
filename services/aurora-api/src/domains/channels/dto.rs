@@ -349,6 +349,15 @@ pub struct Presence {
     /// (C-1215) False while the integration does not serve the agent's organization: the
     /// presence keeps its status, and the platform is silent for the agent.
     pub served: bool,
+    /// (C-1229) How many channels the agent is bound in on this integration; their names are a
+    /// separate read.
+    pub bindings: PresenceBindings,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PresenceBindings {
+    /// The agent's active space bindings.
+    pub count: i64,
 }
 
 /// One integration an agent may attach a presence to (C-39): metadata only.

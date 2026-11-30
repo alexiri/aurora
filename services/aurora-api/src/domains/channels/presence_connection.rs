@@ -29,6 +29,8 @@ use aurora_registry::manifest::{Connect, FieldType, FormField};
 use aurora_registry::snapshot::Snapshot;
 use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use uuid::Uuid;
 
 /// Why a connection-backed presence has no token to hand out (the presence's `status_reason`).
@@ -784,31 +786,48 @@ pub async fn views(s: &AppState, rows: &[PresenceRow]) -> Result<Vec<Presence>, 
         return Ok(out);
     }
     let snap = registry::active_typed(s).await?;
+    // A list of many presences (C-1230, C-1231) reads each connection, integration and
+    // connector once, not once per row.
+    let ids: Vec<Uuid> = rows.iter().filter_map(|r| r.connection_id).collect();
+    let conns: HashMap<Uuid, ConnectionRow> = connections::get_many(&s.pool, &ids)
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c))
+        .collect();
+    let mut integrations: HashMap<Uuid, (IntegrationRow, Option<PresenceConnection>)> =
+        HashMap::new();
     for (row, view) in rows.iter().zip(out.iter_mut()) {
         let Some(id) = row.connection_id else {
             continue;
         };
-        let Some(conn) = connections::get(&s.pool, id).await? else {
+        let Some(conn) = conns.get(&id) else {
             continue;
         };
         view.connection = Some(PresenceConnectionRef {
             id,
             label: conn.label.clone(),
-            scope: scope_of(&conn),
+            scope: scope_of(conn),
         });
         if !presence_live(&row.status, row.status_reason.as_deref()) {
             continue;
         }
-        let integration = aurora_db::repo::channel_integrations::get(&s.pool, row.integration_id)
-            .await?
-            .ok_or_else(|| ApiError::internal("Integration vanished."))?;
-        let usable = connectors::get(&s.pool, &integration.connector_id)
-            .await?
-            .as_ref()
-            .and_then(connection_spec)
-            .is_some_and(|spec| {
-                connection_usable(&conn, &spec, snap.as_ref(), &integration, row.org_id)
-            });
+        let (integration, spec) = match integrations.entry(row.integration_id) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                let integration =
+                    aurora_db::repo::channel_integrations::get(&s.pool, row.integration_id)
+                        .await?
+                        .ok_or_else(|| ApiError::internal("Integration vanished."))?;
+                let spec = connectors::get(&s.pool, &integration.connector_id)
+                    .await?
+                    .as_ref()
+                    .and_then(connection_spec);
+                e.insert((integration, spec))
+            }
+        };
+        let usable = spec.as_ref().is_some_and(|spec| {
+            connection_usable(conn, spec, snap.as_ref(), integration, row.org_id)
+        });
         if !usable {
             view.status = PresenceStatus::NeedsAttention;
             view.status_reason = Some(CONNECTION_UNAVAILABLE.to_owned());

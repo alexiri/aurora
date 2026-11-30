@@ -22,7 +22,7 @@ const integration = {
 
 const presence = {
   id: "00000000-0000-4000-8000-000000000702", agent_id: agent.id, integration_id: integration.id, connector_id: "mattermost",
-  tenant_label: integration.tenant_label, mode: "shared", handle: "@daneel", status: "active", status_reason: null, served: true, created_at: now,
+  tenant_label: integration.tenant_label, mode: "shared", handle: "@daneel", status: "active", status_reason: null, served: true, bindings: { count: 1 }, created_at: now,
 };
 
 /** Integration-setup fields of the real Mattermost connector (docs/20) as `GET /v1/connectors` serves them. */

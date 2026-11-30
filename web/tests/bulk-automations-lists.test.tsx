@@ -23,7 +23,7 @@ const hook = (id: string, name: string, enabled = true) => ({
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", created_by: { id: "u", display_name: "U" }, last_delivery_at: null,
 });
 const chat = {
-  id: "p1", agent_id: "a1", connector_id: "c1", tenant_label: "acme", mode: "bot", status: "active", status_reason: null,
+  id: "p1", agent_id: "a1", connector_id: "c1", tenant_label: "acme", mode: "dedicated", status: "active", status_reason: null, served: true, bindings: { count: 0 },
 };
 
 const page = (canOwn: boolean) => <AutomationsTab agentId="a1" agentName="Daneel" agentBase="/o/acme/w/main/agents/daneel" wsId="w1" canOwn={canOwn} />;

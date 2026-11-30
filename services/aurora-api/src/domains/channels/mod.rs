@@ -12,6 +12,7 @@
 //! * plaintext credentials sent in a `credentials.validate` op payload are blanked once the op
 //!   finished.
 pub mod actions;
+mod agent_chats;
 pub mod agent_text;
 mod bindings;
 pub mod card_requests;

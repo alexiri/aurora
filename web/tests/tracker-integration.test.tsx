@@ -24,6 +24,8 @@ function setup(items: unknown[] = [], extra: Record<string, Handler> = {}, provi
     "GET /v1/orgs/o1": () => json(200, org),
     "GET /v1/orgs/o1/channel-integrations": () => json(200, { items, next_cursor: null }),
     "GET /v1/orgs/o1/workspaces": () => json(200, { items: [], next_cursor: null }),
+    // (FIX-314, C-1231) Each connection lists the organization's agents on it.
+    "GET /v1/orgs/o1/channel-integrations/i1/agents": () => json(200, { items: [] }),
     "POST /v1/orgs/o1/channel-integrations:probe": () => json(200, { choices: {}, tenant_label: "gitlab.example.org", warnings: [] }),
     ...extra,
   });

@@ -20,6 +20,7 @@ import { EVERY_ORGANIZATION_LINE } from "@/lib/chat-platforms";
 
 import { ConnectorBlocked, NoConnectorsYet } from "./connector-blocked";
 import { InstanceOrgRow } from "./instance-org-row";
+import { IntegrationAgents } from "./integration-agents";
 import { IntegrationDialog } from "./integration-dialog";
 import { IntegrationSettings } from "./integration-settings";
 import { IntegrationStepper } from "./integration-stepper";
@@ -74,6 +75,8 @@ function IntegrationRow({
         />
       </IntegrationSettings>
       {links ? <UserLinks integration={integration} /> : null}
+      {/* (FIX-314, C-1231) The organization's agents on this connection. */}
+      <IntegrationAgents orgId={orgId} orgName={org.data?.name ?? "this organization"} integration={integration} tracker={isTrackerConnector(connector)} />
     </li>
   );
 }

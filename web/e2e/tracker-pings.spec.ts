@@ -49,7 +49,7 @@ const integration = {
 
 const presence = {
   id: "00000000-0000-4000-8000-000000000902", agent_id: agent.id, integration_id: integration.id, connector_id: "jira", tenant_label: host,
-  mode: "dedicated", handle: "@nightmanager", status: "disabled", status_reason: "credential_dead", poll: "normal", served: true, setup: { projects: ["OPS"] },
+  mode: "dedicated", handle: "@nightmanager", status: "disabled", status_reason: "credential_dead", poll: "normal", served: true, bindings: { count: 0 }, setup: { projects: ["OPS"] },
   connection: { id: "00000000-0000-4000-8000-000000000903", label: "Night Manager", scope: "workspace" }, created_at: now,
 };
 

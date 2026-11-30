@@ -48,6 +48,10 @@ const ADMINISTER: &[(&str, &[&str])] = &[
     // Metadata reads.
     ("/workspaces/{ws}/usage", &["get"]),
     ("/workspaces/{ws}/agent-tokens", &["get"]),
+    // (FIX-314, C-1229, C-1230, D-538) Where agents are in chat: the summary only for an
+    // administrator (both reads also answer `can_use`; the channels' names are own access).
+    ("/workspaces/{ws}/agent-chats", &["get"]),
+    ("/agents/{agent}/presences", &["get"]),
     // The workspace's emergency-access history: own access or `can_administer` (C-1164) —
     // `can_administer` alone succeeding puts it on this list.
     ("/workspaces/{ws}/emergency-access", &["get"]),
@@ -223,7 +227,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/models/by-key", &["get"]),
     ("/agents/{agent}/peer-tasks", &["get"]),
     ("/agents/{agent}/presence-options", &["get"]),
-    ("/agents/{agent}/presences", &["get", "post"]),
+    ("/agents/{agent}/presences", &["post"]),
     ("/agents/{agent}/presences:probe", &["post"]),
     ("/agents/{agent}/previews", &["get", "post"]),
     ("/agents/{agent}/reach", &["get"]),

@@ -32,6 +32,10 @@ pub struct PresenceRow {
     /// (13 §5.14) The integration serves the agent's organization. While it does not, the
     /// presence keeps its status but the platform is silent for the agent.
     pub served: bool,
+    /// (C-1230) The connector's display name; its id while it has none.
+    pub platform_label: String,
+    /// (C-1229) The agent's active space bindings on this integration.
+    pub bindings_count: i64,
 }
 
 impl std::fmt::Debug for PresenceRow {
@@ -51,9 +55,13 @@ fn select() -> String {
     format!(
         "SELECT p.id, p.agent_id, p.integration_id, p.mode, p.platform_user_ref, p.handle,
         p.credentials_ref, p.credentials_version, p.status, p.status_reason, p.created_at,
-        i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup, {served} AS served
+        i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup, {served} AS served,
+        COALESCE(NULLIF(btrim(co.display_name), ''), i.connector_id) AS platform_label,
+        (SELECT count(*) FROM space_bindings sb WHERE sb.agent_id = p.agent_id
+            AND sb.integration_id = p.integration_id AND sb.active) AS bindings_count
     FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
-    JOIN agents pa ON pa.id = p.agent_id",
+    JOIN agents pa ON pa.id = p.agent_id
+    LEFT JOIN connectors co ON co.id = i.connector_id",
         served = served_sql("i", "pa.org_id"),
     )
 }
@@ -103,6 +111,61 @@ pub async fn list_for_integration<'e, E: PgExecutor<'e>>(
         select()
     )))
     .bind(integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (C-1230) The presences of every agent of a workspace, by agent.
+pub async fn list_for_workspace<'e, E: PgExecutor<'e>>(
+    exec: E,
+    workspace: Uuid,
+) -> Result<Vec<PresenceRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} WHERE pa.workspace_id=$1 ORDER BY p.agent_id, p.created_at, p.id",
+        select()
+    )))
+    .bind(workspace)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// (C-1231, SEC-183 (3)) The presences on an integration of **one organization's** agents.
+pub async fn list_for_integration_in_org<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    org: Uuid,
+) -> Result<Vec<PresenceRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} WHERE p.integration_id=$1 AND pa.org_id=$2 ORDER BY p.created_at, p.id",
+        select()
+    )))
+    .bind(integration)
+    .bind(org)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// An agent's names and its workspace's.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AgentPlace {
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    pub agent_handle: String,
+    pub workspace_id: Uuid,
+    pub workspace_name: String,
+}
+
+pub async fn agent_places<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agents: &[Uuid],
+) -> Result<Vec<AgentPlace>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT a.id AS agent_id, a.name AS agent_name, a.handle AS agent_handle,
+                a.workspace_id, w.name AS workspace_name
+           FROM agents a JOIN workspaces w ON w.id = a.workspace_id
+          WHERE a.id = ANY($1)",
+    )
+    .bind(agents)
     .fetch_all(exec)
     .await?)
 }

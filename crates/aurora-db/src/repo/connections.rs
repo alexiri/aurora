@@ -88,6 +88,19 @@ pub async fn get<'e, E: PgExecutor<'e>>(
     )
 }
 
+/// The connections of `ids` that exist, in one query.
+pub async fn get_many<'e, E: PgExecutor<'e>>(
+    exec: E,
+    ids: &[Uuid],
+) -> Result<Vec<ConnectionRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE c.id = ANY($1)"
+    )))
+    .bind(ids)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// (FIX-154, C-896) The oldest active workspace-scope connection of `app_id` in `workspace_id`.
 pub async fn oldest_active_in_workspace<'e, E: PgExecutor<'e>>(
     exec: E,
