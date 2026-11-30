@@ -187,31 +187,61 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
     sorted without case. String values and numbers keep their case and bytes. For
     this reading the rule's value is not taken apart or changed, so it may be any
     fragment. A compared string (not an object or array) is compared with case;
-  - (FIX-311) when that value is an **object or an array** and the rule's value
-    names members of an object, the place of those members does not decide
-    either. A value names members when it reads as JSON object members: a
-    **braced** object with one or more (`{"force":true}`), or **two or more**
-    without braces (`"force":true,"branch":"main"`). One member without braces
-    (`"force":true`), a value that does not read so (cut in the middle of a
-    member, or with two names that are one without case) and `{}` are text only.
-    A hit in the text decides as before, wherever it is found. Where the text
-    misses, with and without case, but the value's members are held as follows,
-    the condition is Unknown, for every operator:
+  - (FIX-311, FIX-312) when that value is an **object or an array** and the
+    rule's value names members of an object or is an array, neither the place of
+    those members or elements nor the type a value is written in decides either.
+    A value names members when it reads as JSON object members: a **braced**
+    object with one or more (`{"force":true}`), **two or more** without braces
+    (`"force":true,"branch":"main"`), or **one** without braces
+    (`"force":true`, `"opts":{"a":1}`, `"labels":["prod"]`; under `equals` only
+    one whose value is an object, since no other is ever the whole text of an
+    object). A value is an array when all of it reads as a JSON array with at
+    least one element (`["prod"]`). A value that is neither (cut in the middle
+    of a member, or with two names that are one without case), `{}` and `[]` are
+    text only here. A hit in the text decides as before, wherever it is found.
+    Where the text misses, with and without case, but what the value names is
+    held as follows, the condition is Unknown, for every operator:
     - `contains` and `not_contains`: **some object within the compared value**, at
       any depth, the compared value itself included, holds every named member at
-      any position among its own members. So a rule on `/actions` finds
+      any position among its own members; or, for an array value, **some array**
+      there holds it. So a rule on `/actions` finds
       `"action":"delete","file_path":".gitlab-ci.yml"` in whichever element of the
       array holds both (a pointer cannot: the sender chooses an element's place).
-      One object must hold them all. An object given as a named member's value
-      (inside its arrays too) may hold more members than the rule writes;
-    - `equals`: the compared value itself is an object with **exactly** those
-      members, and so is every object inside them.
+      One object must hold all the named members: members spread over sibling
+      objects are a miss. An object given as a named member's or listed
+      element's value (inside its arrays too) may hold more members than the
+      rule writes. An **array** is held by one that has **every element listed**,
+      in any order and among any others (`"labels":["prod"]` finds
+      `["dev","prod"]`); an element listed twice need be there once, and `[]`
+      only by an empty array;
+    - `equals`: the compared value itself is exactly that: an object with
+      **exactly** those members, or an array with exactly those elements in that
+      order, and so is every object and array inside them.
 
-    Member names are read without case at every depth. The members' values
-    compare as JSON values, not as text: an array has the same elements in the
-    same order and no more, `3.0` is `3`, strings keep their case, and a value
-    keeps its type (`"true"` is not `true`). A member that is missing or has
-    another value is a miss;
+    Member names are read without case at every depth. The values compare as
+    JSON values, not as text: `3.0` is `3`, strings keep their case, and a
+    scalar is also compared as a receiver that coerces types reads it (next
+    item). A member or element that is missing or has another value is a miss;
+  - (FIX-312) many receivers **coerce types** (form-style APIs read `"true"` or
+    `1` as `true`), so a scalar written in another of these forms is doubt, not a
+    miss. This is the whole list, and it works both ways, whichever side the rule
+    writes:
+    - a boolean: `true` is also `"true"`, `"1"` and `1`; `false` is also
+      `"false"`, `"0"` and `0`;
+    - a number and a string that writes it as JSON writes numbers, with nothing
+      around it (`5` and `"5"` or `"5.0"`; not `"05"`, `"+5"` or `" 5"`);
+    - `null` and `""`.
+
+    Two strings are never coerced to each other (`"1"` is not `"true"`,
+    `"5"` is not `"5.0"`), and nothing else is: not `"TRUE"`, `"yes"`, `"on"`,
+    `2`, nor `null` for `false` or `0`. It applies to every value read by member
+    or element (above), and to a pointer that leads **to a scalar** (a string,
+    number, boolean or null): there the rule's whole value is also read as one
+    JSON scalar (an empty value as `""`), and where the text misses but the two
+    are one value by this list, or are the same value written differently
+    (`1.50` for `1.5`, `"main"` with its quotes for the string `main`), the
+    condition is Unknown, for every operator. A value that is a scalar or a
+    piece of text, compared with an object or array, is not coerced;
   - the GraphQL kind applies the first rule to `query` and `operationName`.
 
   In short: a whole number written as a float (`100.0`, `1e2`, `-0`), a name
@@ -221,20 +251,18 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   approval holds it (or a rate limit counts it) unless the rest of the scope is
   stricter (*Doubt*, above).
 
-  So how `contains` and `equals` read the members of objects (`not_contains`
-  is `contains` turned round, and unknown stays unknown). Because the lookup by
-  member (FIX-311) only ever makes a condition Unknown, a block rule that names
-  members this way holds when a request puts another member between them, writes
-  them in an order the sorted text does not have, or nests them deeper; an
-  approval rule holds such a request unless the rest of the scope is stricter;
-  and a **plain allow rule still does not match it**: it matches only what the
-  text finds, with an object's members in sorted order and nothing between the
-  named ones. Write an allow rule's members in that order, or use one condition
-  per member with a `json_pointer` to each.
-
-  The lookup does not coerce types: a receiver that reads `"true"` or `1` as
-  `true` acts on a value no rule on `true` names, however many members the rule
-  has.
+  So how `contains` and `equals` read the values of a body (`not_contains` is
+  `contains` turned round, and unknown stays unknown). Because the lookup by
+  member, element and type (FIX-311, FIX-312) only ever makes a condition
+  Unknown, a block rule holds when a request puts another member between the
+  named ones, writes them in an order the sorted text does not have, nests them
+  deeper, adds elements to a named array or reorders it, or writes a value in
+  another of the listed types; an approval rule holds such a request unless the
+  rest of the scope is stricter; and a **plain allow rule still does not match
+  it**: it matches only what the text finds, with an object's members in sorted
+  order, nothing between the named ones, and values in the types the rule
+  writes. Write an allow rule's members in that order, or use one condition per
+  member with a `json_pointer` to each.
 
   What is off the path decides nothing. The same reader serves every other place
   that parses a request body and lets the bytes, or a rewrite of them, go on: a
@@ -590,7 +618,8 @@ facts per tool (one per tool's first method/path example).
   limits the rate. `condition_fields_unreadable`: a restricting rule's condition,
   or a `not_contains` condition of any rule (getting past it frees the request
   there too), has a `json_pointer` and a value that seems to name several fields
-  but does not read as whole members (*One reading of a JSON body*), so only its
+  but does not read as whole members or as an array (*One reading of a JSON
+  body*), so only its
   text is compared and a request can put other fields between them. It is a hint
   from the value's punctuation and decides nothing. `condition_raw_fields`: a
   restricting rule's condition has no `json_pointer` and a value that reads as one

@@ -390,16 +390,19 @@ impl Condition {
         };
         let hit = match &found {
             None => false,
-            Some(Value::String(s)) => compare(s),
             Some(v) => {
-                // (D-530) An object or array reads with its keys sorted: the sender's order of
-                // members must decide nothing.
-                let hit = String::from_utf8(aurora_core::canonical_json::to_bytes(v))
-                    .is_ok_and(|text| compare(&text));
-                // A miss that only the case of a member name makes is not a miss, nor one
-                // that only the place of the named members among the others makes.
+                let hit = match v {
+                    Value::String(s) => compare(s),
+                    // (D-530) An object or array reads with its keys sorted: the sender's order
+                    // of members must decide nothing.
+                    v => String::from_utf8(aurora_core::canonical_json::to_bytes(v))
+                        .is_ok_and(|text| compare(&text)),
+                };
+                // A miss that only the case of a member name makes is not a miss, nor one that
+                // only the place of the named members or elements among the others makes, nor
+                // one that only the type a value is written in makes.
                 if !hit
-                    && (name_case::matches(v, &self.value, whole)
+                    && ((!v.is_string() && name_case::matches(v, &self.value, whole))
                         || members::matches(v, &self.value, whole))
                 {
                     return Tri::Unknown;
