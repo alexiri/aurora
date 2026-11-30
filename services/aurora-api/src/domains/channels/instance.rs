@@ -550,6 +550,14 @@ fn org_page(s: &AppState, slug: &str) -> String {
     )
 }
 
+/// One workspace's part of a notice to one of its owners.
+struct Affected {
+    workspace: String,
+    org_slug: String,
+    workspace_slug: String,
+    agents: Vec<String>,
+}
+
 /// The agents named in one notice; more are counted.
 const NOTICE_AGENTS_MAX: usize = 10;
 
@@ -583,14 +591,18 @@ async fn owner_notices(
     .fetch_all(&mut *conn)
     .await
     .map_err(DbError::from)?;
-    // `(e-mail, workspace)` → (workspace name, slugs, agent names).
-    let mut by_owner: BTreeMap<(String, Uuid), (String, String, String, Vec<String>)> =
-        BTreeMap::new();
+    // One e-mail per (owner, workspace).
+    let mut by_owner: BTreeMap<(String, Uuid), Affected> = BTreeMap::new();
     for (email, ws, ws_name, org_slug, ws_slug, agent) in rows {
         by_owner
             .entry((email, ws))
-            .or_insert_with(|| (ws_name, org_slug, ws_slug, Vec::new()))
-            .3
+            .or_insert_with(|| Affected {
+                workspace: ws_name,
+                org_slug,
+                workspace_slug: ws_slug,
+                agents: Vec::new(),
+            })
+            .agents
             .push(name(&agent));
     }
     let label = name(&row.tenant_label);
@@ -598,7 +610,13 @@ async fn owner_notices(
     Ok(Notice(
         by_owner
             .into_iter()
-            .map(|((email, _), (ws_name, org_slug, ws_slug, agents))| {
+            .map(|((email, _), affected)| {
+                let Affected {
+                    workspace,
+                    org_slug,
+                    workspace_slug,
+                    agents,
+                } = affected;
                 let mut list = agents
                     .iter()
                     .take(NOTICE_AGENTS_MAX)
@@ -613,13 +631,13 @@ async fn owner_notices(
                     "{label} can't be used for your organization any more. These agents of the \
                      workspace \"{}\" can't be reached there while this lasts: {list}. Nothing \
                      was deleted: everything comes back when {label} can be used again.",
-                    name(&ws_name)
+                    name(&workspace)
                 );
                 Mail::new(
                     &email,
                     &subject,
                     &body,
-                    &format!("{base}/o/{org_slug}/w/{ws_slug}/agents"),
+                    &format!("{base}/o/{org_slug}/w/{workspace_slug}/agents"),
                 )
             })
             .collect(),

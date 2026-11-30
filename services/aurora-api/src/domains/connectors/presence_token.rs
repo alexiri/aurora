@@ -122,15 +122,19 @@ async fn owned_presence(
     c: &ConnectorCtx,
     connection: Uuid,
 ) -> Result<Option<(Uuid, Uuid)>, ApiError> {
-    Ok(sqlx::query_as(
+    // (SEC-183 (5)) A presence of an organization that is not served is not there, whatever
+    // the connector's older config says.
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.id, p.integration_id FROM channel_presences p
-           JOIN channel_integrations i ON i.id = p.integration_id
-          WHERE p.connection_id = $1 AND i.connector_id = $2 AND i.owner_replica_id = $3
-            AND i.status = 'active'
+           JOIN channel_integrations ci ON ci.id = p.integration_id
+           JOIN agents a ON a.id = p.agent_id
+          WHERE p.connection_id = $1 AND ci.connector_id = $2 AND ci.owner_replica_id = $3
+            AND ci.status = 'active' AND {served}
             AND (p.status = 'active'
                  OR (p.status = 'needs_attention' AND p.status_reason = $4))
           ORDER BY p.id LIMIT 1",
-    )
+        served = integrations::served_sql("ci", "a.org_id"),
+    )))
     .bind(connection)
     .bind(&c.connector.id)
     .bind(c.replica)
@@ -400,12 +404,16 @@ type ReportedPresence = (Uuid, String, Option<String>, Option<Uuid>, bool);
 /// `POST /v1/connector/presence-report` (C-1187): what the connector learned about a presence's
 /// token and polling. Writes only on a change.
 pub async fn report(s: &AppState, c: &ConnectorCtx, req: &PresenceReport) -> Result<(), ApiError> {
-    let found: Option<ReportedPresence> = sqlx::query_as(
+    // A presence of an organization that is not served is as an unknown one (SEC-183 (5)).
+    let found: Option<ReportedPresence> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT p.agent_id, p.status, p.status_reason, p.connection_id,
-                COALESCE(i.owner_replica_id = $3, false) AS owned
-           FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
-          WHERE p.id = $1 AND i.connector_id = $2",
-    )
+                COALESCE(ci.owner_replica_id = $3, false) AS owned
+           FROM channel_presences p
+           JOIN channel_integrations ci ON ci.id = p.integration_id
+           JOIN agents a ON a.id = p.agent_id
+          WHERE p.id = $1 AND ci.connector_id = $2 AND {served}",
+        served = integrations::served_sql("ci", "a.org_id"),
+    )))
     .bind(req.presence_id)
     .bind(&c.connector.id)
     .bind(c.replica)

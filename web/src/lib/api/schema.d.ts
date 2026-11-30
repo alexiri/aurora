@@ -11097,6 +11097,12 @@ export interface components {
             attached: boolean;
             handle: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description (C-1222) The agent's organization: the choices of an instance integration span several.
+             */
+            org_id: string;
+            org_name: string;
             /** Format: uuid */
             workspace_id: string;
             workspace_name: string;
@@ -11107,9 +11113,10 @@ export interface components {
             /**
              * Format: uuid
              * @description The integration's organization (the sign-in link page links to that organization's
-             *     workspaces when the person has no agent yet).
+             *     workspaces when the person has no agent yet); `null` for an instance integration
+             *     (C-1222).
              */
-            org_id: string;
+            org_id: string | null;
             shared_bot?: components["schemas"]["SharedBotRef"] | null;
         };
         /**
@@ -16123,6 +16130,11 @@ export interface components {
             mode: components["schemas"]["PresenceMode"];
             /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
             poll: components["schemas"]["PresencePoll"];
+            /**
+             * @description (C-1215) False while the integration does not serve the agent's organization: the
+             *     presence keeps its status, and the platform is silent for the agent.
+             */
+            served: boolean;
             /** @description (C-1185) Its non-secret settings. */
             setup?: Record<string, never> | null;
             status: components["schemas"]["PresenceStatus"];
@@ -16179,6 +16191,11 @@ export interface components {
             modes: components["schemas"]["PresenceMode"][];
             /** @description `{ dedicated?: { fields: FormField[] } }`. */
             presence_setup: Record<string, never>;
+            /**
+             * @description (C-1220) `instance` for an integration the instance admins connected for several
+             *     organizations.
+             */
+            scope: components["schemas"]["ChannelScope"];
             tenant_label: string;
         };
         PresenceOptionList: {

@@ -47,6 +47,16 @@ async fn two_orgs() -> T {
             .unwrap();
     }
     w.h.bind_ws(b.ws, b.member_id, "member").await;
+    // This platform has pickers and buttons, and people can tag an account without writing.
+    sqlx::query(
+        "UPDATE connectors SET manifest = jsonb_set(manifest, '{capabilities}',
+             manifest->'capabilities'
+             || '{\"buttons\": true, \"menus\": true, \"addressed\": [\"assigned\"]}'::jsonb)
+          WHERE id = 'fake'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
     let id = instance(&w, "T1", json!({})).await;
     let a1 = w.agent("a1").await;
     let b1 = w.h.hosted_agent(b.org, b.ws, "b1").await;
@@ -90,6 +100,7 @@ impl T {
         )
         .await;
         assert_eq!(s, 200, "{v}");
+        assert_eq!(v["accepted"], json!([id]), "{v}");
         let handlers = processor::handlers();
         for _ in 0..20 {
             if processor::process_batch(&self.w.h.state, &handlers)
@@ -396,7 +407,8 @@ async fn choices_name_the_organization_only_when_they_span_several() {
     assert!(card.contains(&format!("b1 (@b1) · {WS_B}")), "{card}");
     names_nothing_of(&card, &[B_NAME]);
     names_nothing_of(&card, &OF_A);
-    names_nothing_of(&card, &["a1"]);
+    // (By the label: a bare short handle also matches the token's characters by chance.)
+    names_nothing_of(&card, &["(@a1)"]);
 
     // `agents`.
     let before = t.posts().await.len();
@@ -414,7 +426,7 @@ async fn choices_name_the_organization_only_when_they_span_several() {
     assert_eq!(t.command("c2", "UBM", "C9", "agents", "").await, "agents");
     let text = t.texts_after(before).await.join("\n");
     assert!(text.contains(&format!("(b1 · {WS_B})")), "{text}");
-    names_nothing_of(&text, &[B_NAME, "a1"]);
+    names_nothing_of(&text, &[B_NAME, "`a1`"]);
     names_nothing_of(&text, &OF_A);
 
     // `use` with a handle both organizations have.
@@ -581,7 +593,7 @@ async fn an_organization_admin_binds_only_its_own_organizations_agents() {
     assert_eq!(t.result("b3").await, "binding_requested");
     let card = t.posts().await[before].to_string();
     assert!(card.contains("a1 (@a1)"), "{card}");
-    names_nothing_of(&card, &["b1"]);
+    names_nothing_of(&card, &["(@b1)"]);
     names_nothing_of(&card, &OF_B);
 }
 
@@ -747,6 +759,8 @@ async fn an_unserved_binding_routes_nothing_blocks_nobody_and_is_replaced() {
 
     // Bound from the dashboard.
     let path = format!("/v1/agents/{}/space-bindings", t.a1);
+    // What is queued already goes first: the next claims are the binding's own checks.
+    t.w.claim_now(&t.w.fake).await;
     let ((s, v), _) = tokio::join!(
         t.w.call(
             &t.w.owner,
@@ -952,7 +966,7 @@ async fn queued_posts_of_an_unserved_agent_are_dropped() {
         t.w.call(
             &t.b.owner,
             Method::POST,
-            &format!("/v1/approvals/{approval}/decide"),
+            &format!("/v1/approvals/{approval}/decision"),
             Some(json!({"decision": "approve"})),
         )
         .await;
@@ -996,7 +1010,9 @@ async fn the_owners_of_affected_workspaces_are_told_when_an_organization_stops_b
                 let text = format!("{}\n{}", m.subject, m.body);
                 assert!(text.contains(&label) && text.contains("b1"), "{text}");
                 names_nothing_of(&text, &OF_A);
-                names_nothing_of(&text, &["a1"]);
+                // The words, without the link (whose slugs are random).
+                let words = text.split("http").next().unwrap_or_default();
+                names_nothing_of(words, &["a1"]);
             }
             w.h.mail.clear();
         }
@@ -1077,7 +1093,7 @@ async fn the_sign_in_link_needs_a_member_of_a_served_organization() {
     let (s, v) = preview(t.b.member.clone()).await;
     assert_eq!(s, 200, "{v}");
     let (s, v) = confirm(t.b.member.clone()).await;
-    assert_eq!(s, 201, "{v}");
+    assert_eq!(s, 200, "{v}");
     let link_id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
     // The link belongs to no organization: the instance log.
     assert_eq!(
@@ -1325,7 +1341,7 @@ async fn reports_count_the_instance_integrations_that_serve() {
                 .call(&who, Method::GET, "/v1/me/chat-platforms", None)
                 .await;
             assert_eq!(s, 200, "{v}");
-            v["items"].as_array().map_or(0, Vec::len)
+            v["platforms"].as_array().unwrap().len()
         }
     };
     let has = |org: Uuid| {
@@ -1339,7 +1355,7 @@ async fn reports_count_the_instance_integrations_that_serve() {
     // Once, although the person is in both organizations.
     assert_eq!(platforms(t.both_cookie.clone()).await, 1);
     assert_eq!(platforms(t.b.member.clone()).await, 1);
-    assert_eq!(platforms(t.w.outsider.clone()).await, 1);
+    assert_eq!(platforms(t.w.outsider.clone()).await, 0, "no organization");
     assert!(has(t.b.org).await);
     t.switch_b(false).await;
     assert_eq!(platforms(t.b.member.clone()).await, 0);
@@ -1549,6 +1565,12 @@ async fn every_inbound_event_kind_follows_served() {
     let pb2 = presence(&t.w, b2, t.b.org, t.id, "dedicated").await;
     let bot = format!("BOT-{pb2}");
     link(&t.w, t.id, t.b.owner_id, "UBO").await;
+    // A tagged item must be on the integration's own server.
+    sqlx::query("UPDATE channel_integrations SET tenant_ref = 'https://x.test' WHERE id = $1")
+        .bind(t.id)
+        .execute(t.w.h.pool())
+        .await
+        .unwrap();
     let tagged = |n: &str| {
         json!({
             "space": {"ref": "P1", "kind": "channel", "label": "grp"},

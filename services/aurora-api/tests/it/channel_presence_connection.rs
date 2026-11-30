@@ -634,6 +634,82 @@ async fn an_instance_integrations_backed_presence_takes_the_agents_organizations
     assert_eq!(served["status_reason"], "connection_unavailable");
 }
 
+/// A world whose tracker integration an instance admin connected, with one attached presence.
+async fn instance_backed() -> (W, Uuid, Uuid) {
+    let w = world().await;
+    let (s, v) =
+        w.m.admin(
+            Method::POST,
+            &format!("/v1/admin/channel-integrations/{}/promote", w.integ),
+            Some(json!({"serves": "all"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let agent = w.agent("rex").await;
+    let (presence, connection) = w.attached(agent).await;
+    (w, presence, connection)
+}
+
+/// The organization's **Use in <Org>** switch.
+async fn use_in_org(w: &W, in_use: bool) {
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::PUT,
+            &format!("/v1/orgs/{}/channel-integrations/{}/use", w.org, w.integ),
+            Some(json!({"in_use": in_use})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// (P6-ICH-2, SEC-183 (5)) The token write-back of a presence whose agent's organization is not
+/// served is as for an unknown presence, whatever the connector's older config says.
+#[tokio::test]
+async fn an_unserved_presences_connection_takes_no_write_back() {
+    let (w, _, connection) = instance_backed().await;
+    use_in_org(&w, false).await;
+    let before = w.connection_state(connection).await;
+    let (s, v) = w.write_back(w.replica, connection, 1).await;
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["error"]["code"], "credential_target_forbidden", "{v}");
+    assert_eq!(w.connection_state(connection).await, before);
+    use_in_org(&w, true).await;
+    let (s, v) = w.write_back(w.replica, connection, 1).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// (P6-ICH-2, SEC-183 (5)) And its presence report is 404, and writes nothing.
+#[tokio::test]
+async fn a_report_about_an_unserved_presence_is_not_found() {
+    let (w, presence, connection) = instance_backed().await;
+    use_in_org(&w, false).await;
+    let before = w.connection_state(connection).await;
+    let body = json!({"presence_id": presence,
+        "token": {"expires_at": "2027-03-01T00:00:00Z", "renewal": "manual", "reason": "refused"},
+        "poll": {"state": "slowed", "interval_secs": 120}});
+    let (s, v) = w
+        .plane(
+            w.replica,
+            Method::POST,
+            "/presence-report",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(s, 404, "{v}");
+    assert_eq!(w.connection_state(connection).await, before);
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_presences WHERE status = 'active'")
+            .await,
+        1
+    );
+    use_in_org(&w, true).await;
+    let (s, v) = w
+        .plane(w.replica, Method::POST, "/presence-report", Some(body))
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
 /// (C-1180) The host learns when a presence was attached: its creation, then its last
 /// re-attach, and the config's ETag moves with it.
 #[tokio::test]
