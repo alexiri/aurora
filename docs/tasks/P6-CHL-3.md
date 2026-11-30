@@ -111,7 +111,9 @@ tests/labels.test.ts`). Never skip, `fixme`, loosen or delete a test.
 
 ## Placement
 - One Sonnet lane (`nextjs-developer`), size **M**, worktree `p6-chl-3`, branch `alexiri/p6-chl-3`. It starts after
-  **P6-CHL-1** merges, so the API and generated types exist, and runs **beside P6-CHL-2**. When P6-CHL-2 merges,
+  **P6-CHL-1** merges, so the API and generated types exist, and after **FIX-314** merges (FIX-314 reworks the
+  agent's Chats group, the header and the org connection rows; build on its components). It runs **beside
+  P6-CHL-2**. When P6-CHL-2 merges,
   merge it in and regenerate `schema.d.ts` for `closed`. Until then, build section 2 against C-1225's shape with a
   local type, and replace it.
 - **Owns:**
