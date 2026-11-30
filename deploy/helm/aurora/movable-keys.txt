@@ -27,6 +27,7 @@ byo.default_source_cidrs
 byo.enabled
 byo.minimum_posture
 byo.require_context_credentials
+channels.max_members
 email.from
 email.smtp_password
 email.smtp_url

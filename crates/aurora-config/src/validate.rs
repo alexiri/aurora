@@ -252,6 +252,8 @@ pub struct ApiConfig {
     pub outgoing_webhooks: OutgoingWebhooksSection,
     /// (P6-FRIC-1A, C-1198) validated `[tool_problems]`.
     pub tool_problems: ToolProblemsSection,
+    /// (P6-CHL-1, C-1223) validated `[channels]`.
+    pub channels: ChannelsSection,
     pub plugins: PluginsSection,
     pub retention: RetentionSection,
     pub attachments: AttachmentsSection,
@@ -665,6 +667,11 @@ impl RawConfig {
         if !(7..=365).contains(&self.tool_problems.report_retention_days) {
             c.err("tool_problems.report_retention_days", "must be 7–365");
         }
+        // (P6-CHL-1, C-1223) the instance's channel member limit.
+        if !(CHANNEL_MAX_MEMBERS_MIN..=CHANNEL_MAX_MEMBERS_MAX).contains(&self.channels.max_members)
+        {
+            c.err("channels.max_members", "must be 2–1000000");
+        }
         if self.terminal.wake_wait_secs == 0 {
             c.err("terminal.wake_wait_secs", "must be greater than 0");
         }
@@ -819,6 +826,7 @@ impl RawConfig {
             terminal: self.terminal.clone(),
             outgoing_webhooks: self.outgoing_webhooks.clone(),
             tool_problems: self.tool_problems.clone(),
+            channels: self.channels.clone(),
             plugins: self.plugins.clone(),
             retention: self.retention.clone(),
             attachments: self.attachments.clone(),

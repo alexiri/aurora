@@ -113,6 +113,14 @@ async fn bot_added(
         actor = Some((l.user_id, r.to_owned()));
     }
     let (Some((actor_user_id, actor_ref)), false) = (actor, allowed.is_empty()) else {
+        // Only the person who added the bot is told (`13 §6` invariant 9), never the space.
+        let Some(adder) = p.actor_ref.as_deref() else {
+            tracing::debug!(
+                integration_id = %ctx.id(),
+                "bot added to a space that is not set up: the event names nobody to tell"
+            );
+            return Ok(outcome("not_set_up"));
+        };
         let text = if ctx.integ.is_instance() {
             super::speaker::nameless_not_set_up(state)
         } else {
@@ -121,12 +129,13 @@ async fn bot_added(
                 "I'm not set up in this space yet. Ask {who} to bind an agent here (`bind <handle>`)."
             )
         };
-        send::say(
+        send::private(
             &mut conn,
             ctx,
             &sender,
-            &p.space.reference,
+            &p.space,
             "",
+            adder,
             &text,
             format!("notsetup-added:{}", row.event_id),
         )

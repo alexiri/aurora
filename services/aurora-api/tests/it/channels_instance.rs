@@ -26,7 +26,7 @@ pub(crate) struct B {
     pub(crate) ws: Uuid,
     pub(crate) owner: String,
     owner_id: Uuid,
-    member: String,
+    pub(crate) member: String,
     member_id: Uuid,
 }
 

@@ -568,11 +568,16 @@ pub struct CreateBindingRequest {
     pub listen: Option<Listen>,
 }
 
-/// `GET /integrations/{id}/spaces` query (C-714).
+/// `GET /integrations/{id}/spaces` query (C-714, C-1225): exactly one of `mine=true` and
+/// `for=rules`.
 #[derive(Deserialize, utoipa::IntoParams)]
 pub struct MySpacesQuery {
-    /// Must be `true`.
+    /// `true`: the bot's spaces the caller is a member of (to bind an agent to).
     pub mine: Option<bool>,
+    /// `rules`: the spaces the caller may put on an allow or deny list.
+    #[serde(rename = "for")]
+    #[param(rename = "for")]
+    pub purpose: Option<String>,
     pub query: Option<String>,
     /// 1..=50, default 25.
     pub limit: Option<u32>,
@@ -586,11 +591,91 @@ pub struct MySpace {
     pub kind: String,
     /// Always true: `spaces.list` is the bot's own view (C-714).
     pub bot_present: bool,
+    /// The platform's member count; absent when the connector sent none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<u32>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct MySpacesList {
     pub items: Vec<MySpace>,
+}
+
+// ------------------------------------------------------ where agents answer (C-1224, C-1225)
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelRuleEffect {
+    Allow,
+    Deny,
+}
+
+impl ChannelRuleEffect {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        // The column's CHECK allows nothing else; anything unexpected reads as the narrower one.
+        if s == "allow" {
+            Self::Allow
+        } else {
+            Self::Deny
+        }
+    }
+}
+
+/// One allow or deny entry (C-1224).
+#[derive(Serialize, ToSchema)]
+pub struct ChannelSpaceRule {
+    pub id: Uuid,
+    /// `instance`, `org`, `workspace` or `agent`.
+    pub level: String,
+    pub integration_id: Uuid,
+    pub integration_label: String,
+    pub space_ref: String,
+    /// `null` for a private channel the reader may not see.
+    pub space_label: Option<String>,
+    /// `channel` or `private`, as it was when the entry was made.
+    pub space_kind: String,
+    pub effect: ChannelRuleEffect,
+    pub created_by_label: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateChannelSpaceRuleRequest {
+    pub integration_id: Uuid,
+    pub space_ref: String,
+    pub effect: ChannelRuleEffect,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ChannelSpaceRulesQuery {
+    pub integration_id: Option<Uuid>,
+    /// Page size, 1..=200 (default 50).
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EffectiveChannelRulesQuery {
+    /// Required.
+    pub integration_id: Option<Uuid>,
+}
+
+/// What decides where one agent answers on one platform (C-1225).
+#[derive(Serialize, ToSchema)]
+pub struct EffectiveChannelRules {
+    pub max_members: crate::domains::channels::space_rules::EffectiveLimit,
+    /// The instance's, the organization's, the workspace's and the agent's entries, in that
+    /// order.
+    pub entries: Vec<ChannelSpaceRule>,
 }
 
 #[derive(Deserialize, ToSchema)]

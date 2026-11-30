@@ -849,6 +849,9 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "channel_presence.reattach": plain("put an agent back on a chat platform"),
   "channel.credential_dead": { sentence: () => "A chat platform stopped accepting its credential", weight: "important" },
   "presence.deprovision_failed": { sentence: () => "An agent could not be removed from a chat platform", weight: "important" },
+  "channel_space_rule.create": plain("added a channel to a list of where agents answer"),
+  "channel_space_rule.delete": plain("removed a channel from a list of where agents answer"),
+  "channel_limits.update": plain("changed how large a channel agents may answer in"),
   "space_binding.create": plain("connected a chat channel to an agent"),
   "space_binding.update": plain("changed how a chat channel is connected to an agent"),
   "space_binding.delete": plain("disconnected a chat channel from an agent"),
@@ -922,6 +925,7 @@ const SETTINGS_AREA: Record<string, string> = {
   limits: "rate limits",
   outgoing_webhooks: "outgoing webhooks",
   tool_problems: "tool problems",
+  channels: "chat channel",
 };
 function settingsAreaWords(section: unknown): string {
   const s = typeof section === "string" ? section.replace(/-/g, "_") : "";
@@ -987,7 +991,7 @@ const AUDIT_GROUPS: [string, string[]][] = [
   ["People and sign-in", ["user", "session", "cli_login", "instance_admin", "org_role", "user_link", "user_token", "invitation", "scim", "scim_token", "oauth_client", "member", "workspace_access", "workspace.access", "group", "group_access", "group_member", "admin.user"]],
   ["Agents", ["agent", "agent_link", "agent_template", "agent_template_source", "reach", "reach_grant", "ssh_key", "ssh_session", "preview", "api_key", "push", "push_subscription"]],
   ["Apps and accounts", ["plugin", "addon", "addon_source", "app_instance", "app_setup_request", "connect", "connection", "grant", "secret", "secret_stores", "trusted_key", "account", "policy", "approval", "action_approval"]],
-  ["Chat platforms", ["channel", "channel_integration", "channel_presence", "connector", "admin.connector", "presence", "space_binding", "dm_default"]],
+  ["Chat platforms", ["channel", "channel_integration", "channel_presence", "channel_space_rule", "channel_limits", "connector", "admin.connector", "presence", "space_binding", "dm_default"]],
   ["Conversations, memory and skills", ["conversation", "transcript_event", "attachment", "memory", "skill", "skill_library", "schedule", "webhook", "eval", "automation"]],
   ["Workspaces and organizations", ["workspace", "org", "retention", "governance", "instance_settings", "placement", "admin.org", "admin.workspace", "admin.runner", "runner"]],
 ];

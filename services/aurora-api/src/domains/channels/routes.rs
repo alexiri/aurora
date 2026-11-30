@@ -48,6 +48,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(dm_default_options))
         .routes(routes!(list_reach))
         .routes(routes!(decide_reach))
+        .merge(super::space_rule_routes::router())
 }
 
 // ----------------------------------------------------------------- integrations
@@ -534,12 +535,14 @@ async fn create_binding(
     ))
 }
 
-/// Spaces the caller is in and the bot is in (C-714).
+/// The bot's spaces: with `mine=true` those the caller is in (C-714); with `for=rules` those the
+/// caller may put on an allow or deny list (C-1225).
 #[utoipa::path(get, path = "/integrations/{id}/spaces", operation_id = "listMyIntegrationSpaces", tag = "channels",
     params(("id" = Uuid, Path, description = "Integration id"), MySpacesQuery),
     responses((status = 200, body = MySpacesList), (status = 400, body = ErrorEnvelope),
         (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope),
-        (status = 409, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
+        (status = 409, body = ErrorEnvelope), (status = 422, body = ErrorEnvelope),
+        (status = 502, body = ErrorEnvelope), (status = 503, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn my_integration_spaces(
     c: Caller,
@@ -547,7 +550,7 @@ async fn my_integration_spaces(
     Path(id): Path<Uuid>,
     Query(q): Query<MySpacesQuery>,
 ) -> Result<Json<MySpacesList>, ApiError> {
-    Ok(Json(bindings::my_spaces(&s, &c, id, q).await?))
+    Ok(Json(bindings::spaces(&s, &c, id, q).await?))
 }
 
 /// Edit a binding (`can_own`).

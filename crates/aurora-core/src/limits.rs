@@ -896,6 +896,16 @@ pub const FRICTION_UNKNOWN_TARGETS_MAX: u32 = 30;
 pub const FRICTION_UNKNOWN_TARGETS_WINDOW: Duration = Duration::from_secs(3600);
 /// (C-1198) default of the setting `tool_problems.report_retention_days`.
 pub const FRICTION_REPORT_RETENTION_DAYS: u32 = 90;
+/// (C-1223, D-534) default of the setting `channels.max_members`: the most members a chat space
+/// may have for an agent to answer there.
+pub const CHANNEL_MAX_MEMBERS_DEFAULT: u32 = 100;
+/// (C-1223) allow and deny entries one level may keep for one integration.
+pub const CHANNEL_SPACE_RULES_MAX: i64 = 200;
+/// (C-1224) membership questions one reading of a list asks the platform at a time, to decide
+/// which private channels' labels the reader sees.
+pub const CHANNEL_LABEL_CHECKS_IN_FLIGHT: usize = 8;
+/// (C-1224) how long an API replica reuses such an answer, per person and channel.
+pub const CHANNEL_LABEL_CHECK_TTL: Duration = Duration::from_secs(60);
 /// (C-1195) longest automatic title, and (C-1201, P6-FRIC-1B) an admin's title.
 pub const FRICTION_TITLE_MAX: usize = 200;
 /// (C-1201, P6-FRIC-1B) longest admin description.

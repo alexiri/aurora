@@ -43,6 +43,7 @@ mod channels_inbox;
 mod channels_instance;
 mod channels_messaging;
 mod channels_mgmt;
+mod channels_space_rules;
 mod chat_reply;
 mod chat_search;
 mod cli;

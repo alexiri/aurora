@@ -384,7 +384,9 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "GET",
         "/v1/integrations/{id}/spaces",
         "FIX-127 (C-714): authorization resolves through the integration's org and the caller's \
-         linked chat account (can_own in the org, 403 otherwise); covered by channels_mgmt.rs",
+         linked chat account (can_own in the org, 403 otherwise); covered by channels_mgmt.rs. \
+         P6-CHL-1 (C-1225): `for=rules` is for whoever may edit an allow or deny list of the \
+         integration; its matrix and both views are channels_space_rules.rs",
     ),
     (
         "DELETE",
@@ -1696,12 +1698,68 @@ const ROWS: &[Row] = &[
         false,
     ),
     r("PATCH", "/v1/presences/{id}", G::WsOwn, false),
+    // (P6-CHL-1, D-534, D-536, C-1224, C-1225, SEC-184) Where agents answer: the four levels'
+    // allow and deny lists and the agent's effective rule. A POST body's space is empty, so an
+    // authorized caller is answered 400 before any integration is looked at.
+    r("GET", "/v1/admin/channel-space-rules", G::Inst, false),
+    r("POST", "/v1/admin/channel-space-rules", G::Inst, false),
     r(
-        "GET",
-        "/v1/agents/{agent}/space-bindings",
-        G::WsOwnOrAdminister,
+        "DELETE",
+        "/v1/admin/channel-space-rules/{id}",
+        G::Inst,
         false,
     ),
+    r("GET", "/v1/orgs/{org}/channel-space-rules", G::Admin, false),
+    r(
+        "POST",
+        "/v1/orgs/{org}/channel-space-rules",
+        G::Admin,
+        false,
+    ),
+    r(
+        "DELETE",
+        "/v1/orgs/{org}/channel-space-rules/{id}",
+        G::Admin,
+        false,
+    ),
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/channel-space-rules",
+        G::WsOwn,
+        false,
+    ),
+    r(
+        "POST",
+        "/v1/workspaces/{ws}/channel-space-rules",
+        G::WsOwn,
+        false,
+    ),
+    r(
+        "DELETE",
+        "/v1/workspaces/{ws}/channel-space-rules/{id}",
+        G::WsOwn,
+        false,
+    ),
+    r(
+        "GET",
+        "/v1/agents/{agent}/channel-space-rules",
+        G::WsOwn,
+        false,
+    ),
+    r(
+        "POST",
+        "/v1/agents/{agent}/channel-space-rules",
+        G::WsOwn,
+        false,
+    ),
+    r(
+        "DELETE",
+        "/v1/agents/{agent}/channel-space-rules/{id}",
+        G::WsOwn,
+        false,
+    ),
+    r("GET", "/v1/agents/{agent}/channel-rules", G::WsOwn, false),
+    r("GET", "/v1/agents/{agent}/space-bindings", G::WsOwn, false),
     r("PATCH", "/v1/space-bindings/{id}", G::WsOwn, false),
     r("DELETE", "/v1/space-bindings/{id}", G::WsOwn, false),
     r("GET", "/v1/me/channel-links", G::Auth, true),
@@ -2298,6 +2356,13 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
         ("POST", "/v1/workspaces/{ws}/policy/simulate") => {
             json!({"agent_id": fx.agent, "method": "GET", "url": "https://example.com/"})
         }
+        (
+            "POST",
+            "/v1/admin/channel-space-rules"
+            | "/v1/orgs/{org}/channel-space-rules"
+            | "/v1/workspaces/{ws}/channel-space-rules"
+            | "/v1/agents/{agent}/channel-space-rules",
+        ) => json!({"integration_id": Uuid::now_v7(), "space_ref": "", "effect": "deny"}),
         ("POST", "/v1/orgs/{org}/channel-integrations") => {
             json!({"connector_id": "matrix-none", "config": {}, "credentials": {"token": "x"}})
         }

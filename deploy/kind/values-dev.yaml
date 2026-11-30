@@ -58,6 +58,11 @@ config:
     idle_stop_secs: 30
   runner:
     image: localhost/aurora-dev/aurora-sandbox:dev
+    # (FIX-315) The image is the slim sandbox-min build (fake harness; deploy/dev/kind-dev.sh build_sandbox), not the
+    # standard image, though its repository is named aurora-sandbox: an explicit list keeps FIX-188's five standard
+    # harnesses from being reported for it, which failed every fake-harness turn `harness_unavailable`. The --llm-mock
+    # image (aurora-sandbox-llm, claude-code on top of this one) has the same two.
+    image_harnesses: [claude-code, fake]
     max_sandboxes: 4
     capacity_wait_secs: 5
   telemetry:

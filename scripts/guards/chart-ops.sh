@@ -519,6 +519,11 @@ check_harnesses "$five" "a digest-pinned aurora-sandbox" --set config.runner.ima
 check_harnesses unset "aurora-sandbox-min" --set config.runner.image=reg.example/aurora-sandbox-min:1.2.3
 check_harnesses unset "a custom image" --set runner.sandboxImage=reg.example/custom:1
 check_harnesses "claude-code" "an explicit list" --set 'config.runner.image_harnesses={claude-code}'
+# (FIX-315) the kind profiles name the slim sandbox-min build aurora-sandbox, so they must list its harnesses
+# themselves, or the chart reports the standard five and every fake-harness turn fails harness_unavailable
+check_harnesses "claude-code,fake" "the kind dev profile (sandbox-min)" -f deploy/kind/values-dev.yaml
+check_harnesses "claude-code,fake" "the kind e2e profile (sandbox-min)" -f deploy/kind/values-e2e.yaml \
+  --set database.allowSharedLogin=false   # the profile sets the least-privilege gateway pair instead
 # the check bites: a wrong expectation must fail
 if (check_harnesses "claude-code" "self-test" ) >/dev/null 2>&1; then
   fail "self-test: check_harnesses passed a default render against a wrong expectation"
