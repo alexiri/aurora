@@ -107,6 +107,13 @@ once.
   approval cards are not checked.
 - `to: "me"` and person targets are never checked.
 
+### 7a. Labels follow the current kind (from the P6-CHL-1 security review)
+An entry's stored `space_kind` decides who may read its label, and it is set when the entry is made. Refresh it:
+whenever `space.info` or an event reports the space's kind, update `channel_space_rules.space_kind` (and
+`space_label`) for that (integration, space): a cheap `UPDATE … WHERE space_kind IS DISTINCT FROM $kind`, never a
+read on the hot path beyond what the event already carries. Add a test: a channel listed while public, then reported private, hides its label from a
+non-member.
+
 ### 8. Docs
 - `13 §5.15` is normative. Fix anything in `13 §5.1`/`§5.3`/`§5.10` the build shows to be unclear, and add an
   *As built* note.
