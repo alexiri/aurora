@@ -866,14 +866,326 @@ async fn a_turn_accepted_while_open_still_finishes_in_its_thread() {
         .unwrap();
     assert_eq!(sent["status"], "sent", "{sent}");
     w.finish("done", Some("the answer"), None).await;
-    let posts = w.ops("message.post").await;
-    assert!(
-        posts.iter().any(|p| p["content"]["text"]
-            .as_str()
-            .is_some_and(|t| t.contains("the answer"))
-            && p["target"]["space_ref"] == "C1"),
-        "{posts:?}"
+    // It reaches the connector.
+    let delivered = delivered(&w, &[("C1", "general", Some(3))]).await;
+    assert!(says(&delivered, "C1", "the answer"), "{delivered:?}");
+}
+
+// ------------------------------------------------------------------ turns with no door
+
+/// What the connector is handed: claims and answers ops until none has come for three polls
+/// (long enough for what is held behind a question about its space to be decided).
+async fn delivered(w: &W, spaces: &[(&str, &str, Option<u32>)]) -> Vec<Value> {
+    let mut got = Vec::new();
+    let mut quiet = 0;
+    while quiet < 3 {
+        let (s, v) = w
+            .plane(
+                Method::POST,
+                "/ops/claim",
+                Some(json!({"max": 10, "wait_secs": 1})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let ops = v["ops"].as_array().unwrap();
+        quiet = if ops.is_empty() { quiet + 1 } else { 0 };
+        for op in ops {
+            let mut r = spaces_answer(op, spaces);
+            r["op_id"] = op["op_id"].clone();
+            let (s, v) = w
+                .plane(Method::POST, "/ops/results", Some(json!({"results": [r]})))
+                .await;
+            assert_eq!(s, 200, "{v}");
+            got.push(op.clone());
+        }
+    }
+    got
+}
+
+/// Whether one of the posts handed to the connector says `text` in `space`.
+fn says(ops: &[Value], space: &str, text: &str) -> bool {
+    ops.iter().any(|o| {
+        o["kind"] == "message.post"
+            && o["payload"]["target"]["space_ref"] == space
+            && o["payload"]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains(text))
+    })
+}
+
+/// A turn with no door (a watch, a webhook) in `conversation`, running.
+async fn doorless_turn(w: &W, conversation: Uuid, door: &str) -> Uuid {
+    let mut tx = w.h.pool().begin().await.unwrap();
+    let c = aurora_db::repo::conversations::get(&mut *tx, conversation)
+        .await
+        .unwrap()
+        .unwrap();
+    let created = conv::create_turn_tx(
+        &mut tx,
+        &c,
+        &conv::NewMessage {
+            door: json!({"kind": door, "ref": Uuid::now_v7().to_string()}),
+            speaker_kind: "system",
+            speaker_user_id: None,
+            speaker_label: "System",
+            text: "something happened",
+            source_event_id: None,
+            attachment_ids: &[],
+            reply_to_seq: None,
+        },
+    )
+    .await
+    .unwrap();
+    let aurora_db::repo::turns::Created::Turn(turn) = created else {
+        panic!("the conversation is busy");
+    };
+    aurora_api::domains::channels::mirror::on_turn_started(&mut tx, &turn)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    turn.id
+}
+
+/// An answered mention in `C1`: the conversation that lives in that channel's thread.
+async fn answered_thread(w: &W) -> (Uuid, Uuid) {
+    let a = bound_agent(w, "rex", "C1").await;
+    w.link(w.integ, "U1", w.member).await;
+    w.post(w.integ, "d1", mention_in("C1", 3, "U1", "watch this"))
+        .await;
+    w.finish("done", Some("watching"), None).await;
+    let conversation: Uuid = sqlx::query_scalar("SELECT conversation_id FROM thread_links")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    delivered(w, &[("C1", "general", Some(3))]).await;
+    (a, conversation)
+}
+
+/// (`13 §6` invariant 8) A turn nobody's message in the channel started posts nothing there
+/// once the channel is closed: not a schedule run's answer, not another doorless turn's answer,
+/// failure line or working status. Open again, it posts as before.
+#[tokio::test]
+async fn a_turn_with_no_door_posts_nothing_into_a_space_closed_since() {
+    let w = world().await;
+    let (a, conversation) = answered_thread(&w).await;
+    let open = [("C1", "general", Some(3))];
+
+    // Open: delivered.
+    start_schedule_run(&w, a, conversation).await;
+    w.finish("done", Some("news while open"), None).await;
+    let got = delivered(&w, &open).await;
+    assert!(says(&got, "C1", "news while open"), "{got:?}");
+
+    rule(&w, "instance", None, None, None, w.integ, "C1", "deny").await;
+    // A schedule run reporting into its origin's thread.
+    start_schedule_run(&w, a, conversation).await;
+    w.finish("done", Some("news after closing"), None).await;
+    let mut got = delivered(&w, &open).await;
+    // A watch's turn in the thread's own conversation: its answer, and one that fails.
+    doorless_turn(&w, conversation, "system").await;
+    w.finish("done", Some("the watch fired"), None).await;
+    got.extend(delivered(&w, &open).await);
+    doorless_turn(&w, conversation, "webhook").await;
+    w.finish("failed", None, Some("harness_failed")).await;
+    got.extend(delivered(&w, &open).await);
+    let shown: Vec<&Value> = got
+        .iter()
+        .filter(|o| {
+            matches!(
+                o["kind"].as_str(),
+                Some("message.post" | "message.update" | "status.set" | "reaction.add")
+            )
+        })
+        .collect();
+    assert!(shown.is_empty(), "{shown:?}");
+    // The answers stay in their conversations, and nothing is left waiting to go out.
+    assert_eq!(
+        w.count("SELECT count(*) FROM transcript_events WHERE type='text' AND payload->>'text' IN ('news after closing', 'the watch fired')").await,
+        2
     );
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_ops WHERE status IN ('pending', 'claimed')")
+            .await,
+        0
+    );
+
+    // A channel that grew past the limit closes it the same way, on the platform's own count.
+    sqlx::query("DELETE FROM channel_space_rules")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.post(w.integ, "d2", mention_in("C1", 500, "U1", "grown"))
+        .await;
+    doorless_turn(&w, conversation, "system").await;
+    w.finish("done", Some("said to five hundred"), None).await;
+    let got = delivered(&w, &[("C1", "general", Some(500))]).await;
+    assert!(!says(&got, "C1", "said to five hundred"), "{got:?}");
+}
+
+fn tool_call<'a>(
+    w: &'a W,
+    agent: Uuid,
+    conversation: Uuid,
+    turn: Option<Uuid>,
+    tool: &'a str,
+    args: Value,
+) -> impl std::future::Future<Output = Value> + 'a {
+    use aurora_api::domains::tools::{ToolCallContext, ToolContext, registry};
+    let ctx = ToolCallContext {
+        agent: ToolContext {
+            pool: w.h.pool().clone(),
+            agent_id: agent,
+            workspace_id: w.ws,
+            org_id: w.org,
+        },
+        conversation_id: conversation,
+        turn_id: turn,
+        call_id: Uuid::now_v7().to_string(),
+        state: w.h.state.clone(),
+    };
+    async move {
+        let r = registry()
+            .call(&ctx, tool, args, Duration::from_secs(30))
+            .await;
+        serde_json::to_value(&r).unwrap()
+    }
+}
+
+/// From a turn with no door, "here" is a channel like any other once it is closed: refused
+/// before anything is held, and not read. While it is open, it is the conversation's own thread
+/// as before: no approval, whatever the agent's proactive setting.
+#[tokio::test]
+async fn send_here_from_a_turn_with_no_door_is_refused_in_a_closed_space() {
+    let w = world().await;
+    let (a, conversation) = answered_thread(&w).await;
+    sqlx::query("UPDATE agents SET proactive_messaging = 'off' WHERE id = $1")
+        .bind(a)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let turn = doorless_turn(&w, conversation, "system").await;
+    let open = [("C1", "general", Some(3))];
+    let here = json!({"to": "here", "text": "from the watch"});
+    let v = with_platform(
+        &w,
+        &open,
+        tool_call(
+            &w,
+            a,
+            conversation,
+            Some(turn),
+            "send_message",
+            here.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(v["content"][0]["value"]["status"], "sent", "{v}");
+
+    rule(&w, "instance", None, None, None, w.integ, "C1", "deny").await;
+    let before = w.ops("message.post").await.len();
+    for proactive in ["off", "ask", "allow"] {
+        sqlx::query("UPDATE agents SET proactive_messaging = $2 WHERE id = $1")
+            .bind(a)
+            .bind(proactive)
+            .execute(w.h.pool())
+            .await
+            .unwrap();
+        let v = with_platform(
+            &w,
+            &open,
+            tool_call(
+                &w,
+                a,
+                conversation,
+                Some(turn),
+                "send_message",
+                here.clone(),
+            ),
+        )
+        .await;
+        assert_eq!(v["error"]["code"], "space_closed", "{proactive}: {v}");
+        assert_eq!(
+            v["error"]["message"], "Aurora does not post in ~c: it is on a deny list.",
+            "{proactive}: {v}"
+        );
+    }
+    let v = with_platform(
+        &w,
+        &open,
+        tool_call(
+            &w,
+            a,
+            conversation,
+            Some(turn),
+            "read_conversation",
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(v["error"]["code"], "space_closed", "{v}");
+    assert_eq!(w.ops("message.post").await.len(), before);
+    assert_eq!(w.count("SELECT count(*) FROM action_approvals").await, 0);
+}
+
+/// An agent cannot put new text into its own message in a space that has closed; removing the
+/// message stays possible.
+#[tokio::test]
+async fn an_own_message_in_a_closed_space_can_be_deleted_but_not_edited() {
+    let (w, a, at) = outbound("allow").await;
+    let id = format!("{}:space:C_OK", w.integ);
+    let sent = with_platform(
+        &w,
+        &OUTBOUND,
+        m::send_message(&w.h.state, a, &at, send_args(&id, "e1")),
+    )
+    .await
+    .unwrap();
+    let message = sent["message_id"].as_str().unwrap().to_owned();
+    delivered(&w, &OUTBOUND).await;
+    let edit = json!({"message_id": message, "text": "new words"});
+    let v = with_platform(
+        &w,
+        &OUTBOUND,
+        tool_call(
+            &w,
+            a,
+            at.conversation_id,
+            None,
+            "edit_my_message",
+            edit.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(v["ok"], true, "open: {v}");
+    delivered(&w, &OUTBOUND).await;
+
+    rule(&w, "instance", None, None, None, w.integ, "C_OK", "deny").await;
+    let updates = w.ops("message.update").await.len();
+    let v = with_platform(
+        &w,
+        &OUTBOUND,
+        tool_call(&w, a, at.conversation_id, None, "edit_my_message", edit),
+    )
+    .await;
+    assert_eq!(v["error"]["code"], "space_closed", "{v}");
+    assert_eq!(
+        v["error"]["message"], "Aurora does not post in ~c: it is on a deny list.",
+        "{v}"
+    );
+    assert_eq!(w.ops("message.update").await.len(), updates);
+    assert_eq!(w.count("SELECT count(*) FROM action_approvals").await, 0);
+
+    let v = tool_call(
+        &w,
+        a,
+        at.conversation_id,
+        None,
+        "delete_my_message",
+        json!({"message_id": message}),
+    )
+    .await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(w.ops("message.delete").await.len(), 1);
 }
 
 // ------------------------------------------------------------------ labels follow the kind

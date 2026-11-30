@@ -469,11 +469,78 @@ pub(crate) async fn require_open(
     }
 }
 
+/// Whether `link` is the thread the current turn was **accepted** through: its own door, which
+/// only the inbox writes, after it found the space open. Such a turn finishes there whatever
+/// the rules say now (13 §6 invariant 8). A turn with any other door has none.
+async fn accepted_through(
+    conn: &mut PgConnection,
+    w: &Where,
+    link: &thread_links::ThreadLinkRow,
+) -> Result<bool, DbError> {
+    let Some(turn) = (match w.turn_id {
+        Some(t) => turns::get(&mut *conn, t).await?,
+        None => None,
+    }) else {
+        return Ok(false);
+    };
+    let door = |k: &str| turn.door.get(k).and_then(Value::as_str);
+    Ok(turn.conversation_id == w.conversation_id
+        && link.conversation_id == w.conversation_id
+        && door("kind") == Some("thread")
+        && door("thread_link_id").and_then(|s| s.parse::<Uuid>().ok()) == Some(link.id))
+}
+
+/// What the people of a space call it, as far as the core knows: the binding's label, else the
+/// approved grant's, else the platform's ref.
+async fn space_name(
+    s: &AppState,
+    agent: &AgentRow,
+    integration: Uuid,
+    space_ref: &str,
+) -> Result<String, Fail> {
+    let bound = space_bindings::active_binding(&s.pool, integration, space_ref)
+        .await?
+        .map(|b| b.space_label);
+    let label = match bound.filter(|l| !l.is_empty()) {
+        Some(label) => Some(label),
+        None => reach_grants::reach_for(&s.pool, agent.id, integration, "space", space_ref)
+            .await?
+            .map(|g| g.subject_label),
+    };
+    Ok(label
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| space_ref.to_owned()))
+}
+
+/// (13 §5.15) The question for using `link`, the conversation's own thread: none for a direct
+/// message or for the turn accepted through it; any other turn (one with no door) only while
+/// the space is open for the agent. No transaction may be open.
+async fn require_open_thread(
+    s: &AppState,
+    agent: &AgentRow,
+    w: &Where,
+    platform: &Platform,
+    link: &thread_links::ThreadLinkRow,
+) -> Result<(), Fail> {
+    if link.kind == "direct" {
+        return Ok(());
+    }
+    let mut conn = s.pool.acquire().await?;
+    let accepted = accepted_through(&mut conn, w, link).await?;
+    drop(conn);
+    if accepted {
+        return Ok(());
+    }
+    let name = space_name(s, agent, link.integration_id, &link.space_ref).await?;
+    require_open(s, agent, platform, &link.space_ref, &name).await
+}
+
 /// What a post to `r` may do, decided before anything is held or queued (SEC-184 (4)).
-/// `Ok(Some(link))`: it is the turn's own thread, which is not asked about (the turn was
-/// accepted while the space was open). `Ok(None)`: a person, or a space the agent reaches that
-/// is open for it. A space it cannot reach is refused with `unreachable` (so nothing is asked
-/// about it), a closed one with `space_closed`. No transaction may be open.
+/// `Ok(Some(link))`: it goes into the conversation's own thread, which needs no reach and no
+/// approval; the turn accepted through it is not asked about, any other only gets this while
+/// the space is open ([`require_open_thread`]). `Ok(None)`: a person, or a space the agent
+/// reaches that is open for it. A space it cannot reach is refused with `unreachable` (so
+/// nothing is asked about it), a closed one with `space_closed`. No transaction may be open.
 pub(crate) async fn outbound_gate(
     s: &AppState,
     agent: &AgentRow,
@@ -487,6 +554,8 @@ pub(crate) async fn outbound_gate(
     let mut conn = s.pool.acquire().await?;
     let platform = load_platform(&mut conn, r.integration_id, agent.id).await?;
     if let Some(link) = own_thread(&mut conn, w, r).await? {
+        drop(conn);
+        require_open_thread(s, agent, w, &platform, &link).await?;
         return Ok(Some(link));
     }
     if !reachable(&mut conn, agent, r).await? {
@@ -1257,13 +1326,16 @@ pub async fn read_conversation(
     };
     let target = target.as_deref();
     let mut conn = s.pool.acquire().await?;
-    // A space that is not the turn's own thread: asked about before it is read (13 §5.15).
-    let mut asked = None;
+    // What is asked about before it is read (13 §5.15): the conversation's own thread unless
+    // this turn was accepted through it, or another space by name.
+    let mut own = None;
+    let mut other = None;
     let (integration, space_ref, thread_ref) = match target {
         None => {
             let Some(l) = current_link(&mut conn, w).await? else {
                 return invalid("This conversation has no chat thread; pass `target`.");
             };
+            own = Some(l.clone());
             (l.integration_id, l.space_ref, l.thread_ref)
         }
         Some(t) => {
@@ -1272,12 +1344,13 @@ pub async fn read_conversation(
                 return invalid("Only a thread or a space bound to you can be read.");
             }
             if let Some(l) = own_thread(&mut conn, w, &r).await? {
+                own = Some(l.clone());
                 (l.integration_id, l.space_ref, l.thread_ref)
             } else if space_bindings::active_binding(&mut *conn, r.integration_id, &r.reference)
                 .await?
                 .is_some_and(|b| b.agent_id == agent.id)
             {
-                asked = Some(r.label);
+                other = Some(r.label);
                 (r.integration_id, r.reference, String::new())
             } else {
                 return denied("You can only read this thread or a space bound to you.");
@@ -1289,10 +1362,11 @@ pub async fn read_conversation(
     if !platform.ctx.caps.has(&Capability::History) {
         return denied("This platform does not let you read conversation history.");
     }
-    if let Some(label) = asked
-        && let Some(closed) = closed_for(s, agent, &platform.ctx, &space_ref, None).await?
-    {
-        return Err(space_closed(&label, closed));
+    if let Some(link) = &own {
+        require_open_thread(s, agent, w, &platform, link).await?;
+    }
+    if let Some(label) = &other {
+        require_open(s, agent, &platform, &space_ref, label).await?;
     }
     let op = NewOp {
         kind: "history.read".to_owned(),
@@ -1436,25 +1510,44 @@ async fn load_own(
 }
 
 pub async fn edit_my_message(
-    pool: &PgPool,
+    s: &AppState,
     agent_id: Uuid,
     conversation: Uuid,
     message_id: Uuid,
     text: &str,
     call_id: &str,
 ) -> Result<Value, Fail> {
-    let mut tx = pool.begin().await?;
-    let agent = agents::get(&mut *tx, agent_id)
+    let mut conn = s.pool.acquire().await?;
+    let agent = agents::get(&mut *conn, agent_id)
         .await?
         .ok_or(Fail::Internal)?;
-    let own = load_own(&mut tx, conversation, message_id).await?;
-    let platform = load_platform(&mut tx, own.integration, agent_id).await?;
+    let own = load_own(&mut conn, conversation, message_id).await?;
+    let platform = load_platform(&mut conn, own.integration, agent_id).await?;
     if !platform.ctx.caps.has(&Capability::Edits) {
         return denied("This platform does not support editing messages.");
     }
     if let Some(m) = bad_text(text, &platform) {
         return invalid(m);
     }
+    // (13 §5.15) New words are a post: none into a closed space. A direct message is never
+    // closed. (Deleting stays possible: it only takes words away.)
+    let dm: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM thread_links WHERE conversation_id = $1
+            AND integration_id = $2 AND space_ref = $3 AND kind = 'direct')",
+    )
+    .bind(conversation)
+    .bind(own.integration)
+    .bind(&own.space_ref)
+    .fetch_one(&mut *conn)
+    .await?;
+    drop(conn);
+    if !dm {
+        let name = space_name(s, &agent, own.integration, &own.space_ref).await?;
+        require_open(s, &agent, &platform, &own.space_ref, &name).await?;
+    }
+    let mut tx = s.pool.begin().await?;
+    // Still the agent's own, delivered and not deleted while the space was asked about.
+    let own = load_own(&mut tx, conversation, message_id).await?;
     let direct: bool =
         sqlx::query_scalar("SELECT kind = 'direct' FROM conversations WHERE id = $1")
             .bind(conversation)

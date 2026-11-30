@@ -6,7 +6,7 @@ use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, CapabilitySet, Content};
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::channel_integrations::IntegrationRow;
-use aurora_db::repo::channel_ops::SPEAKS_FOR;
+use aurora_db::repo::channel_ops::{SPACE_CHECK, SPEAKS_FOR};
 use aurora_protocol::connector::{
     MentionSpeaker, MessagePostOp, MessageUpdateOp, OutFile, ReactionOp, Sender, Space, StatusOp,
     Target,
@@ -41,6 +41,7 @@ pub struct Ctx {
     pub caps: CapabilitySet,
     pub manifest: Option<Value>,
     speaks_for: Option<Uuid>,
+    asks_first: Option<Uuid>,
 }
 
 impl Ctx {
@@ -55,7 +56,17 @@ impl Ctx {
             caps,
             manifest,
             speaks_for: None,
+            asks_first: None,
         }
+    }
+
+    /// What is posted through this is **held** until the question about its space has been
+    /// answered for `agent` (13 §5.15): it is a post of a turn nothing in that space started.
+    /// For posts and the working status only; a removal is never held.
+    #[must_use]
+    pub fn asking_first(mut self, agent: Uuid) -> Self {
+        self.asks_first = Some(agent);
+        self
     }
 
     /// What is posted through this speaks **for the agent** (its answers, cards, narration,
@@ -67,8 +78,12 @@ impl Ctx {
         self
     }
 
-    /// Mark `payload` with the agent it speaks for, where that matters.
+    /// Mark `payload` with the agent it speaks for, where that matters, and with the question
+    /// it waits for.
     pub fn mark(&self, payload: &mut Value) {
+        if let Some(agent) = self.asks_first {
+            payload[SPACE_CHECK] = json!(agent);
+        }
         if self.integ.is_instance()
             && let Some(agent) = self.speaks_for
         {

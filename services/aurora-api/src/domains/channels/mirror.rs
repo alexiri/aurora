@@ -110,6 +110,9 @@ async fn mirror(
     let target = send::space_target(&link.space_ref, &link.thread_ref);
     let reply = reply_of(t, &link, proactive);
 
+    // (13 §5.15, §6 invariant 8) What this turn says is posted through this.
+    let says = voice(&ctx, &link, t.agent_id, proactive);
+
     // The working indicator goes first, so the platform never shows "typing" under the answer.
     clear_working(conn, t.id).await?;
 
@@ -153,7 +156,7 @@ async fn mirror(
             }
             first_post(
                 conn,
-                &ctx,
+                &says,
                 t.id,
                 own,
                 send::Post {
@@ -171,7 +174,7 @@ async fn mirror(
         } else {
             posted = post_answer(
                 conn,
-                &ctx,
+                &says,
                 t,
                 &sender,
                 &target,
@@ -215,6 +218,19 @@ async fn mirror(
     }
     thread_links::bump_revision(&mut *conn, link.id).await?;
     Ok(())
+}
+
+/// What a turn's own words go out through (13 §5.15 *Where it applies*). A turn with door
+/// `thread` was accepted from its space while it was open (only the inbox writes that door,
+/// after both checks), so it finishes there. Any other turn (`proactive`) posts into a space
+/// only while it is open for the agent: its posts are held until that has been asked. A direct
+/// message is never closed.
+fn voice(ctx: &Ctx, link: &thread_links::ThreadLinkRow, agent: uuid::Uuid, proactive: bool) -> Ctx {
+    if proactive && link.kind != "direct" {
+        ctx.clone().asking_first(agent)
+    } else {
+        ctx.clone()
+    }
 }
 
 /// (C-1181) What a turn's answer, failure line and attachments reply to: the message that
@@ -512,7 +528,7 @@ async fn set_working(
     };
     send::status(
         conn,
-        &ctx,
+        &voice(&ctx, &link, t.agent_id, proactive),
         "status.set",
         &sender,
         &link.space_ref,
@@ -528,6 +544,12 @@ async fn clear_working(conn: &mut PgConnection, turn: uuid::Uuid) -> Result<(), 
     let Some(op) = channel_ops::by_dedupe_key(&mut *conn, &format!("working:{turn}")).await? else {
         return Ok(());
     };
+    // Still waiting for the question about its space: it was never shown, and must not be
+    // after the clear.
+    if op.status == "pending" && op.payload.get(channel_ops::SPACE_CHECK).is_some() {
+        channel_ops::drop_pending(&mut *conn, op.id).await?;
+        return Ok(());
+    }
     let Some(integration) = op.integration_id else {
         return Ok(());
     };

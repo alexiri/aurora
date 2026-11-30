@@ -404,7 +404,7 @@ impl PlatformTool for EditMyMessage {
     ) -> Result<Vec<ToolContent>, ToolError> {
         let a: EditArgs = parse(args)?;
         Ok(out(m::edit_my_message(
-            &ctx.agent.pool,
+            &ctx.state,
             ctx.agent.agent_id,
             ctx.conversation_id,
             a.message_id,
