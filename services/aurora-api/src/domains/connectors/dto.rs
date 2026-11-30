@@ -339,6 +339,11 @@ pub struct AvailableInstanceIntegration {
     pub tenant_label: String,
     /// It serves one of the caller's organizations (offered, and not switched off there).
     pub in_use: bool,
+    /// The organizations of the caller's (active memberships only) that it serves; empty when
+    /// `in_use` is false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub org_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Serialize, ToSchema)]

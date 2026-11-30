@@ -186,7 +186,7 @@ pub struct IntegrationUse {
     pub in_use: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct IntegrationOrg {
     pub id: Uuid,
     pub name: String,
@@ -618,6 +618,11 @@ pub struct UserLink {
     pub user: UserRef,
     pub method: LinkMethod,
     pub created_at: DateTime<Utc>,
+    /// Only when an instance administrator lists the links of an instance integration: the
+    /// organizations it serves that the linked person is an active member of (by name).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub orgs: Option<Vec<IntegrationOrg>>,
 }
 
 #[derive(Serialize, ToSchema)]

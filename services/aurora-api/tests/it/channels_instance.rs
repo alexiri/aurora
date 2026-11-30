@@ -501,7 +501,8 @@ async fn a_bound_tenant_answers_for_each_scope_and_names_no_organization_to_one(
     assert_eq!(code(&v), "tenant_already_bound");
     assert_eq!(
         v["error"]["details"],
-        json!({"bound_scope": "org", "org": {"id": w.org, "name": A_NAME}, "promotable": true})
+        json!({"bound_scope": "org", "org": {"id": w.org, "name": A_NAME}, "promotable": true,
+               "integration_id": org_owned, "tenant_label": "Tenant T-ORG"})
     );
     let (s, v) = admin_create(&w, "T-INST", json!({})).await;
     assert_eq!(s, 409, "{v}");
@@ -885,7 +886,8 @@ async fn connector_availability_names_the_integrations_offered_to_the_caller() {
     let seen = of(b.owner.clone()).await;
     assert_eq!(
         seen["instance_integrations"],
-        json!([{"integration_id": id, "tenant_label": "Tenant T1", "in_use": true}])
+        json!([{"integration_id": id, "tenant_label": "Tenant T1", "in_use": true,
+                "org_ids": [b.org]}])
     );
     assert_eq!(seen["can_connect"], true);
     assert_eq!(
@@ -897,6 +899,173 @@ async fn connector_availability_names_the_integrations_offered_to_the_caller() {
         of(b.owner.clone()).await["instance_integrations"][0]["in_use"],
         false
     );
+}
+
+// ------------------------------------------- the shapes the screens need (P6-ICH-3)
+
+/// C-1216: the instance administrator's 409 for an organization's tenant names the
+/// integration to promote; the organization route names no organization and no integration.
+#[tokio::test]
+async fn only_the_admin_409_names_the_integration_to_promote() {
+    let w = W::new().await;
+    let b = org_b(&w).await;
+    let owned = w.integration(&w.fake, "T-ORG").await;
+
+    let (s, v) = admin_create(&w, "T-ORG", json!({})).await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(
+        v["error"]["details"],
+        json!({
+            "bound_scope": "org",
+            "org": {"id": w.org, "name": A_NAME},
+            "promotable": true,
+            "integration_id": owned,
+            "tenant_label": "Tenant T-ORG",
+        })
+    );
+
+    let path = format!("/v1/orgs/{}/channel-integrations", b.org);
+    let ((s, v), _) = tokio::join!(
+        w.call(&b.owner, Method::POST, &path, Some(w.create_body(&w.fake))),
+        w.serve(&w.fake, 1, |_| validate_ok("T-ORG"))
+    );
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(v["error"]["details"], json!({"bound_scope": "org"}));
+    let text = v.to_string();
+    for secret in [
+        owned.to_string(),
+        w.org.to_string(),
+        A_NAME.to_owned(),
+        "Tenant T-ORG".to_owned(),
+    ] {
+        assert!(!text.contains(&secret), "{secret} in {text}");
+    }
+}
+
+/// C-1218: the instance administrator's list of an instance integration's links says through
+/// which served organizations each person is there. Nobody else is told, and no other list
+/// carries it.
+#[tokio::test]
+async fn only_the_instance_admins_link_list_names_each_persons_served_organizations() {
+    let w = W::new().await;
+    let b = org_b(&w).await;
+    let id = instance(&w, "T1", json!({})).await;
+    // `plain` is in A and, suspended, in a third organization; B's member also joins A, which
+    // then switches the integration off.
+    let third = w.h.org().await;
+    w.h.member(third, w.users.plain, "member", "suspended")
+        .await;
+    w.h.member(w.org, b.member_id, "member", "active").await;
+    let a_link = link(&w, id, w.users.plain, "UA").await;
+    let b_link = link(&w, id, b.member_id, "UB").await;
+    let nowhere = w.h.user("nowhere@x.io", false).await;
+    let lone_link = link(&w, id, nowhere, "UN").await;
+    let links = format!("/v1/channel-integrations/{id}/user-links");
+
+    let orgs_of = |v: &Value, link: Uuid| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == json!(link))
+            .unwrap()["orgs"]
+            .clone()
+    };
+    let (s, v) = w.call(&w.root, Method::GET, &links, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(orgs_of(&v, a_link), json!([{"id": w.org, "name": A_NAME}]));
+    assert_eq!(
+        orgs_of(&v, b_link),
+        json!([{"id": w.org, "name": A_NAME}, {"id": b.org, "name": B_NAME}])
+    );
+    assert_eq!(orgs_of(&v, lone_link), json!([]));
+
+    // Served, not merely offered: A switched it off.
+    assert_eq!(switch(&w, &w.owner, w.org, id, false).await.0, 200);
+    let (_, v) = w.call(&w.root, Method::GET, &links, None).await;
+    assert_eq!(orgs_of(&v, a_link), json!([]));
+    assert_eq!(orgs_of(&v, b_link), json!([{"id": b.org, "name": B_NAME}]));
+
+    // An organization's filtered list carries no `orgs` at all.
+    for who in [&w.owner, &b.owner] {
+        let (s, v) = w.call(who, Method::GET, &links, None).await;
+        assert_eq!(s, 200, "{v}");
+        assert!(!v["items"].as_array().unwrap().is_empty(), "{v}");
+        for item in v["items"].as_array().unwrap() {
+            assert!(item.get("orgs").is_none(), "{item}");
+        }
+    }
+    // Nor does the person's own list, or an organization integration's, even for the instance
+    // administrator who administers that organization.
+    let (_, v) = w
+        .call(&b.member, Method::GET, "/v1/me/channel-links", None)
+        .await;
+    assert!(v["items"][0].get("orgs").is_none(), "{v}");
+    let own = w.integration(&w.fake, "T2").await;
+    link(&w, own, w.users.plain, "UA2").await;
+    let root_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'root@x.io'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    w.h.member(w.org, root_id, "admin", "active").await;
+    let (s, v) = w
+        .call(
+            &w.root,
+            Method::GET,
+            &format!("/v1/channel-integrations/{own}/user-links"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["items"][0].get("orgs").is_none(), "{v}");
+}
+
+/// C-1220: `org_ids` lists the caller's own served organizations: never one they are not an
+/// active member of, nor one that switched the integration off.
+#[tokio::test]
+async fn availability_lists_only_the_callers_served_organizations() {
+    let w = W::new().await;
+    let b = org_b(&w).await;
+    let id = instance(&w, "T1", json!({})).await;
+    // B's member is also in A; a third organization suspended them; a fourth they never joined.
+    w.h.member(w.org, b.member_id, "member", "active").await;
+    let suspended = w.h.org().await;
+    w.h.member(suspended, b.member_id, "member", "suspended")
+        .await;
+    let stranger = w.h.org().await;
+    let item = || async {
+        let (s, v) = w
+            .call(&b.member, Method::GET, "/v1/connector-availability", None)
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let text = v.to_string();
+        for other in [suspended, stranger] {
+            assert!(!text.contains(&other.to_string()), "{other} in {text}");
+        }
+        let found = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["connector_id"] == "fake")
+            .unwrap()["instance_integrations"][0]
+            .clone();
+        assert_eq!(found["integration_id"], json!(id));
+        found
+    };
+    let mut both = vec![w.org, b.org];
+    both.sort();
+    let seen = item().await;
+    assert_eq!(seen["org_ids"], json!(both));
+    assert_eq!(seen["in_use"], true);
+
+    assert_eq!(switch(&w, &w.owner, w.org, id, false).await.0, 200);
+    assert_eq!(item().await["org_ids"], json!([b.org]));
+
+    // Offered everywhere it still is, served nowhere of theirs.
+    assert_eq!(switch(&w, &b.owner, b.org, id, false).await.0, 200);
+    let seen = item().await;
+    assert_eq!(seen["org_ids"], json!([]));
+    assert_eq!(seen["in_use"], false);
 }
 
 // --------------------------------------------------------- the connector contract
@@ -1006,6 +1175,65 @@ async fn a_write_back_keeps_each_credential_under_its_own_organization() {
             .unwrap();
     assert!(opens(&w, &presence_seal_ctx(pb, b.org), &col).await);
     assert!(!opens(&w, &presence_seal_ctx(pb, Uuid::nil()), &col).await);
+}
+
+/// SEC-183 (5): a connector whose config is stale cannot write a presence's credentials once its
+/// agent's organization is no longer served: the presence is as unknown, and nothing changes.
+#[tokio::test]
+async fn a_write_back_for_an_unserved_organizations_presence_is_refused() {
+    let (w, mem) = W::with_memory_store().await;
+    let b = org_b(&w).await;
+    let id = instance(&w, "T1", json!({})).await;
+    let b1 = w.h.hosted_agent(b.org, b.ws, "b1").await;
+    let pb = presence(&w, b1, b.org, id, "dedicated").await;
+    let write = |target: Value, version: i64| {
+        let w = &w;
+        async move {
+            let (s, _, v) = plane(
+                &w.h,
+                &w.fake.tok,
+                Some(w.fake.replica),
+                Method::POST,
+                "/credentials",
+                Some(json!({"target": target, "expected_version": version,
+                            "credentials": {"t": "rotated"}})),
+            )
+            .await;
+            (s, v)
+        }
+    };
+    let stored = || async {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT credentials_ref, credentials_version FROM channel_presences WHERE id = $1",
+        )
+        .bind(pb)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap()
+    };
+    let (s, v) = write(json!({"presence_id": pb}), 1).await;
+    assert_eq!(s, 200, "{v}");
+    let unknown = write(json!({"presence_id": Uuid::now_v7()}), 2).await;
+    assert_eq!(unknown.0, 404, "{}", unknown.1);
+
+    // Switched off by the organization, then no longer offered by the instance administrator.
+    assert_eq!(switch(&w, &b.owner, b.org, id, false).await.0, 200);
+    let before = (stored().await, mem.managed_count());
+    for version in [2, 1] {
+        assert_eq!(write(json!({"presence_id": pb}), version).await, unknown);
+    }
+    assert_eq!(switch(&w, &b.owner, b.org, id, true).await.0, 200);
+    assert_eq!(serve_org_ids(&w, id, "selected", &[w.org]).await.0, 200);
+    assert_eq!(write(json!({"presence_id": pb}), 2).await, unknown);
+    assert_eq!((stored().await, mem.managed_count()), before);
+    // The integration's own credential is still the connector's to rotate.
+    let (s, v) = write(json!({"integration_id": id}), 1).await;
+    assert_eq!(s, 200, "{v}");
+
+    // Served again: the write-back works again.
+    assert_eq!(serve_org_ids(&w, id, "all", &[]).await.0, 200);
+    let (s, v) = write(json!({"presence_id": pb}), 2).await;
+    assert_eq!(s, 200, "{v}");
 }
 
 /// `secrets migrate` follows the same rules: nil for an instance integration, the agent's
