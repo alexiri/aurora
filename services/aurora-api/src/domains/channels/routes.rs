@@ -29,6 +29,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(set_integration_use))
         .routes(routes!(list_user_links, create_user_link))
         .routes(routes!(delete_user_link))
+        .routes(routes!(super::agent_chats::list_workspace_agent_chats))
+        .routes(routes!(super::agent_chats::list_org_integration_agents))
         .routes(routes!(list_presences, attach_presence))
         .routes(routes!(presence_options))
         .routes(routes!(detach_presence))
@@ -369,7 +371,7 @@ async fn delete_user_link(
 
 // -------------------------------------------------------------------- presences
 
-/// Presences of an agent (`can_use`).
+/// Presences of an agent (`can_use`, or `can_administer` read-only).
 #[utoipa::path(get, path = "/agents/{agent}/presences", operation_id = "listAgentPresences", tag = "channels",
     params(("agent" = Uuid, Path, description = "Agent id")),
     responses((status = 200, body = PresenceList), (status = 404, body = ErrorEnvelope)),
@@ -495,7 +497,7 @@ async fn patch_presence(
 
 // --------------------------------------------------------------------- bindings
 
-/// Space bindings of an agent (`can_own`).
+/// Space bindings of an agent (`can_own`, or `can_administer` read-only).
 #[utoipa::path(get, path = "/agents/{agent}/space-bindings", operation_id = "listAgentSpaceBindings", tag = "channels",
     params(("agent" = Uuid, Path, description = "Agent id")),
     responses((status = 200, body = SpaceBindingList), (status = 403, body = ErrorEnvelope),

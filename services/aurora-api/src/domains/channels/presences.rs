@@ -108,6 +108,9 @@ pub fn view(r: &PresenceRow) -> Presence {
             PresencePoll::Normal
         },
         served: r.served,
+        bindings: PresenceBindings {
+            count: r.bindings_count,
+        },
     }
 }
 
@@ -187,7 +190,7 @@ pub async fn on_avatar_changed(
 // ------------------------------------------------------------------------ reads
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<Presence>, ApiError> {
-    load_agent(s, c, agent).await?;
+    super::agent_chats::presence_reader(s, c, agent).await?;
     let rows = repo::list_for_agent(&s.pool, agent).await?;
     backed::views(s, &rows).await
 }

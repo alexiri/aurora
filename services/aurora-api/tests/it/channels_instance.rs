@@ -21,19 +21,19 @@ const ADMIN_BASE: &str = "/v1/admin/channel-integrations";
 
 /// Organization B beside the world's organization A: its owner, a plain member, a workspace and
 /// the name an organization-A caller must never read.
-struct B {
-    org: Uuid,
-    ws: Uuid,
-    owner: String,
+pub(crate) struct B {
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
+    pub(crate) owner: String,
     owner_id: Uuid,
     member: String,
     member_id: Uuid,
 }
 
-const B_NAME: &str = "Beta-organization-name";
+pub(crate) const B_NAME: &str = "Beta-organization-name";
 const A_NAME: &str = "Alpha-organization-name";
 
-async fn org_b(w: &W) -> B {
+pub(crate) async fn org_b(w: &W) -> B {
     sqlx::query("UPDATE organizations SET name = $2 WHERE id = $1")
         .bind(w.org)
         .bind(A_NAME)
@@ -78,7 +78,7 @@ async fn admin_create(w: &W, tenant: &str, extra: Value) -> (u16, Value) {
 }
 
 /// An active instance integration, owned by the connector's replica.
-async fn instance(w: &W, tenant: &str, extra: Value) -> Uuid {
+pub(crate) async fn instance(w: &W, tenant: &str, extra: Value) -> Uuid {
     let (s, v) = admin_create(w, tenant, extra).await;
     assert_eq!(s, 201, "{v}");
     w.feed_etag(&w.fake).await;
@@ -133,7 +133,7 @@ async fn opens(w: &W, ctx: &SealContext, column: &str) -> bool {
 
 /// A presence written straight into the database (attaching to an instance integration is
 /// P6-ICH-2's); a dedicated one gets credentials sealed under the **agent's** organization.
-async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) -> Uuid {
+pub(crate) async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) -> Uuid {
     let id = Uuid::now_v7();
     let (user_ref, creds) = if mode == "dedicated" {
         let sealed = seal(
@@ -163,7 +163,7 @@ async fn presence(w: &W, agent: Uuid, agent_org: Uuid, integ: Uuid, mode: &str) 
     id
 }
 
-async fn binding(w: &W, agent: Uuid, integ: Uuid, space: &str) {
+pub(crate) async fn binding(w: &W, agent: Uuid, integ: Uuid, space: &str) {
     sqlx::query(
         "INSERT INTO space_bindings (id, integration_id, space_ref, space_label, agent_id)
          VALUES ($1,$2,$3,$3,$4)",

@@ -48,6 +48,11 @@ const ADMINISTER: &[(&str, &[&str])] = &[
     // Metadata reads.
     ("/workspaces/{ws}/usage", &["get"]),
     ("/workspaces/{ws}/agent-tokens", &["get"]),
+    // (FIX-314, C-1229, C-1230) Where agents are in chat, and the channels' names: read-only
+    // for an administrator (the presences read also answers `can_use`).
+    ("/workspaces/{ws}/agent-chats", &["get"]),
+    ("/agents/{agent}/presences", &["get"]),
+    ("/agents/{agent}/space-bindings", &["get"]),
     // The workspace's emergency-access history: own access or `can_administer` (C-1164) —
     // `can_administer` alone succeeding puts it on this list.
     ("/workspaces/{ws}/emergency-access", &["get"]),
@@ -221,7 +226,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/models/by-key", &["get"]),
     ("/agents/{agent}/peer-tasks", &["get"]),
     ("/agents/{agent}/presence-options", &["get"]),
-    ("/agents/{agent}/presences", &["get", "post"]),
+    ("/agents/{agent}/presences", &["post"]),
     ("/agents/{agent}/presences:probe", &["post"]),
     ("/agents/{agent}/previews", &["get", "post"]),
     ("/agents/{agent}/reach", &["get"]),
@@ -236,7 +241,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/agents/{agent}/skills", &["post"]),
     ("/agents/{agent}/skills/effective", &["get"]),
     ("/agents/{agent}/skills/{skill_id}/off", &["put", "delete"]),
-    ("/agents/{agent}/space-bindings", &["get", "post"]),
+    ("/agents/{agent}/space-bindings", &["post"]),
     ("/agents/{agent}/ssh-certificate", &["post"]),
     ("/agents/{agent}/ssh-sessions", &["get"]),
     ("/agents/{agent}/start-failures", &["get"]),
