@@ -204,23 +204,37 @@ async fn linked_now(
 /// A person is prompted to link at most once per this long (FIX-112; docs/13 §5.9).
 pub const LINK_PROMPT_INTERVAL_SECS: f64 = 10.0 * 60.0;
 
-type RefusalKey = (Uuid, Uuid, String);
-static REFUSALS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<RefusalKey, std::time::Instant>>,
-> = std::sync::OnceLock::new();
+/// When each notice of one kind last went out, by key.
+type NoticeTimes<K> =
+    std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<K, std::time::Instant>>>;
+
+static REFUSALS: NoticeTimes<(Uuid, Uuid, String)> = std::sync::OnceLock::new();
+static NOT_SET_UP: NoticeTimes<(Uuid, String, String)> = std::sync::OnceLock::new();
 
 /// Whether the "you can't talk to this agent yet" notice should go out now: at most one per
 /// (integration, agent, person) per [`LINK_PROMPT_INTERVAL_SECS`] (FIX-112); records it when it
 /// returns `true`. Per replica and not persisted: a restart only repeats a notice once.
 pub fn refusal_due(integration: Uuid, agent: Uuid, person: &str) -> bool {
-    let map = REFUSALS.get_or_init(Default::default);
+    notice_due(&REFUSALS, (integration, agent, person.to_owned()))
+}
+
+/// (13 §5.1 step 3) The same throttle for the shared bot's reply to a mention in a space with no
+/// binding: at most one per (integration, space, person).
+pub fn not_set_up_due(integration: Uuid, space: &str, person: &str) -> bool {
+    notice_due(
+        &NOT_SET_UP,
+        (integration, space.to_owned(), person.to_owned()),
+    )
+}
+
+fn notice_due<K: Eq + std::hash::Hash>(times: &NoticeTimes<K>, key: K) -> bool {
+    let map = times.get_or_init(Default::default);
     let Ok(mut m) = map.lock() else { return true };
     let now = std::time::Instant::now();
     let interval = std::time::Duration::from_secs_f64(LINK_PROMPT_INTERVAL_SECS);
     if m.len() > 10_000 {
         m.retain(|_, t| now.duration_since(*t) < interval);
     }
-    let key = (integration, agent, person.to_owned());
     match m.get(&key) {
         Some(t) if now.duration_since(*t) < interval => false,
         _ => {

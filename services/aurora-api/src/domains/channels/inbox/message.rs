@@ -769,8 +769,12 @@ async fn route(
         .and_then(|b| shared.iter().find(|p| p.agent_id == b.agent_id && p.served));
     let (Some(b), Some(_)) = (binding.as_ref(), bound) else {
         if m.bot_mentioned {
-            not_set_up(event_id, state, ctx, m, &sender, reply_thread).await?;
-            return Ok(Route::Stop(outcome("not_set_up")));
+            let sent = not_set_up(event_id, state, ctx, m, &sender, reply_thread).await?;
+            let mut out = outcome("not_set_up");
+            if !sent {
+                out["throttled"] = json!(true);
+            }
+            return Ok(Route::Stop(out));
         }
         return Ok(Route::Stop(ignored("unbound_space")));
     };
@@ -872,6 +876,8 @@ async fn dm_not_set_up(
 }
 
 /// "Not set up" reply naming who can set the space up (a channel, where `bind <handle>` works).
+/// Only the author reads it (`13 §6` invariant 9): the shared bot sits in channels nobody added it
+/// to. `false` when the throttle held it back.
 async fn not_set_up(
     event_id: &str,
     state: &AppState,
@@ -879,7 +885,7 @@ async fn not_set_up(
     m: &MessagePosted,
     sender: &Sender,
     thread: &str,
-) -> Result<(), InboxError> {
+) -> Result<bool, InboxError> {
     let text = if ctx.integ.is_instance() {
         speaker::nameless_not_set_up(state)
     } else {
@@ -889,18 +895,23 @@ async fn not_set_up(
         )
     };
     let mut conn = state.pool.acquire().await.retry()?;
-    send::say(
+    // Last before the send, so a retry after a failed lookup above still replies.
+    if !speaker::not_set_up_due(ctx.id(), &m.space.reference, &m.author.reference) {
+        return Ok(false);
+    }
+    send::private(
         &mut conn,
         ctx,
         sender,
-        &m.space.reference,
+        &m.space,
         thread,
+        &m.author.reference,
         &text,
         format!("notsetup:{}", event_id),
     )
     .await
     .retry()?;
-    Ok(())
+    Ok(true)
 }
 
 async fn authorized(
