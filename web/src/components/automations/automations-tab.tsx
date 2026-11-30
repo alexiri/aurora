@@ -46,14 +46,16 @@ function ChatRow({ agentId, agentName, p, platform, orgId }: { agentId: string; 
   // (P6-PING-4) An agent's own tracker account has no channel: its words are the account's.
   const tracker = isTrackerPresence(p);
   const openLabel = tracker ? "Open settings" : "Open channel";
-  // (FIX-314, D-537) The bot, and for the shared bot how many channels it is bound in.
-  const inChats = [`In chats on ${platform}`, botText(p.mode, p.handle), channelsText(p.mode, p.bindings.count)].filter(Boolean).join(" · ");
+  // (FIX-314, D-537) The bot, and for the shared bot how many channels it is bound in. A tracker account is in no chat.
+  const where = tracker
+    ? botText(p.mode, p.handle, true)
+    : [`In chats on ${platform}`, botText(p.mode, p.handle), channelsText(p.mode, p.bindings.count)].filter(Boolean).join(" · ");
   return (
     <RowShell
       kind="chat"
       name={`${platform} · ${p.tenant_label}`}
       on={on}
-      when={tracker && !paused ? trackerStateText(p) : paused ? `${inChats} · not answering` : on ? inChats : `${inChats} · not answering yet`}
+      when={paused ? `${where} · not answering` : tracker ? trackerStateText(p) : on ? where : `${where} · not answering yet`}
       notices={
         <>
           {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}

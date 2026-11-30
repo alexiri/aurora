@@ -16,7 +16,7 @@ import { Stepper } from "@/components/ui/stepper";
 import { LEVEL_ORDER } from "@/lib/accounts";
 import { accountKeys, type Level } from "@/lib/api/accounts";
 import { attentionKeys } from "@/lib/api/attention";
-import { attachTrackerPresence, channelKeys, probePresence, type PresenceOption } from "@/lib/api/channels";
+import { attachTrackerPresence, channelKeys, invalidateChatSummaries, probePresence, type PresenceOption } from "@/lib/api/channels";
 import { formFields } from "@/lib/api/connectors";
 import type { components } from "@/lib/api/schema";
 import { attachErrorText, tokenHint, type AttachContext } from "@/lib/channels";
@@ -120,6 +120,7 @@ export function TrackerAttachDialog({
       await Promise.all([
         qc.invalidateQueries({ queryKey: channelKeys.presences(agentId) }),
         qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agentId) }),
+        invalidateChatSummaries(qc),
         qc.invalidateQueries({ queryKey: accountKeys.all }),
         qc.invalidateQueries({ queryKey: attentionKeys.all }),
         qc.invalidateQueries({ queryKey: ["app-access", agentId] }),

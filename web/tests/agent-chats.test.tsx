@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { err, json, mockFetch, type Handler } from "./support/api";
@@ -22,6 +22,15 @@ import { AgentPage } from "@/components/agents/agent-page";
 import { AgentsView } from "@/components/agents/agents-view";
 import { AutomationsTab } from "@/components/automations/automations-tab";
 import { ChannelsView } from "@/components/channels/channels-view";
+import {
+  useAttachPresence,
+  useCreateSpaceBinding,
+  useDeleteSpaceBinding,
+  useDetachPresence,
+  usePatchPresence,
+  useReattachPresence,
+  useSetDmDefault,
+} from "@/lib/api/channels";
 
 afterEach(() => {
   cleanup();
@@ -165,6 +174,56 @@ describe("Automations at Use", () => {
     expect(screen.queryByRole("radio", { name: "Chats 0" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "No automations yet" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Not attached anywhere" })).toBeNull();
+  });
+});
+
+describe("an agent's own tracker account in Automations", () => {
+  const account = presence({
+    connector_id: "jira", tenant_label: "jira.example.org", mode: "dedicated", handle: "@alice", bindings: { count: 0 },
+    connection: { id: "c1", label: "Alice", scope: "workspace" },
+  });
+
+  it("while paused reads as an account that is not answering, never as a bot in chats", async () => {
+    mount(tab(false, "chats"), { ...base(), "GET /v1/agents/a1/presences": () => json(200, { items: [{ ...account, served: false }] }) });
+    const rows = await screen.findByRole("list", { name: "Automations" });
+    expect(rows).toHaveTextContent("Own account @alice · not answering");
+    expect(rows).not.toHaveTextContent("In chats on");
+    expect(rows).not.toHaveTextContent("Own bot");
+  });
+});
+
+// The agents cards (C-1230) and each connection's list (C-1231) summarise many agents: a change to one agent's chats
+// reads them again, wherever they are cached.
+describe("a change to an agent's chats", () => {
+  const summaries = [
+    ["workspaces", "w1", "agent-chats"],
+    ["orgs", "o1", "channel-integrations", "i1", "agents"],
+  ];
+  const others = [
+    ["workspaces", "w1", "agents"],
+    ["orgs", "o1", "agents"],
+  ];
+
+  it.each([
+    ["attaching", () => useAttachPresence("a1"), { integration_id: "i1", mode: "shared" }],
+    ["re-attaching", () => useReattachPresence("a1"), { id: "p1" }],
+    ["detaching", () => useDetachPresence("a1"), "p1"],
+    ["changing a presence's settings", () => usePatchPresence("a1"), { id: "p1", setup: {} }],
+    ["adding a channel", () => useCreateSpaceBinding("a1"), { integration_id: "i1", space_ref: "C1" }],
+    ["removing a channel", () => useDeleteSpaceBinding("a1"), "b1"],
+    ["choosing who answers direct messages", () => useSetDmDefault(), { integration_id: "i1", agent_id: "a1" }],
+  ] as const)("%s reads both lists again", async (_name, hook, vars) => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(200, {})));
+    const qc = new QueryClient();
+    for (const key of [...summaries, ...others]) qc.setQueryData(key, { items: [] });
+    const { result } = renderHook(hook as () => { mutateAsync: (v: unknown) => Promise<unknown> }, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await act(async () => {
+      await result.current.mutateAsync(vars);
+    });
+    for (const key of summaries) expect(qc.getQueryState(key)?.isInvalidated, key.join("/")).toBe(true);
+    for (const key of others) expect(qc.getQueryState(key)?.isInvalidated, key.join("/")).toBe(false);
   });
 });
 
