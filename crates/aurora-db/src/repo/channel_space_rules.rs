@@ -1,5 +1,5 @@
 //! Channel allow and deny entries and the member limits below the instance's (docs/13 §5.15;
-//! schema `channel_space_rules`, `workspaces.channel_max_members`,
+//! schema `channel_space_rules`, `workspaces.channel_max_members`, `agents.channel_max_members`,
 //! `organizations.settings.channels.max_members`).
 
 use super::{After, split};
@@ -13,7 +13,15 @@ use uuid::Uuid;
 pub enum Scope {
     Instance,
     Org(Uuid),
-    Workspace { org: Uuid, workspace: Uuid },
+    Workspace {
+        org: Uuid,
+        workspace: Uuid,
+    },
+    Agent {
+        org: Uuid,
+        workspace: Uuid,
+        agent: Uuid,
+    },
 }
 
 impl Scope {
@@ -23,6 +31,7 @@ impl Scope {
             Self::Instance => "instance",
             Self::Org(_) => "org",
             Self::Workspace { .. } => "workspace",
+            Self::Agent { .. } => "agent",
         }
     }
 
@@ -30,7 +39,7 @@ impl Scope {
     pub const fn org_id(self) -> Option<Uuid> {
         match self {
             Self::Instance => None,
-            Self::Org(org) | Self::Workspace { org, .. } => Some(org),
+            Self::Org(org) | Self::Workspace { org, .. } | Self::Agent { org, .. } => Some(org),
         }
     }
 
@@ -38,7 +47,15 @@ impl Scope {
     pub const fn workspace_id(self) -> Option<Uuid> {
         match self {
             Self::Instance | Self::Org(_) => None,
-            Self::Workspace { workspace, .. } => Some(workspace),
+            Self::Workspace { workspace, .. } | Self::Agent { workspace, .. } => Some(workspace),
+        }
+    }
+
+    #[must_use]
+    pub const fn agent_id(self) -> Option<Uuid> {
+        match self {
+            Self::Instance | Self::Org(_) | Self::Workspace { .. } => None,
+            Self::Agent { agent, .. } => Some(agent),
         }
     }
 }
@@ -69,9 +86,9 @@ const SELECT: &str =
     JOIN channel_integrations i ON i.id = r.integration_id
     LEFT JOIN users u ON u.id = r.created_by";
 
-/// The rows of one scope: `$1` level, `$2` organization, `$3` workspace.
+/// The rows of one scope: `$1` level, `$2` organization, `$3` workspace, `$4` agent.
 const IN_SCOPE: &str = "r.level = $1 AND r.org_id IS NOT DISTINCT FROM $2 \
-    AND r.workspace_id IS NOT DISTINCT FROM $3";
+    AND r.workspace_id IS NOT DISTINCT FROM $3 AND r.agent_id IS NOT DISTINCT FROM $4";
 
 /// A keyset page of one scope's entries, newest first.
 pub async fn page<'e, E: PgExecutor<'e>>(
@@ -83,13 +100,14 @@ pub async fn page<'e, E: PgExecutor<'e>>(
 ) -> Result<Vec<RuleRow>, DbError> {
     let (t, id) = split(after);
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE {IN_SCOPE} AND ($4::uuid IS NULL OR r.integration_id = $4)
-           AND ($5::timestamptz IS NULL OR (r.created_at, r.id) < ($5, $6))
-         ORDER BY r.created_at DESC, r.id DESC LIMIT $7"
+        "{SELECT} WHERE {IN_SCOPE} AND ($5::uuid IS NULL OR r.integration_id = $5)
+           AND ($6::timestamptz IS NULL OR (r.created_at, r.id) < ($6, $7))
+         ORDER BY r.created_at DESC, r.id DESC LIMIT $8"
     )))
     .bind(scope.level())
     .bind(scope.org_id())
     .bind(scope.workspace_id())
+    .bind(scope.agent_id())
     .bind(integration)
     .bind(t)
     .bind(id)
@@ -105,11 +123,12 @@ pub async fn get_in_scope<'e, E: PgExecutor<'e>>(
     id: Uuid,
 ) -> Result<Option<RuleRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{SELECT} WHERE {IN_SCOPE} AND r.id = $4"
+        "{SELECT} WHERE {IN_SCOPE} AND r.id = $5"
     )))
     .bind(scope.level())
     .bind(scope.org_id())
     .bind(scope.workspace_id())
+    .bind(scope.agent_id())
     .bind(id)
     .fetch_optional(exec)
     .await?)
@@ -124,11 +143,12 @@ pub async fn find<'e, E: PgExecutor<'e>>(
 ) -> Result<Option<Uuid>, DbError> {
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT r.id FROM channel_space_rules r
-          WHERE {IN_SCOPE} AND r.integration_id = $4 AND r.space_ref = $5"
+          WHERE {IN_SCOPE} AND r.integration_id = $5 AND r.space_ref = $6"
     )))
     .bind(scope.level())
     .bind(scope.org_id())
     .bind(scope.workspace_id())
+    .bind(scope.agent_id())
     .bind(integration)
     .bind(space_ref)
     .fetch_optional(exec)
@@ -144,10 +164,7 @@ pub async fn lock_list(
 ) -> Result<(), DbError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(format!(
-            "channel_space_rules:{}:{:?}:{:?}:{integration}",
-            scope.level(),
-            scope.org_id(),
-            scope.workspace_id()
+            "channel_space_rules:{scope:?}:{integration}"
         ))
         .execute(conn)
         .await?;
@@ -161,11 +178,12 @@ pub async fn count<'e, E: PgExecutor<'e>>(
     integration: Uuid,
 ) -> Result<i64, DbError> {
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM channel_space_rules r WHERE {IN_SCOPE} AND r.integration_id = $4"
+        "SELECT count(*) FROM channel_space_rules r WHERE {IN_SCOPE} AND r.integration_id = $5"
     )))
     .bind(scope.level())
     .bind(scope.org_id())
     .bind(scope.workspace_id())
+    .bind(scope.agent_id())
     .bind(integration)
     .fetch_one(exec)
     .await?)
@@ -187,14 +205,15 @@ pub struct NewRule<'a> {
 pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewRule<'_>) -> Result<(), DbError> {
     sqlx::query(
         "INSERT INTO channel_space_rules
-             (id, level, org_id, workspace_id, integration_id, space_ref, space_label,
+             (id, level, org_id, workspace_id, agent_id, integration_id, space_ref, space_label,
               space_kind, effect, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(n.id)
     .bind(n.scope.level())
     .bind(n.scope.org_id())
     .bind(n.scope.workspace_id())
+    .bind(n.scope.agent_id())
     .bind(n.integration_id)
     .bind(n.space_ref)
     .bind(n.space_label)
@@ -216,27 +235,31 @@ pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, Db
         > 0)
 }
 
-/// The entries of the instance, and of the given organization and workspace: `$2`, `$3` (a null
-/// one matches nothing).
+/// The entries of the instance, and of the given organization, workspace and agent: `$2`, `$3`,
+/// `$4` (a null one matches nothing).
 const APPLYING: &str = "(r.level = 'instance' OR (r.level = 'org' AND r.org_id = $2) \
-    OR (r.level = 'workspace' AND r.workspace_id = $3))";
+    OR (r.level = 'workspace' AND r.workspace_id = $3) \
+    OR (r.level = 'agent' AND r.agent_id = $4))";
 
 /// Every entry of the applying levels for one integration: instance first, then organization,
-/// then workspace, each newest first. At most the three lists' caps.
+/// workspace and agent, each newest first. At most the four lists' caps.
 pub async fn applying<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
     org: Option<Uuid>,
     workspace: Option<Uuid>,
+    agent: Option<Uuid>,
 ) -> Result<Vec<RuleRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT} WHERE r.integration_id = $1 AND {APPLYING}
-         ORDER BY CASE r.level WHEN 'instance' THEN 0 WHEN 'org' THEN 1 ELSE 2 END,
+         ORDER BY CASE r.level WHEN 'instance' THEN 0 WHEN 'org' THEN 1
+                               WHEN 'workspace' THEN 2 ELSE 3 END,
                   r.created_at DESC, r.id DESC"
     )))
     .bind(integration)
     .bind(org)
     .bind(workspace)
+    .bind(agent)
     .fetch_all(exec)
     .await?)
 }
@@ -244,7 +267,7 @@ pub async fn applying<'e, E: PgExecutor<'e>>(
 /// What one level's list for an integration says about one space.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct LevelEntries {
-    /// `instance` | `org` | `workspace`.
+    /// `instance` | `org` | `workspace` | `agent`.
     pub level: String,
     /// The list has at least one allow entry for the integration.
     pub has_allow: bool,
@@ -261,12 +284,13 @@ pub async fn entries_for<'e, E: PgExecutor<'e>>(
     integration: Uuid,
     org: Option<Uuid>,
     workspace: Option<Uuid>,
+    agent: Option<Uuid>,
     space_ref: &str,
 ) -> Result<Vec<LevelEntries>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT r.level, bool_or(r.effect = 'allow') AS has_allow,
-                bool_or(r.effect = 'allow' AND r.space_ref = $4) AS allows,
-                bool_or(r.effect = 'deny' AND r.space_ref = $4) AS denies
+                bool_or(r.effect = 'allow' AND r.space_ref = $5) AS allows,
+                bool_or(r.effect = 'deny' AND r.space_ref = $5) AS denies
            FROM channel_space_rules r
           WHERE r.integration_id = $1 AND {APPLYING}
           GROUP BY r.level"
@@ -274,6 +298,7 @@ pub async fn entries_for<'e, E: PgExecutor<'e>>(
     .bind(integration)
     .bind(org)
     .bind(workspace)
+    .bind(agent)
     .bind(space_ref)
     .fetch_all(exec)
     .await?)
@@ -286,6 +311,20 @@ pub async fn org_limit<'e, E: PgExecutor<'e>>(exec: E, org: Uuid) -> Result<Opti
         "SELECT (settings #>> '{channels,max_members}')::bigint FROM organizations WHERE id = $1",
     )
     .bind(org)
+    .fetch_optional(exec)
+    .await?
+    .flatten())
+}
+
+/// The agent's own member limit; `None` = inherit.
+pub async fn agent_limit<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent: Uuid,
+) -> Result<Option<i64>, DbError> {
+    Ok(sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT channel_max_members::bigint FROM agents WHERE id = $1",
+    )
+    .bind(agent)
     .fetch_optional(exec)
     .await?
     .flatten())

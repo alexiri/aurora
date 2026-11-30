@@ -41,13 +41,30 @@ pub struct AgentRow {
     pub template_name: Option<String>,
     pub template_version: Option<String>,
     pub template_inputs: Option<serde_json::Value>,
+    /// (P6-CHL-1, D-536) The agent's own channel member limit; null = inherit.
+    pub channel_max_members: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 const COLS: &str = "id, org_id, workspace_id, handle, name, kind, is_default, harness, model_provider, \
     model_endpoint_id, model_id, effort, model_roles, subagent_model, narration_cards, proactive_messaging, brief, avatar_blob_key, avatar_public_key, \
-    byo_source_cidrs, byo_require_context, template_id, template_name, template_version, template_inputs, created_at, updated_at";
+    byo_source_cidrs, byo_require_context, template_id, template_name, template_version, template_inputs, \
+    channel_max_members, created_at, updated_at";
+
+/// (P6-CHL-1, D-536) Sets the agent's channel member limit (`None` = inherit).
+pub async fn set_channel_max_members<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    limit: Option<i32>,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE agents SET channel_max_members = $2, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(limit)
+        .execute(exec)
+        .await?;
+    Ok(())
+}
 
 pub struct NewDefaultAgent<'a> {
     pub id: Uuid,

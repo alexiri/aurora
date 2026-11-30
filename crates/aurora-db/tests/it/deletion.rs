@@ -100,6 +100,7 @@ async fn channel_space_rules_cascade_from_every_scope() {
     assert_eq!(
         cascades,
         vec![
+            ("agents".to_owned(), "c".to_owned()),
             ("channel_integrations".to_owned(), "c".to_owned()),
             ("organizations".to_owned(), "c".to_owned()),
             ("users".to_owned(), "n".to_owned()),

@@ -11,8 +11,26 @@ struct World {
     org: Uuid,
     other_org: Uuid,
     ws: Uuid,
+    agent: Uuid,
+    other_agent: Uuid,
     integ: Uuid,
     user: Uuid,
+}
+
+async fn agent(pool: &PgPool, org: Uuid, ws: Uuid, handle: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO agents (id, org_id, workspace_id, handle, name, kind, harness)
+         VALUES ($1, $2, $3, $4, $4, 'hosted', 'fake')",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(ws)
+    .bind(handle)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
 }
 
 async fn org(pool: &PgPool) -> Uuid {
@@ -66,31 +84,36 @@ async fn world(pool: &PgPool) -> World {
         org: org_id,
         other_org,
         ws,
+        agent: agent(pool, org_id, ws, "a1").await,
+        other_agent: agent(pool, org_id, ws, "a2").await,
         integ,
         user,
     }
 }
 
+/// The scope columns of one entry: organization, workspace, agent.
+type Ids = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
+
 async fn insert(
     pool: &PgPool,
     w: &World,
     level: &str,
-    org: Option<Uuid>,
-    ws: Option<Uuid>,
+    (org, ws, agent): Ids,
     space: &str,
     effect: &str,
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO channel_space_rules
-             (id, level, org_id, workspace_id, integration_id, space_ref, space_label,
+             (id, level, org_id, workspace_id, agent_id, integration_id, space_ref, space_label,
               space_kind, effect, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, 'town', 'channel', $7, $8)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'town', 'channel', $8, $9)",
     )
     .bind(id)
     .bind(level)
     .bind(org)
     .bind(ws)
+    .bind(agent)
     .bind(w.integ)
     .bind(space)
     .bind(effect)
@@ -118,36 +141,46 @@ async fn count(pool: &PgPool) -> i64 {
 async fn the_level_fixes_which_scope_columns_are_set() {
     let (_db, pool) = TestDb::with_pool().await;
     let w = world(&pool).await;
-    for (level, o, ws) in [
-        ("instance", Some(w.org), None),
-        ("instance", None, Some(w.ws)),
-        ("org", None, None),
-        ("org", Some(w.org), Some(w.ws)),
-        ("workspace", Some(w.org), None),
-        ("workspace", None, Some(w.ws)),
+    let (o, s, a) = (Some(w.org), Some(w.ws), Some(w.agent));
+    for (level, ids) in [
+        ("instance", (o, None, None)),
+        ("instance", (None, s, None)),
+        ("instance", (None, None, a)),
+        ("org", (None, None, None)),
+        ("org", (o, s, None)),
+        ("org", (o, None, a)),
+        ("workspace", (o, None, None)),
+        ("workspace", (None, s, None)),
+        ("workspace", (o, s, a)),
+        ("agent", (o, s, None)),
+        ("agent", (None, None, a)),
+        ("agent", (None, s, a)),
+        ("agent", (o, None, a)),
     ] {
-        let e = insert(&pool, &w, level, o, ws, "C1", "deny")
+        let e = insert(&pool, &w, level, ids, "C1", "deny")
             .await
             .unwrap_err();
         assert_eq!(
             constraint(&e),
             "channel_space_rules_scope_check",
-            "{level}: {e}"
+            "{level} {ids:?}: {e}"
         );
     }
     // A workspace entry names its workspace's own organization.
+    let wrong_org = (Some(w.other_org), s, None);
     assert!(
-        insert(&pool, &w, "workspace", Some(w.other_org), Some(w.ws), "C1", "deny")
+        insert(&pool, &w, "workspace", wrong_org, "C1", "deny")
+            .await
+            .is_err()
+    );
+    let none = (None, None, None);
+    assert!(
+        insert(&pool, &w, "team", none, "C1", "deny")
             .await
             .is_err()
     );
     assert!(
-        insert(&pool, &w, "team", None, None, "C1", "deny")
-            .await
-            .is_err()
-    );
-    assert!(
-        insert(&pool, &w, "instance", None, None, "C1", "block")
+        insert(&pool, &w, "instance", none, "C1", "block")
             .await
             .is_err()
     );
@@ -157,58 +190,61 @@ async fn the_level_fixes_which_scope_columns_are_set() {
 async fn one_entry_per_level_scope_integration_and_space() {
     let (_db, pool) = TestDb::with_pool().await;
     let w = world(&pool).await;
+    let (o, s) = (Some(w.org), Some(w.ws));
     let scopes = [
-        ("instance", None, None),
-        ("org", Some(w.org), None),
-        ("org", Some(w.other_org), None),
-        ("workspace", Some(w.org), Some(w.ws)),
+        ("instance", (None, None, None)),
+        ("org", (o, None, None)),
+        ("org", (Some(w.other_org), None, None)),
+        ("workspace", (o, s, None)),
+        ("agent", (o, s, Some(w.agent))),
+        ("agent", (o, s, Some(w.other_agent))),
     ];
     // The same space once in each scope.
-    for (level, o, ws) in scopes {
-        insert(&pool, &w, level, o, ws, "C1", "deny").await.unwrap();
+    for (level, ids) in scopes {
+        insert(&pool, &w, level, ids, "C1", "deny").await.unwrap();
     }
     // A second one in a scope, whatever its effect, is refused.
-    for (level, o, ws) in scopes {
-        let e = insert(&pool, &w, level, o, ws, "C1", "allow")
+    for (level, ids) in scopes {
+        let e = insert(&pool, &w, level, ids, "C1", "allow")
             .await
             .unwrap_err();
         assert_eq!(constraint(&e), "channel_space_rules_scope_space_uq", "{e}");
     }
-    insert(&pool, &w, "instance", None, None, "C2", "allow")
+    insert(&pool, &w, "instance", (None, None, None), "C2", "allow")
         .await
         .unwrap();
-    assert_eq!(count(&pool).await, 5);
+    assert_eq!(count(&pool).await, 7);
 }
 
 #[tokio::test]
-async fn a_workspace_limit_is_at_least_two() {
+async fn a_workspaces_and_an_agents_limit_are_at_least_two() {
     let (_db, pool) = TestDb::with_pool().await;
     let w = world(&pool).await;
-    let set = |v: i32| {
-        sqlx::query("UPDATE workspaces SET channel_max_members = $2 WHERE id = $1")
-            .bind(w.ws)
-            .bind(v)
-    };
-    assert!(set(1).execute(&pool).await.is_err());
-    set(2).execute(&pool).await.unwrap();
+    for (sql, id) in [
+        ("UPDATE workspaces SET channel_max_members = $2 WHERE id = $1", w.ws),
+        ("UPDATE agents SET channel_max_members = $2 WHERE id = $1", w.agent),
+    ] {
+        let set = |v: i32| sqlx::query(sql).bind(id).bind(v);
+        assert!(set(1).execute(&pool).await.is_err(), "{sql}");
+        set(2).execute(&pool).await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn entries_go_with_their_integration_organization_or_workspace_and_outlive_their_author() {
     let (_db, pool) = TestDb::with_pool().await;
     let w = world(&pool).await;
-    insert(&pool, &w, "instance", None, None, "C1", "deny")
-        .await
-        .unwrap();
-    insert(&pool, &w, "org", Some(w.org), None, "C1", "deny")
-        .await
-        .unwrap();
-    insert(&pool, &w, "org", Some(w.other_org), None, "C1", "deny")
-        .await
-        .unwrap();
-    insert(&pool, &w, "workspace", Some(w.org), Some(w.ws), "C1", "deny")
-        .await
-        .unwrap();
+    let (o, s) = (Some(w.org), Some(w.ws));
+    for (level, ids) in [
+        ("instance", (None, None, None)),
+        ("org", (o, None, None)),
+        ("org", (Some(w.other_org), None, None)),
+        ("workspace", (o, s, None)),
+        ("agent", (o, s, Some(w.agent))),
+        ("agent", (o, s, Some(w.other_agent))),
+    ] {
+        insert(&pool, &w, level, ids, "C1", "deny").await.unwrap();
+    }
 
     // The author goes: the entries stay, unattributed.
     sqlx::query("DELETE FROM users WHERE id = $1")
@@ -222,14 +258,23 @@ async fn entries_go_with_their_integration_organization_or_workspace_and_outlive
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!((authored, count(&pool).await), (0, 4));
+    assert_eq!((authored, count(&pool).await), (0, 6));
 
-    // The workspace goes.
-    sqlx::query("DELETE FROM workspaces WHERE id = $1")
-        .bind(w.ws)
+    // An agent goes.
+    sqlx::query("DELETE FROM agents WHERE id = $1")
+        .bind(w.other_agent)
         .execute(&pool)
         .await
         .unwrap();
+    assert_eq!(count(&pool).await, 5);
+
+    // The workspace goes, its agents first (they restrict it).
+    for sql in [
+        "DELETE FROM agents WHERE workspace_id = $1",
+        "DELETE FROM workspaces WHERE id = $1",
+    ] {
+        sqlx::query(sql).bind(w.ws).execute(&pool).await.unwrap();
+    }
     assert_eq!(count(&pool).await, 3);
 
     // The organization goes, by the real cascade.
