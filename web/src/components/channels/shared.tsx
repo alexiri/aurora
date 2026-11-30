@@ -1,7 +1,9 @@
 "use client";
 
 import { ApiError } from "@/lib/api/client";
+import type { AlreadyBound } from "@/lib/api/channels";
 import { detailFields, errorMessage } from "@/lib/api/errors";
+import { connectedByInstanceText } from "@/lib/chat-platforms";
 import { Badge } from "@/components/ui/badge";
 import { ErrorNotice } from "@/components/ui/notice";
 import type { FormField } from "@/lib/api/connectors";
@@ -30,6 +32,11 @@ const CHANNEL_MESSAGES: Record<string, string> = {
   conflict: "That conflicts with the current state. Reload and try again.",
   doorbell_unsupported: "This server has no webhook to make a secret for.",
   identity_provider_unknown: "Choose one of this Aurora's sign-in services.",
+  // (P6-INSTCHAT, C-1217..C-1222)
+  integration_not_served: "This agent's organization doesn't use this chat platform at the moment.",
+  instance_integration: "Only your instance admins can change this.",
+  not_org_integration: "This one is already connected by your instance admins. Reload the page.",
+  not_instance_integration: "This one belongs to an organization. Reload the page.",
 };
 
 /**
@@ -47,9 +54,18 @@ function refusedFields(err: unknown): string | undefined {
   return named.length ? `Some of the values are not valid: ${named.join("; ")}.` : undefined;
 }
 
-/** Plain-text message for a channel error; connector messages are shown as text only. */
-export function channelError(err: unknown): string {
+/**
+ * Plain-text message for a channel error; connector messages are shown as text only. `label` names what was being
+ * connected, for the 409 of something the instance admins connected (`13 §5.8`).
+ */
+export function channelError(err: unknown, label?: string): string {
   if (err instanceof ApiError) {
+    if (err.code === "tenant_already_bound") {
+      const bound = err.details as AlreadyBound | null;
+      if (bound?.bound_scope === "instance" && typeof bound.offered === "boolean") {
+        return connectedByInstanceText(label || "This workspace or server", bound.offered);
+      }
+    }
     if (err.code === "invalid_request") {
       const fields = refusedFields(err);
       if (fields) return fields;
@@ -66,8 +82,8 @@ export function channelError(err: unknown): string {
   return errorMessage(err);
 }
 
-export function MutationError({ error }: { error: unknown }) {
-  return <ErrorNotice error={error} format={channelError} />;
+export function MutationError({ error, label }: { error: unknown; label?: string }) {
+  return <ErrorNotice error={error} format={(e) => channelError(e, label)} />;
 }
 
 const TONE: Record<string, "neutral" | "accent" | "danger"> = {

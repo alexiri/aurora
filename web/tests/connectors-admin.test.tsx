@@ -30,7 +30,8 @@ function mockFetch(routes: Record<string, Handler>) {
       const text = req.method === "GET" || req.method === "DELETE" ? "" : await req.clone().text();
       const body = text ? (JSON.parse(text) as unknown) : null;
       calls.push({ key, body });
-      const h = routes[key];
+      // (P6-ICH-3) A platform's page also reads what the instance admins connected for organizations: nothing here.
+      const h = routes[key] ?? (key === "GET /v1/admin/channel-integrations" ? () => json(200, { items: [], next_cursor: null }) : undefined);
       return h ? h(req, body) : err(404, "not_found");
     }),
   );

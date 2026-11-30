@@ -36,7 +36,7 @@ function mockFetch(routes: Record<string, Handler>) {
 
 const T = "2026-01-01T00:00:00Z";
 const integ = {
-  id: "i1", org_id: "o1", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha", tenant_label: "@daneel on chat.example.com",
+  id: "i1", org_id: "o1", scope: "org", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",tenant_label: "@daneel on chat.example.com",
   config: { server_url: "https://chat.example.com", team: "alpha" }, shared_bot: { handle: "daneel", display_name: "Daneel" },
   status: "active", status_reason: null, created_at: T, updated_at: T,
 };

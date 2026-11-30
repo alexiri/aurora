@@ -42,7 +42,11 @@ export function isOneClick(type: Pick<ConnectorType, "instance_setup">): boolean
   return setupFields(type.instance_setup).every((f) => !f.required || f.type === "generated_secret");
 }
 
-export type ConnectorAvailability = S["ConnectorAvailability"];
+/** `org_ids` (with P6-INSTCHAT's update): the caller's organizations the integration is served to. */
+export type AvailableInstanceIntegration = S["AvailableInstanceIntegration"] & { org_ids?: string[] };
+export type ConnectorAvailability = Omit<S["ConnectorAvailability"], "instance_integrations"> & {
+  instance_integrations?: AvailableInstanceIntegration[];
+};
 /** (C-1068) Includes `registering`: a live host announces the type, the first registration is pending. */
 export type ConnectorSetupState = S["ConnectorSetupState"];
 /** (P5-REFINE-6, C-1068) The next thing a person does about a connector. */
@@ -59,7 +63,8 @@ export const connectorKeys = {
 export function useConnectorAvailability() {
   return useQuery({
     queryKey: connectorKeys.availability,
-    queryFn: () => unwrap(api.GET("/v1/connector-availability")),
+    queryFn: async (): Promise<{ items: ConnectorAvailability[]; instance_admins: S["InstanceAdminName"][] }> =>
+      unwrap(api.GET("/v1/connector-availability")),
     retry: retryUnlessClientError,
   });
 }

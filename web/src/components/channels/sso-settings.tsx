@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { SwitchField } from "@/components/ui/switch";
 import { useInstance } from "@/lib/api/queries";
 import { ssoHelpText, ssoWarningText, ssoWithoutText } from "@/lib/channels";
+import { everyOrganizationText } from "@/lib/chat-platforms";
 
 export interface SsoValue {
   on: boolean;
@@ -39,6 +40,7 @@ export function SsoSettings({
   server,
   tracker,
   orgName,
+  everyOrganization = false,
   value,
   seen,
   disabled = false,
@@ -51,6 +53,8 @@ export function SsoSettings({
   server: string;
   tracker: boolean;
   orgName?: string;
+  /** (P6-ICH-3) A connection of the instance admins: the choice applies to every organization that uses it. */
+  everyOrganization?: boolean;
   value: SsoValue;
   /** `false` while the switch is on and no member has a username from the sign-in service. */
   seen?: boolean;
@@ -82,17 +86,19 @@ export function SsoSettings({
         </Field>
       ) : null}
       <Notice tone="pending">{ssoWarningText(server)}</Notice>
+      {everyOrganization ? <p className="text-sm text-ink-2">{everyOrganizationText(server)}</p> : null}
       {!value.on ? <p className="text-sm text-ink-2">{ssoWithoutText(tracker)}</p> : null}
       {value.on && seen === false ? (
         <p role="status" className="text-sm text-pending-ink">
-          No member of {orgName ?? "this organization"} has a username from this sign-in service yet.
+          No member of {everyOrganization ? `an organization that uses ${server}` : (orgName ?? "this organization")} has a username
+          from this sign-in service yet.
         </p>
       ) : null}
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
         title="Recognise people by their sign-in username?"
-        description={ssoWarningText(server)}
+        description={everyOrganization ? `${ssoWarningText(server)} ${everyOrganizationText(server)}` : ssoWarningText(server)}
         confirmLabel="Turn on"
         onConfirm={() => {
           setAsking(false);

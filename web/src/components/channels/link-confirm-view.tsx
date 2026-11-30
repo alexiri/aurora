@@ -19,6 +19,7 @@ import { writeUrl } from "@/lib/url-state";
 
 import { personName } from "@/lib/workspace-name";
 import { channelError } from "./shared";
+import { agentChoiceLabel, spansOrganizations } from "@/lib/chat-platforms";
 
 const PATH = "/link/channel";
 const STORE = "aurora.channel-link-token";
@@ -152,7 +153,8 @@ export function LinkConfirmView() {
   const items = bot ? (options.data?.items ?? []) : [];
   const selected = choice ?? (items.length === 1 ? items[0].agent_id : "");
   const picked = items.find((i) => i.agent_id === selected);
-  // No agent to choose from: point to where one is created (a workspace's Agents page; `/` without a workspace).
+  // No agent to choose from: point to where one is created (a workspace's Agents page; `/` without a workspace). A
+  // connection of the instance admins belongs to no one organization (`org_id` null): `/`, the person's own place.
   const home = session.data.memberships?.find((m) => m.org.id === options.data?.org_id);
   const firstWorkspace = home?.workspaces[0];
   const createHref = home && firstWorkspace ? wsRoutes(home.org.slug, firstWorkspace.slug).agents() : "/";
@@ -213,7 +215,7 @@ export function LinkConfirmView() {
             <option value="">Decide later</option>
             {items.map((i) => (
               <option key={i.agent_id} value={i.agent_id}>
-                {`${i.name} (@${i.handle}) · ${i.workspace_name}${i.attached ? "" : ` · will be added to @${bot.handle}`}`}
+                {`${agentChoiceLabel(i, spansOrganizations(items))}${i.attached ? "" : ` · will be added to @${bot.handle}`}`}
               </option>
             ))}
           </Select>

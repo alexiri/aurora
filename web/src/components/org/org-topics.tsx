@@ -7,6 +7,7 @@ import { OrgAppsTable } from "@/components/apps/org-apps-table";
 import { InstancesView } from "@/components/apps/instances-view";
 import { OAuthClientsPanel } from "@/components/apps/oauth-clients-panel";
 import { ChannelsView } from "@/components/channels/channels-view";
+import { MemberChatPlatformRows } from "@/components/channels/instance-org-row";
 import { AccountsPanel } from "@/components/accounts/accounts-panel";
 import { OrgAiModels, OrgByo } from "@/components/governance/org-governance";
 import { GroupsView } from "@/components/groups/groups-view";
@@ -270,6 +271,7 @@ function MemberChatPlatforms({ org }: { org: Org }) {
         <p className="text-sm text-ink-2">{onlySentence(who)}</p>
         <AskAdmin workspaceId={workspaces.data?.items[0]?.id} subject="chat_platform" who={who} />
       </div>
+      <MemberChatPlatformRows orgId={org.id} />
     </div>
   );
 }

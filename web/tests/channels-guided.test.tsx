@@ -52,7 +52,7 @@ const avail = (state: string) => ({
 });
 const me = (admin: boolean) => ({ user: { id: "u1", display_name: "Me", is_instance_admin: admin }, memberships: [] });
 const created = {
-  id: "i1", org_id: "o1", connector_id: "mattermost", tenant_ref: "x", tenant_label: "@daneel on mm.test", config: {},
+  id: "i1", org_id: "o1", scope: "org", connector_id: "mattermost", tenant_ref: "x", tenant_label: "@daneel on mm.test", config: {},
   shared_bot: { handle: "daneel", display_name: "Daneel" }, status: "active", status_reason: null, created_at: T, updated_at: T,
 };
 

@@ -8,19 +8,22 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { defaultValues, validateFields, visibleFields, type FieldValues } from "@/lib/api/apps";
-import { useCreateIntegration, useProbeIntegration, type ChannelIntegration } from "@/lib/api/channels";
+import { useCreateIntegration, useProbeIntegration, type ChannelIntegration, type IntegrationOwner } from "@/lib/api/channels";
 import { ApiError } from "@/lib/api/client";
 import { formFields, type ConnectorInfo, type FormField, type SetupField } from "@/lib/api/connectors";
 
 import { ConnectedDone } from "./connected-done";
+import { CreateRefused, PromoteDialog, type Promotable } from "./promote-dialog";
 import { MutationError, splitByStore } from "./shared";
+import { EVERY_ORGANIZATION, servingBody, servingError, WhoUsesChoice, type Serving } from "./who-uses";
 
-type Step = "check" | "choose" | "done";
+type Step = "check" | "choose" | "who" | "done";
 type Choices = Record<string, { value: string; label: string }[]>;
 
-const STEPS: { id: Step; label: string }[] = [
+const stepsFor = (owner: IntegrationOwner): { id: Step; label: string }[] => [
   { id: "check", label: "Server and bot" },
   { id: "choose", label: "Team and options" },
+  ...(owner.kind === "instance" ? [{ id: "who" as const, label: "Who uses it" }] : []),
   { id: "done", label: "Connected" },
 ];
 
@@ -33,16 +36,22 @@ const firstStep = (f: FormField) => f.required && !isChoice(f);
  * the platform: (1) the required fields, then **Check** runs the probe; (2) the choice field
  * becomes a select filled from the probe, plus the optional fields; **Connect** runs the create
  * (still the one authoritative validation); (3) the done screen with the next steps.
+ * (P6-ICH-3) For the instance (`owner`) there is one more step before **Connect**, **Who uses it**, and an organization's
+ * connection of the same team offers to be promoted.
  */
 export function IntegrationStepper({
-  orgId,
+  owner,
   connector,
   onClose,
 }: {
-  orgId: string;
+  owner: IntegrationOwner;
   connector: ConnectorInfo;
   onClose: () => void;
 }) {
+  const instance = owner.kind === "instance";
+  const [serving, setServing] = useState<Serving>(EVERY_ORGANIZATION);
+  const [whoError, setWhoError] = useState<string | null>(null);
+  const [promoting, setPromoting] = useState<Promotable | null>(null);
   const all = formFields(connector.integration_setup);
   const [values, setValues] = useState<FieldValues>(() => defaultValues(all));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -51,8 +60,8 @@ export function IntegrationStepper({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [noProbe, setNoProbe] = useState(false);
   const [created, setCreated] = useState<ChannelIntegration | null>(null);
-  const probe = useProbeIntegration(orgId);
-  const create = useCreateIntegration(orgId);
+  const probe = useProbeIntegration(owner);
+  const create = useCreateIntegration(owner);
 
   const first = all.filter(firstStep);
   const second = all.filter((f) => !firstStep(f)).map((f) => {
@@ -103,28 +112,71 @@ export function IntegrationStepper({
     const errs = validateFields(all, values);
     setErrors(errs);
     if (Object.keys(errs).length) return;
+    // The instance's next step is who uses it; Connect there creates.
+    if (instance && step === "choose") {
+      create.reset();
+      setStep("who");
+      return;
+    }
+    const wrong = instance ? servingError(serving) : null;
+    setWhoError(wrong);
+    if (wrong) return;
     create.mutate(
-      { connector_id: connector.id, ...payload(all) },
+      { connector_id: connector.id, ...payload(all), ...(instance ? servingBody(serving) : {}) },
       { onSuccess: (i) => { setCreated(i); setStep("done"); } },
     );
   }
+
+  if (promoting) return <PromoteDialog target={promoting} onClose={() => setPromoting(null)} onDone={onClose} />;
 
   const hardProbeError = probe.error && !(probe.error instanceof ApiError && probe.error.code === "probe_unsupported");
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <DialogContent
         title={step === "done" ? `${connector.display_name} is connected` : `Connect ${connector.display_name}`}
-        description={step === "done" ? "Three things to do next." : "Access details are stored securely and are never shown again."}
+        description={
+          step !== "done"
+            ? "Access details are stored securely and are never shown again."
+            : instance
+              ? "The organizations that use it can add their agents."
+              : "Three things to do next."
+        }
+        {...(instance ? { "data-testid": "instance-connect" } : {})}
       >
         <ol aria-label="Steps" className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-          {STEPS.map((s, i) => (
+          {stepsFor(owner).map((s, i) => (
             <li key={s.id} aria-current={s.id === step ? "step" : undefined} className={s.id === step ? "font-semibold text-ink" : undefined}>
               {i + 1}. {s.label}
             </li>
           ))}
         </ol>
         {step === "done" && created ? (
-          <ConnectedDone orgId={orgId} connector={connector} integration={created} values={values} choices={choices} onClose={onClose} />
+          <ConnectedDone
+            orgId={owner.kind === "org" ? owner.orgId : undefined}
+            connector={connector}
+            integration={created}
+            values={values}
+            choices={choices}
+            onClose={onClose}
+          />
+        ) : step === "who" ? (
+          <form className="space-y-3" onSubmit={connect} aria-busy={pending}>
+            <WhoUsesChoice value={serving} onChange={(v) => { setServing(v); setWhoError(null); }} error={whoError} />
+            <CreateRefused error={create.error} onPromote={setPromoting} />
+            {pending ? (
+              <p role="status" className="text-sm text-ink-2">
+                Validating with {connector.display_name}… this can take up to 10 seconds.
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" disabled={pending} onClick={() => setStep("choose")}>
+                Back
+              </Button>
+              <Button type="submit" size="lg" disabled={pending}>
+                {create.isPending ? "Validating…" : "Connect"}
+              </Button>
+            </div>
+          </form>
         ) : (
           <form className="space-y-3" onSubmit={step === "check" ? check : connect} aria-busy={pending}>
             {step === "check" && connector.setup_guide_md ? (
@@ -153,7 +205,7 @@ export function IntegrationStepper({
               errors={errors}
               onChange={(n, v) => setValues((p) => ({ ...p, [n]: v }))}
             />
-            <MutationError error={step === "check" ? (hardProbeError ? probe.error : null) : create.error} />
+            <MutationError error={step === "check" ? (hardProbeError ? probe.error : null) : create.error} label={probe.data?.tenant_label ?? undefined} />
             {pending ? (
               <p role="status" className="text-sm text-ink-2">
                 {probe.isPending ? "Checking" : "Validating"} with {connector.display_name}… this can take up to 10 seconds.
@@ -166,7 +218,7 @@ export function IntegrationStepper({
                 </Button>
               ) : null}
               <Button type="submit" size="lg" disabled={pending}>
-                {step === "check" ? (probe.isPending ? "Checking…" : "Check") : create.isPending ? "Validating…" : "Connect"}
+                {step === "check" ? (probe.isPending ? "Checking…" : "Check") : instance ? "Next" : create.isPending ? "Validating…" : "Connect"}
               </Button>
             </div>
           </form>

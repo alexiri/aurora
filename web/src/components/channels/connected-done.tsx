@@ -89,7 +89,8 @@ export function ConnectedDone({
   choices,
   onClose,
 }: {
-  orgId: string;
+  /** Absent when an instance admin connected it for organizations: there is no one organization to pick an agent from. */
+  orgId?: string;
   connector: ConnectorInfo;
   integration: ChannelIntegration;
   values: Record<string, string>;
@@ -107,15 +108,17 @@ export function ConnectedDone({
         {connector.display_name} is connected as <strong>{botLabel}</strong>
         {teamLabel ? <> in {teamLabel}</> : null}.
       </Notice>
-      <section aria-labelledby="done-attach" className="space-y-2">
-        <h3 id="done-attach" className="text-sm font-semibold text-ink">
-          1. Attach an agent
-        </h3>
-        <AttachPicker orgId={orgId} integrationId={integration.id} botLabel={botLabel} />
-      </section>
+      {orgId ? (
+        <section aria-labelledby="done-attach" className="space-y-2">
+          <h3 id="done-attach" className="text-sm font-semibold text-ink">
+            1. Attach an agent
+          </h3>
+          <AttachPicker orgId={orgId} integrationId={integration.id} botLabel={botLabel} />
+        </section>
+      ) : null}
       <section aria-labelledby="done-link" className="space-y-2">
         <h3 id="done-link" className="text-sm font-semibold text-ink">
-          2. Link your {connector.display_name} account
+          {orgId ? "2. " : ""}Link your {connector.display_name} account
         </h3>
         <p className="text-sm text-ink-2">So the agent knows it is you when you talk to it.</p>
         <Link href="/account/channels" className={cn(buttonVariants({ variant: "outline" }))}>
@@ -124,7 +127,7 @@ export function ConnectedDone({
       </section>
       <section aria-labelledby="done-dm" className="space-y-2">
         <h3 id="done-dm" className="text-sm font-semibold text-ink">
-          3. Say hello
+          {orgId ? "3. " : ""}Say hello
         </h3>
         {dm ? (
           <a href={dm} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "outline" }))}>

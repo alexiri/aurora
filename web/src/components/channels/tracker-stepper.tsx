@@ -10,23 +10,26 @@ import { Fold } from "@/components/ui/fold";
 import { Notice } from "@/components/ui/notice";
 import { Stepper } from "@/components/ui/stepper";
 import { validateFields, visibleFields, type FieldValues } from "@/lib/api/apps";
-import { useCreateIntegration, useProbeIntegration, type CreatedIntegration } from "@/lib/api/channels";
+import { useCreateIntegration, useProbeIntegration, type CreatedIntegration, type IntegrationOwner } from "@/lib/api/channels";
 import { ApiError } from "@/lib/api/client";
 import { setupFields, type ConnectorInfo, type SetupField } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
 import { hasDoorbell, type Doorbell } from "@/lib/channels";
 
 import { DoorbellDialog } from "./doorbell-dialog";
+import { CreateRefused, PromoteDialog, type Promotable } from "./promote-dialog";
 import { MutationError } from "./shared";
 import { SsoSettings, ssoConfig, type SsoValue } from "./sso-settings";
 import { TrackerDone } from "./tracker-done";
+import { EVERY_ORGANIZATION, servingBody, servingError, WhoUsesChoice, type Serving } from "./who-uses";
 
-type Step = "server" | "people" | "polling" | "done";
+type Step = "server" | "people" | "polling" | "who" | "done";
 
-const STEPS: { id: Step; label: string }[] = [
+const stepsFor = (owner: IntegrationOwner): { id: Step; label: string }[] => [
   { id: "server", label: "Server" },
   { id: "people", label: "People" },
   { id: "polling", label: "Polling and renewal" },
+  ...(owner.kind === "instance" ? [{ id: "who" as const, label: "Who uses it" }] : []),
   { id: "done", label: "Connected" },
 ];
 
@@ -46,7 +49,12 @@ function hostOf(address: string): string {
  * **Polling and renewal**; **Connect** creates it. A generated webhook secret is never typed: the server makes it and
  * returns the webhook once, shown in the one-time-secret dialog before the done screen.
  */
-export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; connector: ConnectorInfo; onClose: () => void }) {
+export function TrackerStepper({ owner, connector, onClose }: { owner: IntegrationOwner; connector: ConnectorInfo; onClose: () => void }) {
+  const instance = owner.kind === "instance";
+  const orgId = owner.kind === "org" ? owner.orgId : undefined;
+  const [serving, setServing] = useState<Serving>(EVERY_ORGANIZATION);
+  const [whoError, setWhoError] = useState<string | null>(null);
+  const [promoting, setPromoting] = useState<Promotable | null>(null);
   const all = setupFields(connector.integration_setup).filter((f) => f.type !== "generated_secret");
   const first = all.filter((f) => f.required);
   const rest = all.filter((f) => !f.required);
@@ -61,8 +69,8 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
   const [sso, setSso] = useState<SsoValue>({ on: false, provider: "" });
   const [created, setCreated] = useState<CreatedIntegration | null>(null);
   const [doorbell, setDoorbell] = useState<Doorbell | null>(null);
-  const probe = useProbeIntegration(orgId);
-  const create = useCreateIntegration(orgId);
+  const probe = useProbeIntegration(owner);
+  const create = useCreateIntegration(owner);
   const pending = probe.isPending || create.isPending;
 
   function configOf(fields: SetupField[]): Record<string, unknown> {
@@ -104,8 +112,22 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
     const errs = validateFields(all, values);
     setErrors(errs);
     if (Object.keys(errs).length) return;
+    // The instance's next step is who uses it; Connect there creates.
+    if (instance && step === "polling") {
+      create.reset();
+      setStep("who");
+      return;
+    }
+    const wrong = instance ? servingError(serving) : null;
+    setWhoError(wrong);
+    if (wrong) return;
     create.mutate(
-      { connector_id: connector.id, config: { ...configOf(all), ...(sso.on ? ssoConfig(sso) : {}) } as never, credentials: {} as never },
+      {
+        connector_id: connector.id,
+        config: { ...configOf(all), ...(sso.on ? ssoConfig(sso) : {}) } as never,
+        credentials: {} as never,
+        ...(instance ? servingBody(serving) : {}),
+      },
       {
         onSuccess: ({ doorbell: made, ...integration }) => {
           setCreated(integration);
@@ -122,14 +144,18 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
     return <DoorbellDialog doorbell={doorbell} platform={connector.display_name} host={created?.tenant_label ?? host} onClose={() => setDoorbell(null)} />;
   }
 
+  if (promoting) return <PromoteDialog target={promoting} onClose={() => setPromoting(null)} onDone={onClose} />;
+
   const hardProbeError = probe.error && !(probe.error instanceof ApiError && probe.error.code === "probe_unsupported");
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <DialogContent
         title={step === "done" ? `${connector.display_name} is connected` : `Connect ${connector.display_name}`}
-        description={step === "done" ? undefined : "People tag an agent's own account, and the agent answers there."}
-        header={<Stepper steps={STEPS} current={step} className="mt-3" />}
-        data-testid="tracker-connect-server"
+        description={
+          step === "done" ? (instance ? "The organizations that use it can add their agents." : undefined) : "People tag an agent's own account, and the agent answers there."
+        }
+        header={<Stepper steps={stepsFor(owner)} current={step} className="mt-3" />}
+        data-testid={instance ? "instance-connect" : "tracker-connect-server"}
         size="md"
       >
         {step === "done" && created ? (
@@ -165,6 +191,7 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
               server={host}
               tracker
               orgName={org.data?.name}
+              everyOrganization={instance}
               value={sso}
               onChange={setSso}
             />
@@ -177,6 +204,24 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
               </Button>
             </div>
           </div>
+        ) : step === "who" ? (
+          <form className="space-y-3" onSubmit={connect} aria-busy={pending}>
+            <WhoUsesChoice value={serving} onChange={(v) => { setServing(v); setWhoError(null); }} error={whoError} />
+            <CreateRefused error={create.error} onPromote={setPromoting} />
+            {create.isPending ? (
+              <p role="status" className="text-sm text-ink-2">
+                Checking the server… this can take up to 10 seconds.
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" disabled={pending} onClick={() => setStep("polling")}>
+                Back
+              </Button>
+              <Button type="submit" size="lg" disabled={pending}>
+                {create.isPending ? "Connecting…" : "Connect"}
+              </Button>
+            </div>
+          </form>
         ) : (
           <form className="space-y-3" onSubmit={connect} aria-busy={pending}>
             <Fold summary="How often to check, token renewal and the webhook">
@@ -192,7 +237,7 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
                 <p className="text-xs text-muted">Its address and secret are shown once, after you connect.</p>
               </div>
             ) : null}
-            <MutationError error={create.error} />
+            <MutationError error={create.error} label={reached ?? undefined} />
             {create.isPending ? (
               <p role="status" className="text-sm text-ink-2">
                 Checking the server… this can take up to 10 seconds.
@@ -203,7 +248,7 @@ export function TrackerStepper({ orgId, connector, onClose }: { orgId: string; c
                 Back
               </Button>
               <Button type="submit" size="lg" disabled={pending}>
-                {create.isPending ? "Connecting…" : "Connect"}
+                {instance ? "Next" : create.isPending ? "Connecting…" : "Connect"}
               </Button>
             </div>
           </form>

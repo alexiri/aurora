@@ -15,7 +15,7 @@ export interface MattermostMock {
 }
 
 const integration = {
-  id: "00000000-0000-4000-8000-000000000701", org_id: org.id, connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",
+  id: "00000000-0000-4000-8000-000000000701", org_id: org.id, scope: "org", connector_id: "mattermost", tenant_ref: "chat.example.com/alpha",
   tenant_label: "@daneel on chat.example.com", config: { server_url: "https://chat.example.com", team: "alpha" }, shared_bot: { handle: "daneel", display_name: "Daneel" },
   status: "active", status_reason: null, created_at: now, updated_at: now,
 };

@@ -88,6 +88,7 @@ export function integration(connector_id: string, over: Record<string, unknown> 
   return {
     id: "i1",
     org_id: "o1",
+    scope: "org",
     connector_id,
     tenant_ref: "https://gitlab.example.org",
     tenant_label: "gitlab.example.org",

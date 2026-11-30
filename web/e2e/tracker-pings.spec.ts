@@ -43,7 +43,7 @@ const jira = {
 };
 
 const integration = {
-  id: "00000000-0000-4000-8000-000000000901", org_id: org.id, connector_id: "jira", tenant_ref: `https://${host}`, tenant_label: host,
+  id: "00000000-0000-4000-8000-000000000901", org_id: org.id, scope: "org", connector_id: "jira", tenant_ref: `https://${host}`, tenant_label: host,
   config: { server_url: `https://${host}` }, shared_bot: null, status: "active", status_reason: null, created_at: now, updated_at: now,
 };
 

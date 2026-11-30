@@ -628,6 +628,8 @@ export async function mockApi(
     // (P5-REFINE-17/18, C-1082) The rails' numbers: nothing waits at any level by default (a spec overrides this route).
     if (p === "/v1/attention/counts") return json({ administration: null, organization: null, workspace: null });
     if (p === "/v1/admin/connectors") return json({ items: [mattermostConnector] });
+    // (P6-ICH-3) A platform's page lists what the instance admins connected for organizations; nothing here.
+    if (p === "/v1/admin/channel-integrations") return json({ items: [], next_cursor: null });
     if (p === "/v1/admin/connector-types") return json({ host_running: true, items: [mattermostType] });
     // FIX-025 (C-586) + FIX-029 (C-614): the runners admin view and its per-runner failures.
     if (p === "/v1/admin/runners") return json({ items: [] });

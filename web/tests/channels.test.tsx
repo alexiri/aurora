@@ -51,7 +51,7 @@ const slack = {
   presence_setup: {},
 };
 const integ = {
-  id: "i1", org_id: "o1", connector_id: "slack", tenant_ref: "T1", tenant_label: "Acme Slack", config: {},
+  id: "i1", org_id: "o1", scope: "org", connector_id: "slack", tenant_ref: "T1", tenant_label: "Acme Slack", config: {},
   shared_bot: { handle: "@aurora", display_name: "Aurora" }, status: "active", status_reason: null, created_at: T, updated_at: T,
 };
 

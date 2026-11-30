@@ -15,6 +15,7 @@ import { unwrap } from "@/lib/api/unwrap";
 import { useDmDefaultOptions, useDmDefaults, useMyChannelLinks, useMyChatPlatforms, useSetDmDefault, useUnlinkMine } from "@/lib/api/channels";
 import { useSession } from "@/lib/api/queries";
 import { linkMethodLabel } from "@/lib/channels";
+import { agentChoiceLabel, spansOrganizations } from "@/lib/chat-platforms";
 
 import { MutationError } from "./shared";
 
@@ -107,6 +108,7 @@ function DmAgentSelect({
   const selectId = `dm-${linkId}`;
   const bot = options.data?.shared_bot;
   const items = options.data?.items ?? [];
+  const spans = spansOrganizations(items);
   return (
     <div className="max-w-md space-y-1.5">
       <Field
@@ -123,7 +125,7 @@ function DmAgentSelect({
           <option value="">{current ? "Select…" : "None chosen"}</option>
           {items.map((a) => (
             <option key={a.agent_id} value={a.agent_id}>
-              {`${a.name} (@${a.handle}) · ${a.workspace_name}${a.attached ? "" : ` · will be added to @${bot?.handle ?? ""}`}`}
+              {`${agentChoiceLabel(a, spans)}${a.attached ? "" : ` · will be added to @${bot?.handle ?? ""}`}`}
             </option>
           ))}
         </Select>
