@@ -1299,6 +1299,12 @@ its instance counterpart beside it, none is loosened.)
   promote dialog from the fold and from the 409; the served-organizations confirm with counts; the organization row
   with **Use in <Org>** and its confirm; " · Org" on choices that span organizations; the "Paused for <Org>" badge;
   no screen text says "instance integration", "scope" or "tenant"; both themes, 390 px, axe clean.
+- **Real stacks** (P6-ICH-4, SEC-183 end to end; not a CI job): `scripts/e2e/instance-integrations.sh` builds a
+  throwaway kind cluster with a real Mattermost and a real GitLab CE on its network;
+  `web/e2e/instance-integrations-mattermost.spec.ts` (two organizations on one team: the picker with " · Org", one
+  person's single agent, **Use in <Org>** off and on, promote with the presence and links intact) and
+  `instance-integrations-gitlab.spec.ts` (a tag of one organization's account wakes its agent only, each way) run
+  in the `real-stack` project and are skipped without the stack. Last run and results: `docs/tasks/P6-ICH-4.md`.
 
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
