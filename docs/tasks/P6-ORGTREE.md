@@ -87,7 +87,7 @@ floors that every child inherits and cannot loosen, the way the instance does fo
 | Freeze | Freezing an org freezes its subtree; lifting needs the authority that imposed it (unchanged rule, `04 §Freeze`). |
 | Previews switch, members-can-create-workspaces | A child cannot turn on what an ancestor turned off. |
 | Audit | A child's rows are readable by the child's admins and by every ancestor's admins (subtree audit view with an org filter). Security-critical events on a child also go to the parent's owners (Q-P6-ORG-5). |
-| Channel integrations, self-hosted app registrations | Stay per org; a registration may be shared with descendants like a credential. |
+| Channel integrations, self-hosted app registrations | Stay per org; a registration may be shared with descendants like a credential. (2026-11-30, D-532, `P6-INSTCHAT`) An **instance** integration serves organizations, not a tree: whether a sub-organization is served, and whether a parent's switch-off covers its subtree, is settled by whichever of the two specs comes second. |
 | API rate limit `org` bucket | One bucket per org **and** each ancestor's bucket (a busy child cannot starve its siblings beyond the parent's budget); details in `P6-LIMITS`. |
 
 ### Lifecycle
