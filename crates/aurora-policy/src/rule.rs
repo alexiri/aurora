@@ -2,6 +2,7 @@
 use crate::facts::{Credential, Level, RequestFacts, RequestIdentity, SecretKind};
 use crate::host::HostPattern;
 use crate::json::{self, Lookup};
+use crate::members;
 use crate::methods;
 use crate::name_case;
 use crate::path::PathPattern;
@@ -395,8 +396,12 @@ impl Condition {
                 // members must decide nothing.
                 let hit = String::from_utf8(aurora_core::canonical_json::to_bytes(v))
                     .is_ok_and(|text| compare(&text));
-                // A miss that only the case of a member name makes is not a miss.
-                if !hit && name_case::matches(v, &self.value, whole) {
+                // A miss that only the case of a member name makes is not a miss, nor one
+                // that only the place of the named members among the others makes.
+                if !hit
+                    && (name_case::matches(v, &self.value, whole)
+                        || members::matches(v, &self.value, whole))
+                {
                     return Tri::Unknown;
                 }
                 hit

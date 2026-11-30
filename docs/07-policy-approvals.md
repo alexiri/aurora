@@ -184,9 +184,26 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
     "force":true` against `{"Force":true}`, for every operator (`not_contains`
     included). Because a name's case also moves it among its siblings, the text
     is read without case twice: members sorted as the body spells them, and
-    sorted without case. String values and numbers keep their case and bytes. The
-    rule's value is not taken apart or changed, so it may be any fragment. A
-    compared string (not an object or array) is compared with case;
+    sorted without case. String values and numbers keep their case and bytes. For
+    this reading the rule's value is not taken apart or changed, so it may be any
+    fragment. A compared string (not an object or array) is compared with case;
+  - (FIX-311) when that value is an **object** and the rule's value names members
+    of one, the place of those members does not decide either. A value names
+    members when it reads as JSON object members: a **braced** object with one or
+    more (`{"force":true}`), or **two or more** without braces
+    (`"force":true,"branch":"main"`). One member without braces
+    (`"force":true`), a value that does not read so (cut in the middle of a
+    member, or with two names that are one without case) and `{}` are text only.
+    A hit in the text decides as before, wherever it is found. Where the text
+    misses, with and without case, but the compared object itself holds the named
+    members, the condition is Unknown, for every operator: `contains` looks for
+    each named member at any position among the object's own members (not in an
+    object inside it); `equals` asks that the object have exactly those members
+    and no other. Member names are read without case at every depth; the members'
+    values compare as JSON values, not as text (an object has the same members in
+    any order and no more, an array the same elements in order, `3.0` is `3`,
+    strings keep their case). A member that is missing or has another value is a
+    miss;
   - the GraphQL kind applies the first rule to `query` and `operationName`.
 
   In short: a whole number written as a float (`100.0`, `1e2`, `-0`), a name
@@ -196,8 +213,16 @@ present), `is_llm_host`, `identity` (agent id, principals; from phase 2 also
   approval holds it (or a rate limit counts it) unless the rest of the scope is
   stricter (*Doubt*, above).
 
-  A `contains` value that spans several members depends on how they sort and on
-  no other member sorting between them: for a block rule, name one member.
+  So how `contains` and `equals` read the members of an object (`not_contains`
+  is `contains` turned round, and unknown stays unknown). Because the lookup by
+  member (FIX-311) only ever makes a condition Unknown, a block rule that names
+  several members holds when a request puts another member between them or
+  writes them in an order the sorted text does not have; an approval rule holds
+  such a request unless the rest of the scope is stricter; and a **plain allow
+  rule still does not match it**: it matches only what the text finds, with the
+  object's members in sorted order and nothing between the named ones. Write an
+  allow rule's members in that order, or use one condition per member with a
+  `json_pointer` to each.
 
   What is off the path decides nothing. The same reader serves every other place
   that parses a request body and lets the bytes, or a rewrite of them, go on: a
@@ -548,6 +573,12 @@ facts per tool (one per tool's first method/path example).
   "this rule names a group that no longer exists and matches nobody") — the last also
   appears in the editor next to the identity chip, and publishing is never blocked by
   any of them):
+  (FIX-311) `condition_fields_unreadable` (severity `warning`): an enabled block
+  or require-approval rule has a condition with a `json_pointer` whose value
+  seems to name several fields but does not read as whole members (*One reading of
+  a JSON body*), so only its text is compared and a request can put other fields
+  between them. It is a hint from the value's punctuation and decides nothing;
+  raw conditions, whose bytes whole members would not help, do not warn;
   rules shadowed by an earlier
   unconditional rule with identical/broader identities and targets; rules
   naming removed tools or lost host claims (inert); allow rules in workspace

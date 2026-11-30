@@ -404,6 +404,9 @@ pub enum WarningCode {
     Shadowed,
     Inert,
     OverriddenByOrg,
+    /// (FIX-311) a block or approval rule has a body condition whose value names several
+    /// fields but does not read as whole members, so only its text is compared.
+    ConditionFieldsUnreadable,
     /// (phase 2, RFE-025) an allow rule with empty identities selects credentials for every
     /// agent, including agents created later.
     RuleAppliesToAllAgents,

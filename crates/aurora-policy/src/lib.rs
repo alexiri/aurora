@@ -8,6 +8,7 @@ pub mod git;
 pub mod graphql;
 pub mod host;
 pub mod json;
+pub mod members;
 pub mod methods;
 mod name_case;
 pub mod params;

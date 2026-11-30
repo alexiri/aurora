@@ -874,6 +874,56 @@ async fn warnings_shadowed_rule() {
     assert_eq!(v["items"][0]["rule_logical_id"], narrow);
 }
 
+/// A block or approval rule whose value names several fields but is not whole members is only
+/// ever compared as text, which a request dodges with a field in between: its author is told.
+#[tokio::test]
+async fn warnings_flag_a_value_that_names_fields_it_cannot_be_read_by() {
+    let w = world().await;
+    let rule = |name: &str, action: &str, approval: bool, value: &str, pointer: Option<&str>| {
+        json!({"name": name, "action": action, "require_approval": approval,
+            "targets": net("api.example.com"),
+            "conditions": [{"on": "body", "op": "contains", "value": value, "json_pointer": pointer}]})
+    };
+    let cut = r#""force":true,"branch":"ma"#;
+    let whole = r#""force":true,"branch":"main""#;
+    let rules = json!([
+        rule("whole", "block", false, whole, Some("/target")),
+        rule("cut-block", "block", false, cut, Some("/target")),
+        rule("cut-approval", "allow", true, cut, Some("/target")),
+        rule("cut-allow", "allow", false, cut, Some("/target")),
+        // Without a pointer the bytes are matched: writing whole members would not help.
+        rule("cut-raw", "block", false, cut, None),
+        rule("one", "block", false, r#""force":true"#, Some("/target")),
+    ]);
+    let (s, v) = w.put(&w.wsu("/draft"), 0, "none", rules).await;
+    assert_eq!(s, 200, "{v}");
+    let id = |i: usize| v["rules"][i]["logical_id"].clone();
+    let (cut_block, cut_approval) = (id(1), id(2));
+    let (s, v) = w
+        .call(Method::GET, &w.wsu("/warnings"), &w.owner, None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let flagged: Vec<_> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "condition_fields_unreadable")
+        .collect();
+    assert_eq!(
+        flagged
+            .iter()
+            .map(|i| i["rule_logical_id"].clone())
+            .collect::<Vec<_>>(),
+        [cut_block, cut_approval],
+        "{v}"
+    );
+    assert_eq!(
+        flagged[0]["message"],
+        "\"cut-block\": a condition's value names several fields, and a request can put other fields between them. Write it as whole fields."
+    );
+    assert_eq!(flagged[0]["severity"], "warning");
+}
+
 /// SEC-32: publishing a policy is audited.
 #[tokio::test]
 async fn sec32_policy_publish_is_audited() {

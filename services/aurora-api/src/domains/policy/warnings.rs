@@ -7,6 +7,7 @@ use crate::app::AppState;
 use aurora_core::ApiError;
 use aurora_db::repo::policy as repo;
 use aurora_policy::HostPattern;
+use aurora_policy::members::unreadable_fields;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -163,6 +164,32 @@ pub fn overridden(ws_rules: &[PolicyRule], org_rules: &[PolicyRule]) -> Vec<Poli
                     severity: None,
                     details: None,
                 })
+        })
+        .collect()
+}
+
+/// (FIX-311) `condition_fields_unreadable`: a rule that restricts (block, or allow with
+/// approval) compares a value that names several fields but is not whole members of an object,
+/// so only the text is compared and a request can put other fields in between. Conditions
+/// without a pointer compare the body's bytes, where whole members would change nothing.
+pub fn unreadable_condition_fields(rules: &[PolicyRule]) -> Vec<PolicyWarning> {
+    rules
+        .iter()
+        .filter(|r| r.enabled && (r.action == Action::Block || r.require_approval))
+        .filter(|r| {
+            r.conditions
+                .iter()
+                .any(|c| c.json_pointer.is_some() && unreadable_fields(&c.value))
+        })
+        .map(|r| PolicyWarning {
+            code: WarningCode::ConditionFieldsUnreadable,
+            rule_logical_id: r.logical_id,
+            message: format!(
+                "\"{}\": a condition's value names several fields, and a request can put other fields between them. Write it as whole fields.",
+                r.name
+            ),
+            severity: Some("warning".into()),
+            details: None,
         })
         .collect()
 }
@@ -439,6 +466,7 @@ async fn rules_for(state: &AppState, s: Scope, status: &str) -> Result<Vec<Polic
 pub async fn compute(state: &AppState, s: Scope) -> Result<PolicyWarnings, ApiError> {
     let rules = rules_for(state, s, "draft").await?;
     let mut items = shadowed(&rules);
+    items.extend(unreadable_condition_fields(&rules));
     items.extend(inert(state, s, &rules).await?);
     items.extend(applies_to_all_agents(&rules, byo_enabled(state, s).await?));
     let user_ids: Vec<Uuid> = rules
