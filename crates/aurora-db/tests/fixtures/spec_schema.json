@@ -514,7 +514,6 @@
     ],
     "channel_space_rules": [
       "agent_id",
-      "created_at",
       "created_by",
       "effect",
       "id",
@@ -2446,7 +2445,6 @@
     },
     "channel_space_rules": {
       "agent_id": "uuid null",
-      "created_at": "timestamptz not null",
       "created_by": "uuid null",
       "effect": "text not null",
       "id": "uuid not null",

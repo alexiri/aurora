@@ -197,3 +197,111 @@ Opus review against SEC-184 (3) and (5):
 
 ## Numbers
 D-534; C-1223, C-1224, C-1225; SEC-184; migration `20261201000307`.
+
+## Completion report (2026-11-30, lane `p6-chl-1`)
+
+**Built on** branch `alexiri/p6-chl-1` over `4bf1a899`, with local master `e8a65827` (D-536) merged in mid-lane
+(`d7a4ca3f`). Code commits `3b6eff9f`, `23e116b1`, `bd4c5bd8`, `33ec70eb`. Not pushed, not merged.
+
+**Scope change taken in the lane (D-536, from the coordinator):** the agent is a fourth level everywhere below.
+Migration `…000307` was amended in place (it was merged nowhere).
+
+### Done, per scope item
+1. **Data.** `channel_space_rules` (levels `instance|org|workspace|agent`; composite FK
+   `(workspace_id, org_id)` → `workspaces`), `workspaces.channel_max_members`, `agents.channel_max_members`, repo
+   `channel_space_rules.rs`; `03` and the schema fixture.
+2. **Instance setting.** Section `channels`, `channels.max_members` (2..1 000 000, default 100, raising is flagged
+   as a loosening); `movable-keys.txt`, field words, `15`; limits `CHANNEL_MAX_MEMBERS_DEFAULT` and
+   `CHANNEL_SPACE_RULES_MAX` with their `02` row.
+3. **`space_open`** in `channels/space_rules.rs`: `Levels { org, workspace, agent }`, `SpaceFacts`, `Closed`,
+   `effective_limit`, `member_limit`.
+4. **Limits** on the organization, workspace and agent `PATCH`es, with stored and effective values on their GETs,
+   422 `channel_limit_above_ceiling` and `channel_limits.update`.
+5. **Rule routes** for the four levels (`channels/space_rule_routes.rs`).
+6. **Picker** `for=rules`; both picker views carry `member_count?`.
+7. **Effective rule** `GET /v1/agents/{agent}/channel-rules`.
+8. **Docs, contracts.** `03`, `04` (permissions, audit), `05`, `15`, `18 §Channel lists`; audit labels and fixture;
+   `permission_matrix` and `route_inventory` rows; `web/openapi.json` (semantically additive) and `schema.d.ts`.
+
+Not built (P6-CHL-2): traffic enforcement, `space.info`, `Space.member_count` in the contract, `closed` on
+bindings and on `mine=true&agent_id=`.
+
+### For the security review (SEC-184)
+- **Audit rows carry a private channel's label.** `13 §5.15` lists the space label in
+  `channel_space_rule.create|delete`, so it was built so: someone who reads the level's audit log and is not in the
+  channel can read the label there. SEC-184 (5) speaks of "a picker or an entry" only. Owner's call if the log
+  should be narrower.
+- **The label rule uses the kind stored when the entry was made.** A channel listed while public and made private
+  later keeps showing its label.
+- **409 `link_required` against 422 `space_not_listable`:** a caller without a linked account who already holds a
+  private channel's opaque ref learns that it is a private channel the bot is in (C-1225 asks for
+  `link_required`). With a link, a private channel they are not in answers like an unknown ref.
+- **Membership** is `space.members`; the Mattermost connector returns the first 200 members, so a member beyond
+  them is treated as not one (hides, never shows; as `mine=true` already does). A failed or unanswered membership
+  question hides the label. A list page with private entries asks once per private space, all at once.
+- An instance admin is one only in a session: their API key gets what its user is in the key's organization.
+
+### Decisions in the lane
+- `space_open(pool, instance_max, levels, integration, space)`: the instance's limit comes from the live
+  settings, which a pool does not carry, so it is a parameter (`s.ops().channels.max_members`).
+- Stored `space_kind` column (the `ChannelSpaceRule` shape and the label rule need it).
+- The organization's effective limit is `Org.effective_channel_max_members` (beside `settings`, as the
+  workspace's and agent's are top-level fields).
+- `PATCH /v1/orgs/{org}`: an org admin may send the limit alone or with `share_tool_problems`; anything else beside
+  it needs the owner. A refused limit writes nothing of the request, at all three levels.
+- The agent's `PATCH` stays `can_use`; sending `channel_max_members` (even `null`) needs own `can_own`.
+- `channel_space_rule.*` is best-effort; `channel_limits.update` commits with its change. Agent-level rows also
+  carry `agent_id`.
+- The effective rule requires `integration_id` and needs the integration **offered** to the agent's organization
+  (served not required). Its entries come instance, organization, workspace, agent.
+- A rule can be added only while the integration is `active` (else 404 `integration_not_found`); entries can
+  always be listed and removed.
+- `TODO(P6-CHL-2)` twice: the entry's space is found in `spaces.list` (first 1000 of the bot's spaces) until
+  `space.info` exists; `member_count` is read beside the protocol's `Space` (`ListedSpace`) until the contract has
+  it. No protocol change here.
+- The picker's items reuse `MySpace`, so they also carry `bot_present: true`.
+
+### Left for later
+- **P6-CHL-3:** section `channels` has no topic page in `web/src/lib/routes.ts` (`SETTINGS_SECTION_PAGE`), so All
+  settings shows it under "Other" until the panel exists.
+
+### Tests
+- New: `crates/aurora-db/tests/it/channel_space_rules.rs` (4), `deletion.rs`
+  `channel_space_rules_cascade_from_every_scope`, the unit tests in `space_rules.rs`, and
+  `services/aurora-api/tests/it/channels_space_rules.rs` (21).
+- Changed: `permission_matrix.rs` (13 rows, POST bodies, the spaces exemption's reason), `route_inventory.rs`
+  (the agent and workspace routes under OWN), `channels_instance.rs` (helpers made `pub(crate)`),
+  `web/tests/fixtures/audit-actions.json`. No existing assertion was removed or loosened. The old pin "400 without
+  `mine=true`" in `channels_mgmt.rs` still holds unchanged (no `mine`, no `for`).
+- **Seen failing first:** the database tests before the migration (5/5), and again before the agent level (5/5);
+  the unit tests against a stub that always answered "open" (10 failed; the 4 that passed assert open or the JSON
+  shape). The integration tests were written before the routes but **not** run against the code without them; instead
+  six guards were broken on purpose after the commit (label hiding, ceiling, served check, private membership,
+  picker view, agent-limit ownership) and 11 of the 21 failed. The files were then restored.
+
+### Gate (commands and results)
+All Rust tests through `scripts/dev/test.sh p6-chl-1`.
+- `rust -p aurora-db channel_space_rules deletion schema_matches_spec schema_6_11 migration_order gateway_grants
+  instance_integrations own_workspace_access`: 24/24 (its first run found a `created_at` row in `03` that `§Conventions`
+  leaves implicit; removed).
+- `rust -p aurora-api permission_matrix route_inventory tenancy:: skill_library skills:: ssh ssh_sessions terminal
+  tool_problems_read user_tokens channels_space_rules channels_mgmt`: **341/341**.
+- The wider run before it (`… channels_space_rules permission_matrix route_inventory openapi channels_mgmt
+  channels_instance tenancy settings agents:: audit space_rules`): 299/325. Of the 26: `route_inventory` was the
+  unclassified new routes (fixed); 23 failed because **the shared `aurora-test-pg` process ended mid-run** (its
+  systemd scope closed at 20:32:30 after 68 minutes; no OOM or Postgres error; `test.sh`'s own `up` recreated it;
+  this lane ran no `down`), and all of those and the permission matrix passed in the 341 above. The other 2,
+  `connect::a_tls_verification_opt_out_…` and `connect::account_test::a_working_account_…`, read
+  `plugins/fixtures/dist/fixture-hooks.aurora-plugin`, which is not built in this worktree: **not run green here**.
+  Everything else in the 325, `openapi`, `channels_instance`, `settings`, `agents::`, `audit` and the
+  `space_rules` unit tests included, passed; no product code changed after it.
+- `rust -p aurora-core limits audit`: 3/3. `rust -p aurora-config`: 117/117.
+- `cargo fmt --all --check`: clean.
+- `heavy.sh p6-chl-1 cargo clippy -p aurora-api -p aurora-db -p aurora-config -p aurora-core --all-targets -- -D
+  warnings`: clean (the three unused-workspace-dependency manifest warnings are not from this lane).
+- `bash scripts/guards/run-all.sh`: all passed. `python3 scripts/extract-schema.py --check`: up to date.
+- OpenAPI regenerated with `UPDATE_OPENAPI=1`; `pnpm run gen:api`.
+- `web vitest tests/audit-actions.test.ts tests/arbitrary-values.test.ts tests/ui-text.test.ts tests/labels.test.ts
+  tests/routes.test.ts`: 33/33. `pnpm run typecheck` and ESLint on `labels.ts`: clean.
+- Not run: Playwright, e2e scripts, whole-crate and whole-workspace suites (GitHub CI).
+

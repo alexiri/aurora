@@ -1795,7 +1795,6 @@ these.
 | space_kind | text not null CHECK in (`channel`,`private`) | as it was when the entry was made; decides who may read the label |
 | effect | text not null CHECK in (`allow`,`deny`) | |
 | created_by | uuid null FK→users (set null) | |
-| created_at | timestamptz not null default now() | |
 | unique | (level, coalesce(org_id, nil), coalesce(workspace_id, nil), coalesce(agent_id, nil), integration_id, space_ref) | `channel_space_rules_scope_space_uq`: one entry per level scope and space |
 | index | (integration_id, space_ref) | partial indexes on `org_id`, `workspace_id`, `agent_id` and `created_by` serve the cascades |
 
