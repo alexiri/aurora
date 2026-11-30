@@ -35,6 +35,7 @@ fn view(r: &UserLinkRow) -> UserLink {
         },
         method: LinkMethod::parse(&r.method),
         created_at: r.created_at,
+        orgs: None,
     }
 }
 
@@ -55,8 +56,12 @@ pub async fn list_for_integration(
     integration: Uuid,
     p: Pagination,
 ) -> Result<Page<UserLink>, ApiError> {
+    // Managing an instance integration is the instance administrator's alone: only that list
+    // says which organizations each person is there through.
+    let mut name_orgs = false;
     let rows = match load_by_scope(s, c, integration).await? {
-        (_, Rights::Manage) => {
+        (integ, Rights::Manage) => {
+            name_orgs = integ.org_id.is_none();
             repo::page_for_integration(&s.pool, integration, p.after_key(), p.fetch()).await?
         }
         (_, Rights::Offered(orgs)) => {
@@ -71,10 +76,52 @@ pub async fn list_for_integration(
         }
     };
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
+    let mut items: Vec<UserLink> = page.items.iter().map(view).collect();
+    if name_orgs {
+        let users: Vec<Uuid> = items.iter().map(|l| l.user.id).collect();
+        let mut served = served_orgs_of(s, integration, &users).await?;
+        for l in &mut items {
+            // A person may have two links; each carries the list.
+            l.orgs = Some(
+                served
+                    .iter_mut()
+                    .filter(|(user, _)| *user == l.user.id)
+                    .map(|(_, org)| org.clone())
+                    .collect(),
+            );
+        }
+    }
     Ok(Page {
-        items: page.items.iter().map(view).collect(),
+        items,
         next_cursor: page.next_cursor,
     })
+}
+
+/// For each of `users`, the organizations the integration serves ([`integ_repo::served_sql`])
+/// that they are an active member of, by name.
+async fn served_orgs_of(
+    s: &AppState,
+    integration: Uuid,
+    users: &[Uuid],
+) -> Result<Vec<(Uuid, IntegrationOrg)>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT m.user_id, o.id, o.name
+           FROM org_members m
+           JOIN organizations o ON o.id = m.org_id
+           JOIN channel_integrations i ON i.id = $1
+          WHERE m.user_id = ANY($2) AND m.status = 'active' AND {}
+          ORDER BY o.name, o.id",
+        integ_repo::served_sql("i", "o.id")
+    )))
+    .bind(integration)
+    .bind(users)
+    .fetch_all(&s.pool)
+    .await
+    .map_err(DbError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|(user, id, name)| (user, IntegrationOrg { id, name }))
+        .collect())
 }
 
 /// (FIX-193, C-1053) Queues one `user.lookup { user_ref }` for a new link so its handle gets

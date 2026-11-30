@@ -587,6 +587,9 @@ async fn tenant_bound(
                 "bound_scope": "org",
                 "org": {"id": owner, "name": name.unwrap_or_default()},
                 "promotable": true,
+                // What the promote that follows needs, and what it is called.
+                "integration_id": holder.id,
+                "tenant_label": holder.tenant_label,
             })
         }
     };

@@ -4047,6 +4047,9 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
     FIX-300's doorbell, sealed under the nil UUID (`13 §5.14` *Sealing*). `org_ids` only with `selected`, each an
     existing organization (422 `invalid_request` naming the field). 409 `tenant_already_bound` with `bound_scope`
     and, here only, `org: { id, name }` and `promotable: true` when the tenant is an organization's.
+    (amended for P6-ICH-3) With them, also here only, `integration_id` (the organization's integration, the one to
+    promote) and `tenant_label`; the organization route's 409 below is unchanged and names no organization and no
+    integration.
   - `POST /v1/admin/channel-integrations:probe` → C-711 unchanged in shape.
   - The org route `POST /v1/orgs/{org}/channel-integrations` answers 409 `tenant_already_bound` with `bound_scope:
     "org" | "instance"` (no organization named) and `offered: boolean` when `instance`.
@@ -4066,6 +4069,10 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   instance admin and only the links of the caller's organization's members for an org owner or admin;
   `POST …/user-links` and `DELETE /v1/user-links/{id}` on an instance integration are instance admin only (403
   `instance_integration` otherwise; a person still deletes their own link through `/v1/me/channel-links`).
+  (amended for P6-ICH-3) `UserLink` gains `orgs?: [{ id, name }]`, present only when an instance admin lists an
+  instance integration's links (possibly empty): the organizations the integration **serves** (not merely is offered
+  to) that the linked person is an active member of, by name. Absent everywhere else, including an organization
+  admin's filtered list, the person's own links and the create's answer.
 - C-1219 **Promote.** `POST /v1/admin/channel-integrations/{id}/promote` `{ serves: "all" | "selected", org_ids?:
   Uuid[] }` on an **org** integration (409 `not_org_integration` otherwise) → 200 `ChannelIntegration` with `scope:
   "instance"`; with `selected` the former organization is added to `org_ids`. Re-sealing as `13 §5.14` *Promote*
@@ -4076,7 +4083,9 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   (owner or admin) also lists instance integrations **offered** to the organization, with `scope: "instance"`,
   `in_use`, `usage_here`, `editable: false`, and without `served_org_ids`. `GET /v1/connector-availability` gains,
   per connector type, `instance_integrations: [{ integration_id, tenant_label, in_use }]` (offered to the caller's
-  organization); `can_connect` stays true for the type (another tenant can still be connected) and the readiness line
+  organization; (amended for P6-ICH-3) each item also has `org_ids?: Uuid[]`, always sent, possibly empty: the
+  caller's organizations (active memberships; an API key: its own) that the integration serves, offered and not
+  switched off, never any other organization); `can_connect` stays true for the type (another tenant can still be connected) and the readiness line
   for a type with one reads "Connected for every organization by your instance admins". `GET
   /v1/agents/{agent}/presence-options` (C-39) lists the agent's organization's integrations and the instance
   integrations serving it, each item with `scope`. The member view of the organization's Chat platforms and
@@ -4126,7 +4135,9 @@ served), P6-ICH-3 (web), P6-ICH-4 (end-to-end). Reserved numbers C-1215..C-1222.
   one of them is served. The readiness line is the dashboard's wording (P6-ICH-3); `next_step` is unchanged. `scope`
   on presence options and served instance integrations there and in "my chat platforms" are P6-ICH-2's: until then
   the options list no instance integration.
-- C-1221: the feed omits the **space bindings** of unserved organizations' agents too.
+- C-1221: the feed omits the **space bindings** of unserved organizations' agents too. A credential write-back
+  (`POST /v1/connector/credentials`) for a presence whose agent's organization is not served is 404 `not_found`, as for
+  an unknown presence, and changes nothing.
 - Until P6-ICH-2 these answer 422 `integration_not_served` for an instance integration: attach, presence probe and
   re-attach, the DM-default options and `PUT`, space bindings and my spaces, the sign-in link's preview and confirm,
   adding a user token. Messages posted on one are ignored (`integration_not_served`), card clicks that need an

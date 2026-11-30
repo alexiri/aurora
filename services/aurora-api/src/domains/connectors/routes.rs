@@ -104,16 +104,38 @@ async fn connector_availability(
         Principal::ApiKey { org_id, .. } => Some(org_id),
         _ => None,
     };
+    // `effective_org_members` holds active memberships only.
     let orgs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT org_id FROM effective_org_members
-          WHERE user_id = $1 AND ($2::uuid IS NULL OR org_id = $2)",
+          WHERE user_id = $1 AND ($2::uuid IS NULL OR org_id = $2)
+          ORDER BY org_id",
     )
     .bind(c.user_id)
     .bind(key_org)
     .fetch_all(&s.pool)
     .await
     .map_err(aurora_db::DbError::from)?;
-    Ok(Json(admin::availability(&s, viewer, &orgs).await?))
+    let mut out = admin::availability(&s, viewer, &orgs).await?;
+    // Which of those organizations each one serves: the one `served()` predicate. Both lists
+    // are short (the caller's organizations, the platforms the instance connected).
+    for item in &mut out.items {
+        for offered in &mut item.instance_integrations {
+            let mut served = Vec::new();
+            for org in &orgs {
+                if aurora_db::repo::channel_integrations::served(
+                    &s.pool,
+                    offered.integration_id,
+                    *org,
+                )
+                .await?
+                {
+                    served.push(*org);
+                }
+            }
+            offered.org_ids = Some(served);
+        }
+    }
+    Ok(Json(out))
 }
 
 /// Connector icon (`image/png`).
