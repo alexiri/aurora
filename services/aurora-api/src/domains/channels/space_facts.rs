@@ -95,6 +95,12 @@ impl SpaceFacts {
 pub async fn observe(s: &AppState, integration: Uuid, space: &Space) -> Result<(), DbError> {
     s.channel_space_counts
         .see(integration, space, Instant::now());
+    refresh_kind(s, integration, space).await
+}
+
+/// The rule entries naming the space take the kind it has now (the stored kind decides who
+/// reads an entry's label).
+pub async fn refresh_kind(s: &AppState, integration: Uuid, space: &Space) -> Result<(), DbError> {
     let kind = match space.kind {
         // Not a space a list can name.
         SpaceKind::Dm => return Ok(()),
@@ -112,18 +118,23 @@ pub async fn observe(s: &AppState, integration: Uuid, space: &Space) -> Result<(
     .await
 }
 
-/// [`observe`] for the space of an inbox event, on its first attempt only: an event tried
-/// again describes the space as it was, and must not bring back an older count or kind.
+/// [`observe`] for the space of an inbox event. Tried again, an event describes the space as
+/// it was: it brings back no count and makes nothing public. It still makes an entry's kind
+/// **more** private (a first attempt that failed must not leave a converted channel's label
+/// readable).
 pub async fn observe_event(
     s: &AppState,
     row: &InboxRow,
     integration: Uuid,
     space: &Space,
 ) -> Result<(), DbError> {
-    if row.attempts > 1 {
+    if row.attempts <= 1 {
+        return observe(s, integration, space).await;
+    }
+    if space.kind == SpaceKind::Channel {
         return Ok(());
     }
-    observe(s, integration, space).await
+    refresh_kind(s, integration, space).await
 }
 
 /// Correlated `space.info`. An answer about another space is no answer.

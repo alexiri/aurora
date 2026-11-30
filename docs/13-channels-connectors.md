@@ -730,7 +730,9 @@ with the actor as the author and speaker, counted as a mention (§5.13).
   rendering, sanitising, splitting, attachments rule and `channel_ops` row as
   any mirrored answer: at most one post per run, a reply in an existing thread,
   so `proactive_messaging` does not gate it (the mirror applies no such gate to
-  any conversation's own thread). A failed or aborted run posts only the
+  any conversation's own thread). (phase 6, P6-CHANLIST) The rules of §5.15 do:
+  a doorless turn's posts go out only while the thread's space is open for the
+  agent. A failed or aborted run posts only the
   `schedule_run` notice in the origin, never a failure line; an origin with no
   link (a dashboard conversation) gets no post. (phase 5, P5-REFINE-7, D-409,
   C-1074) Every run now has its **own** thread (`schedule:<id>:<run_id>`), each
@@ -1062,9 +1064,12 @@ Available to an agent only while it has an `active` presence.
   default, or a space bound to this agent; returns sanitized messages labelled
   untrusted.
 - (phase 6, P6-CHANLIST, C-1227) `find_recipient` never lists a space closed for
-  the agent (§5.15); `send_message`, `read_conversation` and `send_as_me` to one
-  answer the tool error `space_closed` before any approval. The turn's own thread
-  is not asked about.
+  the agent (§5.15); `send_message`, `read_conversation`, `edit_my_message` and
+  `send_as_me` to one answer the tool error `space_closed` before any approval;
+  `delete_my_message` stays allowed. Only a turn whose door is that thread link
+  (accepted from the space while it was open) uses its thread without being asked
+  (`edit_my_message` is asked even then); every other turn's "here" and
+  conversation thread are asked about (§5.15 *Where it applies*).
 - `list_my_messages`, `edit_my_message`, `delete_my_message`: only messages the
   agent posted through these tools in the same conversation within 24 h.
 
@@ -1477,10 +1482,28 @@ count it does not have (bindings, outbound messages).
   `details.member_count`). An existing binding in a space that has closed stays, routes nothing, and its views carry
   `closed` (the same fields); it works again when the space opens.
 - **Outbound** (§5.10): a space closed for the agent is never a `find_recipient` candidate; `send_message`,
-  `read_conversation` and `send_as_me` to it are refused with the tool error `space_closed` ("Aurora does not post in
-  ~<space>: <reason>."), before any approval. **Answers to the turn's own thread** (§5.2), its receipt, narration card
-  and approval cards still post: the turn was accepted while the space was open. A direct message (`to: "me"`, a
-  person) is never closed.
+  `read_conversation`, `edit_my_message` and `send_as_me` to it are refused with the tool error `space_closed`
+  ("Aurora does not post in ~<space>: <reason>."), before any approval. `delete_my_message` stays allowed (it only
+  removes). A direct message (`to: "me"`, a person, a `direct` thread) is never closed.
+  - **The one exception: a turn accepted from the space while it was open.** It is a turn whose **door** is that
+    thread link (door kind `thread`, `thread_link_id` = the link; only the inbox writes that door, from an inbound
+    event, after both checks above; a queued follow-up promoted to a turn keeps it). Into that one thread its answer,
+    failure line, attached files, receipt, working status, narration card, approval cards, platform lines about its
+    controls, and its own `send_message`, `read_conversation` and `send_as_me` there are not asked about.
+    `edit_my_message` is asked about even then.
+  - **Every other turn** (door `schedule`, `webhook`, `watch`, `peer`, `system`, `api`, `web`) has no own thread,
+    whatever thread its conversation used last (or, for a schedule run, its origin used). Everything it would put
+    there (§5.2 *Doorless turns*) is asked about with `space_open` at the agent's levels, on the cached count or
+    `space.info`: its answer, failure line and files, its working status, an approval card of its request, a
+    platform line about its control, and its `send_message "here"` or `read_conversation` of that thread. Closed:
+    nothing is posted or read (the tools answer `space_closed`), and the answer and the request stay in the
+    conversation and the dashboard. Open: as before, with no reach check and no approval for the conversation's
+    own thread. A peer task's card in its origin's thread needs the space open for both agents.
+  - **How a mirrored post waits.** The mirror and the card fan-out run in transactions that cannot wait for a
+    platform, so such an op is queued **held** (`channel_ops.payload.space_check`, the agents to ask for): no
+    claim takes it. When its connector next asks for work, the API asks `space_open` and either releases it or
+    settles it `dropped` with `error_code = space_closed` (a card's row becomes `failed`). An error leaves it
+    held; a count that cannot be had closes the space.
 - **Catch-up** (`20 §Transport`) replays events into the same inbound rules; nothing extra.
 
 **Who sees what.** Rule lists and limits are read by the people who edit them at that level, and by the owners of
@@ -1513,14 +1536,18 @@ Not security-critical: a rule only narrows what the rest of this document allows
   open-spaces platform is never asked.
 - *Labels follow the kind.* Every event and `space.info` answer that names a space updates the stored
   `space_kind` and `space_label` of its entries when the kind differs (anything but a public channel is stored
-  as `private`). An inbox event does this, and feeds the remembered counts, on its first attempt only: tried
-  again, it describes the space as it was. Rule entries take their label and kind from `space.info` (a
-  tracker's from `spaces.list`).
+  as `private`). An inbox event feeds the remembered counts on its first attempt only: tried again, it
+  describes the space as it was. It still makes a stored kind more private on any attempt, never public. Rule
+  entries are chosen, and take their label and kind, from the **shared bot's** `spaces.list` (the first 1000), as
+  the pickers do: `space.info` also answers for a channel only an agent's own bot is in, which would tell an
+  editor where another organization's bot is.
+- *Binding views.* `SpaceBinding.closed` has no `member_count` for a space that is not a public channel: the
+  agent's owners need not be in it. The 422 and the bind picker, which are for members only, keep it.
 - *Outbound.* The question is asked after reach (a space the agent cannot reach is refused as before and nothing
-  is asked about it) and before any approval or operation; it is asked again when a held `send_message` or
-  `send_as_me` is executed. The turn's own thread (§5.10) is not asked about, by `send_message`,
-  `read_conversation` or `send_as_me`. A closed space named exactly (not a pinned alias or id) is refused with
-  `space_closed` rather than "nobody matches".
+  is asked about it) and before any approval or operation. A held `send_message` or `send_as_me` is asked again
+  when approved: whatever may wait for the platform is asked before the approval is locked, and the rules are
+  read again inside. A closed space named exactly (not a pinned alias or id) is refused with `space_closed`
+  rather than "nobody matches".
 
 ## 6. Invariants (enforced by the core)
 

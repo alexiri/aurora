@@ -1221,7 +1221,7 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
         "Couldn't steer your message in (the agent missed it). It will run after the current turn.";
     for _ in 0..2 {
         let mut conn = w.pool().acquire().await.unwrap();
-        mirror::post_platform_note(&mut conn, w.conv, "steer-failed:one", text).await;
+        mirror::post_platform_note(&mut conn, w.conv, &json!({}), "steer-failed:one", text).await;
     }
     let posts: Vec<_> = w
         .ops("message.post")
@@ -1233,7 +1233,8 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
     assert_eq!(posts[0].1["target"]["thread_ref"], "T1");
     // A conversation without a chat thread posts nothing and fails nothing.
     let mut conn = w.pool().acquire().await.unwrap();
-    mirror::post_platform_note(&mut conn, Uuid::now_v7(), "steer-failed:two", text).await;
+    let nowhere = Uuid::now_v7();
+    mirror::post_platform_note(&mut conn, nowhere, &json!({}), "steer-failed:two", text).await;
     assert_eq!(
         w.ops("message.post")
             .await

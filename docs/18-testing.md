@@ -1339,7 +1339,12 @@ its instance counterpart beside it, none is loosened.)
   accepted while open that still finishes in its thread; an entry's stored kind following an event. With it:
   `channels_cards.rs` (a click in a closed space works; `binding.choose` binds no closed space),
   `user_tokens.rs` (`send_as_me`), `channels_open_spaces.rs` (a tracker needs no count; its lists apply) and
-  `channels_space_rules.rs` (a channel made private hides its label).
+  `channels_space_rules.rs` (a channel made private hides its label; a channel only a dedicated bot is in cannot
+  be listed). For turns with no door (`13 §5.15`): through the connector's claim route, a schedule run's,
+  watch's and webhook's answer, failure line and working status stay out of a closed channel and go out while it
+  is open; the same for approval cards and platform notes, with the accepted turn's still posted;
+  `send_message "here"` and `read_conversation` refused before any approval; `edit_my_message` refused and
+  delete working; an approval not locked while `space.info` is waited for.
 - **Connectors** (P6-CHL-2, C-1226): the protocol round trip; the fake connector's configurable count;
   Mattermost's unit tests (`stats.rs`: the 5 minute and 30 s caches and the log throttle; `integ.rs`: counts on
   events, none on a DM or after a failed read, `space.info` only for a team channel a bot is in, `spaces.list`

@@ -127,7 +127,8 @@ pub struct Claimed {
 pub const SPEAKS_FOR: &str = "speaks_for";
 
 /// The internal payload key of an op **held** until its space has been asked about: a post of a
-/// turn nothing in that space started (docs/13 §5.15). It names the agent. No claim takes a
+/// turn nothing in that space started (docs/13 §5.15). It lists the agents the space must be
+/// open for. No claim takes a
 /// held op; [`release_held`] removes the key, [`drop_closed`] settles the op unsent.
 pub const SPACE_CHECK: &str = "space_check";
 

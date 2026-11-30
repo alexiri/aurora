@@ -73,7 +73,11 @@ async fn views(
             listed: None,
         })
         .collect();
-    let mut closed = closed_each(s, agent, asked).await?.into_iter();
+    // A binding is read by the agent's owners, who need not be in the channel: a private
+    // one's size is not theirs to see.
+    let mut closed = closed_each(s, agent, asked, PrivateCounts::Hidden)
+        .await?
+        .into_iter();
     Ok(rows
         .iter()
         .map(|r| {
@@ -155,12 +159,21 @@ async fn facts_of(
     Ok(facts)
 }
 
+/// Whether the readers of a [`Closed`] may see the member count of a space that is not a
+/// public channel: only where each was just found to be a member of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrivateCounts {
+    Shown,
+    Hidden,
+}
+
 /// Whether each space is closed for the agent, in order; at most
 /// `CHANNEL_SPACE_COUNTS_IN_FLIGHT` are asked about at once.
 async fn closed_each(
     s: &AppState,
     agent: &AgentRow,
     asked: Vec<Asked>,
+    counts: PrivateCounts,
 ) -> Result<Vec<Option<Closed>>, ApiError> {
     let mut integrations = BTreeMap::new();
     for a in &asked {
@@ -179,7 +192,14 @@ async fn closed_each(
                     return Ok(None);
                 };
                 let facts = facts_of(s, a, *open_spaces, silent).await?;
-                closed_for(s, agent, integ, &facts).await
+                let mut closed = closed_for(s, agent, integ, &facts).await?;
+                if counts == PrivateCounts::Hidden
+                    && facts.kind != SpaceKind::Channel
+                    && let Some(closed) = closed.as_mut()
+                {
+                    closed.member_count = None;
+                }
+                Ok(closed)
             }
         }))
         .await;
@@ -671,7 +691,12 @@ async fn my_spaces(
                     listed: Some(sp.space.clone()),
                 })
                 .collect();
-            Some(closed_each(s, agent, asked).await?.into_iter())
+            // Only spaces the caller is in are listed here.
+            Some(
+                closed_each(s, agent, asked, PrivateCounts::Shown)
+                    .await?
+                    .into_iter(),
+            )
         }
         None => None,
     };

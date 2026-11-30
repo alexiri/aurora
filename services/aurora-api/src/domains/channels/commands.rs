@@ -325,17 +325,23 @@ impl Cmd<'_> {
                 .await?;
             return Ok(outcome("bind_not_found"));
         };
-        // (13 §5.15) A space the agent's rules close is not bound, and nothing says so.
-        if let Some(agent) = aurora_db::repo::agents::get(pool, p.agent_id)
+        // (13 §5.15) A space the agent's rules close is not bound, and nothing says so. An
+        // agent that has just gone has no rules to ask, and is not bound either.
+        let Some(agent) = aurora_db::repo::agents::get(pool, p.agent_id)
             .await
             .retry()?
-            && let Some(out) = space_closed(
-                self.state,
-                self.ctx,
-                Levels::for_agent(&agent),
-                &self.c.space,
-            )
-            .await?
+        else {
+            self.reply("I can't find exactly one agent with that handle that you own and that is served by the shared bot.")
+                .await?;
+            return Ok(outcome("bind_not_found"));
+        };
+        if let Some(out) = space_closed(
+            self.state,
+            self.ctx,
+            Levels::for_agent(&agent),
+            &self.c.space,
+        )
+        .await?
         {
             return Ok(out);
         }

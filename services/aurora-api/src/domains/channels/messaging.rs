@@ -31,6 +31,7 @@ use crate::domains::action_approvals::service::{self as approvals, NewAction};
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use aurora_channels::{Capability, Content};
 use aurora_core::{ApiError, sanitize};
+use aurora_db::repo::action_approvals::ActionApprovalRow;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::channel_presences::PresenceRow;
 use aurora_db::repo::mention_anchors as anchors;
@@ -454,8 +455,63 @@ async fn closed_for(
     .await?)
 }
 
-/// `Err(space_closed)` when the space is closed for the agent. No transaction of the caller's
-/// may hold anything the connector's answer needs.
+/// What an approved post asks about its space, before the approval is locked (this can wait
+/// for the platform): `None` when it cannot be told.
+pub(crate) async fn facts_for_approval(
+    s: &AppState,
+    integration: Uuid,
+    space_ref: &str,
+) -> Option<SpaceFacts> {
+    let asked: Result<SpaceFacts, Fail> = async {
+        let integ = channel_integrations::get(&s.pool, integration)
+            .await?
+            .ok_or(Fail::Internal)?;
+        let manifest = connectors::get(&s.pool, &integ.connector_id)
+            .await?
+            .and_then(|c| crate::domains::connectors::effective_manifest(&c));
+        let open_spaces = Ctx::new(integ, manifest).open_spaces();
+        let (facts, _) = space_facts::known(s, integration, space_ref, open_spaces).await?;
+        Ok(facts)
+    }
+    .await;
+    asked.ok()
+}
+
+/// (SEC-184 (4)) The question again for an approved post, on what [`facts_for_approval`] learnt
+/// and the rules as they are now: it waits for nobody, so it can run with the approval locked.
+/// Nothing learnt is a space of unknown size: closed.
+pub(crate) async fn require_open_as_asked(
+    s: &AppState,
+    agent: &AgentRow,
+    platform: &Platform,
+    space_ref: &str,
+    label: &str,
+    asked: Option<&SpaceFacts>,
+) -> Result<(), Fail> {
+    let unknown;
+    let facts = match asked {
+        Some(facts) if facts.space_ref == space_ref => facts,
+        _ => {
+            unknown = space_facts::unknown(space_ref, platform.ctx.open_spaces());
+            &unknown
+        }
+    };
+    let closed = space_rules::space_open(
+        &s.pool,
+        s.ops().channels.max_members,
+        Levels::for_agent(agent),
+        &platform.ctx.integ,
+        facts,
+    )
+    .await?;
+    match closed {
+        Some(closed) => Err(space_closed(label, closed)),
+        None => Ok(()),
+    }
+}
+
+/// `Err(space_closed)` when the space is closed for the agent. No transaction may be open: this
+/// can wait for the platform.
 pub(crate) async fn require_open(
     s: &AppState,
     agent: &AgentRow,
@@ -483,11 +539,9 @@ async fn accepted_through(
     }) else {
         return Ok(false);
     };
-    let door = |k: &str| turn.door.get(k).and_then(Value::as_str);
     Ok(turn.conversation_id == w.conversation_id
         && link.conversation_id == w.conversation_id
-        && door("kind") == Some("thread")
-        && door("thread_link_id").and_then(|s| s.parse::<Uuid>().ok()) == Some(link.id))
+        && super::mirror::accepted_door(&turn.door, link))
 }
 
 /// What the people of a space call it, as far as the core knows: the binding's label, else the
@@ -1642,6 +1696,14 @@ impl ActionHandler for SendMessage {
         "send_message"
     }
 
+    async fn prepare(&self, state: &AppState, approval: &ActionApprovalRow) -> Option<SpaceFacts> {
+        let p: Frozen = serde_json::from_value(approval.payload.clone()).ok()?;
+        if p.kind != "space" {
+            return None;
+        }
+        facts_for_approval(state, p.integration_id, &p.reference).await
+    }
+
     async fn execute(
         &self,
         tx: &mut PgConnection,
@@ -1651,18 +1713,16 @@ impl ActionHandler for SendMessage {
             tracing::error!(error = %e, "send_message payload unreadable");
             ActionError("Internal error.".into())
         })?;
-        run_frozen(ctx.state, tx, &p, ctx.approval.id)
-            .await
-            .map_err(action_error)
+        run_frozen(ctx, tx, &p).await.map_err(action_error)
     }
 }
 
 async fn run_frozen(
-    s: &AppState,
+    ctx: &ActionContext<'_>,
     tx: &mut PgConnection,
     p: &Frozen,
-    approval: Uuid,
 ) -> Result<ActionOutcome, Fail> {
+    let approval = ctx.approval.id;
     let agent = agents::get(&mut *tx, p.agent_id)
         .await?
         .ok_or_else(|| Fail::Denied("The sending agent no longer exists.".into()))?;
@@ -1687,7 +1747,15 @@ async fn run_frozen(
     // (SEC-184 (4)) Approving does not open a space that has closed since: a held send is
     // never to the turn's own thread.
     if kind == RKind::Space {
-        require_open(s, &agent, &platform, &r.reference, &r.label).await?;
+        require_open_as_asked(
+            ctx.state,
+            &agent,
+            &platform,
+            &r.reference,
+            &r.label,
+            ctx.space.as_ref(),
+        )
+        .await?;
     }
     post_message(
         tx,

@@ -27,7 +27,7 @@ use aurora_crypto::DerivedKeys;
 use aurora_db::DbError;
 use aurora_db::bus::Channel;
 use aurora_db::repo::channel_cards::{self as repo, CardRow, NewCard};
-use aurora_db::repo::channel_ops::{self as ops, InsertOp, SPEAKS_FOR};
+use aurora_db::repo::channel_ops::{self as ops, InsertOp, SPACE_CHECK, SPEAKS_FOR};
 use aurora_db::repo::{channel_integrations as integrations, connectors};
 use aurora_protocol::connector::{MessagePostOp, MessageUpdateOp, Sender, Target};
 use chrono::Utc;
@@ -202,6 +202,9 @@ pub struct NewPost<'a> {
     /// The agent the card is about (13 §5.14: not shown while its organization is not
     /// served); `None` for the platform's own menus.
     pub speaks_for: Option<Uuid>,
+    /// (13 §5.15) The agents the card's space must be open for before it is sent: set for a
+    /// request of a turn that was not accepted through that thread. Empty: not asked.
+    pub asks_first: Vec<Uuid>,
 }
 
 /// Queue the card's `message.post` and its `channel_cards` row. `false` = already posted
@@ -265,6 +268,10 @@ pub async fn post_card(
             .is_some_and(|i| i.is_instance())
     {
         payload[SPEAKS_FOR] = json!(agent);
+    }
+    // A card that is never sent leaves its row `failed`; the request stays in the dashboard.
+    if !p.asks_first.is_empty() {
+        payload[SPACE_CHECK] = json!(p.asks_first);
     }
     if !enqueue(
         conn,

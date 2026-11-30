@@ -18,12 +18,14 @@ use crate::domains::action_approvals::service::{self as approvals, NewAction};
 use crate::domains::channels::messaging::{
     self as m, Fail, For, RKind, Where, recipient_json, resolve_recipient,
 };
+use crate::domains::channels::space_rules::SpaceFacts;
 use crate::domains::connectors::integration_seal_org;
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, Content};
 use aurora_core::limits::USER_TOKEN_PENDING_MAX;
 use aurora_core::sanitize;
 use aurora_db::DbError;
+use aurora_db::repo::action_approvals::ActionApprovalRow;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::user_tokens::{self as repo, UserTokenRow};
 use aurora_db::repo::{
@@ -321,6 +323,14 @@ impl ActionHandler for SendAsMe {
         "send_as_me"
     }
 
+    async fn prepare(&self, state: &AppState, approval: &ActionApprovalRow) -> Option<SpaceFacts> {
+        let p: Frozen = serde_json::from_value(approval.payload.clone()).ok()?;
+        if p.own_thread {
+            return None;
+        }
+        m::facts_for_approval(state, p.integration_id, &p.space_ref).await
+    }
+
     async fn execute(
         &self,
         tx: &mut PgConnection,
@@ -362,12 +372,19 @@ impl ActionHandler for SendAsMe {
         }
         // (SEC-184 (4)) Approving does not open a space that has closed since.
         if !p.own_thread {
-            m::require_open(ctx.state, &agent, &platform, &p.space_ref, &p.label)
-                .await
-                .map_err(|f| match f {
-                    Fail::Coded(_, why) => ActionError(why),
-                    _ => failed("Internal error."),
-                })?;
+            m::require_open_as_asked(
+                ctx.state,
+                &agent,
+                &platform,
+                &p.space_ref,
+                &p.label,
+                ctx.space.as_ref(),
+            )
+            .await
+            .map_err(|f| match f {
+                Fail::Coded(_, why) => ActionError(why),
+                _ => failed("Internal error."),
+            })?;
         }
         let owner_label = match users::find_by_id(&mut *tx, p.owner_id).await.map_err(db)? {
             Some(u) => sanitize::label(&u.display_name),

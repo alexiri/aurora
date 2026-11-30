@@ -1022,6 +1022,224 @@ async fn a_turn_with_no_door_posts_nothing_into_a_space_closed_since() {
     assert!(!says(&got, "C1", "said to five hundred"), "{got:?}");
 }
 
+/// A held request of the agent's, for the gateway or an action, raised by `turn`.
+async fn held_requests(w: &W, agent: Uuid, conversation: Uuid, turn: Uuid) {
+    let gateway = Uuid::now_v7();
+    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
+        .bind(gateway).execute(w.h.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id,
+            gateway_instance_id, method, host, path, summary, status, deadline)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'POST','api.example.com','/x',
+            '{\"title\":\"Send mail\",\"fields\":[],\"text\":null,\"link\":null,\"group\":null,\"source\":\"template\"}',
+            'pending', now() + interval '5 minutes')",
+    )
+    .bind(Uuid::now_v7()).bind(w.org).bind(w.ws).bind(agent).bind(conversation).bind(turn)
+    .bind(gateway)
+    .execute(w.h.pool()).await.unwrap();
+    sqlx::query("INSERT INTO action_approvals (id, workspace_id, agent_id, conversation_id, turn_id, action_key, payload, summary, status, expires_at) VALUES ($1,$2,$3,$4,$5,'message_agent','{}','Talk to max','pending', now() + interval '1 hour')")
+        .bind(Uuid::now_v7()).bind(w.ws).bind(agent).bind(conversation).bind(turn)
+        .execute(w.h.pool()).await.unwrap();
+}
+
+async fn fan_cards_out(w: &W) {
+    aurora_api::domains::channels::cards::fanout::run_once(&w.h.state)
+        .await
+        .unwrap();
+}
+
+/// Approval cards and the narration card follow the same rule: a request raised by a turn with
+/// no door gets no card in a closed channel (the dashboard has it); one raised by the turn
+/// accepted from the channel still does.
+#[tokio::test]
+async fn a_turn_with_no_door_puts_no_card_into_a_closed_space() {
+    let w = world().await;
+    let (a, conversation) = answered_thread(&w).await;
+    sqlx::query("UPDATE agents SET narration_cards = true WHERE id = $1")
+        .bind(a)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    rule(&w, "instance", None, None, None, w.integ, "C1", "deny").await;
+    let open = [("C1", "general", Some(3))];
+
+    let turn = doorless_turn(&w, conversation, "system").await;
+    held_requests(&w, a, conversation, turn).await;
+    fan_cards_out(&w).await;
+    let got = delivered(&w, &open).await;
+    assert!(
+        got.iter()
+            .all(|o| o["payload"]["target"]["space_ref"] != "C1"
+                && o["payload"]["space_ref"] != "C1"),
+        "{got:?}"
+    );
+    w.finish("done", Some("quiet"), None).await;
+    assert_eq!(delivered(&w, &open).await.len(), 0);
+
+    // The turn the channel's own message started was accepted: its cards still post.
+    let accepted: Uuid = sqlx::query_scalar("SELECT id FROM turns WHERE door->>'kind' = 'thread'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    held_requests(&w, a, conversation, accepted).await;
+    fan_cards_out(&w).await;
+    let got = delivered(&w, &open).await;
+    let cards = got
+        .iter()
+        .filter(|o| o["kind"] == "message.post" && o["payload"]["target"]["space_ref"] == "C1")
+        .count();
+    assert_eq!(cards, 2, "{got:?}");
+}
+
+/// A platform line about a control that failed (a missed steer) goes into the thread for the
+/// turn accepted there, and not into a closed channel for a turn with no door.
+#[tokio::test]
+async fn a_platform_note_of_a_turn_with_no_door_stays_out_of_a_closed_space() {
+    use aurora_api::domains::channels::mirror;
+    let w = world().await;
+    let (_, conversation) = answered_thread(&w).await;
+    rule(&w, "instance", None, None, None, w.integ, "C1", "deny").await;
+    let open = [("C1", "general", Some(3))];
+    let note = |turn: Uuid, text: &'static str| {
+        let w = &w;
+        async move {
+            let row = aurora_db::repo::turns::get(w.h.pool(), turn)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut conn = w.h.pool().acquire().await.unwrap();
+            mirror::post_platform_note(
+                &mut conn,
+                row.conversation_id,
+                &row.door,
+                &format!("note:{turn}"),
+                text,
+            )
+            .await;
+        }
+    };
+    let accepted: Uuid = sqlx::query_scalar("SELECT id FROM turns WHERE door->>'kind' = 'thread'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    let turn = doorless_turn(&w, conversation, "system").await;
+    note(turn, "missed in the background").await;
+    let got = delivered(&w, &open).await;
+    assert!(!says(&got, "C1", "missed in the background"), "{got:?}");
+    note(accepted, "missed in the thread").await;
+    let got = delivered(&w, &open).await;
+    assert!(says(&got, "C1", "missed in the thread"), "{got:?}");
+}
+
+/// The channel's members are not the workspace owner's business: a closed binding of a private
+/// channel says why, not how many are in it.
+#[tokio::test]
+async fn a_closed_private_binding_does_not_say_how_many_are_in_the_channel() {
+    let w = world().await;
+    let a = bound_agent(&w, "rex", "P1").await;
+    w.bind_space(w.integ, "C1", a, "mentions", false).await;
+    for (space, kind) in [("P1", "private"), ("C1", "channel")] {
+        let mut p = mention_in(space, 101, "U1", "big");
+        p["space"]["kind"] = json!(kind);
+        w.post(w.integ, space, p).await;
+    }
+    let url = format!("/v1/agents/{a}/space-bindings");
+    let (s, v) = api(&w, w.owner, Method::GET, &url, None).await;
+    assert_eq!(s, 200, "{v}");
+    let closed = |space: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["space_ref"] == space)
+            .unwrap()["closed"]
+            .clone()
+    };
+    assert_eq!(closed("C1"), too_many("instance", 100, 101), "{v}");
+    assert_eq!(
+        closed("P1"),
+        json!({"reason": "too_many_members", "level": "instance", "limit": 100}),
+        "{v}"
+    );
+    // The same through the edit of a binding.
+    let id = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["space_ref"] == "P1")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, v) = api(
+        &w,
+        w.owner,
+        Method::PATCH,
+        &format!("/v1/space-bindings/{id}"),
+        Some(json!({"listen": "all"})),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        !v["closed"]
+            .as_object()
+            .unwrap()
+            .contains_key("member_count"),
+        "{v}"
+    );
+}
+
+/// Deciding a held send asks the platform about the space before it locks the approval: a
+/// slow connector holds no lock.
+#[tokio::test]
+async fn an_approval_is_not_locked_while_the_space_is_asked_about() {
+    let (w, a, at) = outbound("ask").await;
+    let id = format!("{}:space:C_OK", w.integ);
+    let sent = with_platform(
+        &w,
+        &OUTBOUND,
+        m::send_message(&w.h.state, a, &at, send_args(&id, "g1")),
+    )
+    .await
+    .unwrap();
+    let approval: Uuid = sent["approval_id"].as_str().unwrap().parse().unwrap();
+    // An event without a count: the one held is forgotten, so the platform must be asked.
+    let mut forgotten = mention_in("C_OK", 3, "U1", "forget");
+    forgotten["space"]
+        .as_object_mut()
+        .unwrap()
+        .remove("member_count");
+    w.post(w.integ, "forget", forgotten).await;
+    let asked_before = w.ops("space.info").await.len();
+
+    let url = format!("/v1/action-approvals/{approval}/decision");
+    let decide = api(
+        &w,
+        w.owner,
+        Method::POST,
+        &url,
+        Some(json!({"decision": "approve"})),
+    );
+    let probe = async {
+        // While the question is open and unanswered, the row can be locked by somebody else.
+        while w.ops("space.info").await.len() == asked_before {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut tx = w.h.pool().begin().await.unwrap();
+        let free = sqlx::query("SELECT id FROM action_approvals WHERE id = $1 FOR UPDATE NOWAIT")
+            .bind(approval)
+            .execute(&mut *tx)
+            .await;
+        tx.rollback().await.unwrap();
+        free.map(|_| ()).map_err(|e| e.to_string())
+    };
+    // Nobody answers: the decision ends after the wait, the space unknown, so closed.
+    let ((s, v), free) = tokio::join!(decide, probe);
+    assert_eq!(free, Ok(()), "the approval was locked during the question");
+    assert_eq!((s, v["status"].as_str()), (200, Some("failed")), "{v}");
+    assert_eq!(w.ops("message.post").await.len(), 0);
+}
+
 fn tool_call<'a>(
     w: &'a W,
     agent: Uuid,
@@ -1224,6 +1442,27 @@ async fn an_events_space_kind_replaces_an_entrys_stored_one() {
         .unwrap();
     w.run().await;
     assert_eq!(w.outcome("k-old").await["reason"], "space_closed");
+    assert_eq!(
+        stored().await,
+        vec![("private".into(), "war-room".into()); 2]
+    );
+    // Toward private it applies on any attempt: a first attempt that failed must not leave a
+    // converted channel's label readable.
+    sqlx::query(
+        "UPDATE channel_space_rules SET space_kind = 'channel', space_label = 'public-name'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let mut again = mention_in("C1", 3, "U1", "private, tried again");
+    again["space"]["kind"] = json!("private");
+    again["space"]["label"] = json!("war-room");
+    w.send(w.integ, "k-again", "message.posted", again).await;
+    sqlx::query("UPDATE channel_inbox SET attempts = 1 WHERE event_id = 'k-again'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.run().await;
     assert_eq!(
         stored().await,
         vec![("private".into(), "war-room".into()); 2]

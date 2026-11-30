@@ -2,6 +2,7 @@
 //! is registered by the M6 messaging task by adding one entry to [`REGISTRY`].
 
 use crate::app::AppState;
+use crate::domains::channels::space_rules::SpaceFacts;
 use aurora_db::repo::action_approvals::ActionApprovalRow;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -12,6 +13,8 @@ pub struct ActionContext<'a> {
     pub decided_by: Uuid,
     /// The application state, for a handler that needs the secret vault (P4-UTOK `send_as_me`).
     pub state: &'a AppState,
+    /// What [`ActionHandler::prepare`] learnt about the space the action posts into.
+    pub space: Option<SpaceFacts>,
 }
 
 /// Result of a successful execution.
@@ -29,6 +32,17 @@ pub struct ActionError(pub String);
 #[async_trait::async_trait]
 pub trait ActionHandler: Send + Sync {
     fn key(&self) -> &'static str;
+    /// What the approved action has to ask somebody about before it runs. Called **before** the
+    /// approval is locked for execution, because it may wait for a platform; `execute` gets it
+    /// as [`ActionContext::space`]. `None` (nothing to ask, or no answer) must make a handler
+    /// that needs it refuse.
+    async fn prepare(
+        &self,
+        _state: &AppState,
+        _approval: &ActionApprovalRow,
+    ) -> Option<SpaceFacts> {
+        None
+    }
     /// Run the frozen payload inside `tx` (a savepoint: dropped on `Err`).
     async fn execute(
         &self,

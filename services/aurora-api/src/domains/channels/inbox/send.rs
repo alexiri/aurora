@@ -82,7 +82,7 @@ impl Ctx {
     /// it waits for.
     pub fn mark(&self, payload: &mut Value) {
         if let Some(agent) = self.asks_first {
-            payload[SPACE_CHECK] = json!(agent);
+            payload[SPACE_CHECK] = json!([agent]);
         }
         if self.integ.is_instance()
             && let Some(agent) = self.speaks_for

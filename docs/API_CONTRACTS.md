@@ -4205,7 +4205,8 @@ SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL
     `can_own` in the agent's workspace, in its own right.
   - POST body `{ integration_id, space_ref, effect }`. The space must be one the caller may choose (C-1225's picker
     rule) and not a direct message or group DM (422 `space_not_listable`); the label and kind come from the
-    connector (`space.info`; 503 `connector_unavailable` when it cannot answer). An organization's or workspace's
+    connector (as built, P6-CHL-2: the shared bot's `spaces.list`, never `space.info`, which also answers for a
+    channel only an agent's own bot is in; 503 `connector_unavailable` when it cannot answer). An organization's or workspace's
     entry needs an integration that serves the organization (422 `integration_not_served`); an existing entry for
     the same space at that level is 409 `already_listed` with the entry's `id` (change = delete + create). Audit
     `channel_space_rule.create` / `.delete`. List pages are `Page<ChannelSpaceRule>`; a private channel's
@@ -4227,7 +4228,8 @@ SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL
     `member_count?` and, with `agent_id=`, `closed: Closed | null` for that agent.
   - `Closed = { reason: "denied"|"not_allowed"|"too_many_members"|"member_count_unknown", level:
     "instance"|"org"|"workspace"|"agent"|null, limit?: int, member_count?: int }`.
-  - `SpaceBinding` gains `closed: Closed | null`.
+  - `SpaceBinding` gains `closed: Closed | null`; (as built, P6-CHL-2) without `member_count` for a space that is not a
+    public channel (its readers need not be in it).
   - `GET /v1/agents/{agent}/channel-rules?integration_id=` (`can_own`) → `{ max_members: { value, level },
     entries: [ChannelSpaceRule] }`: the effective rule for this agent (the instance's, its organization's, its
     workspace's and its own entries for that integration, labels filtered as above).
@@ -4238,7 +4240,8 @@ SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL
   `GET /api/v4/channels/{id}/stats?exclude_files_count=true` and caches it 5 minutes per channel (`20`); the fake
   connector reports a configurable count (default 3).
 - C-1227 **Silence and outbound.** The inbox's `ignored` outcome gains `reason: "space_closed"` with `Closed`. Tool
-  error `space_closed` (`send_message`, `read_conversation`, `send_as_me`), text "Aurora does not post in
+  error `space_closed` (`send_message`, `read_conversation`, `send_as_me`, and as built `edit_my_message`;
+  `13 §5.15` *Where it applies* says which turns are asked), text "Aurora does not post in
   ~<space>: <reason>." with the reason in words ("it is on a deny list", "it is not on the allow list", "it has more
   than <limit> members", "its member count could not be read"). `find_recipient` leaves closed spaces out.
 

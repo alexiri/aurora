@@ -134,6 +134,7 @@ impl CardRequests for CardsImpl {
                     bucket(REQUEST_WINDOW_SECS)
                 ),
                 speaks_for: None,
+                asks_first: Vec::new(),
             },
         )
         .await?;
@@ -176,6 +177,7 @@ impl CardRequests for CardsImpl {
                     bucket(REQUEST_WINDOW_SECS)
                 ),
                 speaks_for: None,
+                asks_first: Vec::new(),
             },
         )
         .await?;
@@ -217,6 +219,7 @@ impl CardRequests for CardsImpl {
                         bucket(REACH_WINDOW_SECS)
                     ),
                     speaks_for: Some(req.agent_id),
+                    asks_first: Vec::new(),
                 },
             )
             .await?;

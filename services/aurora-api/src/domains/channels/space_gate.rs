@@ -67,23 +67,23 @@ pub fn kick(state: &AppState, connector: &str) {
     });
 }
 
-/// (integration, agent, space): one question.
-type Question = (Uuid, Option<Uuid>, String);
+/// (integration, agents, space): one question. The space must be open for every agent: the one
+/// speaking, and for a peer task's card also the one whose thread it is.
+type Question = (Uuid, Vec<Uuid>, String);
 
 fn question_of(held: &Held) -> Question {
-    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or_default().to_owned();
+    let agents = held
+        .payload
+        .get(SPACE_CHECK)
+        .and_then(|v| serde_json::from_value::<Vec<Uuid>>(v.clone()).ok())
+        .unwrap_or_default();
     let space = held
         .payload
         .pointer("/target/space_ref")
-        .or_else(|| held.payload.get("space_ref"));
-    (
-        held.integration_id,
-        held.payload
-            .get(SPACE_CHECK)
-            .and_then(Value::as_str)
-            .and_then(|a| a.parse().ok()),
-        text(space),
-    )
+        .or_else(|| held.payload.get("space_ref"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    (held.integration_id, agents, space.to_owned())
 }
 
 async fn decide_held(s: &AppState, connector: &str) -> Result<(), ApiError> {
@@ -122,11 +122,10 @@ async fn decide_held(s: &AppState, connector: &str) -> Result<(), ApiError> {
 
 /// `space_open` for the question. What cannot be told apart from a closed space (no agent, no
 /// active integration, no space named) is closed; an error is neither.
-async fn may_post(s: &AppState, (integration, agent, space): &Question) -> Result<bool, ApiError> {
-    let Some(agent) = agent else { return Ok(false) };
-    let Some(agent) = agents::get(&s.pool, *agent).await? else {
+async fn may_post(s: &AppState, (integration, asked, space): &Question) -> Result<bool, ApiError> {
+    if asked.is_empty() {
         return Ok(false);
-    };
+    }
     let Some(integ) = integrations::get(&s.pool, *integration)
         .await?
         .filter(|i| i.status == "active")
@@ -141,13 +140,21 @@ async fn may_post(s: &AppState, (integration, agent, space): &Question) -> Resul
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     let open_spaces = super::capability_enabled(manifest.as_ref(), &integ.config, "open_spaces");
     let (facts, _) = space_facts::known(s, integ.id, space, open_spaces).await?;
-    Ok(space_rules::space_open(
-        &s.pool,
-        s.ops().channels.max_members,
-        Levels::for_agent(&agent),
-        &integ,
-        &facts,
-    )
-    .await?
-    .is_none())
+    for agent in asked {
+        let Some(agent) = agents::get(&s.pool, *agent).await? else {
+            return Ok(false);
+        };
+        let closed = space_rules::space_open(
+            &s.pool,
+            s.ops().channels.max_members,
+            Levels::for_agent(&agent),
+            &integ,
+            &facts,
+        )
+        .await?;
+        if closed.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

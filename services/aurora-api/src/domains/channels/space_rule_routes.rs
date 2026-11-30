@@ -325,35 +325,22 @@ async fn choosable(
     Ok(space)
 }
 
-/// The one space as the platform has it now: `space.info`, which answers only for the bot's
-/// spaces (503 when the connector cannot answer). A tracker has no `space.info`: its project is
-/// found in `spaces.list`, among the first [`SPACES_SCAN`] of them. Entries already naming the
-/// space take the kind the answer gives.
+/// The one space among the **shared bot's** own (`spaces.list`, the first [`SPACES_SCAN`]):
+/// what the pickers show. Never `space.info`, which also answers for a channel only an agent's
+/// own bot is in, and so would tell an editor where another organization's bot is. Entries
+/// already naming the space take the kind the listing gives.
 async fn the_space(
     s: &AppState,
     integ: &IntegrationRow,
     space_ref: &str,
 ) -> Result<Space, ApiError> {
-    let manifest = aurora_db::repo::connectors::get(&s.pool, &integ.connector_id)
+    let space = bindings::bot_spaces(s, integ.id, None, SPACES_SCAN)
         .await?
-        .and_then(|r| crate::domains::connectors::effective_manifest(&r));
-    if super::capability_enabled(manifest.as_ref(), &integ.config, "open_spaces") {
-        return bindings::bot_spaces(s, integ.id, None, SPACES_SCAN)
-            .await?
-            .into_iter()
-            .map(|sp| sp.space)
-            .find(|sp| sp.reference == space_ref)
-            .ok_or_else(not_listable);
-    }
-    let space = space_facts::info(s, integ.id, space_ref)
-        .await
-        .map_err(|e| match e {
-            CorrelatedError::Failed { code, .. } if code == "not_found" || code == "forbidden" => {
-                not_listable()
-            }
-            _ => bindings::unavailable(),
-        })?;
-    space_facts::observe(s, integ.id, &space).await?;
+        .into_iter()
+        .map(|sp| sp.space)
+        .find(|sp| sp.reference == space_ref)
+        .ok_or_else(not_listable)?;
+    space_facts::refresh_kind(s, integ.id, &space).await?;
     Ok(space)
 }
 
