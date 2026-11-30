@@ -3,13 +3,16 @@
 -- agent's own member limits (docs/13 §5.15). The organization's limit is
 -- `organizations.settings.channels.max_members`; the instance's is the instance setting
 -- `channels.max_members`. Additive. The gateway database role gets nothing here.
+-- The target of the agent entries' composite foreign key.
+ALTER TABLE agents ADD CONSTRAINT agents_id_workspace_uq UNIQUE (id, workspace_id);
+
 CREATE TABLE channel_space_rules (
     id             uuid PRIMARY KEY,
     level          text NOT NULL CONSTRAINT channel_space_rules_level_check
                        CHECK (level IN ('instance', 'org', 'workspace', 'agent')),
     org_id         uuid REFERENCES organizations (id) ON DELETE CASCADE,
     workspace_id   uuid,
-    agent_id       uuid REFERENCES agents (id) ON DELETE CASCADE,
+    agent_id       uuid,
     integration_id uuid NOT NULL REFERENCES channel_integrations (id) ON DELETE CASCADE,
     space_ref      text NOT NULL CHECK (char_length(space_ref) BETWEEN 1 AND 256),
     space_label    text NOT NULL,
@@ -21,6 +24,10 @@ CREATE TABLE channel_space_rules (
     -- A workspace or agent entry carries that workspace's own organization.
     CONSTRAINT channel_space_rules_workspace_fk FOREIGN KEY (workspace_id, org_id)
         REFERENCES workspaces (id, org_id) ON DELETE CASCADE,
+    -- An agent entry carries that agent's own workspace. The scope check below sets both columns
+    -- or neither, so no agent id goes unchecked.
+    CONSTRAINT channel_space_rules_agent_fk FOREIGN KEY (agent_id, workspace_id)
+        REFERENCES agents (id, workspace_id) ON DELETE CASCADE,
     CONSTRAINT channel_space_rules_scope_check CHECK (
         (level = 'instance' AND org_id IS NULL AND workspace_id IS NULL AND agent_id IS NULL)
         OR (level = 'org' AND org_id IS NOT NULL AND workspace_id IS NULL AND agent_id IS NULL)

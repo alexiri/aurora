@@ -1482,9 +1482,10 @@ and admins, see every space the bot is in; anyone else sees the bot's public cha
 linked account is a member of. A private channel's label is never shown to someone who is not a member, except
 instance admins and the integration's own organization's admins.
 
-**Audit.** `channel_space_rule.create` / `.delete` (level, integration, space label, effect) in the level's log (the
-instance log, the organization's, the workspace's or agent's organization's); `channel_limits.update` (level, before,
-after).
+**Audit.** `channel_space_rule.create` / `.delete` (level, integration, the space's label for a public channel; for a
+private channel its ref and kind only; effect) in the level's log (the instance log, the organization's, the
+workspace's or agent's organization's): a log is read by people who may not see a private channel.
+`channel_limits.update` (level, before, after).
 Not security-critical: a rule only narrows what the rest of this document allows.
 
 ## 6. Invariants (enforced by the core)

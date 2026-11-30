@@ -889,7 +889,7 @@ Pruning: the API's `counters_prune` due-work arm (every 60 s, any replica, `FOR 
 |---|---|---|
 | id | uuid pk | |
 | org_id | uuid FK→organizations (restrict) | |
-| workspace_id | uuid FK→workspaces (cascade) | |
+| workspace_id | uuid FK→workspaces (cascade) | unique (`id`, `workspace_id`) `agents_id_workspace_uq` (phase 6, P6-CHL-1, migration `20261201000307`): the target of `channel_space_rules`' composite FK |
 | handle | text not null | unique (workspace_id, handle) |
 | name | text not null | display name and the identity the agent states |
 | kind | text CHECK in (`byo`,`hosted`) | immutable |
@@ -1788,7 +1788,7 @@ these.
 | level | text not null CHECK in (`instance`,`org`,`workspace`,`agent`) | whose list the entry is on |
 | org_id | uuid null FK→organizations (cascade) | set for `org`, `workspace` and `agent` (CHECK `channel_space_rules_scope_check` ties the four scope columns to `level`) |
 | workspace_id | uuid null | set for `workspace` and `agent`; composite FK `(workspace_id, org_id)` → `workspaces (id, org_id)` (cascade), so the two always agree |
-| agent_id | uuid null FK→agents (cascade) | set for `agent` |
+| agent_id | uuid null | set for `agent`; composite FK `channel_space_rules_agent_fk` `(agent_id, workspace_id)` → `agents (id, workspace_id)` (cascade; `agents_id_workspace_uq`, same migration), so an agent entry always carries the agent's own workspace |
 | integration_id | uuid not null FK→channel_integrations (cascade) | |
 | space_ref | text not null CHECK 1–256 chars | the platform's reference |
 | space_label | text not null | sanitized, as the platform reported it when the entry was made |

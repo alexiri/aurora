@@ -1320,7 +1320,10 @@ its instance counterpart beside it, none is loosened.)
   `channel_limit_above_ceiling` at organization, workspace and agent; clamping through the four levels with
   `{ value, level }`; the picker's two views; a private label hidden from who may not see the channel, and while the
   platform can't say; the effective rule; `space_open` against the database per agent's levels, and failing rather
-  than opening when a rule can't be read. `permission_matrix.rs` has the new routes.
+  than opening when a rule can't be read. `permission_matrix.rs` has the new routes. A private channel's audit rows
+  carry its ref and kind, never its label; membership questions behind labels are at most eight at a time, stop at a
+  silent platform and are reused per person for a minute (`channels/label_membership.rs` has the cache's unit
+  tests).
 - **Traffic** (P6-CHL-2): the silent-closed-space journeys of SEC-184's test column.
 
 ### Architecture guards (CI scripts)

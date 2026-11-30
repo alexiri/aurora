@@ -23,6 +23,7 @@ mod dto;
 pub mod inbox;
 mod instance;
 mod integrations;
+pub mod label_membership;
 mod links;
 pub mod messaging;
 pub mod mirror;

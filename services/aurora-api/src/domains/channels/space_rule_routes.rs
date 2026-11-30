@@ -20,9 +20,12 @@ use aurora_db::repo::channel_space_rules::{self as repo, RuleRow, Scope};
 use aurora_db::repo::user_links;
 use aurora_protocol::connector::{SpaceKind, SpaceMembersOp};
 use axum::extract::State;
+use futures::StreamExt;
 use http::StatusCode;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -111,8 +114,37 @@ async fn chat_accounts(
     )
 }
 
+/// Whether one of `accounts` is in the space; `None` when the platform did not say. Once a
+/// question goes unanswered (`silent`), no further one is asked.
+async fn ask_membership(
+    s: &AppState,
+    integration: Uuid,
+    space_ref: &str,
+    accounts: &[String],
+    silent: &AtomicBool,
+) -> Option<bool> {
+    if silent.load(Ordering::Relaxed) {
+        return None;
+    }
+    let answer = bindings::call(
+        s,
+        integration,
+        "space.members",
+        json!(SpaceMembersOp {
+            space_ref: space_ref.to_owned()
+        }),
+    )
+    .await;
+    if matches!(answer, Err(CorrelatedError::Unavailable)) {
+        silent.store(true, Ordering::Relaxed);
+    }
+    let members = bindings::members_of(answer.ok()?).ok()?;
+    Some(members.iter().any(|m| accounts.contains(m)))
+}
+
 /// The private spaces among `wanted` that one of the caller's chat accounts is a member of. A
-/// space whose members cannot be read is not one of them.
+/// space whose members cannot be read is not one of them. A few questions are in flight at a
+/// time, a silent platform costs one wait, and an answer is reused for a short while.
 async fn member_of(
     s: &AppState,
     c: &Caller,
@@ -125,35 +157,49 @@ async fn member_of(
             accounts.insert(*integration, own);
         }
     }
-    let asked = wanted
-        .iter()
-        .filter(|(i, _)| accounts.get(i).is_some_and(|a| !a.is_empty()));
-    let answers = futures::future::join_all(asked.map(|key| async move {
-        let answer = bindings::call(
-            s,
-            key.0,
-            "space.members",
-            json!(SpaceMembersOp {
-                space_ref: key.1.clone()
-            }),
-        )
-        .await;
-        (key, answer)
-    }))
-    .await;
     let mut mine = BTreeSet::new();
-    for (key, answer) in answers {
-        let Some(members) = answer.ok().and_then(|v| bindings::members_of(v).ok()) else {
+    let silent = AtomicBool::new(false);
+    let mut questions = Vec::new();
+    let now = Instant::now();
+    for key in wanted {
+        // Someone without a chat account is a member of nothing, whatever was kept.
+        let Some(own) = accounts.get(&key.0).filter(|a| !a.is_empty()) else {
             continue;
         };
-        if accounts
-            .get(&key.0)
-            .is_some_and(|own| members.iter().any(|m| own.contains(m)))
-        {
+        match s.channel_labels.get(key.0, &key.1, c.user_id, now) {
+            Some(true) => {
+                mine.insert(key.clone());
+            }
+            Some(false) => {}
+            None => questions.push(answered(s, key, own, &silent)),
+        }
+    }
+    let answers: Vec<_> = futures::stream::iter(questions)
+        .buffer_unordered(limits::CHANNEL_LABEL_CHECKS_IN_FLIGHT)
+        .collect()
+        .await;
+    let now = Instant::now();
+    for (key, answer) in answers {
+        let Some(member) = answer else { continue };
+        s.channel_labels.put(key.0, &key.1, c.user_id, member, now);
+        if member {
             mine.insert(key.clone());
         }
     }
     Ok(mine)
+}
+
+/// [`ask_membership`] of one wanted space, with its key.
+async fn answered<'a>(
+    s: &AppState,
+    key: &'a (Uuid, String),
+    accounts: &[String],
+    silent: &AtomicBool,
+) -> (&'a (Uuid, String), Option<bool>) {
+    (
+        key,
+        ask_membership(s, key.0, &key.1, accounts, silent).await,
+    )
 }
 
 fn view(row: RuleRow, shows_label: bool) -> ChannelSpaceRule {
@@ -327,9 +373,13 @@ fn rule_event(c: &Caller, action: &str, scope: Scope, row: &RuleRow) -> AuditEve
         "level": scope.level(),
         "integration_id": row.integration_id,
         "space_ref": row.space_ref,
-        "space_label": row.space_label,
+        "space_kind": row.space_kind,
         "effect": row.effect,
     });
+    // A log is read by people who may not see a private channel: only a public one is named.
+    if row.space_kind == "channel" {
+        metadata["space_label"] = json!(row.space_label);
+    }
     if let Some(agent) = scope.agent_id() {
         metadata["agent_id"] = json!(agent);
     }

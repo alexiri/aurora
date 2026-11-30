@@ -401,7 +401,44 @@ async fn an_entry_takes_its_label_and_kind_from_the_platform_and_is_audited() {
     assert_eq!(
         rows[1].2,
         json!({"level": "org", "integration_id": integ, "space_ref": "C1",
-               "space_label": "town", "effect": "deny"})
+               "space_kind": "channel", "space_label": "town", "effect": "deny"})
+    );
+}
+
+/// An audit log is read by people who may not see the channel (every organization owner and
+/// admin; a workspace's owners): a private channel is named there by ref and kind only.
+#[tokio::test]
+async fn audit_rows_never_carry_a_private_channels_label() {
+    let w = W::new().await;
+    let integ = instance(&w, "T1", json!({})).await;
+    link(&w, integ, w.users.wsowner, "U-member").await;
+    let url = ws_rules(w.ws);
+    let (s, v) = post(&w, &w.wsowner, &url, entry(integ, "P1", "deny")).await;
+    assert_eq!(s, 201, "{v}");
+    let id = id_of(&v);
+    let (s, v) = w
+        .call(&w.wsowner, Method::DELETE, &format!("{url}/{id}"), None)
+        .await;
+    assert_eq!(s, 204, "{v}");
+    for action in ["channel_space_rule.create", "channel_space_rule.delete"] {
+        w.h.wait_audit_rows(action, Some(id), 1).await;
+        let metadata: Value =
+            sqlx::query_scalar("SELECT metadata FROM audit_log WHERE action = $1")
+                .bind(action)
+                .fetch_one(w.h.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            metadata,
+            json!({"level": "workspace", "integration_id": integ, "space_ref": "P1",
+                   "space_kind": "private", "effect": "deny"}),
+            "{action}"
+        );
+    }
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_log WHERE metadata::text LIKE '%secret-plans%'")
+            .await,
+        0
     );
 }
 
@@ -774,6 +811,82 @@ async fn a_private_label_is_shown_only_to_who_may_see_the_channel() {
     assert_eq!(label_of(&v, "P2"), "label-P2", "{v}");
     let (_, v) = get(&w, &w.wsowner, &ws_rules(w.ws)).await;
     assert_eq!(label_of(&v, "P2"), &Value::Null, "{v}");
+}
+
+async fn membership_questions(w: &W) -> i64 {
+    w.count("SELECT count(*) FROM channel_ops WHERE kind = 'space.members'")
+        .await
+}
+
+/// The platform's answer to "is this person in the channel" is kept for a short while, per
+/// person: a second reading asks nothing, and another person gets their own answer.
+#[tokio::test]
+async fn a_membership_answer_is_reused_for_the_same_person_only() {
+    let w = W::new().await;
+    let integ = instance(&w, "T1", json!({})).await;
+    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    let (other, other_c) = org_admin_session(&w, "admin2@x.io").await;
+    link(&w, integ, other, "U-nobody").await;
+    row(&w, "org", Some(w.org), None, integ, "P1", "private", "deny").await;
+    let url = org_rules(w.org);
+
+    let (_, v) = get(&w, &w.admin, &url).await;
+    assert_eq!(label_of(&v, "P1"), "label-P1", "{v}");
+    assert_eq!(membership_questions(&w).await, 1);
+    // Nobody answers now: the kept answer does.
+    let (_, v) = w.call(&w.admin, Method::GET, &url, None).await;
+    assert_eq!(label_of(&v, "P1"), "label-P1", "{v}");
+    assert_eq!(membership_questions(&w).await, 1);
+    // The member's answer is not another person's.
+    let (_, v) = get(&w, &other_c, &url).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
+    assert_eq!(membership_questions(&w).await, 2);
+    let (_, v) = w.call(&other_c, Method::GET, &url, None).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
+    assert_eq!(membership_questions(&w).await, 2);
+    // A person whose chat account is gone is no member, whatever was kept.
+    sqlx::query("DELETE FROM user_links WHERE integration_id = $1 AND platform_user_ref = $2")
+        .bind(integ)
+        .bind("U-member")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let (_, v) = w.call(&w.admin, Method::GET, &url, None).await;
+    assert_eq!(label_of(&v, "P1"), &Value::Null, "{v}");
+}
+
+/// A list with many private channels asks about a few at a time, and stops asking a platform
+/// that does not answer: one wait, not one per channel.
+#[tokio::test]
+async fn membership_questions_are_bounded_and_stop_at_a_silent_platform() {
+    let w = W::new().await;
+    let integ = instance(&w, "T1", json!({})).await;
+    link(&w, integ, user_id(&w, "adm@x.io").await, "U-member").await;
+    for n in 0..20 {
+        let space = format!("P{n}");
+        row(
+            &w,
+            "org",
+            Some(w.org),
+            None,
+            integ,
+            &space,
+            "private",
+            "deny",
+        )
+        .await;
+    }
+    let started = std::time::Instant::now();
+    let (s, v) = w.call(&w.admin, Method::GET, &org_rules(w.org), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(items(&v).len(), 20);
+    assert!(items(&v).iter().all(|i| i["space_label"].is_null()), "{v}");
+    assert_eq!(membership_questions(&w).await, 8);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(19),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

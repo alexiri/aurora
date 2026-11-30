@@ -305,3 +305,42 @@ All Rust tests through `scripts/dev/test.sh p6-chl-1`.
   tests/routes.test.ts`: 33/33. `pnpm run typecheck` and ESLint on `labels.ts`: clean.
 - Not run: Playwright, e2e scripts, whole-crate and whole-workspace suites (GitHub CI).
 
+## Review follow-up (2026-11-30, Opus review against SEC-184: no blocker, no high)
+
+1. **Audit rows no longer carry a private channel's label** (coordinator's decision; replaces the first bullet of
+   *For the security review* above). `channel_space_rule.create|delete` metadata is `{ level, integration_id,
+   space_ref, space_kind, effect }`, plus `space_label` only when the kind is `channel` (and `agent_id` at the agent
+   level). `13 §5.15` *Audit*, `17` SEC-184 (5), `04 §Audit`, `05`.
+2. **Membership questions behind labels are bounded.** At most 8 in flight per reading
+   (`CHANNEL_LABEL_CHECKS_IN_FLIGHT`). Because a cap alone would make a silent connector cost one 10 s wait per
+   eight entries, the first unanswered question also stops the rest of that reading: their labels stay hidden.
+   Answers are reused for 60 s per (integration, space, user), in process per replica (`CHANNEL_LABEL_CHECK_TTL`,
+   `channels/label_membership.rs`, at most 10 000 kept; `AppState.channel_labels`). Only answers the platform gave
+   are kept. Only labels use it: the create checks and the pickers always ask. A caller whose chat links are all
+   gone gets nothing from it; one who swaps one linked account for another, or leaves a channel, may still see its
+   label for up to 60 s.
+3. **The database ties an agent entry to the agent's workspace:** `agents_id_workspace_uq` and the composite FK
+   `channel_space_rules_agent_fk (agent_id, workspace_id)`, cascading, in migration `…000307` (merged nowhere). The
+   single-column agent FK is dropped: the scope check sets both columns or neither, so it added nothing. No
+   `ON UPDATE` action: moving an agent that has entries to another workspace would be refused. No product code moves
+   agents; the `peer_tasks` tests that do (no entries) pass.
+
+**Tests added:** `an_agent_entry_names_the_agents_own_workspace` (aurora-db);
+`audit_rows_never_carry_a_private_channels_label`, `a_membership_answer_is_reused_for_the_same_person_only`,
+`membership_questions_are_bounded_and_stop_at_a_silent_platform`; the cache's two unit tests. Changed:
+`an_entry_takes_its_label_and_kind_from_the_platform_and_is_audited` now expects `space_kind` too.
+**Seen failing first:** the database test (the row was accepted) and, on the old code, 4 of 24 in
+`channels_space_rules` (the three new ones and the changed one). The cache's unit tests came with the cache.
+
+**Gate:** `test.sh … -p aurora-db channel_space_rules deletion schema_matches_spec schema_6_11 migration_order
+gateway_grants instance_integrations own_workspace_access` 25/25; `-p aurora-api channels_space_rules
+label_membership space_rules permission_matrix route_inventory openapi peer_tasks channels_mgmt` 187/187;
+`-p aurora-core limits audit` 3/3; `cargo fmt --all --check` clean; clippy `-p aurora-api -p aurora-db -p
+aurora-core --all-targets -- -D warnings` clean; `scripts/guards/run-all.sh` all passed; `extract-schema.py
+--check` up to date. No route or DTO changed, so no OpenAPI or `schema.d.ts` change (the snapshot test passed).
+Dry-run merge with local master: clean.
+
+**Left for later:**
+- The label rule uses the kind stored when the entry was made (a channel made private later keeps showing its
+  label, and its audit rows follow the stored kind); P6-CHL-2 refreshes the kind with `space.info`.
+

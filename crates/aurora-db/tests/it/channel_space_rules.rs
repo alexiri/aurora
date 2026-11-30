@@ -182,6 +182,28 @@ async fn the_level_fixes_which_scope_columns_are_set() {
     );
 }
 
+/// An agent entry carries the agent's own workspace, whoever writes the row.
+#[tokio::test]
+async fn an_agent_entry_names_the_agents_own_workspace() {
+    let (_db, pool) = TestDb::with_pool().await;
+    let w = world(&pool).await;
+    let other_ws = Uuid::now_v7();
+    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1, $2, $3, 'w2')")
+        .bind(other_ws)
+        .bind(w.org)
+        .bind(other_ws.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ids = (Some(w.org), Some(other_ws), Some(w.agent));
+    let e = insert(&pool, &w, "agent", ids, "C1", "deny")
+        .await
+        .unwrap_err();
+    assert_eq!(constraint(&e), "channel_space_rules_agent_fk", "{e}");
+    let own = (Some(w.org), Some(w.ws), Some(w.agent));
+    insert(&pool, &w, "agent", own, "C1", "deny").await.unwrap();
+}
+
 #[tokio::test]
 async fn one_entry_per_level_scope_integration_and_space() {
     let (_db, pool) = TestDb::with_pool().await;

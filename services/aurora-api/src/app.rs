@@ -95,6 +95,9 @@ pub struct AppState {
     pub connect: Arc<crate::domains::connect::Env>,
     /// Card requests from inbox processing (BE-073).
     pub card_requests: Arc<dyn crate::domains::channels::card_requests::CardRequests>,
+    /// (P6-CHL-1, C-1224) Recent membership answers behind private channels' labels in rule
+    /// lists.
+    pub channel_labels: Arc<crate::domains::channels::label_membership::LabelMembership>,
     /// (phase 4, P4-GSL; P5-SKLIB-1) git skill library: the browse cache and the refresh owner.
     pub library: Arc<crate::domains::skill_libraries::LibraryEnv>,
     /// (phase 5, P5-UX-14, C-943) The checks of Test only the gateway can make (a database login, a token
@@ -259,6 +262,7 @@ impl AppState {
             oidc,
             connect,
             card_requests,
+            channel_labels: Arc::default(),
             library,
             account_gateway,
             settings: Arc::new(domains::settings::handle::SettingsHandle::new(None)),
