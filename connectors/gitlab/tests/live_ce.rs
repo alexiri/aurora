@@ -295,6 +295,7 @@ async fn start(g: Gitlab) -> Live {
     core.add_integration_with(Integration {
         id: integration,
         org_id: Uuid::now_v7(),
+        scope: None,
         tenant_ref: g.base.clone(),
         tenant_label: "ce".into(),
         config: json!({"server_url": g.base}),

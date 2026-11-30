@@ -32,10 +32,77 @@ pub struct SharedBotInfo {
     pub display_name: String,
 }
 
+/// (C-1215) Whose an integration is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelScope {
+    /// One organization's.
+    Org,
+    /// Connected by an instance administrator for several organizations (13 §5.14).
+    Instance,
+}
+
+/// (C-1215) Which organizations an instance integration is offered to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServesMode {
+    All,
+    Selected,
+}
+
+impl ServesMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Selected => "selected",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "selected" => Self::Selected,
+            _ => Self::All,
+        }
+    }
+}
+
+/// (C-1215) What one organization's agents have on an instance integration.
+#[derive(Debug, Clone, Copy, Default, Serialize, ToSchema)]
+pub struct IntegrationUsage {
+    pub presences: i64,
+    pub bindings: i64,
+    pub dm_defaults: i64,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ChannelIntegration {
     pub id: Uuid,
-    pub org_id: Uuid,
+    /// Null for an instance integration.
+    #[schema(required = true)]
+    pub org_id: Option<Uuid>,
+    pub scope: ChannelScope,
+    /// Instance integrations only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub serves: Option<ServesMode>,
+    /// Instance integrations only, and only for instance administrators: the selected
+    /// organizations (empty with `serves: "all"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub served_org_ids: Option<Vec<Uuid>>,
+    /// An instance integration as one organization's owners and admins read it: whether it
+    /// serves that organization (offered, and not switched off).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub in_use: Option<bool>,
+    /// With `in_use`: this organization's agents only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub usage_here: Option<IntegrationUsage>,
+    /// `false` on an instance integration read through an organization's rights.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub editable: Option<bool>,
     pub connector_id: String,
     pub tenant_ref: String,
     pub tenant_label: String,
@@ -85,6 +152,83 @@ pub struct CreateIntegrationRequest {
     /// Platform credentials. Write-only: never returned.
     #[schema(value_type = Object)]
     pub credentials: serde_json::Value,
+}
+
+/// `POST /admin/channel-integrations` (C-1216): the organization create's body, and who may
+/// use it.
+#[derive(Deserialize, ToSchema)]
+pub struct CreateInstanceIntegrationRequest {
+    pub connector_id: String,
+    /// Non-secret settings from the connector's `integration_setup` form.
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub config: serde_json::Value,
+    /// Platform credentials. Write-only: never returned.
+    #[schema(value_type = Object)]
+    pub credentials: serde_json::Value,
+    /// Default `all`.
+    pub serves: Option<ServesMode>,
+    /// With `serves: "selected"` only.
+    pub org_ids: Option<Vec<Uuid>>,
+}
+
+/// `PUT …/served-orgs` (C-1217) and `POST …/promote` (C-1219).
+#[derive(Deserialize, ToSchema)]
+pub struct ServedOrgsRequest {
+    pub serves: ServesMode,
+    /// With `serves: "selected"` only.
+    pub org_ids: Option<Vec<Uuid>>,
+}
+
+/// The organization's **Use in <Org>** switch (C-1217).
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct IntegrationUse {
+    pub in_use: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IntegrationOrg {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// One organization's use of an instance integration (C-1216).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IntegrationOrgUsage {
+    pub org_id: Uuid,
+    pub org_name: String,
+    pub presences: i64,
+    pub bindings: i64,
+    pub dm_defaults: i64,
+}
+
+/// An integration as the instance administration lists it (C-1216).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminChannelIntegration {
+    #[serde(flatten)]
+    pub integration: ChannelIntegration,
+    /// The organization of an organization's integration; null for an instance one.
+    #[schema(required = true)]
+    pub org: Option<IntegrationOrg>,
+    /// Per organization with any agent, binding or direct-message choice on it.
+    pub usage: Vec<IntegrationOrgUsage>,
+}
+
+/// Filters of `GET /admin/channel-integrations`.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AdminIntegrationFilter {
+    pub connector_id: Option<String>,
+    /// `instance` or `org`; both when absent.
+    #[param(inline)]
+    pub scope: Option<AdminScopeFilter>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminScopeFilter {
+    Instance,
+    Org,
 }
 
 /// `POST /orgs/{org}/channel-integrations:probe` body (C-711): the create shapes.

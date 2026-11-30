@@ -5,7 +5,7 @@ use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
 use super::presence_connection::{self as backed, Platform};
-use super::{capability_enabled, map_correlated};
+use super::{capability_enabled, map_correlated, require_org_integration};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connect::fields;
@@ -236,7 +236,12 @@ pub async fn options(
         let rows = integ_repo::page_for_org(&s.pool, agent.org_id, after, 200).await?;
         let n = rows.len();
         after = rows.last().map(|r| (r.created_at, r.id));
-        for integ in rows.iter().filter(|i| i.status == "active") {
+        // P6-ICH-2: the instance integrations serving the agent's organization (C-1220); until
+        // then attaching to one is refused, so none is offered.
+        for integ in rows
+            .iter()
+            .filter(|i| i.status == "active" && i.org_id.is_some())
+        {
             let connector = connectors::get(&s.pool, &integ.connector_id).await?;
             let active = connector.as_ref().is_some_and(|r| r.status == "active");
             let manifest = connector
@@ -328,7 +333,7 @@ async fn integration_for_attach(
 ) -> Result<(integ_repo::IntegrationRow, Option<connectors::ConnectorRow>), ApiError> {
     let integ = integ_repo::get(&s.pool, integration)
         .await?
-        .filter(|i| i.org_id == agent.org_id);
+        .filter(|i| i.org_id.is_none_or(|o| o == agent.org_id));
     let connector = match &integ {
         Some(i) => connectors::get(&s.pool, &i.connector_id).await?,
         None => None,
@@ -340,6 +345,8 @@ async fn integration_for_attach(
     require_attach(s, c, agent, mode, &platform).await?;
     let integ =
         integ.ok_or_else(|| unprocessable_field("/integration_id", "unknown integration"))?;
+    // P6-ICH-2: attach when the instance integration serves the agent's organization.
+    require_org_integration(integ.org_id)?;
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -451,7 +458,7 @@ pub async fn attach(
             memory::bump_agent_sync(&mut tx, agent_id).await?;
             tx.commit().await.map_err(DbError::from)?;
             if let Some(p) = parsed
-                && let Err(e) = validate_manual(s, &integ, id, &p.credentials).await
+                && let Err(e) = validate_manual(s, &integ, id, agent.org_id, &p.credentials).await
             {
                 // Like C-33: the half-created presence does not stay behind.
                 if let Err(d) = delete_row(s, id, agent_id).await {
@@ -666,6 +673,7 @@ async fn validate_manual(
     s: &AppState,
     integ: &integ_repo::IntegrationRow,
     presence: Uuid,
+    agent_org: Uuid,
     credentials: &serde_json::Map<String, Value>,
 ) -> Result<(), ApiError> {
     let credentials = Value::Object(credentials.clone());
@@ -701,10 +709,7 @@ async fn validate_manual(
     let bytes = serde_json::to_vec(&credentials).map_err(|e| ApiError::internal(e.to_string()))?;
     let sealed = s
         .vault
-        .seal(
-            &presence_seal_ctx(presence, integ.org_id),
-            Secret::from(bytes),
-        )
+        .seal(&presence_seal_ctx(presence, agent_org), Secret::from(bytes))
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let bot = res.shared_bot.as_ref();
@@ -726,12 +731,22 @@ async fn validate_manual(
             Ok(())
         }
         Ok(false) => {
-            discard(s, integ.org_id, presence, true, &sealed.to_column()).await;
+            discard(
+                s,
+                &presence_seal_ctx(presence, agent_org),
+                &sealed.to_column(),
+            )
+            .await;
             Err(ApiError::not_found("Presence not found."))
         }
         Err(e) => {
             drop(tx);
-            discard(s, integ.org_id, presence, true, &sealed.to_column()).await;
+            discard(
+                s,
+                &presence_seal_ctx(presence, agent_org),
+                &sealed.to_column(),
+            )
+            .await;
             Err(map_insert(e))
         }
     }
@@ -788,7 +803,7 @@ pub async fn detach(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
     }
     dep.committed(s).await;
     if let Some(sealed) = &row.credentials_ref {
-        discard(s, row.org_id, row.id, true, sealed).await;
+        discard(s, &presence_seal_ctx(row.id, row.org_id), sealed).await;
     }
     audit_presence(
         s,
@@ -820,6 +835,8 @@ pub async fn reattach(
         &integ.connector_id,
     );
     require_attach(s, c, &agent, PresenceMode::parse(&row.mode), &platform).await?;
+    // P6-ICH-2: re-attach on an instance integration that serves the agent's organization.
+    require_org_integration(integ.org_id)?;
     if integ.status != "active" {
         return Err(ApiError::conflict(
             "conflict",
@@ -873,7 +890,7 @@ pub async fn reattach(
             tx.commit().await.map_err(DbError::from)?;
         } else {
             let parsed = fields::parse(&defs, &fields_in.unwrap_or_default())?;
-            validate_manual(s, &integ, id, &parsed.credentials).await?;
+            validate_manual(s, &integ, id, row.org_id, &parsed.credentials).await?;
         }
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
@@ -937,12 +954,12 @@ pub async fn on_provision_done(
             sp.commit().await.map_err(DbError::from)?;
             memory::bump_agent_sync(tx, p.agent_id).await?;
             if let Some(old) = p.credentials_ref {
-                discard(s, p.org_id, p.id, true, &old).await;
+                discard(s, &presence_seal_ctx(p.id, p.org_id), &old).await;
             }
         }
         Err(_) => {
             sp.rollback().await.map_err(DbError::from)?;
-            discard(s, p.org_id, p.id, true, &col).await;
+            discard(s, &presence_seal_ctx(p.id, p.org_id), &col).await;
             repo::set_status(&mut *tx, p.id, "needs_attention", Some("identity_in_use")).await?;
         }
     }
@@ -981,7 +998,7 @@ pub async fn on_credential_dead(
         }
     } else if let Some(i) = integration {
         if let Some(row) = integ_repo::get(&mut *tx, i).await? {
-            org = Some(row.org_id);
+            org = row.org_id;
         }
         repo::bump_agents_of_integration(tx, i).await?;
     }

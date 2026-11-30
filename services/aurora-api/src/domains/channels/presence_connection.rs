@@ -124,7 +124,8 @@ pub fn connection_usable(
 ) -> bool {
     c.status == "active"
         && !limited_to_reading(c)
-        && c.org_id == integration.org_id
+        // P6-ICH-2: the **agent's** organization (an instance integration has none).
+        && Some(c.org_id) == integration.org_id
         && right_kind(c, spec, snap)
         && same_server(connection_server(c, snap), &integration.tenant_ref)
 }
@@ -177,7 +178,9 @@ async fn validate_token(
     probe: bool,
 ) -> Result<CredentialsValidateResult, ApiError> {
     let op = Uuid::now_v7();
-    let ctx = token_copy_ctx(op, integration.org_id);
+    // P6-ICH-2: checking a token on an instance integration (attach refuses it before this).
+    let org = super::require_org_integration(integration.org_id)?;
+    let ctx = token_copy_ctx(op, org);
     let sealed = s
         .vault
         .seal(&ctx, Secret::from(token.as_bytes().to_vec()))
@@ -187,7 +190,7 @@ async fn validate_token(
         "config": integration.config,
         "credentials": {},
         TOKEN_REF: sealed.to_column(),
-        TOKEN_ORG: integration.org_id,
+        TOKEN_ORG: org,
     });
     if probe {
         payload["mode"] = json!("probe");

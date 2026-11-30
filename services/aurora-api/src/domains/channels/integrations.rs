@@ -6,9 +6,9 @@ use super::dto::*;
 use super::presences;
 use super::{capability_enabled, map_correlated, object_field};
 use crate::app::AppState;
-use crate::audit::{self, AuditActor, AuditEvent};
-use crate::domains::connectors::integration_seal_ctx;
+use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
+use crate::domains::connectors::{integration_seal_ctx, presence_seal_ctx};
 use crate::http::auth::Caller;
 use crate::http::pagination::{Page, Pagination};
 use aurora_core::{ApiError, Secret};
@@ -18,7 +18,7 @@ use aurora_db::repo::channel_ops;
 use aurora_db::repo::connectors;
 use aurora_db::repo::identities;
 use aurora_protocol::connector::CredentialsValidateResult;
-use aurora_secrets::{SecretRef, ValueSource};
+use aurora_secrets::{SealContext, SecretRef, ValueSource};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -26,26 +26,73 @@ const CONFIG_MAX: usize = 16 * 1024;
 const CREDENTIALS_MAX: usize = 64 * 1024;
 const TENANT_CONSTRAINT: &str = "channel_integrations_connector_id_tenant_ref_key";
 
-/// The integration as its administrators see it (every route that returns one requires them).
-async fn view_of(s: &AppState, r: &IntegrationRow) -> Result<ChannelIntegration, ApiError> {
+/// The integration as the people who may change it see it: an organization's by its owners and
+/// admins, an instance integration by the instance administrators (with its selection).
+pub(super) async fn view_of(
+    s: &AppState,
+    r: &IntegrationRow,
+) -> Result<ChannelIntegration, ApiError> {
     let mut out = view(r);
-    if sso_autolink_on(&r.config) {
-        let provider = r
-            .config
-            .get("identity_provider")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        out.sso_username_seen =
-            Some(identities::any_member_username(&s.pool, provider, r.org_id).await?);
+    match r.org_id {
+        Some(org) if sso_autolink_on(&r.config) => {
+            let provider = r
+                .config
+                .get("identity_provider")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            out.sso_username_seen =
+                Some(identities::any_member_username(&s.pool, provider, org).await?);
+        }
+        Some(_) => {}
+        None => {
+            out.served_org_ids = Some(repo::selected_org_ids(&s.pool, r.id).await?);
+        }
+    }
+    Ok(out)
+}
+
+/// (C-1220) An instance integration as an offered organization's owners and admins see it:
+/// read-only, with this organization's own counts and never another organization's anything
+/// (SEC-183 (3)). `org` is `None` when the reader administers several of them: the counts and
+/// `in_use` belong to one organization.
+async fn org_view_of(
+    s: &AppState,
+    r: &IntegrationRow,
+    org: Option<Uuid>,
+) -> Result<ChannelIntegration, ApiError> {
+    let mut out = view(r);
+    out.editable = Some(false);
+    if let Some(org) = org {
+        out.in_use = Some(repo::served(&s.pool, r.id, org).await?);
+        let mine = repo::usage(&s.pool, &[r.id], Some(org)).await?;
+        out.usage_here = Some(
+            mine.first()
+                .map_or_else(Default::default, |u| IntegrationUsage {
+                    presences: u.presences,
+                    bindings: u.bindings,
+                    dm_defaults: u.dm_defaults,
+                }),
+        );
     }
     Ok(out)
 }
 
 fn view(r: &IntegrationRow) -> ChannelIntegration {
+    let instance = r.org_id.is_none();
     ChannelIntegration {
         sso_username_seen: None,
         id: r.id,
         org_id: r.org_id,
+        scope: if instance {
+            ChannelScope::Instance
+        } else {
+            ChannelScope::Org
+        },
+        serves: instance.then(|| ServesMode::parse(&r.serves)),
+        served_org_ids: None,
+        in_use: None,
+        usage_here: None,
+        editable: None,
         connector_id: r.connector_id.clone(),
         tenant_ref: r.tenant_ref.clone(),
         tenant_label: r.tenant_label.clone(),
@@ -63,13 +110,86 @@ fn view(r: &IntegrationRow) -> ChannelIntegration {
     }
 }
 
-/// Integration visible to an org owner/admin (others: 404 non-member, 403 plain member).
+/// What a caller may do with an integration (C-1218).
+pub(super) enum Rights {
+    /// Read and change it: an organization integration's owner or admin, an instance
+    /// integration's instance administrator.
+    Manage,
+    /// Read an instance integration through an organization's rights: the offered
+    /// organizations the caller is an owner or admin of (never empty).
+    Offered(Vec<Uuid>),
+}
+
+fn no_integration() -> ApiError {
+    ApiError::not_found("Integration not found.")
+}
+
+/// An instance administrator, by the rule of every `/admin` route: a session.
+pub(super) fn is_instance_admin(c: &Caller) -> bool {
+    c.is_instance_admin && c.is_session()
+}
+
+/// 403 `instance_integration`: an organization's rights change nothing on an instance
+/// integration.
+pub(super) fn only_instance_admins() -> ApiError {
+    ApiError::new(
+        http::StatusCode::FORBIDDEN,
+        "instance_integration",
+        "Your instance admins manage this connection.",
+    )
+}
+
+/// The integration and what the caller may do with it, by its scope (C-1218). Anyone with no
+/// right to know of it gets 404, a plain member of its organization (or of an offered one) 403.
+pub(super) async fn load_by_scope(
+    s: &AppState,
+    c: &Caller,
+    id: Uuid,
+) -> Result<(IntegrationRow, Rights), ApiError> {
+    let row = repo::get(&s.pool, id).await?.ok_or_else(no_integration)?;
+    if let Some(org) = row.org_id {
+        c.org(s, org).await?.require_admin()?;
+        return Ok((row, Rights::Manage));
+    }
+    if is_instance_admin(c) {
+        return Ok((row, Rights::Manage));
+    }
+    if row.status == "validating" {
+        return Err(no_integration());
+    }
+    let mut admin_of = Vec::new();
+    let mut member = None;
+    for (org, _) in repo::offered_orgs_of_user(&s.pool, id, c.user_id).await? {
+        // `Caller::org` also holds an API key to its own organization.
+        let Ok(auth) = c.org(s, org).await else {
+            continue;
+        };
+        match auth.require_admin() {
+            Ok(()) => admin_of.push(org),
+            Err(e) => member = Some(e),
+        }
+    }
+    if !admin_of.is_empty() {
+        return Ok((row, Rights::Offered(admin_of)));
+    }
+    Err(member.unwrap_or_else(no_integration))
+}
+
+/// The integration for a caller who may change it.
 pub async fn load_admin(s: &AppState, c: &Caller, id: Uuid) -> Result<IntegrationRow, ApiError> {
-    let row = repo::get(&s.pool, id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Integration not found."))?;
-    c.org(s, row.org_id).await?.require_admin()?;
-    Ok(row)
+    match load_by_scope(s, c, id).await? {
+        (row, Rights::Manage) => Ok(row),
+        (_, Rights::Offered(_)) => Err(only_instance_admins()),
+    }
+}
+
+/// An event of the integration itself (13 §5.14 *Audit*): in its organization's log, or for an
+/// instance integration in the instance log (`org_id` null) with the actor `instance_admin`.
+pub(super) fn integration_event(c: &Caller, org: Option<Uuid>, action: &str) -> AuditEvent {
+    match org {
+        Some(org) => AuditEvent::by(c, action).org(org),
+        None => AuditEvent::new(AuditActor::instance_admin(c), action, Outcome::Success),
+    }
 }
 
 pub async fn list(
@@ -83,7 +203,12 @@ pub async fn list(
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
     let mut items = Vec::with_capacity(page.items.len());
     for row in &page.items {
-        items.push(view_of(s, row).await?);
+        // (C-1220) An offered instance integration is read-only here, for an instance
+        // administrator too: this is the organization's page.
+        items.push(match row.org_id {
+            Some(_) => view_of(s, row).await?,
+            None => org_view_of(s, row, Some(org)).await?,
+        });
     }
     Ok(Page {
         items,
@@ -92,7 +217,16 @@ pub async fn list(
 }
 
 pub async fn get(s: &AppState, c: &Caller, id: Uuid) -> Result<ChannelIntegration, ApiError> {
-    view_of(s, &load_admin(s, c, id).await?).await
+    match load_by_scope(s, c, id).await? {
+        (row, Rights::Manage) => view_of(s, &row).await,
+        (row, Rights::Offered(orgs)) => {
+            let only = match orgs.as_slice() {
+                [org] => Some(*org),
+                _ => None,
+            };
+            org_view_of(s, &row, only).await
+        }
+    }
 }
 
 fn invalid_field(path: &str, m: &str) -> ApiError {
@@ -156,7 +290,7 @@ fn check_sso(s: &AppState, config: &Value) -> Result<(), ApiError> {
 /// the provider it trusts did (critical, committed with the change).
 fn sso_autolink_event(
     c: &Caller,
-    org: Uuid,
+    org: Option<Uuid>,
     id: Uuid,
     was: &Value,
     now: &Value,
@@ -176,8 +310,7 @@ fn sso_autolink_event(
         ("channel_integration.username_autolink_disable", was)
     };
     Some(
-        AuditEvent::by(c, action)
-            .org(org)
+        integration_event(c, org, action)
             .target("channel_integration", id)
             .metadata(json!({"identity_provider": provider(config)})),
     )
@@ -201,7 +334,13 @@ fn check_autolink(config: &Value, manifest: Option<&Value>) -> Result<(), ApiErr
 
 /// The `autolink_enable` / `autolink_disable` event when the flag changed (security-critical,
 /// RFE-008: committed with the change that flipped it).
-fn autolink_event(c: &Caller, org: Uuid, id: Uuid, was: bool, now: bool) -> Option<AuditEvent> {
+fn autolink_event(
+    c: &Caller,
+    org: Option<Uuid>,
+    id: Uuid,
+    was: bool,
+    now: bool,
+) -> Option<AuditEvent> {
     if was == now {
         return None;
     }
@@ -210,11 +349,7 @@ fn autolink_event(c: &Caller, org: Uuid, id: Uuid, was: bool, now: bool) -> Opti
     } else {
         "channel_integration.autolink_disable"
     };
-    Some(
-        AuditEvent::by(c, action)
-            .org(org)
-            .target("channel_integration", id),
-    )
+    Some(integration_event(c, org, action).target("channel_integration", id))
 }
 
 /// `config` + the narrowing the connector reported (only capabilities the manifest enables
@@ -320,6 +455,14 @@ pub async fn probe(
     req: ProbeIntegrationRequest,
 ) -> Result<ProbeIntegrationResponse, ApiError> {
     c.org(s, org).await?.require_admin()?;
+    probe_credentials(s, req).await
+}
+
+/// The probe both scopes share; the caller has authorized.
+pub(super) async fn probe_credentials(
+    s: &AppState,
+    req: ProbeIntegrationRequest,
+) -> Result<ProbeIntegrationResponse, ApiError> {
     let config = check_config(&req.config)?;
     let connector = connectors::get(&s.pool, &req.connector_id)
         .await?
@@ -362,10 +505,11 @@ pub async fn probe(
     })
 }
 
+/// Seal an integration's credentials document; `org` is the integration's.
 pub(super) async fn seal_json(
     s: &AppState,
     id: Uuid,
-    org: Uuid,
+    org: Option<Uuid>,
     v: &Value,
 ) -> Result<SecretRef, ApiError> {
     let bytes = serde_json::to_vec(v).map_err(|e| ApiError::internal(e.to_string()))?;
@@ -389,16 +533,12 @@ pub(super) async fn open_json(s: &AppState, r: &IntegrationRow) -> Result<Value,
         .map_err(|_| ApiError::internal("Stored credentials are unreadable."))
 }
 
-pub async fn discard(s: &AppState, org: Uuid, owner: Uuid, presence: bool, sealed: &str) {
+/// Drop a sealed value that was sealed under `ctx` (best effort; never logs it).
+pub async fn discard(s: &AppState, ctx: &SealContext, sealed: &str) {
     let Ok(r) = sealed.parse::<SecretRef>() else {
         return;
     };
-    let ctx = if presence {
-        crate::domains::connectors::presence_seal_ctx(owner, org)
-    } else {
-        integration_seal_ctx(owner, org)
-    };
-    if let Err(e) = s.vault.discard(&ctx, &r, ValueSource::Managed).await {
+    if let Err(e) = s.vault.discard(ctx, &r, ValueSource::Managed).await {
         tracing::warn!(error = %e, "discarding sealed credentials failed");
     }
 }
@@ -408,7 +548,49 @@ async fn remove_failed(s: &AppState, row: &IntegrationRow) {
     if let Err(e) = repo::delete(&s.pool, row.id).await {
         tracing::error!(error = %e, integration_id = %row.id, "failed integration not removed");
     }
-    discard(s, row.org_id, row.id, false, &row.credentials_ref).await;
+    let ctx = integration_seal_ctx(row.id, row.org_id);
+    discard(s, &ctx, &row.credentials_ref).await;
+}
+
+/// (C-1216) 409 `tenant_already_bound`: which scope holds the tenant. `asking` is the
+/// organization of the org route (told whether the instance integration is offered to it, and
+/// never another organization's name), `None` for the instance administrator's (told which
+/// organization holds it, and that it can be promoted).
+async fn tenant_bound(
+    s: &AppState,
+    connector_id: &str,
+    tenant_ref: &str,
+    asking: Option<Uuid>,
+) -> Result<ApiError, ApiError> {
+    let error = ApiError::conflict(
+        "tenant_already_bound",
+        "That workspace or server is already connected.",
+    );
+    let Some(holder) = repo::by_tenant(&s.pool, connector_id, tenant_ref).await? else {
+        return Ok(error);
+    };
+    let details = match (holder.org_id, asking) {
+        (None, Some(org)) => json!({
+            "bound_scope": "instance",
+            "offered": repo::offered(&s.pool, holder.id, org).await?,
+        }),
+        (None, None) => json!({"bound_scope": "instance"}),
+        (Some(_), Some(_)) => json!({"bound_scope": "org"}),
+        (Some(owner), None) => {
+            let name: Option<String> =
+                sqlx::query_scalar("SELECT name FROM organizations WHERE id = $1")
+                    .bind(owner)
+                    .fetch_optional(&s.pool)
+                    .await
+                    .map_err(aurora_db::DbError::from)?;
+            json!({
+                "bound_scope": "org",
+                "org": {"id": owner, "name": name.unwrap_or_default()},
+                "promotable": true,
+            })
+        }
+    };
+    Ok(error.with_details(details))
 }
 
 pub async fn create(
@@ -418,6 +600,18 @@ pub async fn create(
     req: CreateIntegrationRequest,
 ) -> Result<CreatedChannelIntegration, ApiError> {
     c.org(s, org).await?.require_admin()?;
+    connect(s, c, Some(org), req, None).await
+}
+
+/// Connect a tenant (C-33's synchronous validation, FIX-300's doorbell) for one organization,
+/// or for the instance (`org` `None`) with who may use it. The caller has authorized.
+pub(super) async fn connect(
+    s: &AppState,
+    c: &Caller,
+    org: Option<Uuid>,
+    req: CreateIntegrationRequest,
+    serving: Option<(ServesMode, Vec<Uuid>)>,
+) -> Result<CreatedChannelIntegration, ApiError> {
     let config = check_config(&req.config)?;
     check_sso(s, &config)?;
     let connector = connectors::get(&s.pool, &req.connector_id)
@@ -466,7 +660,7 @@ pub async fn create(
     )
     .await
     {
-        discard(s, org, id, false, &sealed.to_column()).await;
+        discard(s, &integration_seal_ctx(id, org), &sealed.to_column()).await;
         return Err(e.into());
     }
     let row = repo::get(&s.pool, id)
@@ -506,17 +700,30 @@ pub async fn create(
     )
     .await
     {
+        drop(tx);
         remove_failed(s, &row).await;
-        return Err(conflict_code(
-            e,
-            &[(TENANT_CONSTRAINT, "tenant_already_bound")],
-        ));
+        let e = conflict_code(e, &[(TENANT_CONSTRAINT, "tenant_already_bound")]);
+        if e.code() == "tenant_already_bound" {
+            return Err(tenant_bound(s, &connector.id, &res.tenant_ref, org).await?);
+        }
+        return Err(e);
+    }
+    let mut meta = json!({"connector_id": row.connector_id, "tenant_ref": res.tenant_ref});
+    if let Some((serves, org_ids)) = &serving {
+        if let Err(e) = repo::set_serves(&mut tx, id, serves.as_str(), org_ids).await {
+            drop(tx);
+            remove_failed(s, &row).await;
+            return Err(e.into());
+        }
+        meta["serves"] = json!(serves.as_str());
+        if *serves == ServesMode::Selected {
+            meta["org_ids"] = json!(org_ids);
+        }
     }
     let mut events = vec![
-        AuditEvent::by(c, "channel_integration.create")
-            .org(org)
+        integration_event(c, org, "channel_integration.create")
             .target("channel_integration", id)
-            .metadata(json!({"connector_id": row.connector_id, "tenant_ref": res.tenant_ref})),
+            .metadata(meta),
     ];
     events.extend(autolink_event(c, org, id, false, autolink_on(&new_config)));
     events.extend(sso_autolink_event(c, org, id, &Value::Null, &new_config));
@@ -525,7 +732,7 @@ pub async fn create(
         return Err(e);
     }
     // (C-1047) A chat platform is connected: askers of one are told (a failure here never undoes the connection).
-    crate::domains::app_setup_requests::service::reevaluate(s, Some(org)).await;
+    crate::domains::app_setup_requests::service::reevaluate(s, org).await;
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Integration vanished."))?;
@@ -628,7 +835,7 @@ pub async fn patch(
             Ok(t) => t,
             Err(e) => {
                 if let Some(new) = &col {
-                    discard(s, row.org_id, row.id, false, new).await;
+                    discard(s, &integration_seal_ctx(row.id, row.org_id), new).await;
                 }
                 return Err(e);
             }
@@ -639,7 +846,7 @@ pub async fn patch(
             let now = repo::get_for_update(&mut t, row.id).await?;
             if now.is_none_or(|n| n.credentials_version != row.credentials_version) {
                 if let Some(new) = &col {
-                    discard(s, row.org_id, row.id, false, new).await;
+                    discard(s, &integration_seal_ctx(row.id, row.org_id), new).await;
                 }
                 return Err(doorbell::changed_meanwhile());
             }
@@ -660,7 +867,7 @@ pub async fn patch(
             }
             Err(e) => {
                 if let Some(new) = &col {
-                    discard(s, row.org_id, row.id, false, new).await;
+                    discard(s, &integration_seal_ctx(row.id, row.org_id), new).await;
                 }
                 return Err(e.into());
             }
@@ -672,14 +879,14 @@ pub async fn patch(
         None => audit::begin(s).await?,
     };
     let finish = async {
+        still_in_scope(&mut tx, &row).await?;
         if let Some(st) = req.status {
             repo::set_status(&mut *tx, row.id, st.as_str(), None).await?;
         }
         presences::bump_integration_agents(&mut tx, row.id).await?;
         // RFE-008: the update and its audit rows commit together.
         let mut events = vec![
-            AuditEvent::by(c, "channel_integration.update")
-                .org(row.org_id)
+            integration_event(c, row.org_id, "channel_integration.update")
                 .target("channel_integration", row.id)
                 .metadata(json!({
                     "config": req.config.is_some(),
@@ -706,14 +913,29 @@ pub async fn patch(
     .await;
     if let Err(e) = finish {
         if let Some(new) = &new_ref {
-            discard(s, row.org_id, row.id, false, new).await;
+            discard(s, &integration_seal_ctx(row.id, row.org_id), new).await;
         }
         return Err(e);
     }
     if let Some((Some(old), Some(_))) = &replaced {
-        discard(s, row.org_id, row.id, false, old).await;
+        discard(s, &integration_seal_ctx(row.id, row.org_id), old).await;
     }
     get_row(s, row.id).await
+}
+
+/// Lock the row and refuse a change authorized against another scope: a promote since the
+/// caller was checked (and since anything was sealed) made it the instance's.
+async fn still_in_scope(tx: &mut sqlx::PgConnection, row: &IntegrationRow) -> Result<(), ApiError> {
+    let now = repo::get_for_update(tx, row.id)
+        .await?
+        .ok_or_else(no_integration)?;
+    if now.org_id != row.org_id {
+        return Err(ApiError::conflict(
+            "conflict",
+            "The integration changed meanwhile. Try again.",
+        ));
+    }
+    Ok(())
 }
 
 async fn get_row(s: &AppState, id: Uuid) -> Result<ChannelIntegration, ApiError> {
@@ -728,15 +950,19 @@ async fn get_row(s: &AppState, id: Uuid) -> Result<ChannelIntegration, ApiError>
 pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> {
     let row = load_admin(s, c, id).await?;
     let refs = repo::sealed_refs(&s.pool, id).await?;
+    // Whom to tell, read before the cascade takes the rows away (13 §5.14 *Deleting*) and
+    // before anything is sealed.
+    let notice = match row.org_id {
+        Some(_) => None,
+        None => Some(super::instance::deleted_notice(s, &row).await?),
+    };
     // Credential copies for the dedicated presences are sealed first: a seal failure answers
     // 503 `secret_store_unavailable` and nothing is deleted (C-362).
     let mut dep = deprovision::prepare(s, deprovision::Scope::Integration(id)).await?;
     let done = async {
         let mut tx = audit::begin(s).await?;
-        // Serialize with concurrent presence changes.
-        repo::get_for_update(&mut tx, id)
-            .await?
-            .ok_or_else(|| ApiError::not_found("Integration not found."))?;
+        // Serialize with concurrent presence changes (and a promote).
+        still_in_scope(&mut tx, &row).await?;
         dep.enqueue(&mut tx).await?;
         presences::bump_integration_agents(&mut tx, id).await?;
         // (P4-UTOK, D-284(a)) Every person's token on this integration ends with it.
@@ -747,8 +973,7 @@ pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
         )
         .await?;
         repo::delete(&mut *tx, id).await?;
-        let ev = AuditEvent::by(c, "channel_integration.delete")
-            .org(row.org_id)
+        let ev = integration_event(c, row.org_id, "channel_integration.delete")
             .target("channel_integration", id);
         audit::commit_critical(tx, &ev).await?;
         Ok::<_, ApiError>(token_discards)
@@ -761,13 +986,17 @@ pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
             return Err(e);
         }
     };
+    if let Some(notice) = notice {
+        notice.dispatch(s);
+    }
     dep.committed(s).await;
     token_discards.run(s).await;
-    for (presence, sealed) in refs {
-        match presence {
-            Some(p) => discard(s, row.org_id, p, true, &sealed).await,
-            None => discard(s, row.org_id, id, false, &sealed).await,
-        }
+    for (presence, agent_org, sealed) in refs {
+        let ctx = match (presence, agent_org) {
+            (Some(p), Some(org)) => presence_seal_ctx(p, org),
+            _ => integration_seal_ctx(id, row.org_id),
+        };
+        discard(s, &ctx, &sealed).await;
     }
     Ok(())
 }

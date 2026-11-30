@@ -97,7 +97,8 @@ pub async fn create(
     let manifest = connectors::get(&s.pool, &integ.connector_id)
         .await?
         .and_then(|k| crate::domains::connectors::effective_manifest(&k));
-    let org = integ.org_id;
+    // P6-ICH-2: a token on an instance integration (sealed under the nil organization).
+    let org = crate::domains::channels::require_org_integration(integ.org_id)?;
     if !Ctx::new(integ.clone(), manifest)
         .caps
         .has(&Capability::UserTokens)
@@ -284,7 +285,9 @@ pub async fn grant(s: &AppState, c: &SessionCaller, id: Uuid, agent: Uuid) -> Re
     // 404 for an agent the caller cannot see (or in another organization than the integration),
     // 403 for a visible one the caller may not use.
     c.workspace(s, agent_row.workspace_id).await?;
-    if agent_row.org_id != token.org_id {
+    // P6-ICH-2: agents of any organization an instance integration serves.
+    let token_org = crate::domains::channels::require_org_integration(token.org_id)?;
+    if agent_row.org_id != token_org {
         return Err(ApiError::not_found("Agent not found."));
     }
     if token.status != "active" {
@@ -303,7 +306,7 @@ pub async fn grant(s: &AppState, c: &SessionCaller, id: Uuid, agent: Uuid) -> Re
         audit::record(
             s,
             AuditEvent::by(c, "user_token.grant")
-                .org(token.org_id)
+                .org_opt(token.org_id)
                 .target("user_token", id)
                 .metadata(json!({"agent_id": agent})),
         );
@@ -334,7 +337,7 @@ pub async fn ungrant(
         audit::record(
             s,
             AuditEvent::by(c, "user_token.ungrant")
-                .org(token.org_id)
+                .org_opt(token.org_id)
                 .target("user_token", id)
                 .metadata(json!({"agent_id": agent})),
         );

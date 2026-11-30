@@ -11,6 +11,7 @@
 
 use super::custody::Discards;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::connectors::integration_seal_org;
 use aurora_core::ApiError;
 use aurora_db::repo::user_tokens as repo;
 use serde_json::json;
@@ -35,7 +36,8 @@ pub async fn revoke(
         let Some(ended) = repo::end_token(tx, *id, "revoked").await? else {
             continue;
         };
-        discards.token(ended.token_id, ended.org_id, ended.token_ref.clone());
+        let seal_org = integration_seal_org(ended.org_id);
+        discards.token(ended.token_id, seal_org, ended.token_ref.clone());
         let approvals = repo::cancel_pending_sends(tx, *id, None).await?;
         let copies = repo::strip_open_copies(tx, *id, None).await?;
         let cancelled_sends = copies.iter().filter(|c| c.failed).count();
@@ -43,7 +45,7 @@ pub async fn revoke(
             discards.copy(c.op_id, c.org_id, c.sealed);
         }
         let ev = AuditEvent::new(actor.clone(), "user_token.revoke", Outcome::Success)
-            .org(ended.org_id)
+            .org_opt(ended.org_id)
             .target("user_token", id)
             .metadata(json!({
                 "reason": reason,
@@ -63,7 +65,8 @@ pub async fn invalidate(tx: &mut PgConnection, id: Uuid) -> Result<Discards, Api
     let Some(ended) = repo::end_token(tx, id, "invalid").await? else {
         return Ok(discards);
     };
-    discards.token(ended.token_id, ended.org_id, ended.token_ref.clone());
+    let seal_org = integration_seal_org(ended.org_id);
+    discards.token(ended.token_id, seal_org, ended.token_ref.clone());
     let approvals = repo::cancel_pending_sends(tx, id, None).await?;
     let copies = repo::strip_open_copies(tx, id, None).await?;
     for c in copies {
@@ -74,7 +77,7 @@ pub async fn invalidate(tx: &mut PgConnection, id: Uuid) -> Result<Discards, Api
         "user_token.invalid",
         Outcome::Success,
     )
-    .org(ended.org_id)
+    .org_opt(ended.org_id)
     .target("user_token", id)
     .metadata(json!({
         "reason": "platform_rejected",
@@ -106,7 +109,7 @@ pub async fn for_agent(
     agent: Uuid,
     actor: &AuditActor,
 ) -> Result<Discards, ApiError> {
-    let tokens: Vec<(Uuid, Uuid)> = sqlx::query_as(
+    let tokens: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT g.user_token_id, i.org_id FROM user_token_agents g
            JOIN user_tokens t ON t.id = g.user_token_id
            JOIN channel_integrations i ON i.id = t.integration_id
@@ -120,7 +123,7 @@ pub async fn for_agent(
     for (token, org) in tokens {
         discards.extend(end_grant(tx, token, agent).await?);
         let ev = AuditEvent::new(actor.clone(), "user_token.ungrant", Outcome::Success)
-            .org(org)
+            .org_opt(org)
             .target("user_token", token)
             .metadata(json!({"agent_id": agent, "reason": "agent_deleted"}));
         audit::insert_tx(tx, &ev).await.map_err(audit_failed)?;

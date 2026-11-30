@@ -7,7 +7,8 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
-/// A presence joined with its integration (connector, tenant label, org).
+/// A presence joined with its integration (connector, tenant label) and its agent's
+/// organization (`org_id`: where its audit rows go and what its credentials are sealed under).
 #[derive(Clone, sqlx::FromRow)]
 pub struct PresenceRow {
     pub id: Uuid,
@@ -45,8 +46,9 @@ impl std::fmt::Debug for PresenceRow {
 const SELECT: &str =
     "SELECT p.id, p.agent_id, p.integration_id, p.mode, p.platform_user_ref, p.handle,
         p.credentials_ref, p.credentials_version, p.status, p.status_reason, p.created_at,
-        i.connector_id, i.tenant_label, i.org_id, p.connection_id, p.setup
-    FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id";
+        i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup
+    FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
+    JOIN agents pa ON pa.id = p.agent_id";
 
 pub async fn get<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<Option<PresenceRow>, DbError> {
     Ok(
@@ -271,7 +273,12 @@ pub struct DeprovisionTarget {
     pub connector_id: String,
     pub agent_id: Uuid,
     pub handle: Option<String>,
+    /// The **agent's** organization: the op's `org_id` (its credential copy's seal context and
+    /// the failure audit's scope).
     pub org_id: Uuid,
+    /// The integration's own organization (`None`: an instance integration); only the seal
+    /// context of its credentials is taken from it.
+    pub integration_org_id: Option<Uuid>,
     /// The bot's platform user; `None` while provisioning never produced one.
     pub platform_user_ref: Option<String>,
     pub tenant_ref: String,
@@ -284,7 +291,8 @@ pub struct DeprovisionTarget {
 }
 
 const TARGETS: &str = "SELECT p.id AS presence_id, p.integration_id, i.connector_id, p.agent_id,
-        p.handle, i.org_id, p.platform_user_ref, i.tenant_ref, i.tenant_label, i.config,
+        p.handle, a.org_id, i.org_id AS integration_org_id, p.platform_user_ref, i.tenant_ref,
+        i.tenant_label, i.config,
         i.credentials_ref AS integration_credentials_ref,
         p.connection_id IS NOT NULL AS connection_backed
     FROM channel_presences p
@@ -335,7 +343,7 @@ pub async fn dedicated_for_org<'e, E: PgExecutor<'e>>(
     org: Uuid,
 ) -> Result<Vec<DeprovisionTarget>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{TARGETS} AND i.org_id=$1 ORDER BY p.id"
+        "{TARGETS} AND a.org_id=$1 ORDER BY p.id"
     )))
     .bind(org)
     .fetch_all(exec)

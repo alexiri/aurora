@@ -141,6 +141,7 @@ pub fn integration_of(id: Uuid, config: Value, credentials: Value) -> Integratio
     Integration {
         id,
         org_id: Uuid::nil(),
+        scope: None,
         tenant_ref: SERVER.into(),
         tenant_label: "tracker.test".into(),
         config,

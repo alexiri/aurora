@@ -192,7 +192,10 @@ async fn open_integration(
     };
     match s
         .vault
-        .open(&integration_seal_ctx(t.integration_id, t.org_id), &sealed)
+        .open(
+            &integration_seal_ctx(t.integration_id, t.integration_org_id),
+            &sealed,
+        )
         .await
     {
         Ok(plain) => Ok(Some(plain.expose().clone())),

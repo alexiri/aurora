@@ -145,6 +145,103 @@ integrations; promote's re-seal ordering; the feed omits unserved organizations'
 D-532, D-533; C-1215..C-1221 (amends C-33, C-39, C-362, C-711, C-1190); SEC-183; migration `20261201000306`.
 
 ## Completion report
-(lane: the migration number as placed; where `served()` lives and its SQL form; the seal-context helper; the callers
-that now refuse instance integrations pending P6-ICH-2 (list them, file:function); the test names proving SEC-183's
-parts above; anything in C-1215..C-1221 that differs as built, amended in place under "As built".)
+Built on `alexiri/p6-ich-1` (over `alexiri/p6-instchat`, a283f22a). Scope items 1–8 are done. The Opus security
+review is still to come.
+
+**Migration.** `20261201000306_instance_integrations.sql` (the planned number was free). The `serves` value check is
+named `channel_integrations_serves_values_check`, because an inline check would have taken the name `03` gives the
+scope check, `channel_integrations_serves_check`. `03` has the live rows and `§channel_integration_orgs`.
+
+**`served()`.** `crates/aurora-db/src/repo/channel_integrations.rs`: one implementation, the SQL fragment
+`served_sql(alias, org_expr)` over `offered_sql`; the async `served()` / `offered()` run those fragments. The config
+feed (`active_presences`, `active_bindings`), the admin-link target (`is_member_of_served_org`) and connector
+availability (`instance_offered_to`) use it; the organization list (`page_for_org`) uses `offered_sql`. SQL form:
+`(i.org_id = o OR (i.org_id IS NULL AND (i.serves = 'all' OR EXISTS (<selected row>)))) AND (i.org_id IS NOT NULL OR
+NOT EXISTS (<switched_off row>))`.
+
+**Seal-context helper.** `domains::connectors::integration_seal_org(org_id: Option<Uuid>)` (`unwrap_or(nil)`), used by
+`integration_seal_ctx` (now takes `Option<Uuid>`), promote, the ends of user tokens and `secrets_migrate`. Presence
+credentials are sealed under the agent's organization: `PresenceRow`, `OwnedPresence`, `FeedPresence` and
+`DeprovisionTarget.org_id` read `agents.org_id` (`DeprovisionTarget.integration_org_id` is new). The feed's wire
+`org_id` is the nil UUID by C-1221, which is not a sealing decision.
+
+**Refusing instance integrations until P6-ICH-2** (under `services/aurora-api/src/domains/`; the shared helpers are
+`channels::require_org_integration` and `inbox::send::Ctx::org_id`):
+- `channels/inbox/message.rs`: the message handler ignores the event (`integration_not_served`); behind it
+  `inbox/speaker.rs` (`link_by_verified_email`, `link_by_sso_username`), `message.rs::dm_not_set_up` and
+  `commands.rs` (`bind`, `unbind`) read `Ctx::org_id()`.
+- `channels/actions.rs::authorize`: the subject's organization never equals a null one, so such a click is refused.
+- `channels/links.rs`: `preview`, `confirm`, `agent_choice` (DM default `PUT`), `dm_default_options`.
+- `channels/bindings.rs::visible_integration` (so `create` and `my_spaces`).
+- `channels/presences.rs`: `integration_for_attach` (attach, probe), `reattach`; `options` lists none.
+- `channels/presence_connection.rs`: `connection_usable` (false), `validate_token`.
+- `user_tokens/service.rs`: `create`, `grant`; `user_tokens/send.rs`: `standing` (not eligible), the approved send.
+- `channels/integrations.rs::view_of`: no `sso_username_seen` on an instance integration.
+
+**Interim effect.** Between this brief and P6-ICH-2, a **promoted** integration carries no inbound messages, and its
+connection-backed (tracker) presences are served `needs_attention` / `connection_unavailable`. Do not release
+P6-ICH-1 without P6-ICH-2 to an installation that will promote. The operator guide says so.
+
+**Changed in files P6-ICH-2 owns** (rows with a null `org_id` would not decode, or promote could not keep and re-seal
+people's tokens): `repo/{channel_presences, user_links, user_tokens, orgs}.rs`; `user_tokens/custody.rs`
+(`reseal_token`); `user_tokens/end.rs` (nil-organization discard, instance-log audit). `dedicated_for_org` and
+`agent_owned_refs` already go by the agent's organization (the two queries of P6-ICH-2 item 8).
+
+**Left to P6-ICH-2:** `Presence.served`; `scope` and served instance integrations in presence options;
+`platforms_for_user`, `channel_ties`, `has_chat_platform`; the presence notice to workspace owners when an
+organization stops being served (hook: `channels/instance.rs`, `set_served_orgs` and `set_use`).
+
+**Also touched:** `audit.rs` (`AuditEvent::org_opt`); the `aurora-core` critical set
+(`channel_integration.promote`); web labels and `audit-actions.json` for the five new actions (`pnpm typecheck` needed
+no other web edit); `permission_matrix.rs` rows for the six new routes; the `channels_mgmt.rs` test world made
+`pub(crate)` for `channels_instance.rs`; three existing tests pass `Some(org)` to `integration_seal_ctx`. No test was
+skipped or loosened.
+
+**SEC-183, the parts built here** (`api::` = `services/aurora-api/tests/it/channels_instance.rs`):
+- (1) `aurora-db/it/instance_integrations.rs::served_and_offered`;
+  `api::{an_organizations_rights_read_an_offered_integration_and_change_nothing,
+  traffic_routes_refuse_an_instance_integration, the_admin_routes_need_an_instance_admin}`.
+- (3) `api::{a_bound_tenant_answers_for_each_scope_and_names_no_organization_to_one,
+  an_organization_sees_its_own_members_links_and_changes_none, served_organizations_and_the_organizations_switch,
+  connector_availability_names_the_integrations_offered_to_the_caller}`.
+- (5), the feed half: `api::the_feed_carries_the_nil_organization_and_omits_unserved_organizations`.
+- (6) `api::{an_instance_admin_connects_a_tenant_for_every_organization,
+  new_credentials_of_an_instance_integration_stay_under_the_nil_organization,
+  a_write_back_keeps_each_credential_under_its_own_organization,
+  secrets_migrate_moves_an_instance_integration_and_its_presences,
+  promote_keeps_every_row_and_the_old_references_no_longer_open,
+  promote_changes_nothing_when_the_secret_store_is_unavailable,
+  deleting_an_instance_integration_deprovisions_each_agent_in_its_organization}`.
+- (7) `aurora-conformance-connector::s25_an_instance_integration_is_served_like_an_organizations`;
+  `aurora-connector-sdk::an_instance_integration_is_served_like_an_organizations`;
+  `aurora-connector-mattermost::an_instance_integration_deserializes`.
+
+**Seen failing first.** The `aurora-db` and `aurora-api` tests were run before the implementation and failed to
+compile (no `served` / `offered`, no optional seal organization), so that was not a behaviour failure. The API tests
+passed on their first full compile, so two guards were then broken on purpose (the feed's `served` filter, and
+"offered is read-only"): `the_feed_carries_the_nil_organization_and_omits_unserved_organizations`,
+`an_organizations_rights_read_an_offered_integration_and_change_nothing` and
+`an_organization_sees_its_own_members_links_and_changes_none` failed, and passed once restored. The contract tests
+(`s25`, SDK, Mattermost) were not run before the protocol field existed.
+
+**Contracts.** What differs as built is under *As built (P6-ICH-1)* after C-1222's table in `API_CONTRACTS.md`. The one
+to look at: the admin routes are **session only**, like every `/admin` route (this brief says `InstanceAdmin`; the
+contract table said "S/K instance admin").
+
+**Gates:**
+- `scripts/dev/test.sh p6-ich-1 rust -p aurora-api channels_ channel_ connector secrets_migrate openapi
+  permission_matrix user_tokens tenancy audit access_report org_role_admin foundation deletion admin_delete jobs scim
+  --no-fail-fast`: 625 run, 623 passed. The 2 failures (`connect::…`) needed the gitignored fixture packages; after
+  `scripts/dev/heavy.sh p6-ich-1 bash scripts/fixtures/build.sh`, `scripts/dev/test.sh p6-ich-1 rust -p aurora-api
+  a_tls_verification_opt_out a_working_account_is_ok`: 2 passed.
+- `scripts/dev/test.sh p6-ich-1 rust --crates aurora-db,aurora-core,aurora-protocol,aurora-connector-sdk,aurora-connector-mattermost,aurora-conformance-connector,aurora-connector-fake --keep-going`:
+  88, 107, 45, 12, 127, 32 and 7 passed.
+- `scripts/dev/test.sh p6-ich-1 web vitest` on `audit-actions`, `labels`, `audit-sentences`, `audit-view`,
+  `channels`, `channels-guided`, `tracker-integration`, `connectors-admin`: 109 passed.
+- `pnpm typecheck` clean; `pnpm lint` 0 errors (7 warnings); `schema.d.ts` regenerated with `pnpm gen:api`.
+- `cargo fmt --check` clean; `scripts/dev/heavy.sh p6-ich-1 cargo clippy -p aurora-api -p aurora-db -p aurora-core -p
+  aurora-protocol -p aurora-connector-sdk -p aurora-connector-mattermost -p aurora-conformance-connector -p
+  aurora-connector-gitlab -p aurora-connector-jira -p aurora-connector-fake --all-targets -- -D warnings` clean.
+- `python3 scripts/extract-schema.py --check` and `bash scripts/guards/run-all.sh` pass.
+- Not run: the GitLab and Jira connector tests (their only change is `scope: None` in test fixtures, which clippy
+  compiles), the rest of `aurora-api`, the production web build, Playwright (no screen changed). CI is the full gate.

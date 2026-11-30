@@ -24,7 +24,8 @@ pub struct UserTokenRow {
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub connector_id: String,
-    pub org_id: Uuid,
+    /// The integration's organization; `None` on an instance integration.
+    pub org_id: Option<Uuid>,
 }
 
 const SELECT: &str = "SELECT t.id, t.user_id, t.integration_id, t.platform_user_ref, \
@@ -331,7 +332,8 @@ pub async fn live_ids_for_org(conn: &mut PgConnection, org: Uuid) -> Result<Vec<
 #[derive(Debug, Clone)]
 pub struct Ended {
     pub token_id: Uuid,
-    pub org_id: Uuid,
+    /// The integration's organization; `None` on an instance integration.
+    pub org_id: Option<Uuid>,
     pub user_id: Uuid,
     pub integration_id: Uuid,
     /// The sealed value's reference (`None` when an earlier end already took it).
@@ -348,7 +350,7 @@ pub async fn end_token(
     status: &str,
 ) -> Result<Option<Ended>, DbError> {
     debug_assert!(matches!(status, "revoked" | "invalid"));
-    let row: Option<(Uuid, Uuid, Option<String>, Uuid)> = sqlx::query_as(
+    let row: Option<(Uuid, Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
         "UPDATE user_tokens t
             SET status = $2::text, updated_at = now(),
                 revoked_at = CASE WHEN $2::text = 'revoked' THEN now() ELSE t.revoked_at END
@@ -390,7 +392,8 @@ pub async fn clear_ended_ref<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct EndedRef {
     pub id: Uuid,
-    pub org_id: Uuid,
+    /// The integration's organization; `None` on an instance integration.
+    pub org_id: Option<Uuid>,
     pub token_ref: String,
 }
 

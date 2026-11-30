@@ -370,6 +370,7 @@ async fn live() -> Option<Live> {
     core.add_integration_with(Integration {
         id: integration,
         org_id: Uuid::nil(),
+        scope: None,
         tenant_ref: "https://tracker.test".into(),
         tenant_label: "tracker.test".into(),
         config: json!({"server_url": "https://tracker.test"}),

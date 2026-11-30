@@ -74,7 +74,11 @@ pub async fn standing(
     token: &UserTokenRow,
     agent: Uuid,
 ) -> Result<bool, DbError> {
-    if token.status != "active" || !repo::has_grant(&mut *conn, token.id, agent).await? {
+    // P6-ICH-2: a token on an instance integration (no organization) does not send yet.
+    if token.org_id.is_none()
+        || token.status != "active"
+        || !repo::has_grant(&mut *conn, token.id, agent).await?
+    {
         return Ok(false);
     }
     let link =
@@ -317,6 +321,8 @@ impl ActionHandler for SendAsMe {
         if !standing(tx, &token, p.agent_id).await.map_err(db)? {
             return Err(gone());
         }
+        // P6-ICH-2: sending with a token on an instance integration (refused by `standing`).
+        let token_org = token.org_id.ok_or_else(gone)?;
         let agent = agents::get(&mut *tx, p.agent_id)
             .await
             .map_err(db)?
@@ -336,7 +342,7 @@ impl ActionHandler for SendAsMe {
         let copy = custody::copy_for_send(
             ctx.state,
             token.id,
-            token.org_id,
+            token_org,
             token.token_ref.as_deref().ok_or_else(gone)?,
             op_id,
         )
@@ -370,7 +376,7 @@ impl ActionHandler for SendAsMe {
         if let Some(o) = payload.as_object_mut() {
             // Internal keys: stripped at claim, never sent to the connector.
             o.insert("user_credential_ref".into(), json!(copy.to_column()));
-            o.insert("user_org_id".into(), json!(token.org_id));
+            o.insert("user_org_id".into(), json!(token_org));
             o.insert(
                 "user_meta".into(),
                 json!({
@@ -400,7 +406,7 @@ impl ActionHandler for SendAsMe {
         })?;
         if queued != op_id {
             // A replay: the first execution queued the post and holds the copy of record.
-            custody::discard_unused_copy(ctx.state, op_id, token.org_id, &copy).await;
+            custody::discard_unused_copy(ctx.state, op_id, token_org, &copy).await;
         }
         Ok(ActionOutcome {
             line: format!(

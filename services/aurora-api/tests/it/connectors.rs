@@ -185,7 +185,7 @@ impl W {
             .state
             .vault
             .seal(
-                &integration_seal_ctx(id, self.org),
+                &integration_seal_ctx(id, Some(self.org)),
                 Secret::from(serde_json::to_vec(&creds).unwrap()),
             )
             .await

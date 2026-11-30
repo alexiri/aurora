@@ -39,6 +39,7 @@ mod channel_doorbell;
 mod channel_presence_connection;
 mod channels_cards;
 mod channels_inbox;
+mod channels_instance;
 mod channels_messaging;
 mod channels_mgmt;
 mod chat_reply;

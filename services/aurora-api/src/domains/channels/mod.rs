@@ -21,6 +21,7 @@ pub mod deprovision;
 pub mod doorbell;
 mod dto;
 pub mod inbox;
+mod instance;
 mod integrations;
 mod links;
 pub mod messaging;
@@ -35,6 +36,7 @@ pub(crate) mod sign_in_link;
 
 use aurora_core::{ApiError, sanitize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::domains::connectors::ops::CorrelatedError;
 
@@ -66,6 +68,23 @@ pub(crate) fn map_correlated(e: CorrelatedError) -> ApiError {
             }
         }
     }
+}
+
+/// 422 `integration_not_served`: an integration that does not serve the organization in
+/// question.
+pub(crate) fn not_served() -> ApiError {
+    ApiError::unprocessable(
+        "integration_not_served",
+        "This platform can't be used for that here.",
+    )
+}
+
+/// The organization of an org integration, for the rules about people and agents that still read
+/// it (linking, the shared bot, bindings, card clicks, attach, a person's chat token). An
+/// **instance integration** has none and is refused until those rules move onto `served()`
+/// (P6-ICH-2 replaces every caller): never a fallback to some organization (SEC-183 (1)).
+pub(crate) fn require_org_integration(org_id: Option<Uuid>) -> Result<Uuid, ApiError> {
+    org_id.ok_or_else(not_served)
 }
 
 /// A JSON object (or `null`, read as `{}`) of at most `max` serialized bytes.

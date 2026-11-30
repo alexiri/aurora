@@ -58,6 +58,7 @@ async fn rig() -> Rig {
     let integration = Integration {
         id,
         org_id: Uuid::nil(),
+        scope: None,
         tenant_ref: format!("mm.test/{TEAM}"),
         tenant_label: "T".into(),
         config: json!({"server_url": mm.uri()}),

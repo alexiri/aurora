@@ -15,6 +15,7 @@
 //! Nothing here logs a value; errors carry no plaintext.
 
 use crate::app::AppState;
+use crate::domains::connectors::integration_seal_org;
 use aurora_core::{ApiError, Secret};
 use aurora_db::repo::{channel_ops, user_tokens as repo};
 use aurora_secrets::{Purpose, SealContext, SecretError, SecretRef, ValueSource};
@@ -65,6 +66,21 @@ pub async fn seal_token(
             tracing::error!(error = %e, "user token not sealed");
             store_unavailable()
         })
+}
+
+/// (C-1219, 13 §5.14 *Promote*) A second copy of a stored token's value, sealed for the
+/// organization `to`; the old one stays valid until the caller swapped the reference and
+/// discards it ([`discard_unused_token`] with `from`).
+pub async fn reseal_token(
+    s: &AppState,
+    token_id: Uuid,
+    from: Uuid,
+    to: Uuid,
+    token_ref: &str,
+) -> Result<SecretRef, SecretError> {
+    let sealed: SecretRef = token_ref.parse().map_err(|_| SecretError::NotFound)?;
+    let plain = s.vault.open(&token_ctx(token_id, from), &sealed).await?;
+    s.vault.seal(&token_ctx(token_id, to), plain).await
 }
 
 /// Seal a copy of `plain` for the op `op_id` (a verify).
@@ -274,7 +290,7 @@ pub async fn sweep(s: &AppState) -> Result<usize, ApiError> {
     }
     // Tokens that ended (the owner, a link, SCIM, a platform `401`) and still hold their value.
     for e in repo::ended_with_ref(&s.pool, 200).await? {
-        discard_ended_token(s, e.id, e.org_id, &e.token_ref).await;
+        discard_ended_token(s, e.id, integration_seal_org(e.org_id), &e.token_ref).await;
         n += 1;
     }
     Ok(n)

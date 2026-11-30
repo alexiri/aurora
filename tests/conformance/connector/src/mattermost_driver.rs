@@ -189,6 +189,7 @@ pub async fn start(opts: StartOptions) -> anyhow::Result<Harness> {
     core.add_integration_with(Integration {
         id: integration,
         org_id: Uuid::now_v7(),
+        scope: None,
         tenant_ref: format!("{host}/{team_id}"),
         tenant_label: format!("Conformance on {host}"),
         config: json!({"server_url": d.url, "team": team}),

@@ -279,7 +279,7 @@ impl Cmd<'_> {
             "user_link.delete",
             Outcome::Success,
         )
-        .org(l.org_id)
+        .org_opt(l.org_id)
         .target("user_link", l.id)
         .metadata(
             json!({"integration_id": l.integration_id, "user_id": l.user_id, "via": "command"}),
@@ -353,7 +353,7 @@ impl Cmd<'_> {
                 "space_binding.create",
                 Outcome::Success,
             )
-            .org(self.ctx.integ.org_id)
+            .org(self.ctx.org_id()?)
             .workspace(p.workspace_id)
             .target("space_binding", p.agent_id)
             .metadata(json!({"integration_id": self.ctx.id(), "space_ref": self.c.space.reference, "user_id": user})),
@@ -412,7 +412,7 @@ impl Cmd<'_> {
             "space_binding.delete",
             Outcome::Success,
         )
-        .org(self.ctx.integ.org_id)
+        .org(self.ctx.org_id()?)
         .target("space_binding", b.agent_id)
         .metadata(json!({
             "integration_id": self.ctx.id(),

@@ -118,6 +118,13 @@ impl AuditEvent {
         self.org_id = Some(id);
         self
     }
+    /// The organization's log, or with `None` the instance log (something that belongs to no
+    /// organization, such as an instance integration).
+    #[must_use]
+    pub fn org_opt(mut self, id: Option<Uuid>) -> Self {
+        self.org_id = id;
+        self
+    }
     #[must_use]
     pub fn workspace(mut self, id: Uuid) -> Self {
         self.workspace_id = Some(id);

@@ -5,7 +5,7 @@ use super::host_tokens::{self, HostTokenIssued, HostTokenList, IssueHostTokenReq
 use super::{admin, managed};
 use crate::app::AppState;
 use crate::audit::AuditActor;
-use crate::http::auth::{Caller, InstanceAdmin};
+use crate::http::auth::{Caller, InstanceAdmin, Principal};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path};
 use aurora_core::ApiError;
@@ -99,7 +99,21 @@ async fn connector_availability(
     } else {
         super::readiness::Viewer::Other
     };
-    Ok(Json(admin::availability(&s, viewer).await?))
+    // (C-1220) The caller's organizations; an API key sees its own organization only.
+    let key_org = match c.principal {
+        Principal::ApiKey { org_id, .. } => Some(org_id),
+        _ => None,
+    };
+    let orgs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT org_id FROM effective_org_members
+          WHERE user_id = $1 AND ($2::uuid IS NULL OR org_id = $2)",
+    )
+    .bind(c.user_id)
+    .bind(key_org)
+    .fetch_all(&s.pool)
+    .await
+    .map_err(aurora_db::DbError::from)?;
+    Ok(Json(admin::availability(&s, viewer, &orgs).await?))
 }
 
 /// Connector icon (`image/png`).

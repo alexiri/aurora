@@ -14,7 +14,10 @@ use aurora_db::{DbError, authz, conflict_code};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::integrations::load_admin;
+use super::integrations::{
+    Rights, integration_event, load_admin, load_by_scope, only_instance_admins,
+};
+use super::require_org_integration;
 
 const LINK_CONSTRAINT: &str = "user_links_integration_id_platform_user_ref_key";
 const REF_MAX: usize = 512;
@@ -44,14 +47,29 @@ fn already_linked() -> ApiError {
 
 // ------------------------------------------------------------------ admin links
 
+/// (C-1218) Every link for whoever may change the integration; an owner or admin of an offered
+/// organization sees only the links of their own organization's members (SEC-183 (3)).
 pub async fn list_for_integration(
     s: &AppState,
     c: &Caller,
     integration: Uuid,
     p: Pagination,
 ) -> Result<Page<UserLink>, ApiError> {
-    load_admin(s, c, integration).await?;
-    let rows = repo::page_for_integration(&s.pool, integration, p.after_key(), p.fetch()).await?;
+    let rows = match load_by_scope(s, c, integration).await? {
+        (_, Rights::Manage) => {
+            repo::page_for_integration(&s.pool, integration, p.after_key(), p.fetch()).await?
+        }
+        (_, Rights::Offered(orgs)) => {
+            repo::page_for_integration_members(
+                &s.pool,
+                integration,
+                &orgs,
+                p.after_key(),
+                p.fetch(),
+            )
+            .await?
+        }
+    };
     let page = Page::from_rows(rows, p.limit, |r| (r.created_at, r.id));
     Ok(Page {
         items: page.items.iter().map(view).collect(),
@@ -116,14 +134,21 @@ pub async fn admin_create(
             "must be 1-512 characters",
         ));
     }
-    let member = authz::org_membership(&s.pool, req.user_id, integ.org_id)
-        .await?
-        .is_some_and(|m| m.is_active());
+    // (13 §5.14 *Linking*) On an instance integration: a member of a served organization.
+    let member = match integ.org_id {
+        Some(org) => authz::org_membership(&s.pool, req.user_id, org)
+            .await?
+            .is_some_and(|m| m.is_active()),
+        None => integ_repo::is_member_of_served_org(&s.pool, integration, req.user_id).await?,
+    };
     if !member {
         return Err(ApiError::invalid_field(
             "Invalid request.",
             "/user_id",
-            "not an active member of the organization",
+            match integ.org_id {
+                Some(_) => "not an active member of the organization",
+                None => "not an active member of an organization that uses this platform",
+            },
         ));
     }
     let mut tx = audit::begin(s).await?;
@@ -131,8 +156,7 @@ pub async fn admin_create(
         .await
         .map_err(|e| conflict_code(e, &[(LINK_CONSTRAINT, "already_linked")]))?;
     queue_handle_lookup(&mut tx, integration, id, refl).await;
-    let ev = AuditEvent::by(c, "user_link.create")
-        .org(integ.org_id)
+    let ev = integration_event(c, integ.org_id, "user_link.create")
         .target("user_link", id)
         .metadata(
             json!({"integration_id": integration, "user_id": req.user_id, "method": "admin"}),
@@ -147,9 +171,28 @@ pub async fn admin_create(
 pub async fn admin_delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> {
     let not_found = || ApiError::not_found("Link not found.");
     let row = repo::get(&s.pool, id).await?.ok_or_else(not_found)?;
-    c.org(s, row.org_id).await?.require_admin()?;
-    let ev = AuditEvent::by(c, "user_link.delete")
-        .org(row.org_id)
+    match row.org_id {
+        Some(org) => c.org(s, org).await?.require_admin()?,
+        // (C-1218) An instance integration's links are the instance administrator's. An
+        // organization sees its own members' links, so only for those is it told why not;
+        // anything else is not there for the caller.
+        None => match load_by_scope(s, c, row.integration_id).await {
+            Ok((_, Rights::Manage)) => {}
+            Ok((_, Rights::Offered(orgs))) => {
+                for org in orgs {
+                    if authz::org_membership(&s.pool, row.user_id, org)
+                        .await?
+                        .is_some()
+                    {
+                        return Err(only_instance_admins());
+                    }
+                }
+                return Err(not_found());
+            }
+            Err(_) => return Err(not_found()),
+        },
+    }
+    let ev = integration_event(c, row.org_id, "user_link.delete")
         .target("user_link", id)
         .metadata(json!({"integration_id": row.integration_id, "user_id": row.user_id}));
     remove(s, &row, &ev).await?;
@@ -189,8 +232,9 @@ pub async fn delete_mine(s: &AppState, c: &SessionCaller, id: Uuid) -> Result<()
         .await?
         .filter(|r| r.user_id == c.user_id)
         .ok_or_else(|| ApiError::not_found("Link not found."))?;
+    // On an instance integration the link belongs to no organization: the instance log.
     let ev = AuditEvent::by(c, "user_link.delete")
-        .org(row.org_id)
+        .org_opt(row.org_id)
         .target("user_link", id)
         .metadata(json!({"integration_id": row.integration_id, "self": true}));
     remove(s, &row, &ev).await?;
@@ -220,7 +264,8 @@ pub async fn preview(
     let integ = integ_repo::get(&s.pool, lr.integration_id)
         .await?
         .ok_or_else(link_expired)?;
-    c.org(s, integ.org_id).await?;
+    // P6-ICH-2: a member of a served organization of an instance integration.
+    c.org(s, require_org_integration(integ.org_id)?).await?;
     Ok(LinkPreview {
         integration_id: integ.id,
         connector_id: integ.connector_id,
@@ -254,7 +299,9 @@ pub async fn confirm(
         .await?
         .ok_or_else(expired)?;
     // Only members of the integration's organization can link into it.
-    c.org(s, integ.org_id).await?;
+    // P6-ICH-2: a member of a served organization of an instance integration.
+    let integ_org = require_org_integration(integ.org_id)?;
+    c.org(s, integ_org).await?;
     if req.platform_user_ref != lr.platform_user_ref {
         return Err(ApiError::unprocessable(
             "link_reference_mismatch",
@@ -294,7 +341,7 @@ pub async fn confirm(
     };
     link_requests::mark_used(&mut *tx, lr.id, c.user_id).await?;
     let ev = AuditEvent::by(c, "user_link.create")
-        .org(integ.org_id)
+        .org(integ_org)
         .target("user_link", link_id)
         .metadata(json!({"integration_id": integ.id, "method": "sign_in_link"}));
     audit::commit_critical(tx, &ev).await?;
@@ -345,9 +392,11 @@ async fn agent_choice(
     agent_id: Uuid,
     refs: &[String],
 ) -> Result<(agents::AgentRow, Option<Uuid>), ApiError> {
+    // P6-ICH-2: an agent of an organization an instance integration serves.
+    let integ_org = require_org_integration(integ.org_id)?;
     let agent = agents::get(&mut *conn, agent_id)
         .await?
-        .filter(|a| a.org_id == integ.org_id)
+        .filter(|a| a.org_id == integ_org)
         .ok_or_else(agent_not_reachable)?;
     // D-473(a): "own" access (a direct or group binding), not the implicit owner role of an admin.
     let can_use = authz::own_access(&mut *conn, user, agent.workspace_id)
@@ -386,11 +435,13 @@ pub async fn dm_default_options(
     let integ = integ_repo::get(&s.pool, integration)
         .await?
         .ok_or_else(|| ApiError::not_found("Integration not found."))?;
-    c.org(s, integ.org_id).await?;
+    // P6-ICH-2: own agents across the served organizations, with `org_name` (C-1222).
+    let integ_org = require_org_integration(integ.org_id)?;
+    c.org(s, integ_org).await?;
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
     if !super::presences::offers_shared(&mut conn, &integ).await? {
         return Ok(DmDefaultOptions {
-            org_id: integ.org_id,
+            org_id: integ_org,
             shared_bot: None,
             items: Vec::new(),
         });
@@ -403,7 +454,7 @@ pub async fn dm_default_options(
     };
     let handle = text("handle").unwrap_or_default();
     let display_name = text("display_name").unwrap_or_else(|| handle.clone());
-    let items = agents::list_own_in_org(&mut *conn, integ.org_id, c.user_id, integ.id)
+    let items = agents::list_own_in_org(&mut *conn, integ_org, c.user_id, integ.id)
         .await?
         .into_iter()
         .map(|r| DmDefaultOption {
@@ -416,7 +467,7 @@ pub async fn dm_default_options(
         })
         .collect();
     Ok(DmDefaultOptions {
-        org_id: integ.org_id,
+        org_id: integ_org,
         shared_bot: Some(SharedBotRef {
             handle,
             display_name,

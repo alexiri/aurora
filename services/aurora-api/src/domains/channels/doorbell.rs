@@ -6,7 +6,8 @@
 use super::dto::Doorbell;
 use super::integrations;
 use crate::app::AppState;
-use crate::audit::{self, AuditEvent};
+use crate::audit;
+use crate::domains::connectors::integration_seal_ctx;
 use crate::domains::connectors::manifest::DOORBELL_FIELD;
 use crate::http::auth::Caller;
 use aurora_core::{ApiError, Secret, token};
@@ -119,7 +120,7 @@ pub fn changed_meanwhile() -> ApiError {
     )
 }
 
-/// `POST /channel-integrations/{id}/doorbell-secret`: an organization owner or admin makes a
+/// `POST /channel-integrations/{id}/doorbell-secret`: whoever may change the integration (C-1218) makes a
 /// new secret. The old one is no longer served from this commit on.
 pub async fn regenerate(s: &AppState, c: &Caller, id: Uuid) -> Result<Doorbell, ApiError> {
     let row = integrations::load_admin(s, c, id).await?;
@@ -153,18 +154,23 @@ pub async fn regenerate(s: &AppState, c: &Caller, id: Uuid) -> Result<Doorbell, 
             return Err(changed_meanwhile());
         }
         repo::swap_credentials(&mut *tx, row.id, &sealed).await?;
-        let event = AuditEvent::by(c, "channel_integration.doorbell_rotate")
-            .org(row.org_id)
-            .target("channel_integration", row.id);
+        let event =
+            integrations::integration_event(c, row.org_id, "channel_integration.doorbell_rotate")
+                .target("channel_integration", row.id);
         audit::commit_critical(tx, &event).await
     }
     .await;
     if let Err(e) = done {
-        integrations::discard(s, row.org_id, row.id, false, &sealed).await;
+        integrations::discard(s, &integration_seal_ctx(row.id, row.org_id), &sealed).await;
         return Err(e);
     }
     if let Ok(old) = row.credentials_ref.parse::<SecretRef>() {
-        integrations::discard(s, row.org_id, row.id, false, &old.to_column()).await;
+        integrations::discard(
+            s,
+            &integration_seal_ctx(row.id, row.org_id),
+            &old.to_column(),
+        )
+        .await;
     }
     Ok(address(s, &connector, &spec, row.id, &secret))
 }

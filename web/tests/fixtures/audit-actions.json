@@ -16,7 +16,7 @@
     "app_instance.create", "app_instance.delete", "app_instance.promote", "app_instance.update", "approval.decide", "approval.expire", "approval.ask_approver",
     "app_setup_request.ask", "app_setup_request.decline", "app_setup_request.resolve", "app_setup_request.withdraw", "attachment.delete",
     "attachment.purge", "attachment.quota_notice", "automation.reassign", "channel.credential_dead", "channel_integration.autolink_disable",
-    "channel_integration.autolink_enable", "channel_integration.create", "channel_integration.delete", "channel_integration.doorbell_rotate", "channel_integration.update",
+    "channel_integration.autolink_enable", "channel_integration.create", "channel_integration.delete", "channel_integration.doorbell_rotate", "channel_integration.org_use_off", "channel_integration.org_use_on", "channel_integration.promote", "channel_integration.serve", "channel_integration.unserve", "channel_integration.update",
     "channel_integration.username_autolink_disable", "channel_integration.username_autolink_enable",
     "channel_presence.attach", "channel_presence.detach", "channel_presence.reattach", "channel_presence.update", "cli_login.approve", "cli_login.consume", "connection.create",
     "connection.credential_rotate", "connection.delete", "connection.disable", "connection.enable", "connection.reconnect", "connection.update", "connection.webhook.update",

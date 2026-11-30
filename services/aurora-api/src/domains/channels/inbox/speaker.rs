@@ -89,7 +89,7 @@ async fn link_by_verified_email(
     if user.email_verified_at.is_none() || user.disabled_at.is_some() {
         return Ok(None);
     }
-    let member = authz::org_membership(pool, user.id, ctx.integ.org_id)
+    let member = authz::org_membership(pool, user.id, ctx.org_id()?)
         .await
         .retry()?
         .is_some_and(|m| m.is_active());
@@ -131,7 +131,7 @@ async fn link_by_sso_username(
         return Ok(None);
     }
     let members =
-        identities::active_members_by_username(&state.pool, provider, ctx.integ.org_id, username)
+        identities::active_members_by_username(&state.pool, provider, ctx.org_id()?, username)
             .await
             .retry()?;
     let [user] = members.as_slice() else {
@@ -152,7 +152,7 @@ async fn link_by_sso_username(
         "user_link.create",
         Outcome::Success,
     )
-    .org(ctx.integ.org_id)
+    .org(ctx.org_id()?)
     .target("user_link", link_id)
     .metadata(json!({
         "via": "sso_username",

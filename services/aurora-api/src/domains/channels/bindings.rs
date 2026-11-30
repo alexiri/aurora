@@ -149,22 +149,25 @@ fn unavailable() -> ApiError {
 }
 
 /// The active integration the person may use for binding, plus their linked chat account.
-/// An active integration of an org the caller belongs to; anything else is a 404.
+/// An active integration of an org the caller belongs to, with that organization; anything else
+/// is a 404.
 async fn visible_integration(
     s: &AppState,
     c: &Caller,
     integration: Uuid,
-) -> Result<IntegrationRow, ApiError> {
+) -> Result<(IntegrationRow, Uuid), ApiError> {
     let not_found = integration_not_found;
     let integ = integrations_repo::get(&s.pool, integration)
         .await?
         .filter(|i| i.status == "active")
         .ok_or_else(not_found)?;
+    // P6-ICH-2: bindings on an instance integration, over the organizations it serves.
+    let org = super::require_org_integration(integ.org_id)?;
     // Another org's integration is indistinguishable from a missing one.
-    if !c.org(s, integ.org_id).await.is_ok() {
+    if !c.org(s, org).await.is_ok() {
         return Err(not_found());
     }
-    Ok(integ)
+    Ok((integ, org))
 }
 
 async fn linked_account(
@@ -244,8 +247,8 @@ pub async fn my_spaces(
         ));
     }
     // The role first: someone who cannot bind is told so, not asked to link an account.
-    let integ = visible_integration(s, c, integration).await?;
-    if !aurora_db::authz::owns_any_workspace(&s.pool, c.user_id, integ.org_id).await? {
+    let (integ, org) = visible_integration(s, c, integration).await?;
+    if !aurora_db::authz::owns_any_workspace(&s.pool, c.user_id, org).await? {
         return Err(ApiError::forbidden("Workspace owner role required."));
     }
     let me = linked_account(s, c, &integ).await?;
@@ -305,8 +308,8 @@ pub async fn create(
     req: CreateBindingRequest,
 ) -> Result<SpaceBinding, ApiError> {
     let agent = owned_agent(s, c, agent).await?;
-    let integ = visible_integration(s, c, req.integration_id).await?;
-    if integ.org_id != agent.org_id {
+    let (integ, org) = visible_integration(s, c, req.integration_id).await?;
+    if org != agent.org_id {
         return Err(integration_not_found());
     }
     // (C-1182) A space of an open-spaces platform is not a room an agent's bot is invited into.

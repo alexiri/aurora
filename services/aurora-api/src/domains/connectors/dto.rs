@@ -327,6 +327,18 @@ pub struct ConnectorAvailability {
     /// (C-1068) For this caller: `connect` for an organization owner or admin of an `active`
     /// type, `owner_connects` for anyone else.
     pub next_step: ConnectorNextStep,
+    /// (C-1220) The instance integrations of this type offered to one of the caller's
+    /// organizations. `can_connect` stays about connecting another tenant.
+    pub instance_integrations: Vec<AvailableInstanceIntegration>,
+}
+
+/// (C-1220) A platform the instance administrators already connected.
+#[derive(Serialize, ToSchema)]
+pub struct AvailableInstanceIntegration {
+    pub integration_id: Uuid,
+    pub tenant_label: String,
+    /// It serves one of the caller's organizations (offered, and not switched off there).
+    pub in_use: bool,
 }
 
 #[derive(Serialize, ToSchema)]

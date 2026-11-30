@@ -59,6 +59,30 @@ async fn every_restrict_child_of_organizations_is_handled_by_the_cascade() {
     assert!(!handled.contains("organizations"));
 }
 
+/// (P6-ICH-1, C-1215) `channel_integration_orgs` is in neither list: its rows go by the database,
+/// with their instance integration or their organization (the integration itself stays, its
+/// `org_id` null), and the person who switched it off may be erased.
+#[tokio::test]
+async fn served_organization_rows_cascade_from_both_sides() {
+    let (_db, pool) = TestDb::with_pool().await;
+    let cascades: Vec<(String, String)> = sqlx::query_as(
+        "SELECT confrelid::regclass::text, confdeltype::text FROM pg_constraint
+          WHERE contype = 'f' AND conrelid = 'channel_integration_orgs'::regclass
+          ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cascades,
+        vec![
+            ("channel_integrations".to_owned(), "c".to_owned()),
+            ("organizations".to_owned(), "c".to_owned()),
+            ("users".to_owned(), "n".to_owned()),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn every_restrict_child_of_workspaces_is_handled_by_workspace_deletion() {
     let (_db, pool) = TestDb::with_pool().await;

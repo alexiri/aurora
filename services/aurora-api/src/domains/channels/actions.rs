@@ -245,7 +245,9 @@ impl Click<'_> {
     /// the integration's organization.
     async fn authorize(&self, c: &Caller, ws: Uuid, own: bool) -> Result<(), Stop> {
         let auth = c.workspace(self.state, ws).await?;
-        if auth.org_id != self.integ.org_id || (own && !auth.can_own()) {
+        // P6-ICH-2: `served()` for the subject's organization; an instance integration
+        // matches no organization here.
+        if Some(auth.org_id) != self.integ.org_id || (own && !auth.can_own()) {
             return refuse("forbidden", "You do not have access to do that.");
         }
         Ok(())

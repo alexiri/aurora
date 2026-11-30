@@ -213,6 +213,28 @@ fn msg(author: &str, space: Option<&str>, text: &str) -> MessageSpec {
     }
 }
 
+// ------------------------------------------ 25. an instance integration (C-1221)
+
+/// (docs/13 §7) An integration whose `org_id` is the nil UUID and whose `scope` is `instance`
+/// is served exactly as an organization's: the same scenario bodies pass against it (sockets,
+/// events, operations, dedicated bots, and the tracker's credential write-back).
+#[tokio::test]
+async fn s25_an_instance_integration_is_served_like_an_organizations() -> R {
+    let instance = || StartOptions {
+        instance: true,
+        ..StartOptions::default()
+    };
+    dm_round_trip(instance()).await?;
+    channel_mention_then_thread_follow_up(instance()).await?;
+    file_in_and_out(instance()).await?;
+    approval_card_click_and_settle(instance()).await?;
+    credential_dies(instance()).await?;
+    redelivered_event_is_processed_once(instance()).await?;
+    reclaimed_post_is_not_duplicated(instance()).await?;
+    dedicated_presence_lifecycle(instance()).await?;
+    rotation_report_and_doorbell(On::Fake, true).await
+}
+
 // --------------------------------------------------- 1. register/approve
 
 #[tokio::test]
@@ -266,7 +288,11 @@ async fn s01_register_then_approve() -> R {
 
 #[tokio::test]
 async fn s02_dm_round_trip() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    dm_round_trip(StartOptions::default()).await
+}
+
+async fn dm_round_trip(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
     let d = c.0.driver.post_message(msg("U1", None, "hello")).await?;
     assert_eq!(d.ack, Ack::Accepted);
 
@@ -317,7 +343,11 @@ async fn s02_dm_round_trip() -> R {
 
 #[tokio::test]
 async fn s03_channel_mention_then_thread_follow_up() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    channel_mention_then_thread_follow_up(StartOptions::default()).await
+}
+
+async fn channel_mention_then_thread_follow_up(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
     let d =
         c.0.driver
             .post_message(msg("U1", Some("C1"), "hey <@bot:B1> summarize this"))
@@ -517,7 +547,11 @@ async fn s05_unlinked_user_gets_a_link_privately() -> R {
 
 #[tokio::test]
 async fn s06_file_in_and_out() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    file_in_and_out(StartOptions::default()).await
+}
+
+async fn file_in_and_out(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
 
     // ---- in: message with a file -> file.fetch -> PUT /files/{op_id}
     c.0.driver
@@ -626,7 +660,11 @@ async fn s06_file_in_and_out() -> R {
 
 #[tokio::test]
 async fn s07_approval_card_click_and_settle() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    approval_card_click_and_settle(StartOptions::default()).await
+}
+
+async fn approval_card_click_and_settle(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
     let dm =
         c.0.driver
             .post_message(msg("U1", None, "run the report"))
@@ -709,7 +747,11 @@ async fn s07_approval_card_click_and_settle() -> R {
 
 #[tokio::test]
 async fn s08_credential_dies() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    credential_dies(StartOptions::default()).await
+}
+
+async fn credential_dies(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
 
     if c.0.driver.quirks().dedicated_presences {
         // (a) the platform tells the connector a bot is gone -> presence.removed.
@@ -757,7 +799,11 @@ async fn s08_credential_dies() -> R {
 
 #[tokio::test]
 async fn s09_redelivered_event_is_processed_once() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    redelivered_event_is_processed_once(StartOptions::default()).await
+}
+
+async fn redelivered_event_is_processed_once(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
 
     // Same platform event id twice (and the same message): the core reports a
     // duplicate the second time; the inbox holds it once.
@@ -839,7 +885,11 @@ async fn s09_redelivered_event_is_processed_once() -> R {
 
 #[tokio::test]
 async fn s10_reclaimed_post_is_not_duplicated() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    reclaimed_post_is_not_duplicated(StartOptions::default()).await
+}
+
+async fn reclaimed_post_is_not_duplicated(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
     // The post takes effect on the platform but its result never leaves.
     c.0.driver.inject(Failure::LoseResults(1)).await?;
     let id = Uuid::now_v7();
@@ -1092,7 +1142,11 @@ async fn s12_capabilities_declared_are_honoured() -> R {
 
 #[tokio::test]
 async fn s13_dedicated_presence_lifecycle() -> R {
-    let c = ctx(StartOptions::default()).await?;
+    dedicated_presence_lifecycle(StartOptions::default()).await
+}
+
+async fn dedicated_presence_lifecycle(opts: StartOptions) -> R {
+    let c = ctx(opts).await?;
     if !c.0.driver.quirks().dedicated_presences {
         return c.0.finish().await.map(|_| ());
     }
@@ -1776,6 +1830,11 @@ enum On {
 /// A served tracker with one presence backed by an app connection, a project `p1` and one
 /// issue. `None` when the suite targets another platform.
 async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
+    tracker_served(on, false).await
+}
+
+/// [`tracker`], optionally served as an instance integration (C-1221).
+async fn tracker_served(on: On, instance: bool) -> anyhow::Result<Option<Tracker>> {
     if std::env::var(mattermost_driver::PLATFORM_ENV).as_deref() == Ok("mattermost") {
         return Ok(None);
     }
@@ -1799,6 +1858,7 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
     h.core.add_integration_with(Integration {
         id: integration,
         org_id: Uuid::now_v7(),
+        scope: None,
         tenant_ref: SERVER.into(),
         tenant_label: "tracker.test".into(),
         config: json!({"server_url": SERVER}),
@@ -1812,6 +1872,9 @@ async fn tracker(on: On) -> anyhow::Result<Option<Tracker>> {
         status: "active".into(),
     });
     h.integration = integration;
+    if instance {
+        h.core.serve_as_instance(integration)?;
+    }
     h.approve_and_wait().await?;
     let control = h
         .control
@@ -2158,21 +2221,21 @@ async fn s23_jira_replies_history_and_the_placeholder() -> R {
 /// presence report reaches the core, and a doorbell only causes a poll.
 #[tokio::test]
 async fn s24_open_spaces_rotation_report_and_doorbell() -> R {
-    rotation_report_and_doorbell(On::Fake).await
+    rotation_report_and_doorbell(On::Fake, false).await
 }
 
 #[tokio::test]
 async fn s24_gitlab_rotation_report_and_doorbell() -> R {
-    rotation_report_and_doorbell(On::Gitlab).await
+    rotation_report_and_doorbell(On::Gitlab, false).await
 }
 
 #[tokio::test]
 async fn s24_jira_rotation_report_and_doorbell() -> R {
-    rotation_report_and_doorbell(On::Jira).await
+    rotation_report_and_doorbell(On::Jira, false).await
 }
 
-async fn rotation_report_and_doorbell(on: On) -> R {
-    let Some(t) = tracker(on).await? else {
+async fn rotation_report_and_doorbell(on: On, instance: bool) -> R {
+    let Some(t) = tracker_served(on, instance).await? else {
         return Ok(());
     };
     let rotate = json!({"presence_id": t.presence, "expires_at": "2027-11-28T00:00:00Z"});

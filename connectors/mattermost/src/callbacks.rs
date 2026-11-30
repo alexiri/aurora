@@ -300,6 +300,7 @@ mod tests {
         Integration {
             id,
             org_id: Uuid::nil(),
+            scope: None,
             tenant_ref: format!("mm.test/{team}"),
             tenant_label: "T".into(),
             config: json!({"server_url": mm.uri()}),

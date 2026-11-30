@@ -333,7 +333,22 @@ pub async fn catalogue(s: &AppState) -> Result<ConnectorInfoList, ApiError> {
 pub async fn availability(
     s: &AppState,
     viewer: readiness::Viewer,
+    caller_orgs: &[Uuid],
 ) -> Result<ConnectorAvailabilityList, ApiError> {
+    let offered = integrations::instance_offered_to(&s.pool, caller_orgs).await?;
+    let instance_of = |connector: Option<&str>| {
+        offered
+            .iter()
+            .filter(|(id, ..)| connector == Some(id.as_str()))
+            .map(
+                |(_, integration_id, tenant_label, in_use)| AvailableInstanceIntegration {
+                    integration_id: *integration_id,
+                    tenant_label: tenant_label.clone(),
+                    in_use: *in_use,
+                },
+            )
+            .collect()
+    };
     let (_, types) = managed::live_catalogue(s).await?;
     let rows = connectors::list(&s.pool).await?;
     let icon =
@@ -349,6 +364,7 @@ pub async fn availability(
             host_running: ready.host_running,
             can_connect: ready.can_connect,
             next_step: readiness::next_step(ready.setup_state, viewer),
+            instance_integrations: instance_of(row.map(|r| r.id.as_str())),
         }
     };
     let mut items: Vec<ConnectorAvailability> = Vec::new();

@@ -74,6 +74,11 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     if integ.status != "active" || integ.connector_id != row.connector_id {
         return Ok(ignored("integration_inactive"));
     }
+    // P6-ICH-2: messages on an instance integration. Until speakers, linking and routing follow
+    // `served()` nothing posted there is processed (SEC-183 (1), (5)).
+    if integ.org_id.is_none() {
+        return Ok(ignored("integration_not_served"));
+    }
     let manifest = connectors::get(pool, &integ.connector_id)
         .await
         .retry()?
@@ -764,7 +769,7 @@ async fn dm_not_set_up(
         return Ok(());
     }
     let base = state.config.external_url.trim_end_matches('/');
-    let usable = agents::list_own_in_org(&state.pool, ctx.integ.org_id, user, ctx.id())
+    let usable = agents::list_own_in_org(&state.pool, ctx.org_id()?, user, ctx.id())
         .await
         .retry()?;
     let text = if usable.is_empty() {

@@ -1177,6 +1177,29 @@ pub fn posts_of(v: &Value) -> Vec<MmPost> {
 mod tests {
     use super::*;
 
+    /// (C-1221) The config feed of an instance integration: the nil organization and
+    /// `scope: "instance"`; an organization's integration has no `scope`.
+    #[test]
+    fn an_instance_integration_deserializes() {
+        let feed = |extra: Value| {
+            let mut v = json!({
+                "id": Uuid::from_u128(1), "org_id": Uuid::nil(), "tenant_ref": "mm.test/t",
+                "tenant_label": "T", "status": "active"
+            });
+            if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+                o.extend(e.clone());
+            }
+            serde_json::from_value::<Integration>(v).unwrap()
+        };
+        let i = feed(json!({"scope": "instance"}));
+        assert_eq!(
+            i.scope,
+            Some(aurora_protocol::connector::IntegrationScope::Instance)
+        );
+        assert_eq!(i.org_id, Uuid::nil());
+        assert_eq!(feed(json!({})).scope, None);
+    }
+
     #[test]
     fn capabilities_only_narrow() {
         let declared: BTreeSet<String> = ["threads", "ephemeral", "files", "edits"]
@@ -1298,6 +1321,7 @@ mod tests {
         let integration = Integration {
             id,
             org_id: Uuid::nil(),
+            scope: None,
             tenant_ref: format!("mm.test/{TEAM}"),
             tenant_label: "T".into(),
             config: json!({"server_url": mm.uri()}),

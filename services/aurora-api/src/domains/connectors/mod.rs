@@ -61,17 +61,25 @@ pub fn effective_manifest_ref(
     row.manifest.as_ref().map(manifest::effective)
 }
 
-/// Seal context of an integration's platform credentials.
-pub fn integration_seal_ctx(integration_id: Uuid, org_id: Uuid) -> SealContext {
+/// (13 §5.14 *Sealing*, SEC-183 (6)) The organization of a seal context taken from an
+/// integration: its own, or the nil UUID for an instance integration (as instance settings'
+/// secrets). **The only place that decides it.** A presence's credentials are not the
+/// integration's: they are sealed under the agent's organization.
+pub fn integration_seal_org(integration_org_id: Option<Uuid>) -> Uuid {
+    integration_org_id.unwrap_or_else(Uuid::nil)
+}
+
+/// Seal context of an integration's platform credentials (`org_id` is the integration's).
+pub fn integration_seal_ctx(integration_id: Uuid, org_id: Option<Uuid>) -> SealContext {
     SealContext {
         purpose: Purpose::IntegrationCredentials,
         owner_id: integration_id,
-        org_id,
+        org_id: integration_seal_org(org_id),
         workspace_id: None,
     }
 }
 
-/// Seal context of a dedicated presence's platform credentials.
+/// Seal context of a dedicated presence's platform credentials (`org_id` is the **agent's**).
 pub fn presence_seal_ctx(presence_id: Uuid, org_id: Uuid) -> SealContext {
     SealContext {
         purpose: Purpose::PresenceCredentials,

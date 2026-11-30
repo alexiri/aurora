@@ -453,6 +453,14 @@
       "payload",
       "status"
     ],
+    "channel_integration_orgs": [
+      "integration_id",
+      "org_id",
+      "selected",
+      "switched_off",
+      "switched_off_at",
+      "switched_off_by"
+    ],
     "channel_integrations": [
       "config",
       "connector_id",
@@ -463,6 +471,7 @@
       "org_id",
       "owner_lease_until",
       "owner_replica_id",
+      "serves",
       "shared_bot",
       "status",
       "status_reason",
@@ -2360,6 +2369,14 @@
       "payload": "jsonb not null",
       "status": "text"
     },
+    "channel_integration_orgs": {
+      "integration_id": "uuid",
+      "org_id": "uuid",
+      "selected": "boolean not null",
+      "switched_off": "boolean not null",
+      "switched_off_at": "timestamptz null",
+      "switched_off_by": "uuid null"
+    },
     "channel_integrations": {
       "config": "jsonb not null",
       "connector_id": "text",
@@ -2367,9 +2384,10 @@
       "credentials_ref": "text not null",
       "credentials_version": "bigint not null",
       "id": "uuid not null",
-      "org_id": "uuid",
+      "org_id": "uuid null",
       "owner_lease_until": "timestamptz null",
       "owner_replica_id": "uuid null",
+      "serves": "text not null",
       "shared_bot": "jsonb null",
       "status": "text",
       "status_reason": "text null",

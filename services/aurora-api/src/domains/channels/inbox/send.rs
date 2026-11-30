@@ -54,6 +54,14 @@ impl Ctx {
         }
     }
 
+    /// The organization of an org integration, for the rules that still read it. An instance
+    /// integration has none and fails here, never a fallback (P6-ICH-2 replaces every caller).
+    pub fn org_id(&self) -> Result<Uuid, super::InboxError> {
+        self.integ
+            .org_id
+            .ok_or_else(|| super::InboxError::Fatal("integration_not_served".to_owned()))
+    }
+
     pub fn id(&self) -> Uuid {
         self.integ.id
     }
