@@ -129,18 +129,23 @@ pub(super) async fn notify(
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
-/// Drop the queued ops of agents whose organization their integration no longer serves
-/// ([`ops::drop_unserved`]) and wake whoever waits for one.
+/// Drop the queued ops of agents that are gone or whose organization their integration no
+/// longer serves ([`ops::drop_unserved`]) and wake whoever waits for one. Call in the
+/// transaction that stops serving or deletes: with `integration` for a change of who is
+/// served, with `None` after deleting agents.
 pub async fn drop_unserved(
     conn: &mut PgConnection,
-    connector: Option<&str>,
     integration: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    for id in ops::drop_unserved(conn, connector, integration).await? {
-        tracing::info!(op_id = %id, reason = ops::NOT_SERVED, "operation dropped");
-        notify_op_result(conn, id).await?;
+    for id in ops::drop_unserved(conn, integration).await? {
+        settled_not_served(conn, id).await?;
     }
     Ok(())
+}
+
+async fn settled_not_served(conn: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
+    tracing::info!(op_id = %id, reason = ops::NOT_SERVED, "operation dropped");
+    notify_op_result(conn, id).await
 }
 
 /// Tell correlated waiters that op `id` reached a terminal state.
@@ -399,11 +404,6 @@ async fn claim(
     };
     let deadline = Instant::now() + wait;
     loop {
-        // (13 §5.14 *Not served*) First: nothing queued for an agent whose organization is no
-        // longer served is handed out.
-        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-        drop_unserved(&mut conn, Some(&c.connector.id), None).await?;
-        drop(conn);
         let rows = ops::claim(
             &s.pool,
             &c.connector.id,
@@ -414,6 +414,18 @@ async fn claim(
             DEPROVISION_RETRY_WINDOW.as_secs_f64(),
         )
         .await?;
+        // (13 §5.14 *Not served*) What the claim settled instead of taking never goes out.
+        let (dropped, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.not_served);
+        if !dropped.is_empty() {
+            let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+            for r in &dropped {
+                settled_not_served(&mut conn, r.id).await?;
+            }
+            if rows.is_empty() {
+                // They no longer count: there may be deliverable ops behind them.
+                continue;
+            }
+        }
         if !rows.is_empty() {
             let mut out = Vec::with_capacity(rows.len());
             for r in rows {

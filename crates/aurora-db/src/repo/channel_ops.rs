@@ -117,6 +117,9 @@ pub struct Claimed {
     /// (P4-UTOK) The send's internal audit data (`user_meta`: agent, conversation, approval); the
     /// agent is the one whose grant the send rides on.
     pub user_meta: Option<serde_json::Value>,
+    /// The claim did **not** take this op: its agent is gone or not served, so the same
+    /// statement settled it `dropped` ([`NOT_SERVED`]). It must not reach the connector.
+    pub not_served: bool,
 }
 
 /// The internal payload key of an op that speaks **for an agent** (its answers, cards,
@@ -127,35 +130,48 @@ pub const SPEAKS_FOR: &str = "speaks_for";
 /// organization.
 pub const NOT_SERVED: &str = "integration_not_served";
 
+/// The `result` of a dropped op: why it never went out.
+const NOT_SERVED_RESULT: &str = "jsonb_build_object('error', jsonb_build_object(
+    'code', 'integration_not_served',
+    'message', 'the platform connection does not serve the agent''s organization'))";
+
+/// SQL form of "the op of row alias `o` would show something on the platform for an agent that
+/// is gone, or whose organization its integration does not serve". The agent is the one the op
+/// speaks for ([`SPEAKS_FOR`], or a person's send's `user_meta`); an op that names none is the
+/// platform's own. Removals (a reaction, a status, a deleted message) are never held back.
+/// Never `NULL`.
+fn unreachable_speaker_sql(o: &str) -> String {
+    let speaker =
+        format!("COALESCE({o}.payload->>'{SPEAKS_FOR}', {o}.payload->'user_meta'->>'agent_id')");
+    format!(
+        "({o}.integration_id IS NOT NULL
+          AND {o}.kind IN ('message.post', 'message.update', 'reaction.add', 'status.set')
+          AND {speaker} IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM agents sa, channel_integrations si
+               WHERE sa.id = {speaker}::uuid AND si.id = {o}.integration_id AND {served}))",
+        served = crate::repo::channel_integrations::served_sql("si", "sa.org_id"),
+    )
+}
+
 /// (13 §5.14 *Not served*) Settle, as `dropped` with [`NOT_SERVED`], every op not yet in a
-/// connector's hands that would show something on the platform for an agent whose organization
-/// the integration does not serve. Removals (a reaction, a status, a deleted message) still go.
-/// `connector` / `integration` narrow the pass. Returns the ops settled; the caller wakes their
+/// connector's hands that [`unreachable_speaker_sql`] holds: the agent is deleted or its
+/// organization is not served. Run where that happens; a [`claim`] settles whatever was queued
+/// after. `integration` narrows the pass. Returns the ops settled; the caller wakes their
 /// correlated waiters.
 pub async fn drop_unserved(
     conn: &mut PgConnection,
-    connector: Option<&str>,
     integration: Option<Uuid>,
 ) -> Result<Vec<Uuid>, DbError> {
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE channel_ops o
-            SET status = 'dropped', error_code = $3, completed_at = now(), lease_until = NULL,
-                updated_at = now(),
-                result = jsonb_build_object('error', jsonb_build_object('code', $3,
-                    'message', 'the platform connection does not serve the agent''s organization'))
-           FROM channel_integrations i, agents a
-          WHERE i.id = o.integration_id
-            AND a.id = COALESCE(o.payload->>'speaks_for',
-                                o.payload->'user_meta'->>'agent_id')::uuid
-            AND ($1::text IS NULL OR o.connector_id = $1)
-            AND ($2::uuid IS NULL OR o.integration_id = $2)
-            AND o.kind IN ('message.post', 'message.update', 'reaction.add', 'status.set')
+            SET status = 'dropped', error_code = $2, completed_at = now(), lease_until = NULL,
+                updated_at = now(), result = {NOT_SERVED_RESULT}
+          WHERE ($1::uuid IS NULL OR o.integration_id = $1)
             AND (o.status = 'pending' OR (o.status = 'claimed' AND o.lease_until < now()))
-            AND NOT {served}
+            AND {unreachable}
         RETURNING o.id",
-        served = crate::repo::channel_integrations::served_sql("i", "a.org_id"),
+        unreachable = unreachable_speaker_sql("o"),
     )))
-    .bind(connector)
     .bind(integration)
     .bind(NOT_SERVED)
     .fetch_all(conn)
@@ -167,7 +183,9 @@ pub async fn drop_unserved(
 /// lapsed. A non-null `lease_until` on the old row (lapsed claim, possibly already reset to
 /// `pending` by the sweeper) marks `was_leased`. `presence.deprovision` ops are limited by
 /// `deprovision_window_secs` from their creation instead of `max_attempts`; their internal
-/// payload keys are stripped from `payload` and returned separately.
+/// payload keys are stripped from `payload` and returned separately. A due op whose speaking
+/// agent is gone or not served is settled instead of claimed, in this one statement, and comes
+/// back marked [`Claimed::not_served`].
 pub async fn claim<'e, E: PgExecutor<'e>>(
     exec: E,
     connector_id: &str,
@@ -177,9 +195,10 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
     max_attempts: i32,
     deprovision_window_secs: f64,
 ) -> Result<Vec<Claimed>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH c AS (
-             SELECT o.id, (o.lease_until IS NOT NULL) AS was_leased
+             SELECT o.id, (o.lease_until IS NOT NULL) AS was_leased,
+                    {unreachable} AS not_served
                FROM channel_ops o
               WHERE o.connector_id = $1
                 AND (CASE WHEN o.kind = 'presence.deprovision'
@@ -201,10 +220,19 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
               ORDER BY o.not_before, o.id LIMIT $3
                 FOR UPDATE OF o SKIP LOCKED)
          UPDATE channel_ops o
-            SET status='claimed', lease_until = now() + make_interval(secs => $4),
-                claimed_by_replica = $2, attempts = o.attempts + 1, updated_at = now()
+            SET status = CASE WHEN c.not_served THEN 'dropped' ELSE 'claimed' END,
+                lease_until = CASE WHEN c.not_served THEN NULL
+                                   ELSE now() + make_interval(secs => $4) END,
+                claimed_by_replica = CASE WHEN c.not_served THEN o.claimed_by_replica
+                                          ELSE $2 END,
+                attempts = o.attempts + CASE WHEN c.not_served THEN 0 ELSE 1 END,
+                error_code = CASE WHEN c.not_served THEN $7 ELSE o.error_code END,
+                result = CASE WHEN c.not_served THEN {NOT_SERVED_RESULT} ELSE o.result END,
+                completed_at = CASE WHEN c.not_served THEN now() ELSE o.completed_at END,
+                updated_at = now()
            FROM c WHERE o.id = c.id
        RETURNING o.id, o.kind, o.integration_id, o.presence_id, o.attempts, c.was_leased,
+                 c.not_served,
                  CASE WHEN o.kind = 'presence.deprovision'
                       THEN o.payload - 'credentials_ref' - 'org_id'
                       WHEN jsonb_typeof(o.payload) = 'object'
@@ -223,13 +251,15 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
                  (o.payload->>'user_org_id')::uuid AS user_org_id,
                  o.payload->'sender'->>'user_token' AS user_token_id,
                  o.payload->'user_meta' AS user_meta",
-    )
+        unreachable = unreachable_speaker_sql("o"),
+    )))
     .bind(connector_id)
     .bind(replica)
     .bind(max)
     .bind(lease_secs)
     .bind(max_attempts)
     .bind(deprovision_window_secs)
+    .bind(NOT_SERVED)
     .fetch_all(exec)
     .await?)
 }

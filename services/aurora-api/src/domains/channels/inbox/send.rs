@@ -35,6 +35,7 @@ const CAPABILITY_NAMES: [&str; 15] = [
 
 /// An integration with the capabilities it effectively has: the connector manifest's, narrowed
 /// by what `credentials.validate` reported (`config._capabilities`).
+#[derive(Clone)]
 pub struct Ctx {
     pub integ: IntegrationRow,
     pub caps: CapabilitySet,

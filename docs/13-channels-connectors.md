@@ -1358,12 +1358,21 @@ field stays a required UUID, so existing connectors keep working) and `scope: "i
   The line is posted after the listen gate and before anyone is prompted to link, refused or recorded as a reach
   request; its limiter is the frozen line's, keyed apart from it.
 - **Nothing goes out either.** An operation that speaks for an agent (answers, files, the failure line, narration,
-  approval and reach cards and their edits, the working status and added reactions, tool posts, `send_as_me`) and is
-  not yet in a connector's hands when its agent's organization stops being served is settled `dropped` with
-  `error_code: "integration_not_served"`: when the switch or the served set changes, and again before every claim for
-  what was queued later. It is never left pending and never retried. Removals (a reaction, a status, a deleted
-  message) still go. Approvals stay pending and can be decided in the dashboard. The op payload marks the agent with
-  the internal key `speaks_for` (instance integrations only), which a claim never hands to the connector.
+  approval and reach cards and their edits, the receipt of a message — reaction, working status or placeholder —
+  tool posts, `send_as_me`) and is not yet in a connector's hands when its agent **is deleted** or its agent's
+  organization stops being served (deleting the organization or a workspace included) is settled `dropped` with
+  `error_code: "integration_not_served"`: in the transaction that switches off, changes the served set or deletes,
+  and, for what was queued later, by the claim itself, whose one statement settles instead of taking it. It is never
+  handed to a connector, never left pending and never retried. Removals (a reaction, a status, a deleted message)
+  still go. Approvals stay pending and can be decided in the dashboard. The op payload marks the agent with the
+  internal key `speaks_for` (instance integrations only), which a claim never hands to the connector.
+- **Who says the line.** "<Agent> can't answer here any more." is posted by the integration's **shared bot**: an
+  unserved agent's dedicated bot is no longer in the connector's config. With no shared bot (an issue tracker) nothing
+  is posted, and the inbox row's outcome says `{ "result": "not_served", "line": "no_shared_bot" }`.
+- **Clicks.** Every card click needs the integration to serve the subject's organization, the requester's own
+  buttons on a peer task's card (ask an approver, cancel the task) included.
+- **Deleting an organization** writes one `user_token.ungrant` for each grant on a token that outlives it; a token of
+  its own integrations has its `user_token.revoke` only.
 - **The notice to workspace owners.** `credential_dead` sends no such notice: it writes the audit row and refreshes
   the agent's home, and the "notice to affected agents' operators" of §4.2 is **still unbuilt** (not built here). When
   an organization stops being served (its switch goes off, or a change of the served set), each own-right owner of
@@ -1374,7 +1383,8 @@ field stays a required UUID, so existing connectors keep working) and `scope: "i
   `credential_target_forbidden` for a connection target) and `POST /v1/connector/presence-report` (404).
 - **Audit of a person's token** (§5.11): rows that name an agent (`user_token.grant|ungrant|send`) go to the agent's
   organization's log; the token's own rows go to the integration's log (the instance log for an instance one).
-- **Deleting an organization** also ends the grants its agents hold on tokens of instance integrations.
+- **Deleting an organization** also ends the grants its agents hold on tokens of instance integrations (audit rows:
+  above).
 
 ## 6. Invariants (enforced by the core)
 

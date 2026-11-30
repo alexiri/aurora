@@ -1390,10 +1390,413 @@ async fn reports_count_the_instance_integrations_that_serve() {
     };
     assert_eq!(ties(t.w.org).await, vec!["TIE".to_owned()]);
     assert_eq!(ties(t.b.org).await, Vec::<String>::new());
-    // Not served: not a tie while it cannot do anything.
+    let marked = |org: Uuid| {
+        let state = t.w.h.state.clone();
+        async move {
+            let report = aurora_api::access_report::run(&state).await.unwrap();
+            report
+                .orgs
+                .into_iter()
+                .filter(|o| o.org_id == org)
+                .flat_map(|o| o.channel_ties)
+                .map(|tie| serde_json::to_value(tie).unwrap().get("served").cloned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(marked(t.w.org).await, vec![None], "served: not marked");
+    // Switched off: the tie is still there (it comes back with the switch), marked.
     let (s, v) = switch(&t.w, &t.w.owner, t.w.org, t.id, false).await;
     assert_eq!(s, 200, "{v}");
+    assert_eq!(ties(t.w.org).await, vec!["TIE".to_owned()]);
+    assert_eq!(marked(t.w.org).await, vec![Some(json!(false))]);
+    let report = aurora_api::access_report::run(&t.w.h.state).await.unwrap();
+    let text = aurora_api::access_report::text(&report);
+    assert!(
+        text.contains("TIE") && text.contains("switched off"),
+        "{text}"
+    );
+    // No longer offered: not the organization's at all.
+    let (s, v) = serve_org_ids(&t.w, t.id, "selected", &[t.b.org]).await;
+    assert_eq!(s, 200, "{v}");
     assert_eq!(ties(t.w.org).await, Vec::<String>::new());
+}
+
+// ------------------------------------------------- the P6-ICH-2 review's findings
+
+/// B's agent with an answer and an approval card queued on the shared connection.
+async fn queued_for_b1(t: &T) {
+    t.attach_shared().await;
+    link(&t.w, t.id, t.b.owner_id, "UBO").await;
+    t.w.claim_now(&t.w.fake).await;
+    assert_eq!(t.dm("r1-a", "UBO", "go").await, "turn_created");
+    t.finish("answer-of-a-gone-agent").await;
+    t.approval(t.b1, t.b.org, t.b.ws).await;
+    fanout::run_once(&t.w.h.state).await.unwrap();
+    let queued = queued_speaking(t, t.b1).await;
+    assert!(
+        queued.iter().filter(|q| q.1 == "pending").count() >= 2,
+        "an answer and a card are queued: {queued:?}"
+    );
+}
+
+/// `(kind, status, error_code)` of the speaking ops marked with `agent` (removals aside). The
+/// receipts have their own test: a finished turn's pending one is cancelled by the mirror.
+async fn queued_speaking(t: &T, agent: Uuid) -> Vec<(String, String, Option<String>)> {
+    sqlx::query_as(
+        "SELECT kind, status, error_code FROM channel_ops
+          WHERE payload->>'speaks_for' = $1::text
+            AND kind IN ('message.post', 'message.update', 'reaction.add', 'status.set')
+            AND dedupe_key NOT LIKE 'placeholder:%' AND dedupe_key NOT LIKE 'receipt:%'
+          ORDER BY created_at, id",
+    )
+    .bind(agent)
+    .fetch_all(t.w.h.pool())
+    .await
+    .unwrap()
+}
+
+async fn assert_all_dropped(t: &T, agent: Uuid) {
+    let rows = queued_speaking(t, agent).await;
+    assert!(rows.len() >= 2, "{rows:?}");
+    for (kind, status, error) in rows {
+        assert_eq!(
+            (status.as_str(), error.as_deref()),
+            ("dropped", Some("integration_not_served")),
+            "{kind}"
+        );
+    }
+}
+
+async fn delete_ok(t: &T, who: &str, path: &str, body: Option<Value>) {
+    let (s, v) = t.w.call(who, Method::DELETE, path, body).await;
+    assert!(s == 204 || s == 200, "{path}: {s} {v}");
+}
+
+async fn org_slug(t: &T, org: Uuid) -> String {
+    sqlx::query_scalar("SELECT slug FROM organizations WHERE id=$1")
+        .bind(org)
+        .fetch_one(t.w.h.pool())
+        .await
+        .unwrap()
+}
+
+/// R1: deleting the agent settles what it had queued, in the delete itself.
+#[tokio::test]
+async fn deleting_an_agent_drops_what_it_had_queued_on_a_shared_connection() {
+    let t = two_orgs().await;
+    queued_for_b1(&t).await;
+    delete_ok(&t, &t.b.owner, &format!("/v1/agents/{}", t.b1), None).await;
+    assert_all_dropped(&t, t.b1).await;
+    let sent = serde_json::to_string(&t.w.claim_now(&t.w.fake).await).unwrap();
+    names_nothing_of(&sent, &["answer-of-a-gone-agent", "Approval needed"]);
+}
+
+/// R1: and so does deleting its organization, which the instance integration outlives.
+#[tokio::test]
+async fn deleting_an_organization_drops_what_its_agents_had_queued_on_a_shared_connection() {
+    let t = two_orgs().await;
+    queued_for_b1(&t).await;
+    let slug = org_slug(&t, t.b.org).await;
+    delete_ok(
+        &t,
+        &t.b.owner,
+        &format!("/v1/orgs/{}", t.b.org),
+        Some(json!({"confirm": slug})),
+    )
+    .await;
+    assert_all_dropped(&t, t.b1).await;
+    let sent = serde_json::to_string(&t.w.claim_now(&t.w.fake).await).unwrap();
+    names_nothing_of(&sent, &["answer-of-a-gone-agent", "Approval needed"]);
+}
+
+/// R1, R4: the claim itself never hands out an op whose agent is gone, however it went.
+#[tokio::test]
+async fn a_claim_never_hands_out_an_op_of_an_agent_that_is_gone_or_unserved() {
+    let t = two_orgs().await;
+    queued_for_b1(&t).await;
+    // Gone without any of the platform's own delete paths.
+    sqlx::query("DELETE FROM agents WHERE id = $1")
+        .bind(t.b1)
+        .execute(t.w.h.pool())
+        .await
+        .unwrap();
+    let sent = serde_json::to_string(&t.w.claim_now(&t.w.fake).await).unwrap();
+    names_nothing_of(&sent, &["answer-of-a-gone-agent", "Approval needed"]);
+    assert_all_dropped(&t, t.b1).await;
+
+    // And switched off without the switch's own pass.
+    let t = two_orgs().await;
+    queued_for_b1(&t).await;
+    sqlx::query(
+        "INSERT INTO channel_integration_orgs (integration_id, org_id, switched_off) VALUES ($1,$2,true)",
+    )
+    .bind(t.id)
+    .bind(t.b.org)
+    .execute(t.w.h.pool())
+    .await
+    .unwrap();
+    let sent = serde_json::to_string(&t.w.claim_now(&t.w.fake).await).unwrap();
+    names_nothing_of(&sent, &["answer-of-a-gone-agent", "Approval needed"]);
+    assert_all_dropped(&t, t.b1).await;
+}
+
+/// R2: the receipt and the working status of an admitted message speak for the agent too.
+#[tokio::test]
+async fn a_receipt_not_yet_delivered_is_dropped_when_the_organization_stops_being_served() {
+    let t = two_orgs().await;
+    t.attach_shared().await;
+    link(&t.w, t.id, t.b.owner_id, "UBO").await;
+    for (n, caps, kind) in [
+        ("rx", json!({"reactions": true}), "reaction.add"),
+        (
+            "st",
+            json!({"reactions": false, "native_status": true}),
+            "status.set",
+        ),
+        (
+            "ph",
+            json!({"reactions": false, "native_status": false}),
+            "message.post",
+        ),
+    ] {
+        sqlx::query(
+            "UPDATE connectors SET manifest = jsonb_set(manifest, '{capabilities}',
+                 manifest->'capabilities' || $1) WHERE id = 'fake'",
+        )
+        .bind(&caps)
+        .execute(t.w.h.pool())
+        .await
+        .unwrap();
+        t.w.claim_now(&t.w.fake).await;
+        let mut message = dm_event("UBO", n, "B1");
+        message["space"]["ref"] = json!(format!("D-{n}"));
+        t.send(n, "message.posted", message).await;
+        assert_eq!(t.result(n).await, "turn_created", "{n}");
+        let key = format!("receipt:{n}");
+        let key = if kind == "message.post" {
+            format!("placeholder:{n}")
+        } else {
+            key
+        };
+        t.switch_b(false).await;
+        let row: (String, String, Option<String>) = sqlx::query_as(
+            "SELECT kind, status, error_code FROM channel_ops WHERE dedupe_key = $1",
+        )
+        .bind(&key)
+        .fetch_one(t.w.h.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                kind.to_owned(),
+                "dropped".to_owned(),
+                Some("integration_not_served".to_owned())
+            ),
+            "{n}"
+        );
+        t.switch_b(true).await;
+        sqlx::query("UPDATE turns SET status='done' WHERE role='turn'")
+            .execute(t.w.h.pool())
+            .await
+            .unwrap();
+    }
+}
+
+/// A pending approval of B's `b1` raised in a peer task that B's owner asked `b2` for.
+async fn peer_approval_of_b(t: &T) -> Uuid {
+    t.attach_shared().await;
+    link(&t.w, t.id, t.b.owner_id, "UBO").await;
+    let b2 = t.w.h.hosted_agent(t.b.org, t.b.ws, "b2").await;
+    let pool = t.w.h.pool();
+    let task = Uuid::now_v7();
+    let origin = Uuid::now_v7();
+    for (id, agent, kind) in [(origin, b2, "api"), (task, t.b1, "peer")] {
+        sqlx::query(
+            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
+             VALUES ($1,$2,$3,$4,$1::text, now())",
+        )
+        .bind(id)
+        .bind(agent)
+        .bind(t.b.ws)
+        .bind(kind)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let (a, b) = if t.b1 < b2 { (t.b1, b2) } else { (b2, t.b1) };
+    let peer_link = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO agent_links (id, agent_a_id, agent_b_id, policy_a, policy_b)
+         VALUES ($1,$2,$3,'allow','allow')",
+    )
+    .bind(peer_link)
+    .bind(a)
+    .bind(b)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO peer_tasks (id, link_id, from_agent_id, to_agent_id, requester_user_id,
+            origin_conversation_id, task_conversation_id, status, message_budget, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'open',20, now() + interval '1 day')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(peer_link)
+    .bind(b2)
+    .bind(t.b1)
+    .bind(t.b.owner_id)
+    .bind(origin)
+    .bind(task)
+    .execute(pool)
+    .await
+    .unwrap();
+    let gw = Uuid::now_v7();
+    sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
+        .bind(gw).execute(pool).await.unwrap();
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id,
+            method, host, path, summary, status, deadline)
+         VALUES ($1,$2,$3,$4,$5,$6,'POST','api.example.com','/x',
+            '{\"title\":\"Push\",\"fields\":[],\"source\":\"generic\"}',
+            'pending', now() + interval '5 minutes')",
+    )
+    .bind(id).bind(t.b.org).bind(t.b.ws).bind(t.b1).bind(task).bind(gw)
+    .execute(pool).await.unwrap();
+    id
+}
+
+/// R3 (SEC-183 (2)): the requester's two buttons on a peer card need a served organization too.
+#[tokio::test]
+async fn ask_an_approver_and_cancel_the_task_need_a_served_organization() {
+    let t = two_orgs().await;
+    let approval = peer_approval_of_b(&t).await;
+    t.switch_b(false).await;
+    for (event, action) in [
+        ("pa", ActionKind::PeerTaskAskApprover),
+        ("pc", ActionKind::PeerTaskCancel),
+    ] {
+        let before = t.posts().await.len();
+        let out = t.click(event, approval, action, "UBO").await;
+        assert_eq!(out["result"], "refused", "{event}: {out}");
+        assert_eq!(out["reason"], "forbidden", "{event}: {out}");
+        assert_eq!(
+            t.texts_after(before).await,
+            vec!["You do not have access to do that.".to_owned()],
+            "{event}"
+        );
+    }
+    assert_eq!(t.approval_status(approval).await, "pending");
+    assert_eq!(
+        t.w.count("SELECT count(*) FROM peer_tasks WHERE status = 'open'")
+            .await,
+        1
+    );
+    assert_eq!(
+        t.w.count("SELECT count(*) FROM action_token_uses").await,
+        0,
+        "the buttons stay usable"
+    );
+    // Served again, they work.
+    t.switch_b(true).await;
+    let out = t
+        .click("pa2", approval, ActionKind::PeerTaskAskApprover, "UBO")
+        .await;
+    assert_eq!(out["result"], "done", "{out}");
+    let out = t
+        .click("pc2", approval, ActionKind::PeerTaskCancel, "UBO")
+        .await;
+    assert_eq!(out["result"], "done", "{out}");
+}
+
+/// R5: an unserved dedicated bot is no longer the connector's, so its line goes out through the
+/// shared bot; with no shared bot there is nobody to say it, and the outcome records that.
+#[tokio::test]
+async fn the_line_of_an_unserved_dedicated_bot_needs_the_shared_bot() {
+    let t = two_orgs().await;
+    t.attach_shared().await;
+    let b2 = t.w.h.hosted_agent(t.b.org, t.b.ws, "b2").await;
+    let pb2 = presence(&t.w, b2, t.b.org, t.id, "dedicated").await;
+    link(&t.w, t.id, t.b.owner_id, "UBO").await;
+    sqlx::query("UPDATE channel_integrations SET shared_bot = NULL WHERE id = $1")
+        .bind(t.id)
+        .execute(t.w.h.pool())
+        .await
+        .unwrap();
+    t.switch_b(false).await;
+    let before = t.posts().await.len();
+    t.send(
+        "nb",
+        "message.posted",
+        dm_event("UBO", "x", &format!("BOT-{pb2}")),
+    )
+    .await;
+    assert_eq!(
+        t.outcome("nb").await,
+        json!({"result": "not_served", "line": "no_shared_bot"})
+    );
+    assert_eq!(t.texts_after(before).await, Vec::<String>::new());
+    assert!(t.turn_agents().await.is_empty());
+}
+
+/// R7: deleting an organization writes each ended grant once.
+#[tokio::test]
+async fn deleting_an_organization_writes_each_ended_grant_once() {
+    let t = two_orgs().await;
+    let own = Uuid::now_v7();
+    sqlx::query("INSERT INTO channel_integrations (id, org_id, connector_id, tenant_ref, tenant_label, config, credentials_ref, status) VALUES ($1,$2,'fake','B-own','B own','{}','x','active')")
+        .bind(own).bind(t.b.org).execute(t.w.h.pool()).await.unwrap();
+    let (on_own, on_instance) = (Uuid::now_v7(), Uuid::now_v7());
+    user_token(&t.w, on_own, t.b.owner_id, own, "U-OWN", Some(t.b.org)).await;
+    user_token(&t.w, on_instance, t.b.owner_id, t.id, "U-INS", None).await;
+    for token in [on_own, on_instance] {
+        sqlx::query("INSERT INTO user_token_agents (user_token_id, agent_id) VALUES ($1,$2)")
+            .bind(token)
+            .bind(t.b1)
+            .execute(t.w.h.pool())
+            .await
+            .unwrap();
+    }
+    let slug = org_slug(&t, t.b.org).await;
+    delete_ok(
+        &t,
+        &t.b.owner,
+        &format!("/v1/orgs/{}", t.b.org),
+        Some(json!({"confirm": slug})),
+    )
+    .await;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT action, target_id FROM audit_log
+          WHERE action IN ('user_token.revoke', 'user_token.ungrant') ORDER BY action",
+    )
+    .fetch_all(t.w.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("user_token.revoke".to_owned(), on_own.to_string()),
+            ("user_token.ungrant".to_owned(), on_instance.to_string()),
+        ]
+    );
+}
+
+/// An organization admin's implicit owner role binds nobody's agent (D-473, D-477).
+#[tokio::test]
+async fn an_organization_admins_implicit_role_cannot_bind_its_agent() {
+    let t = two_orgs().await;
+    t.attach_shared().await;
+    let admin = t.w.h.user("badmin@x.io", false).await;
+    t.w.h.member(t.b.org, admin, "owner", "active").await;
+    link(&t.w, t.id, admin, "UBADM").await;
+    assert_eq!(
+        t.command("ia", "UBADM", "SPI", "bind", "b1").await,
+        "bind_not_found"
+    );
+    assert_eq!(t.w.count("SELECT count(*) FROM space_bindings").await, 0);
+    t.w.h.bind_ws(t.b.ws, admin, "owner").await;
+    assert_eq!(t.command("ib", "UBADM", "SPI", "bind", "b1").await, "bound");
 }
 
 // ------------------------------------------------- the P6-ICH-1 review's findings
@@ -1539,6 +1942,9 @@ async fn a_pending_or_suspended_members_link_is_not_listed_to_the_organization()
     let sus = t.w.h.user("sus@x.io", false).await;
     t.w.h.member(t.b.org, sus, "member", "suspended").await;
     link(&t.w, t.id, sus, "USUS").await;
+    let pending = t.w.h.user("pending@x.io", false).await;
+    t.w.h.member(t.b.org, pending, "member", "pending").await;
+    link(&t.w, t.id, pending, "UPEND").await;
     let (s, v) =
         t.w.call(
             &t.b.owner,
@@ -1590,6 +1996,7 @@ async fn every_inbound_event_kind_follows_served() {
         t.switch_b(served).await;
         let turns = t.turn_agents().await.len();
 
+        t.w.claim_now(&t.w.fake).await;
         t.send(
             &format!("{round}-msg"),
             "message.posted",
@@ -1598,6 +2005,16 @@ async fn every_inbound_event_kind_follows_served() {
         .await;
         let got = t.result(&format!("{round}-msg")).await;
         assert_eq!(got, if served { "turn_created" } else { "not_served" });
+        if !served {
+            // The line reaches the connector, through the shared bot: the unserved dedicated
+            // bot is no longer in its config.
+            let claimed = t.w.claim_now(&t.w.fake).await;
+            let line = claimed
+                .iter()
+                .find(|op| op.to_string().contains("b2 can't answer here any more."))
+                .unwrap_or_else(|| panic!("the line is not delivered: {claimed:?}"));
+            assert_eq!(line["payload"]["sender"], "shared", "{line}");
+        }
 
         t.send(&format!("{round}-tag"), "item.addressed", tagged(round))
             .await;

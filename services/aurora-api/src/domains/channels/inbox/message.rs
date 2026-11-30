@@ -167,6 +167,11 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .await
         .retry()?
     {
+        // The resolved agent's own bot, if it has one, is not in the connector's config any
+        // more: the shared bot says the line. With none there is nobody to say it.
+        if ctx.shared_ref().is_none() {
+            return Ok(json!({"result": "not_served", "line": "no_shared_bot"}));
+        }
         if !crate::domains::freeze::service::should_reply(
             SilentLine::NotServed,
             iid,
@@ -181,7 +186,7 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
             &mut conn,
             &ctx,
             send::Post {
-                sender: routed.sender.clone(),
+                sender: Sender::shared(),
                 target: send::space_target(
                     &m.space.reference,
                     ctx.thread_of(m.thread_ref.as_deref().unwrap_or("")),
@@ -482,8 +487,10 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
 
     // 11. Receipt.
     let door = door_of(link.id, &m, tag.as_ref());
+    // The receipt and the working status speak for the agent: not delivered once it cannot be
+    // reached (13 §5.14 *Not served*).
     receipt(
-        &ctx,
+        &ctx.clone().speaking_for(agent.id),
         &mut conn,
         &routed.sender,
         &m,
