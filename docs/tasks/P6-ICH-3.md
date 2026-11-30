@@ -103,11 +103,22 @@ absent. Nothing was copied.
 f30a83bb): the admin 409's `integration_id` and `tenant_label`, `UserLink.orgs`, and
 `AvailableInstanceIntegration.org_ids`.
 
-**Waiting on P6-ICH-2.** `Presence.served`, `DmDefaultOption.org_id` / `org_name` and the nullable top-level `org_id`
-of the DM-default options are typed by hand in `lib/api/channels.ts` (the coordinator sent their shape). When
-P6-ICH-2 is merged and `schema.d.ts` regenerated, drop those three type additions. Until its API is there, no
-presence reads paused, no choice names its organization, and the link page and the DM-default select get 422
-`integration_not_served` for an instance integration.
+**Follow-up: P6-ICH-2 merged** (`244d8b80`, merge commit, no conflicts; its `schema.d.ts` taken as it is). The
+hand-typed C-1222 fields are gone: `Presence.served`, `DmDefaultOption.org_id` / `org_name` (both required) and the
+nullable top-level `org_id` come from the generated schema, and the label helpers no longer allow them to be missing.
+`PresenceOption.scope` is new; no screen needs it (attach lists every option by its label). Checked against C-1222
+and `13 §5.14` "As built": one case had no wording, the DM-default options' 403 `not_org_member` on an instance
+integration that serves none of the person's organizations (the Account page asked for a reload; it now says so, and
+a test failed first). Nothing on the dashboard depends on the other as-built points. The organization row's **User
+links** button is now **Linked people** (test first); an organization's own connections keep **User links**. Test
+fixtures of presences, presence options and DM choices gained `served`, `scope`, `org_id` and `org_name`.
+
+Follow-up gates: `test.sh p6-ich-3 web vitest` on 42 files (the list below plus every user of
+`tests/support/tracker.ts` and `narration-switch`): 630 passed. Playwright `--project=mocked`:
+`instance-integrations`, `fix-127-mattermost`, `tracker-pings`, `fix-220-link-agent`, `admin-attention`,
+`send-as-me`, `ia-navigation`, `agent-tabs`: 177 passed; the five route and axe specs with the same `--grep`: 77
+passed. `pnpm typecheck` clean, `pnpm lint` 0 errors (the same 7 warnings), `run-all.sh` passed. The `org-row` and
+`org-switch-confirm` screenshots were taken again.
 
 **Tests.** New: `web/tests/instance-integrations.test.tsx` (26) and `web/e2e/instance-integrations.spec.ts` (14: seven
 journeys in both themes at 390 px, each with no horizontal scroll, axe clean, and the connect, page, organization and

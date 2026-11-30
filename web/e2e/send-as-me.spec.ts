@@ -43,7 +43,7 @@ async function mockSend(page: Page, over: { tokens?: unknown[]; sends?: unknown[
     reply(route, {
       org_id: "00000000-0000-4000-8000-0000000000aa",
       shared_bot: { handle: "daneel", display_name: "Daneel" },
-      items: [{ agent_id: "00000000-0000-4000-8000-0000000000c1", name: "Daneel", handle: "daneel", workspace_id: "00000000-0000-4000-8000-0000000000f1", workspace_name: "Main", attached: true }],
+      items: [{ agent_id: "00000000-0000-4000-8000-0000000000c1", name: "Daneel", handle: "daneel", org_id: "00000000-0000-4000-8000-000000000001", org_name: "Acme",workspace_id: "00000000-0000-4000-8000-0000000000f1", workspace_name: "Main", attached: true }],
     }));
   await page.route("**/v1/me/user-tokens", (route) => reply(route, { tokens: over.tokens ?? TOKENS }));
   await page.route("**/v1/me/user-token-approvals**", (route) => reply(route, { items: over.sends ?? [SEND] }));

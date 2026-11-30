@@ -42,11 +42,11 @@ const integ = {
 };
 const presence = {
   id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: "@daneel on chat.example.com",
-  mode: "shared", handle: "@daneel", status: "active", created_at: T,
+  mode: "shared", handle: "@daneel", status: "active", served: true, created_at: T,
 };
 const option = {
   integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "@daneel on chat.example.com",
-  modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false,
+  modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: false, scope: "org",
 };
 const spaces = {
   items: [

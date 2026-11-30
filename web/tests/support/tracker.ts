@@ -113,6 +113,7 @@ export const workspace = { id: "w1", org_id: "o1", slug: "ops", name: "Operation
 
 export const gitlabOption = (over: Record<string, unknown> = {}) => ({
   integration_id: "i1",
+  scope: "org",
   connector_id: "gitlab",
   connector_name: "GitLab",
   tenant_label: "gitlab.example.org",
@@ -145,6 +146,7 @@ export const trackerPresence = (over: Record<string, unknown> = {}) => ({
   status: "active",
   status_reason: null,
   poll: "normal",
+  served: true,
   setup: null,
   connection: { id: "c1", label: "Night Manager", scope: "workspace" },
   created_at: T,

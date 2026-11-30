@@ -34,7 +34,7 @@ function Row({ label, platform, chip, children }: { label: string; platform: str
 /**
  * (P6-ICH-3, `14 §15`, C-1217, C-1220) What an organization's owners and admins see of a connection offered to their
  * organization: their agents on it, the **Use in <Org>** switch (switching off asks first, with this organization's
- * counts) and their own members' links, read-only.
+ * counts) and **Linked people**: their own members' links, read-only.
  */
 export function InstanceOrgRow({
   orgId,
@@ -73,7 +73,7 @@ export function InstanceOrgRow({
         />
       </div>
       <Button variant="outline" size="sm" aria-expanded={links} onClick={() => setLinks((v) => !v)}>
-        {links ? "Hide user links" : "User links"}
+        {links ? "Hide linked people" : "Linked people"}
       </Button>
       <MutationError error={use.error} />
       {links ? <UserLinks integration={integration} readOnly /> : null}

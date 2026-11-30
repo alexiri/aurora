@@ -396,8 +396,11 @@ describe("Organization: a platform connected by the instance admins", () => {
     });
     wrap(<ChannelsView orgId="o1" />);
     const row = await screen.findByTestId("org-instance-row");
-    fireEvent.click(within(row).getByRole("button", { name: "User links" }));
+    expect(within(row).queryByRole("button", { name: /user links/i })).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Linked people" }));
     expect(await within(row).findByText("Marie Curie")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Hide linked people" })).toBeInTheDocument();
+    expect(within(row).getByRole("list", { name: `Linked people on ${LABEL}` })).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: /Unlink/ })).not.toBeInTheDocument();
     const use = within(row).getByRole("switch", { name: "Use in Acme" });
     expect(use).not.toBeChecked();
@@ -521,6 +524,40 @@ describe("Choices that span organizations", () => {
   });
 });
 
+describe("A person none of whose organizations uses the platform (C-1222 as built: 403 not_org_member)", () => {
+  const refused = () =>
+    json(403, { error: { code: "not_org_member", message: "You are not a member of an organization that uses this platform." } });
+
+  it("says so under the linked account instead of asking for a reload", async () => {
+    recordingFetch({
+      "GET /v1/me": () => json(200, { ...me, memberships: [] }),
+      "GET /v1/me/chat-platforms": () => json(200, { platforms: [] }),
+      "GET /v1/me/channel-links": () =>
+        json(200, { items: [{ id: "l1", integration_id: "i1", connector_id: "mattermost", tenant_label: LABEL, platform_user_ref: "u-77", method: "sign_in_link", created_at: T }] }),
+      "GET /v1/me/dm-defaults": () => json(200, { items: [] }),
+      "GET /v1/me/dm-default-options": refused,
+      "GET /v1/me/user-tokens": () => json(200, { items: [] }),
+    });
+    wrap(<AccountChannelsView />);
+    expect(await screen.findByText(`None of your organizations uses ${LABEL} at the moment.`)).toBeInTheDocument();
+    expect(screen.queryByText(/The agents could not be loaded/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Unlink ${LABEL}` })).toBeInTheDocument();
+    noForbiddenWords();
+  });
+
+  it("shows the server's sentence on the sign-in link page", async () => {
+    search = "token=aui_secret";
+    recordingFetch({
+      "GET /v1/me": () => json(200, { ...me, memberships: [] }),
+      "GET /v1/channel-links/preview": refused,
+    });
+    wrap(<LinkConfirmView />);
+    expect(await screen.findByText("You are not a member of an organization that uses this platform.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm link" })).not.toBeInTheDocument();
+    noForbiddenWords();
+  });
+});
+
 describe("The sign-in link page without an agent", () => {
   it("links to the person's own workspaces in general when the platform belongs to no one organization", async () => {
     search = "token=aui_secret";
@@ -545,7 +582,7 @@ describe("A presence that is not served", () => {
       "GET /v1/orgs/o1": () => json(200, org),
       "GET /v1/orgs/o1/channel-integrations": () => json(200, { items: [], next_cursor: null }),
       "GET /v1/agents/a1/presences": () => json(200, { items: presences }),
-      "GET /v1/agents/a1/presence-options": () => json(200, { items: [{ integration_id: "i1", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL, modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }] }),
+      "GET /v1/agents/a1/presence-options": () => json(200, { items: [{ integration_id: "i1", scope: "instance", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL, modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }] }),
       "GET /v1/agents/a1/space-bindings": () => json(200, { items: [] }),
       "GET /v1/agents/a1/reach": () => json(200, { items: [], next_cursor: null }),
       "GET /v1/connections/c1": () => err(404, "not_found"),
@@ -575,8 +612,8 @@ describe("A presence that is not served", () => {
     expect(within(row).getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
   });
 
-  it("shows nothing for a presence that is served or says nothing about it", async () => {
-    agentPage([presence]);
+  it("shows nothing for a presence that is served", async () => {
+    agentPage([{ ...presence, served: true }]);
     wrap(<AgentChannelsTab agentId="a1" orgId="o1" canOwn />);
     expect(await screen.findByRole("button", { name: "Re-attach" })).toBeInTheDocument();
     expect(screen.queryByTestId("presence-not-served")).not.toBeInTheDocument();

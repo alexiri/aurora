@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import type { Presence } from "@/lib/api/channels";
 import { useOrg } from "@/lib/api/queries";
 
-/** The agent's organization doesn't use the platform at the moment (`13 §5.14`); `served` absent means it does. */
+/** The agent's organization doesn't use the platform at the moment (`13 §5.14`, C-1215). */
 export const isPaused = (p: Pick<Presence, "served">): boolean => p.served === false;
 
 /** (P6-ICH-3, `14 §15`) The badge and sentence of a presence that is not served: "Paused for <Org>". No Re-attach. */

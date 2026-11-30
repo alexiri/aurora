@@ -119,7 +119,7 @@ async function mock(page: Page, opts: Options) {
     }
     if (p === `/v1/agents/${agent.id}/presences`) return json({ items: [presence] });
     if (p === `/v1/agents/${agent.id}/presence-options`) {
-      return json({ items: [{ integration_id: id(901), connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL, modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }] });
+      return json({ items: [{ integration_id: id(901), scope: "instance", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL, modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true }] });
     }
     if (p === `/v1/agents/${agent.id}/space-bindings`) return json({ items: [] });
     if (p === `/v1/agents/${agent.id}/reach`) return json({ items: [], next_cursor: null });

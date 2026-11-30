@@ -4222,13 +4222,17 @@ use it (`13 §5.14`). Vocabulary: "connected for every organization" / "for sele
   is counted too. **Delete** types the label ("chat platform" or "server" name) and its button is **Delete for every
   organization**. **Linked people** shows "—" for a person who is in no served organization.
 - **The organization's row** says how many of its agents are on it ("4 agents of Acme are on it."; the API gives a
-  count, not the agents). It has a read-only **User links** button (its own members, C-1218). The platform's tile
+  count, not the agents). It has a read-only **Linked people** button (its own active members' links, C-1218; an
+  organization's own connections keep **User links**). The platform's tile
   reads "Connected for every organization by your instance admins" while one of that platform is offered to the
   organization (switched off too). **Members** see a row (label, platform, "Connected by your instance admins", no
   status) only for connections served to this organization (`org_ids` of connector availability), so not for one the
   organization switched off.
 - **Not served** also applies to the agent's Automations list (the chat's row reads paused, with the badge). A paused
   tracker row hides its state line, the tag line, **Replace token** and **Projects…**; **Disconnect** stays.
+- **Account › Chat platforms**: when the connection serves none of the person's organizations (403 `not_org_member`
+  from the direct-message options, C-1222 as built), the linked account reads "None of your organizations uses <Label>
+  at the moment." in place of the choice; **Unlink** stays. The link page shows the server's own sentence.
 
 ### Rules for every screen in this section
 

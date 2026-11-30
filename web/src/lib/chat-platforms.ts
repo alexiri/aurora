@@ -49,14 +49,13 @@ export const connectedByInstanceText = (label: string, offered: boolean): string
     : `${label} is already connected for some organizations; ask your instance admins.`;
 
 /** Whether choices of agents span more than one organization, so each has to name its own (C-1222). */
-export const spansOrganizations = (choices: { org_id?: string; org_name?: string }[]): boolean =>
-  new Set(choices.map((c) => c.org_id ?? c.org_name).filter(Boolean)).size > 1;
+export const spansOrganizations = (choices: { org_id: string }[]): boolean => new Set(choices.map((c) => c.org_id)).size > 1;
 
 /** "Daneel (@daneel) · Operations", with " · Acme" when the choices span organizations. */
 export const agentChoiceLabel = (
-  a: { name: string; handle: string; workspace_name: string; org_name?: string },
+  a: { name: string; handle: string; workspace_name: string; org_name: string },
   spans: boolean,
-): string => `${a.name} (@${a.handle}) · ${a.workspace_name}${spans && a.org_name ? ` · ${a.org_name}` : ""}`;
+): string => `${a.name} (@${a.handle}) · ${a.workspace_name}${spans ? ` · ${a.org_name}` : ""}`;
 
 /**
  * (P5-REFINE-18 #7, admin-6) Chat platforms the product names but has no connector type for yet. The list on

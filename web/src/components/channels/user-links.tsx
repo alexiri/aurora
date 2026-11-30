@@ -19,10 +19,11 @@ export function UserLinks({ integration, readOnly = false }: { integration: Chan
   const del = useDeleteUserLink(integration.id);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
-  if (q.data.items.length === 0) return <p className="text-sm text-muted">No linked users yet.</p>;
+  if (q.data.items.length === 0) return <p className="text-sm text-muted">{readOnly ? "Nobody is linked yet." : "No linked users yet."}</p>;
+  const name = readOnly ? `Linked people on ${integration.tenant_label}` : `User links for ${integration.tenant_label}`;
   return (
     <div className="space-y-2">
-      <ItemList aria-label={`User links for ${integration.tenant_label}`} className="shadow-none">
+      <ItemList aria-label={name} className="shadow-none">
         {q.data.items.map((l) => (
           <ListRow
             key={l.id}

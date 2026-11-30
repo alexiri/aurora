@@ -14,13 +14,9 @@ export type ChannelIntegration = S["ChannelIntegration"];
 /** (C-1216) An integration as an instance admin lists it: with its organization and what each organization has on it. */
 export type AdminChannelIntegration = S["AdminChannelIntegration"];
 export type ServesMode = S["ServesMode"];
-// C-1222 comes with P6-ICH-2: `served`, `org_id` / `org_name` and the nullable top-level `org_id` are typed here until
-// the generated schema has them.
-/** `served: false` while the agent's organization doesn't use the integration (`13 §5.14`). */
-export type Presence = S["Presence"] & { served?: boolean };
-export type DmDefaultOption = S["DmDefaultOption"] & { org_id?: string; org_name?: string };
-/** `org_id` is null for an instance integration. */
-export type DmDefaultOptions = Omit<S["DmDefaultOptions"], "org_id" | "items"> & { org_id: string | null; items: DmDefaultOption[] };
+/** `served` is false while the agent's organization doesn't use the integration (`13 §5.14`). */
+export type Presence = S["Presence"];
+export type DmDefaultOption = S["DmDefaultOption"];
 /** The admin 409 `tenant_already_bound`, and the organization's own (C-1216). */
 export interface AlreadyBound {
   bound_scope?: S["ChannelScope"];
@@ -194,7 +190,7 @@ export function usePresences(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.presences(agent),
     enabled,
-    queryFn: async (): Promise<{ items: Presence[] }> => unwrap(api.GET("/v1/agents/{agent}/presences", { params: { path: { agent } } })),
+    queryFn: () => unwrap(api.GET("/v1/agents/{agent}/presences", { params: { path: { agent } } })),
     retry: retryUnlessClientError,
   });
 }
@@ -399,7 +395,7 @@ export function useConfirmChannelLink() {
 export function useDmDefaultOptions(integrationId: string | undefined, enabled = true) {
   return useQuery({
     queryKey: channelKeys.dmDefaultOptions(integrationId ?? ""),
-    queryFn: async (): Promise<DmDefaultOptions> =>
+    queryFn: () =>
       unwrap(api.GET("/v1/me/dm-default-options", { params: { query: { integration_id: integrationId! } } })),
     enabled: enabled && !!integrationId,
     retry: false,
