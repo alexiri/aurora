@@ -1,0 +1,47 @@
+{
+  "$defs": {
+    "Space": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SpaceKind"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "member_count": {
+          "description": "(phase 6, C-1226) The platform's own count of the space's members. Absent when the\nconnector does not know it: on a chat platform the core then treats the space as closed\n(`13 §5.15`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "SpaceKind": {
+      "maxLength": 64,
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "space": {
+      "$ref": "#/$defs/Space"
+    }
+  },
+  "required": [
+    "space"
+  ],
+  "title": "SpaceInfoResult",
+  "type": "object"
+}

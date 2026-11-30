@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aurora_channels::Card;
+use aurora_protocol::connector::{Space, SpaceKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +32,37 @@ pub struct FakeSpace {
     pub label: String,
     #[serde(default)]
     pub members: BTreeSet<String>,
+    /// (C-1226) The count the platform reports, whatever `members` holds; unset =
+    /// [`DEFAULT_MEMBER_COUNT`] (`POST /fake/spaces`).
+    #[serde(default)]
+    pub member_count: Option<u32>,
+    /// (C-1226) Report no count at all (a platform that cannot be asked).
+    #[serde(default)]
+    pub omit_member_count: bool,
+}
+
+/// The member count of a space nobody configured one for.
+pub const DEFAULT_MEMBER_COUNT: u32 = 3;
+
+impl FakeSpace {
+    /// The count this space reports: none for a direct message (as a real platform) or when
+    /// switched off.
+    #[must_use]
+    pub fn reported_member_count(&self) -> Option<u32> {
+        (self.kind != "dm" && !self.omit_member_count)
+            .then(|| self.member_count.unwrap_or(DEFAULT_MEMBER_COUNT))
+    }
+
+    /// The space as events, `spaces.list` and `space.info` carry it.
+    #[must_use]
+    pub fn wire(&self) -> Space {
+        Space {
+            reference: self.reference.clone(),
+            kind: SpaceKind::from_wire(&self.kind).unwrap_or(SpaceKind::Channel),
+            label: self.label.clone(),
+            member_count: self.reported_member_count(),
+        }
+    }
 }
 
 /// A message as the platform shows it (what tests read back).
@@ -163,6 +195,8 @@ impl Platform {
             kind: "dm".into(),
             label: String::new(),
             members: BTreeSet::from([user_ref.to_owned()]),
+            member_count: None,
+            omit_member_count: false,
         });
         r
     }

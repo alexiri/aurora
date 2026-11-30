@@ -396,6 +396,8 @@ fn space(place: &Place) -> Space {
         reference: place.project.clone(),
         kind: SpaceKind::Private,
         label: place.project_key.clone(),
+        // (C-1226) A project has no member limit (`13 §5.15`).
+        member_count: None,
     }
 }
 

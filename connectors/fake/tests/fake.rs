@@ -54,7 +54,66 @@ fn space(r: &str, kind: &str, label: &str) -> aurora_connector_fake::platform::F
         kind: kind.into(),
         label: label.into(),
         members: Default::default(),
+        member_count: None,
+        omit_member_count: false,
     }
+}
+
+/// (C-1226) A space's member count is on `spaces.list` items and in `space.info`'s answer: 3
+/// unless configured, absent when switched off, never on a direct message; a tracker's projects
+/// have none.
+#[tokio::test]
+async fn spaces_report_a_configurable_member_count() -> R {
+    let f = FakeConnector::default();
+    seed(&f);
+    {
+        let mut p = f.platform.lock().unwrap_or_else(|e| e.into_inner());
+        let mut big = crate::space("C2", "private", "big");
+        big.member_count = Some(101);
+        p.upsert_space(big);
+        // The control API's shape (`POST /fake/spaces`).
+        p.upsert_space(serde_json::from_value(
+            json!({"ref": "C3", "kind": "channel", "label": "silent", "omit_member_count": true}),
+        )?);
+        p.dm_with("U1");
+    }
+    let listed = f.execute(op("spaces.list", json!({"limit": 50}))).await;
+    let listed: SpacesResult = serde_json::from_value(listed.data.unwrap_or_default())?;
+    let counts: Vec<(&str, Option<u32>)> = listed
+        .spaces
+        .iter()
+        .map(|s| (s.reference.as_str(), s.member_count))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("C1", Some(3)),
+            ("C2", Some(101)),
+            ("C3", None),
+            ("dm-U1", None)
+        ]
+    );
+    let info = f
+        .execute(op("space.info", json!({"space_ref": "C2"})))
+        .await;
+    let info: SpaceInfoResult = serde_json::from_value(info.data.unwrap_or_default())?;
+    assert_eq!(
+        (info.space.kind, info.space.member_count),
+        (SpaceKind::Private, Some(101))
+    );
+    let missing = f
+        .execute(op("space.info", json!({"space_ref": "nope"})))
+        .await;
+    assert_eq!(missing.error.map(|e| e.code), Some(ErrorCode::NotFound));
+
+    let tracker = FakeConnector::open_spaces(&[]);
+    seed(&tracker);
+    let info = tracker
+        .execute(op("space.info", json!({"space_ref": "C1"})))
+        .await;
+    let info: SpaceInfoResult = serde_json::from_value(info.data.unwrap_or_default())?;
+    assert_eq!(info.space.member_count, None);
+    Ok(())
 }
 
 fn post(text: &str, marker: &str) -> Value {
@@ -433,6 +492,10 @@ async fn control_api_injects_events_through_sdk() -> R {
     assert_eq!(p["addressed_bot_ref"], "B1");
     assert_eq!(p["author"]["email_verified"], true);
     assert_eq!(evs[1]["kind"], "bot.added");
+    // (C-1226) Every event's space carries the member count.
+    for ev in &evs {
+        assert_eq!(ev["payload"]["space"]["member_count"], json!(3), "{ev}");
+    }
 
     let listed: Value = http
         .get(format!("{ctl}/fake/posted?space_ref=C1"))

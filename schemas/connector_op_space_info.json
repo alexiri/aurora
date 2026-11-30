@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "(phase 6, C-1226) `space.info`: one space the integration's bot is in. Correlated; every\nconnector of a platform without `open_spaces` implements it.",
+  "properties": {
+    "space_ref": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "space_ref"
+  ],
+  "title": "SpaceInfoOp",
+  "type": "object"
+}

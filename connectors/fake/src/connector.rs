@@ -13,7 +13,7 @@ use aurora_protocol::connector::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{FakeUser, Platform, PostedMessage, to_platform_text};
+use crate::platform::{FakeSpace, FakeUser, Platform, PostedMessage, to_platform_text};
 pub use crate::tracker::{ADDRESSED, OPEN_CAPABILITIES};
 
 /// Capability names the fake declares by default.
@@ -92,6 +92,15 @@ impl FakeConnector {
     /// Whether this fake runs as an issue tracker.
     pub fn is_open_spaces(&self) -> bool {
         self.open
+    }
+
+    /// `space` as this fake reports it: a tracker's projects have no member count (C-1226).
+    pub(crate) fn space_wire(&self, space: &FakeSpace) -> Space {
+        let mut wire = space.wire();
+        if self.open {
+            wire.member_count = None;
+        }
+        wire
     }
 
     /// `instance_setup` of the managed fake: one `secret` and one `generated_secret` field so
@@ -565,9 +574,16 @@ impl FakeConnector {
                             .is_none_or(|q| s.label.to_lowercase().contains(&q.to_lowercase()))
                     })
                     .take(l.limit as usize)
-                    .map(|s| json!({"ref": s.reference, "kind": s.kind, "label": s.label}))
+                    .map(|s| json!(self.space_wire(s)))
                     .collect();
                 ok(json!({"spaces": spaces}))
+            }
+            OpPayload::SpaceInfo(i) => {
+                let s = p
+                    .spaces
+                    .get(&i.space_ref)
+                    .ok_or_else(|| OpError::new(ErrorCode::NotFound, "no such space"))?;
+                ok(json!({"space": self.space_wire(s)}))
             }
             OpPayload::SpaceMembers(m) => {
                 let s = p
