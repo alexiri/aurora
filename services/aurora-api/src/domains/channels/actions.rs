@@ -245,9 +245,17 @@ impl Click<'_> {
     /// organization the integration must serve (13 §5.14, SEC-183 (2)).
     async fn authorize(&self, c: &Caller, ws: Uuid, own: bool) -> Result<(), Stop> {
         let auth = c.workspace(self.state, ws).await?;
-        let served =
-            channel_integrations::served(&self.state.pool, self.integ.id, auth.org_id).await?;
-        if !served || (own && !auth.can_own()) {
+        self.require_served(auth.org_id).await?;
+        if own && !auth.can_own() {
+            return refuse("forbidden", "You do not have access to do that.");
+        }
+        Ok(())
+    }
+
+    /// Every click needs the integration to serve the subject's organization, also the ones
+    /// whose right is not a workspace role (the requester's own buttons).
+    async fn require_served(&self, org: Uuid) -> Result<(), Stop> {
+        if !channel_integrations::served(&self.state.pool, self.integ.id, org).await? {
             return refuse("forbidden", "You do not have access to do that.");
         }
         Ok(())
@@ -360,6 +368,7 @@ impl Click<'_> {
                 if a.status != "pending" {
                     return refuse("not_found", "That request no longer exists.");
                 }
+                self.require_served(a.org_id).await?;
                 let mut tx = s.pool.begin().await.map_err(DbError::from)?;
                 // The ask exists only on a peer-origin card; anything else is not valid.
                 let Some(conv) = a.conversation_id else {
@@ -401,6 +410,7 @@ impl Click<'_> {
                 if a.status != "pending" {
                     return refuse("not_found", "That request no longer exists.");
                 }
+                self.require_served(a.org_id).await?;
                 let mut tx = s.pool.begin().await.map_err(DbError::from)?;
                 let Some(conv) = a.conversation_id else {
                     return refuse("invalid_token", "This action is not valid.");

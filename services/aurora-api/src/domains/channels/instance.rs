@@ -224,7 +224,7 @@ pub async fn set_served_orgs(
             audit::unavailable()
         })?;
     }
-    crate::domains::connectors::ops::drop_unserved(&mut tx, None, Some(id)).await?;
+    crate::domains::connectors::ops::drop_unserved(&mut tx, Some(id)).await?;
     // Read before the commit, so that a failure here changes nothing.
     let mut notices = lost_offer_notices(s, &mut tx, &row, &lost).await?;
     notices.extend(owner_notices(s, &mut tx, &row, &stopped).await?);
@@ -257,7 +257,7 @@ pub async fn set_use(
         // Switched off while it was served: its agents stop being reachable there.
         let mut notices = Notice::default();
         if !in_use {
-            crate::domains::connectors::ops::drop_unserved(&mut tx, None, Some(id)).await?;
+            crate::domains::connectors::ops::drop_unserved(&mut tx, Some(id)).await?;
             notices = owner_notices(s, &mut tx, &row, &[org]).await?;
         }
         presences::bump_integration_agents(&mut tx, id).await?;

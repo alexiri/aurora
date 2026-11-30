@@ -659,6 +659,8 @@ pub async fn delete(state: &AppState, id: Uuid) -> Result<(), ApiError> {
         )
         .await?;
         agents::delete(&mut *tx, id).await?;
+        // (13 §5.14) What the agent had queued on an instance integration goes nowhere.
+        crate::domains::connectors::ops::drop_unserved(&mut tx, None).await?;
         credentials::notify_gateway_invalidate(&mut *tx, "agent", id).await?;
         tx.commit().await.map_err(DbError::from)?;
         Ok::<_, ApiError>(())

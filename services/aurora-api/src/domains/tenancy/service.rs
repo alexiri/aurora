@@ -503,6 +503,8 @@ impl WorkspaceDeletion {
         // (P5-ADMDEL) A deleted workspace leaves the placement's shared list in this transaction.
         aurora_db::repo::placement::prune_shared_workspaces(&mut *tx, &[ws], None).await?;
         workspaces::delete(&mut *tx, ws).await?;
+        // (13 §5.14) What its agents had queued on an instance integration goes nowhere.
+        crate::domains::connectors::ops::drop_unserved(tx, None).await?;
         // (FIX-097) Gateways hold the workspace's secrets, connections and policy warm.
         aurora_db::repo::credentials::notify_gateway_invalidate(&mut *tx, "workspace", ws).await?;
         Ok(())
@@ -564,6 +566,9 @@ pub async fn delete_org(
         // (P5-ADMDEL) Every workspace of the org leaves the placement's shared list.
         aurora_db::repo::placement::prune_shared_workspaces(&mut *tx, &[], Some(org_id)).await?;
         orgs::delete_cascade(&mut tx, org_id).await?;
+        // (13 §5.14) Instance integrations outlive the organization: what its agents had
+        // queued on them goes nowhere.
+        crate::domains::connectors::ops::drop_unserved(&mut tx, None).await?;
         aurora_db::repo::credentials::notify_gateway_invalidate(&mut *tx, "org", org_id).await?;
         crate::audit::commit_critical(tx, ev).await
     }

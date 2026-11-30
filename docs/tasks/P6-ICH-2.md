@@ -223,3 +223,48 @@ code was restored from the last commit.
   migration.
 - Not run: the rest of `aurora-api`, the other crates (none changed), web tests, lint and build, Playwright. CI is the
   full gate.
+
+## Follow-up: the P6-ICH-2 security review (R1–R7)
+The Opus review of `244d8b80` found no blocker and confirmed F1–F4. (`t::` as above.)
+
+- **R1** (ops of a deleted agent or organization went out). One predicate, "speaks for an agent that is gone or not
+  served" (`unreachable_speaker_sql`, a `NOT EXISTS`, so a missing agent counts), only for ops that name an agent.
+  `drop_unserved` runs it at the switch, the served-set change and the deletion of an agent, a workspace or an
+  organization, in their transactions. `t::deleting_an_agent_drops_what_it_had_queued_on_a_shared_connection`,
+  `t::deleting_an_organization_drops_what_its_agents_had_queued_on_a_shared_connection`.
+- **R2** (receipts never dropped): the receipt is sent through `ctx.clone().speaking_for(agent)`.
+  `t::a_receipt_not_yet_delivered_is_dropped_when_the_organization_stops_being_served` (reaction, status,
+  placeholder). The mirror still cancels a finished turn's pending receipt itself, as before.
+- **R3** (the requester's peer-card buttons): both call `require_served` before the token is consumed.
+  `t::ask_an_approver_and_cancel_the_task_need_a_served_organization`.
+- **R4**: the claim's CTE evaluates the same predicate, and its one `UPDATE` settles such an op instead of claiming it
+  (`Claimed::not_served`); the separate pass before each claim is gone. A batch that was all settled claims again at
+  once. `t::a_claim_never_hands_out_an_op_of_an_agent_that_is_gone_or_unserved` (an agent row deleted and a switch
+  written directly, so no platform pass runs).
+- **R5** (the line through a bot the connector no longer has): the shared bot posts it, else it is skipped with
+  `{"result":"not_served","line":"no_shared_bot"}`. `t::the_line_of_an_unserved_dedicated_bot_needs_the_shared_bot`;
+  `t::every_inbound_event_kind_follows_served` now claims the line and checks its sender. The shared bot is not
+  necessarily a member of the dedicated bot's direct conversation, so the platform may refuse that one post.
+- **R6**: the access report lists ties on **offered** integrations; a switched-off one carries `served: false`
+  (C-1163 amended). `t::reports_count_the_instance_integrations_that_serve`. The report is a CLI command, so OpenAPI
+  and `schema.d.ts` do not change.
+- **R7**: `for_org_agents` takes only grants of tokens that are not revoked, so after `for_org` it writes only for
+  tokens that outlive the organization. `t::deleting_an_organization_writes_each_ended_grant_once`.
+- **Test gaps**: a pending member's link in
+  `t::a_pending_or_suspended_members_link_is_not_listed_to_the_organization`;
+  `t::an_organization_admins_implicit_role_cannot_bind_its_agent`. Both pass on the code as it was: `can_own` rests
+  on access in the person's own right (D-477), and F4's fix already required `active`.
+
+**Seen failing first:** before the fixes, 8 of 52 `channels_instance` tests failed, each on its finding (R1 ×3
+including the claim-only one, R2, R3, R5, R6, R7); the delivery assertion added to the per-event test then failed on
+the dedicated bot's sender. No web file was touched.
+
+**Gates** (on the committed code):
+- `scripts/dev/test.sh p6-ich-2 rust -p aurora-api channels_ channel_ user_tokens tenancy org_role_admin openapi
+  narration connector access_report deletion admin_delete jobs agents peer_task send_as_me turn_context messaging
+  freeze --no-fail-fast`: 596 run, 596 passed (`openapi_matches_checked_in` among them: no OpenAPI change). The run
+  before it had 3 failures, all in the new tests: their helper counted the finished turn's placeholder, which the
+  mirror had cancelled itself.
+- `scripts/dev/test.sh p6-ich-2 rust -p aurora-db --no-fail-fast`: 88 run, 88 passed.
+- `scripts/dev/heavy.sh p6-ich-2 cargo clippy -p aurora-api -p aurora-db --all-targets -- -D warnings`: clean.
+- `cargo fmt --check`, `python3 scripts/extract-schema.py --check`, `bash scripts/guards/run-all.sh`: pass.

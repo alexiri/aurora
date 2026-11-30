@@ -64,6 +64,29 @@ pub struct ChannelTie {
     pub workspace_name: String,
     pub user_id: Uuid,
     pub display_name: String,
+    /// Present and `false` while the organization has switched the platform off: the tie does
+    /// nothing now, and comes back with the switch. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub served: Option<bool>,
+}
+
+/// A row of a tie query: label, agent, workspace, person, and whether the integration serves.
+type TieRow = (String, Uuid, String, Uuid, String, Uuid, String, bool);
+
+fn tie(kind: &'static str, row: TieRow) -> ChannelTie {
+    let (label, agent_id, agent_name, workspace_id, workspace_name, user_id, display_name, served) =
+        row;
+    ChannelTie {
+        kind,
+        label,
+        agent_id,
+        agent_name,
+        workspace_id,
+        workspace_name,
+        user_id,
+        display_name,
+        served: (!served).then_some(false),
+    }
 }
 
 /// A live `auo_` key whose creator will lose reach (item 4).
@@ -257,20 +280,18 @@ async fn failing_automations(
 
 /// Channel objects that tie a person to an agent of a workspace they have no own access to
 /// (item 3): space bindings (`bound_by`), DM defaults and direct thread links (the linked
-/// person, via `user_links`). Those of the organization's agents on integrations that serve it
-/// (13 §5.14): its own and instance ones.
+/// person, via `user_links`). Those of the organization's agents on integrations offered to it
+/// (13 §5.14): its own and instance ones; one it switched off marks its ties.
 async fn channel_ties(
     conn: &mut sqlx::PgConnection,
     org: Uuid,
 ) -> Result<Vec<ChannelTie>, ApiError> {
-    // The agent is the organization's, and the integration serves it.
-    let ours = format!(
-        "a.org_id = $1 AND {}",
-        aurora_db::repo::channel_integrations::served_sql("i", "a.org_id")
-    );
-    let bindings: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT b.space_label, a.id, a.name, w.id, w.name, p.id, p.display_name \
+    use aurora_db::repo::channel_integrations::{offered_sql, served_sql};
+    // The agent is the organization's, and the integration is offered to it.
+    let ours = format!("a.org_id = $1 AND {}", offered_sql("i", "a.org_id"));
+    let served = served_sql("i", "a.org_id");
+    let bindings: Vec<TieRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT b.space_label, a.id, a.name, w.id, w.name, p.id, p.display_name, {served} \
          FROM space_bindings b \
          JOIN agents a ON a.id = b.agent_id \
          JOIN workspaces w ON w.id = a.workspace_id \
@@ -279,15 +300,14 @@ async fn channel_ties(
              WHERE {ours} \
                AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
                                WHERE o.workspace_id = w.id AND o.user_id = b.bound_by_user_id)"
-        )))
-        .bind(org)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(DbError::from)?;
-    let dms: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT coalesce(l.handle, d.platform_user_ref), a.id, a.name, w.id, w.name, \
-         p.id, p.display_name \
+    )))
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    let dms: Vec<TieRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT coalesce(l.handle, d.platform_user_ref), a.id, a.name, w.id, w.name, \
+         p.id, p.display_name, {served} \
          FROM dm_defaults d \
          JOIN agents a ON a.id = d.agent_id \
          JOIN workspaces w ON w.id = a.workspace_id \
@@ -298,14 +318,13 @@ async fn channel_ties(
          WHERE {ours} \
            AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
                            WHERE o.workspace_id = w.id AND o.user_id = p.id)"
-        )))
-        .bind(org)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(DbError::from)?;
-    let threads: Vec<(String, Uuid, String, Uuid, String, Uuid, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT t.thread_ref, a.id, a.name, w.id, w.name, p.id, p.display_name \
+    )))
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    let threads: Vec<TieRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT t.thread_ref, a.id, a.name, w.id, w.name, p.id, p.display_name, {served} \
          FROM thread_links t \
          JOIN agents a ON a.id = t.agent_id \
          JOIN workspaces w ON w.id = a.workspace_id \
@@ -319,51 +338,17 @@ async fn channel_ties(
            AND t.sender->>'mode' = 'dedicated' \
            AND NOT EXISTS (SELECT 1 FROM own_workspace_access o \
                            WHERE o.workspace_id = w.id AND o.user_id = p.id)"
-        )))
-        .bind(org)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(DbError::from)?;
-    let mut out: Vec<ChannelTie> = bindings
+    )))
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(DbError::from)?;
+    Ok(bindings
         .into_iter()
-        .map(
-            |(label, agent_id, agent_name, ws, ws_name, user_id, display_name)| ChannelTie {
-                kind: "space_binding",
-                label,
-                agent_id,
-                agent_name,
-                workspace_id: ws,
-                workspace_name: ws_name,
-                user_id,
-                display_name,
-            },
-        )
-        .collect();
-    out.extend(dms.into_iter().map(
-        |(label, agent_id, agent_name, ws, ws_name, user_id, display_name)| ChannelTie {
-            kind: "dm_default",
-            label,
-            agent_id,
-            agent_name,
-            workspace_id: ws,
-            workspace_name: ws_name,
-            user_id,
-            display_name,
-        },
-    ));
-    out.extend(threads.into_iter().map(
-        |(label, agent_id, agent_name, ws, ws_name, user_id, display_name)| ChannelTie {
-            kind: "thread_link",
-            label,
-            agent_id,
-            agent_name,
-            workspace_id: ws,
-            workspace_name: ws_name,
-            user_id,
-            display_name,
-        },
-    ));
-    Ok(out)
+        .map(|row| tie("space_binding", row))
+        .chain(dms.into_iter().map(|row| tie("dm_default", row)))
+        .chain(threads.into_iter().map(|row| tie("thread_link", row)))
+        .collect())
 }
 
 /// Live `auo_` org keys whose creator — an effective org owner/admin — has no own access to at
@@ -533,7 +518,7 @@ pub fn text(r: &Report) -> String {
             s.push_str("  channel objects tied to a person without own access:\n");
             for t in &o.channel_ties {
                 s.push_str(&format!(
-                    "    {} {} — agent {} ({}), person {} ({}), workspace {} ({})\n",
+                    "    {} {} — agent {} ({}), person {} ({}), workspace {} ({}){}\n",
                     t.kind,
                     t.label,
                     t.agent_name,
@@ -542,6 +527,11 @@ pub fn text(r: &Report) -> String {
                     t.user_id,
                     t.workspace_name,
                     t.workspace_id,
+                    if t.served == Some(false) {
+                        ", platform switched off for this organization"
+                    } else {
+                        ""
+                    },
                 ));
             }
         }

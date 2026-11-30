@@ -122,12 +122,7 @@ pub async fn for_agent(
     .map_err(aurora_db::DbError::from)?;
     let mut discards = Discards::default();
     for (token, org) in tokens {
-        discards.extend(end_grant(tx, token, agent).await?);
-        let ev = AuditEvent::new(actor.clone(), "user_token.ungrant", Outcome::Success)
-            .org(org)
-            .target("user_token", token)
-            .metadata(json!({"agent_id": agent, "reason": "agent_deleted"}));
-        audit::insert_tx(tx, &ev).await.map_err(audit_failed)?;
+        discards.extend(ungrant_deleted(tx, token, agent, org, actor).await?);
     }
     Ok(discards)
 }
@@ -153,25 +148,47 @@ pub async fn for_workspace(
     Ok(discards)
 }
 
-/// Deletion of an organization: every grant its agents hold ends with them, also on the tokens
-/// of instance integrations, which outlive it ([`for_org`] ends the tokens of its own).
+/// Deletion of an organization: the grants its agents hold on tokens that **outlive** it (those
+/// of instance integrations) end with them. Call after [`for_org`], which has revoked the
+/// tokens of the organization's own integrations in this transaction: their grants went with
+/// them and get no row of their own.
 pub async fn for_org_agents(
     tx: &mut PgConnection,
     org: Uuid,
     actor: &AuditActor,
 ) -> Result<Discards, ApiError> {
-    let agents: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT g.agent_id FROM user_token_agents g
-           JOIN agents a ON a.id = g.agent_id WHERE a.org_id = $1",
+    let grants: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT g.user_token_id, g.agent_id FROM user_token_agents g
+           JOIN user_tokens t ON t.id = g.user_token_id AND t.status <> 'revoked'
+           JOIN agents a ON a.id = g.agent_id
+          WHERE a.org_id = $1 ORDER BY g.agent_id, g.user_token_id FOR UPDATE OF t",
     )
     .bind(org)
     .fetch_all(&mut *tx)
     .await
     .map_err(aurora_db::DbError::from)?;
     let mut discards = Discards::default();
-    for agent in agents {
-        discards.extend(for_agent(tx, agent, actor).await?);
+    for (token, agent) in grants {
+        discards.extend(ungrant_deleted(tx, token, agent, org, actor).await?);
     }
+    Ok(discards)
+}
+
+/// One grant of an agent that is being deleted ends, with its audit row in the agent's
+/// organization's log.
+async fn ungrant_deleted(
+    tx: &mut PgConnection,
+    token: Uuid,
+    agent: Uuid,
+    agent_org: Uuid,
+    actor: &AuditActor,
+) -> Result<Discards, ApiError> {
+    let discards = end_grant(tx, token, agent).await?;
+    let ev = AuditEvent::new(actor.clone(), "user_token.ungrant", Outcome::Success)
+        .org(agent_org)
+        .target("user_token", token)
+        .metadata(json!({"agent_id": agent, "reason": "agent_deleted"}));
+    audit::insert_tx(tx, &ev).await.map_err(audit_failed)?;
     Ok(discards)
 }
 
