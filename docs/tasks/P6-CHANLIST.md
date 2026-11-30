@@ -55,7 +55,7 @@
 | Turn in flight when the space closes | Finishes in its thread | It was accepted under the rules |
 | Existing binding in a closed space | Stays, routes nothing, shows why | Reopening restores it; nothing is lost |
 | Levels before an agent is known | Instance + the integration's own organization | No agent, so no workspace |
-| Private channel labels | Shown only to members, instance admins and the integration's own organization's admins | SEC-183 (3) |
+| Private channel labels | Shown only to the channel's members, whatever their role (FIX-316, D-539; first written with an exception for instance and organization admins, which widened D-477 and was withdrawn) | SEC-183 (3), D-477 |
 | Storage | Table `channel_space_rules`; workspace column; org `settings` JSON; instance setting section `channels` | Follows the BYO posture and outgoing-webhook precedents |
 
 ## Lanes
