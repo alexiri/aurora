@@ -397,9 +397,8 @@ async fn rule_integration(
     ))
 }
 
-/// The picker of the lists (C-1225): every space of the bot for instance admins and the admins
-/// of the integration's own organization; for others its public channels plus the private ones
-/// their own chat account is a member of.
+/// The picker of the lists (C-1225): the bot's public channels plus the private ones the
+/// caller's own chat account is a member of, whatever their role.
 async fn rule_spaces(
     s: &AppState,
     c: &Caller,
@@ -407,7 +406,6 @@ async fn rule_spaces(
     q: MySpacesQuery,
 ) -> Result<MySpacesList, ApiError> {
     let integ = rule_integration(s, c, integration).await?;
-    let every = space_rule_routes::sees_every_space(s, c, integ.owner_org()).await;
     let (query, limit) = search(q);
     let spaces: Vec<ListedSpace> = bot_spaces(s, integ.id, query, limit)
         .await?
@@ -416,32 +414,28 @@ async fn rule_spaces(
         .collect();
     // The private spaces the caller is in, asked only of someone with a chat account.
     let mut mine = BTreeSet::new();
-    if !every {
-        let accounts: Vec<String> = user_links::list_for_user_in(&s.pool, c.user_id, integ.id)
-            .await?
-            .into_iter()
-            .map(|l| l.platform_user_ref)
+    let accounts: Vec<String> = user_links::list_for_user_in(&s.pool, c.user_id, integ.id)
+        .await?
+        .into_iter()
+        .map(|l| l.platform_user_ref)
+        .collect();
+    if !accounts.is_empty() {
+        let private: Vec<&ListedSpace> = spaces
+            .iter()
+            .filter(|sp| sp.space.kind == SpaceKind::Private)
             .collect();
-        if !accounts.is_empty() {
-            let private: Vec<&ListedSpace> = spaces
-                .iter()
-                .filter(|sp| sp.space.kind == SpaceKind::Private)
-                .collect();
-            let results = members_of_each(s, integ.id, &private).await;
-            for (sp, r) in private.into_iter().zip(results) {
-                let Ok(v) = r else { continue };
-                if members_of(v)?.iter().any(|m| accounts.contains(m)) {
-                    mine.insert(sp.space.reference.clone());
-                }
+        let results = members_of_each(s, integ.id, &private).await;
+        for (sp, r) in private.into_iter().zip(results) {
+            let Ok(v) = r else { continue };
+            if members_of(v)?.iter().any(|m| accounts.contains(m)) {
+                mine.insert(sp.space.reference.clone());
             }
         }
     }
     Ok(MySpacesList {
         items: spaces
             .into_iter()
-            .filter(|sp| {
-                every || sp.space.kind == SpaceKind::Channel || mine.contains(&sp.space.reference)
-            })
+            .filter(|sp| sp.space.kind == SpaceKind::Channel || mine.contains(&sp.space.reference))
             .map(picker_item)
             .collect(),
     })

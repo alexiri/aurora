@@ -1318,9 +1318,13 @@ its instance counterpart beside it, none is loosened.)
   else (an organization admin without own access to the workspace is refused); an organization cannot read or
   remove another's entries; `already_listed`, `space_not_listable`, `integration_not_served`, `too_many_entries`,
   `channel_limit_above_ceiling` at organization, workspace and agent; clamping through the four levels with
-  `{ value, level }`; the picker's two views; a private label hidden from who may not see the channel, and while the
-  platform can't say; the effective rule; `space_open` against the database per agent's levels, and failing rather
-  than opening when a rule can't be read. `permission_matrix.rs` has the new routes. A private channel's audit rows
+  `{ value, level }`; the picker (public channels plus the caller's own private ones, the same for every role);
+  (FIX-316, D-539) an instance admin and an admin of the integration's own organization who are not members get no
+  private channel in the picker, `null` labels in lists and the effective rule, and the unknown-ref answer when they
+  add one, while a member of either role sees and adds it; a private label hidden from who may not see the channel,
+  and while the platform can't say; the effective rule; `space_open` against the database per agent's levels, and
+  failing rather than opening when a rule can't be read. `permission_matrix.rs` has the new routes. A private
+  channel's audit rows
   carry its ref and kind, never its label; membership questions behind labels are at most eight at a time, stop at a
   silent platform and are reused per person for a minute (`channels/label_membership.rs` has the cache's unit
   tests).
