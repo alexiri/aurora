@@ -902,6 +902,20 @@ async fn an_events_space_kind_replaces_an_entrys_stored_one() {
         stored().await,
         vec![("private".into(), "war-room".into()); 2]
     );
+    // An event tried again describes the space as it was: it replaces nothing.
+    let mut old = mention_in("C1", 3, "U1", "said while public");
+    old["space"]["label"] = json!("war-room-before");
+    w.send(w.integ, "k-old", "message.posted", old).await;
+    sqlx::query("UPDATE channel_inbox SET attempts = 1 WHERE event_id = 'k-old'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.run().await;
+    assert_eq!(w.outcome("k-old").await["reason"], "space_closed");
+    assert_eq!(
+        stored().await,
+        vec![("private".into(), "war-room".into()); 2]
+    );
     // And back to public, from a command.
     let mut c = command_in("C1", 3, "help", "");
     c["space"]["label"] = json!("open-room");

@@ -564,6 +564,9 @@ idempotent). Steps:
 
 1. **Integration**: must be `active` and belong to the posting connector.
 2. **Echo guard**: author is one of this integration's bots → ignore.
+   (phase 6, P6-CHANLIST) **Closed spaces** (§5.15): right after this step with the levels known before an
+   agent, and again right after step 3 with the agent's, before anything below can post or record: closed → stop,
+   outcome `ignored`, `reason: space_closed`.
 2a. (phase 2, RFE-006) **Frozen**: if the resolved agent is effectively frozen
    (`04 §Freeze`), no turn is created and no sandbox is started; reply once per
    (space/thread, person) per `FREEZE_REPLY_INTERVAL` with the platform-voice
@@ -786,7 +789,9 @@ several of them share the handle it sets nothing and replies with the matches
 and `<external_url>/account/channels`, outcome `use_ambiguous`), `link`,
 `unlink`, `bind <handle>`, `unbind` (`bind` keeps `can_own`: an admin may bind
 any agent of the organization), `approve <code>`, `deny <code>`. Replies are
-ephemeral where possible.
+ephemeral where possible. (phase 6, P6-CHANLIST) In a closed space (§5.15) no
+command replies or acts, and `bind` for an agent the space is closed for does
+nothing and says nothing.
 
 ### 5.5 Clicker authorization (invariant)
 
@@ -1056,6 +1061,10 @@ Available to an agent only while it has an `active` presence.
 - `read_conversation {target?, limit?}`: requires `history`; current thread by
   default, or a space bound to this agent; returns sanitized messages labelled
   untrusted.
+- (phase 6, P6-CHANLIST, C-1227) `find_recipient` never lists a space closed for
+  the agent (§5.15); `send_message`, `read_conversation` and `send_as_me` to one
+  answer the tool error `space_closed` before any approval. The turn's own thread
+  is not asked about.
 - `list_my_messages`, `edit_my_message`, `delete_my_message`: only messages the
   agent posted through these tools in the same conversation within 24 h.
 
@@ -1487,6 +1496,30 @@ private channel its ref and kind only; effect) in the level's log (the instance 
 workspace's or agent's organization's): a log is read by people who may not see a private channel.
 `channel_limits.update` (level, before, after).
 Not security-critical: a rule only narrows what the rest of this document allows.
+
+**As built** (P6-CHL-2).
+- *Inbound.* The two checks use the count of the event itself, never a remembered one. The paused line already
+  ran after routing; the second check sits right after routing, ahead of the listen gate and everything in §5.1
+  steps 2a and 4..11. A space closed under either check ends the event with
+  `{ "result": "ignored", "reason": "space_closed", "closed": Closed }`.
+- *Slash commands.* The connector acknowledges `/aurora` before the core has decided, and cannot know that a
+  channel is closed, so the HTTP answer is empty (`200 {}`) in every channel; replies come as operations.
+- *`binding.choose`.* A choice for a closed space is refused with the reason, said to the clicker in the direct
+  message that holds the select; the select is not used up.
+- *Counts.* An event with a count replaces the remembered one and an event without one forgets it;
+  `spaces.list` items with a count are remembered. A space not remembered is asked with `space.info`; a
+  connector that does not answer costs one wait per reading of bindings, and the rest are unknown (closed). An
+  open-spaces platform is never asked.
+- *Labels follow the kind.* Every event and `space.info` answer that names a space updates the stored
+  `space_kind` and `space_label` of its entries when the kind differs (anything but a public channel is stored
+  as `private`). An inbox event does this, and feeds the remembered counts, on its first attempt only: tried
+  again, it describes the space as it was. Rule entries take their label and kind from `space.info` (a
+  tracker's from `spaces.list`).
+- *Outbound.* The question is asked after reach (a space the agent cannot reach is refused as before and nothing
+  is asked about it) and before any approval or operation; it is asked again when a held `send_message` or
+  `send_as_me` is executed. The turn's own thread (§5.10) is not asked about, by `send_message`,
+  `read_conversation` or `send_as_me`. A closed space named exactly (not a pinned alias or id) is refused with
+  `space_closed` rather than "nobody matches".
 
 ## 6. Invariants (enforced by the core)
 

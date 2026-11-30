@@ -371,6 +371,7 @@ async fn the_space(
         return bindings::bot_spaces(s, integ.id, None, SPACES_SCAN)
             .await?
             .into_iter()
+            .map(|sp| sp.space)
             .find(|sp| sp.reference == space_ref)
             .ok_or_else(not_listable);
     }

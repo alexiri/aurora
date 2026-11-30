@@ -83,7 +83,9 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     let ctx = send::Ctx::new(integ, manifest);
     // What this event says the space is now (13 §5.15 *Member counts*).
-    space_facts::observe(state, iid, &m.space).await.retry()?;
+    space_facts::observe_event(state, row, iid, &m.space)
+        .await
+        .retry()?;
 
     // 2. Echo guard: this integration's own bots.
     let presences = channel_presences::active_with_agents(pool, iid)

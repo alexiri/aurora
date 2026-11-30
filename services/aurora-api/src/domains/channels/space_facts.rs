@@ -12,6 +12,7 @@ use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, Ne
 use aurora_core::limits::CHANNEL_SPACE_COUNT_TTL;
 use aurora_core::sanitize;
 use aurora_db::DbError;
+use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_space_rules as rules;
 use aurora_protocol::connector::{Space, SpaceInfoOp, SpaceInfoResult, SpaceKind};
 use serde_json::json;
@@ -109,6 +110,20 @@ pub async fn observe(s: &AppState, integration: Uuid, space: &Space) -> Result<(
         &sanitize::label(&space.label),
     )
     .await
+}
+
+/// [`observe`] for the space of an inbox event, on its first attempt only: an event tried
+/// again describes the space as it was, and must not bring back an older count or kind.
+pub async fn observe_event(
+    s: &AppState,
+    row: &InboxRow,
+    integration: Uuid,
+    space: &Space,
+) -> Result<(), DbError> {
+    if row.attempts > 1 {
+        return Ok(());
+    }
+    observe(s, integration, space).await
 }
 
 /// Correlated `space.info`. An answer about another space is no answer.

@@ -39,12 +39,16 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
     match row.kind.as_str() {
         "bot.added" => {
             let p: BotMembership = serde_json::from_value(row.payload.clone()).map_err(bad)?;
-            space_facts::observe(state, iid, &p.space).await.retry()?;
+            space_facts::observe_event(state, row, iid, &p.space)
+                .await
+                .retry()?;
             bot_added(state, row, &ctx, p).await
         }
         "bot.removed" => {
             let p: BotMembership = serde_json::from_value(row.payload.clone()).map_err(bad)?;
-            space_facts::observe(state, iid, &p.space).await.retry()?;
+            space_facts::observe_event(state, row, iid, &p.space)
+                .await
+                .retry()?;
             bot_removed(state, &ctx, p).await
         }
         "presence.removed" => {
@@ -53,7 +57,9 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         }
         "command.invoked" => {
             let p: CommandInvoked = serde_json::from_value(row.payload.clone()).map_err(bad)?;
-            space_facts::observe(state, iid, &p.space).await.retry()?;
+            space_facts::observe_event(state, row, iid, &p.space)
+                .await
+                .retry()?;
             commands::handle(state, row, &ctx, p).await
         }
         // Recorded in the inbox row; no behaviour in phase 0.

@@ -17,9 +17,10 @@ use aurora_db::repo::channel_integrations::{self as integrations_repo, Integrati
 use aurora_db::repo::space_bindings::{self as repo, BindingRow};
 use aurora_db::repo::{channel_presences as presences, connectors, user_links};
 use aurora_protocol::connector::{
-    Sender, Space, SpaceKind, SpaceMembersOp, SpacesListOp, SpacesResult, UsersResult,
+    Sender, Space, SpaceKind, SpaceMembersOp, SpacesListOp, UsersResult,
 };
 use serde_json::json;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -163,8 +164,8 @@ async fn closed_each(
 ) -> Result<Vec<Option<Closed>>, ApiError> {
     let mut integrations = BTreeMap::new();
     for a in &asked {
-        if !integrations.contains_key(&a.integration) {
-            integrations.insert(a.integration, active_integration(s, a.integration).await?);
+        if let Entry::Vacant(slot) = integrations.entry(a.integration) {
+            slot.insert(active_integration(s, a.integration).await?);
         }
     }
     let silent = Mutex::new(BTreeSet::new());
@@ -426,6 +427,18 @@ pub(super) fn members_of(v: serde_json::Value) -> Result<Vec<String>, ApiError> 
     Ok(r.users.into_iter().map(|u| u.reference).collect())
 }
 
+/// One item of a `spaces.list` answer.
+#[derive(serde::Deserialize)]
+pub(super) struct ListedSpace {
+    #[serde(flatten)]
+    pub(super) space: Space,
+}
+
+#[derive(serde::Deserialize)]
+struct ListedSpaces {
+    spaces: Vec<ListedSpace>,
+}
+
 /// The bot's spaces (the platform lists only spaces the bot is in), optionally filtered. The
 /// counts they carry are kept (13 §5.15 *Member counts*).
 pub(super) async fn bot_spaces(
@@ -433,7 +446,7 @@ pub(super) async fn bot_spaces(
     integration: Uuid,
     query: Option<String>,
     limit: u32,
-) -> Result<Vec<Space>, ApiError> {
+) -> Result<Vec<ListedSpace>, ApiError> {
     let v = call(
         s,
         integration,
@@ -447,7 +460,7 @@ pub(super) async fn bot_spaces(
             ApiError::bad_gateway("connector_error", "The platform could not list its spaces.")
         }
     })?;
-    let spaces = serde_json::from_value::<SpacesResult>(v)
+    let spaces = serde_json::from_value::<ListedSpaces>(v)
         .map_err(|_| {
             ApiError::bad_gateway(
                 "connector_error",
@@ -456,8 +469,8 @@ pub(super) async fn bot_spaces(
         })?
         .spaces;
     let now = Instant::now();
-    for space in &spaces {
-        s.channel_space_counts.put(integration, space, now);
+    for sp in &spaces {
+        s.channel_space_counts.put(integration, &sp.space, now);
     }
     Ok(spaces)
 }
@@ -495,18 +508,18 @@ fn search(q: MySpacesQuery) -> (Option<String>, u32) {
     (query, limit)
 }
 
-fn picker_item(sp: Space) -> MySpace {
+fn picker_item(sp: ListedSpace) -> MySpace {
     MySpace {
-        kind: if matches!(sp.kind, SpaceKind::Private) {
+        kind: if matches!(sp.space.kind, SpaceKind::Private) {
             "private"
         } else {
             "channel"
         }
         .to_owned(),
-        label: sanitize::label(&sp.label),
-        space_ref: sp.reference,
+        label: sanitize::label(&sp.space.label),
+        space_ref: sp.space.reference,
         bot_present: true,
-        member_count: sp.member_count,
+        member_count: sp.space.member_count,
         closed: None,
     }
 }
@@ -515,7 +528,7 @@ fn picker_item(sp: Space) -> MySpace {
 async fn members_of_each(
     s: &AppState,
     integration: Uuid,
-    spaces: &[&Space],
+    spaces: &[&ListedSpace],
 ) -> Vec<Result<serde_json::Value, CorrelatedError>> {
     futures::future::join_all(spaces.iter().map(|sp| {
         call(
@@ -523,7 +536,7 @@ async fn members_of_each(
             integration,
             "space.members",
             json!(SpaceMembersOp {
-                space_ref: sp.reference.clone()
+                space_ref: sp.space.reference.clone()
             }),
         )
     }))
@@ -569,10 +582,10 @@ async fn rule_spaces(
     let integ = rule_integration(s, c, integration).await?;
     let every = space_rule_routes::sees_every_space(s, c, integ.owner_org()).await;
     let (query, limit) = search(q);
-    let spaces: Vec<Space> = bot_spaces(s, integ.id, query, limit)
+    let spaces: Vec<ListedSpace> = bot_spaces(s, integ.id, query, limit)
         .await?
         .into_iter()
-        .filter(|sp| matches!(sp.kind, SpaceKind::Channel | SpaceKind::Private))
+        .filter(|sp| matches!(sp.space.kind, SpaceKind::Channel | SpaceKind::Private))
         .collect();
     // The private spaces the caller is in, asked only of someone with a chat account.
     let mut mine = BTreeSet::new();
@@ -583,15 +596,15 @@ async fn rule_spaces(
             .map(|l| l.platform_user_ref)
             .collect();
         if !accounts.is_empty() {
-            let private: Vec<&Space> = spaces
+            let private: Vec<&ListedSpace> = spaces
                 .iter()
-                .filter(|sp| sp.kind == SpaceKind::Private)
+                .filter(|sp| sp.space.kind == SpaceKind::Private)
                 .collect();
             let results = members_of_each(s, integ.id, &private).await;
             for (sp, r) in private.into_iter().zip(results) {
                 let Ok(v) = r else { continue };
                 if members_of(v)?.iter().any(|m| accounts.contains(m)) {
-                    mine.insert(sp.reference.clone());
+                    mine.insert(sp.space.reference.clone());
                 }
             }
         }
@@ -599,7 +612,9 @@ async fn rule_spaces(
     Ok(MySpacesList {
         items: spaces
             .into_iter()
-            .filter(|sp| every || sp.kind == SpaceKind::Channel || mine.contains(&sp.reference))
+            .filter(|sp| {
+                every || sp.space.kind == SpaceKind::Channel || mine.contains(&sp.space.reference)
+            })
             .map(picker_item)
             .collect(),
     })
@@ -632,10 +647,10 @@ async fn my_spaces(
     };
     let me = linked_account(s, c, &integ).await?;
     let (query, limit) = search(q);
-    let spaces: Vec<Space> = bot_spaces(s, integration, query, limit)
+    let spaces: Vec<ListedSpace> = bot_spaces(s, integration, query, limit)
         .await?
         .into_iter()
-        .filter(|sp| bindable(&sp.kind))
+        .filter(|sp| bindable(&sp.space.kind))
         .collect();
     let results = members_of_each(s, integration, &spaces.iter().collect::<Vec<_>>()).await;
     if results
@@ -658,8 +673,8 @@ async fn my_spaces(
                 .iter()
                 .map(|sp| Asked {
                     integration,
-                    space_ref: sp.reference.clone(),
-                    listed: Some(sp.clone()),
+                    space_ref: sp.space.reference.clone(),
+                    listed: Some(sp.space.clone()),
                 })
                 .collect();
             Some(closed_each(s, agent, asked).await?.into_iter())
@@ -756,6 +771,7 @@ pub async fn create(
     let listed = bot_spaces(s, integ.id, None, SPACES_SCAN)
         .await?
         .into_iter()
+        .map(|sp| sp.space)
         .find(|sp| sp.reference == space_ref);
     if let Some(sp) = &listed
         && !bindable(&sp.kind)
