@@ -404,6 +404,13 @@ pub enum WarningCode {
     Shadowed,
     Inert,
     OverriddenByOrg,
+    /// (FIX-311) a block, approval or limit rule (or a `not_contains` of any rule) has a body
+    /// condition with a pointer whose value names several fields but does not read as whole
+    /// members, so only its text is compared.
+    ConditionFieldsUnreadable,
+    /// (FIX-311) a block, approval or limit rule has a body condition without a pointer whose
+    /// value reads as members: it is compared with the bytes as the request writes them.
+    ConditionRawFields,
     /// (phase 2, RFE-025) an allow rule with empty identities selects credentials for every
     /// agent, including agents created later.
     RuleAppliesToAllAgents,

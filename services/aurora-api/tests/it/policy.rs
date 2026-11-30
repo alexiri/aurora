@@ -874,6 +874,98 @@ async fn warnings_shadowed_rule() {
     assert_eq!(v["items"][0]["rule_logical_id"], narrow);
 }
 
+/// A rule whose several-field value a request can get past: one that is not whole members
+/// is only ever compared as text, and one without a pointer is compared with the bytes. Its
+/// author is told, where getting past it frees the request.
+#[tokio::test]
+async fn warnings_flag_a_value_that_names_fields_it_cannot_be_read_by() {
+    let w = world().await;
+    // `kind` says what the rule does and with which operator.
+    let rule = |name: &str, kind: &str, value: &str, pointer: Option<&str>| {
+        let op = if kind.ends_with("-not") {
+            "not_contains"
+        } else {
+            "contains"
+        };
+        let mut rule = json!({"name": name, "action": "allow", "targets": net("api.example.com"),
+            "conditions": [{"on": "body", "op": op, "value": value, "json_pointer": pointer}]});
+        match kind.trim_end_matches("-not") {
+            "block" => rule["action"] = json!("block"),
+            "approval" => rule["require_approval"] = json!(true),
+            "limit" => rule["rate_limit"] = json!({"count": 1, "per": "hour"}),
+            _ => {}
+        }
+        rule
+    };
+    let cut = r#""force":true,"branch":"ma"#;
+    let whole = r#""force":true,"branch":"main""#;
+    let at = Some("/target");
+    let rules = json!([
+        rule("whole", "block", whole, at),
+        rule("cut-block", "block", cut, at),
+        rule("cut-approval", "approval", cut, at),
+        rule("cut-limit", "limit", cut, at),
+        rule("cut-allow-not", "allow-not", cut, at),
+        // Dodging a plain allow only gets the request refused.
+        rule("cut-allow", "allow", cut, at),
+        rule("one", "block", r#""force":true"#, at),
+        rule("raw-block", "block", whole, None),
+        rule("raw-approval", "approval", r#""force":true"#, None),
+        rule("raw-limit", "limit", r#"{"force":true}"#, None),
+        rule("raw-allow", "allow", whole, None),
+        // Not members: neither warning has advice for it.
+        rule("raw-cut", "block", cut, None),
+        rule("raw-text", "block", "rm -rf", None),
+        rule("raw-empty", "block", "{}", None),
+    ]);
+    let (s, v) = w.put(&w.wsu("/draft"), 0, "none", rules).await;
+    assert_eq!(s, 200, "{v}");
+    let names: std::collections::HashMap<String, String> = v["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let text = |k: &str| r[k].as_str().unwrap().to_owned();
+            (text("logical_id"), text("name"))
+        })
+        .collect();
+    let (s, v) = w
+        .call(Method::GET, &w.wsu("/warnings"), &w.owner, None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let flagged = |code: &str| -> (Vec<&str>, Value) {
+        let items: Vec<&Value> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["code"] == code)
+            .collect();
+        let flagged = items
+            .iter()
+            .map(|i| names[i["rule_logical_id"].as_str().unwrap()].as_str())
+            .collect();
+        (flagged, items.first().map_or(Value::Null, |i| (*i).clone()))
+    };
+    let (rules, first) = flagged("condition_fields_unreadable");
+    assert_eq!(
+        rules,
+        ["cut-block", "cut-approval", "cut-limit", "cut-allow-not"],
+        "{v}"
+    );
+    assert_eq!(
+        first["message"],
+        "\"cut-block\": a condition's value names several fields, and a request can put other fields between them. Write it as whole fields."
+    );
+    assert_eq!(first["severity"], "warning");
+    let (rules, first) = flagged("condition_raw_fields");
+    assert_eq!(rules, ["raw-block", "raw-approval", "raw-limit"], "{v}");
+    assert_eq!(
+        first["message"],
+        "\"raw-block\": a condition without a JSON pointer matches the body as written, and a request can reorder or space these fields. Use a JSON pointer."
+    );
+    assert_eq!(first["severity"], "warning");
+}
+
 /// SEC-32: publishing a policy is audited.
 #[tokio::test]
 async fn sec32_policy_publish_is_audited() {

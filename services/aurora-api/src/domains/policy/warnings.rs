@@ -7,6 +7,7 @@ use crate::app::AppState;
 use aurora_core::ApiError;
 use aurora_db::repo::policy as repo;
 use aurora_policy::HostPattern;
+use aurora_policy::members::{unreadable_fields, whole_members};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -165,6 +166,52 @@ pub fn overridden(ws_rules: &[PolicyRule], org_rules: &[PolicyRule]) -> Vec<Poli
                 })
         })
         .collect()
+}
+
+/// (FIX-311) A condition on named fields that a request can get past, where getting past it
+/// frees the request. A rule restricts when it blocks, asks for approval or limits the rate; a
+/// plain allow is freed too by getting past a `not_contains`.
+///
+/// `condition_fields_unreadable`: with a pointer, a value that names several fields but is not
+/// whole members is only compared as text. `condition_raw_fields`: without a pointer, whole
+/// members are compared with the body's bytes.
+pub fn condition_field_warnings(rules: &[PolicyRule]) -> Vec<PolicyWarning> {
+    let mut out = Vec::new();
+    for r in rules.iter().filter(|r| r.enabled) {
+        let restricts = r.action == Action::Block || r.require_approval || r.rate_limit.is_some();
+        let unreadable = r.conditions.iter().any(|c| {
+            (restricts || c.op == ConditionOp::NotContains)
+                && c.json_pointer.is_some()
+                && unreadable_fields(&c.value)
+        });
+        let raw = restricts
+            && r.conditions
+                .iter()
+                .any(|c| c.json_pointer.is_none() && whole_members(&c.value));
+        for (flagged, code, what) in [
+            (
+                unreadable,
+                WarningCode::ConditionFieldsUnreadable,
+                "a condition's value names several fields, and a request can put other fields between them. Write it as whole fields.",
+            ),
+            (
+                raw,
+                WarningCode::ConditionRawFields,
+                "a condition without a JSON pointer matches the body as written, and a request can reorder or space these fields. Use a JSON pointer.",
+            ),
+        ] {
+            if flagged {
+                out.push(PolicyWarning {
+                    code,
+                    rule_logical_id: r.logical_id,
+                    message: format!("\"{}\": {what}", r.name),
+                    severity: Some("warning".into()),
+                    details: None,
+                });
+            }
+        }
+    }
+    out
 }
 
 async fn inert(
@@ -439,6 +486,7 @@ async fn rules_for(state: &AppState, s: Scope, status: &str) -> Result<Vec<Polic
 pub async fn compute(state: &AppState, s: Scope) -> Result<PolicyWarnings, ApiError> {
     let rules = rules_for(state, s, "draft").await?;
     let mut items = shadowed(&rules);
+    items.extend(condition_field_warnings(&rules));
     items.extend(inert(state, s, &rules).await?);
     items.extend(applies_to_all_agents(&rules, byo_enabled(state, s).await?));
     let user_ids: Vec<Uuid> = rules
