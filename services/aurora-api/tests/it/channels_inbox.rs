@@ -746,6 +746,7 @@ async fn channel_binding_and_unbound_mention() {
     let posts = w.ops("message.post").await;
     let t = posts[0]["content"]["text"].as_str().unwrap();
     assert!(t.contains("No agent is set up") && t.contains('U'), "{t}");
+    assert_eq!(posts[0]["ephemeral_to"], "U1");
     // Unbound, not mentioned: silence.
     w.post(w.integ, "e2", chan("U1", "chatter", None, false))
         .await;
@@ -2196,6 +2197,151 @@ async fn a_pending_update_keeps_native_status_off_until_approved() {
     assert_eq!(turn_status_ops(&w, 1).await, 1, "typing op after approval");
 }
 
+// ------------------------------------------------------------------ private set-up replies
+
+/// A world per way a platform can reach one person: ephemeral posts, only direct messages,
+/// neither.
+async fn reply_worlds() -> [(&'static str, W); 3] {
+    let both_off = json!({"_capabilities": {"ephemeral": false, "dm": false}});
+    [
+        ("ephemeral", world().await),
+        (
+            "dm",
+            world_with(json!({"_capabilities": {"ephemeral": false}})).await,
+        ),
+        ("neither", world_with(both_off).await),
+    ]
+}
+
+/// Asserts that `posts` are the one private reply to `person` about `space` on a platform of
+/// `kind`, and that nothing was posted for everyone to read.
+fn assert_private_reply(kind: &str, posts: &[Value], person: &str, space: &str, text: &str) {
+    for p in posts {
+        assert!(
+            p["ephemeral_to"] == person || p["target"]["user_ref"] == person,
+            "{kind}: a post everyone can read: {p}"
+        );
+    }
+    if kind == "neither" {
+        assert!(posts.is_empty(), "{kind}: {posts:?}");
+        return;
+    }
+    assert_eq!(posts.len(), 1, "{kind}: {posts:?}");
+    let p = &posts[0];
+    let t = p["content"]["text"].as_str().unwrap();
+    if kind == "ephemeral" {
+        assert_eq!(p["ephemeral_to"], person, "{p}");
+        assert_eq!(p["target"]["space_ref"], space, "{p}");
+        assert!(t.starts_with(text), "{t}");
+    } else {
+        assert_eq!(p["target"]["user_ref"], person, "{p}");
+        assert!(p["ephemeral_to"].is_null(), "{p}");
+        assert!(t.starts_with(&format!("In #general: {text}")), "{t}");
+    }
+}
+
+/// FIX-313 (D-535): the reply to a mention in a space with no binding reaches only its author.
+#[tokio::test]
+async fn the_not_set_up_reply_to_a_mention_is_private() {
+    for (kind, w) in reply_worlds().await {
+        let a = w.agent("rex").await;
+        w.presence(w.integ, a, "shared", None).await;
+        w.link(w.integ, "U1", w.member).await;
+        w.post(w.integ, "e1", chan("U1", "hi", None, true)).await;
+        assert_eq!(w.outcome("e1").await, json!({"result": "not_set_up"}));
+        let posts = w.ops("message.post").await;
+        assert_private_reply(kind, &posts, "U1", "C1", "No agent is set up here yet.");
+    }
+}
+
+/// FIX-313 (D-535): once per (integration, space, person) per 10 minutes.
+#[tokio::test]
+async fn the_not_set_up_reply_to_a_mention_is_throttled_per_space_and_person() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    w.presence(w.integ, a, "shared", None).await;
+    let sent = || async { w.ops("message.post").await.len() };
+    let in_space = |user: &str, text: &str, space: &str, thread: Option<&str>| {
+        let mut p = chan(user, text, thread, true);
+        p["space"]["ref"] = json!(space);
+        p
+    };
+
+    w.post(w.integ, "e1", in_space("U1", "one", "C1", None))
+        .await;
+    assert_eq!(w.outcome("e1").await, json!({"result": "not_set_up"}));
+    assert_eq!(sent().await, 1);
+    // The same person in the same space, even in a thread: nothing.
+    w.post(w.integ, "e2", in_space("U1", "two", "C1", Some("T1")))
+        .await;
+    assert_eq!(
+        w.outcome("e2").await,
+        json!({"result": "not_set_up", "throttled": true})
+    );
+    assert_eq!(sent().await, 1);
+    // Someone else, and the same person in another space.
+    w.post(w.integ, "e3", in_space("U2", "three", "C1", None))
+        .await;
+    assert_eq!(w.outcome("e3").await, json!({"result": "not_set_up"}));
+    assert_eq!(sent().await, 2);
+    w.post(w.integ, "e4", in_space("U1", "four", "C2", None))
+        .await;
+    assert_eq!(w.outcome("e4").await, json!({"result": "not_set_up"}));
+    assert_eq!(sent().await, 3);
+    // And another integration of the same platform.
+    let i2 = w.integration(json!({}), true).await;
+    let a2 = w.agent("rex2").await;
+    w.presence(i2, a2, "shared", None).await;
+    w.post(i2, "e5", in_space("U1", "five", "C1", None)).await;
+    assert_eq!(w.outcome("e5").await, json!({"result": "not_set_up"}));
+    assert_eq!(sent().await, 4);
+}
+
+/// FIX-313 (D-535): the reply to being added reaches only the person who added the bot; nobody
+/// when the platform does not say who that was.
+#[tokio::test]
+async fn the_not_set_up_reply_to_being_added_is_private() {
+    for (kind, w) in reply_worlds().await {
+        let a = w.agent("rex").await;
+        w.presence(w.integ, a, "shared", None).await;
+        // A linked member who owns none of the agents, and someone unknown.
+        w.link(w.integ, "U1", w.member).await;
+        let mut seen = 0;
+        for (id, space, actor) in [("b1", "C1", "U1"), ("b2", "C2", "U404")] {
+            w.send(
+                w.integ,
+                id,
+                "bot.added",
+                json!({"space": {"ref": space, "kind": "channel", "label": "general"},
+                       "bot_ref": "B1", "actor_ref": actor}),
+            )
+            .await;
+            w.run().await;
+            assert_eq!(w.outcome(id).await["result"], "not_set_up");
+            let posts = w.ops("message.post").await.split_off(seen);
+            seen += posts.len();
+            assert_private_reply(
+                kind,
+                &posts,
+                actor,
+                space,
+                "I'm not set up in this space yet.",
+            );
+        }
+        // No actor: nothing at all.
+        w.send(
+            w.integ,
+            "b3",
+            "bot.added",
+            json!({"space": {"ref": "C3", "kind": "channel", "label": "general"}, "bot_ref": "B1"}),
+        )
+        .await;
+        w.run().await;
+        assert_eq!(w.outcome("b3").await["result"], "not_set_up");
+        assert_eq!(w.ops("message.post").await.len(), seen, "{kind}");
+    }
+}
+
 // ------------------------------------------------------------------ other events
 
 #[tokio::test]
@@ -2218,10 +2364,11 @@ async fn bot_lifecycle_events_and_guards() {
     w.run().await;
     assert_eq!(w.outcome("b1").await["result"], "binding_requested");
     assert!(w.ops("message.post").await[0]["target"]["user_ref"] == "U1");
-    // By someone unknown: the space is told it is not set up.
+    // By someone unknown: only they are told it is not set up.
     w.send(w.integ, "b2", "bot.added", json!({"space": {"ref": "C2", "kind": "channel", "label": ""}, "bot_ref": "B1", "actor_ref": "U404"})).await;
     w.run().await;
     assert_eq!(w.outcome("b2").await["result"], "not_set_up");
+    assert_eq!(w.ops("message.post").await[1]["ephemeral_to"], "U404");
     // bot.removed: binding inactive, space grants `left`.
     w.bind_space(w.integ, "C1", a, "mentions", false).await;
     sqlx::query("INSERT INTO reach_grants (id, agent_id, integration_id, subject_kind, subject_ref, subject_label, state) VALUES ($1,$2,$3,'space','C1','c','approved')")

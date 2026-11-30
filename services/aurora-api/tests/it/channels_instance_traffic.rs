@@ -301,6 +301,16 @@ fn channel_event(user: &str, space: &str, text: &str) -> Value {
     })
 }
 
+/// Exactly one post, which only `person` can read.
+fn only_to(posts: &[Value], person: &str) {
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let p = &posts[0];
+    assert!(
+        p["ephemeral_to"] == person || p["target"]["user_ref"] == person,
+        "a post everyone can read: {p}"
+    );
+}
+
 fn names_nothing_of(text: &str, words: &[&str]) {
     for word in words {
         assert!(!text.contains(word), "{word} in {text}");
@@ -515,8 +525,9 @@ async fn choices_name_the_organization_only_when_they_span_several() {
     assert_eq!(code(&v), "agent_not_reachable");
 }
 
-/// SEC-183 (3): the channel's "not set up" reply names nobody on an instance integration; the
-/// direct-message reply names only the owners of the person's own served organizations.
+/// SEC-183 (3): the channel's "not set up" replies, sent only to the person who mentioned or
+/// added the bot (FIX-313), name nobody on an instance integration; the direct-message reply
+/// names only the owners of the person's own served organizations.
 #[tokio::test]
 async fn the_not_set_up_replies_name_nobody_of_another_organization() {
     let t = two_orgs().await;
@@ -526,8 +537,9 @@ async fn the_not_set_up_replies_name_nobody_of_another_organization() {
 
     let before = t.posts().await.len();
     assert_eq!(t.mention("n1", "UBM", "SPN", "hi").await, "not_set_up");
+    only_to(&t.posts().await[before..], "UBM");
     let text = t.texts_after(before).await.join("\n");
-    assert!(text.starts_with(nameless), "{text}");
+    assert!(text.contains(nameless), "{text}");
     names_nothing_of(&text, &OF_A);
     names_nothing_of(&text, &OF_B);
 
@@ -535,12 +547,14 @@ async fn the_not_set_up_replies_name_nobody_of_another_organization() {
     t.send(
         "n2",
         "bot.added",
-        json!({"space": {"ref": "SPN2", "kind": "channel", "label": "x"}, "bot_ref": "B1"}),
+        json!({"space": {"ref": "SPN2", "kind": "channel", "label": "x"}, "bot_ref": "B1",
+               "actor_ref": "UADD"}),
     )
     .await;
     assert_eq!(t.result("n2").await, "not_set_up");
+    only_to(&t.posts().await[before..], "UADD");
     let text = t.texts_after(before).await.join("\n");
-    assert!(text.starts_with(nameless), "{text}");
+    assert!(text.contains(nameless), "{text}");
     names_nothing_of(&text, &OF_A);
     names_nothing_of(&text, &OF_B);
 
