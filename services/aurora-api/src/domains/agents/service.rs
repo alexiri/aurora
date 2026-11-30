@@ -580,6 +580,34 @@ pub async fn patch(
         Some(None) => Some(None),
         None => None,
     };
+    // (P6-CHL-1, D-536, C-1225) The channel member limit, at most the workspace's effective
+    // value, written with its audit row. Before the update, whose row is the answer.
+    if let Some(v) = req.channel_max_members {
+        use crate::domains::channels::{space_rule_routes, space_rules};
+        let (org, workspace) = (current.2, current.3);
+        let above = space_rules::Levels {
+            org: Some(org),
+            workspace: Some(workspace),
+            agent: None,
+        };
+        let ceiling =
+            space_rules::member_limit(&state.pool, state.ops().channels.max_members, above).await?;
+        let after = v
+            .map(|n| space_rule_routes::checked_limit("/channel_max_members", n, ceiling))
+            .transpose()?;
+        let before = aurora_db::repo::channel_space_rules::agent_limit(&mut *tx, id).await?;
+        agents::set_channel_max_members(&mut *tx, id, after).await?;
+        let row = space_rule_routes::limit_event(
+            AuditEvent::by(c, "channel_limits.update")
+                .org(org)
+                .workspace(workspace)
+                .target("agent", id),
+            "agent",
+            before,
+            after,
+        );
+        crate::domains::tenancy::service::insert_limit_row(&mut tx, &row).await?;
+    }
     let updated = agents::update(
         &mut *tx,
         id,

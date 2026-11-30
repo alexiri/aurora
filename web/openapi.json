@@ -3262,6 +3262,264 @@
         ]
       }
     },
+    "/v1/admin/channel-space-rules": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The instance's allow and deny entries (instance admins).",
+        "operationId": "adminListChannelSpaceRules",
+        "parameters": [
+          {
+            "name": "integration_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Add an instance entry. 409 `already_listed`, `link_required`; 422 `space_not_listable`,\n`too_many_entries`; 503 `connector_unavailable`.",
+        "operationId": "adminCreateChannelSpaceRule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChannelSpaceRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/admin/channel-space-rules/{id}": {
+      "delete": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Remove an instance entry.",
+        "operationId": "adminDeleteChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entry id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/v1/admin/connector-host-tokens": {
       "get": {
         "tags": [
@@ -11830,6 +12088,411 @@
           },
           "422": {
             "description": "not_byo | byo_cidr_invalid | byo_cidr_outside_default",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/channel-rules": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The effective rule of an agent on one platform: its member limit and the entries of its four\nlevels (`can_own`).",
+        "operationId": "getAgentChannelRules",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "integration_id",
+            "in": "query",
+            "description": "Required.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveChannelRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/channel-space-rules": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The agent's own allow and deny entries (`can_own` of its workspace).",
+        "operationId": "listAgentChannelSpaceRules",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "integration_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Add an agent entry (`can_own`). Refusals as the organization route's.",
+        "operationId": "createAgentChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChannelSpaceRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agent}/channel-space-rules/{id}": {
+      "delete": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Remove an agent entry (`can_own`).",
+        "operationId": "deleteAgentChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "path",
+            "description": "Agent id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entry id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -27116,7 +27779,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Spaces the caller is in and the bot is in (C-714).",
+        "summary": "The bot's spaces: with `mine=true` those the caller is in (C-714); with `for=rules` those the\ncaller may put on an allow or deny list (C-1225).",
         "operationId": "listMyIntegrationSpaces",
         "parameters": [
           {
@@ -27132,11 +27795,23 @@
           {
             "name": "mine",
             "in": "query",
-            "description": "Must be `true`.",
+            "description": "`true`: the bot's spaces the caller is a member of (to bind an agent to).",
             "required": false,
             "schema": {
               "type": [
                 "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "description": "`rules`: the spaces the caller may put on an allow or deny list.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
                 "null"
               ]
             }
@@ -27223,8 +27898,26 @@
               }
             }
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
             "content": {
               "application/json": {
                 "schema": {
@@ -32354,6 +33047,314 @@
             }
           },
           "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/channel-space-rules": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The organization's allow and deny entries (org owner/admin).",
+        "operationId": "listOrgChannelSpaceRules",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "integration_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Add an organization entry (org owner/admin). Refusals as the instance route's, plus 422\n`integration_not_served`.",
+        "operationId": "createOrgChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChannelSpaceRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/channel-space-rules/{id}": {
+      "delete": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Remove an organization entry (org owner/admin).",
+        "operationId": "deleteOrgChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entry id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
             "content": {
               "application/json": {
                 "schema": {
@@ -45940,6 +46941,314 @@
         ]
       }
     },
+    "/v1/workspaces/{ws}/channel-space-rules": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The workspace's allow and deny entries (`can_own`).",
+        "operationId": "listWorkspaceChannelSpaceRules",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "integration_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Add a workspace entry (`can_own`). Refusals as the organization route's.",
+        "operationId": "createWorkspaceChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChannelSpaceRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSpaceRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/workspaces/{ws}/channel-space-rules/{id}": {
+      "delete": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "Remove a workspace entry (`can_own`).",
+        "operationId": "deleteWorkspaceChannelSpaceRule",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entry id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{ws}/connections": {
       "get": {
         "tags": [
@@ -50391,9 +51700,28 @@
               }
             ]
           },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "(phase 6, P6-CHL-1, D-536, C-1225) The agent's own channel member limit (`null` =\ninherit)."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "effective_channel_max_members": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveLimit",
+                "description": "(C-1225) The limit in force for the agent and the level that sets it; loaded by the\nroutes that read one agent fresh (with `byo`), `null` in lists."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "effective_frozen": {
             "type": "boolean",
@@ -54374,6 +55702,13 @@
           }
         }
       },
+      "ChannelRuleEffect": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "deny"
+        ]
+      },
       "ChannelScope": {
         "type": "string",
         "description": "(C-1215) Whose an integration is.",
@@ -54381,6 +55716,64 @@
           "org",
           "instance"
         ]
+      },
+      "ChannelSpaceRule": {
+        "type": "object",
+        "description": "One allow or deny entry (C-1224).",
+        "required": [
+          "id",
+          "level",
+          "integration_id",
+          "integration_label",
+          "space_ref",
+          "space_kind",
+          "effect",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effect": {
+            "$ref": "#/components/schemas/ChannelRuleEffect"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "integration_label": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "description": "`instance`, `org`, `workspace` or `agent`."
+          },
+          "space_kind": {
+            "type": "string",
+            "description": "`channel` or `private`, as it was when the entry was made."
+          },
+          "space_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a private channel the reader may not see."
+          },
+          "space_ref": {
+            "type": "string"
+          }
+        }
       },
       "CheckIngestedView": {
         "type": "object",
@@ -56696,6 +58089,26 @@
           }
         }
       },
+      "CreateChannelSpaceRuleRequest": {
+        "type": "object",
+        "required": [
+          "integration_id",
+          "space_ref",
+          "effect"
+        ],
+        "properties": {
+          "effect": {
+            "$ref": "#/components/schemas/ChannelRuleEffect"
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "space_ref": {
+            "type": "string"
+          }
+        }
+      },
       "CreateConnectorRequest": {
         "type": "object",
         "required": [
@@ -58628,6 +60041,26 @@
           }
         }
       },
+      "EffectiveChannelRules": {
+        "type": "object",
+        "description": "What decides where one agent answers on one platform (C-1225).",
+        "required": [
+          "max_members",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelSpaceRule"
+            },
+            "description": "The instance's, the organization's, the workspace's and the agent's entries, in that\norder."
+          },
+          "max_members": {
+            "$ref": "#/components/schemas/EffectiveLimit"
+          }
+        }
+      },
       "EffectiveCredential": {
         "type": "object",
         "required": [
@@ -58777,6 +60210,24 @@
             "items": {
               "$ref": "#/components/schemas/NonCompliantSecret"
             }
+          }
+        }
+      },
+      "EffectiveLimit": {
+        "type": "object",
+        "description": "The member limit in force and the level that sets it.",
+        "required": [
+          "value",
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/RuleLevel"
+          },
+          "value": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -65184,6 +66635,15 @@
           "label": {
             "type": "string"
           },
+          "member_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The platform's member count; absent when the connector sent none.",
+            "minimum": 0
+          },
           "space_ref": {
             "type": "string"
           }
@@ -65759,6 +67219,17 @@
             "type": "string",
             "format": "date-time"
           },
+          "effective_channel_max_members": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveLimit",
+                "description": "(phase 6, P6-CHL-1, C-1225) The channel member limit in force for the organization and\nthe level that sets it; loaded by `GET` and `PATCH /v1/orgs/{org}`, `null` elsewhere."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "external_id": {
             "type": "string"
           },
@@ -66153,6 +67624,14 @@
             "type": "boolean",
             "description": "(phase 5, P5-CALINV, D-274, C-844) Calendar-invitation tools for the organization's agents\n(default `true`); stored as `settings.calendar_invitations.enabled`."
           },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(phase 6, P6-CHL-1, C-1225) The organization's own channel member limit (`null` = the\ninstance's), stored as `settings.channels.max_members`."
+          },
           "max_agents": {
             "type": [
               "integer",
@@ -66208,6 +67687,14 @@
               "null"
             ],
             "description": "(phase 5, P5-CALINV, C-844) The calendar-invitation tools for the organization's agents."
+          },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(phase 6, P6-CHL-1, C-1225) The organization's channel member limit, at least 2; org\nowner or admin. Absent = unchanged, `null` = inherit; above the instance's → 422\n`channel_limit_above_ceiling`."
           },
           "max_agents": {
             "type": [
@@ -67405,9 +68892,28 @@
                     }
                   ]
                 },
+                "channel_max_members": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "(phase 6, P6-CHL-1, D-536, C-1225) The agent's own channel member limit (`null` =\ninherit)."
+                },
                 "created_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "effective_channel_max_members": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EffectiveLimit",
+                      "description": "(C-1225) The limit in force for the agent and the level that sets it; loaded by the\nroutes that read one agent fresh (with `byo`), `null` in lists."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "effective_frozen": {
                   "type": "boolean",
@@ -68139,6 +69645,81 @@
                 "usage_here": {
                   "$ref": "#/components/schemas/IntegrationUsage",
                   "description": "With `in_use`: this organization's agents only."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_ChannelSpaceRule": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One allow or deny entry (C-1224).",
+              "required": [
+                "id",
+                "level",
+                "integration_id",
+                "integration_label",
+                "space_ref",
+                "space_kind",
+                "effect",
+                "created_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "created_by_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "effect": {
+                  "$ref": "#/components/schemas/ChannelRuleEffect"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "integration_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "integration_label": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "description": "`instance`, `org`, `workspace` or `agent`."
+                },
+                "space_kind": {
+                  "type": "string",
+                  "description": "`channel` or `private`, as it was when the entry was made."
+                },
+                "space_label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`null` for a private channel the reader may not see."
+                },
+                "space_ref": {
+                  "type": "string"
                 }
               }
             }
@@ -69495,6 +71076,17 @@
                 "created_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "effective_channel_max_members": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EffectiveLimit",
+                      "description": "(phase 6, P6-CHL-1, C-1225) The channel member limit in force for the organization and\nthe level that sets it; loaded by `GET` and `PATCH /v1/orgs/{org}`, `null` elsewhere."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "external_id": {
                   "type": "string"
@@ -71464,6 +73056,14 @@
                   ],
                   "description": "(phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit)."
                 },
+                "channel_max_members": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "description": "(phase 6, P6-CHL-1, C-1225) The workspace's own channel member limit (`null` =\ninherit)."
+                },
                 "contacts": {
                   "oneOf": [
                     {
@@ -71484,6 +73084,17 @@
                     {
                       "$ref": "#/components/schemas/ByoPostureView",
                       "description": "(phase 2, RFE-025) The effective BYO posture and the layer that decided it; `null` in\nlist and create responses."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "effective_channel_max_members": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/EffectiveLimit",
+                      "description": "(C-1225) The limit in force for the workspace and the level that sets it; loaded with\n`effective_byo_posture`, `null` in list and create responses."
                     },
                     {
                       "type": "null"
@@ -71697,6 +73308,14 @@
               "string",
               "null"
             ]
+          },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(phase 6, P6-CHL-1, D-536, C-1225) The agent's channel member limit, at least 2;\n`can_own` of the workspace. Absent = unchanged, `null` = inherit; above the workspace's\neffective value → 422 `channel_limit_above_ceiling`."
           },
           "effort": {
             "type": [
@@ -72361,6 +73980,14 @@
               "null"
             ],
             "description": "(phase 2, RFE-025) `enabled` | `owners_only` | `disabled`; absent = unchanged, `null` =\ninherit. Tighten-only."
+          },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "(phase 6, P6-CHL-1, C-1225) The channel member limit, at least 2; absent = unchanged,\n`null` = inherit. Above the value in force above it → 422 `channel_limit_above_ceiling`."
           },
           "memory_language": {
             "type": [
@@ -76647,6 +78274,16 @@
           }
         },
         "additionalProperties": false
+      },
+      "RuleLevel": {
+        "type": "string",
+        "description": "A level of rules, highest first.",
+        "enum": [
+          "instance",
+          "org",
+          "workspace",
+          "agent"
+        ]
       },
       "RunnerList": {
         "type": "object",
@@ -85748,6 +87385,14 @@
             ],
             "description": "(phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit)."
           },
+          "channel_max_members": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "(phase 6, P6-CHL-1, C-1225) The workspace's own channel member limit (`null` =\ninherit)."
+          },
           "contacts": {
             "oneOf": [
               {
@@ -85768,6 +87413,17 @@
               {
                 "$ref": "#/components/schemas/ByoPostureView",
                 "description": "(phase 2, RFE-025) The effective BYO posture and the layer that decided it; `null` in\nlist and create responses."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effective_channel_max_members": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveLimit",
+                "description": "(C-1225) The limit in force for the workspace and the level that sets it; loaded with\n`effective_byo_posture`, `null` in list and create responses."
               },
               {
                 "type": "null"

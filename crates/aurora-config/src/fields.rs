@@ -1010,6 +1010,16 @@ pub static FIELDS: &[FieldMeta] = &[
         Some("days"),
         RETENTION,
     ),
+    // ---------------------------------------------------------------- chat channels
+    f(
+        "channels.max_members",
+        "Largest channel agents answer in",
+        "Agents stay silent in a chat channel with more members than this (2 to 1,000,000). An organization or a workspace may set it lower, never higher.",
+        K::Int,
+        "100",
+        Some("members"),
+        None,
+    ),
     // ---------------------------------------------------------------- limits
     f(
         "ratelimit.api.multiplier",

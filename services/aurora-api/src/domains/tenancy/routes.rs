@@ -4,6 +4,8 @@ use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent};
 use crate::domains::agents::dto::Agent;
 use crate::domains::automations::service::{Acting, To, reassign_all};
+use crate::domains::channels::space_rule_routes;
+use crate::domains::channels::space_rules::{self, EffectiveLimit, Levels};
 use crate::http::auth::{Caller, Principal, SessionCaller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
@@ -165,7 +167,18 @@ async fn get_org(
     c.org(&s, org).await?;
     let mut o = load_org(&s, org, c.user_id).await?;
     o.contacts = Some(crate::http::who_can::org_contacts(&s, org).await?);
+    o.effective_channel_max_members = Some(org_channel_limit(&s, org).await?);
     Ok(Json(o))
+}
+
+/// (P6-CHL-1, C-1225) The channel member limit in force for the organization.
+async fn org_channel_limit(s: &AppState, org: Uuid) -> Result<EffectiveLimit, ApiError> {
+    let levels = Levels {
+        org: Some(org),
+        workspace: None,
+        agent: None,
+    };
+    Ok(space_rules::member_limit(&s.pool, s.ops().channels.max_members, levels).await?)
 }
 
 /// Update organization name, slug or settings (owner; the tool-problem sharing switch alone,
@@ -184,9 +197,9 @@ async fn patch_org(
     Json(req): Json<PatchOrgRequest>,
 ) -> Result<Json<Org>, ApiError> {
     let auth = c.org(&s, org).await?;
-    // (P6-FRIC-1A, C-1198) The sharing switch is the owners' and admins'; with anything else in
-    // the same request, the owner's rule applies.
-    if req.is_only_tool_problem_sharing() {
+    // (P6-FRIC-1A, C-1198; C-1225) The sharing switch and the channel member limit are the
+    // owners' and admins'; with anything else in the same request, the owner's rule applies.
+    if req.is_only_admin_settings() {
         auth.require_admin()?;
     } else {
         auth.require_owner()?;
@@ -222,8 +235,17 @@ async fn patch_org(
     let ow = &s.ops().outgoing_webhooks;
     let ceiling = (ow.per_minute_max, ow.per_day_max);
     let critical: Vec<_> = previews_ev.into_iter().chain(share_ev).collect();
-    let row = service::patch_org(&s.pool, org, c.user_id, req, &ev, &critical, ceiling).await?;
-    Ok(Json(row.into()))
+    let ceilings = service::OrgCeilings {
+        outgoing_webhooks: ceiling,
+        channel_max_members: s.ops().channels.max_members,
+        channel_limit_event: event(&c, "channel_limits.update")
+            .org(org)
+            .target("organization", org),
+    };
+    let row = service::patch_org(&s.pool, org, c.user_id, req, &ev, &critical, ceilings).await?;
+    let mut o = Org::from(row);
+    o.effective_channel_max_members = Some(org_channel_limit(&s, org).await?);
+    Ok(Json(o))
 }
 
 /// Delete an organization and everything in it (owner, typed confirmation).
@@ -552,8 +574,15 @@ async fn with_effective_byo(
         crate::domains::agents::byo::workspace_view(s, row.org_id, row.byo_posture.as_deref())
             .await?;
     let id = row.id;
+    let levels = Levels {
+        org: Some(row.org_id),
+        workspace: Some(id),
+        agent: None,
+    };
+    let limit = space_rules::member_limit(&s.pool, s.ops().channels.max_members, levels).await?;
     let mut w = Workspace::new(row, my_role, administers);
     w.effective_byo_posture = Some(view);
+    w.effective_channel_max_members = Some(limit);
     w.frozen = crate::domains::freeze::service::workspace_frozen(s, &[id])
         .await?
         .remove(&id);
@@ -737,6 +766,25 @@ async fn patch_workspace(
         }
         None => None,
     };
+    // (C-1225) Checked before anything is written: a refused limit changes nothing.
+    let channel_limit = match req.channel_max_members {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(n)) => {
+            let above = Levels {
+                org: Some(a.org_id),
+                workspace: None,
+                agent: None,
+            };
+            let ceiling =
+                space_rules::member_limit(&s.pool, s.ops().channels.max_members, above).await?;
+            Some(Some(space_rule_routes::checked_limit(
+                "/channel_max_members",
+                n,
+                ceiling,
+            )?))
+        }
+    };
     let mut row =
         workspaces::update(&s.pool, ws, name.as_deref(), tz.as_deref(), lang.as_deref()).await?;
     audit::record(
@@ -747,6 +795,9 @@ async fn patch_workspace(
     );
     if let Some(p) = &req.byo_posture {
         row = service::set_byo_posture(&s, &c, &a, ws, row, p.as_deref()).await?;
+    }
+    if let Some(limit) = channel_limit {
+        row = service::set_channel_limit(&s, &c, a.org_id, &row, limit).await?;
     }
     Ok(Json(
         with_effective_byo(&s, row, Some(ws_role(&a)), true).await?,

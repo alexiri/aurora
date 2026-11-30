@@ -1,7 +1,7 @@
 //! Tenancy domain logic. `create_organization` / `create_workspace_in_tx` are public:
 //! sign-up (BE-011) and OIDC JIT (BE-015) call them inside their own transaction.
 
-use super::dto::{MemberStatus, OrgRole, PatchMemberRequest, PatchOrgRequest};
+use super::dto::{MemberStatus, OrgRole, OrgSettings, PatchMemberRequest, PatchOrgRequest};
 use crate::app::AppState;
 use crate::domains::automations::service::{To, reassign_org_member};
 use aurora_config::ApiConfig;
@@ -275,6 +275,17 @@ pub async fn validate_language(conn: &mut PgConnection, lang: &str) -> Result<St
     }
 }
 
+/// What the instance allows an organization's settings, and the row of a changed channel
+/// member limit.
+pub struct OrgCeilings {
+    /// Outgoing-webhook sends a minute and a day.
+    pub outgoing_webhooks: (u32, u32),
+    /// The instance setting `channels.max_members`.
+    pub channel_max_members: u32,
+    /// `channel_limits.update` without its metadata.
+    pub channel_limit_event: crate::audit::AuditEvent,
+}
+
 /// Org owner patch (name, slug, settings). `previews_ev` writes the extra security-critical
 /// `org.previews.update` row into the same transaction when the switch was sent.
 pub async fn patch_org(
@@ -284,8 +295,11 @@ pub async fn patch_org(
     req: PatchOrgRequest,
     ev: &crate::audit::AuditEvent,
     critical: &[crate::audit::AuditEvent],
-    webhook_ceiling: (u32, u32),
+    ceilings: OrgCeilings,
 ) -> Result<OrgRow, ApiError> {
+    let webhook_ceiling = ceilings.outgoing_webhooks;
+    // (C-1225) The `channel_limits.update` row, completed with the values once they are read.
+    let mut limit_row = None;
     let name = req
         .name
         .as_deref()
@@ -373,6 +387,41 @@ pub async fn patch_org(
                 }
                 obj.insert("outgoing_webhooks".into(), serde_json::Value::Object(o));
             }
+            // (P6-CHL-1, C-1225) The channel member limit, at most the instance's.
+            if let Some(v) = p.channel_max_members {
+                use crate::domains::channels::{space_rule_routes, space_rules};
+                let ceiling =
+                    space_rules::effective_limit(ceilings.channel_max_members, None, None, None);
+                let after = v
+                    .map(|n| {
+                        space_rule_routes::checked_limit(
+                            "/settings/channel_max_members",
+                            n,
+                            ceiling,
+                        )
+                    })
+                    .transpose()?;
+                let before = OrgSettings::channel_max_members(&current.settings);
+                let mut channels = obj
+                    .get("channels")
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                match after {
+                    Some(n) => {
+                        channels.insert("max_members".into(), n.into());
+                    }
+                    None => {
+                        channels.remove("max_members");
+                    }
+                }
+                obj.insert("channels".into(), serde_json::Value::Object(channels));
+                limit_row = Some(space_rule_routes::limit_event(
+                    ceilings.channel_limit_event.clone(),
+                    "org",
+                    before,
+                    after,
+                ));
+            }
             // (P6-FRIC-1A, C-1198) Who may read the organization's tool-problem report text.
             if let Some(b) = p.share_tool_problems {
                 obj.insert("tool_problems".into(), serde_json::json!({ "share": b }));
@@ -417,8 +466,52 @@ pub async fn patch_org(
     let rows: Vec<crate::audit::AuditEvent> = std::iter::once(ev.clone())
         .chain(critical.iter().cloned())
         .collect();
+    // Not security-critical (a rule only narrows), but part of the same change.
+    if let Some(row) = &limit_row {
+        insert_limit_row(&mut tx, row).await?;
+    }
     crate::audit::commit_critical_many(tx, &rows).await?;
     Ok(out)
+}
+
+/// Writes a `channel_limits.update` row in the transaction of its change.
+pub(crate) async fn insert_limit_row(
+    conn: &mut PgConnection,
+    row: &crate::audit::AuditEvent,
+) -> Result<(), ApiError> {
+    crate::audit::insert_tx(conn, row).await.map_err(|e| {
+        tracing::error!(error = %e, "channel_limits.update audit write failed");
+        crate::audit::unavailable()
+    })?;
+    Ok(())
+}
+
+/// (P6-CHL-1, C-1225) Sets the workspace's channel member limit (`None` = inherit), already
+/// checked against the value in force above it, with its audit row in the same transaction.
+pub async fn set_channel_limit(
+    s: &AppState,
+    c: &crate::http::auth::Caller,
+    org: Uuid,
+    before: &workspaces::WorkspaceRow,
+    limit: Option<i32>,
+) -> Result<workspaces::WorkspaceRow, ApiError> {
+    let ws = before.id;
+    let mut tx = s.pool.begin().await.map_err(aurora_db::DbError::from)?;
+    let row = workspaces::set_channel_max_members(&mut *tx, ws, limit)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Workspace not found."))?;
+    let ev = crate::domains::channels::space_rule_routes::limit_event(
+        crate::audit::AuditEvent::by(c, "channel_limits.update")
+            .org(org)
+            .workspace(ws)
+            .target("workspace", ws),
+        "workspace",
+        before.channel_max_members.map(i64::from),
+        limit,
+    );
+    insert_limit_row(&mut tx, &ev).await?;
+    tx.commit().await.map_err(aurora_db::DbError::from)?;
+    Ok(row)
 }
 
 pub fn confirmation_mismatch() -> ApiError {

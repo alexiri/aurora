@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 /// The instance-settings sections (C-770). `export` and `import` are never section ids.
-pub const SECTION_IDS: [&str; 15] = [
+pub const SECTION_IDS: [&str; 16] = [
     "governance",
     "llm",
     "sign_in",
@@ -31,6 +31,7 @@ pub const SECTION_IDS: [&str; 15] = [
     "limits",
     "outgoing_webhooks",
     "tool_problems",
+    "channels",
 ];
 
 /// The test-only section (feature `test-registry` or this crate's unit tests): its keys have no
@@ -331,6 +332,7 @@ impl Registry {
         defs.extend(limits_defs());
         defs.extend(outgoing_webhooks_defs());
         defs.extend(tool_problems_defs());
+        defs.extend(channels_defs());
         #[cfg(any(test, feature = "test-registry"))]
         defs.extend(test_defs());
         Self { defs }
@@ -453,6 +455,11 @@ pub fn sections() -> &'static [SectionDef] {
                 id: "tool_problems",
                 title: "Tool problems",
                 description: "Whether agents may report tools they had trouble with, and how long reports are kept.",
+            },
+            SectionDef {
+                id: "channels",
+                title: "Chat channels",
+                description: "Where agents may answer on chat platforms.",
             },
         ];
         #[cfg(any(test, feature = "test-registry"))]
@@ -903,6 +910,25 @@ fn outgoing_webhooks_defs() -> Vec<SettingDef> {
     vec![
         n("outgoing_webhooks.per_minute_max", 600, 30),
         n("outgoing_webhooks.per_day_max", 100_000, 500),
+    ]
+}
+
+/// The `channels` section (P6-CHL-1, D-534, C-1223): the instance's channel member limit, the
+/// ceiling of every organization's and workspace's own. Raising it lets agents answer in bigger
+/// channels.
+fn channels_defs() -> Vec<SettingDef> {
+    use serde_json::json;
+    vec![
+        SettingDef::new(
+            "channels",
+            "channels.max_members",
+            SettingType::Int {
+                min: i64::from(crate::raw::CHANNEL_MAX_MEMBERS_MIN),
+                max: i64::from(crate::raw::CHANNEL_MAX_MEMBERS_MAX),
+            },
+            json!(aurora_core::limits::CHANNEL_MAX_MEMBERS_DEFAULT),
+        )
+        .loosening(Loosening::Number { up_loosens: true }),
     ]
 }
 

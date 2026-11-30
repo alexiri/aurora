@@ -26,6 +26,7 @@ pub mod channel_inbox;
 pub mod channel_integrations;
 pub mod channel_ops;
 pub mod channel_presences;
+pub mod channel_space_rules;
 pub mod cli_logins;
 pub mod connections;
 pub mod connector_hosts;

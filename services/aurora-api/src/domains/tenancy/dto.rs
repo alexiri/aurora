@@ -124,6 +124,9 @@ pub struct OrgSettings {
     /// tool-problem reports (default `true`); stored as `settings.tool_problems.share`. Decided
     /// when read, so it covers every report, whenever it was filed.
     pub share_tool_problems: bool,
+    /// (phase 6, P6-CHL-1, C-1225) The organization's own channel member limit (`null` = the
+    /// instance's), stored as `settings.channels.max_members`.
+    pub channel_max_members: Option<i64>,
 }
 
 impl OrgSettings {
@@ -154,7 +157,14 @@ impl OrgSettings {
                 .pointer("/outgoing_webhooks/per_day_max")
                 .and_then(serde_json::Value::as_i64),
             share_tool_problems: Self::share_tool_problems(v),
+            channel_max_members: Self::channel_max_members(v),
         }
+    }
+
+    /// The organization's own channel member limit.
+    pub fn channel_max_members(v: &serde_json::Value) -> Option<i64> {
+        v.pointer("/channels/max_members")
+            .and_then(serde_json::Value::as_i64)
     }
 
     /// The organization's tool-problem sharing switch (default on), by the same rule as the
@@ -196,6 +206,10 @@ pub struct Org {
     /// `open` | `restricted`.
     pub app_posture: String,
     pub settings: OrgSettings,
+    /// (phase 6, P6-CHL-1, C-1225) The channel member limit in force for the organization and
+    /// the level that sets it; loaded by `GET` and `PATCH /v1/orgs/{org}`, `null` elsewhere.
+    pub effective_channel_max_members:
+        Option<crate::domains::channels::space_rules::EffectiveLimit>,
     pub my_role: OrgRole,
     /// (phase 2, RFE-006) The organization's freeze; `null` when not frozen.
     pub frozen: Option<crate::domains::freeze::dto::Frozen>,
@@ -239,6 +253,7 @@ impl From<OrgRow> for Org {
             external_id: o.external_id,
             app_posture: o.app_posture,
             settings: OrgSettings::from_json(&o.settings),
+            effective_channel_max_members: None,
             my_role: parse_org_role(&o.my_role),
             frozen: None,
             contacts: None,
@@ -260,6 +275,13 @@ pub struct Workspace {
     /// (phase 2, RFE-025) The effective BYO posture and the layer that decided it; `null` in
     /// list and create responses.
     pub effective_byo_posture: Option<crate::domains::agents::byo::ByoPostureView>,
+    /// (phase 6, P6-CHL-1, C-1225) The workspace's own channel member limit (`null` =
+    /// inherit).
+    pub channel_max_members: Option<i32>,
+    /// (C-1225) The limit in force for the workspace and the level that sets it; loaded with
+    /// `effective_byo_posture`, `null` in list and create responses.
+    pub effective_channel_max_members:
+        Option<crate::domains::channels::space_rules::EffectiveLimit>,
     /// (FIX-234, C-1160) The caller's own workspace role; `null` when they hold none — an
     /// organization role grants no workspace right (D-477). An administrator without own
     /// access has `administers: true` instead.
@@ -308,6 +330,8 @@ impl Workspace {
             memory_language: w.memory_language,
             byo_posture: w.byo_posture,
             effective_byo_posture: None,
+            channel_max_members: w.channel_max_members,
+            effective_channel_max_members: None,
             my_role,
             administers,
             emergency_reader: false,
@@ -468,11 +492,18 @@ pub struct OrgSettingsPatch {
     /// (phase 6, P6-FRIC-1A, C-1198) Share tool-problem report text with instance admins; org
     /// owner or admin; audited `org.tool_problems_sharing.update` (security-critical).
     pub share_tool_problems: Option<bool>,
+    /// (phase 6, P6-CHL-1, C-1225) The organization's channel member limit, at least 2; org
+    /// owner or admin. Absent = unchanged, `null` = inherit; above the instance's → 422
+    /// `channel_limit_above_ceiling`.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub channel_max_members: Option<Option<i64>>,
 }
 
 impl PatchOrgRequest {
-    /// Nothing but the tool-problem sharing switch changes: an org admin may do that alone.
-    pub fn is_only_tool_problem_sharing(&self) -> bool {
+    /// Nothing but the settings an org admin may change alone changes: the tool-problem sharing
+    /// switch and the channel member limit.
+    pub fn is_only_admin_settings(&self) -> bool {
         let Self {
             name,
             slug,
@@ -487,12 +518,15 @@ impl PatchOrgRequest {
             outgoing_webhooks_enabled: None,
             outgoing_webhooks_per_minute_max: None,
             outgoing_webhooks_per_day_max: None,
-            share_tool_problems: Some(_),
+            share_tool_problems,
+            channel_max_members,
         }) = settings
         else {
             return false;
         };
-        name.is_none() && slug.is_none()
+        (share_tool_problems.is_some() || channel_max_members.is_some())
+            && name.is_none()
+            && slug.is_none()
     }
 }
 
@@ -550,6 +584,11 @@ pub struct PatchWorkspaceRequest {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub byo_posture: Option<Option<String>>,
+    /// (phase 6, P6-CHL-1, C-1225) The channel member limit, at least 2; absent = unchanged,
+    /// `null` = inherit. Above the value in force above it → 422 `channel_limit_above_ceiling`.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<i64>)]
+    pub channel_max_members: Option<Option<i64>>,
 }
 
 #[derive(Deserialize, ToSchema)]

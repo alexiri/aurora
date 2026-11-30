@@ -16,12 +16,14 @@ pub struct WorkspaceRow {
     pub memory_language: String,
     /// (RFE-025) `enabled` | `owners_only` | `disabled`; null = inherit.
     pub byo_posture: Option<String>,
+    /// (P6-CHL-1) The workspace's own channel member limit; null = inherit.
+    pub channel_max_members: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-const COLS: &str =
-    "id, org_id, slug, name, timezone, memory_language, byo_posture, created_at, updated_at";
+const COLS: &str = "id, org_id, slug, name, timezone, memory_language, byo_posture, \
+    channel_max_members, created_at, updated_at";
 
 pub const SLUG_CONSTRAINT: &str = "workspaces_org_id_slug_key";
 
@@ -363,6 +365,22 @@ pub async fn get_access<'e, E: PgExecutor<'e>>(
     )))
     .bind(ws)
     .bind(user)
+    .fetch_optional(exec)
+    .await?)
+}
+
+/// (P6-CHL-1) Sets the workspace channel member limit (`None` = inherit).
+pub async fn set_channel_max_members<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    limit: Option<i32>,
+) -> Result<Option<WorkspaceRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE workspaces SET channel_max_members = $2, updated_at = now() WHERE id = $1
+         RETURNING {COLS}"
+    )))
+    .bind(id)
+    .bind(limit)
     .fetch_optional(exec)
     .await?)
 }

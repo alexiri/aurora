@@ -3,8 +3,9 @@ use super::dto::*;
 use super::service;
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::channels::space_rules::{self, Levels};
 use crate::domains::emergency_access::service::{ReadKind, ReadOf, record_read};
-use crate::http::auth::{AgentCaller, Caller, SessionCaller};
+use crate::http::auth::{AgentCaller, Caller, SessionCaller, require_own};
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path, Query};
 use crate::http::pagination::{Page, PageParams};
@@ -427,7 +428,15 @@ async fn with_byo(state: &AppState, row: agents::AgentRow) -> Result<Agent, ApiE
     .get(&row.id)
     .copied()
     .unwrap_or(false);
+    // (P6-CHL-1, C-1225) The channel member limit in force for the agent.
+    let limit = space_rules::member_limit(
+        &state.pool,
+        state.ops().channels.max_members,
+        Levels::for_agent(&row),
+    )
+    .await?;
     let mut a = Agent::from(row);
+    a.effective_channel_max_members = Some(limit);
     a.byo = byo;
     a.needs_update = behind;
     crate::domains::freeze::service::decorate_agents(state, std::slice::from_mut(&mut a)).await?;
@@ -531,7 +540,11 @@ async fn patch_agent(
     Path(id): Path<Uuid>,
     Json(req): Json<PatchAgentRequest>,
 ) -> Result<Json<Agent>, ApiError> {
-    let before = visible_agent(&caller, &state, id).await?;
+    let (before, auth) = visible_agent_auth(&caller, &state, id).await?;
+    // (P6-CHL-1, D-536) Where the agent answers is the workspace owners' to decide.
+    if req.channel_max_members.is_some() {
+        require_own(&auth)?;
+    }
     let row = service::patch(&state, &caller, id, &req).await?;
     audit::record(
         &state,

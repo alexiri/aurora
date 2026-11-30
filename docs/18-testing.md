@@ -1306,6 +1306,26 @@ its instance counterpart beside it, none is loosened.)
   `instance-integrations-gitlab.spec.ts` (a tag of one organization's account wakes its agent only, each way) run
   in the `real-stack` project and are skipped without the stack. Last run and results: `docs/tasks/P6-ICH-4.md`.
 
+### Channel lists (phase 6, P6-CHANLIST, D-534, D-536, C-1223..C-1227, SEC-184)
+- **Data** (P6-CHL-1): `crates/aurora-db/tests/it/channel_space_rules.rs` (the level fixes the scope columns; one
+  entry per level scope, integration and space; limits at least 2; entries go with their integration, organization,
+  workspace or agent and outlive their author) and `deletion.rs` (`channel_space_rules_cascade_from_every_scope`).
+- **The decision** (P6-CHL-1): the unit tests of `services/aurora-api/src/domains/channels/space_rules.rs`, one per
+  branch of `13 §5.15`'s four steps: direct messages, a deny over an allow, an allow list per level (and a level
+  with none), group messages, the limit and its level on a tie, an allow entry that does not lift it, an unknown
+  count, an issue tracker.
+- **Routes** (P6-CHL-1): `services/aurora-api/tests/it/channels_space_rules.rs`: each level's editors and no one
+  else (an organization admin without own access to the workspace is refused); an organization cannot read or
+  remove another's entries; `already_listed`, `space_not_listable`, `integration_not_served`, `too_many_entries`,
+  `channel_limit_above_ceiling` at organization, workspace and agent; clamping through the four levels with
+  `{ value, level }`; the picker's two views; a private label hidden from who may not see the channel, and while the
+  platform can't say; the effective rule; `space_open` against the database per agent's levels, and failing rather
+  than opening when a rule can't be read. `permission_matrix.rs` has the new routes. A private channel's audit rows
+  carry its ref and kind, never its label; membership questions behind labels are at most eight at a time, stop at a
+  silent platform and are reused per person for a minute (`channels/label_membership.rs` has the cache's unit
+  tests).
+- **Traffic** (P6-CHL-2): the silent-closed-space journeys of SEC-184's test column.
+
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).
 - Dependency graph: `aurora-gateway` and `aurora-api` do not depend on

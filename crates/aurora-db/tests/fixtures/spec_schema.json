@@ -162,6 +162,7 @@
       "brief",
       "byo_require_context",
       "byo_source_cidrs",
+      "channel_max_members",
       "created_by",
       "effort",
       "eval_judge_model_id",
@@ -510,6 +511,19 @@
       "setup",
       "status",
       "status_reason"
+    ],
+    "channel_space_rules": [
+      "agent_id",
+      "created_by",
+      "effect",
+      "id",
+      "integration_id",
+      "level",
+      "org_id",
+      "space_kind",
+      "space_label",
+      "space_ref",
+      "workspace_id"
     ],
     "cli_logins": [
       "api_key_id",
@@ -1900,6 +1914,7 @@
     ],
     "workspaces": [
       "byo_posture",
+      "channel_max_members",
       "frozen_at",
       "frozen_authority",
       "frozen_by_user_id",
@@ -2078,6 +2093,7 @@
       "brief": "text not null",
       "byo_require_context": "bool not null",
       "byo_source_cidrs": "text[] null",
+      "channel_max_members": "int null",
       "created_by": "uuid null",
       "effort": "text null",
       "eval_judge_model_id": "text null",
@@ -2426,6 +2442,19 @@
       "setup": "jsonb null",
       "status": "text",
       "status_reason": "text null"
+    },
+    "channel_space_rules": {
+      "agent_id": "uuid null",
+      "created_by": "uuid null",
+      "effect": "text not null",
+      "id": "uuid not null",
+      "integration_id": "uuid not null",
+      "level": "text not null",
+      "org_id": "uuid null",
+      "space_kind": "text not null",
+      "space_label": "text not null",
+      "space_ref": "text not null",
+      "workspace_id": "uuid null"
     },
     "cli_logins": {
       "api_key_id": "uuid null",
@@ -3816,6 +3845,7 @@
     },
     "workspaces": {
       "byo_posture": "text null",
+      "channel_max_members": "int null",
       "frozen_at": "timestamptz null",
       "frozen_authority": "text null",
       "frozen_by_user_id": "uuid null",

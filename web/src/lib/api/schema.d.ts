@@ -556,6 +556,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/channel-space-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The instance's allow and deny entries (instance admins). */
+        get: operations["adminListChannelSpaceRules"];
+        put?: never;
+        /**
+         * Add an instance entry. 409 `already_listed`, `link_required`; 422 `space_not_listable`,
+         *     `too_many_entries`; 503 `connector_unavailable`.
+         */
+        post: operations["adminCreateChannelSpaceRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/channel-space-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an instance entry. */
+        delete: operations["adminDeleteChannelSpaceRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/connector-host-tokens": {
         parameters: {
             query?: never;
@@ -2145,6 +2183,61 @@ export interface paths {
         put: operations["putAgentByo"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/channel-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The effective rule of an agent on one platform: its member limit and the entries of its four
+         *     levels (`can_own`).
+         */
+        get: operations["getAgentChannelRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/channel-space-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agent's own allow and deny entries (`can_own` of its workspace). */
+        get: operations["listAgentChannelSpaceRules"];
+        put?: never;
+        /** Add an agent entry (`can_own`). Refusals as the organization route's. */
+        post: operations["createAgentChannelSpaceRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/channel-space-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an agent entry (`can_own`). */
+        delete: operations["deleteAgentChannelSpaceRule"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4671,7 +4764,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Spaces the caller is in and the bot is in (C-714). */
+        /**
+         * The bot's spaces: with `mine=true` those the caller is in (C-714); with `for=rules` those the
+         *     caller may put on an allow or deny list (C-1225).
+         */
         get: operations["listMyIntegrationSpaces"];
         put?: never;
         post?: never;
@@ -5535,6 +5631,44 @@ export interface paths {
          */
         post: operations["probeChannelIntegration"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/channel-space-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's allow and deny entries (org owner/admin). */
+        get: operations["listOrgChannelSpaceRules"];
+        put?: never;
+        /**
+         * Add an organization entry (org owner/admin). Refusals as the instance route's, plus 422
+         *     `integration_not_served`.
+         */
+        post: operations["createOrgChannelSpaceRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/channel-space-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an organization entry (org owner/admin). */
+        delete: operations["deleteOrgChannelSpaceRule"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7547,6 +7681,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{ws}/channel-space-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's allow and deny entries (`can_own`). */
+        get: operations["listWorkspaceChannelSpaceRules"];
+        put?: never;
+        /** Add a workspace entry (`can_own`). Refusals as the organization route's. */
+        post: operations["createWorkspaceChannelSpaceRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{ws}/channel-space-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a workspace entry (`can_own`). */
+        delete: operations["deleteWorkspaceChannelSpaceRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{ws}/connections": {
         parameters: {
             query?: never;
@@ -8494,8 +8663,15 @@ export interface components {
             avatar_url?: string | null;
             brief: string;
             byo?: components["schemas"]["ByoView"] | null;
+            /**
+             * Format: int32
+             * @description (phase 6, P6-CHL-1, D-536, C-1225) The agent's own channel member limit (`null` =
+             *     inherit).
+             */
+            channel_max_members?: number | null;
             /** Format: date-time */
             created_at: string;
+            effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
             /** @description (phase 2, RFE-006) Agent ∨ workspace ∨ organization is frozen. */
             effective_frozen: boolean;
             /** @description `low` | `medium` | `high` | `max`. */
@@ -9798,11 +9974,32 @@ export interface components {
             /** @description With `in_use`: this organization's agents only. */
             usage_here?: components["schemas"]["IntegrationUsage"];
         };
+        /** @enum {string} */
+        ChannelRuleEffect: "allow" | "deny";
         /**
          * @description (C-1215) Whose an integration is.
          * @enum {string}
          */
         ChannelScope: "org" | "instance";
+        /** @description One allow or deny entry (C-1224). */
+        ChannelSpaceRule: {
+            /** Format: date-time */
+            created_at: string;
+            created_by_label?: string | null;
+            effect: components["schemas"]["ChannelRuleEffect"];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            integration_id: string;
+            integration_label: string;
+            /** @description `instance`, `org`, `workspace` or `agent`. */
+            level: string;
+            /** @description `channel` or `private`, as it was when the entry was made. */
+            space_kind: string;
+            /** @description `null` for a private channel the reader may not see. */
+            space_label?: string | null;
+            space_ref: string;
+        };
         /** @description One version that left `awaiting_package` in the check. */
         CheckIngestedView: {
             /** @description `pending_approval` | `invalid`. */
@@ -10580,6 +10777,12 @@ export interface components {
             listen?: components["schemas"]["Listen"] | null;
             space_ref: string;
         };
+        CreateChannelSpaceRuleRequest: {
+            effect: components["schemas"]["ChannelRuleEffect"];
+            /** Format: uuid */
+            integration_id: string;
+            space_ref: string;
+        };
         CreateConnectorRequest: {
             /** @description Managed (required): the manifest digest the administrator reviewed. */
             approve_manifest_digest?: string | null;
@@ -11211,6 +11414,15 @@ export interface components {
             /** @description Default source CIDR list of BYO agents without their own; `null` = unrestricted. */
             source_cidrs: components["schemas"]["Sourced_Option_Vec_String"];
         };
+        /** @description What decides where one agent answers on one platform (C-1225). */
+        EffectiveChannelRules: {
+            /**
+             * @description The instance's, the organization's, the workspace's and the agent's entries, in that
+             *     order.
+             */
+            entries: components["schemas"]["ChannelSpaceRule"][];
+            max_members: components["schemas"]["EffectiveLimit"];
+        };
         EffectiveCredential: {
             /**
              * @description (phase 2, RFE-005) An enabled allow rule with a `user` identity targets this credential,
@@ -11256,6 +11468,12 @@ export interface components {
             egress: components["schemas"]["EffectiveEgress"];
             llm: components["schemas"]["EffectiveLlm"];
             non_compliant_secrets: components["schemas"]["NonCompliantSecret"][];
+        };
+        /** @description The member limit in force and the level that sets it. */
+        EffectiveLimit: {
+            level: components["schemas"]["RuleLevel"];
+            /** Format: int32 */
+            value: number;
         };
         EffectiveLlm: {
             endpoints: components["schemas"]["EffectiveEndpoint"][];
@@ -13257,6 +13475,11 @@ export interface components {
             /** @description `channel` or `private`. */
             kind: string;
             label: string;
+            /**
+             * Format: int32
+             * @description The platform's member count; absent when the connector sent none.
+             */
+            member_count?: number | null;
             space_ref: string;
         };
         MySpacesList: {
@@ -13467,6 +13690,7 @@ export interface components {
             contacts?: components["schemas"]["Contacts"] | null;
             /** Format: date-time */
             created_at: string;
+            effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
             external_id: string;
             frozen?: components["schemas"]["Frozen"] | null;
             /** Format: uuid */
@@ -13647,6 +13871,12 @@ export interface components {
              *     (default `true`); stored as `settings.calendar_invitations.enabled`.
              */
             calendar_invitations_enabled: boolean;
+            /**
+             * Format: int64
+             * @description (phase 6, P6-CHL-1, C-1225) The organization's own channel member limit (`null` = the
+             *     instance's), stored as `settings.channels.max_members`.
+             */
+            channel_max_members?: number | null;
             /** Format: int64 */
             max_agents?: number | null;
             /** Format: int64 */
@@ -13677,6 +13907,13 @@ export interface components {
         OrgSettingsPatch: {
             /** @description (phase 5, P5-CALINV, C-844) The calendar-invitation tools for the organization's agents. */
             calendar_invitations_enabled?: boolean | null;
+            /**
+             * Format: int64
+             * @description (phase 6, P6-CHL-1, C-1225) The organization's channel member limit, at least 2; org
+             *     owner or admin. Absent = unchanged, `null` = inherit; above the instance's → 422
+             *     `channel_limit_above_ceiling`.
+             */
+            channel_max_members?: number | null;
             /** Format: int64 */
             max_agents?: number | null;
             /**
@@ -14049,8 +14286,15 @@ export interface components {
                 avatar_url?: string | null;
                 brief: string;
                 byo?: components["schemas"]["ByoView"] | null;
+                /**
+                 * Format: int32
+                 * @description (phase 6, P6-CHL-1, D-536, C-1225) The agent's own channel member limit (`null` =
+                 *     inherit).
+                 */
+                channel_max_members?: number | null;
                 /** Format: date-time */
                 created_at: string;
+                effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
                 /** @description (phase 2, RFE-006) Agent ∨ workspace ∨ organization is frozen. */
                 effective_frozen: boolean;
                 /** @description `low` | `medium` | `high` | `max`. */
@@ -14290,6 +14534,27 @@ export interface components {
                 updated_at: string;
                 /** @description With `in_use`: this organization's agents only. */
                 usage_here?: components["schemas"]["IntegrationUsage"];
+            }[];
+            next_cursor?: string | null;
+        };
+        Page_ChannelSpaceRule: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                created_by_label?: string | null;
+                effect: components["schemas"]["ChannelRuleEffect"];
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                integration_id: string;
+                integration_label: string;
+                /** @description `instance`, `org`, `workspace` or `agent`. */
+                level: string;
+                /** @description `channel` or `private`, as it was when the entry was made. */
+                space_kind: string;
+                /** @description `null` for a private channel the reader may not see. */
+                space_label?: string | null;
+                space_ref: string;
             }[];
             next_cursor?: string | null;
         };
@@ -14680,6 +14945,7 @@ export interface components {
                 contacts?: components["schemas"]["Contacts"] | null;
                 /** Format: date-time */
                 created_at: string;
+                effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
                 external_id: string;
                 frozen?: components["schemas"]["Frozen"] | null;
                 /** Format: uuid */
@@ -15306,10 +15572,17 @@ export interface components {
                 audience?: components["schemas"]["WorkspaceAudience"] | null;
                 /** @description (phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit). */
                 byo_posture?: string | null;
+                /**
+                 * Format: int32
+                 * @description (phase 6, P6-CHL-1, C-1225) The workspace's own channel member limit (`null` =
+                 *     inherit).
+                 */
+                channel_max_members?: number | null;
                 contacts?: components["schemas"]["Contacts"] | null;
                 /** Format: date-time */
                 created_at: string;
                 effective_byo_posture?: components["schemas"]["ByoPostureView"] | null;
+                effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
                 /** @description (FIX-236, C-1165) True while the caller holds an active emergency read access here. */
                 emergency_reader: boolean;
                 /**
@@ -15393,6 +15666,13 @@ export interface components {
         };
         PatchAgentRequest: {
             brief?: string | null;
+            /**
+             * Format: int64
+             * @description (phase 6, P6-CHL-1, D-536, C-1225) The agent's channel member limit, at least 2;
+             *     `can_own` of the workspace. Absent = unchanged, `null` = inherit; above the workspace's
+             *     effective value → 422 `channel_limit_above_ceiling`.
+             */
+            channel_max_members?: number | null;
             effort?: string | null;
             harness?: string | null;
             model_endpoint_id?: string | null;
@@ -15577,6 +15857,12 @@ export interface components {
              *     inherit. Tighten-only.
              */
             byo_posture?: string | null;
+            /**
+             * Format: int64
+             * @description (phase 6, P6-CHL-1, C-1225) The channel member limit, at least 2; absent = unchanged,
+             *     `null` = inherit. Above the value in force above it → 422 `channel_limit_above_ceiling`.
+             */
+            channel_max_members?: number | null;
             memory_language?: string | null;
             name?: string | null;
             timezone?: string | null;
@@ -16961,6 +17247,11 @@ export interface components {
             require_approval?: boolean;
             targets?: components["schemas"]["Target"][];
         };
+        /**
+         * @description A level of rules, highest first.
+         * @enum {string}
+         */
+        RuleLevel: "instance" | "org" | "workspace" | "agent";
         RunnerList: {
             items: components["schemas"]["RunnerSummary"][];
         };
@@ -19812,10 +20103,17 @@ export interface components {
             audience?: components["schemas"]["WorkspaceAudience"] | null;
             /** @description (phase 2, RFE-025) The workspace's own BYO posture (`null` = inherit). */
             byo_posture?: string | null;
+            /**
+             * Format: int32
+             * @description (phase 6, P6-CHL-1, C-1225) The workspace's own channel member limit (`null` =
+             *     inherit).
+             */
+            channel_max_members?: number | null;
             contacts?: components["schemas"]["Contacts"] | null;
             /** Format: date-time */
             created_at: string;
             effective_byo_posture?: components["schemas"]["ByoPostureView"] | null;
+            effective_channel_max_members?: components["schemas"]["EffectiveLimit"] | null;
             /** @description (FIX-236, C-1165) True while the caller holds an active emergency read access here. */
             emergency_reader: boolean;
             /**
@@ -22347,6 +22645,199 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminListChannelSpaceRules: {
+        parameters: {
+            query?: {
+                integration_id?: string;
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminCreateChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChannelSpaceRuleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    adminDeleteChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -28768,6 +29259,282 @@ export interface operations {
             };
             /** @description not_byo | byo_cidr_invalid | byo_cidr_outside_default */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAgentChannelRules: {
+        parameters: {
+            query?: {
+                /** @description Required. */
+                integration_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveChannelRules"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listAgentChannelSpaceRules: {
+        parameters: {
+            query?: {
+                integration_id?: string;
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createAgentChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChannelSpaceRuleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteAgentChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent id */
+                agent: string;
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39630,8 +40397,10 @@ export interface operations {
     listMyIntegrationSpaces: {
         parameters: {
             query?: {
-                /** @description Must be `true`. */
+                /** @description `true`: the bot's spaces the caller is a member of (to bind an agent to). */
                 mine?: boolean | null;
+                /** @description `rules`: the spaces the caller may put on an allow or deny list. */
+                for?: string | null;
                 query?: string | null;
                 /** @description 1..=50, default 25. */
                 limit?: number | null;
@@ -39694,8 +40463,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43436,6 +44221,215 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgChannelSpaceRules: {
+        parameters: {
+            query?: {
+                integration_id?: string;
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createOrgChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChannelSpaceRuleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteOrgChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -52749,6 +53743,215 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listWorkspaceChannelSpaceRules: {
+        parameters: {
+            query?: {
+                integration_id?: string;
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createWorkspaceChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChannelSpaceRuleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelSpaceRule"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteWorkspaceChannelSpaceRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+                /** @description Entry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
