@@ -1375,6 +1375,37 @@ async fn a_member_put_between_the_named_ones_does_not_dodge_a_block_rule() {
     );
 }
 
+/// A receiver that coerces types acts on `"true"` or `1` as on `true`.
+#[tokio::test]
+async fn a_boolean_written_another_way_does_not_dodge_a_block_rule() {
+    let env = start(
+        |_, _| {
+            let mut rows = Rows::default();
+            rows.ws.rules.push(rule(
+                "no-force",
+                "block",
+                json!([{"type":"network","host":"127.0.0.1"}]),
+                json!({"conditions":[{"on":"body","op":"contains","value":"\"force\":true","json_pointer":"/target"}]}),
+            ));
+            rows
+        },
+        no_llm(),
+    )
+    .await;
+    for body in [
+        r#"{"target":{"force":true}}"#,
+        r#"{"target":{"force":"true"}}"#,
+        r#"{"target":{"force":1}}"#,
+        r#"{"target":{"force":"1"}}"#,
+    ] {
+        assert_eq!(post_status(&env, body).await, 403, "{body}");
+    }
+    assert_eq!(
+        post_status(&env, r#"{"target":{"force":"false"}}"#).await,
+        200
+    );
+}
+
 /// SEC-03: a rate-limited request never opens the secret (only the admitted ones do).
 #[tokio::test]
 async fn sec03_rate_limited_request_never_opens_the_secret() {

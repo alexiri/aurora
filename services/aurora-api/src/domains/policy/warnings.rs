@@ -172,8 +172,8 @@ pub fn overridden(ws_rules: &[PolicyRule], org_rules: &[PolicyRule]) -> Vec<Poli
 /// frees the request. A rule restricts when it blocks, asks for approval or limits the rate; a
 /// plain allow is freed too by getting past a `not_contains`.
 ///
-/// `condition_fields_unreadable`: with a pointer, a value that names several fields but is not
-/// whole members is only compared as text. `condition_raw_fields`: without a pointer, whole
+/// `condition_fields_unreadable`: with a pointer, a value that names several fields but is
+/// neither whole members nor an array is only compared as text. `condition_raw_fields`: without a pointer, whole
 /// members are compared with the body's bytes.
 pub fn condition_field_warnings(rules: &[PolicyRule]) -> Vec<PolicyWarning> {
     let mut out = Vec::new();
