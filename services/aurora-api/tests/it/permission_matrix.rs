@@ -184,9 +184,6 @@ enum G {
     /// (FIX-234, C-1160) `GET /workspaces/{ws}`: own access answers in full, an administrator
     /// without own access gets the metadata.
     WsUseOrAdminister,
-    /// (FIX-314, C-1229) `can_own` or `can_administer`; everyone else is refused as on a
-    /// `WsOwn` route (a member 403, someone without access 404).
-    WsOwnOrAdminister,
 }
 
 #[derive(Clone, Copy)]
@@ -1867,17 +1864,12 @@ fn want(g: G, so: bool, p: P) -> Want {
                 _ => Deny(&[404], None),
             }
         }
-        G::WsUse | G::WsApprove | G::WsOwn | G::WsUseKeyOnly | G::WsOwnOrAdminister => {
+        G::WsUse | G::WsApprove | G::WsOwn | G::WsUseKeyOnly => {
             if matches!(g, G::WsUseKeyOnly) && !p.is_key() {
                 return Deny(&[403], Some("forbidden"));
             }
             if p == P::WsKeyOther {
                 return Deny(&[403], Some("workspace_mismatch"));
-            }
-            if matches!(g, G::WsOwnOrAdminister)
-                && matches!(org_role(p), Some((role, true)) if role != "member")
-            {
-                return Allow;
             }
             match ws_access(p) {
                 WsAccess::None => {
@@ -1891,11 +1883,8 @@ fn want(g: G, so: bool, p: P) -> Want {
                         _ => Deny(&[404], None),
                     }
                 }
-                WsAccess::Member | WsAccess::Approver
-                    if matches!(g, G::WsOwn | G::WsOwnOrAdminister) =>
-                {
-                    Deny(&[403], Some("forbidden"))
-                }
+                WsAccess::Member if matches!(g, G::WsOwn) => Deny(&[403], Some("forbidden")),
+                WsAccess::Approver if matches!(g, G::WsOwn) => Deny(&[403], Some("forbidden")),
                 WsAccess::Member | WsAccess::Approver if matches!(g, G::WsApprove) => {
                     if ws_access(p) == WsAccess::Approver {
                         Allow

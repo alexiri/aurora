@@ -2924,7 +2924,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Presences of an agent (`can_use`, or `can_administer` read-only). */
+        /**
+         * Presences of an agent (`can_use`). A caller who only administers the workspace reads the
+         *     summary: `connection`, `setup` and `status_reason` are null and `poll` is `normal`.
+         */
         get: operations["listAgentPresences"];
         put?: never;
         /**
@@ -3213,7 +3216,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Space bindings of an agent (`can_own`, or `can_administer` read-only). */
+        /** Space bindings of an agent (`can_own`). */
         get: operations["listAgentSpaceBindings"];
         put?: never;
         /**

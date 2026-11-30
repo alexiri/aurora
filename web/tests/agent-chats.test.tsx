@@ -159,12 +159,19 @@ describe("Automations at Use", () => {
     expect(await screen.findByRole("button", { name: "Remove binding ~secret-room" })).toBeInTheDocument();
   });
 
-  it("an administrator of the workspace reads the names and changes nothing", async () => {
-    mount(tab(false), base({ orgRole: "admin", administers: true }), true);
-    const names = await screen.findByRole("list", { name: "Space binding list" });
-    expect(names).toHaveTextContent("~secret-room");
-    expect(within(names).queryByRole("button", { name: /Remove binding/ })).toBeNull();
-    expect(within(names).queryByRole("combobox")).toBeNull();
+  // (D-538) Administering a workspace gives the bot and the count, never the channels' names.
+  it.each([
+    ["one of its members", "member"],
+    ["not one of its people", null],
+  ])("an administrator of the workspace who is %s reads the count and no names", async (_who, wsRole) => {
+    const calls = mount(tab(false), base({ orgRole: "admin", administers: true, wsRole }), true);
+    expect(await screen.findByText("Answers in 3 channels. Workspace owners can see which.")).toBeInTheDocument();
+    // The workspace has been read by now: it says this person administers it.
+    await waitFor(() => expect(calls()).toContain("GET /v1/orgs/o1"));
+    expect(screen.queryByRole("list", { name: "Space binding list" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Space bindings" })).toBeNull();
+    expect(document.body).not.toHaveTextContent("secret-room");
+    expect(calls()).not.toContain("GET /v1/agents/a1/space-bindings");
   });
 
   it("a failed read of the chats is an error, never 'Chats 0'", async () => {

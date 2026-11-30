@@ -46,8 +46,7 @@ async fn owned_agent(s: &AppState, c: &Caller, agent: Uuid) -> Result<AgentRow, 
 }
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<SpaceBinding>, ApiError> {
-    // (C-1229) The read also answers `can_administer`; every write keeps `can_own`.
-    super::agent_chats::names_reader(s, c, agent).await?;
+    owned_agent(s, c, agent).await?;
     Ok(repo::list_for_agent(&s.pool, agent)
         .await?
         .iter()

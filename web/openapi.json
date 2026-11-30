@@ -17236,7 +17236,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Presences of an agent (`can_use`, or `can_administer` read-only).",
+        "summary": "Presences of an agent (`can_use`). A caller who only administers the workspace reads the\nsummary: `connection`, `setup` and `status_reason` are null and `poll` is `normal`.",
         "operationId": "listAgentPresences",
         "parameters": [
           {
@@ -19005,7 +19005,7 @@
         "tags": [
           "channels"
         ],
-        "summary": "Space bindings of an agent (`can_own`, or `can_administer` read-only).",
+        "summary": "Space bindings of an agent (`can_own`).",
         "operationId": "listAgentSpaceBindings",
         "parameters": [
           {

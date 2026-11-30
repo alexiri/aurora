@@ -4243,16 +4243,24 @@ SEC-184; `18 §Channel lists`; `20` (member counts, `space.info`). Briefs P6-CHL
   ~<space>: <reason>." with the reason in words ("it is on a deny list", "it is not on the allow list", "it has more
   than <limit> members", "its member count could not be read"). `find_recipient` leaves closed spaces out.
 
-## FIX-314: where an agent is in chat is visible (D-537)
+## FIX-314: where an agent is in chat is visible (D-537, D-538)
 
-Who sees an agent's chats: `can_use`, and `can_administer` (FIX-234) read-only. The names of the channels an agent
-is bound in stay with `can_own` and `can_administer`. An emergency grant (C-1165) adds nothing here.
+Who sees an agent's chats: the workspace's people (`can_use`), and, as the summary only, an organization
+administrator who is not one of them (`can_administer`, FIX-234; D-538): platform, bot, state and channel count. The
+names of the channels an agent is bound in stay with own-right `can_own`. An emergency grant (C-1165) adds nothing
+here.
 
-- C-1229 **Presences for readers.** `GET /v1/agents/{agent}/presences` also answers a caller with `can_administer` on
-  the agent's workspace (read-only; no other presence route changes). Each `Presence` gains `bindings: { count: int }`,
-  the agent's active space bindings on that presence's integration. `GET /v1/agents/{agent}/space-bindings` answers
-  `can_own` or `can_administer`; `POST`, `PATCH` and `DELETE` of space bindings keep `can_own`. A member with
-  neither is 403 as before; a caller with no access to the workspace is 404.
+- C-1229 **Presences for readers** (amended by D-538). `GET /v1/agents/{agent}/presences` also answers a caller with
+  `can_administer` on the agent's workspace (read-only; no other presence route changes). Each `Presence` gains
+  `bindings: { count: int }`, the agent's active space bindings on that presence's integration. A caller **without
+  their own access to the workspace**, who reads only because they administer it, gets every item **reduced to the
+  summary, in every workspace, personal or team**: `connection`, `setup` and `status_reason` are `null` and `poll` is
+  `"normal"` (the fields stay in the shape; they are not omitted). `id`, `agent_id`, `integration_id`,
+  `connector_id`, `tenant_label`, `mode`, `handle`, `status`, `served`, `created_at` and `bindings` are as for
+  anyone else; `status` is the same value, so it can read `needs_attention` with no reason. A direct member who is
+  also an organization administrator reads as a member. `GET /v1/agents/{agent}/space-bindings` (the channels'
+  names) answers own-right `can_own` only, as before FIX-314: an administrator without own access is 403
+  `workspace_access_required`, a member who is not an owner 403, a caller with no access 404.
 - C-1230 **A workspace's chats.** `GET /v1/workspaces/{ws}/agent-chats` (`can_use` on the workspace, or
   `can_administer`) → `{ items: [{ agent_id, presences: [PresenceSummary] }] }`. `PresenceSummary = {
   integration_id, connector_id, platform_label, tenant_label, mode: "shared"|"dedicated", handle: string|null,
@@ -4260,12 +4268,14 @@ is bound in stay with `can_own` and `can_administer`. An emergency grant (C-1165
   is the connector's display name (the connector id while it has none); `status` and `served` are the values C-1229
   shows. It covers the agents the Agents list shows in that workspace, and has one item per agent that has at least
   one presence (items ordered by agent id). One query for the list: no query per agent. A caller without either right
-  is 404 (an administrator without own access is answered).
+  is 404 (an administrator without own access is answered). Nothing beyond `PresenceSummary` is ever in it: no
+  channel names and no presence detail, for any caller (D-538).
 - C-1231 **A connection's agents in an organization.** `GET /v1/orgs/{org}/channel-integrations/{id}/agents` (org
   `owner`/`admin`, else 403; the integration must be the organization's own or offered to it, else 404) → `{ items:
   [{ agent_id, agent_name, agent_handle, workspace_id, workspace_name, mode, handle, status, served,
   bindings_count }] }`, ordered by agent name, then workspace name. Only this organization's agents: on an instance
-  integration never another organization's (SEC-183 (3)).
+  integration never another organization's (SEC-183 (3)). It carries the agent, its workspace, the bot, the state and
+  the channel count, and no channel names or presence detail (D-538).
 
 ## Shared schemas
 

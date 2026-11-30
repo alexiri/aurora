@@ -3385,10 +3385,12 @@ Schedules · Webhooks · Chats** with counts, and one list. Empty: "No automatio
   platform tenant's label, the bot's `@handle`, the state (**On**, **Needs attention**, **Setting up**, **Off**, or
   **Paused** while the organization doesn't use the platform) and, for the shared bot, "in N channels" ("in 1 channel", "in
   no channels"). The state is always a word. A tracker account has no channels.
-- **Who sees what.** Everyone who can use the agent sees where it is. The names of the channels it is bound in are for the
-  workspace's owners, and for an organization's owners and admins (`administers`), who read and change nothing. Anyone else
-  reads "Answers in 3 channels. Workspace owners can see which." ("Answers in no channels yet." at zero). An emergency
-  reader sees no chats.
+- **Who sees what** (D-537, amended by D-538). Everyone who can use the agent sees where it is. The names of the channels
+  it is bound in are for the workspace's owners in their own right, and nobody else. Anyone else reads "Answers in 3
+  channels. Workspace owners can see which." ("Answers in no channels yet." at zero), an organization's owners and admins
+  included, whether or not they are among the workspace's people. One who is not gets the summary only from the API too
+  (platform, bot, state, channel count): no status reason, settings or backing account. An emergency reader sees no
+  chats.
 - **Where.** (1) The agent's header, under the name, one line per chat, each a link to Automations' chats
   (`?tab=channels`; a bring-your-own agent: `?tab=connect`); nothing when the agent is in no chat. (2) The workspace's
   Agents cards, from one list for the workspace; a failed read says so above the cards. (3) The organization's Chat

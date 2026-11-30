@@ -1,11 +1,11 @@
-//! Where an agent is in chat (FIX-314, D-537; C-1229..C-1231): who may read an agent's presences
-//! and its channels' names, a workspace's chats in one list, and the agents of one organization on
-//! a connection. Reads only.
+//! Where an agent is in chat (FIX-314, D-537, D-538; C-1229..C-1231): who may read an agent's
+//! presences and how much of them, a workspace's chats in one list, and the agents of one
+//! organization on a connection. Reads only.
 
-use super::dto::{PresenceMode, PresenceStatus};
+use super::dto::{Presence, PresenceMode, PresencePoll, PresenceStatus};
 use super::presence_connection as backed;
 use crate::app::AppState;
-use crate::http::auth::{Caller, require_own};
+use crate::http::auth::Caller;
 use crate::http::error::ErrorEnvelope;
 use crate::http::json::{Json, Path};
 use aurora_core::ApiError;
@@ -26,44 +26,75 @@ async fn agent_row(s: &AppState, id: Uuid) -> Result<AgentRow, ApiError> {
         .ok_or_else(|| ApiError::not_found("Agent not found."))
 }
 
-/// `can_use` on the workspace, or else `can_administer` of it (FIX-234), which reads where an
-/// agent is and changes nothing. A caller with neither gets the `can_use` refusal.
-async fn use_or_administer(s: &AppState, c: &Caller, ws: Uuid) -> Result<(), ApiError> {
+/// How much of a presence its reader gets (C-1229, D-538).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reading {
+    /// One of the workspace's people (`can_use` in their own right).
+    Whole,
+    /// Someone who only administers the workspace: [`summary_only`].
+    Summary,
+}
+
+/// `can_use` on the workspace, or else `can_administer` of it (FIX-234), which reads the summary
+/// of where an agent is and changes nothing. A caller with neither gets the `can_use` refusal.
+async fn use_or_administer(s: &AppState, c: &Caller, ws: Uuid) -> Result<Reading, ApiError> {
     let Err(refused) = c.workspace(s, ws).await else {
-        return Ok(());
+        return Ok(Reading::Whole);
     };
     match c.administer(s, ws).await {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(Reading::Summary),
         Err(_) => Err(refused),
     }
 }
 
-/// The agent, for a read of its presences (C-1229).
+/// How much of the agent's presences the caller reads (C-1229).
 pub(super) async fn presence_reader(
     s: &AppState,
     c: &Caller,
-    id: Uuid,
-) -> Result<AgentRow, ApiError> {
-    let agent = agent_row(s, id).await?;
-    use_or_administer(s, c, agent.workspace_id).await?;
-    Ok(agent)
+    agent: Uuid,
+) -> Result<Reading, ApiError> {
+    let agent = agent_row(s, agent).await?;
+    use_or_administer(s, c, agent.workspace_id).await
 }
 
-/// The agent, for a read of the **names** of the channels it is bound in: `can_own`, or
-/// `can_administer` (C-1229). A name can be a private channel its reader is not in, so `can_use`
-/// is not enough.
-pub(super) async fn names_reader(s: &AppState, c: &Caller, id: Uuid) -> Result<AgentRow, ApiError> {
-    let agent = agent_row(s, id).await?;
-    let refused = match c.workspace(s, agent.workspace_id).await {
-        Ok(auth) => match require_own(&auth) {
-            Ok(()) => return Ok(agent),
-            Err(e) => e,
-        },
-        Err(e) => e,
-    };
-    match c.administer(s, agent.workspace_id).await {
-        Ok(_) => Ok(agent),
-        Err(_) => Err(refused),
+/// What an administrator who is not one of the workspace's people reads of a presence (D-538):
+/// the platform, the bot, its state and how many channels. Why it needs attention (the slowed
+/// poll is such a reason), its settings and the account behind it are the workspace's.
+/// Every field is named, so a new one cannot reach this reader without a decision here.
+pub(super) fn summary_only(p: Presence) -> Presence {
+    let Presence {
+        id,
+        agent_id,
+        integration_id,
+        connector_id,
+        tenant_label,
+        mode,
+        handle,
+        status,
+        status_reason: _,
+        created_at,
+        connection: _,
+        setup: _,
+        poll: _,
+        served,
+        bindings,
+    } = p;
+    Presence {
+        id,
+        agent_id,
+        integration_id,
+        connector_id,
+        tenant_label,
+        mode,
+        handle,
+        status,
+        status_reason: None,
+        created_at,
+        connection: None,
+        setup: None,
+        poll: PresencePoll::Normal,
+        served,
+        bindings,
     }
 }
 

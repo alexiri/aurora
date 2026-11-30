@@ -28,6 +28,127 @@ fn item<'a>(v: &'a Value, key: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no item with {key}={value} in {v}"))
 }
 
+/// A connection of the workspace, and a presence that has every piece of detail: why it needs
+/// attention, settings and the connection behind it.
+async fn with_detail(w: &W, agent: Uuid) -> Uuid {
+    let connection = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version,
+             label, status, credentials_ref)
+         VALUES ($1,$2,$3,'acme_app','acme','1.0.0','SECRET-account-label','active','x')",
+    )
+    .bind(connection)
+    .bind(w.org)
+    .bind(w.ws)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE channel_presences SET connection_id = $2, status = 'needs_attention',
+             status_reason = 'SECRET-reason', setup = '{\"projects\": [\"SECRET-project\"]}'
+          WHERE agent_id = $1",
+    )
+    .bind(agent)
+    .bind(connection)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    connection
+}
+
+/// D-538: an administrator who is not one of the workspace's people reads the summary of a
+/// presence and none of its detail; its people read it whole.
+#[tokio::test]
+async fn an_administrator_without_own_access_reads_the_summary_of_a_presence_only() {
+    let w = W::new().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let a = w.agent("a1").await;
+    let (s, v) = w.attach(&w.wsowner, a, integ, "shared").await;
+    assert_eq!(s, 201, "{v}");
+    binding(&w, a, integ, "c-secret-room").await;
+    let connection = with_detail(&w, a).await;
+    let presences = format!("/v1/agents/{a}/presences");
+
+    // Its people, a plain member included, and the organization's owner who is one of them.
+    for who in [&w.wsmember, &w.wsowner, &w.owner] {
+        let (s, v) = w.call(who, Method::GET, &presences, None).await;
+        assert_eq!(s, 200, "{v}");
+        let p = &v["items"][0];
+        assert_eq!(p["connection"]["id"], connection.to_string(), "{v}");
+        assert_eq!(p["connection"]["label"], "SECRET-account-label", "{v}");
+        assert_eq!(p["setup"], json!({"projects": ["SECRET-project"]}), "{v}");
+        assert!(p["status_reason"].is_string(), "{v}");
+    }
+
+    let summary_only = |v: &Value| {
+        let p = &v["items"][0];
+        for detail in ["connection", "setup", "status_reason"] {
+            assert_eq!(p[detail], Value::Null, "{detail}: {v}");
+        }
+        assert_eq!(p["poll"], "normal", "{v}");
+        // The bot, its state and how many channels.
+        assert_eq!(p["mode"], "shared", "{v}");
+        assert_eq!(p["handle"], "daneel", "{v}");
+        assert_eq!(p["status"], "needs_attention", "{v}");
+        assert_eq!(p["served"], true, "{v}");
+        assert_eq!(p["bindings"], json!({"count": 1}), "{v}");
+        let text = v.to_string();
+        assert!(
+            !text.contains("SECRET") && !text.contains("secret-room"),
+            "{v}"
+        );
+        assert!(!text.contains(&connection.to_string()), "{v}");
+    };
+    let (s, v) = w.call(&w.admin, Method::GET, &presences, None).await;
+    assert_eq!(s, 200, "{v}");
+    summary_only(&v);
+    // The workspace list is the summary already.
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::GET,
+            &format!("/v1/workspaces/{}/agent-chats", w.ws),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(!v.to_string().contains("SECRET"), "{v}");
+
+    // A slowed poll is a reason too.
+    sqlx::query(
+        "UPDATE channel_presences SET connection_id = NULL, status_reason = 'poll_slowed'
+          WHERE agent_id = $1",
+    )
+    .bind(a)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let (_, v) = w.call(&w.wsmember, Method::GET, &presences, None).await;
+    assert_eq!(v["items"][0]["poll"], "slowed", "{v}");
+    let (_, v) = w.call(&w.admin, Method::GET, &presences, None).await;
+    assert_eq!(v["items"][0]["poll"], "normal", "{v}");
+    assert_eq!(v["items"][0]["status_reason"], Value::Null, "{v}");
+
+    // An administrator who is made one of its people reads as one: the detail, still no names.
+    let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adm@x.io'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    w.h.bind_ws(w.ws, admin_id, "member").await;
+    let (s, v) = w.call(&w.admin, Method::GET, &presences, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["items"][0]["status_reason"], "poll_slowed", "{v}");
+    let (s, v) = w
+        .call(
+            &w.admin,
+            Method::GET,
+            &format!("/v1/agents/{a}/space-bindings"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 403, "{v}");
+}
+
 #[tokio::test]
 async fn presences_are_read_by_users_and_administrators_with_their_binding_count() {
     let w = W::new().await;
@@ -55,20 +176,25 @@ async fn presences_are_read_by_users_and_administrators_with_their_binding_count
         assert_eq!(s, 404, "{v}");
     }
 
-    // The names: `can_own` and `can_administer`, never a plain member.
+    // The names: the workspace's owners in their own right (D-538), never a plain member or
+    // an administrator who is not one of its people.
     let bindings = format!("/v1/agents/{a}/space-bindings");
-    for who in [&w.wsowner, &w.admin] {
+    for who in [&w.wsowner, &w.owner] {
         let (s, v) = w.call(who, Method::GET, &bindings, None).await;
         assert_eq!(s, 200, "{v}");
         assert_eq!(v["items"].as_array().unwrap().len(), 2, "{v}");
     }
     let (s, v) = w.call(&w.wsmember, Method::GET, &bindings, None).await;
     assert_eq!(s, 403, "{v}");
+    let (s, v) = w.call(&w.admin, Method::GET, &bindings, None).await;
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["error"]["code"], "workspace_access_required", "{v}");
+    assert!(!v.to_string().contains("secret-room"), "{v}");
     let (s, v) = w.call(&w.plain, Method::GET, &bindings, None).await;
     assert_eq!(s, 404, "{v}");
 
-    // An administrator reads and changes nothing.
-    let (_, v) = w.call(&w.admin, Method::GET, &bindings, None).await;
+    // An administrator reads the summary and changes nothing.
+    let (_, v) = w.call(&w.wsowner, Method::GET, &bindings, None).await;
     let id = v["items"][0]["id"].as_str().unwrap().to_owned();
     for (m, path, body) in [
         (

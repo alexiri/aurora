@@ -599,22 +599,21 @@ export function NoChatYet({ agentName, wsId }: { agentName?: string; wsId?: stri
 }
 
 /**
- * (FIX-314, D-537, C-1229) Which channels the agent answers in. The **names** are for the workspace's owners, and for an
- * organization's owners and admins (`administers`), who change nothing: a name can be a private channel the reader is not
- * in. Everyone else reads how many there are. Only an owner's controls are gated (Expert).
+ * (FIX-314, D-537, D-538, C-1229) Which channels the agent answers in. The **names** are for the workspace's owners in
+ * their own right (`canOwn`): a name can be a private channel the reader is not in. Everyone else, an organization's
+ * owners and admins included, reads how many there are. The names show at every level; their controls are Expert.
  */
-function ChannelNames({ agentId, canOwn, wsId }: { agentId: string; canOwn: boolean; wsId?: string }) {
-  const workspace = useWorkspace(wsId);
+function ChannelNames({ agentId, canOwn }: { agentId: string; canOwn: boolean }) {
   const presences = usePresences(agentId);
   const alt = useAltitude();
   const [opened, setOpened] = useState(false);
   const shared = (presences.data?.items ?? []).filter((p) => p.mode === "shared");
   const count = shared.reduce((n, p) => n + p.bindings.count, 0);
-  if (canOwn || workspace.data?.administers) {
+  if (canOwn) {
     return (
       <div className="space-y-3">
-        <Bindings agentId={agentId} manage={canOwn && (alt.allows("expert") || opened)} />
-        {canOwn && count > 0 ? (
+        <Bindings agentId={agentId} manage={alt.allows("expert") || opened} />
+        {count > 0 ? (
           <Altitude id="chat.bindings" level="expert" label="Listening, follow-ups and removing channels" onOpen={() => setOpened(true)}>
             {null}
           </Altitude>
@@ -622,8 +621,7 @@ function ChannelNames({ agentId, canOwn, wsId }: { agentId: string; canOwn: bool
       </div>
     );
   }
-  // Until the workspace is read, it isn't known whether this person may read the names.
-  if (shared.length === 0 || (wsId && workspace.isPending)) return null;
+  if (shared.length === 0) return null;
   return <p className="text-sm text-ink-2">{answersInText(count)}</p>;
 }
 
@@ -644,7 +642,7 @@ export function ChannelsBody({ agentId, agentName = "this agent", orgId, canOwn,
         {byo ? null : <NarrationSwitch wsId={wsId} agentId={agentId} value={narrationCards} canOwn={canOwn} />}
       </Altitude>
       {/* (P5-REFINE-3, P5-REFINE-14) The channels' controls and the reach requests are Expert. */}
-      <ChannelNames agentId={agentId} canOwn={canOwn} wsId={wsId} />
+      <ChannelNames agentId={agentId} canOwn={canOwn} />
       {byo ? null : (
         <Altitude id="chat.reach" level="expert">
           <Reach agentId={agentId} canOwn={canOwn} />
