@@ -56,6 +56,114 @@ async fn with_detail(w: &W, agent: Uuid) -> Uuid {
     connection
 }
 
+/// The organization admin without own access (`W::admin`) becomes one of the workspace's people.
+async fn make_admin_a_member(w: &W) {
+    let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adm@x.io'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    w.h.bind_ws(w.ws, admin_id, "member").await;
+}
+
+/// D-538: on an issue tracker the "bot" is an account, whose handle an administrator without own
+/// access does not read, in any of the three reads. A chat platform's bot keeps its handle.
+#[tokio::test]
+async fn an_administrator_without_own_access_reads_a_bots_handle_and_no_accounts() {
+    let w = W::new().await;
+    let chat = w.integration(&w.fake, "T1").await;
+    let tracker = w.integration(&w.manual, "T2").await;
+    // The second platform is an issue tracker: anyone can write in its spaces.
+    sqlx::query(
+        "UPDATE connectors SET manifest = jsonb_set(manifest, '{capabilities,open_spaces}', 'true')
+          WHERE id = 'manual'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let a = w.agent("a1").await;
+    w.dedicated(a, chat, "BOT1").await;
+    let account = presence(&w, a, w.org, tracker, "dedicated").await;
+    sqlx::query("UPDATE channel_presences SET handle = 'alice-account' WHERE id = $1")
+        .bind(account)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+
+    // (who, the integration whose agents they list, whether they read the account's handle)
+    let read = |who: &String, whole: bool| {
+        let (w, who) = (&w, who.clone());
+        async move {
+            let want = if whole {
+                json!("alice-account")
+            } else {
+                Value::Null
+            };
+            for path in [
+                format!("/v1/agents/{a}/presences"),
+                format!("/v1/workspaces/{}/agent-chats", w.ws),
+            ] {
+                let (s, v) = w.call(&who, Method::GET, &path, None).await;
+                assert_eq!(s, 200, "{v}");
+                let items = if v["items"][0]["presences"].is_array() {
+                    json!({"items": v["items"][0]["presences"]})
+                } else {
+                    v.clone()
+                };
+                let of = |i: Uuid| item(&items, "integration_id", &i.to_string())["handle"].clone();
+                assert_eq!(of(tracker), want, "{path}: {v}");
+                assert_eq!(of(chat), "h", "{path}: {v}");
+                assert_eq!(v.to_string().contains("alice-account"), whole, "{v}");
+            }
+        }
+    };
+    let on_connection = |who: &String, integration: Uuid, want: Value| {
+        let (w, who) = (&w, who.clone());
+        async move {
+            let path = format!(
+                "/v1/orgs/{}/channel-integrations/{integration}/agents",
+                w.org
+            );
+            let (s, v) = w.call(&who, Method::GET, &path, None).await;
+            assert_eq!(s, 200, "{v}");
+            assert_eq!(v["items"][0]["handle"], want, "{v}");
+        }
+    };
+
+    read(&w.wsmember, true).await;
+    read(&w.wsowner, true).await;
+    read(&w.admin, false).await;
+    // The organization's list: decided per agent, by the caller's own access to its workspace.
+    on_connection(&w.owner, tracker, json!("alice-account")).await;
+    on_connection(&w.admin, tracker, Value::Null).await;
+    on_connection(&w.owner, chat, json!("h")).await;
+    on_connection(&w.admin, chat, json!("h")).await;
+
+    make_admin_a_member(&w).await;
+    read(&w.admin, true).await;
+    on_connection(&w.admin, tracker, json!("alice-account")).await;
+}
+
+/// A handle is shown to such an administrator only when the platform is known to be a chat
+/// platform: when what the connector is cannot be read, it counts as an account's.
+#[tokio::test]
+async fn a_handle_of_an_unknown_kind_is_not_an_administrators() {
+    let w = W::new().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let a = w.agent("a1").await;
+    let (s, v) = w.attach(&w.wsowner, a, integ, "shared").await;
+    assert_eq!(s, 201, "{v}");
+    sqlx::query("UPDATE connectors SET manifest = NULL WHERE id = 'fake'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let path = format!("/v1/agents/{a}/presences");
+    let (s, v) = w.call(&w.admin, Method::GET, &path, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["items"][0]["handle"], Value::Null, "{v}");
+    let (_, v) = w.call(&w.wsmember, Method::GET, &path, None).await;
+    assert_eq!(v["items"][0]["handle"], "daneel", "{v}");
+}
+
 /// D-538: an administrator who is not one of the workspace's people reads the summary of a
 /// presence and none of its detail; its people read it whole.
 #[tokio::test]
@@ -88,7 +196,8 @@ async fn an_administrator_without_own_access_reads_the_summary_of_a_presence_onl
         assert_eq!(p["poll"], "normal", "{v}");
         // The bot, its state and how many channels.
         assert_eq!(p["mode"], "shared", "{v}");
-        assert_eq!(p["handle"], "daneel", "{v}");
+        // Backed by an app connection, the handle is that account's: not an administrator's.
+        assert_eq!(p["handle"], Value::Null, "{v}");
         assert_eq!(p["status"], "needs_attention", "{v}");
         assert_eq!(p["served"], true, "{v}");
         assert_eq!(p["bindings"], json!({"count": 1}), "{v}");
@@ -128,13 +237,11 @@ async fn an_administrator_without_own_access_reads_the_summary_of_a_presence_onl
     let (_, v) = w.call(&w.admin, Method::GET, &presences, None).await;
     assert_eq!(v["items"][0]["poll"], "normal", "{v}");
     assert_eq!(v["items"][0]["status_reason"], Value::Null, "{v}");
+    // With no account behind it, it is the platform's shared bot again.
+    assert_eq!(v["items"][0]["handle"], "daneel", "{v}");
 
     // An administrator who is made one of its people reads as one: the detail, still no names.
-    let admin_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'adm@x.io'")
-        .fetch_one(w.h.pool())
-        .await
-        .unwrap();
-    w.h.bind_ws(w.ws, admin_id, "member").await;
+    make_admin_a_member(&w).await;
     let (s, v) = w.call(&w.admin, Method::GET, &presences, None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["items"][0]["status_reason"], "poll_slowed", "{v}");

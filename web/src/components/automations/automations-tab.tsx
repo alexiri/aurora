@@ -25,7 +25,7 @@ import { type AutomationFilter } from "@/components/agents/sections";
 import { useDetachPresence, usePresenceOptions, usePresences, type Presence } from "@/lib/api/channels";
 import { useConnectors } from "@/lib/api/connectors";
 import { useOrg } from "@/lib/api/queries";
-import { isTrackerPresence, trackerStateText } from "@/lib/channels";
+import { isTrackerConnector, isTrackerPresence, trackerStateText } from "@/lib/channels";
 import { botText, channelsText } from "@/lib/chat-presence";
 import { useSchedules } from "@/lib/api/schedules";
 import { useWebhooks } from "@/lib/api/webhooks";
@@ -36,7 +36,7 @@ import { WhoCan } from "@/components/ui/who-can";
 type NewKind = "schedule" | "webhook" | "chat";
 
 /** (P5-REFINE-14) A chat the agent is in, as a row: the platform, where, On or Paused; the setup is in the Chats group below. */
-function ChatRow({ agentId, agentName, p, platform, orgId }: { agentId: string; agentName: string; p: Presence; platform: string; orgId?: string }) {
+function ChatRow({ agentId, agentName, p, platform, orgId, trackerPlatform }: { agentId: string; agentName: string; p: Presence; platform: string; orgId?: string; trackerPlatform: boolean }) {
   // (P6-ICH-3) The agent's organization doesn't use the platform at the moment: the row is paused and says so.
   const paused = isPaused(p);
   const on = !paused && (p.status === "active" || p.status === "needs_attention");
@@ -44,7 +44,7 @@ function ChatRow({ agentId, agentName, p, platform, orgId }: { agentId: string; 
   const [removing, setRemoving] = useState(false);
   const openChannel = () => document.getElementById("chats")?.scrollIntoView({ block: "start" });
   // (P6-PING-4) An agent's own tracker account has no channel: its words are the account's.
-  const tracker = isTrackerPresence(p);
+  const tracker = trackerPlatform || isTrackerPresence(p);
   const openLabel = tracker ? "Open settings" : "Open channel";
   // (FIX-314, D-537) The bot, and for the shared bot how many channels it is bound in. A tracker account is in no chat.
   const where = tracker
@@ -168,7 +168,8 @@ export function AutomationsTab({
   const sch = schedules.data.items;
   const hooks = webhooks.data.items;
   const chats = presences.data?.items ?? [];
-  const platformOf = (p: Presence) => connectors.data?.items.find((c) => c.id === p.connector_id)?.display_name ?? "a chat platform";
+  const connectorOf = (p: Presence) => connectors.data?.items.find((c) => c.id === p.connector_id);
+  const platformOf = (p: Presence) => connectorOf(p)?.display_name ?? "a chat platform";
   const hasPlatform = (options.data?.items.length ?? 0) > 0 || chats.length > 0;
   // (FIX-314) A failed read of the chats is said as one, never counted as none.
   const chatsFailed = !readOnly && presences.isError;
@@ -245,7 +246,9 @@ export function AutomationsTab({
               {show("webhooks")
                 ? hooks.map((w) => <WebhookRow key={w.id} agentId={agentId} agentName={agentName} w={w} agentBase={agentBase} wsId={wsId} canOwn={canOwn} onReveal={setReveal} select={pick(w.id)} readOnly={readOnly} />)
                 : null}
-              {show("chats") ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} orgId={orgId} />) : null}
+              {show("chats")
+                ? chats.map((p) => <ChatRow key={p.id} agentId={agentId} agentName={agentName} p={p} platform={platformOf(p)} orgId={orgId} trackerPlatform={isTrackerConnector(connectorOf(p))} />)
+                : null}
             </ItemList>
           ) : chatsFailed && filter === "chats" ? null : (
             <p className="text-sm text-muted">Nothing of this kind yet.</p>

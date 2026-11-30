@@ -3389,14 +3389,19 @@ Schedules · Webhooks · Chats** with counts, and one list. Empty: "No automatio
   it is bound in are for the workspace's owners in their own right, and nobody else. Anyone else reads "Answers in 3
   channels. Workspace owners can see which." ("Answers in no channels yet." at zero), an organization's owners and admins
   included, whether or not they are among the workspace's people. One who is not gets the summary only from the API too
-  (platform, bot, state, channel count): no status reason, settings or backing account. An emergency reader sees no
-  chats.
+  (platform, bot, state, channel count): no status reason, settings or backing account, and no handle where the "bot" is
+  a person's account (an issue tracker), which then reads **Own account**. An emergency reader sees no chats.
 - **Where.** (1) The agent's header, under the name, one line per chat, each a link to Automations' chats
   (`?tab=channels`; a bring-your-own agent: `?tab=connect`); nothing when the agent is in no chat. (2) The workspace's
   Agents cards, from one list for the workspace; a failed read says so above the cards. (3) The organization's Chat
   platforms page, under each connection: "Agents on <label>", each with its name (a link to the agent), workspace, bot,
   state and channels; "No agent of <Org> is on it yet." when there is none. (4) A bring-your-own agent has no Automations
-  page: its Computer: Connect page has the same **Presences** list and channel names or count.
+  page: its Computer: Connect page has the same **Presences** list and channel names or count. A tracker's row uses the
+  account's words ("Own account"), told by the connector. That page **leaves out** every attach, detach, re-attach and
+  setup control the viewer's rights don't allow, instead of showing it disabled: an administrator who is not one of the
+  workspace's people gets none, and no line that would open them; a member gets no re-attach of the agent's own bot, no
+  choice of a dedicated bot and no account connect button, and reads why. (On Automations the owner-only choices stay
+  visible, disabled, with the reason, §14.)
 - **View levels.** The presence rows (platform, tenant, bot, state) show at every level. Attaching, detaching,
   re-attaching, the tracker account's changes, the next steps and progress in chat are Set up; the controls of each bound
   channel (listening, follow-ups, remove) and reach requests are Expert. Each gated block shows the standard line that

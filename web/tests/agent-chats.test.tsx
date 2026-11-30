@@ -127,6 +127,88 @@ describe("the agent's header", () => {
   });
 });
 
+// (D-538) An issue tracker's "bot" is a person's account: an administrator without own access gets no handle, and no
+// connection to tell it by, so the connector says what the platform is.
+describe("a bring-your-own agent's Connect page", () => {
+  const jira = { id: "jira", display_name: "Jira", icon_url: "/v1/connectors/jira/icon", capabilities: { open_spaces: true }, presence_setup: {}, integration_setup: {} };
+  const reducedAccount = presence({ id: "p3", integration_id: "i3", connector_id: "jira", tenant_label: "jira.example.org", mode: "dedicated", handle: null, bindings: { count: 0 } });
+  const ownBot = presence({ id: "p2", integration_id: "i2", tenant_label: "other.example.com", mode: "dedicated", handle: "@ops-helper", bindings: { count: 0 } });
+  const option = (over: Record<string, unknown>) => ({
+    integration_id: "i9", scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: "new.example.com", modes: ["dedicated", "shared"],
+    can_attach: ["shared"], presence_setup: {}, attached: false, ...over,
+  });
+
+  function byoRoutes(over: Parameters<typeof base>[0], items: unknown[]): Record<string, Handler> {
+    window.history.replaceState(null, "", "/o/acme/w/ops/agents/scout?tab=connect");
+    return {
+      ...base({ ...over, agent: { ...agent, kind: "byo", byo: { posture: "enabled" } } }),
+      "GET /v1/connectors": () => json(200, { items: [...connectors, jira] }),
+      "GET /v1/agents/a1/presences": () => json(200, { items }),
+    };
+  }
+  const chatsGroup = async () => {
+    await screen.findByRole("list", { name: "Presence list" });
+    return document.getElementById("chats")!;
+  };
+
+  it("shows an administrator without own access the accounts as such, and nothing to press", async () => {
+    const calls = mount(<AgentPage />, byoRoutes({ orgRole: "admin", wsRole: null, administers: true }, [reducedAccount, ownBot, presence()]), true);
+    const group = await chatsGroup();
+    const list = within(group).getByRole("list", { name: "Presence list" });
+    await waitFor(() => expect(within(list).getByText("jira.example.org").closest("li")).toHaveTextContent("Own account"));
+    const account = within(list).getByText("jira.example.org").closest("li")!;
+    expect(account).not.toHaveTextContent("Own bot");
+    expect(account).not.toHaveTextContent("@");
+    expect(list).toHaveTextContent("Own bot @ops-helper");
+    expect(list).toHaveTextContent("Shared bot @aurora");
+    // Hidden, not disabled: no attach, detach, re-attach or setup control, and no line that would reveal one.
+    expect(within(group).queryAllByRole("button")).toEqual([]);
+    expect(within(group).queryAllByRole("combobox")).toEqual([]);
+    expect(within(group).queryByText("Attach and detach chats")).toBeNull();
+    expect(within(group).getByText("Answers in 3 channels. Workspace owners can see which.")).toBeInTheDocument();
+    expect(calls()).not.toContain("GET /v1/agents/a1/presence-options");
+    expect(calls()).not.toContain("GET /v1/agents/a1/space-bindings");
+    // The header too: the platform, "Own account" with no handle, and the state.
+    const header = screen.getByRole("list", { name: "In chat" });
+    await waitFor(() => expect(header).toHaveTextContent("jira.example.org · Own account · On"));
+  });
+
+  it("hides from a member what needs an owner, and keeps what a member may do", async () => {
+    mount(
+      <AgentPage />,
+      {
+        ...byoRoutes({ wsRole: "member" }, [ownBot]),
+        "GET /v1/agents/a1/presence-options": () =>
+          json(200, { items: [option({}), option({ integration_id: "i8", connector_id: "jira", connector_name: "Jira", tenant_label: "jira.example.org", modes: ["dedicated"], can_attach: [], connection: { app_id: "jira-dc", app_name: "Jira", method_id: "token", candidates: [] } })] }),
+      },
+      true,
+    );
+    const group = await chatsGroup();
+    const list = within(group).getByRole("list", { name: "Presence list" });
+    // The agent's own bot is re-attached by owners; anyone who uses the agent may detach it.
+    expect(within(list).getByRole("button", { name: "Detach" })).toBeInTheDocument();
+    expect(within(list).queryByRole("button", { name: "Re-attach" })).toBeNull();
+    // Attaching: the shared bot only. The agent's own bot or account is not offered at all.
+    const identity = await within(group).findByRole("combobox", { name: "Identity" });
+    expect(within(identity).getByRole("option", { name: "Shared bot" })).toBeInTheDocument();
+    expect(within(group).queryByRole("option", { name: "Dedicated bot for this agent" })).toBeNull();
+    expect(within(group).queryByRole("button", { name: "Connect Scout's Jira account" })).toBeNull();
+  });
+
+  it("an owner keeps every control", async () => {
+    mount(
+      <AgentPage />,
+      { ...byoRoutes({ wsRole: "owner" }, [ownBot]), "GET /v1/agents/a1/presence-options": () => json(200, { items: [option({ can_attach: ["shared", "dedicated"] })] }) },
+      true,
+    );
+    const group = await chatsGroup();
+    expect(await within(group).findByRole("option", { name: "Dedicated bot for this agent" })).toBeEnabled();
+    const list = within(group).getByRole("list", { name: "Presence list" });
+    expect(await within(list).findByRole("button", { name: "Re-attach" })).toBeEnabled();
+    expect(within(list).getByRole("button", { name: "Detach" })).toBeEnabled();
+  });
+});
+
 describe("Automations at Use", () => {
   it("a member sees the bot and the channel count, no channel names and no setup controls", async () => {
     const calls = mount(tab(false), base());
@@ -251,6 +333,17 @@ describe("the workspace's agents", () => {
     expect(lists[0]!.closest("li")).toHaveTextContent("@scout");
     expect(calls().filter((c) => c.includes("presences"))).toHaveLength(0);
     expect(calls().filter((c) => c === "GET /v1/workspaces/w1/agent-chats")).toHaveLength(1);
+  });
+
+  it("calls a tracker account without a handle its own account", async () => {
+    mount(<AgentsView />, {
+      ...base({ orgRole: "admin", wsRole: null, administers: true }),
+      "GET /v1/connectors": () => json(200, { items: [{ id: "jira", display_name: "Jira", icon_url: "/v1/connectors/jira/icon", capabilities: { open_spaces: true } }] }),
+      "GET /v1/workspaces/w1/agent-chats": () =>
+        json(200, { items: [{ agent_id: "a1", presences: [{ ...summary, connector_id: "jira", platform_label: "Jira", tenant_label: "jira.example.org", mode: "dedicated", handle: null, bindings_count: 0 }] }] }),
+    });
+    const list = await screen.findByRole("list", { name: "In chat" });
+    await waitFor(() => expect(list).toHaveTextContent("jira.example.org · Own account · On"));
   });
 
   it("says when the chats could not be read", async () => {

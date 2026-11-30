@@ -6,7 +6,8 @@ import type { MouseEvent, ReactNode } from "react";
 import { MessageIcon } from "@/components/ui/icons";
 import type { components } from "@/lib/api/schema";
 import { useConnectors } from "@/lib/api/connectors";
-import { atHandle, channelsText, chatState } from "@/lib/chat-presence";
+import { isTrackerConnector } from "@/lib/channels";
+import { atHandle, botText, channelsText, chatState } from "@/lib/chat-presence";
 import { cn } from "@/lib/utils";
 
 type S = components["schemas"];
@@ -64,7 +65,9 @@ export function ChatSummary({
       {items.map((p) => {
         const connector = connectors.data?.items.find((c) => c.id === p.connector_id);
         const state = chatState(p);
-        const words = [p.tenant_label, atHandle(p.handle), state.label, channelsText(p.mode, p.channels)].filter(Boolean).join(" · ");
+        // (D-538) A tracker's account without a handle (an administrator without own access reads none) says what it is.
+        const handle = atHandle(p.handle) ?? (isTrackerConnector(connector) ? botText(p.mode, null, true) : null);
+        const words = [p.tenant_label, handle, state.label, channelsText(p.mode, p.channels)].filter(Boolean).join(" · ");
         const line: ReactNode = (
           <>
             <PlatformIcon src={connector?.icon_url} name={connector?.display_name ?? p.connector_id} />

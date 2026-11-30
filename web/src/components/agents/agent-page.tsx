@@ -397,7 +397,8 @@ export function AgentPage() {
           {tab === "connect" && byo ? (
             <div className="space-y-8">
               <ConnectTab agent={agent} wsId={wsId} canOwn={canOwn} />
-              {emergency ? null : <ByoChats agentId={agent.id} agentName={agent.name} orgId={workspace.data?.org_id} canOwn={canOwn} wsId={wsId} />}
+              {/* `my_role` is the viewer's own access; an administrator who has none uses nothing here. */}
+              {emergency ? null : <ByoChats agentId={agent.id} agentName={agent.name} orgId={workspace.data?.org_id} canOwn={canOwn} canUse={!!workspace.data?.my_role} wsId={wsId} />}
             </div>
           ) : null}
         </div>

@@ -353,6 +353,23 @@ pub async fn own_access<'e, E: PgExecutor<'e>>(
     Ok(r.as_deref().and_then(WorkspaceRole::parse))
 }
 
+/// (FIX-314, D-538) Those of `workspaces` the person has [`own_access`] to, in one query: a list
+/// across workspaces decides per row what its reader may see. API only, like [`own_access`].
+pub async fn own_access_among<'e, E: PgExecutor<'e>>(
+    exec: E,
+    user: Uuid,
+    workspaces: &[Uuid],
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT workspace_id FROM own_workspace_access
+          WHERE user_id = $1 AND workspace_id = ANY($2)",
+    )
+    .bind(user)
+    .bind(workspaces)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// The outcome of [`can_ssh`] (docs/04 §SSH access, D-239(a)): who may SSH into which sandbox is
 /// the web terminal's rule. `Denied` collapses "agent unknown", "person disabled" and "no
 /// `can_use`" so a caller cannot probe which one it was (the API answers 404).

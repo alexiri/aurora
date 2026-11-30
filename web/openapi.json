@@ -64124,7 +64124,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The bot's handle. Null when it is a person's account (an issue tracker) and the caller\nhas no own access to the agent's workspace."
           },
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
@@ -76321,7 +76322,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The bot's handle. Null for a caller who only administers the workspace when it is a\nperson's account (an issue tracker)."
           },
           "integration_id": {
             "type": "string",

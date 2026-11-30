@@ -12673,6 +12673,10 @@ export interface components {
             agent_name: string;
             /** Format: int64 */
             bindings_count: number;
+            /**
+             * @description The bot's handle. Null when it is a person's account (an issue tracker) and the caller
+             *     has no own access to the agent's workspace.
+             */
             handle?: string | null;
             mode: components["schemas"]["PresenceMode"];
             served: boolean;
@@ -16584,6 +16588,10 @@ export interface components {
              */
             bindings_count: number;
             connector_id: string;
+            /**
+             * @description The bot's handle. Null for a caller who only administers the workspace when it is a
+             *     person's account (an issue tracker).
+             */
             handle?: string | null;
             /** Format: uuid */
             integration_id: string;

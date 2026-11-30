@@ -4254,9 +4254,13 @@ here.
   `bindings: { count: int }`, the agent's active space bindings on that presence's integration. A caller **without
   their own access to the workspace**, who reads only because they administer it, gets every item **reduced to the
   summary, in every workspace, personal or team**: `connection`, `setup` and `status_reason` are `null` and `poll` is
-  `"normal"` (the fields stay in the shape; they are not omitted). `id`, `agent_id`, `integration_id`,
-  `connector_id`, `tenant_label`, `mode`, `handle`, `status`, `served`, `created_at` and `bindings` are as for
-  anyone else; `status` is the same value, so it can read `needs_attention` with no reason. A direct member who is
+  `"normal"` (the fields stay in the shape; they are not omitted). **`handle` is also `null` when it is a person's
+  account and not a bot**: a presence on an issue tracker (the connector's `open_spaces` capability: GitLab, Jira) or
+  one backed by an app connection. A handle counts as a bot's only when the connector's manifest can be read and
+  declares no `open_spaces`; otherwise it counts as an account's. A chat platform's bot, shared or the agent's own,
+  keeps its handle. `id`, `agent_id`, `integration_id`, `connector_id`, `tenant_label`, `mode`, `status`, `served`,
+  `created_at` and `bindings` are as for anyone else; `status` is the same value, so it can read `needs_attention`
+  with no reason. A direct member who is
   also an organization administrator reads as a member. `GET /v1/agents/{agent}/space-bindings` (the channels'
   names) answers own-right `can_own` only, as before FIX-314: an administrator without own access is 403
   `workspace_access_required`, a member who is not an owner 403, a caller with no access 404.
@@ -4268,13 +4272,15 @@ here.
   shows. It covers the agents the Agents list shows in that workspace, and has one item per agent that has at least
   one presence (items ordered by agent id). One query for the list: no query per agent. A caller without either right
   is 404 (an administrator without own access is answered). Nothing beyond `PresenceSummary` is ever in it: no
-  channel names and no presence detail, for any caller (D-538).
+  channel names and no presence detail, for any caller (D-538). For a caller who reads only through
+  `can_administer`, `handle` is `null` for a person's account (C-1229's rule).
 - C-1231 **A connection's agents in an organization.** `GET /v1/orgs/{org}/channel-integrations/{id}/agents` (org
   `owner`/`admin`, else 403; the integration must be the organization's own or offered to it, else 404) → `{ items:
   [{ agent_id, agent_name, agent_handle, workspace_id, workspace_name, mode, handle, status, served,
   bindings_count }] }`, ordered by agent name, then workspace name. Only this organization's agents: on an instance
   integration never another organization's (SEC-183 (3)). It carries the agent, its workspace, the bot, the state and
-  the channel count, and no channel names or presence detail (D-538).
+  the channel count, and no channel names or presence detail (D-538). `handle` follows C-1229's rule **row by row**:
+  `null` for a person's account where the caller has no access of their own to that agent's workspace.
 
 ## Shared schemas
 

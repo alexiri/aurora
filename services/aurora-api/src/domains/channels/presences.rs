@@ -1,7 +1,7 @@
 //! Presence lifecycle (docs/13 §5.7; C-34): attach, detach, re-attach, provisioning results,
 //! deprovision on agent/workspace/org/integration deletion, rename.
 
-use super::agent_chats::{Reading, summary_only};
+use super::agent_chats::{Reading, summaries_only};
 use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
@@ -194,11 +194,11 @@ pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<Presence>
     let reading = super::agent_chats::presence_reader(s, c, agent).await?;
     let rows = repo::list_for_agent(&s.pool, agent).await?;
     let views = backed::views(s, &rows).await?;
-    Ok(match reading {
-        Reading::Whole => views,
+    match reading {
+        Reading::Whole => Ok(views),
         // (D-538) An administrator who is not one of the workspace's people.
-        Reading::Summary => views.into_iter().map(summary_only).collect(),
-    })
+        Reading::Summary => summaries_only(s, &rows, views).await,
+    }
 }
 
 /// Modes an integration offers, shared by C-34 attach validation and C-39 options.
