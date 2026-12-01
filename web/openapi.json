@@ -47111,6 +47111,84 @@
         ]
       }
     },
+    "/v1/workspaces/{ws}/channel-rule-platforms": {
+      "get": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "The connections the workspace's lists can name: the active ones that serve its organization\n(`can_own`).",
+        "operationId": "listWorkspaceChannelRulePlatforms",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "description": "Workspace id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelRulePlatforms"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/workspaces/{ws}/channel-space-rules": {
       "get": {
         "tags": [
@@ -55897,6 +55975,51 @@
           "allow",
           "deny"
         ]
+      },
+      "ChannelRulePlatform": {
+        "type": "object",
+        "description": "(C-1232) A connection a workspace's lists can name: what any agent's presence options say\nof it, and nothing more.",
+        "required": [
+          "integration_id",
+          "connector_id",
+          "platform_label",
+          "tenant_label",
+          "scope"
+        ],
+        "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "integration_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "platform_label": {
+            "type": "string",
+            "description": "The platform's display name."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ChannelScope"
+          },
+          "tenant_label": {
+            "type": "string"
+          }
+        }
+      },
+      "ChannelRulePlatforms": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelRulePlatform"
+            },
+            "description": "By platform, then connection label."
+          }
+        }
       },
       "ChannelScope": {
         "type": "string",

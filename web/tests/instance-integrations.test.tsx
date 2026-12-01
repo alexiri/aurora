@@ -264,6 +264,80 @@ describe("Administration: Connected for organizations", () => {
   });
 });
 
+// (FIX-317, D-540) The instance's lists on an organization's own connection, from the same Administration page.
+describe("Administration: the instance's lists of an organization's own connection", () => {
+  const own = (over: Record<string, unknown> = {}) => ({
+    ...shared({ id: "i5", org_id: "o2", scope: "org", serves: undefined, tenant_label: "team.example.org" }), org: { id: "o2", name: "Physics" }, usage: [], ...over,
+  });
+  const entry = (n: number, over: Record<string, unknown> = {}) => ({
+    id: `r${n}`, level: "instance", integration_id: "i5", integration_label: "team.example.org", space_ref: `C${n}`, space_label: "town-square",
+    space_kind: "channel", effect: "deny", created_by_label: "Ada", created_at: T, ...over,
+  });
+
+  async function openFold() {
+    const section = await openPlatform();
+    const fold = within(section).getByText("Connected by an organization").closest("details") as HTMLDetailsElement;
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    const row = (await within(section).findByText("team.example.org")).closest("li")!;
+    return { section, row };
+  }
+  function openLists(row: HTMLElement) {
+    const fold = within(row).getByText("Where agents answer").closest("details") as HTMLDetailsElement;
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+  }
+
+  it("shows the connection's entries under its organization, adds one through the instance's routes, and has no limit field", async () => {
+    const calls = admin(
+      {
+        "GET /v1/admin/channel-space-rules": () => json(200, { items: [entry(1), entry(2, { effect: "allow", space_label: null, space_kind: "private" })], next_cursor: null }),
+        // What the API answers the picker for this admin: no private channel they are not in.
+        "GET /v1/integrations/i5/spaces": () => json(200, { items: [{ space_ref: "C3", label: "ops", kind: "channel", bot_present: true, member_count: 12 }] }),
+        "POST /v1/admin/channel-space-rules": () => json(201, entry(3, { space_ref: "C3", space_label: "ops" })),
+      },
+      { orgRows: [own()] },
+    );
+    const { row } = await openFold();
+    expect(within(row).getByText("Physics")).toBeInTheDocument();
+    // Nothing of the connection's lists is read until its own fold is opened.
+    expect(calls.some((c) => c.key === "GET /v1/admin/channel-space-rules")).toBe(false);
+    openLists(row);
+    const list = await within(row).findByRole("list", { name: "Channel list for Mattermost · team.example.org" });
+    expect(within(list).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "~town-squareMattermostBlockedRemove",
+      "A private channelMattermostAllowedRemove",
+    ]);
+    expect(row).not.toHaveTextContent("C2");
+    expect(calls.find((c) => c.key === "GET /v1/admin/channel-space-rules")?.url).toContain("integration_id=i5");
+    expect(within(row).queryByLabelText("Answer only in channels with at most … members")).toBeNull();
+
+    fireEvent.click(within(row).getByRole("button", { name: "Add channel on Mattermost · team.example.org" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a channel on Mattermost" });
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /~ops/ }));
+    // The picker holds what the API returned and nothing else (the two other choices are what agents do there).
+    expect(within(dialog).getAllByRole("radio").map((r) => r.closest("label")?.textContent?.match(/^~\S*?(?=\d)|^Block|^Allow/)?.[0])).toEqual(["~ops", "Block", "Allow"]);
+    expect(dialog).not.toHaveTextContent("Private ·");
+    expect(calls.find((c) => c.key === "GET /v1/integrations/i5/spaces")?.url).toBe("?for=rules&limit=50");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add channel" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === "POST /v1/admin/channel-space-rules")?.body).toEqual({ integration_id: "i5", space_ref: "C3", effect: "deny" }),
+    );
+    // Only the instance's rule routes and the picker: never the organization's own lists.
+    expect(calls.some((c) => c.key.includes("/v1/orgs/"))).toBe(false);
+    noForbiddenWords();
+  });
+
+  it("a connection that isn't working takes no new entry, and a failed read of its lists shows the error", async () => {
+    admin({ "GET /v1/admin/channel-space-rules": () => err(503, "unavailable", "Lists unavailable.") }, { orgRows: [own({ status: "disabled" })] });
+    const { row } = await openFold();
+    openLists(row);
+    expect(await within(row).findByRole("alert")).toBeInTheDocument();
+    expect(within(row).queryByText("No channels listed.")).toBeNull();
+    expect(within(row).queryByRole("button", { name: /Add channel/ })).toBeNull();
+  });
+});
+
 const links = [
   {
     id: "l1", integration_id: "i1", connector_id: "mattermost", tenant_label: LABEL, platform_user_ref: "u-77", method: "sso_username", created_at: T,

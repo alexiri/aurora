@@ -4285,6 +4285,23 @@ here.
   the channel count, and no channel names or presence detail (D-538). `handle` follows C-1229's rule **row by row**:
   `null` for a person's account where the caller has no access of their own to that agent's workspace.
 
+## FIX-317: a workspace's platforms for its channel lists (D-540)
+
+Nothing is widened. The instance's lists of an organization's own connection need no new contract: the admin
+connection list (C-1216) and the instance rule routes (C-1224) already serve them.
+
+- C-1232 **The connections a workspace's lists can name.** `GET /v1/workspaces/{ws}/channel-rule-platforms` (`can_own`
+  in the workspace's own right, D-473, as for the workspace's rule routes; a session, or an API key confined to the
+  workspace's organization) → `{ items: [{ integration_id: Uuid, connector_id: string, platform_label: string,
+  tenant_label: string, scope: "org"|"instance" }] }`. One item per connection that serves the workspace's
+  organization (`served`, `13 §5.14`) and is `active`; `platform_label` is the connector's display name (the
+  connector id while it has none). Ordered by `platform_label`, then `tenant_label`. Not paginated. Nothing else is in
+  it: no presences, agents, bindings, channels, counts, settings or bot. Each field is one every `can_use` member of
+  the workspace already reads for the same connection from an agent's presence options. 403 for anyone else who can
+  see the workspace: `forbidden` for a member who is not an owner, `workspace_access_required` for an organization
+  administrator without own access (D-477, D-538), `workspace_mismatch` for a key of another workspace; 404 for a
+  caller who cannot see it, another organization's owner or organization key included.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

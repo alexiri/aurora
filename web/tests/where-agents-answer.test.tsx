@@ -37,7 +37,6 @@ const workspace = (extra: Record<string, unknown> = {}) => ({
   id: "w1", org_id: "o1", slug: "ops", name: "Operations", my_role: "owner", timezone: "UTC", memory_language: "english", byo_posture: null,
   channel_max_members: null, effective_channel_max_members: { value: 80, level: "org" }, created_at: T, updated_at: T, ...extra,
 });
-const option = { integration_id: "i1", scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL, modes: ["shared"], can_attach: ["shared"], presence_setup: {}, attached: true };
 const presence = { id: "p1", agent_id: "a1", integration_id: "i1", connector_id: "mattermost", tenant_label: LABEL, mode: "shared", handle: "@aurora", status: "active", served: true, bindings: { count: 1 }, connection: null, created_at: T };
 const rule = (n: number, extra: Record<string, unknown> = {}) => ({
   id: `r${n}`, level: "org", integration_id: "i1", integration_label: LABEL, space_ref: `C${n}`, space_label: "town-square", space_kind: "channel", effect: "deny",
@@ -62,14 +61,17 @@ function orgSetup(extra: Record<string, Handler> = {}) {
   });
 }
 
+/** (C-1232) A connection serving the workspace's organization, as the workspace's own read gives it. */
+const wsPlatform = { integration_id: "i1", connector_id: "mattermost", platform_label: "Mattermost", tenant_label: LABEL, scope: "org" };
+
 function workspaceSetup(extra: Record<string, Handler> = {}) {
   return recordingFetch({
     "GET /v1/connectors": () => json(200, { items: [mattermost] }),
     "GET /v1/orgs/o1": () => json(200, org({ my_role: "member" })),
     "GET /v1/workspaces/w1": () => json(200, workspace()),
-    "GET /v1/workspaces/w1/agents": page([{ id: "a1", name: "Dani", handle: "dani" }]),
-    "GET /v1/agents/a1/presence-options": () => json(200, { items: [option] }),
     ...workspaceRuleRoutes(),
+    // After the shared empty one: this workspace's organization has a platform.
+    "GET /v1/workspaces/w1/channel-rule-platforms": () => json(200, { items: [wsPlatform] }),
     ...extra,
   });
 }
@@ -319,18 +321,56 @@ describe("the channel lists", () => {
 });
 
 describe("the workspace's card", () => {
-  it("lists the platforms from one of its agents, never the organization's own list or an admin route", async () => {
-    const calls = workspaceSetup();
+  // (FIX-317, D-540) The platforms come from the workspace's own read, so a workspace with no agent lists them too.
+  it("with no agent it lists the platforms and adds a Block entry, never reading an agent, the organization's list or an admin route", async () => {
+    const calls = workspaceSetup({
+      "GET /v1/workspaces/w1/agents": page([]),
+      "GET /v1/integrations/i1/spaces": () => json(200, spaces),
+      "POST /v1/workspaces/w1/channel-space-rules": () => json(201, rule(1, { level: "workspace" })),
+    });
     wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
-    expect(await screen.findByRole("button", { name: `Add channel on Mattermost · ${LABEL}` })).toBeInTheDocument();
-    expect(calls.some((c) => c.key === "GET /v1/orgs/o1/channel-integrations")).toBe(false);
-    expect(calls.some((c) => c.key.includes("/v1/admin/"))).toBe(false);
+    fireEvent.click(await screen.findByRole("button", { name: `Add channel on Mattermost · ${LABEL}` }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("radio", { name: /~town-square/ }));
+    expect(within(dialog).getByRole("radio", { name: /^Block/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add channel" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === "POST /v1/workspaces/w1/channel-space-rules")?.body).toEqual({ integration_id: "i1", space_ref: "C1", effect: "deny" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const asked = calls.map((c) => c.key);
+    expect(asked.filter((k) => k.includes("/agents") || k.includes("presence") || k === "GET /v1/orgs/o1/channel-integrations" || k.includes("/v1/admin/"))).toEqual([]);
   });
 
-  it("without an agent it says how to get a list", async () => {
-    workspaceSetup({ "GET /v1/workspaces/w1/agents": page([]) });
+  it("an issue tracker among them is marked as one", async () => {
+    workspaceSetup({
+      "GET /v1/connectors": () => json(200, { items: [mattermost, gitlab] }),
+      "GET /v1/workspaces/w1/channel-rule-platforms": () =>
+        json(200, { items: [{ integration_id: "i2", connector_id: "gitlab", platform_label: "GitLab", tenant_label: "gitlab.example.org", scope: "instance" }] }),
+      "GET /v1/workspaces/w1/channel-space-rules": page([rule(1, { integration_id: "i2", space_label: "group/project", level: "workspace" })]),
+    });
     wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
-    expect(await screen.findByText("Add an agent to this workspace to list channels here.")).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Channel list for GitLab · gitlab.example.org" });
+    // A tracker's space is named as it is, without the "~" of a chat channel.
+    await waitFor(() => expect(within(list).getByText("group/project")).toBeInTheDocument());
+  });
+
+  it("when no platform serves the organization it says so", async () => {
+    workspaceSetup({ "GET /v1/workspaces/w1/channel-rule-platforms": () => json(200, { items: [] }) });
+    wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
+    expect(await screen.findByText("No chat platform serves your organization.")).toBeInTheDocument();
+  });
+
+  it("a failed read of the platforms shows the error, never an empty list", async () => {
+    workspaceSetup({
+      "GET /v1/workspaces/w1/agents": page([]),
+      "GET /v1/workspaces/w1/channel-rule-platforms": () => err(403, "workspace_access_required", "The platforms are not yours to read."),
+    });
+    wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("No chat platform serves your organization.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add channel/ })).toBeNull();
   });
 
   it("is on General for the workspace's owners only, and nobody else asks for its lists", async () => {
@@ -344,7 +384,7 @@ describe("the workspace's card", () => {
       wrap(<GeneralTab workspace={workspace({ my_role }) as never} canOwn={canOwn} />);
       await screen.findByLabelText("Name");
       expect(screen.queryByTestId("where-agents-answer")).toBeNull();
-      expect(calls.some((c) => c.key.includes("channel-space-rules") || c.key.includes("presence-options"))).toBe(false);
+      expect(calls.some((c) => c.key.includes("channel-space-rules") || c.key.includes("channel-rule-platforms") || c.key.includes("presence-options"))).toBe(false);
       cleanup();
     }
   });
@@ -395,13 +435,19 @@ describe("answers without the optional fields", () => {
     workspaceSetup({
       "GET /v1/orgs/o1": () => json(200, bare),
       "GET /v1/workspaces/w1": () => json(200, { id: "w1", org_id: "o1", slug: "ops", name: "Operations", my_role: "owner" }),
-      "GET /v1/workspaces/w1/agents": () => json(200, {}),
+      "GET /v1/workspaces/w1/channel-rule-platforms": () => json(200, {}),
     });
     wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
     const input = await limitInput();
     expect(input.value).toBe("");
     expect(hintOf(input)).toBe("Direct messages are always answered.");
-    expect(await screen.findByText("Add an agent to this workspace to list channels here.")).toBeInTheDocument();
+    expect(await screen.findByText("No chat platform serves your organization.")).toBeInTheDocument();
+  });
+
+  it("a platform without its labels is still listed, by its connector", async () => {
+    workspaceSetup({ "GET /v1/workspaces/w1/channel-rule-platforms": () => json(200, { items: [{ integration_id: "i1", connector_id: "mattermost" }] }) });
+    wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
+    expect(await screen.findByRole("button", { name: "Add channel on Mattermost" })).toBeInTheDocument();
   });
 
   it("an agent, its workspace and its presences without them, and an effective rule with nothing in it", async () => {

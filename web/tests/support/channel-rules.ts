@@ -40,6 +40,7 @@ export const orgRuleRoutes = (org = "o1"): Record<string, Handler> => ({
 
 export const workspaceRuleRoutes = (ws = "w1"): Record<string, Handler> => ({
   [`GET /v1/workspaces/${ws}/channel-space-rules`]: noRules,
+  [`GET /v1/workspaces/${ws}/channel-rule-platforms`]: () => json(200, { items: [] }),
 });
 
 export const agentRuleRoutes = (agent = "a1"): Record<string, Handler> => ({

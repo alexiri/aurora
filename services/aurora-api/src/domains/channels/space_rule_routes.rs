@@ -40,6 +40,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(org_delete_rule))
         .routes(routes!(workspace_list_rules, workspace_create_rule))
         .routes(routes!(workspace_delete_rule))
+        .routes(routes!(workspace_rule_platforms))
         .routes(routes!(agent_list_rules, agent_create_rule))
         .routes(routes!(agent_delete_rule))
         .routes(routes!(agent_effective_rules))
@@ -671,6 +672,39 @@ async fn workspace_delete_rule(
     let scope = workspace_scope(&s, &c, ws).await?;
     delete(&s, &c, scope, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The connections the workspace's lists can name: the active ones that serve its organization
+/// (`can_own`).
+#[utoipa::path(get, path = "/workspaces/{ws}/channel-rule-platforms", operation_id = "listWorkspaceChannelRulePlatforms",
+    tag = "channels", params(("ws" = Uuid, Path, description = "Workspace id")),
+    responses((status = 200, body = ChannelRulePlatforms), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn workspace_rule_platforms(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(ws): Path<Uuid>,
+) -> Result<Json<ChannelRulePlatforms>, ApiError> {
+    // The people who edit the workspace's lists, and no one else.
+    let auth = c.workspace(&s, ws).await?;
+    require_own(&auth)?;
+    let items = integrations_repo::active_serving(&s.pool, auth.org_id)
+        .await?
+        .into_iter()
+        .map(|row| ChannelRulePlatform {
+            integration_id: row.id,
+            connector_id: row.connector_id,
+            platform_label: row.platform_label,
+            tenant_label: row.tenant_label,
+            scope: if row.org_id.is_none() {
+                ChannelScope::Instance
+            } else {
+                ChannelScope::Org
+            },
+        })
+        .collect();
+    Ok(Json(ChannelRulePlatforms { items }))
 }
 
 /// The agent's own allow and deny entries (`can_own` of its workspace).
