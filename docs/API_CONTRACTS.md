@@ -4438,15 +4438,22 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   comment's text because the platform reported none. The core keeps at most 5 per place, 1 500 characters of text
   each (cut with `…`), ids only in their shape and no backwards or absurd range, and writes each as one line
   `Suggests replacing lines X-Y of file "…" with: "<JSON string>" (<state>[; …]; suggestion_id=N)`
-  (`10 §Turn context`), in history as a mark (first proposal, 300 characters, "and N more"). The text is untrusted
+  (`10 §Turn context`), in history as a mark (first proposal, 300 characters, "and N more"). (FIX-324 review) Both
+  limits are on the **quoted** text (1 500 in the block, 300 in history, escapes included), a cut adds "text cut
+  short here; read the comment for all of it", a file name over 200 quoted characters is "the file named above" on
+  the proposal's line, and the earlier messages together keep at most 36 000 characters (the newest; "N older
+  message(s) left out"), so the block, the history and a long tagging message fit together. The text is untrusted
   data like every platform value: a JSON string with `<` `>` escaped. An older core ignores the field; an older
   connector sends none.
 - C-1241 **GitLab app tools and cards.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`, body
   `{ commit_message? }`) and `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`, body `{ ids: [integer],
-  commit_message? }`), held for approval; their cards say the lines and text are not on them, and show the number(s),
-  the count and the commit message (address and form spellings too, repeated `ids[]` as doubt). New summary
-  decoder `suggestion` (`{ suggestion: { text: <pointer>, line?: <pointer> } }`, `09 §3.4`); the two discussion
-  posting cards gain "Suggestion in the comment". New skill `gitlab-suggestions`. `26 §Suggestions`.
+  commit_message? }`). (FIX-324 review) Both carry `approval: ask` (held even at the Act level unless a rule names
+  the tool), `refuse_query: true` and a `body_check` (`allow_keys`; `commit_message` a string; `ids` a list of 1 to 4
+  entries), so a query string, a form body, another key or a fifth number is refused (`tool_query_refused`,
+  `tool_body_refused`) before any approval. Their cards say the person must check the change in GitLab (the card
+  cannot show it), and show the number(s), the count and the commit message. New summary decoder `suggestion` (`{
+  suggestion: { text: <pointer>, line?: <pointer> } }`, `09 §3.4`); the two discussion posting cards gain
+  "Suggestion in the comment". New skill `gitlab-suggestions`. `26 §Suggestions`.
 
 ## Shared schemas
 

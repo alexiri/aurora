@@ -787,9 +787,10 @@ text) and `mime_attachments` (the number of attachments of a message). (FIX-324,
 (`{ text: <pointer>, line?: <pointer> }`, a first step that reads the JSON body like `json`: for each
 fenced `suggestion` block of the comment at `text`, "Suggests replacing lines 13-15 with: …", counting the
 block's `-N+M` from the number at `line` (without `line`, "the commented line and N above it"); an empty
-block says the lines are deleted; a comment with a fence the strict reader (`aurora_core::suggestion`)
-cannot fully read adds a notice that it may hold one the card could not read; a comment with none gives no value;
-the repeat and doubt rules below apply to both pointers). **A summary of a request
+block says the lines are deleted; several start with their count; a comment with text a lenient reader may
+take for a suggestion that the strict reader (`aurora_core::suggestion`) did not read (a fence-like line anywhere,
+a raw HTML `pre` or `code` tag with an attribute: GitLab reads both) gets a notice **in front**, so the value's cut
+never removes it; a comment with none gives no value; the repeat and doubt rules below apply to both pointers). **A summary of a request
 that sends content to people outside the workspace (mail, calendar invitations, public issues and
 pages) lists every recipient and shows a clamped preview of the content; packages use a
 `summarize` hook where a template cannot.** (FIX-323 review, SEC-186) What a receiver reads

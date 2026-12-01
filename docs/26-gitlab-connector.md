@@ -500,6 +500,10 @@ newline keeps its last line without one; a CRLF file's text ends `\r\n`); `from_
 | unclosed fence, indented fence (≤ 3 spaces), `> ` quoted, `suggestion :-0+0` | **still a suggestion** (GitLab is lenient; the connector's own text reader is not) |
 | a line not in the diff, or an unchanged line with one number | `400 … line_code … must be a valid line code` (nothing is posted) |
 | a suggestion on a file comment (`position_type: file`) | `[]` |
+| (review, CE 19.5.9) `~~~suggestion` (tildes), a fence in a list item (`- ```suggestion`), `` ``` suggestion `` (a blank first), raw `<pre lang="suggestion">`, `<pre><code class="language-suggestion">`, a fence after a blank line inside `<details>` | **a suggestion** each |
+| (review) a fence indented two spaces | a suggestion whose text loses two leading spaces per line (`  two` / `    four` → `two` / `  four`) |
+| (review) `~~~` around a `` ```suggestion `` block, a fence inside `<div>` with no blank line, `<pre class="language-suggestion">`, `SUGGESTION`, a tab before the fence, lines ending in a lone `\r` | `[]` |
+| (review) a note edited to new suggestion text | **a new id** (`8` → `9`); applying the old id answers `404 Suggestion is not applicable as the suggestion was not found.`: an id's text never changes |
 
 **State.** `applied: true` (and `appliable: false`) once applied; `appliable: true` while it can be; **`appliable:
 false` and `applied: false` when it cannot** (its lines were changed by a newer commit, e.g. another suggestion
@@ -521,26 +525,38 @@ overlap in a batch `400 Suggestions are not applicable as their lines cannot ove
 `400 This merge request is closed. To apply this suggestion, edit this file directly.`; a **reporter or guest
 `403 Forbidden`**; a source branch protected so that the account may not push (maintainers only, or no one) `403
 Forbidden` (single and batch); an unknown id, or an empty `ids`, `404`; `ids` missing `400 ids is missing`.
+(Review, CE 19.5.9.) A batch with numbers of two merge requests (or projects) answers `404 Suggestions are not
+applicable as one or more suggestions were not found on this merge request.`; **a single apply of a number from
+another project succeeds** (the request names nothing else: the number is the server's); a JSON body sent with
+`Content-Type: application/x-www-form-urlencoded` is read as a form (`{"commit_message":"Harmless&commit_message=
+Evil&"}` committed the message `Evil`); a body with no content type is refused (`415`).
 
 **What the connector does.** `place::with_suggestions` turns the note's `suggestions` into `CodePosition.
 suggestions` (`id`, `first_line`/`last_line`, `text` without GitLab's final line break, `state`), on a merge request
 only. An empty list gives none. A note **without the member** on a merge request diff note (an older server) has
-the fences of its text that fully parse read instead (`aurora_core::suggestion::blocks`: lower case, `:-N+M` with N
-and M 0..100, closed, at the start of a line; nothing else), marked `from_text` with no id and no state; on an
-issue, a commit or a file comment nothing. The tagging note's own proposals go in its `location.code`, every
-history message's own in its `code`.
+the fences of its text that fully parse read instead (`aurora_core::suggestion::blocks`: backticks or tildes,
+lower case, `:-N+M` with N and M 0..100, closed, at most three spaces before it and that indent taken off the
+text, other fenced blocks skipped whole; nothing else), marked `from_text` with no id and no state; on an issue, a
+commit or a file comment nothing. The tagging note's own proposals go in its `location.code`, every history
+message's own in its `code`.
 
 **The agent's tools.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`) and
-`apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`) in the built-in GitLab app 1.7.0, held for approval like
-every write. The request names **only the suggestion numbers and the commit message**: the approval gateway cannot
-read GitLab to resolve them, so the card says in its title that the lines and the text are not on it, shows the
-numbers (and their count) and the message, and **the skill makes the agent state the file, lines and text in its
-message first**. A list that does not fit the card's value width shows its ellipsis; numbers sent in the address
-or a form as a repeated `ids[]` show doubt (a warning), not part of the list. The posting cards
-(`create_merge_request_discussion`, `reply_merge_request_discussion`) add a **Suggestion in the comment** row built
-by the `suggestion` decoder (`09 §3.4`): "Suggests replacing lines 13-15 with: …", relative words without a line,
-and a notice when the comment has a fence the card could not fully read (GitLab reads more than the strict reader).
-The skill is `gitlab-suggestions`.
+`apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`) in the built-in GitLab app 1.7.0. The request names
+**only server-wide suggestion numbers and the commit message**, and the approval gateway cannot read GitLab to
+resolve them, so **the card cannot show which merge request, file, lines or text is committed**. Therefore (FIX-324
+review, SEC-187): both tools carry `approval: ask` (`09 §3.4`, `07 §A package's default of Ask`): they are held
+for a person even at the Act level or under a broad allow, unless a rule names the tool, and Always allow is not
+offered on the hold; they set `refuse_query` and a `body_check` (only `commit_message`, a string, and for the batch
+`ids` as a list of one to four numbers), so nothing in the address or another key can differ from the card and
+every number fits it; a JSON body sent as a form shows doubt (SEC-186). The cards' titles tell the person to check
+the change in GitLab; they show the number(s), the count and the message. The skill makes the agent take numbers
+only from what GitLab states for the merge request it was asked about and state the merge request, file, lines and
+text first. A card that shows the change needs a hold-time read (`docs/audit/fix-324-review.md`, owner's choice).
+The posting cards (`create_merge_request_discussion`, `reply_merge_request_discussion`) add a **Suggestion in the
+comment** row built by the `suggestion` decoder (`09 §3.4`): "Suggests replacing lines 13-15 with: …" (with "2
+suggestions." first when there are several), relative words without a line, and, **first**, a notice when the
+comment has text GitLab may read as a suggestion that the strict reader did not (a fence-like line anywhere it did
+not open a block on, or a raw HTML `pre`/`code` tag with an attribute). The skill is `gitlab-suggestions`.
 
 Error mapping: `401` → `credential_dead`; `403` → `forbidden`; `404` → `not_found`; `429` →
 `rate_limited` (`retry_after` from `Retry-After` or `RateLimit-Reset`); `413` → `too_large`; `5xx` and

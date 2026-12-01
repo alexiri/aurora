@@ -334,8 +334,9 @@ replaces, the proposed text and whether it can still be applied. A connector fil
 that states nothing may have the comment's text read instead, only for a fully valid form, and then marks it
 `from_text: true` and gives no id and no state; text that merely looks like a proposal is never one. The
 core caps (5 per place, 1 500 characters each), rewrites (control and format characters out, ids and lines in
-their shape) and renders each as a line of its own with the text as a JSON string; it never calls anything a
-suggestion that the connector did not.
+their shape) and renders each as a line of its own with the text as a JSON string, bounded after quoting (1 500
+characters in the block, 300 in a history mark, a cut said); it never calls anything a suggestion that the
+connector did not.
 
 ### 4.2 Outbound operations (core → platform)
 

@@ -391,7 +391,10 @@ to reach them, use send_message with to "me". Your final answer is shown only in
   12-14 of file "src/a.rs" with: "let a = 1;\n    b();" (not applied yet, can be applied; suggestion_id=27)`
   (states: not applied yet, can be applied; already applied; cannot be applied any more; state unknown; "read
   from the comment's text, not confirmed by the platform" where the platform reported none). An earlier message
-  in the thread's history that proposes one carries the same sentence as a mark. The text is a JSON string. It replaces the "This
+  in the thread's history that proposes one carries the same sentence as a mark. The text is a JSON string, at
+  most 1 500 characters quoted in the block and 300 in a mark ("text cut short here; read the comment for all of
+  it" when cut); the earlier messages together keep at most 36 000 characters, the newest first ("N older
+  message(s) left out"), so a long tagging message is never cut away (FIX-324 review). It replaces the "This
   message came from …" sentence of `13 §5.7`. Free values are JSON strings with `<` and `>` written
   as `<` and `>`: none can end its line, close the block or pass for another line, and a
   path or branch name reads back exactly (brackets, asterisks and spaces stay). Ids and links are
