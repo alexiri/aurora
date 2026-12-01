@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.6.0
+  version: 1.7.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -148,6 +148,8 @@ apps:
           - { id: create_merge_request_discussion, description: "Starts a discussion on a merge request: on a line or lines of the diff, on a file, or general.", name: Start a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions", methods: [POST] }
           - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
           - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
+          - { id: apply_suggestion, description: "Applies one code suggestion: commits it to the source branch of its merge request.", name: Apply a code suggestion, host: "{instance}", path: "/api/v4/suggestions/*/apply", methods: [PUT] }
+          - { id: apply_suggestions, description: "Applies several code suggestions of one merge request in one commit to its source branch.", name: Apply code suggestions in one commit, host: "{instance}", path: "/api/v4/suggestions/batch_apply", methods: [PUT] }
           - { id: create_commit_comment, description: "Comments on a commit, optionally on a line of its diff.", name: Comment on a commit, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/comments", methods: [POST] }
           - { id: create_pipeline, description: "Starts a pipeline.", name: Run a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipeline", methods: [POST] }
           - { id: retry_pipeline, description: "Runs the failed jobs of a pipeline again.", name: Retry a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST] }
@@ -228,6 +230,7 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
           - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Suggestion in the comment, source: body, steps: [ { suggestion: { text: /body, line: /position/new_line } } ] }
           - { label: Kind of position, source: body, steps: [ { json: /position/position_type } ] }
           - { label: File, source: body, steps: [ { json: /position/new_path } ] }
           - { label: File before the change, source: body, steps: [ { json: /position/old_path } ] }
@@ -262,6 +265,7 @@ apps:
           - { label: Merge request, source: path, segment: 6 }
           - { label: Discussion, source: path, segment: 8 }
           - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Suggestion in the comment, source: body, steps: [ { suggestion: { text: /body } } ] }
           - { label: Comment (sent in the address), source: query, name: body }
           - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
       reply_issue_discussion:
@@ -273,6 +277,30 @@ apps:
           - { label: Comment, source: body, steps: [ { json: /body } ] }
           - { label: Comment (sent in the address), source: query, name: body }
           - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
+      # Applying commits the change GitLab holds for the suggestion to the source branch of its
+      # merge request, as this account. The request names only the suggestion's number (and the
+      # commit message), so the card cannot show the lines or the text that will be committed:
+      # it says so in its title and the person reads them in the agent's message first.
+      apply_suggestion:
+        title: "commit a suggestion's change to a merge request's branch (the lines and text are not on this card)"
+        fields:
+          - { label: Suggestion number, source: path, segment: 4 }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Commit message (sent in the address), source: query, name: commit_message }
+          - { label: Commit message (sent as a form), source: body, steps: [ { form: commit_message } ] }
+      apply_suggestions:
+        title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+        fields:
+          - { label: Number of suggestions, source: body, steps: [ { json_count: /ids } ] }
+          - { label: Suggestion numbers, source: body, steps: [ { json: /ids/* } ] }
+          - { label: Suggestion number, source: body, steps: [ { json: /ids } ] }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Suggestion numbers (sent in the address), source: query, name: "ids[]" }
+          - { label: Suggestion numbers (sent in the address as a list), source: query, name: ids }
+          - { label: Commit message (sent in the address), source: query, name: commit_message }
+          - { label: Suggestion numbers (sent as a form), source: body, steps: [ { form: "ids[]" } ] }
+          - { label: Suggestion numbers (sent as a form as a list), source: body, steps: [ { form: ids } ] }
+          - { label: Commit message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       create_commit_comment:
         title: comment on a commit
         fields:

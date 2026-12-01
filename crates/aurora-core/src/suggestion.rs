@@ -41,6 +41,23 @@ fn header(rest: &str) -> Option<(u32, u32)> {
     Some((num(n)?, num(m)?))
 }
 
+/// How many lines look like the start of a suggestion fence to a reader more lenient than
+/// [`blocks`] (GitLab reads an unclosed fence, an indented or quoted one, another header
+/// spelling). More of them than [`blocks`] found means the comment may propose more than was
+/// read from it.
+pub fn possible_fences(body: &str) -> usize {
+    body.lines()
+        .filter(|l| {
+            let t = l.trim_start_matches([' ', '\t', '>']);
+            t.starts_with("```")
+                && t.trim_start_matches('`')
+                    .to_ascii_lowercase()
+                    .trim_start()
+                    .starts_with("suggestion")
+        })
+        .count()
+}
+
 /// The proposed changes a comment's text writes, in order. A fence opens at the start of a
 /// line (up to three spaces), has three or more backticks and the word `suggestion` in lower
 /// case with a header in GitLab's form; it ends at a line of at least as many backticks. Any

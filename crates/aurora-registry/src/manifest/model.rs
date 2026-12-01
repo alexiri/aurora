@@ -1115,6 +1115,19 @@ pub enum Decoder {
     /// iCalendar body's events, joined with `, `; a `TZID` is appended to a date-time and an
     /// attendee's name leads its address.
     Ical(String),
+    /// (FIX-324) The code changes the JSON comment at `text` proposes, as a sentence per
+    /// `suggestion` fence ("replacing lines 12-14 with …"); `line` is the pointer of the line
+    /// the comment is on, to turn the fence's `-N+M` into line numbers (without it the sentence
+    /// says "the commented line and N above it").
+    Suggestion(SuggestionSource),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuggestionSource {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

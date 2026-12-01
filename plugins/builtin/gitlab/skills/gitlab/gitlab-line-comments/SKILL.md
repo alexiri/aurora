@@ -11,6 +11,9 @@ this line". `$H` is the GitLab address shown with the account in `app.md`; `$P` 
 for approval (see `tools.md`: `create_merge_request_discussion`, `reply_merge_request_discussion`,
 `reply_issue_discussion`, `create_commit_comment`); the approval card shows the file and the lines.
 
+To propose a change to the lines instead of describing it (a **suggestion** with an Apply button), or to apply
+one, use the `gitlab-suggestions` skill: it builds on the steps below.
+
 **The answer to the person who pinged you is already posted in the thread you were tagged in.** Do not post it
 again with these tools: use them for other comments, on other lines, or in other threads.
 

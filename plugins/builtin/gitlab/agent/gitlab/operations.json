@@ -263,6 +263,39 @@
       "tool": "reply_issue_discussion"
     },
     {
+      "id": "apply_suggestion",
+      "method": "PUT",
+      "path": "/api/v4/suggestions/{id}/apply",
+      "summary": "Apply one code suggestion: commits its change to the source branch of the merge request, as you (a write; only when asked; see the gitlab-suggestions skill)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "id", "in": "path", "required": true, "type": "integer", "description": "The suggestion's number (suggestion_id in where you were pinged, or id in a note's suggestions)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "commit_message", "required": false, "type": "string", "description": "The commit message; GitLab writes one when it is left out" }
+        ]
+      },
+      "tool": "apply_suggestion"
+    },
+    {
+      "id": "apply_suggestions",
+      "method": "PUT",
+      "path": "/api/v4/suggestions/batch_apply",
+      "summary": "Apply several code suggestions of one merge request in one commit to its source branch, as you (a write; only when asked; see the gitlab-suggestions skill)",
+      "tags": ["merge_requests"],
+      "params": [],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "ids", "required": true, "type": "array", "description": "The suggestions' numbers, as a JSON list of integers" },
+          { "name": "commit_message", "required": false, "type": "string", "description": "The commit message; GitLab writes one when it is left out" }
+        ]
+      },
+      "tool": "apply_suggestions"
+    },
+    {
       "id": "create_commit_comment",
       "method": "POST",
       "path": "/api/v4/projects/{project}/repository/commits/{sha}/comments",

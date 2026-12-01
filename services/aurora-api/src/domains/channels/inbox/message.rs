@@ -42,6 +42,8 @@ const CONTEXT_MESSAGES: u32 = 20;
 const CONTEXT_MSG_CHARS: usize = 1_000;
 /// (C-1237) The file a history entry's discussion is on, at most (its line always shows).
 const CONTEXT_MARKS_CHARS: usize = 400;
+/// The most characters of a proposed change shown in one earlier message.
+const CONTEXT_SUGGESTION_CHARS: usize = 300;
 
 struct Routed {
     agent: AgentRow,
@@ -1250,6 +1252,16 @@ fn history_line(msg: &HistoryMessage) -> String {
             "on {}",
             location::code_words_within(c, CONTEXT_MARKS_CHARS)
         ));
+        // What the message proposes (its first proposal in full up to a few lines, the rest
+        // counted), bounded like the other marks.
+        if let Some(first) = c.suggestions.first() {
+            let more = c.suggestions.len() - 1;
+            marks.push(format!(
+                "{}{}",
+                location::suggestion_words(c, first, false, CONTEXT_SUGGESTION_CHARS),
+                if more > 0 { format!("; and {more} more") } else { String::new() }
+            ));
+        }
     }
     let marks = if marks.is_empty() {
         String::new()
@@ -1544,6 +1556,61 @@ mod history_line_tests {
             "{}",
             history_line(&short)
         );
+    }
+
+    /// (C-1239) An earlier message that proposes a change says so, bounded: twenty of them
+    /// with the longest, most escaped proposals still leave the tagging message its place.
+    #[test]
+    fn a_proposal_in_an_earlier_message_is_shown_and_bounded() {
+        use aurora_protocol::connector::{CodeSuggestion, SuggestionState};
+        let proposal = |text: &str| CodeSuggestion {
+            id: Some("7".into()),
+            first_line: Some(12),
+            last_line: Some(14),
+            text: text.into(),
+            state: Some(SuggestionState::Applied),
+            ..CodeSuggestion::default()
+        };
+        let entry = |text: &str, n: usize| HistoryMessage {
+            message_ref: "n1".into(),
+            author: Author {
+                reference: "u1".into(),
+                kind: AuthorKind::Person,
+                display_name: "Ann".into(),
+                email: None,
+                email_verified: None,
+                handle: None,
+            },
+            text: "Try this".into(),
+            at: String::new(),
+            discussion_ref: Some("d1".into()),
+            reply: Some(false),
+            code: Some(CodePosition {
+                new_path: Some("src/a.rs".into()),
+                line: Some(LinePoint {
+                    old: None,
+                    new: Some(14),
+                }),
+                suggestions: (0..n).map(|_| proposal(text)).collect(),
+                ..CodePosition::default()
+            }),
+        };
+        let line = history_line(&entry("let a = 1;", 2));
+        assert!(
+            line.contains(
+                "Suggests replacing lines 12-14 with: \"let a = 1;\" (already applied; \
+                 suggestion_id=7); and 1 more"
+            ),
+            "{line}"
+        );
+        let worst = history_line(&entry(&"<".repeat(5_000), 5));
+        assert!(worst.chars().count() < 2_700, "{}", worst.chars().count());
+        let context = (0..CONTEXT_MESSAGES)
+            .map(|_| history_line(&entry(&"<".repeat(5_000), 5)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tag = "@bot apply the first one";
+        assert!(turn_text(&context, tag, "", &[]).ends_with(tag));
     }
 }
 
