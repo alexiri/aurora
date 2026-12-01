@@ -689,6 +689,24 @@ pub struct EffectiveChannelRules {
     pub entries: Vec<ChannelSpaceRule>,
 }
 
+/// (C-1232) A connection a workspace's lists can name: what any agent's presence options say
+/// of it, and nothing more.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChannelRulePlatform {
+    pub integration_id: Uuid,
+    pub connector_id: String,
+    /// The platform's display name.
+    pub platform_label: String,
+    pub tenant_label: String,
+    pub scope: ChannelScope,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChannelRulePlatforms {
+    /// By platform, then connection label.
+    pub items: Vec<ChannelRulePlatform>,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct PatchBindingRequest {
     pub listen: Option<Listen>,

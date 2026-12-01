@@ -11,17 +11,17 @@ import { ConfirmDetails, needsConfirmation, savedValues } from "@/components/adm
 import { ErrorState, Loading } from "@/components/states";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Section } from "@/components/ui/section";
-import { useAgentChannelLimit, useSaveChannelLimit, type RuleScope } from "@/lib/api/channel-rules";
-import { useIntegrations, usePresenceOptions, usePresences, type AdminChannelIntegration } from "@/lib/api/channels";
+import { useAgentChannelLimit, useSaveChannelLimit, useWorkspaceRulePlatforms, type RuleScope } from "@/lib/api/channel-rules";
+import { useIntegrations, usePresences, type AdminChannelIntegration } from "@/lib/api/channels";
 import { ApiError } from "@/lib/api/client";
 import { useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
 import { errorMessage, fieldErrors } from "@/lib/api/errors";
-import { useAgents, useOrg, useWorkspace, type Workspace } from "@/lib/api/queries";
+import { useOrg, useWorkspace, type Workspace } from "@/lib/api/queries";
 import { useSettingsSaver, useSettingsSection, type SettingsPreview, type SettingsSection } from "@/lib/api/settings";
 import { isTrackerConnector } from "@/lib/channels";
 import { CARD_TITLE, INSTANCE_HINT, limitErrorText, limitHint, type Limit } from "@/lib/channel-rules";
 
-import { LimitField, LockedLimit, WhereAgentsAnswer, type PlatformsRead, type RulePlatform } from "./where-agents-answer";
+import { ChannelLists, LimitField, LockedLimit, WhereAgentsAnswer, type PlatformsRead, type RulePlatform } from "./where-agents-answer";
 import { AgentEffectiveRules } from "./where-agents-answer-why";
 
 const LIMIT_KEY = "channels.max_members";
@@ -130,20 +130,31 @@ export function InstanceLimitCard() {
   );
 }
 
+/** What the instance's lists of one connection are drawn from, wherever they are shown. */
+function instanceLists(row: AdminChannelIntegration, connector: ConnectorInfo | undefined) {
+  return {
+    scope: { level: "instance", integrationId: row.id } as const,
+    platforms: {
+      state: "ready",
+      items: [
+        { id: row.id, name: connector?.display_name ?? row.connector_id, tenantLabel: row.tenant_label, canAdd: row.status === "active", tracker: isTrackerConnector(connector) },
+      ],
+    } satisfies PlatformsRead,
+    noPlatforms: "Channels can be listed once this platform is connected and working.",
+  };
+}
+
 /** One connection of the instance admins: its lists, and the instance's limit (not for an issue tracker, which has none). */
 export function InstanceWhereAgentsAnswer({ row, connector }: { row: AdminChannelIntegration; connector: ConnectorInfo | undefined }) {
-  const tracker = isTrackerConnector(connector);
-  return (
-    <WhereAgentsAnswer
-      scope={{ level: "instance", integrationId: row.id }}
-      limit={tracker ? undefined : <InstanceLimit />}
-      platforms={{
-        state: "ready",
-        items: [{ id: row.id, name: connector?.display_name ?? row.connector_id, tenantLabel: row.tenant_label, canAdd: row.status === "active", tracker }],
-      }}
-      noPlatforms="Channels can be listed once this platform is connected and working."
-    />
-  );
+  return <WhereAgentsAnswer limit={isTrackerConnector(connector) ? undefined : <InstanceLimit />} {...instanceLists(row, connector)} />;
+}
+
+/**
+ * (FIX-317) The instance's lists of an organization's own connection (instance admins). No limit field: the instance has
+ * one limit for every connection, on Chat platforms.
+ */
+export function InstanceChannelLists({ row, connector }: { row: AdminChannelIntegration; connector: ConnectorInfo | undefined }) {
+  return <ChannelLists {...instanceLists(row, connector)} />;
 }
 
 /** A level's own limit below the instance, with the limit in force above it in the hint. */
@@ -233,31 +244,27 @@ export function OrgWhereAgentsAnswer({ orgId }: { orgId: string }) {
 
 /**
  * Workspace › Settings › General (owners). Only the organization's owners and admins read its list of platforms, so a
- * workspace's platforms are the ones one of its own agents can be put on (`presence-options`: those that serve the
- * organization), which the workspace's people read.
+ * workspace's platforms come from its own read (C-1232): the active connections serving its organization, for its
+ * owners, with or without an agent.
  */
 export function WorkspaceWhereAgentsAnswer({ workspace }: { workspace: Workspace }) {
   const fresh = useWorkspace(workspace.id);
   const org = useOrg(workspace.org_id);
-  const agents = useAgents(workspace.id);
-  const agent = agents.data?.items?.[0]?.id;
-  const options = usePresenceOptions(agent ?? "", !!agent);
+  const serving = useWorkspaceRulePlatforms(workspace.id);
   const connectors = useConnectors();
 
   let platforms: PlatformsRead;
-  if (agents.isError) platforms = { state: "error", error: agents.error, retry: () => void agents.refetch() };
-  else if (options.isError) platforms = { state: "error", error: options.error, retry: () => void options.refetch() };
-  else if (!agents.data || (agent && !options.data) || connectors.isPending) platforms = { state: "pending" };
+  if (serving.isError) platforms = { state: "error", error: serving.error, retry: () => void serving.refetch() };
+  else if (!serving.data || connectors.isPending) platforms = { state: "pending" };
   else {
     platforms = {
       state: "ready",
-      items: (options.data?.items ?? []).map((o) => ({
-        id: o.integration_id,
-        name: o.connector_name,
-        tenantLabel: o.tenant_label,
-        canAdd: true,
-        tracker: isTrackerConnector(connectors.data?.items.find((c) => c.id === o.connector_id)),
-      })),
+      items: (serving.data.items ?? []).map((p) => {
+        const connector = connectors.data?.items.find((c) => c.id === p.connector_id);
+        const name = p.platform_label || connector?.display_name || p.connector_id;
+        // Every connection the read gives is active and serves the organization.
+        return { id: p.integration_id, name, tenantLabel: p.tenant_label || name, canAdd: true, tracker: isTrackerConnector(connector) };
+      }),
     };
   }
 
@@ -279,7 +286,7 @@ export function WorkspaceWhereAgentsAnswer({ workspace }: { workspace: Workspace
         )
       }
       platforms={platforms}
-      noPlatforms={agent ? "No chat platform serves your organization." : "Add an agent to this workspace to list channels here."}
+      noPlatforms="No chat platform serves your organization."
     />
   );
 }

@@ -146,6 +146,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/workspaces/{ws}/api-keys", &["get", "post"]),
     ("/workspaces/{ws}/channel-space-rules", &["get", "post"]),
     ("/workspaces/{ws}/channel-space-rules/{id}", &["delete"]),
+    ("/workspaces/{ws}/channel-rule-platforms", &["get"]),
     ("/workspaces/{ws}/approvals", &["get"]),
     ("/workspaces/{ws}/attention", &["get"]),
     ("/workspaces/{ws}/audit", &["get"]),

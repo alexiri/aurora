@@ -885,6 +885,8 @@ export async function mockApi(
     if (/^\/v1\/orgs\/[^/]+\/channel-integrations\/[^/]+\/agents$/.test(p)) return json({ items: [] });
     // (P6-CHL-3, C-1224, C-1225) "Where agents answer": no entry at any level, and the instance's default limit.
     if (/\/channel-space-rules$/.test(p)) return json({ items: [], next_cursor: null });
+    // (FIX-317, C-1232) The connections a workspace's lists can name: none by default.
+    if (/^\/v1\/workspaces\/[^/]+\/channel-rule-platforms$/.test(p)) return json({ items: [] });
     if (/^\/v1\/agents\/[^/]+\/channel-rules$/.test(p)) return json({ max_members: { value: 100, level: "instance" }, entries: [] });
     if (p === "/v1/admin/settings/channels") {
       return json({

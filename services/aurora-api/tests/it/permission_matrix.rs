@@ -1737,6 +1737,13 @@ const ROWS: &[Row] = &[
         G::WsOwn,
         false,
     ),
+    // (FIX-317, D-540, C-1232) The connections a workspace's lists can name: the lists' editors.
+    r(
+        "GET",
+        "/v1/workspaces/{ws}/channel-rule-platforms",
+        G::WsOwn,
+        false,
+    ),
     r(
         "GET",
         "/v1/agents/{agent}/channel-space-rules",

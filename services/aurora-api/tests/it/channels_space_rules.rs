@@ -1657,6 +1657,147 @@ async fn my_spaces_carry_the_member_count_the_platform_sent() {
     assert!(items(&v)[1].get("member_count").is_none(), "{v}");
 }
 
+// ------------------------------------------------------------ a workspace's platforms
+
+fn rule_platforms(ws: Uuid) -> String {
+    format!("/v1/workspaces/{ws}/channel-rule-platforms")
+}
+
+async fn relabel(w: &W, integ: Uuid, label: &str) {
+    sqlx::query("UPDATE channel_integrations SET tenant_label = $2 WHERE id = $1")
+        .bind(integ)
+        .bind(label)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+}
+
+/// (FIX-317, D-540, C-1232) What a workspace's lists can name: the active connections serving
+/// its organization, and of each only what any agent's presence options already say.
+#[tokio::test]
+async fn a_workspaces_owner_lists_the_connections_serving_its_organization() {
+    let w = W::new().await;
+    let b = org_b(&w).await;
+    // Created in the reverse of the order they are listed in.
+    let own = w.integration(&w.fake, "T1").await;
+    let shared = instance(&w, "T2", json!({})).await;
+    let elsewhere = instance(&w, "T3", json!({"serves": "selected", "org_ids": [b.org]})).await;
+    let switched_off = instance(&w, "T4", json!({})).await;
+    sqlx::query(
+        "INSERT INTO channel_integration_orgs (integration_id, org_id, selected, switched_off)
+         VALUES ($1, $2, false, true)",
+    )
+    .bind(switched_off)
+    .bind(w.org)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let inactive = w.integration(&w.fake, "T5").await;
+    sqlx::query("UPDATE channel_integrations SET status = 'disabled' WHERE id = $1")
+        .bind(inactive)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    relabel(&w, own, "zulu.example.org").await;
+    relabel(&w, shared, "alpha.example.org").await;
+
+    // With no agent in the workspace: exactly these fields, ordered by platform then label.
+    let (s, v) = w
+        .call(&w.wsowner, Method::GET, &rule_platforms(w.ws), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"items": [
+            {"integration_id": shared, "connector_id": w.fake.id, "platform_label": w.fake.id,
+             "tenant_label": "alpha.example.org", "scope": "instance"},
+            {"integration_id": own, "connector_id": w.fake.id, "platform_label": w.fake.id,
+             "tenant_label": "zulu.example.org", "scope": "org"},
+        ]}),
+        "{v}"
+    );
+    for hidden in [elsewhere, switched_off, inactive] {
+        assert!(!v.to_string().contains(&hidden.to_string()), "{v}");
+    }
+
+    // The same connections and values a member reads from an agent's presence options.
+    let agent = w.agent("dani").await;
+    let (s, options) = w
+        .call(
+            &w.wsmember,
+            Method::GET,
+            &format!("/v1/agents/{agent}/presence-options"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{options}");
+    let mut offered: Vec<Value> = items(&options)
+        .iter()
+        .map(|o| {
+            json!({"integration_id": o["integration_id"], "connector_id": o["connector_id"],
+                   "platform_label": o["connector_name"], "tenant_label": o["tenant_label"],
+                   "scope": o["scope"]})
+        })
+        .collect();
+    offered.sort_by_key(|o| o["tenant_label"].as_str().unwrap().to_owned());
+    assert_eq!(&offered, items(&v), "{options}");
+
+    // The platform is the connector's display name, and sorts before the label.
+    sqlx::query("UPDATE connectors SET display_name = 'Fake chat' WHERE id = $1")
+        .bind(&w.fake.id)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let (s, v) = w
+        .call(&w.wsowner, Method::GET, &rule_platforms(w.ws), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(items(&v)[0]["platform_label"], "Fake chat", "{v}");
+}
+
+#[tokio::test]
+async fn only_an_own_right_owner_reads_a_workspaces_platforms() {
+    let w = W::new().await;
+    let b = org_b(&w).await;
+    w.integration(&w.fake, "T1").await;
+    let url = rule_platforms(w.ws);
+    // A plain member of the workspace.
+    let (s, v) = w.call(&w.wsmember, Method::GET, &url, None).await;
+    assert_eq!((s, code(&v)), (403, "forbidden"), "{v}");
+    // An organization admin who is not one of the workspace's people.
+    let (admin_id, admin) = org_admin_session(&w, "admin2@x.io").await;
+    let (s, v) = w.call(&admin, Method::GET, &url, None).await;
+    assert_eq!((s, code(&v)), (403, "workspace_access_required"), "{v}");
+    assert!(v.get("items").is_none(), "{v}");
+    // Someone of the organization without any access, and another organization's owner.
+    for who in [&w.plain, &w.outsider, &b.owner] {
+        let (s, v) = w.call(who, Method::GET, &url, None).await;
+        assert_eq!(s, 404, "{v}");
+    }
+    // Keys: the owner's works inside the workspace's organization only; an administrator's
+    // reads no more than their session.
+    let owner = w.users.wsowner;
+    w.h.member(b.org, owner, "member", "active").await;
+    w.h.bind_ws(b.ws, owner, "owner").await;
+    for (user, org, ws, expect) in [
+        (owner, w.org, None, 200),
+        (owner, w.org, Some(w.ws), 200),
+        (owner, b.org, None, 404),
+        (owner, b.org, Some(b.ws), 403),
+        (admin_id, w.org, None, 403),
+    ] {
+        let (_, key) = w.h.api_key(user, org, ws, false).await;
+        let auth = bearer(&key);
+        let (s, _, v) =
+            w.h.send(Method::GET, &url, &[("authorization", auth.as_str())], None)
+                .await;
+        assert_eq!(s.as_u16(), expect, "{org} {ws:?}: {v}");
+        if expect != 200 {
+            assert!(v.get("items").is_none(), "{v}");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ space_open
 
 async fn open(w: &W, levels: Levels, integ: Uuid, space: &str, count: u32) -> Option<Closed> {

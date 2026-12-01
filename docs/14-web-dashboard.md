@@ -4304,11 +4304,18 @@ higher role to fill a gap.
   confirmation when the server calls it a loosening) and is read-only with the lock pill when Helm sets it. An issue
   tracker's page has no limit field. **Chat platforms** itself shows the limit alone: it is the topic page of the
   settings section `channels` (All settings and Set in Helm link there).
+- **Administration, an organization's own connection** (FIX-317, D-540): in a platform's **Connected by an
+  organization** fold, each row (the connection, its organization's name, its state) has its own closed fold **Where
+  agents answer** with the instance's lists of that connection: the same rows, **Add channel** (only while the
+  connection is active), the same dialog and picker (the one every role gets, D-539) and **Remove**, through the
+  instance's rule routes. No member limit field there: the instance's one limit is on **Chat platforms**. Nothing is
+  read until the fold is opened. Test id `org-connection-lists-<integration>`.
 - **Organization › Chat platforms**: the card below the connected platforms, for owners and admins.
 - **Workspace › Settings › General**: the card below the form, for the workspace's owners in their own right (the
-  Bring-your-own field's rule: hidden for everyone else). The platforms its lists can name are those one of the
-  workspace's agents can be put on (`presence-options`; the organization's own list is for its owners and admins).
-  With no agent it says "Add an agent to this workspace to list channels here.".
+  Bring-your-own field's rule: hidden for everyone else). The platforms its lists can name come from the workspace's
+  own read (`channel-rule-platforms`, C-1232, FIX-317: the active connections serving the organization; the
+  organization's own list is for its owners and admins), with or without an agent. With none it says "No chat
+  platform serves your organization."; a failed read shows the error state with **Try again**, never an empty list.
 - **Agent › Automations › Chats** (and a bring-your-own agent's Connect page): the card with the agent's own limit
   and one list per platform it is on, for owners of its workspace in their own right; a Set up control (line
   **Member limit and channel lists**). Under it the fold **Where <Agent> answers** (read when opened): the limit in

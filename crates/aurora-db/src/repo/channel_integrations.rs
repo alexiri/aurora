@@ -866,6 +866,37 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewIntegration<'_>) -> R
     Ok(())
 }
 
+/// What a workspace's channel lists need of a connection, and nothing else (C-1232).
+#[derive(Debug, sqlx::FromRow)]
+pub struct RulePlatformRow {
+    pub id: Uuid,
+    pub org_id: Option<Uuid>,
+    pub connector_id: String,
+    /// The connector's display name; its id while it has none.
+    pub platform_label: String,
+    pub tenant_label: String,
+}
+
+/// The active integrations that serve the organization ([`served_sql`]), by platform, then
+/// label.
+pub async fn active_serving<'e, E: PgExecutor<'e>>(
+    exec: E,
+    org: Uuid,
+) -> Result<Vec<RulePlatformRow>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.id, i.org_id, i.connector_id,
+                COALESCE(NULLIF(btrim(co.display_name), ''), i.connector_id) AS platform_label,
+                i.tenant_label
+           FROM channel_integrations i LEFT JOIN connectors co ON co.id = i.connector_id
+          WHERE i.status = 'active' AND {served}
+          ORDER BY platform_label, i.tenant_label, i.id",
+        served = served_sql("i", "$1"),
+    )))
+    .bind(org)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// Keyset page of what an organization sees, newest first: its own integrations and the
 /// instance integrations offered to it (C-1220; one still being validated is not listed).
 pub async fn page_for_org<'e, E: PgExecutor<'e>>(

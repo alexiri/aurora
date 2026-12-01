@@ -7,6 +7,7 @@ import { IntegrationStepper } from "@/components/channels/integration-stepper";
 import { PromoteDialog, type Promotable } from "@/components/channels/promote-dialog";
 import { StatusChip } from "@/components/channels/shared";
 import { TrackerStepper } from "@/components/channels/tracker-stepper";
+import { InstanceChannelLists } from "@/components/channels/where-agents-answer-levels";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { DataTable, Td, Th } from "@/components/ui/data-table";
@@ -15,6 +16,7 @@ import { MoreNotShown } from "@/components/ui/more-not-shown";
 import { ItemList, ListRow, Section } from "@/components/ui/section";
 import { useAdminIntegrations, type AdminChannelIntegration } from "@/lib/api/channels";
 import { formFields, needsProbe, useConnectors, type ConnectorAdmin, type ConnectorInfo } from "@/lib/api/connectors";
+import { CARD_TITLE } from "@/lib/channel-rules";
 import { isTrackerConnector } from "@/lib/channels";
 import { servedSummary, totalUsage } from "@/lib/chat-platforms";
 
@@ -59,8 +61,25 @@ function Table({ rows, onOpen }: { rows: AdminChannelIntegration[]; onOpen: (id:
   );
 }
 
-/** The organizations' own connections of this platform, read when the fold opens: each can be promoted (C-1219). */
-function ByOrganizations({ connectorId }: { connectorId: string }) {
+/** (FIX-317) The instance's lists of one organization's connection, read when its fold opens. */
+function ConnectionLists({ row, connector }: { row: AdminChannelIntegration; connector: ConnectorInfo | undefined }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Fold summary={CARD_TITLE} onToggle={setOpen} className="px-3 py-2" data-testid={`org-connection-lists-${row.id}`}>
+      {open ? (
+        <div className="mt-3">
+          <InstanceChannelLists row={row} connector={connector} />
+        </div>
+      ) : null}
+    </Fold>
+  );
+}
+
+/**
+ * The organizations' own connections of this platform, read when the fold opens: each takes the instance's channel lists
+ * (C-1224) and can be promoted (C-1219).
+ */
+function ByOrganizations({ connectorId, connector }: { connectorId: string; connector: ConnectorInfo | undefined }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<Promotable | null>(null);
   const q = useAdminIntegrations(connectorId, "org", open);
@@ -79,6 +98,7 @@ function ByOrganizations({ connectorId }: { connectorId: string }) {
               {q.data.items.map((r) => (
                 <ListRow
                   key={r.id}
+                  below={<ConnectionLists row={r} connector={connector} />}
                   actions={
                     r.org ? (
                       <Button
@@ -140,7 +160,7 @@ export function InstanceIntegrationsSection({ connector, onOpen }: { connector: 
             {q.data.truncated ? <MoreNotShown what="connections" /> : null}
           </>
         )}
-        <ByOrganizations connectorId={connector.id} />
+        <ByOrganizations connectorId={connector.id} connector={info} />
         {connecting && info ? <ConnectForOrganizations connector={info} onClose={() => setConnecting(false)} /> : null}
       </Section>
     </div>

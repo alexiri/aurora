@@ -33,9 +33,19 @@ export const ruleKeys = {
   all: ["channel-space-rules"] as const,
   list: (s: RuleScope) => ["channel-space-rules", s.level, scopeId(s)] as const,
   picker: (integration: string, query: string) => ["channel-integrations", integration, "rule-spaces", query] as const,
+  workspacePlatforms: (ws: string) => ["workspaces", ws, "channel-rule-platforms"] as const,
   effective: (agent: string, integration: string) => ["agents", agent, "channel-rules", integration] as const,
   agentLimit: (agent: string) => ["agents", agent, "channel-limit"] as const,
 };
+
+/** (C-1232) The connections a workspace's lists can name (its own-right owners): the active ones serving its organization. */
+export function useWorkspaceRulePlatforms(ws: string) {
+  return useQuery({
+    queryKey: ruleKeys.workspacePlatforms(ws),
+    queryFn: () => unwrap(api.GET("/v1/workspaces/{ws}/channel-rule-platforms", { params: { path: { ws } } })),
+    retry: retryUnlessClientError,
+  });
+}
 
 /** The agent as its own read gives it: the list's agents carry no limit in force. */
 export function useAgentChannelLimit(agent: string) {

@@ -90,11 +90,14 @@ export function ItemList({ className, ...props }: HTMLAttributes<HTMLUListElemen
 export function ListRow({
   children,
   actions,
+  below,
   className,
   wideText = false,
 }: {
   children: ReactNode;
   actions?: ReactNode;
+  /** More of the same row, on its own line across the full width (a fold of what the row holds). */
+  below?: ReactNode;
   className?: string;
   wideText?: boolean;
 }) {
@@ -102,6 +105,7 @@ export function ListRow({
     <li className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 p-3 sm:px-4", className)}>
       <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", wideText ? "grow basis-64" : "flex-1")}>{children}</div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+      {below ? <div className="min-w-0 basis-full">{below}</div> : null}
     </li>
   );
 }

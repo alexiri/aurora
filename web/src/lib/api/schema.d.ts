@@ -7722,6 +7722,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{ws}/channel-rule-platforms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The connections the workspace's lists can name: the active ones that serve its organization
+         *     (`can_own`).
+         */
+        get: operations["listWorkspaceChannelRulePlatforms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{ws}/channel-space-rules": {
         parameters: {
             query?: never;
@@ -10022,6 +10042,23 @@ export interface components {
         };
         /** @enum {string} */
         ChannelRuleEffect: "allow" | "deny";
+        /**
+         * @description (C-1232) A connection a workspace's lists can name: what any agent's presence options say
+         *     of it, and nothing more.
+         */
+        ChannelRulePlatform: {
+            connector_id: string;
+            /** Format: uuid */
+            integration_id: string;
+            /** @description The platform's display name. */
+            platform_label: string;
+            scope: components["schemas"]["ChannelScope"];
+            tenant_label: string;
+        };
+        ChannelRulePlatforms: {
+            /** @description By platform, then connection label. */
+            items: components["schemas"]["ChannelRulePlatform"][];
+        };
         /**
          * @description (C-1215) Whose an integration is.
          * @enum {string}
@@ -53974,6 +54011,62 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listWorkspaceChannelRulePlatforms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace id */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelRulePlatforms"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1521,6 +1521,9 @@ the bot's public channels plus the private ones their own linked account is a me
 never shown to someone who is not a member of it, whatever their role (FIX-316, D-539: no administrator reads which
 private channels an agent or bot is in; D-477). An entry for a private channel the reader is not in shows as "a private
 channel" with no label.
+So that a workspace with no agent can edit its lists, its own-right owners list the connections serving their
+organization with `GET /v1/workspaces/{ws}/channel-rule-platforms` (C-1232, D-540): id, platform, connection label
+and scope only, and no administrator without own access reads it.
 
 **Audit.** `channel_space_rule.create` / `.delete` (level, integration, the space's label for a public channel; for a
 private channel its ref and kind only; effect) in the level's log (the instance log, the organization's, the

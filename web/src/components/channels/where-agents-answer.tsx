@@ -185,7 +185,8 @@ function groups(platforms: RulePlatform[], rules: ChannelSpaceRule[]): Group[] {
 
 const heading = (p: RulePlatform): string => (p.name === p.tenantLabel ? p.name : `${p.name} · ${p.tenantLabel}`);
 
-function ChannelLists({ scope, platforms, noPlatforms }: { scope: RuleScope; platforms: PlatformsRead; noPlatforms: string }) {
+/** A level's lists, one per platform connection, with **Add channel** and **Remove**: the card's second part. */
+export function ChannelLists({ scope, platforms, noPlatforms }: { scope: RuleScope; platforms: PlatformsRead; noPlatforms: string }) {
   const rules = useChannelRules(scope);
   const del = useDeleteChannelRule(scope);
   const [adding, setAdding] = useState<RulePlatform | null>(null);
