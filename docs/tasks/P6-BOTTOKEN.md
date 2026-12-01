@@ -398,3 +398,13 @@ reverse check now exists). Test prefixes as above.
 - "One agent per account" also refuses the same agent using one service account on two teams of one server.
 - No test drives the periodic re-check tick (it needs a WebSocket server), and nothing was tried against a real
   Mattermost.
+
+**Seen failing.** The first-use test, with `may_use` forced true (Mattermost 148 passed, 1 failed). With the scope
+made connector-wide again, H limited to its own integration, the reverse check skipped and the widening rule off, all
+at once: six tests fail (the three reverse-check ones, the other-scope one, the other-team username one, the widening
+one), 25 pass.
+
+**Gate on the final code** (lane `p6-bottoken`): `aurora-api` (the same filters) 542/542; `aurora-db` 94,
+`aurora-protocol` 46, Mattermost 149, fake 9, Jira 107 (1 skipped), GitLab 88 (1 skipped); fmt, clippy (the eight
+touched crates, `-D warnings`), `cargo check --workspace --all-targets`, guards, `extract-schema --check`. No web,
+route or DTO change, so no web tests were run again and nothing was regenerated.
