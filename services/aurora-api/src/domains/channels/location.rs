@@ -273,10 +273,39 @@ fn clean_suggestion(s: CodeSuggestion) -> CodeSuggestion {
     }
 }
 
+/// The most characters a proposal's quoted text takes in the block in front of a turn (all
+/// five of a comment fit beside the rest of the block, the history and the tagging message).
+pub(crate) const SUGGESTION_SHOWN_MAX: usize = 1_500;
+/// A file name longer than this, quoted, is not repeated on a proposal's line.
+const SUGGESTION_FILE_MAX: usize = 200;
+
+/// `s` as [`quoted`] writes it, in at most `max` characters, quotes included: a text that does
+/// not fit is cut, before its quoting, with `…` (`true` then). However the text is escaped, the
+/// result never outgrows `max`.
+pub(crate) fn quoted_within(s: &str, max: usize) -> (String, bool) {
+    let full = quoted(s);
+    if full.chars().count() <= max {
+        return (full, false);
+    }
+    let mut room = max.saturating_sub(3);
+    let mut kept = String::new();
+    for ch in s.chars() {
+        let cost = quoted(ch.encode_utf8(&mut [0; 4])).chars().count() - 2;
+        if cost > room {
+            break;
+        }
+        room -= cost;
+        kept.push(ch);
+    }
+    kept.push('…');
+    (quoted(&kept), true)
+}
+
 /// `Suggests replacing lines 7-9 of file "a.txt" with: "…" (open; suggestion_id=2)`. The text
 /// is quoted like every platform value, so nothing in it can pass for the lines around it.
 /// `with_file` is false where the file is said elsewhere on the line (history). `text_max`
-/// cuts the text for a place that is short of room.
+/// bounds the quoted text, quotes and escapes included, for a place that is short of room; a
+/// cut text says so.
 pub(crate) fn suggestion_words(
     c: &CodePosition,
     s: &CodeSuggestion,
@@ -301,21 +330,18 @@ pub(crate) fn suggestion_words(
         ),
         _ => "the commented lines".to_owned(),
     };
-    let of = if with_file {
-        format!(" of {}", file_words(c))
-    } else {
-        String::new()
+    let of = match with_file.then(|| file_words(c)) {
+        Some(f) if f.chars().count() <= SUGGESTION_FILE_MAX => format!(" of {f}"),
+        Some(_) => " of the file named above".to_owned(),
+        None => String::new(),
     };
-    let text = if s.text.chars().count() > text_max {
-        let cut: String = s.text.chars().take(text_max.saturating_sub(1)).collect();
-        format!("{cut}…")
-    } else {
-        s.text.clone()
-    };
+    // Cut here, or already when it was cleaned (at its length limit, ending with the mark).
+    let (shown, mut cut) = quoted_within(&s.text, text_max);
+    cut |= s.text.chars().count() >= SUGGESTION_TEXT_MAX && s.text.ends_with('…');
     let with = if s.text.is_empty() {
         "nothing (the lines are deleted)".to_owned()
     } else {
-        quoted(&text)
+        shown
     };
     let state = match &s.state {
         Some(SuggestionState::Open) => "not applied yet, can be applied",
@@ -324,6 +350,9 @@ pub(crate) fn suggestion_words(
         _ => "state unknown",
     };
     let mut notes = vec![state.to_owned()];
+    if cut {
+        notes.push("text cut short here; read the comment for all of it".to_owned());
+    }
     if s.from_text == Some(true) {
         notes.push("read from the comment's text, not confirmed by the platform".to_owned());
     }
@@ -488,7 +517,7 @@ pub(crate) fn lines(
             );
         }
         for s in &c.suggestions {
-            out.push(suggestion_words(c, s, true, SUGGESTION_TEXT_MAX));
+            out.push(suggestion_words(c, s, true, SUGGESTION_SHOWN_MAX));
         }
     }
     if !l.ids.is_empty() {
@@ -775,15 +804,31 @@ mod tests {
             "{back}"
         );
         // Long text is cut, in the middle of a worst-case (all-escaped) value too.
+        // (FIX-324 review) bounded after quoting, not before: an all-escaped text takes no more
+        // room than a plain one, a long file name is not repeated, and the cut is said.
         let long = "<".repeat(10_000);
-        let l = clean(with(proposal(&long)), None).unwrap();
-        let line = lines(None, None, None, &l).join("\n");
+        let mut l = clean(with(proposal(&long)), None).unwrap();
+        l.code.as_mut().unwrap().new_path = Some("<".repeat(PATH_MAX));
+        let all = lines(None, None, None, &l);
+        let line = all.iter().find(|l| l.starts_with("Suggests")).unwrap();
         assert!(
-            line.chars().count() < 6 * SUGGESTION_TEXT_MAX + 400,
+            line.chars().count() < SUGGESTION_SHOWN_MAX + 250,
             "{}",
-            line.len()
+            line.chars().count()
         );
         assert!(line.contains('…'));
+        assert!(line.contains("of the file named above"), "{line}");
+        assert!(line.contains("text cut short here"), "{line}");
+        let (q, cut) = quoted_within(&"\"".repeat(5_000), 101);
+        assert!(cut && q.chars().count() <= 101, "{}", q.chars().count());
+        assert!(
+            serde_json::from_str::<String>(&q)
+                .unwrap()
+                .ends_with("\"\"…")
+        );
+        assert_eq!(quoted_within("ab", 4), ("\"ab\"".to_owned(), false));
+        let (q, cut) = quoted_within("abc", 4);
+        assert!(cut && q.chars().count() <= 4, "{q}");
         // At most five are kept; a backwards or absurd range is dropped.
         let mut many = with(proposal("a"));
         let c = many.code.as_mut().unwrap();
