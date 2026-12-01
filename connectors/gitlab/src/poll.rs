@@ -581,6 +581,8 @@ async fn space(integ: &Integ, s: &Session<'_>, todo: &Todo, project: u64) -> R<S
         reference: project.to_string(),
         kind,
         label,
+        // (C-1226) A project has no member limit (`13 §5.15`).
+        member_count: None,
     })
 }
 

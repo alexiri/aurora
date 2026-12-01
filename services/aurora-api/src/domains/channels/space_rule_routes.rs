@@ -3,9 +3,9 @@
 //! private channel's label, and the write-time check of a member limit. The decision itself is
 //! [`super::space_rules`].
 
-use super::bindings::{self, ListedSpace};
 use super::dto::*;
 use super::space_rules::{self, EffectiveLimit, Levels};
+use super::{bindings, space_facts};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::ops::CorrelatedError;
@@ -18,7 +18,7 @@ use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::channel_integrations::{self as integrations_repo, IntegrationRow};
 use aurora_db::repo::channel_space_rules::{self as repo, RuleRow, Scope};
 use aurora_db::repo::user_links;
-use aurora_protocol::connector::{SpaceKind, SpaceMembersOp};
+use aurora_protocol::connector::{Space, SpaceKind, SpaceMembersOp};
 use axum::extract::State;
 use futures::StreamExt;
 use http::StatusCode;
@@ -292,15 +292,9 @@ async fn choosable(
     c: &Caller,
     integ: &IntegrationRow,
     space_ref: &str,
-) -> Result<ListedSpace, ApiError> {
-    // TODO(P6-CHL-2): ask `space.info` for the one space once the connectors answer it;
-    // `spaces.list` finds it among the first `SPACES_SCAN` of the bot's spaces only.
-    let listed = bindings::bot_spaces(s, integ.id, None, SPACES_SCAN)
-        .await?
-        .into_iter()
-        .find(|sp| sp.space.reference == space_ref)
-        .ok_or_else(not_listable)?;
-    match listed.space.kind {
+) -> Result<Space, ApiError> {
+    let space = the_space(s, integ, space_ref).await?;
+    match space.kind {
         SpaceKind::Channel => {}
         SpaceKind::Private => {
             let accounts = chat_accounts(s, c, integ.id).await?;
@@ -328,7 +322,26 @@ async fn choosable(
         // Direct and group conversations, and kinds this build does not know.
         _ => return Err(not_listable()),
     }
-    Ok(listed)
+    Ok(space)
+}
+
+/// The one space among the **shared bot's** own (`spaces.list`, the first [`SPACES_SCAN`]):
+/// what the pickers show. Never `space.info`, which also answers for a channel only an agent's
+/// own bot is in, and so would tell an editor where another organization's bot is. Entries
+/// already naming the space take the kind the listing gives.
+async fn the_space(
+    s: &AppState,
+    integ: &IntegrationRow,
+    space_ref: &str,
+) -> Result<Space, ApiError> {
+    let space = bindings::bot_spaces(s, integ.id, None, SPACES_SCAN)
+        .await?
+        .into_iter()
+        .map(|sp| sp.space)
+        .find(|sp| sp.reference == space_ref)
+        .ok_or_else(not_listable)?;
+    space_facts::refresh_kind(s, integ.id, &space).await?;
+    Ok(space)
 }
 
 /// An entry's row in the level's log: the instance's, the organization's, or the workspace's
@@ -381,8 +394,8 @@ async fn create(
     if let Some(id) = repo::find(&s.pool, scope, integ.id, &space_ref).await? {
         return Err(already_listed(id));
     }
-    let listed = choosable(s, c, &integ, &space_ref).await?;
-    let label = sanitize::label(&listed.space.label);
+    let space = choosable(s, c, &integ, &space_ref).await?;
+    let label = sanitize::label(&space.label);
     let id = Uuid::now_v7();
 
     let mut tx = audit::begin(s).await?;
@@ -407,7 +420,7 @@ async fn create(
             integration_id: integ.id,
             space_ref: &space_ref,
             space_label: &label,
-            space_kind: listed.space.kind.as_str(),
+            space_kind: space.kind.as_str(),
             effect: req.effect.as_str(),
             created_by: c.user_id,
         },

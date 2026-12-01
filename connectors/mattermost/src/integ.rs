@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use aurora_connector_sdk::{EventAck, EventSink, IntegrationHandle};
 use aurora_protocol::connector::{
     BotMembership, CommandInvoked, EventKind, InboundEvent, Integration, MessageChanged, OpError,
-    Presence, PresenceRemoved, PresenceRemovedReason, ReactionAdded,
+    Presence, PresenceRemoved, PresenceRemovedReason, ReactionAdded, Space,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -139,6 +139,8 @@ pub struct Integ {
     /// `@name` → user / group / neither (D-271(c)).
     mention_names: crate::mentions::NameCache,
     channels: Mutex<HashMap<String, (Instant, MmChannel)>>,
+    /// Member counts (docs/20 §Member counts).
+    counts: Mutex<crate::stats::Counts>,
     /// `~name` (lowercase) → channel of the team, or none (negative answers included).
     channel_names: Mutex<HashMap<String, (Instant, Option<MmChannel>)>>,
     /// `(channel id, user id)` → is the user a member (private channels only).
@@ -260,6 +262,7 @@ impl Integ {
             names: Mutex::new(HashMap::new()),
             mention_names: crate::mentions::NameCache::default(),
             channels: Mutex::new(HashMap::new()),
+            counts: Mutex::default(),
             channel_names: Mutex::new(HashMap::new()),
             memberships: Mutex::new(HashMap::new()),
             ready: AtomicBool::new(false),
@@ -448,10 +451,101 @@ impl Integ {
         {
             return Ok(c.clone());
         }
+        self.channel_now(id).await
+    }
+
+    /// The channel as the platform has it now (and into the cache): its kind may have changed.
+    pub async fn channel_now(&self, id: &str) -> R<MmChannel> {
+        if !is_mm_id(id) {
+            return Err(OpError::new(
+                aurora_protocol::connector::ErrorCode::NotFound,
+                "no such channel",
+            ));
+        }
         let v = self.read(&format!("/channels/{id}"), &[]).await?;
         let c: MmChannel = serde_json::from_value(v).map_err(bad_shape)?;
         lock(&self.channels).insert(id.to_owned(), (Instant::now(), c.clone()));
         Ok(c)
+    }
+
+    /// `channel_converted` / `channel_updated`: forget what was cached of the channel.
+    fn forget_channel(&self, ev: &WsEvent) {
+        let id = ev
+            .channel_id()
+            .or_else(|| ev.str_field("channel_id"))
+            .map(str::to_owned)
+            .or_else(|| {
+                let channel: Value = serde_json::from_str(ev.str_field("channel")?).ok()?;
+                channel.get("id")?.as_str().map(str::to_owned)
+            });
+        if let Some(id) = id {
+            lock(&self.channels).remove(&id);
+        }
+    }
+
+    // ------------------------------------------------------------ member counts
+
+    /// The channel's member count as Mattermost counts it (docs/20 §Member counts), cached
+    /// [`crate::stats::COUNT_TTL`]; `None` when it could not be read.
+    pub async fn member_count(&self, channel_id: &str) -> Option<u32> {
+        if let Some(known) = self.cached_member_count(channel_id) {
+            return known;
+        }
+        if !is_mm_id(channel_id) {
+            return None;
+        }
+        let read = self
+            .read(
+                &format!("/channels/{channel_id}/stats"),
+                &[("exclude_files_count", "true")],
+            )
+            .await
+            .and_then(|v| {
+                v.get("member_count")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        OpError::new(
+                            aurora_protocol::connector::ErrorCode::Unavailable,
+                            "channel stats without a member count",
+                        )
+                    })
+            });
+        let mut counts = lock(&self.counts);
+        let now = Instant::now();
+        match read {
+            Ok(n) => {
+                counts.put(channel_id, Some(n), now);
+                Some(n)
+            }
+            Err(e) => {
+                counts.put(channel_id, None, now);
+                if counts.warn_due(channel_id, now) {
+                    tracing::warn!(
+                        %channel_id,
+                        integration = %self.id,
+                        error = %e.message,
+                        "channel stats could not be read: Aurora treats the channel as closed"
+                    );
+                }
+                None
+            }
+        }
+    }
+
+    /// What the cache holds for the channel now: `None` when Mattermost would have to be asked.
+    pub fn cached_member_count(&self, channel_id: &str) -> Option<Option<u32>> {
+        lock(&self.counts).get(channel_id, Instant::now())
+    }
+
+    /// The channel as events, `spaces.list` and `space.info` carry it: with its member count,
+    /// except for a direct message.
+    pub async fn space_of(&self, ch: &MmChannel) -> Space {
+        let mut s = space(ch);
+        if ch.kind != "D" {
+            s.member_count = self.member_count(&ch.id).await;
+        }
+        s
     }
 
     /// The channel of this integration's team called `name` (lowercase), cached one minute;
@@ -622,7 +716,7 @@ impl Integ {
             let payload = CommandInvoked {
                 name,
                 args,
-                space: space(&channel),
+                space: self.space_of(&channel).await,
                 thread_ref: (!post.root_id.is_empty()).then(|| post.root_id.clone()),
                 user_ref: author.id.clone(),
                 response_ref: Some(post.id.clone()),
@@ -647,7 +741,7 @@ impl Integ {
                 files.push(f);
             }
         }
-        let payload = message_posted(
+        let mut payload = message_posted(
             post,
             &channel,
             &author,
@@ -656,6 +750,7 @@ impl Integ {
             &spaces,
             &self.bots(),
         );
+        payload.space = self.space_of(&channel).await;
         self.emit(
             format!("posted:{}", post.id),
             EventKind::MessagePosted,
@@ -730,8 +825,14 @@ impl Integ {
             }
         }
         tracing::debug!(%channel_id, ?actor_ref, added, "bot membership change");
+        // A removal is not asked about (the bot can no longer read the channel).
+        let space = if added {
+            self.space_of(&channel).await
+        } else {
+            space(&channel)
+        };
         let payload = BotMembership {
-            space: space(&channel),
+            space,
             bot_ref: user_id.to_owned(),
             actor_ref,
         };
@@ -894,6 +995,7 @@ impl Integ {
             "user_removed" => self.handle_membership(&ev, false, via).await,
             "reaction_added" => self.handle_reaction(&ev).await,
             "user_updated" => self.handle_user_updated(&ev).await,
+            "channel_converted" | "channel_updated" => self.forget_channel(&ev),
             _ => {}
         }
     }
@@ -1229,7 +1331,7 @@ mod tests {
     // ------------------------------------------------ a fake Mattermost + a fake core (FIX-139)
 
     use aurora_connector_sdk::{CoreClient, RetryPolicy, spawn_event_poster};
-    use aurora_protocol::connector::{EventsRequest, EventsResponse, SharedBot};
+    use aurora_protocol::connector::{EventsRequest, EventsResponse, SharedBot, SpaceInfoOp};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, Request as WmRequest, Respond, ResponseTemplate};
 
@@ -1731,6 +1833,175 @@ mod tests {
         let mut e: HashMap<u32, (Instant, bool)> = (0..10).map(|i| (i, (old, true))).collect();
         insert_bounded(&mut e, 99, false);
         assert_eq!(e.len(), 1);
+    }
+
+    // ------------------------------------------------------------ member counts (C-1226)
+
+    async fn mount_stats(rig: &Rig, id: &str, answer: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4/channels/{id}/stats")))
+            .and(wiremock::matchers::query_param(
+                "exclude_files_count",
+                "true",
+            ))
+            .respond_with(answer)
+            .mount(&rig.mm)
+            .await;
+    }
+
+    fn stats(n: u64) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({"channel_id": "x", "member_count": n}))
+    }
+
+    fn channel_of(id: &str, kind: &str) -> MmChannel {
+        MmChannel {
+            id: id.into(),
+            kind: kind.into(),
+            team_id: TEAM.into(),
+            ..MmChannel::default()
+        }
+    }
+
+    /// The `space` of every event the core received.
+    async fn event_spaces(rig: &Rig) -> Vec<Value> {
+        let mut out = Vec::new();
+        for r in rig.core.received_requests().await.unwrap() {
+            if let Ok(req) = serde_json::from_slice::<EventsRequest>(&r.body) {
+                out.extend(req.events.iter().map(|e| e.payload["space"].clone()));
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn a_posts_event_carries_the_member_count_read_once() {
+        let rig = rig().await;
+        rig.user_lookup(Duration::ZERO).await;
+        mount_stats(&rig, CH, stats(101)).await;
+        for n in 1..=3 {
+            let p: MmPost = serde_json::from_value(mm_post(&cid(90 + n), now_ms(), false)).unwrap();
+            rig.integ.handle_post(&p).await;
+        }
+        rig.core_events_n(3).await;
+        let spaces = event_spaces(&rig).await;
+        assert_eq!(spaces.len(), 3);
+        for s in spaces {
+            assert_eq!(s["member_count"], json!(101), "{s}");
+        }
+        assert_eq!(api_calls(&rig, "/stats").await, 1, "cached per channel");
+    }
+
+    #[tokio::test]
+    async fn a_direct_message_has_no_count_and_is_not_asked_about() {
+        let rig = rig().await;
+        let s = rig.integ.space_of(&channel_of(&cid(6), "D")).await;
+        assert_eq!(s.member_count, None);
+        assert_eq!(api_calls(&rig, "/stats").await, 0);
+    }
+
+    #[tokio::test]
+    async fn stats_that_cannot_be_read_leave_the_count_out() {
+        let rig = rig().await;
+        mount_stats(&rig, &cid(2), ResponseTemplate::new(500)).await;
+        mount_stats(
+            &rig,
+            &cid(3),
+            ResponseTemplate::new(200).set_body_json(json!({"member_count": "many"})),
+        )
+        .await;
+        for id in [cid(2), cid(3)] {
+            let s = rig.integ.space_of(&channel_of(&id, "O")).await;
+            assert_eq!(s.member_count, None, "{id}");
+            // The failure is remembered: no second call at once.
+            let calls = api_calls(&rig, &format!("{id}/stats")).await;
+            rig.integ.space_of(&channel_of(&id, "O")).await;
+            assert_eq!(api_calls(&rig, &format!("{id}/stats")).await, calls);
+            assert_eq!(rig.integ.cached_member_count(&id), Some(None));
+        }
+    }
+
+    #[tokio::test]
+    async fn space_info_answers_only_for_the_teams_channels_a_bot_is_in() {
+        let rig = rig().await;
+        for (id, team, member) in [
+            (cid(21), TEAM, 200),
+            (cid(22), TEAM, 404),
+            (cid(23), "team0000000000000000000002", 200),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v4/channels/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": id, "team_id": team, "type": "P", "name": "n", "display_name": "N"
+                })))
+                .mount(&rig.mm)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v4/channels/{id}/members/{BOT}")))
+                .respond_with(ResponseTemplate::new(member).set_body_json(json!({})))
+                .mount(&rig.mm)
+                .await;
+            mount_stats(&rig, &id, stats(12)).await;
+        }
+        let ours = crate::ops::space_info(&rig.integ, SpaceInfoOp { space_ref: cid(21) })
+            .await
+            .unwrap();
+        assert_eq!(
+            ours,
+            json!({"space": {"ref": cid(21), "kind": "private", "label": "N", "member_count": 12}})
+        );
+        for id in [cid(22), cid(23), cid(24), "../users".to_owned()] {
+            let e = crate::ops::space_info(
+                &rig.integ,
+                SpaceInfoOp {
+                    space_ref: id.clone(),
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                e.code,
+                aurora_protocol::connector::ErrorCode::NotFound,
+                "{id}"
+            );
+        }
+        assert_eq!(api_calls(&rig, &format!("{}/stats", cid(22))).await, 0);
+    }
+
+    #[tokio::test]
+    async fn spaces_list_reads_the_counts_of_the_first_fifty_unknown_channels() {
+        let rig = rig().await;
+        let channels: Vec<Value> = (0..60)
+            .map(|i| json!({"id": cid(100 + i), "team_id": TEAM, "type": "O", "name": format!("c{i}")}))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4/users/{BOT}/teams/{TEAM}/channels")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(channels))
+            .mount(&rig.mm)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(r"/api/v4/channels/[a-z0-9]+/stats"))
+            .respond_with(stats(4))
+            .mount(&rig.mm)
+            .await;
+        let counted = |v: &Value| {
+            v["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["member_count"] == json!(4))
+                .count()
+        };
+        let list = || aurora_protocol::connector::SpacesListOp {
+            query: None,
+            limit: 200,
+        };
+        let first = crate::ops::spaces_list(&rig.integ, list()).await.unwrap();
+        assert_eq!(counted(&first), 50);
+        assert_eq!(api_calls(&rig, "/stats").await, 50);
+        // The cached ones cost nothing; the other ten are read now.
+        let second = crate::ops::spaces_list(&rig.integ, list()).await.unwrap();
+        assert_eq!(counted(&second), 60);
+        assert_eq!(api_calls(&rig, "/stats").await, 60);
     }
 
     #[tokio::test]

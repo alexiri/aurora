@@ -175,6 +175,11 @@ pub fn all() -> Vec<(&'static str, Schema)> {
         ("connector_op_user_lookup", schema_for!(c::UserLookupOp)),
         ("connector_op_spaces_list", schema_for!(c::SpacesListOp)),
         ("connector_op_space_members", schema_for!(c::SpaceMembersOp)),
+        ("connector_op_space_info", schema_for!(c::SpaceInfoOp)),
+        (
+            "connector_result_space_info",
+            schema_for!(c::SpaceInfoResult),
+        ),
         ("connector_op_history_read", schema_for!(c::HistoryReadOp)),
         (
             "connector_op_presence_provision",

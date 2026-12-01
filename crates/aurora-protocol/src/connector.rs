@@ -130,6 +130,8 @@ open_vocab! {
         UserLookup = "user.lookup",
         SpacesList = "spaces.list",
         SpaceMembers = "space.members",
+        /// (phase 6, C-1226) One space with its member count.
+        SpaceInfo = "space.info",
         HistoryRead = "history.read",
         PresenceProvision = "presence.provision",
         PresenceDeprovision = "presence.deprovision",
@@ -578,6 +580,11 @@ pub struct Space {
     pub kind: SpaceKind,
     #[serde(default)]
     pub label: String,
+    /// (phase 6, C-1226) The platform's own count of the space's members. Absent when the
+    /// connector does not know it: on a chat platform the core then treats the space as closed
+    /// (`13 §5.15`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1292,6 +1299,18 @@ pub struct SpacesResult {
     pub spaces: Vec<Space>,
 }
 
+/// (phase 6, C-1226) `space.info`: one space the integration's bot is in. Correlated; every
+/// connector of a platform without `open_spaces` implements it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SpaceInfoOp {
+    pub space_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SpaceInfoResult {
+    pub space: Space,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SpaceMembersOp {
     pub space_ref: String,
@@ -1483,6 +1502,7 @@ pub enum OpPayload {
     UserLookup(UserLookupOp),
     SpacesList(SpacesListOp),
     SpaceMembers(SpaceMembersOp),
+    SpaceInfo(SpaceInfoOp),
     HistoryRead(HistoryReadOp),
     PresenceProvision(PresenceProvisionOp),
     PresenceDeprovision(PresenceDeprovisionOp),
@@ -1509,6 +1529,7 @@ impl Operation {
             OpKind::UserLookup => OpPayload::UserLookup(serde_json::from_value(p)?),
             OpKind::SpacesList => OpPayload::SpacesList(serde_json::from_value(p)?),
             OpKind::SpaceMembers => OpPayload::SpaceMembers(serde_json::from_value(p)?),
+            OpKind::SpaceInfo => OpPayload::SpaceInfo(serde_json::from_value(p)?),
             OpKind::HistoryRead => {
                 let h: HistoryReadOp = serde_json::from_value(p)?;
                 OpPayload::HistoryRead(h)

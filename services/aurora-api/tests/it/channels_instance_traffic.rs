@@ -152,7 +152,7 @@ impl T {
         self.send(
             id,
             "command.invoked",
-            json!({"space": {"ref": space, "kind": kind, "label": "general"},
+            json!({"space": {"ref": space, "kind": kind, "label": "general", "member_count": 3},
                    "user_ref": user, "name": name, "args": args}),
         )
         .await;
@@ -294,7 +294,7 @@ fn dm_event(user: &str, text: &str, addressed: &str) -> Value {
 
 fn channel_event(user: &str, space: &str, text: &str) -> Value {
     json!({
-        "space": {"ref": space, "kind": "channel", "label": "general"},
+        "space": {"ref": space, "kind": "channel", "label": "general", "member_count": 3},
         "message_ref": format!("m-{space}-{text}"),
         "author": {"ref": user, "kind": "person", "display_name": "Ann"},
         "text": text, "bot_mentioned": true, "addressed_bot_ref": "B1"
@@ -371,7 +371,7 @@ async fn each_organizations_agents_attach_bind_and_answer() {
         ),
         t.w.serve(&t.w.fake, 2, |op| {
             if op["kind"] == "spaces.list" {
-                json!({"outcome": "ok", "data": {"spaces": [{"ref": "SPB", "kind": "channel", "label": "beta"}]}})
+                json!({"outcome": "ok", "data": {"spaces": [{"ref": "SPB", "kind": "channel", "label": "beta", "member_count": 3}]}})
             } else {
                 json!({"outcome": "ok", "data": {"users": [{"ref": "UBO", "handle": "b", "display_name": "B", "is_bot": false}]}})
             }
@@ -547,7 +547,7 @@ async fn the_not_set_up_replies_name_nobody_of_another_organization() {
     t.send(
         "n2",
         "bot.added",
-        json!({"space": {"ref": "SPN2", "kind": "channel", "label": "x"}, "bot_ref": "B1",
+        json!({"space": {"ref": "SPN2", "kind": "channel", "label": "x", "member_count": 3}, "bot_ref": "B1",
                "actor_ref": "UADD"}),
     )
     .await;
@@ -600,7 +600,7 @@ async fn an_organization_admin_binds_only_its_own_organizations_agents() {
     t.send(
         "b3",
         "bot.added",
-        json!({"space": {"ref": "SPC", "kind": "channel", "label": "x"}, "bot_ref": "B1",
+        json!({"space": {"ref": "SPC", "kind": "channel", "label": "x", "member_count": 3}, "bot_ref": "B1",
                "actor_ref": "UAO"}),
     )
     .await;
@@ -784,7 +784,7 @@ async fn an_unserved_binding_routes_nothing_blocks_nobody_and_is_replaced() {
         ),
         t.w.serve(&t.w.fake, 2, |op| {
             if op["kind"] == "spaces.list" {
-                json!({"outcome": "ok", "data": {"spaces": [{"ref": "SP1", "kind": "channel", "label": "one"}]}})
+                json!({"outcome": "ok", "data": {"spaces": [{"ref": "SP1", "kind": "channel", "label": "one", "member_count": 3}]}})
             } else {
                 json!({"outcome": "ok", "data": {"users": [{"ref": "UAO", "handle": "a", "display_name": "A", "is_bot": false}]}})
             }
@@ -1890,7 +1890,7 @@ async fn a_binding_from_chat_is_not_kept_without_its_audit_row() {
     t.send(
         "t1",
         "command.invoked",
-        json!({"space": {"ref": "SPT", "kind": "channel", "label": "x"},
+        json!({"space": {"ref": "SPT", "kind": "channel", "label": "x", "member_count": 3},
                "user_ref": "UAO", "name": "bind", "args": "a1"}),
     )
     .await;
@@ -1993,7 +1993,7 @@ async fn every_inbound_event_kind_follows_served() {
         .unwrap();
     let tagged = |n: &str| {
         json!({
-            "space": {"ref": "P1", "kind": "channel", "label": "grp"},
+            "space": {"ref": "P1", "kind": "channel", "label": "grp", "member_count": 3},
             "thread_ref": format!("item-{n}"),
             "item": {"ref": format!("item-{n}"), "kind": "issue", "title": "t",
                      "url": "https://x.test/1"},
@@ -2001,9 +2001,9 @@ async fn every_inbound_event_kind_follows_served() {
             "reason": "assigned", "addressed_bot_ref": bot
         })
     };
-    let space = |name: &str| json!({"space": {"ref": name, "kind": "channel", "label": "x"}, "bot_ref": "B1"});
+    let space = |name: &str| json!({"space": {"ref": name, "kind": "channel", "label": "x", "member_count": 3}, "bot_ref": "B1"});
     let command = |name: &str| {
-        json!({"space": {"ref": "SPK", "kind": "channel", "label": "x"},
+        json!({"space": {"ref": "SPK", "kind": "channel", "label": "x", "member_count": 3},
                "user_ref": "UBO", "name": name, "args": ""})
     };
     for (served, round) in [(true, "s"), (false, "u")] {

@@ -236,6 +236,42 @@ async fn ingest_refuses_an_undeclared_reason_a_long_title_and_another_host() {
     assert_eq!(w.count("SELECT count(*) FROM channel_inbox").await, 0);
 }
 
+/// (P6-CHL-2, 13 §5.15) A tracker's spaces have no member limit: events that carry no member
+/// count (every one in this file) route, while a deny entry still closes the project.
+#[tokio::test]
+async fn a_tracker_event_needs_no_member_count_and_the_lists_still_apply() {
+    let (w, _) = tracker(json!({}), json!({})).await;
+    w.link(w.integ, "U1", w.member).await;
+    let first = comment("U1", "grp/proj#1", "n1", "one");
+    assert!(first["space"].get("member_count").is_none());
+    tag(&w, "c1", "message.posted", first).await;
+    run_with_history(&w, 1, json!([])).await;
+    assert_eq!(w.outcome("c1").await["result"], "turn_created");
+    let ops = w.count("SELECT count(*) FROM channel_ops").await;
+
+    sqlx::query(
+        "INSERT INTO channel_space_rules (id, level, integration_id, space_ref, space_label,
+             space_kind, effect)
+         VALUES ($1, 'instance', $2, 'p1', 'grp/proj', 'private', 'deny')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(w.integ)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    tag(
+        &w,
+        "c2",
+        "item.addressed",
+        addressed("U1", "assigned", "grp/proj#2", "two", None),
+    )
+    .await;
+    w.run().await;
+    assert_eq!(w.outcome("c2").await["reason"], "space_closed");
+    assert_eq!(w.count("SELECT count(*) FROM channel_ops").await, ops);
+    assert_eq!(w.count("SELECT count(*) FROM turns").await, 1);
+}
+
 #[tokio::test]
 async fn one_conversation_per_item_whoever_tags() {
     let (w, a) = tracker(json!({}), json!({})).await;

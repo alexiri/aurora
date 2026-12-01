@@ -3,12 +3,14 @@
 
 use super::dto::*;
 use super::inbox::send::{self, Ctx};
-use super::space_rule_routes;
+use super::space_rules::{self, Closed, Levels, SpaceFacts};
+use super::{space_facts, space_rule_routes};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::conversations::service::load_agent;
 use crate::http::auth::{Caller, require_own};
+use aurora_core::limits::CHANNEL_SPACE_COUNTS_IN_FLIGHT;
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::channel_integrations::{self as integrations_repo, IntegrationRow};
@@ -18,11 +20,15 @@ use aurora_protocol::connector::{
     Sender, Space, SpaceKind, SpaceMembersOp, SpacesListOp, UsersResult,
 };
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 use uuid::Uuid;
 
-fn view(r: &BindingRow) -> SpaceBinding {
+fn view(r: &BindingRow, closed: Option<Closed>) -> SpaceBinding {
     SpaceBinding {
+        closed,
         id: r.id,
         integration_id: r.integration_id,
         space_ref: r.space_ref.clone(),
@@ -46,12 +52,192 @@ async fn owned_agent(s: &AppState, c: &Caller, agent: Uuid) -> Result<AgentRow, 
 }
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<SpaceBinding>, ApiError> {
-    owned_agent(s, c, agent).await?;
-    Ok(repo::list_for_agent(&s.pool, agent)
-        .await?
+    let agent = owned_agent(s, c, agent).await?;
+    views(s, &agent, &repo::list_for_agent(&s.pool, agent.id).await?).await
+}
+
+/// Bindings as the dashboard reads them: an active one in a space that is closed for the agent
+/// says why (C-1225). An inactive one, or one of an integration that is not active, says
+/// nothing.
+async fn views(
+    s: &AppState,
+    agent: &AgentRow,
+    rows: &[BindingRow],
+) -> Result<Vec<SpaceBinding>, ApiError> {
+    let asked = rows
         .iter()
-        .map(view)
+        .filter(|r| r.active)
+        .map(|r| Asked {
+            integration: r.integration_id,
+            space_ref: r.space_ref.clone(),
+            listed: None,
+        })
+        .collect();
+    // A binding is read by the agent's owners, who need not be in the channel: a private
+    // one's size is not theirs to see.
+    let mut closed = closed_each(s, agent, asked, PrivateCounts::Hidden)
+        .await?
+        .into_iter();
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let c = if r.active {
+                closed.next().flatten()
+            } else {
+                None
+            };
+            view(r, c)
+        })
         .collect())
+}
+
+/// A space to decide on, with the platform's own description when one was just read.
+struct Asked {
+    integration: Uuid,
+    space_ref: String,
+    listed: Option<Space>,
+}
+
+/// An active integration and whether its spaces are open ones (a tracker's).
+async fn active_integration(
+    s: &AppState,
+    integration: Uuid,
+) -> Result<Option<(IntegrationRow, bool)>, ApiError> {
+    let Some(integ) = integrations_repo::get(&s.pool, integration)
+        .await?
+        .filter(|i| i.status == "active")
+    else {
+        return Ok(None);
+    };
+    let manifest = connectors::get(&s.pool, &integ.connector_id)
+        .await?
+        .and_then(|r| crate::domains::connectors::effective_manifest(&r));
+    let open = super::capability_enabled(manifest.as_ref(), &integ.config, "open_spaces");
+    Ok(Some((integ, open)))
+}
+
+/// What the rules need of one space: the count just listed, else the one the core holds, else
+/// `space.info` (not asked of a connector that has already not answered: unknown, closed).
+async fn facts_of(
+    s: &AppState,
+    asked: &Asked,
+    open_spaces: bool,
+    silent: &Mutex<BTreeSet<Uuid>>,
+) -> Result<SpaceFacts, ApiError> {
+    let mut facts = match &asked.listed {
+        Some(listed) if listed.member_count.is_some() => {
+            return Ok(SpaceFacts::of(listed, open_spaces));
+        }
+        _ => {
+            let held = space_facts::cached(s, asked.integration, &asked.space_ref, open_spaces);
+            let quiet = silent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&asked.integration);
+            match held {
+                Some(facts) => facts,
+                None if quiet => space_facts::unknown(&asked.space_ref, open_spaces),
+                None => {
+                    let (facts, answered) =
+                        space_facts::known(s, asked.integration, &asked.space_ref, open_spaces)
+                            .await?;
+                    if !answered {
+                        silent
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(asked.integration);
+                    }
+                    facts
+                }
+            }
+        }
+    };
+    // The listing's own word on the kind is the newest there is.
+    if let Some(listed) = &asked.listed {
+        facts.kind = listed.kind.clone();
+    }
+    Ok(facts)
+}
+
+/// Whether the readers of a [`Closed`] may see the member count of a space that is not a
+/// public channel: only where each was just found to be a member of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrivateCounts {
+    Shown,
+    Hidden,
+}
+
+/// Whether each space is closed for the agent, in order; at most
+/// `CHANNEL_SPACE_COUNTS_IN_FLIGHT` are asked about at once.
+async fn closed_each(
+    s: &AppState,
+    agent: &AgentRow,
+    asked: Vec<Asked>,
+    counts: PrivateCounts,
+) -> Result<Vec<Option<Closed>>, ApiError> {
+    let mut integrations = BTreeMap::new();
+    for a in &asked {
+        if let Entry::Vacant(slot) = integrations.entry(a.integration) {
+            slot.insert(active_integration(s, a.integration).await?);
+        }
+    }
+    let silent = Mutex::new(BTreeSet::new());
+    let mut out = Vec::with_capacity(asked.len());
+    for chunk in asked.chunks(CHANNEL_SPACE_COUNTS_IN_FLIGHT) {
+        let answers = futures::future::join_all(chunk.iter().map(|a| {
+            let integration = integrations.get(&a.integration).and_then(Option::as_ref);
+            let silent = &silent;
+            async move {
+                let Some((integ, open_spaces)) = integration else {
+                    return Ok(None);
+                };
+                let facts = facts_of(s, a, *open_spaces, silent).await?;
+                let mut closed = closed_for(s, agent, integ, &facts).await?;
+                if counts == PrivateCounts::Hidden
+                    && facts.kind != SpaceKind::Channel
+                    && let Some(closed) = closed.as_mut()
+                {
+                    closed.member_count = None;
+                }
+                Ok(closed)
+            }
+        }))
+        .await;
+        for answer in answers {
+            let closed: Result<Option<Closed>, ApiError> = answer;
+            out.push(closed?);
+        }
+    }
+    Ok(out)
+}
+
+/// `space_open` for the agent, with the instance's limit in force now.
+async fn closed_for(
+    s: &AppState,
+    agent: &AgentRow,
+    integ: &IntegrationRow,
+    facts: &SpaceFacts,
+) -> Result<Option<Closed>, ApiError> {
+    Ok(space_rules::space_open(
+        &s.pool,
+        s.ops().channels.max_members,
+        Levels::for_agent(agent),
+        integ,
+        facts,
+    )
+    .await?)
+}
+
+/// 422 `space_closed` with the [`Closed`] details (C-1225).
+fn space_closed(closed: Closed) -> ApiError {
+    ApiError::unprocessable(
+        "space_closed",
+        format!(
+            "This agent can't answer in that channel: {}.",
+            closed.words()
+        ),
+    )
+    .with_details(json!(closed))
 }
 
 async fn load(s: &AppState, c: &Caller, id: Uuid) -> Result<(BindingRow, AgentRow), ApiError> {
@@ -100,7 +286,10 @@ pub async fn patch(
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Binding not found."))?;
-    Ok(view(&row))
+    views(s, &agent, std::slice::from_ref(&row))
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::internal("Binding vanished."))
 }
 
 pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> {
@@ -263,10 +452,6 @@ pub(super) fn members_of(v: serde_json::Value) -> Result<Vec<String>, ApiError> 
 pub(super) struct ListedSpace {
     #[serde(flatten)]
     pub(super) space: Space,
-    /// TODO(P6-CHL-2): the contract's `Space.member_count`, read beside `Space` until it has the
-    /// field.
-    #[serde(default)]
-    pub(super) member_count: Option<u32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -274,7 +459,8 @@ struct ListedSpaces {
     spaces: Vec<ListedSpace>,
 }
 
-/// The bot's spaces (the platform lists only spaces the bot is in), optionally filtered.
+/// The bot's spaces (the platform lists only spaces the bot is in), optionally filtered. The
+/// counts they carry are kept (13 §5.15 *Member counts*).
 pub(super) async fn bot_spaces(
     s: &AppState,
     integration: Uuid,
@@ -294,14 +480,19 @@ pub(super) async fn bot_spaces(
             ApiError::bad_gateway("connector_error", "The platform could not list its spaces.")
         }
     })?;
-    Ok(serde_json::from_value::<ListedSpaces>(v)
+    let spaces = serde_json::from_value::<ListedSpaces>(v)
         .map_err(|_| {
             ApiError::bad_gateway(
                 "connector_error",
                 "The connector returned an invalid result.",
             )
         })?
-        .spaces)
+        .spaces;
+    let now = Instant::now();
+    for sp in &spaces {
+        s.channel_space_counts.put(integration, &sp.space, now);
+    }
+    Ok(spaces)
 }
 
 fn bindable(kind: &SpaceKind) -> bool {
@@ -317,7 +508,8 @@ pub async fn spaces(
 ) -> Result<MySpacesList, ApiError> {
     match (q.mine, q.purpose.as_deref()) {
         (Some(true), None) => my_spaces(s, c, integration, q).await,
-        (None, Some("rules")) => rule_spaces(s, c, integration, q).await,
+        // `agent_id` asks which are closed for an agent: a question of the bind picker only.
+        (None, Some("rules")) if q.agent_id.is_none() => rule_spaces(s, c, integration, q).await,
         _ => Err(ApiError::invalid_field(
             "Invalid request.",
             "/mine",
@@ -347,7 +539,8 @@ fn picker_item(sp: ListedSpace) -> MySpace {
         label: sanitize::label(&sp.space.label),
         space_ref: sp.space.reference,
         bot_present: true,
-        member_count: sp.member_count,
+        member_count: sp.space.member_count,
+        closed: None,
     }
 }
 
@@ -457,6 +650,15 @@ async fn my_spaces(
     if !owns {
         return Err(ApiError::forbidden("Workspace owner role required."));
     }
+    // The agent the spaces are for, held to what binding it would be.
+    let agent = match q.agent_id {
+        Some(agent) => {
+            let agent = owned_agent(s, c, agent).await?;
+            require_served(s, &integ, &agent).await?;
+            Some(agent)
+        }
+        None => None,
+    };
     let me = linked_account(s, c, &integ).await?;
     let (query, limit) = search(q);
     let spaces: Vec<ListedSpace> = bot_spaces(s, integration, query, limit)
@@ -472,14 +674,58 @@ async fn my_spaces(
     {
         return Err(unavailable());
     }
-    let mut items = Vec::new();
+    let mut mine = Vec::new();
     for (sp, r) in spaces.into_iter().zip(results) {
         let Ok(v) = r else { continue };
         if members_of(v)?.iter().any(|m| m == &me) {
-            items.push(picker_item(sp));
+            mine.push(sp);
         }
     }
+    let mut closed = match &agent {
+        Some(agent) => {
+            let asked = mine
+                .iter()
+                .map(|sp| Asked {
+                    integration,
+                    space_ref: sp.space.reference.clone(),
+                    listed: Some(sp.space.clone()),
+                })
+                .collect();
+            // Only spaces the caller is in are listed here.
+            Some(
+                closed_each(s, agent, asked, PrivateCounts::Shown)
+                    .await?
+                    .into_iter(),
+            )
+        }
+        None => None,
+    };
+    let items = mine
+        .into_iter()
+        .map(|sp| MySpace {
+            // Present (and `null` when open) only when an agent was named.
+            closed: closed.as_mut().map(|c| c.next().flatten()),
+            ..picker_item(sp)
+        })
+        .collect();
     Ok(MySpacesList { items })
+}
+
+/// The integration serves the **agent's** organization. Another organization's own integration
+/// is as a missing one.
+async fn require_served(
+    s: &AppState,
+    integ: &IntegrationRow,
+    agent: &AgentRow,
+) -> Result<(), ApiError> {
+    if !integrations_repo::served(&s.pool, integ.id, agent.org_id).await? {
+        return Err(if integ.is_instance() {
+            super::not_served()
+        } else {
+            integration_not_found()
+        });
+    }
+    Ok(())
 }
 
 /// `POST /v1/agents/{agent}/space-bindings` (C-713).
@@ -491,15 +737,7 @@ pub async fn create(
 ) -> Result<SpaceBinding, ApiError> {
     let agent = owned_agent(s, c, agent).await?;
     let (integ, _) = visible_integration(s, c, req.integration_id).await?;
-    // The integration serves the **agent's** organization. Another organization's own
-    // integration is as a missing one.
-    if !integrations_repo::served(&s.pool, integ.id, agent.org_id).await? {
-        return Err(if integ.is_instance() {
-            super::not_served()
-        } else {
-            integration_not_found()
-        });
-    }
+    require_served(s, &integ, &agent).await?;
     // (C-1182) A space of an open-spaces platform is not a room an agent's bot is invited into.
     let manifest = aurora_db::repo::connectors::get(&s.pool, &integ.connector_id)
         .await?
@@ -596,6 +834,17 @@ pub async fn create(
             "You are not a member of that space.",
         ));
     }
+    // (13 §5.15) After the membership check: only a member learns why a space is closed.
+    let asked = Asked {
+        integration: integ.id,
+        space_ref: space_ref.clone(),
+        listed: Some(sp.clone()),
+    };
+    // Open-spaces platforms were refused above.
+    let facts = facts_of(s, &asked, false, &Mutex::new(BTreeSet::new())).await?;
+    if let Some(closed) = closed_for(s, &agent, &integ, &facts).await? {
+        return Err(space_closed(closed));
+    }
     let id = Uuid::now_v7();
     let label = sanitize::label(&sp.label);
     let listen = req.listen.unwrap_or(Listen::Mentions);
@@ -657,7 +906,8 @@ pub async fn create(
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Binding vanished."))?;
-    Ok(view(&row))
+    // Just decided to be open.
+    Ok(view(&row, None))
 }
 
 pub(super) fn integration_not_found() -> ApiError {

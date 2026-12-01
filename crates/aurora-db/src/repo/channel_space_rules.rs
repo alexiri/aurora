@@ -224,6 +224,31 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewRule<'_>) -> Result<(
     Ok(())
 }
 
+/// What the platform now says one space is: entries stored with another kind take the kind and
+/// the label (the stored kind decides who may read the label). `kind` is `channel` for a public
+/// channel and `private` for anything else; an empty label keeps the stored one. One indexed
+/// update that matches nothing while the kind is unchanged.
+pub async fn refresh_space<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    space_ref: &str,
+    kind: &str,
+    label: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_space_rules
+            SET space_kind = $3, space_label = COALESCE(NULLIF($4, ''), space_label)
+          WHERE integration_id = $1 AND space_ref = $2 AND space_kind IS DISTINCT FROM $3",
+    )
+    .bind(integration)
+    .bind(space_ref)
+    .bind(kind)
+    .bind(label)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
 /// `false`: it was already gone.
 pub async fn delete<'e, E: PgExecutor<'e>>(exec: E, id: Uuid) -> Result<bool, DbError> {
     Ok(sqlx::query("DELETE FROM channel_space_rules WHERE id = $1")

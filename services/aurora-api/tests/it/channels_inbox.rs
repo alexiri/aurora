@@ -25,6 +25,10 @@ mod narration;
 #[path = "channels_open_spaces.rs"]
 mod open_spaces;
 
+// P6-CHL-2: closed spaces, inbound and outbound (same world).
+#[path = "channels_space_rules_traffic.rs"]
+mod channels_space_rules_traffic;
+
 const ALL_CAPS: [&str; 13] = [
     "threads",
     "edits",
@@ -384,7 +388,7 @@ fn dm(user: &str, text: &str, addressed: &str) -> Value {
 
 fn chan(user: &str, text: &str, thread: Option<&str>, mention: bool) -> Value {
     let mut p = json!({
-        "space": {"ref": "C1", "kind": "channel", "label": "general"},
+        "space": {"ref": "C1", "kind": "channel", "label": "general", "member_count": 3},
         "message_ref": format!("m-{text}"),
         "author": {"ref": user, "kind": "person", "display_name": "Ann"},
         "text": text, "bot_mentioned": mention, "addressed_bot_ref": "B1"
@@ -2312,7 +2316,7 @@ async fn the_not_set_up_reply_to_being_added_is_private() {
                 w.integ,
                 id,
                 "bot.added",
-                json!({"space": {"ref": space, "kind": "channel", "label": "general"},
+                json!({"space": {"ref": space, "kind": "channel", "label": "general", "member_count": 3},
                        "bot_ref": "B1", "actor_ref": actor}),
             )
             .await;
@@ -2333,7 +2337,7 @@ async fn the_not_set_up_reply_to_being_added_is_private() {
             w.integ,
             "b3",
             "bot.added",
-            json!({"space": {"ref": "C3", "kind": "channel", "label": "general"}, "bot_ref": "B1"}),
+            json!({"space": {"ref": "C3", "kind": "channel", "label": "general", "member_count": 3}, "bot_ref": "B1"}),
         )
         .await;
         w.run().await;
@@ -2353,7 +2357,7 @@ async fn bot_lifecycle_events_and_guards() {
     let dpid = w.presence(w.integ, ded, "dedicated", Some("BD1")).await;
     w.link(w.integ, "U1", w.owner).await;
     // bot.added by an owner: the text fallback DMs how to bind.
-    let space = json!({"ref": "C1", "kind": "channel", "label": "general"});
+    let space = json!({"ref": "C1", "kind": "channel", "label": "general", "member_count": 3});
     w.send(
         w.integ,
         "b1",
@@ -2365,7 +2369,7 @@ async fn bot_lifecycle_events_and_guards() {
     assert_eq!(w.outcome("b1").await["result"], "binding_requested");
     assert!(w.ops("message.post").await[0]["target"]["user_ref"] == "U1");
     // By someone unknown: only they are told it is not set up.
-    w.send(w.integ, "b2", "bot.added", json!({"space": {"ref": "C2", "kind": "channel", "label": ""}, "bot_ref": "B1", "actor_ref": "U404"})).await;
+    w.send(w.integ, "b2", "bot.added", json!({"space": {"ref": "C2", "kind": "channel", "label": "", "member_count": 3}, "bot_ref": "B1", "actor_ref": "U404"})).await;
     w.run().await;
     assert_eq!(w.outcome("b2").await["result"], "not_set_up");
     assert_eq!(w.ops("message.post").await[1]["ephemeral_to"], "U404");
@@ -2464,7 +2468,7 @@ async fn echo_and_inactive_integration_are_ignored() {
 // ------------------------------------------------------------------ commands
 
 fn cmd(name: &str, args: &str, user: &str, space_kind: &str) -> Value {
-    json!({"name": name, "args": args, "space": {"ref": if space_kind == "dm" { "D1" } else { "C1" }, "kind": space_kind, "label": "general"}, "user_ref": user})
+    json!({"name": name, "args": args, "space": {"ref": if space_kind == "dm" { "D1" } else { "C1" }, "kind": space_kind, "label": "general", "member_count": 3}, "user_ref": user})
 }
 
 #[tokio::test]
@@ -2939,11 +2943,12 @@ async fn private_notices_name_the_space_by_label_and_never_by_id() {
         .await;
     // 3. ...and in a group DM.
     let mut g = chan("U7", "yo", None, true);
-    g["space"] = json!({"ref": "grp1id", "kind": "group_dm", "label": "ann, bob"});
+    g["space"] =
+        json!({"ref": "grp1id", "kind": "group_dm", "label": "ann, bob", "member_count": 3});
     w.post(w.integ, "d3", g).await;
     // 4. ...and in a channel with no label.
     let mut n = chan("U6", "psst", None, true);
-    n["space"] = json!({"ref": "nolabelid", "kind": "channel", "label": ""});
+    n["space"] = json!({"ref": "nolabelid", "kind": "channel", "label": "", "member_count": 3});
     w.post(w.integ, "d4", n).await;
     let posts = w.ops("message.post").await;
     let texts: Vec<String> = posts
@@ -3468,7 +3473,7 @@ async fn the_binding_picker_offers_an_admin_only_their_own_workspaces_agents() {
         w.integ,
         "b1",
         "bot.added",
-        json!({"space": {"ref": "C1", "kind": "channel", "label": "general"}, "bot_ref": "B1", "actor_ref": "U1"}),
+        json!({"space": {"ref": "C1", "kind": "channel", "label": "general", "member_count": 3}, "bot_ref": "B1", "actor_ref": "U1"}),
     )
     .await;
     w.run().await;

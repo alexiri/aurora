@@ -5,7 +5,7 @@
 //! (with the `channels_instance` organization B beside it).
 
 use crate::channels_instance::{B, instance, org_b};
-use crate::channels_mgmt::{Conn, W};
+use crate::channels_mgmt::{Conn, W, plane};
 use crate::common::*;
 use aurora_api::domains::channels::space_rules::{
     Closed, ClosedReason, Levels, RuleLevel, SpaceFacts, space_open,
@@ -15,29 +15,51 @@ use http::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+fn bot_spaces() -> [Value; 6] {
+    [
+        json!({"ref": "C1", "kind": "channel", "label": "town", "member_count": 150}),
+        json!({"ref": "C2", "kind": "channel", "label": "dev"}),
+        json!({"ref": "P1", "kind": "private", "label": "secret-plans", "member_count": 5}),
+        json!({"ref": "P2", "kind": "private", "label": "secret-other", "member_count": 7}),
+        json!({"ref": "D1", "kind": "dm", "label": "dm"}),
+        json!({"ref": "G1", "kind": "group_dm", "label": "group"}),
+    ]
+}
+
+/// A public channel only an agent's own bot is in: `space.info` knows it, the shared bot's
+/// `spaces.list` does not.
+const DEDICATED_ONLY: &str = "CD";
+
 /// The bot's spaces. C1 is a big public channel, C2 a public one whose count the platform does
 /// not send; P1 and P2 are private (P1's member is `U-member`, P2's is `U-other`); D1 is a
-/// direct and G1 a group conversation.
+/// direct and G1 a group conversation. `space.info` knows the same spaces, and
+/// [`DEDICATED_ONLY`].
 fn platform(op: &Value) -> Value {
     match op["kind"].as_str().unwrap() {
+        "space.info" => {
+            let want = &op["payload"]["space_ref"];
+            let dedicated = json!({"ref": DEDICATED_ONLY, "kind": "channel", "label": "theirs"});
+            match bot_spaces()
+                .into_iter()
+                .chain([dedicated])
+                .find(|s| &s["ref"] == want)
+            {
+                Some(space) => json!({"outcome": "ok", "data": {"space": space}}),
+                None => json!({"outcome": "error",
+                               "error": {"code": "not_found", "message": "no such space"}}),
+            }
+        }
         "spaces.list" => {
             let q = op["payload"]["query"].as_str().map(str::to_lowercase);
             let limit = op["payload"]["limit"].as_u64().unwrap() as usize;
-            let spaces: Vec<Value> = [
-                json!({"ref": "C1", "kind": "channel", "label": "town", "member_count": 150}),
-                json!({"ref": "C2", "kind": "channel", "label": "dev"}),
-                json!({"ref": "P1", "kind": "private", "label": "secret-plans", "member_count": 5}),
-                json!({"ref": "P2", "kind": "private", "label": "secret-other", "member_count": 7}),
-                json!({"ref": "D1", "kind": "dm", "label": "dm"}),
-                json!({"ref": "G1", "kind": "group_dm", "label": "group"}),
-            ]
-            .into_iter()
-            .filter(|s| {
-                q.as_ref()
-                    .is_none_or(|q| s["label"].as_str().unwrap().contains(q.as_str()))
-            })
-            .take(limit)
-            .collect();
+            let spaces: Vec<Value> = bot_spaces()
+                .into_iter()
+                .filter(|s| {
+                    q.as_ref()
+                        .is_none_or(|q| s["label"].as_str().unwrap().contains(q.as_str()))
+                })
+                .take(limit)
+                .collect();
             json!({"outcome": "ok", "data": {"spaces": spaces}})
         }
         "space.members" => {
@@ -637,6 +659,74 @@ async fn a_silent_connector_adds_nothing() {
         .await;
     assert_eq!((s, code(&v)), (503, "connector_unavailable"), "{v}");
     assert_eq!(w.count("SELECT count(*) FROM channel_space_rules").await, 0);
+}
+
+/// The lists' editors choose among the **shared** bot's channels. `space.info` also answers for
+/// a channel only an agent's own bot is in, which would let an editor find out where another
+/// organization's bot is: such a channel is not listable, like one no bot is in.
+#[tokio::test]
+async fn a_channel_only_a_dedicated_bot_is_in_cannot_be_listed() {
+    let w = W::new().await;
+    let integ = instance(&w, "T1", json!({})).await;
+    link(&w, integ, w.users.wsowner, "U-member").await;
+    for (who, path) in [
+        (&w.root, ADMIN_RULES.to_owned()),
+        (&w.admin, org_rules(w.org)),
+        (&w.wsowner, ws_rules(w.ws)),
+    ] {
+        for space in [DEDICATED_ONLY, "C9"] {
+            let (s, v) = post(&w, who, &path, entry(integ, space, "deny")).await;
+            assert_eq!((s, code(&v)), (422, "space_not_listable"), "{space}: {v}");
+        }
+    }
+    assert_eq!(w.count("SELECT count(*) FROM channel_space_rules").await, 0);
+}
+
+/// P6-CHL-1's security review, finding 2: an entry's stored kind decides who reads its label,
+/// so it follows what the platform says the space is now: here a channel listed while public
+/// and then reported private.
+#[tokio::test]
+async fn a_channel_made_private_hides_its_label_from_a_non_member() {
+    let w = W::new().await;
+    let integ = instance(&w, "T1", json!({})).await;
+    let url = org_rules(w.org);
+    let (s, v) = post(&w, &w.admin, &url, entry(integ, "C1", "deny")).await;
+    assert_eq!(s, 201, "{v}");
+    let (_, other) = org_admin_session(&w, "admin2@x.io").await;
+    let (_, v) = get(&w, &other, &url).await;
+    assert_eq!(label_of(&v, "C1"), "town", "{v}");
+
+    // An event reports the channel as private now.
+    let (s, _, v) = plane(
+        &w.h,
+        &w.fake.tok,
+        Some(w.fake.replica),
+        Method::POST,
+        "/events",
+        Some(json!({"events": [{
+        "event_id": "converted", "integration_id": integ, "kind": "message.posted",
+        "occurred_at": "2026-12-01T00:00:00Z",
+        "payload": {
+            "space": {"ref": "C1", "kind": "private", "label": "town-private",
+                      "member_count": 3},
+            "message_ref": "m1",
+            "author": {"ref": "U-someone", "kind": "person", "display_name": "S"},
+            "text": "hello", "bot_mentioned": false, "addressed_bot_ref": "B1"
+        }}]})),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    aurora_api::domains::connectors::inbox::process_batch(
+        &w.h.state,
+        &aurora_api::domains::channels::inbox::handlers(),
+    )
+    .await
+    .unwrap();
+
+    let (_, v) = get(&w, &other, &url).await;
+    assert_eq!(label_of(&v, "C1"), &Value::Null, "{v}");
+    assert_eq!(items(&v)[0]["space_kind"], "private", "{v}");
+    assert!(!v.to_string().contains("town"), "{v}");
 }
 
 // ------------------------------------------------------------------ the agent level (D-536)

@@ -291,6 +291,8 @@ overridden by the named configuration key (`15`).
 | `FRICTION_EXPORT_MAX_REPORTS` / `FRICTION_EXPORT_MAX_CHARS` / `FRICTION_KNOWN_ISSUE_MAX` / `FRICTION_KNOWN_ISSUES_PER_APP` | 50 report groups and 60 000 chars per copy / 400 chars of a known issue / 5 known issues per app (P6-FRIC-1B, P6-FRIC-4, C-1203, C-1205) | — | 10, 24 |
 | `FRICTION_FAILED_OPERATIONS_MAX` | 50 rows of "Most failed operations" (P6-FRIC-2, C-1204) | — | 05 |
 | `CHANNEL_MAX_MEMBERS_DEFAULT` / `CHANNEL_SPACE_RULES_MAX` | 100 members (default of the setting `channels.max_members`) / 200 allow and deny entries per level and integration (P6-CHANLIST, C-1223) | `channels.max_members` | 13, 15 |
+| `SPACE_HELD_MAX_AGE` | 10 min a chat post of a turn that was not accepted from its space may wait, held, for the question about the space; older, it is dropped unsent as `space_unknown` (P6-CHL-2, `13 §5.15`) | — | 17 |
+| `CHANNEL_SPACE_COUNT_TTL` / `CHANNEL_SPACE_COUNTS_IN_FLIGHT` | 5 min a space's member count is reused for bindings and outbound messages, per API replica / 8 spaces asked about at a time per reading of bindings (P6-CHL-2, C-1226) | — | 17 |
 | `CHANNEL_LABEL_CHECKS_IN_FLIGHT` / `CHANNEL_LABEL_CHECK_TTL` | 8 membership questions at a time per reading of a rule list, for private channels' labels / 60 s an answer is reused, per person and channel, per API replica (P6-CHL-1, C-1224) | — | 17 |
 | `PEER_TASK_QUEUE_MAX` | 10 queued tasks per ordered (sender, target) pair; the 11th `message_agent` is refused (FIX-110) | — | 10 |
 | `ATTACH_IN_FILE_MAX` / `ATTACH_IN_COUNT` | 10 MiB / 10 per message | — | 10 |

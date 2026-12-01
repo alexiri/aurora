@@ -127,7 +127,7 @@ async fn assign(State(f): Ctl, Json(a): Json<Assign>) -> Reply {
             return bad("unknown space");
         };
         let reason = a.reason.clone().unwrap_or_else(|| "assigned".to_owned());
-        let (Ok(reason), Ok(kind), Ok(space_kind)) = (
+        let (Ok(reason), Ok(kind), Ok(_)) = (
             AddressReason::from_wire(&reason),
             ItemKind::from_wire(&item.kind),
             SpaceKind::from_wire(&space.kind),
@@ -139,11 +139,7 @@ async fn assign(State(f): Ctl, Json(a): Json<Assign>) -> Reply {
             return (StatusCode::OK, Json(json!({"ack": "ignored"})));
         }
         let payload = ItemAddressed {
-            space: Space {
-                reference: space.reference,
-                kind: space_kind,
-                label: space.label,
-            },
+            space: f.space_wire(&space),
             thread_ref: item.reference.clone(),
             item: Item {
                 reference: item.reference,
@@ -402,11 +398,7 @@ async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
             })
             .unwrap_or_default();
         let payload = MessagePosted {
-            space: Space {
-                reference: space.reference.clone(),
-                kind: SpaceKind::from_wire(&space.kind).unwrap_or(SpaceKind::Channel),
-                label: space.label.clone(),
-            },
+            space: f.space_wire(&space),
             thread_ref: m.thread_ref.clone(),
             message_ref: message_ref.clone(),
             author: Author {
@@ -551,11 +543,7 @@ async fn bot_change(f: Arc<FakeConnector>, c: BotChange, add: bool) -> Reply {
         } else {
             s.members.remove(&c.bot_ref);
         }
-        Space {
-            reference: s.reference.clone(),
-            kind: SpaceKind::from_wire(&s.kind).unwrap_or(SpaceKind::Channel),
-            label: s.label.clone(),
-        }
+        f.space_wire(s)
     };
     let payload = BotMembership {
         space,

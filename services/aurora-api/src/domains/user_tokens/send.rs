@@ -18,12 +18,14 @@ use crate::domains::action_approvals::service::{self as approvals, NewAction};
 use crate::domains::channels::messaging::{
     self as m, Fail, For, RKind, Where, recipient_json, resolve_recipient,
 };
+use crate::domains::channels::space_rules::SpaceFacts;
 use crate::domains::connectors::integration_seal_org;
 use crate::domains::connectors::ops::{self, NewOp};
 use aurora_channels::{Capability, Content};
 use aurora_core::limits::USER_TOKEN_PENDING_MAX;
 use aurora_core::sanitize;
 use aurora_db::DbError;
+use aurora_db::repo::action_approvals::ActionApprovalRow;
 use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::user_tokens::{self as repo, UserTokenRow};
 use aurora_db::repo::{
@@ -179,9 +181,24 @@ pub async fn send_as_me(
     drop(conn);
     // Before any transaction: an exact handle is looked up on the platform (correlated wait).
     let to = resolve_recipient(s, &agent, w, to, None, For::Send).await?;
+    // (13 §5.15, SEC-184 (4)) A space closed for the agent is refused before any approval;
+    // the turn's own thread is not asked about.
+    let mut conn = s.pool.acquire().await?;
+    let target = m::resolve_to(&mut conn, w, &to).await?;
+    drop(conn);
+    let own = if target.integration_id == eligible.token.integration_id {
+        m::outbound_gate(s, &agent, w, &target, cannot_reach).await?
+    } else {
+        None
+    };
 
     let mut tx = s.pool.begin().await?;
     let r = m::resolve_to(&mut tx, w, &to).await?;
+    if r.id() != target.id() {
+        return Err(Fail::Denied(
+            "The conversation moved to another thread; try again.".into(),
+        ));
+    }
     if r.kind != RKind::Space {
         return Err(Fail::Invalid(
             "send_as_me posts in a channel or thread, not to a person.".into(),
@@ -201,15 +218,10 @@ pub async fn send_as_me(
     if let Some(msg) = m::bad_text(text, &platform) {
         return Err(Fail::Invalid(msg));
     }
-    let own = m::own_thread(&mut tx, w, &r).await?;
     // The agent's reach is not widened by a person's token: the thread it is in, a bound space
     // or an approved grant.
     if own.is_none() && !m::reachable(&mut tx, &agent, &r).await? {
-        return Err(Fail::Denied(format!(
-            "You cannot reach {} on {}: nobody has allowed it.",
-            sanitize::label(&r.label),
-            sanitize::label(&platform.ctx.integ.tenant_label)
-        )));
+        return Err(Fail::Denied(cannot_reach(&r, &platform)));
     }
     // Serialize concurrent calls on this token, then re-check what the call relied on.
     let token = repo::get_own_for_update(&mut tx, eligible.owner, eligible.token.id)
@@ -250,6 +262,8 @@ pub async fn send_as_me(
         "space_ref": space_ref,
         "thread_ref": thread_ref,
         "label": label,
+        // Whether the post is the turn's own thread, which the rules are not asked about.
+        "own_thread": own.is_some(),
     });
     let row = approvals::create(
         &mut tx,
@@ -286,6 +300,17 @@ struct Frozen {
     space_ref: String,
     thread_ref: String,
     label: String,
+    /// Absent on an approval held before this was recorded: the space is asked about.
+    #[serde(default)]
+    own_thread: bool,
+}
+
+fn cannot_reach(r: &m::Recipient, platform: &m::Platform) -> String {
+    format!(
+        "You cannot reach {} on {}: nobody has allowed it.",
+        sanitize::label(&r.label),
+        sanitize::label(&platform.ctx.integ.tenant_label)
+    )
 }
 
 fn failed(msg: &str) -> ActionError {
@@ -296,6 +321,14 @@ fn failed(msg: &str) -> ActionError {
 impl ActionHandler for SendAsMe {
     fn key(&self) -> &'static str {
         "send_as_me"
+    }
+
+    async fn prepare(&self, state: &AppState, approval: &ActionApprovalRow) -> Option<SpaceFacts> {
+        let p: Frozen = serde_json::from_value(approval.payload.clone()).ok()?;
+        if p.own_thread {
+            return None;
+        }
+        m::facts_for_approval(state, p.integration_id, &p.space_ref).await
     }
 
     async fn execute(
@@ -336,6 +369,22 @@ impl ActionHandler for SendAsMe {
             .map_err(|_| failed("The platform is not available, so nothing was posted."))?;
         if !platform.ctx.caps.has(&Capability::UserTokens) {
             return Err(failed("The platform does not support posting as a person."));
+        }
+        // (SEC-184 (4)) Approving does not open a space that has closed since.
+        if !p.own_thread {
+            m::require_open_as_asked(
+                ctx.state,
+                &agent,
+                &platform,
+                &p.space_ref,
+                &p.label,
+                ctx.space.as_ref(),
+            )
+            .await
+            .map_err(|f| match f {
+                Fail::Coded(_, why) => ActionError(why),
+                _ => failed("Internal error."),
+            })?;
         }
         let owner_label = match users::find_by_id(&mut *tx, p.owner_id).await.map_err(db)? {
             Some(u) => sanitize::label(&u.display_name),

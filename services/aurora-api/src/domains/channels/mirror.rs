@@ -110,6 +110,9 @@ async fn mirror(
     let target = send::space_target(&link.space_ref, &link.thread_ref);
     let reply = reply_of(t, &link, proactive);
 
+    // (13 §5.15, §6 invariant 8) What this turn says is posted through this.
+    let says = voice(&ctx, &t.door, &link, t.agent_id);
+
     // The working indicator goes first, so the platform never shows "typing" under the answer.
     clear_working(conn, t.id).await?;
 
@@ -153,7 +156,7 @@ async fn mirror(
             }
             first_post(
                 conn,
-                &ctx,
+                &says,
                 t.id,
                 own,
                 send::Post {
@@ -171,7 +174,7 @@ async fn mirror(
         } else {
             posted = post_answer(
                 conn,
-                &ctx,
+                &says,
                 t,
                 &sender,
                 &target,
@@ -215,6 +218,31 @@ async fn mirror(
     }
     thread_links::bump_revision(&mut *conn, link.id).await?;
     Ok(())
+}
+
+/// (13 §6 invariant 8) Whether the turn behind `door` was **accepted** through `link`: its own
+/// `thread` door names it. Only the inbox writes that door, after it found the space open, so
+/// such a turn finishes there whatever the rules say now. No other turn has such a thread,
+/// whichever thread its conversation used last.
+pub(crate) fn accepted_door(door: &Value, link: &thread_links::ThreadLinkRow) -> bool {
+    door.get("kind").and_then(Value::as_str) == Some("thread")
+        && door
+            .get("thread_link_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<uuid::Uuid>().ok())
+            == Some(link.id)
+}
+
+/// What the turn behind `door` posts into `link` through (13 §5.15 *Where it applies*). A turn
+/// accepted through the link finishes there ([`accepted_door`]); a direct message is never
+/// closed. Anything else posts only while the space is open for the agent: its posts are held
+/// until that has been asked.
+fn voice(ctx: &Ctx, door: &Value, link: &thread_links::ThreadLinkRow, agent: uuid::Uuid) -> Ctx {
+    if link.kind == "direct" || accepted_door(door, link) {
+        ctx.clone()
+    } else {
+        ctx.clone().asking_first(agent)
+    }
 }
 
 /// (C-1181) What a turn's answer, failure line and attachments reply to: the message that
@@ -335,10 +363,13 @@ async fn access_request_line(
 /// (FIX-225, D-470, C-1156) A control the person used did not do what it promised (a steer the
 /// harness missed, a send-now that found nothing running): one short platform line in the
 /// conversation's chat thread, if it has one. Platform voice only, no model text. Behind a
-/// savepoint, idempotent per `dedupe`: a mirror problem never fails the report.
+/// savepoint, idempotent per `dedupe`: a mirror problem never fails the report. `door` is the
+/// door of the turn the control was about: unless that turn was accepted through the thread,
+/// the line is held until the space has been asked about (13 §5.15).
 pub async fn post_platform_note(
     conn: &mut PgConnection,
     conversation_id: uuid::Uuid,
+    door: &Value,
     dedupe: &str,
     text: &str,
 ) {
@@ -349,7 +380,7 @@ pub async fn post_platform_note(
             return;
         }
     };
-    match platform_note(&mut sp, conversation_id, dedupe, text).await {
+    match platform_note(&mut sp, conversation_id, door, dedupe, text).await {
         Ok(()) => {
             if let Err(e) = sp.commit().await {
                 tracing::warn!(error = %e, "platform note: commit failed");
@@ -365,6 +396,7 @@ pub async fn post_platform_note(
 async fn platform_note(
     conn: &mut PgConnection,
     conversation_id: uuid::Uuid,
+    door: &Value,
     dedupe: &str,
     text: &str,
 ) -> Result<(), ApiError> {
@@ -373,7 +405,7 @@ async fn platform_note(
     };
     let Some(ctx) = ctx_of(conn, tl.integration_id)
         .await?
-        .map(|c| c.speaking_for(tl.agent_id))
+        .map(|c| voice(&c.speaking_for(tl.agent_id), door, &tl, tl.agent_id))
     else {
         return Ok(());
     };
@@ -512,7 +544,7 @@ async fn set_working(
     };
     send::status(
         conn,
-        &ctx,
+        &voice(&ctx, &t.door, &link, t.agent_id),
         "status.set",
         &sender,
         &link.space_ref,
@@ -528,6 +560,16 @@ async fn clear_working(conn: &mut PgConnection, turn: uuid::Uuid) -> Result<(), 
     let Some(op) = channel_ops::by_dedupe_key(&mut *conn, &format!("working:{turn}")).await? else {
         return Ok(());
     };
+    // Still waiting for the question about its space: it was never shown, and must not be
+    // after the clear.
+    if op.status == "pending" && op.payload.get(channel_ops::SPACE_CHECK).is_some() {
+        channel_ops::drop_pending(&mut *conn, op.id).await?;
+        return Ok(());
+    }
+    // Never sent (its space was closed): there is nothing to take away.
+    if op.status == "dropped" {
+        return Ok(());
+    }
     let Some(integration) = op.integration_id else {
         return Ok(());
     };

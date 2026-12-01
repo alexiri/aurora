@@ -3605,8 +3605,8 @@ fn user_json(r: &str, bot: bool) -> Value {
 fn platform(op: &Value) -> Value {
     match op["kind"].as_str().unwrap() {
         "spaces.list" => json!({"outcome": "ok", "data": {"spaces": [
-            {"ref": "C1", "kind": "channel", "label": "general"},
-            {"ref": "C3", "kind": "private", "label": "secret"},
+            {"ref": "C1", "kind": "channel", "label": "general", "member_count": 3},
+            {"ref": "C3", "kind": "private", "label": "secret", "member_count": 3},
             {"ref": "D1", "kind": "dm", "label": "dm"}]}}),
         "space.members" => match op["payload"]["space_ref"].as_str().unwrap() {
             "C1" => {

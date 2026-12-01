@@ -150,6 +150,22 @@ pub async fn latest_for_thread<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// Whether the space is a direct message: some conversation is linked to it as `direct`.
+pub async fn is_direct_space<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    space_ref: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM thread_links
+          WHERE integration_id=$1 AND space_ref=$2 AND kind='direct')",
+    )
+    .bind(integration)
+    .bind(space_ref)
+    .fetch_one(exec)
+    .await?)
+}
+
 /// The most recently used link of a conversation (doorless turns are mirrored there).
 pub async fn latest_for_conversation<'e, E: PgExecutor<'e>>(
     exec: E,

@@ -219,6 +219,9 @@ pub async fn decide(
     }
     audit::commit_critical(tx, &decision_event(c, auth.org_id, &decided, "approve")).await?;
 
+    // What may wait for a platform is asked now, with nothing locked.
+    let space = handler.prepare(s, &decided).await;
+
     // Step 2: execute. The row is durably `approved`, so a crash here stays visible.
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
     let row = repo::get_for_update(&mut tx, id)
@@ -234,6 +237,7 @@ pub async fn decide(
             approval: &row,
             decided_by: c.user_id,
             state: s,
+            space,
         };
         match handler.execute(&mut sp, &ctx).await {
             Ok(out) => {

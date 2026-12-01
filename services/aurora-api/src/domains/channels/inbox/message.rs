@@ -3,11 +3,13 @@
 use super::mention_text;
 use super::speaker::{self, Speaker};
 use super::tagged::{self, Tagged};
-use super::{Retry, ignored, outcome, send};
+use super::{Retry, ignored, outcome, send, space_closed};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::attachments::quota;
 use crate::domains::channels::card_requests::{DmDefaultChoose, ReachDecide, card_requests};
+use crate::domains::channels::space_facts;
+use crate::domains::channels::space_rules::Levels;
 use crate::domains::connectors::inbox::InboxError;
 use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::conversations::service::{self as conv, NewMessage};
@@ -80,6 +82,10 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .retry()?
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     let ctx = send::Ctx::new(integ, manifest);
+    // What this event says the space is now (13 §5.15 *Member counts*).
+    space_facts::observe_event(state, row, iid, &m.space)
+        .await
+        .retry()?;
 
     // 2. Echo guard: this integration's own bots.
     let presences = channel_presences::active_with_agents(pool, iid)
@@ -94,6 +100,12 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         .collect();
     if own_bots.contains(&m.author.reference) {
         return Ok(ignored("echo"));
+    }
+
+    // 2b. (13 §5.15) A space closed under the levels known before an agent: silence.
+    if let Some(out) = space_closed(state, &ctx, Levels::before_agent(&ctx.integ), &m.space).await?
+    {
+        return Ok(out);
     }
 
     let space_kind = m.space.kind.as_str().to_owned();
@@ -117,6 +129,13 @@ pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, In
         Route::Stop(v) => return Ok(v),
     };
     let agent = &routed.agent;
+
+    // 3b. (13 §5.15) Closed for this agent: silence. Before everything below that can post or
+    // record anything: the not-served and paused lines, speaker linking, the refusal, reach
+    // requests, owner notices, the receipt and context.
+    if let Some(out) = space_closed(state, &ctx, Levels::for_agent(agent), &m.space).await? {
+        return Ok(out);
+    }
 
     // The thread key: a channel's top-level message roots a new thread.
     let thread_key = if is_dm {

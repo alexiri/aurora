@@ -1328,7 +1328,30 @@ its instance counterpart beside it, none is loosened.)
   carry its ref and kind, never its label; membership questions behind labels are at most eight at a time, stop at a
   silent platform and are reused per person for a minute (`channels/label_membership.rs` has the cache's unit
   tests).
-- **Traffic** (P6-CHL-2): the silent-closed-space journeys of SEC-184's test column.
+- **Traffic** (P6-CHL-2): `services/aurora-api/tests/it/channels_space_rules_traffic.rs` (the `channels_inbox`
+  world; the journeys of SEC-184's test column): the default limit for an unlinked person, one without access and
+  one with it (no operation, link request, reach grant, owner notice or turn), and 100 members routing; a
+  workspace's limit, and an organization's deny on its own and on an instance integration; an allow list and a
+  group conversation; an event without a count; a rule that cannot be read retries the event; no paused or
+  not-served line; `bot.added` and the select's choices; every command, and `bind` for a closed agent; the
+  dashboard's 422, `closed` on bindings and on the picker with `agent_id=`, and `space.info` for a count not held;
+  `find_recipient`, `send_message`, `read_conversation`, a held send approved after the space closed, and a turn
+  accepted while open that still finishes in its thread; an entry's stored kind following an event. With it:
+  `channels_cards.rs` (a click in a closed space works; `binding.choose` binds no closed space),
+  `user_tokens.rs` (`send_as_me`), `channels_open_spaces.rs` (a tracker needs no count; its lists apply) and
+  `channels_space_rules.rs` (a channel made private hides its label; a channel only a dedicated bot is in cannot
+  be listed). For turns with no door (`13 §5.15`): through the connector's claim route, a schedule run's,
+  watch's and webhook's answer, failure line and working status stay out of a closed channel and go out while it
+  is open; the same for approval cards and platform notes, with the accepted turn's still posted;
+  `send_message "here"` and `read_conversation` refused before any approval; `edit_my_message` refused and
+  delete working; an approval not locked while `space.info` is waited for; a held post whose question keeps
+  failing, or that no connector collects, dropped as `space_unknown` after 10 minutes and never sent; on a
+  platform without `edits`, no "decided by" line into a channel closed since the card was posted.
+- **Connectors** (P6-CHL-2, C-1226): the protocol round trip; the fake connector's configurable count;
+  Mattermost's unit tests (`stats.rs`: the 5 minute and 30 s caches and the log throttle; `integ.rs`: counts on
+  events, none on a DM or after a failed read, `space.info` only for a team channel a bot is in, `spaces.list`
+  reading at most 50; `callbacks.rs`: the empty slash-command answer); the conformance scenario
+  `s26_spaces_report_their_member_count`.
 
 ### Architecture guards (CI scripts)
 - No app/platform names in core paths (SEC-33).

@@ -126,6 +126,97 @@ pub struct Claimed {
 /// narration, tool posts) on an instance integration; a claim never hands it to the connector.
 pub const SPEAKS_FOR: &str = "speaks_for";
 
+/// The internal payload key of an op **held** until its space has been asked about: a post of a
+/// turn nothing in that space started (docs/13 §5.15). It lists the agents the space must be
+/// open for. No claim takes a
+/// held op; [`release_held`] removes the key, [`drop_closed`] settles the op unsent.
+pub const SPACE_CHECK: &str = "space_check";
+
+/// The `error_code` of an op dropped because its space is closed for the agent.
+pub const SPACE_CLOSED: &str = "space_closed";
+
+/// An op waiting for the question about its space.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Held {
+    pub id: Uuid,
+    pub integration_id: Uuid,
+    pub payload: serde_json::Value,
+}
+
+/// The held ops of a connector's integrations, oldest first.
+pub async fn held<'e, E: PgExecutor<'e>>(
+    exec: E,
+    connector_id: &str,
+    limit: i64,
+) -> Result<Vec<Held>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, integration_id, payload FROM channel_ops
+          WHERE connector_id = $1 AND status = 'pending' AND integration_id IS NOT NULL
+            AND payload ? $2
+          ORDER BY created_at, id LIMIT $3",
+    )
+    .bind(connector_id)
+    .bind(SPACE_CHECK)
+    .bind(limit)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The `error_code` of an op dropped because it waited too long for the answer.
+pub const SPACE_UNKNOWN: &str = "space_unknown";
+
+/// The space is open: these ops can be claimed, all at once. One older than `max_age_secs` is
+/// not released, however late the answer ([`drop_stale`] settles it). Returns how many were.
+pub async fn release_held<'e, E: PgExecutor<'e>>(
+    exec: E,
+    ids: &[Uuid],
+    max_age_secs: f64,
+) -> Result<u64, DbError> {
+    Ok(sqlx::query(
+        "UPDATE channel_ops SET payload = payload - $2, updated_at = now()
+          WHERE id = ANY($1) AND status = 'pending' AND payload ? $2
+            AND created_at > now() - make_interval(secs => $3)",
+    )
+    .bind(ids)
+    .bind(SPACE_CHECK)
+    .bind(max_age_secs)
+    .execute(exec)
+    .await?
+    .rows_affected())
+}
+
+/// Gives up on the ops held longer than `max_age_secs`: dropped unsent as [`SPACE_UNKNOWN`].
+/// Returns how many.
+pub async fn drop_stale<'e, E: PgExecutor<'e>>(exec: E, max_age_secs: f64) -> Result<u64, DbError> {
+    Ok(sqlx::query(
+        "UPDATE channel_ops SET status = 'dropped', error_code = $2, completed_at = now(),
+                payload = payload - $1, updated_at = now()
+          WHERE status = 'pending' AND payload ? $1
+            AND created_at <= now() - make_interval(secs => $3)",
+    )
+    .bind(SPACE_CHECK)
+    .bind(SPACE_UNKNOWN)
+    .bind(max_age_secs)
+    .execute(exec)
+    .await?
+    .rows_affected())
+}
+
+/// The space is closed: these ops are never sent.
+pub async fn drop_closed<'e, E: PgExecutor<'e>>(exec: E, ids: &[Uuid]) -> Result<u64, DbError> {
+    Ok(sqlx::query(
+        "UPDATE channel_ops SET status = 'dropped', error_code = $3, completed_at = now(),
+                payload = payload - $2, updated_at = now()
+          WHERE id = ANY($1) AND status = 'pending' AND payload ? $2",
+    )
+    .bind(ids)
+    .bind(SPACE_CHECK)
+    .bind(SPACE_CLOSED)
+    .execute(exec)
+    .await?
+    .rows_affected())
+}
+
 /// The `error_code` of an op dropped because the integration does not serve the agent's
 /// organization.
 pub const NOT_SERVED: &str = "integration_not_served";
@@ -206,6 +297,8 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
                           ELSE o.attempts < $5 END)
                 AND ((o.status='pending' AND o.not_before <= now())
                      OR (o.status='claimed' AND o.lease_until < now()))
+                -- held until its space has been asked about
+                AND NOT (o.payload ? '{SPACE_CHECK}')
                 AND (o.integration_id IS NULL OR EXISTS (
                         SELECT 1 FROM channel_integrations i
                          WHERE i.id = o.integration_id AND i.owner_replica_id = $2))
