@@ -737,6 +737,46 @@ pub struct CodePosition {
     /// when the platform does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outdated: Option<bool>,
+    /// (C-1239) The code changes the comment proposes, in the order they are in the comment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<CodeSuggestion>,
+}
+
+open_vocab! {
+    /// (C-1239) Whether a proposed change can still be applied, as the platform states it. A
+    /// connector leaves the state out when the platform does not say.
+    pub enum SuggestionState { Open = "open", Applied = "applied", Outdated = "outdated" }
+}
+
+/// (C-1239) A change a comment proposes to the lines it is on: the lines are replaced by `text`.
+/// `text` is untrusted data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodeSuggestion {
+    /// The platform's id for it, under which its tools take it (apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The first and last line, of the file as it is after the change under review, that the
+    /// proposal replaces. Absent when the platform does not state them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<u32>,
+    /// The lines of the commented line that the header of the proposal asks to replace above
+    /// and below it, when the platform did not state the lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_above: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_below: Option<u32>,
+    /// The proposed replacement (empty: the lines are deleted).
+    #[serde(default)]
+    pub text: String,
+    /// Absent: the platform does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<SuggestionState>,
+    /// `true`: the platform did not report this proposal; the connector read it from the
+    /// comment's text, so it may be less than the platform understands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_text: Option<bool>,
 }
 
 /// (C-1235) One identifier a platform tool takes.
