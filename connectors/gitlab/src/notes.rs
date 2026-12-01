@@ -31,6 +31,13 @@ pub struct Note {
     pub internal: bool,
     #[serde(default)]
     pub confidential: bool,
+    /// `DiffNote`, `DiscussionNote`, `LegacyDiffNote` (a commit comment made through the
+    /// commit comments route) or none.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    /// Where in a diff the note is, as GitLab sends it ([`crate::place`] reads it).
+    #[serde(default)]
+    pub position: Option<serde_json::Value>,
 }
 
 impl Note {
@@ -51,6 +58,21 @@ pub struct Discussion {
 pub struct Placed {
     pub discussion: String,
     pub note: Note,
+    /// The note answers the discussion's first one.
+    pub reply: bool,
+    /// The position of the discussion: its first note's. Never that of an internal first note
+    /// for a note that is not internal.
+    pub discussion_position: Option<serde_json::Value>,
+}
+
+impl Placed {
+    /// The line the note is about: its discussion's, else its own (a reply need not carry one).
+    pub fn position(&self) -> Option<&serde_json::Value> {
+        self.discussion_position
+            .as_ref()
+            .or(self.note.position.as_ref())
+            .filter(|p| !p.is_null())
+    }
 }
 
 async fn page(s: &Session<'_>, at: &Location, page: u32) -> R<(Vec<Discussion>, Option<u32>)> {
@@ -67,9 +89,18 @@ async fn page(s: &Session<'_>, at: &Location, page: u32) -> R<(Vec<Discussion>, 
 fn placed(list: Vec<Discussion>) -> impl Iterator<Item = Placed> {
     list.into_iter().flat_map(|d| {
         let id = d.id;
-        d.notes.into_iter().map(move |note| Placed {
-            discussion: id.clone(),
-            note,
+        let first = d
+            .notes
+            .first()
+            .map(|n| (n.id, n.is_internal(), n.position.clone()));
+        d.notes.into_iter().map(move |note| {
+            let (opener, opener_internal, position) = first.clone().unwrap_or_default();
+            Placed {
+                discussion: id.clone(),
+                reply: note.id != opener,
+                discussion_position: position.filter(|_| !opener_internal || note.is_internal()),
+                note,
+            }
         })
     })
 }

@@ -26,6 +26,7 @@ mod instance;
 mod integrations;
 pub mod label_membership;
 mod links;
+pub(crate) mod location;
 pub mod messaging;
 pub mod mirror;
 pub mod narration;

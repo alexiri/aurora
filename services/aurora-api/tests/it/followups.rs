@@ -591,8 +591,18 @@ async fn edited_text_has_the_limits_of_a_new_message_and_an_edit_after_promotion
         (409, Some("followup_not_waiting")),
         "{v}"
     );
+    // The block and the text together stay within the turn limit (C-1236): of a text at the very
+    // limit the tail gives way, never the block.
     let d = w.r.deliver().await;
-    assert_eq!(delivered_text(&d), ok);
+    let shown = delivered_text(&d);
+    assert!(
+        ok.starts_with(shown) && shown.len() < ok.len(),
+        "{}",
+        shown.len()
+    );
+    assert!(
+        d["input"]["text"].as_str().unwrap().chars().count() <= aurora_core::limits::TURN_TEXT_MAX
+    );
 }
 
 #[tokio::test]
@@ -1057,4 +1067,83 @@ async fn the_harness_list_carries_the_turn_controls_from_the_one_table() {
         assert_eq!(h["steer"], want.steer, "{id}");
         assert_eq!(h["background_tool"], want.background_tool, "{id}");
     }
+}
+
+// ---- C-1236 (FIX-322): a follow-up from a platform says where it was written ------------------
+
+/// A steered follow-up whose message came from a platform reaches the harness behind a short
+/// block with **its own** place; a dashboard follow-up (above) is handed over as typed.
+#[tokio::test]
+async fn a_steered_platform_follow_up_says_where_it_was_written() {
+    let w = world(false).await;
+    let f = w.followup(&w.a, "and this line too").await;
+    let pool = w.r.h.pool();
+    sqlx::query("INSERT INTO connectors (id, token_hash, display_name, manifest, status) VALUES ('chat', $1, 'Tracker', '{}', 'active')")
+        .bind(vec![7u8; 32])
+        .execute(pool)
+        .await
+        .unwrap();
+    let integration = Uuid::now_v7();
+    sqlx::query("INSERT INTO channel_integrations (id, org_id, connector_id, tenant_ref, tenant_label, config, credentials_ref, status) VALUES ($1,$2,'chat','https://git.test','T','{}','x','active')")
+        .bind(integration)
+        .bind(w.r.org)
+        .execute(pool)
+        .await
+        .unwrap();
+    let link = aurora_db::repo::thread_links::upsert_thread_link(
+        pool,
+        &aurora_db::repo::thread_links::UpsertThreadLink {
+            integration_id: integration,
+            agent_id: w.lv.agent,
+            conversation_id: w.conv,
+            kind: "group",
+            space_ref: "p1",
+            thread_ref: "grp/proj#1",
+            sender: &json!("shared"),
+        },
+    )
+    .await
+    .unwrap();
+    let door = json!({
+        "kind": "thread", "thread_link_id": link.id, "ref": "n9",
+        "space": {"ref": "p1", "kind": "private", "label": "grp/proj"},
+        "location": {
+            "discussion_ref": "abc123", "reply": true,
+            "code": {"new_path": "src/other.rs", "line": {"old": 4}},
+            "ids": [{"name": "iid", "value": "12"}],
+            "url": "https://git.test/grp/proj/-/merge_requests/12#note_9"
+        }
+    });
+    sqlx::query("UPDATE turns SET door=$2 WHERE id=$1")
+        .bind(f)
+        .bind(door)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (s, v) = w.steer(&w.a, f).await;
+    assert_eq!(s, 202, "{v}");
+    let items = w.steered().await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let text = items[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("<turn_context>\nWhere this follow-up message was written."),
+        "{text}"
+    );
+    for want in [
+        "- Platform: Tracker, server git.test",
+        "- Space: \"grp/proj\", private, space id p1",
+        "- The message is a reply in discussion abc123.",
+        "- Comment on code: file \"src/other.rs\", removed line 4 (old side)",
+        "- Link to the message: https://git.test/grp/proj/-/merge_requests/12#note_9",
+        "- Ids for your tools: iid=12",
+    ] {
+        assert!(text.lines().any(|l| l == want), "{want}: {text}");
+    }
+    assert!(
+        text.ends_with("</turn_context>\n\nand this line too"),
+        "{text}"
+    );
+    assert!(!text.contains('@'), "no e-mail address: {text}");
+    // What is stored is what the person wrote.
+    assert_eq!(w.row(f).await.1, "and this line too");
 }

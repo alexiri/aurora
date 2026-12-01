@@ -21,6 +21,75 @@ fn ids(events: &[InboundEvent]) -> Vec<&str> {
     events.iter().map(|e| e.event_id.as_str()).collect()
 }
 
+/// (FIX-322, C-1235) A mention in a comment, in a restricted comment and in a description
+/// each say which issue and, for a comment, which comment and who may read it.
+#[tokio::test]
+async fn a_tag_says_which_issue_and_comment_it_is_in() {
+    let t = start(Options::default(), |_| {}).await;
+    let (open, secret) = {
+        let mut st = t.jira.state();
+        let open = st.comment(ISSUE, ANN, "[~nm] look");
+        let secret = st.comment_visible(ISSUE, ANN, "[~nm] quietly", Some(("role", ROLE)));
+        st.create_issue_now(503, "OPS-3", PROJECT, "for [~nm]", ANN, None);
+        (open, secret)
+    };
+    t.poll().await;
+    let events = t.events();
+    let of = |words: &str| {
+        events
+            .iter()
+            .map(message)
+            .find(|m| m.text.ends_with(words))
+            .unwrap_or_else(|| panic!("{words}: {events:?}"))
+            .location
+            .expect("a location")
+    };
+    let id = |name: &str, value: &str| LocationId {
+        name: name.into(),
+        value: value.into(),
+    };
+    let l = of("look");
+    let page = format!("{SERVER}/browse/OPS-1");
+    assert_eq!(
+        l.url.as_deref(),
+        Some(&*format!(
+            "{page}?focusedCommentId={open}&page=com.atlassian.jira.plugin.system.\
+             issuetabpanels:comment-tabpanel#comment-{open}"
+        ))
+    );
+    let item = l.item.clone().unwrap();
+    assert_eq!(item.label.as_deref(), Some("OPS-1"));
+    assert_eq!(item.title.as_deref(), Some("Disk full on node 12"));
+    assert_eq!(item.type_name.as_deref(), Some("Task"));
+    assert_eq!(item.state.as_deref(), Some("In Progress"));
+    assert_eq!(item.url.as_deref(), Some(page.as_str()));
+    let container = l.container.clone().unwrap();
+    assert_eq!(container.key.as_deref(), Some("OPS"));
+    assert_eq!(container.name.as_deref(), Some("OPS project"));
+    assert_eq!(
+        l.ids,
+        [
+            id("issueIdOrKey", "OPS-1"),
+            id("projectIdOrKey", "OPS"),
+            id("comment_id", &open.to_string())
+        ]
+    );
+    assert_eq!(l.audience, None);
+    let hidden = of("quietly");
+    assert_eq!(hidden.audience, Some(format!("restricted to role {ROLE}")));
+    assert!(hidden.ids.contains(&id("comment_id", &secret.to_string())));
+    let described = of("for <@bot:nm>");
+    assert_eq!(
+        described.url.as_deref(),
+        Some(&*format!("{SERVER}/browse/OPS-3"))
+    );
+    assert_eq!(
+        described.ids,
+        [id("issueIdOrKey", "OPS-3"), id("projectIdOrKey", "OPS")]
+    );
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn a_mention_in_a_comment_is_read_with_the_agents_token_and_arrives_once() {
     let t = start(Options::default(), |_| {}).await;

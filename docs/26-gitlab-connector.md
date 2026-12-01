@@ -265,6 +265,41 @@ For each to-do the connector:
    a description tag includes a comment or a label added to the item before the poll (the item's
    `updated_at` moves), and the person tags again. Not yet seen on a real GitLab: whether GitLab
    itself moves either time after filing a to-do; the metric shows it at first use.
+   **Where the tag was made** (`location`, `13 §4.1`, FIX-322, D-544, C-1235). Every
+   `message.posted` and `item.addressed` carries it, from the to-do and the reads of steps 2 and 3,
+   with no further request (but one, below):
+   - `url`: the to-do's `target_url` for a comment (`…#note_<id>`), else the item's page;
+     `container`: the project's `path_with_namespace` and `name`.
+   - `item`: `kind`, `label` the number people use (`!12`, `#7`; a commit's first 8 characters),
+     `title`, `url`, and from the to-do's `target` its `state` and, for a merge request, `draft`,
+     `source_branch`, `target_branch` and `sha` as `head_sha` **(CE 19.5.9: the to-do list's merge
+     request target has all of them)**.
+   - `ids`, under the names the built-in GitLab tools take: `project` (numeric id), `iid` (a commit:
+     `sha`), `discussion_id` when known, `note_id`.
+   - for a comment: `discussion_ref`, `reply` (not the discussion's first note) and, for an internal
+     note, `audience: "internal note"`.
+   - **a comment on code** (`code`): the discussion's `position`, which is its first note's, else the
+     note's own (never an internal first note's for a note that is not internal): `old_path`,
+     `new_path`, `old_line`/`new_line` (as `line.old`/`line.new`), `position_type` as `content`,
+     `base_sha`, `start_sha`, `head_sha`. **(CE 19.5.9)** `GET …/notes/:id` and the discussions both
+     give a `DiffNote` its `position`; a reply carries a copy of its discussion's; a general thread's
+     note is a `DiscussionNote` with none; a `file` position has no line keys; a **multi-line**
+     comment has `line_range.start`/`end` with only `line_code` (`<sha1 of the path>_<old>_<new>`)
+     and `type` (`new`: added, `old`: removed, `null`: unchanged) and no line numbers, so the
+     connector reads them from the line code (and takes `old_line`/`new_line` where an end has
+     them). Both numbers of an added or removed end's line code are filled in, so `type` says which
+     counts.
+   - **outdated:** on a merge request, `outdated: true` when `position.head_sha` is not the to-do
+     target's `sha`. **(CE 19.5.9)** after a push GitLab moves the positions of unchanged lines to
+     the new `head_sha`, and leaves a comment whose lines changed on the diff it was made on (with a
+     system note "changed this line in version …"). GitLab moves them in the background, so a tag
+     read at once after a push may read as outdated.
+   - **commit comments:** a diff comment made with the commit **discussions** API (or the web UI) is
+     a `DiffNote` with a `position`. One made with `POST …/repository/commits/:sha/comments` is a
+     `LegacyDiffNote` whose discussion has **no** position **(CE 19.5.9)**; only
+     `GET …/commits/:sha/comments` names its `path`, `line` and `line_type`, so for such a note the
+     connector reads that list once (its first 100) and takes the comment with the same author, time
+     and text. A failed read costs only the line.
 4. **Sends, then marks done.** Events go to `POST /events`; **only after** the core answers `accepted`
    or `duplicate` does the connector call `POST /todos/:id/mark_as_done`. A crash between the two
    resends and the core drops the duplicate (at-least-once). A `rejected` event is marked done too:
@@ -328,8 +363,13 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
   notes (`system: true`), ordered by `created_at`, then `id`. With `after`, only the notes after that
   one; an `after` that is not found reads as if absent, without the description. With `before` (the
   tag), only the notes before it; a tag that is the item has nothing before it. Without `after`, the
-  description comes first, as the item's own message (`message_ref` = the item's ref, author = the
-  item's author; a commit's message, by its author's name).
+  item comes first, as its own message (`message_ref` = the item's ref, author = the item's
+  author): `Merge request !12: <title>` (`Issue #7: …`, `Work item #7: …`), a blank line and the
+  description, or the first line alone when the description is empty (FIX-322); a commit is
+  `Commit <8 characters>`, a blank line and its message, by its author's name.
+- (FIX-322, C-1237) A note says its place: `discussion_ref` and `reply` where its discussion has
+  more than one note to be read here (counted over the notes this conversation may read) or is on
+  code, and `code` from the discussion's position as above.
 - At most 20 entries (the core's cap): the description (without `after`) and the newest of the rest,
   returned oldest first. Notes of every discussion of the item are included: the agent needs the whole
   picture of the item. The connector's own markers are removed.

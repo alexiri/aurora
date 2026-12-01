@@ -42,6 +42,82 @@
       "maxLength": 64,
       "type": "string"
     },
+    "CodePosition": {
+      "description": "(C-1235) Where in a diff a code comment is.",
+      "properties": {
+        "base_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`text` (a line or lines), `image`, or `file` (the whole file)."
+        },
+        "first_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinePoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first line of a comment on several lines (the last one is `line`)."
+        },
+        "head_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinePoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commented line; the last one of a range."
+        },
+        "new_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outdated": {
+          "description": "`true`: the comment is on an earlier version of the diff than the newest one. Absent\nwhen the platform does not tell.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "start_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "HistoryMessage": {
       "properties": {
         "at": {
@@ -50,8 +126,33 @@
         "author": {
           "$ref": "#/$defs/Author"
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "(C-1235) The file and line the message's discussion is on."
+        },
+        "discussion_ref": {
+          "description": "(C-1235) The discussion within the thread, named only where it tells messages apart: a\ndiscussion with replies, or one on a line of code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "message_ref": {
           "type": "string"
+        },
+        "reply": {
+          "description": "(C-1235) `true`: an answer within `discussion_ref`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "text": {
           "type": "string"
@@ -64,6 +165,32 @@
         "at"
       ],
       "type": "object"
+    },
+    "LinePoint": {
+      "description": "(C-1235) One line of a diff: its number in the old file, in the new file, or both. `old`\nonly: a removed line; `new` only: an added line; both: an unchanged one.",
+      "properties": {
+        "new": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "old": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PositionKind": {
+      "maxLength": 64,
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

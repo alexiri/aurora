@@ -135,6 +135,7 @@ fn message_posted_event_roundtrip() -> R {
         bot_mentioned: true,
         addressed_bot_ref: "B1".into(),
         files: vec![],
+        location: None,
     };
     let ev = InboundEvent::new(
         "e1",
@@ -150,6 +151,71 @@ fn message_posted_event_roundtrip() -> R {
     assert_eq!(
         serde_json::to_value(&ev)?["payload"]["space"]["ref"],
         json!("C1")
+    );
+    Ok(())
+}
+
+/// (C-1235) The location is optional both ways. An older connector sends none. An older
+/// reader, which has no such field, ignores it (these structs are what it had). One that does
+/// not parse is absent, and never costs the event.
+#[test]
+fn a_location_is_optional_ignored_by_an_older_reader_and_never_costs_the_event() -> R {
+    let old_wire = json!({
+        "space": {"ref": "C1", "kind": "channel", "label": "general"},
+        "message_ref": "m1",
+        "author": {"ref": "U1", "kind": "person", "display_name": "Ann"},
+        "text": "hi",
+    });
+    let m: MessagePosted = serde_json::from_value(old_wire.clone())?;
+    assert_eq!(m.location, None);
+    assert_eq!(serde_json::to_value(&m)?.get("location"), None);
+
+    let location = json!({
+        "url": "https://git.test/g/p/-/merge_requests/1#note_5",
+        "item": {"kind": "merge_request", "label": "!1", "title": "Add a"},
+        "discussion_ref": "abc", "reply": true,
+        "code": {"content": "text", "new_path": "a.rs", "line": {"new": 14}},
+        "ids": [{"name": "iid", "value": "1"}],
+        "something_newer": {"x": 1},
+    });
+    let mut new_wire = old_wire.clone();
+    new_wire["location"] = location;
+    let m: MessagePosted = serde_json::from_value(new_wire.clone())?;
+    let l = m.location.ok_or("location")?;
+    assert_eq!(l.code.and_then(|c| c.line).and_then(|p| p.new), Some(14));
+    assert_eq!(l.ids.len(), 1);
+
+    #[derive(serde::Deserialize)]
+    struct OlderMessagePosted {
+        message_ref: String,
+        text: String,
+    }
+    let older: OlderMessagePosted = serde_json::from_value(new_wire.clone())?;
+    assert_eq!(
+        (older.message_ref.as_str(), older.text.as_str()),
+        ("m1", "hi")
+    );
+
+    for broken in [
+        json!("nowhere"),
+        json!({"ids": "all of them"}),
+        json!({"code": {"line": {"new": -1}}}),
+        json!({"item": {"kind": "x".repeat(200)}}),
+        json!(null),
+    ] {
+        new_wire["location"] = broken.clone();
+        let m: MessagePosted = serde_json::from_value(new_wire.clone())?;
+        assert_eq!((m.location, m.text.as_str()), (None, "hi"), "{broken}");
+    }
+
+    // A history message likewise: the old shape reads, and the new fields are extra.
+    let h: HistoryMessage = serde_json::from_value(json!({
+        "message_ref": "m1", "author": {"ref": "U1", "kind": "person", "display_name": "Ann"},
+        "text": "hi", "at": "2026-01-01T00:00:00Z",
+    }))?;
+    assert_eq!(
+        (h.reply, h.discussion_ref.as_deref(), h.code),
+        (None, None, None)
     );
     Ok(())
 }
@@ -285,6 +351,7 @@ fn item_addressed_round_trips_and_is_bounded() -> R {
         reason: AddressReason::ReviewRequested,
         message_ref: None,
         addressed_bot_ref: "bot".into(),
+        location: None,
     };
     let ev = InboundEvent::new(
         "e1",

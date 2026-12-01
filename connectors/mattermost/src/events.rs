@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use aurora_protocol::connector::{
-    Author, AuthorKind, FileRef, MAX_EVENT_TEXT_CHARS, Mention, MentionKind, MessagePosted, Space,
-    SpaceKind,
+    Author, AuthorKind, FileRef, Location, LocationContainer, LocationId, MAX_EVENT_TEXT_CHARS,
+    Mention, MentionKind, MessagePosted, Space, SpaceKind,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -44,6 +44,14 @@ pub struct MmChannel {
     pub name: String,
     pub team_id: String,
     pub delete_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MmTeam {
+    /// The team's URL name.
+    pub name: String,
+    pub display_name: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -381,6 +389,58 @@ fn convert_channels(
     (out, mentions)
 }
 
+/// Where a post was written, in the neutral terms the core tells the agent (docs/20 §Where a
+/// message was written, C-1235). `server` is the integration's server address; `team` the
+/// team's URL name and display name, when the bot may read them.
+pub fn location(
+    post: &MmPost,
+    channel: &MmChannel,
+    server: &str,
+    team: Option<&MmTeam>,
+    team_id: &str,
+) -> Location {
+    let direct = matches!(channel.kind.as_str(), "D" | "G");
+    let some = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let reply = !post.root_id.is_empty();
+    let root = if reply { &post.root_id } else { &post.id };
+    let mut ids = vec![
+        ("channel_id", post.channel_id.as_str()),
+        ("post_id", post.id.as_str()),
+        // What an answer in the same thread names as its root.
+        ("root_id", root.as_str()),
+    ];
+    if !direct {
+        ids.push(("team_id", team_id));
+    }
+    // A permalink goes through a team's URL name, for direct messages too.
+    let url = team
+        .filter(|t| !t.name.is_empty())
+        .map(|t| format!("{server}/{}/pl/{}", t.name, post.id));
+    let container = LocationContainer {
+        // A direct or group message's channel name is made of ids.
+        key: some(&channel.name).filter(|_| !direct),
+        name: some(&channel.display_name).filter(|_| channel.kind != "D"),
+        team: team
+            .filter(|_| !direct)
+            .and_then(|t| some(&t.display_name).or_else(|| some(&t.name))),
+    };
+    Location {
+        url,
+        container: (container != LocationContainer::default()).then_some(container),
+        discussion_ref: Some(root.clone()),
+        reply: Some(reply),
+        ids: ids
+            .into_iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(name, value)| LocationId {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            })
+            .collect(),
+        ..Location::default()
+    }
+}
+
 /// Builds the `message.posted` payload. `known` maps lowercase usernames to the
 /// users resolved from the post text.
 pub fn message_posted(
@@ -412,6 +472,8 @@ pub fn message_posted(
     let space = space(channel);
     MessagePosted {
         space,
+        // Added by the integration, which knows the server and the team ([`location`]).
+        location: None,
         thread_ref: (!post.root_id.is_empty()).then(|| post.root_id.clone()),
         message_ref: post.id.clone(),
         author: author(author_user),
@@ -556,6 +618,74 @@ mod tests {
         Bots {
             list: vec![("b1".into(), "daneel".into())],
         }
+    }
+
+    fn named_ids(l: &Location) -> Vec<(&str, &str)> {
+        l.ids
+            .iter()
+            .map(|i| (i.name.as_str(), i.value.as_str()))
+            .collect()
+    }
+
+    /// (C-1235) A channel thread and a direct message each say where they were written.
+    #[test]
+    fn a_post_says_where_it_was_written() {
+        let team = MmTeam {
+            name: "core".into(),
+            display_name: "Core Team".into(),
+        };
+        let server = "https://chat.example.org/mm";
+        let reply = location(
+            &post("@daneel look", "root1"),
+            &chan("O", "town-square"),
+            server,
+            Some(&team),
+            "team1",
+        );
+        assert_eq!(
+            reply.url.as_deref(),
+            Some("https://chat.example.org/mm/core/pl/p1")
+        );
+        assert_eq!(
+            reply.container,
+            Some(LocationContainer {
+                key: Some("town-square".into()),
+                name: Some("General".into()),
+                team: Some("Core Team".into()),
+            })
+        );
+        assert_eq!(
+            (reply.reply, reply.discussion_ref.as_deref()),
+            (Some(true), Some("root1"))
+        );
+        assert_eq!(
+            named_ids(&reply),
+            [
+                ("channel_id", "c1"),
+                ("post_id", "p1"),
+                ("root_id", "root1"),
+                ("team_id", "team1")
+            ]
+        );
+
+        let mut dm = chan("D", "b1__u1");
+        dm.display_name = String::new();
+        let direct = location(&post("hello", ""), &dm, server, Some(&team), "team1");
+        assert_eq!(direct.container, None, "its channel name is made of ids");
+        assert_eq!(
+            (direct.reply, direct.discussion_ref.as_deref()),
+            (Some(false), Some("p1"))
+        );
+        assert_eq!(
+            named_ids(&direct),
+            [("channel_id", "c1"), ("post_id", "p1"), ("root_id", "p1")]
+        );
+        // Without the team's name there is no link; the rest stands.
+        let unlinked = location(&post("x", ""), &chan("P", "ops"), server, None, "team1");
+        assert_eq!(
+            (unlinked.url, unlinked.container.and_then(|c| c.team)),
+            (None, None)
+        );
     }
 
     #[test]

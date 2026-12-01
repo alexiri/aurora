@@ -333,7 +333,10 @@ async fn history_starts_with_the_description_and_goes_on_after_a_message() {
     let all = read(json!({})).await;
     assert_eq!(all.len(), 20, "the core's cap");
     assert_eq!(all[0].message_ref, THREAD);
-    assert_eq!(all[0].text, "plain description");
+    assert_eq!(
+        all[0].text,
+        "Issue #1: Disk full on node 12\n\nplain description"
+    );
     assert_eq!(all[0].author.handle.as_deref(), Some("@ann"));
     let texts: Vec<_> = all[1..].iter().map(|m| m.text.clone()).collect();
     assert_eq!(texts.first().map(String::as_str), Some("comment 11"));

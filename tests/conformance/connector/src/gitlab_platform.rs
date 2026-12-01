@@ -69,6 +69,11 @@ pub struct GlNote {
     pub asked_internal: Option<bool>,
     /// `(award id, name, user)`.
     pub awards: Vec<(u64, String, u64)>,
+    /// A diff note's `position`, as GitLab sends it.
+    pub position: Option<Value>,
+    /// `LegacyDiffNote`: a commit comment with no position, listed with its line by the
+    /// commit comments route as `(path, line, line type)`.
+    pub legacy_line: Option<(String, u32, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +97,11 @@ pub struct GlTodo {
     pub created_at: String,
     /// When it last changed, if after it was made (a to-do put back to pending).
     pub updated_at: Option<String>,
+}
+
+/// The newest commit of the merge request `id`.
+pub fn mr_head(id: u64) -> String {
+    format!("{id:040x}")
 }
 
 /// How the rotate route answers.
@@ -331,10 +341,61 @@ impl GlState {
                 internal: false,
                 asked_internal: None,
                 awards: Vec::new(),
+                position: None,
+                legacy_line: None,
             }],
         });
         self.tag(body, author, item, Some(note));
         (note, discussion)
+    }
+
+    /// [`Self::comment`] on a line of the diff.
+    pub fn comment_on_line(
+        &mut self,
+        item: u64,
+        author: u64,
+        body: &str,
+        position: Value,
+    ) -> (u64, String) {
+        let (note, discussion) = self.comment(item, author, body);
+        if let Some(n) = self.note_mut(note) {
+            n.position = Some(position);
+        }
+        (note, discussion)
+    }
+
+    /// An answer in `discussion`; as GitLab does, it takes the discussion's visibility and
+    /// carries a copy of its position (CE 19.5.9).
+    pub fn reply(&mut self, discussion: &str, author: u64, body: &str) -> u64 {
+        let id = self.id();
+        let created_at = self.now();
+        let Some(i) = self.discussions.iter().position(|d| d.id == discussion) else {
+            return 0;
+        };
+        let (item, internal, position) = {
+            let d = &self.discussions[i];
+            let first = d.notes.first();
+            (
+                d.item,
+                first.is_some_and(|n| n.internal),
+                first.and_then(|n| n.position.clone()),
+            )
+        };
+        self.discussions[i].notes.push(GlNote {
+            id,
+            author,
+            body: body.to_owned(),
+            created_at,
+            updated_at: None,
+            system: false,
+            internal,
+            asked_internal: None,
+            awards: Vec::new(),
+            position,
+            legacy_line: None,
+        });
+        self.tag(body, author, item, Some(id));
+        id
     }
 
     /// [`Self::comment`] as an internal note.
@@ -389,10 +450,19 @@ impl GlState {
     }
 
     fn note_json(&self, n: &GlNote) -> Value {
-        json!({"id": n.id, "body": n.body, "author": self.user_json(n.author),
+        let kind = match (&n.position, &n.legacy_line) {
+            (Some(_), _) => json!("DiffNote"),
+            (None, Some(_)) => json!("LegacyDiffNote"),
+            (None, None) => Value::Null,
+        };
+        let mut v = json!({"id": n.id, "body": n.body, "author": self.user_json(n.author),
                "created_at": n.created_at, "system": n.system,
                "updated_at": n.updated_at.as_ref().unwrap_or(&n.created_at),
-               "internal": n.internal, "confidential": n.internal})
+               "internal": n.internal, "confidential": n.internal, "type": kind});
+        if let Some(p) = &n.position {
+            v["position"] = p.clone();
+        }
+        v
     }
 
     fn discussion_json(&self, d: &GlDiscussion) -> Value {
@@ -406,10 +476,17 @@ impl GlState {
                           "author_name": self.users.get(&i.author).map(|u| u.name.clone()),
                           "created_at": i.created_at, "web_url": i.web_url});
         }
-        json!({"id": i.id, "iid": i.iid, "project_id": i.project, "title": i.title,
+        let mut v = json!({"id": i.id, "iid": i.iid, "project_id": i.project, "title": i.title,
                "description": i.description, "author": self.user_json(i.author),
-               "created_at": i.created_at, "web_url": i.web_url,
-               "updated_at": i.updated_at.as_ref().unwrap_or(&i.created_at)})
+               "created_at": i.created_at, "web_url": i.web_url, "state": "opened",
+               "updated_at": i.updated_at.as_ref().unwrap_or(&i.created_at)});
+        if i.kind == "MergeRequest" {
+            v["draft"] = json!(false);
+            v["source_branch"] = json!("feature");
+            v["target_branch"] = json!("main");
+            v["sha"] = json!(mr_head(i.id));
+        }
+        v
     }
 
     fn todo_json(&self, t: &GlTodo) -> Value {
@@ -427,7 +504,8 @@ impl GlState {
             .or_else(|| item.map(|i| i.kind.clone()))
             .unwrap_or_default();
         json!({"id": t.id, "action_name": t.action, "author": self.user_json(t.author),
-               "project": project.map(|p| json!({"id": p.id, "path_with_namespace": p.path})),
+               "project": project.map(|p| json!({"id": p.id, "path_with_namespace": p.path,
+                   "name": p.path.rsplit('/').next()})),
                "target_type": kind, "target": target, "target_url": url,
                "body": item.map(|i| i.title.clone()), "state": "pending",
                "created_at": t.created_at,
@@ -744,6 +822,18 @@ fn item_route(
     };
     match (method, rest) {
         ("GET", []) => ok(st.item_json(&st.items[index])),
+        // A commit's comments, the one place a legacy diff comment's line is told.
+        ("GET", ["comments"]) => ok(Value::Array(
+            st.notes_of(item)
+                .into_iter()
+                .filter_map(|(_, n)| {
+                    let (path, line, line_type) = n.legacy_line.clone()?;
+                    Some(json!({"note": n.body, "path": path, "line": line,
+                        "line_type": line_type, "author": st.user_json(n.author),
+                        "created_at": n.created_at}))
+                })
+                .collect(),
+        )),
         ("GET", ["discussions"]) => {
             let per: usize = query
                 .get("per_page")
@@ -789,6 +879,11 @@ fn item_route(
                         && st.discussions[i].notes.first().is_some_and(|n| n.internal),
                     asked_internal: internal(),
                     awards: Vec::new(),
+                    position: st.discussions[i]
+                        .notes
+                        .first()
+                        .and_then(|n| n.position.clone()),
+                    legacy_line: None,
                 };
                 let v = st.note_json(&n);
                 st.discussions[i].notes.push(n);

@@ -118,6 +118,13 @@ pub struct ProjectRef {
     pub name: String,
 }
 
+/// Something Jira names: an issue type, a status.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Named {
+    #[serde(default)]
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Attachment {
     #[serde(default)]
@@ -151,6 +158,10 @@ pub struct Fields {
     pub updated: String,
     #[serde(default)]
     pub project: Option<ProjectRef>,
+    #[serde(default)]
+    pub issuetype: Option<Named>,
+    #[serde(default)]
+    pub status: Option<Named>,
     #[serde(default)]
     pub attachment: Vec<Attachment>,
 }

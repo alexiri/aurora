@@ -211,7 +211,7 @@ first part: `comment:<integration id>:<id>`, `comment:<integration id>:<id>:<upd
 ```
 GET /rest/api/2/search
   jql=project in ("<keys>") AND updated >= "<cursor − 2 min>" ORDER BY updated ASC
-  fields=summary,assignee,updated,created,creator,reporter,description,project,issuetype,attachment
+  fields=summary,assignee,updated,created,creator,reporter,description,project,issuetype,status,attachment
   expand=changelog   maxResults=50
 ```
 
@@ -310,10 +310,24 @@ it). The connector compares the segment in constant time and polls the presences
 integration at once, at most once per 5 s each. A ring never shortens a wait Jira's rate limit or
 the budget asked for. The body is never read.
 
+## Where a tag was made (`location`, FIX-322, D-544, C-1235)
+
+Every `message.posted` and `item.addressed` carries a `location` (`13 §4.1`), from the search
+answer that found the tag (both searches ask for `issuetype` and `status`; no other request):
+`url` the comment's address
+(`<server>/browse/<KEY>?focusedCommentId=<id>&page=com.atlassian.jira.plugin.system.issuetabpanels:comment-tabpanel#comment-<id>`),
+else the issue's page; `container` the project's key and name; `item` with `kind: "issue"`,
+`label` the issue key, `title`, `type_name` (the issue type), `state` (the status name) and the
+issue's page; `ids` under the names the Jira tools take: `issueIdOrKey`, `projectIdOrKey` and, for
+a comment, `comment_id`; for a restricted comment `audience: "restricted to <group|role> <name>"`.
+Jira DC's comments are flat: no discussion and no reply. A restricted comment's location, like its
+text, belongs to its own conversation.
+
 ## History (`history.read`)
 
-- Without `after`: the issue's description first (as the item's own message), then its
-  comments, oldest first; with `after`, only the comments after that one. At most
+- Without `after`: the issue first, as the item's own message: `<KEY>: <summary>`, a blank
+  line and the description, or the first line alone when there is no description (FIX-322); then
+  its comments, oldest first; with `after`, only the comments after that one. At most
   20 (the newest 20, oldest first).
 - **The description's author** (SEC-178): anyone who may edit the issue may rewrite it, so it
   is read with `expand=changelog` (the same request) and attributed by its `description`

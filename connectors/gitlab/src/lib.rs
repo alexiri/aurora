@@ -11,6 +11,7 @@ pub mod integ;
 pub mod managed;
 pub mod notes;
 pub mod ops;
+pub mod place;
 pub mod poll;
 pub mod refs;
 pub mod render;

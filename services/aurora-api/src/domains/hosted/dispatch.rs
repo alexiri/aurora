@@ -420,7 +420,7 @@ async fn arm6_dispatch(
         )
         .await?
         {
-            Some(block) => format!("{block}\n\n{delivered_text}"),
+            Some(block) => crate::domains::people::turn_context::in_front(&block, &delivered_text),
             None => delivered_text,
         };
         items.push(item(
@@ -483,6 +483,12 @@ async fn arm7_steer(
             usize::try_from(c.n_files).unwrap_or(0),
         )
         .await?;
+        // (C-1236) A message from a platform says where it was written: it may be another line
+        // or another discussion than the one the running turn is about.
+        let text = match crate::domains::people::turn_context::followup_block(tx, &f).await? {
+            Some(block) => crate::domains::people::turn_context::in_front(&block, &text),
+            None => text,
+        };
         items.push(item(
             c.sandbox_id,
             c.boot_id,

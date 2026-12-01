@@ -639,7 +639,10 @@ async fn history_is_the_description_then_the_comments_at_most_twenty() {
     assert_eq!(got.len(), 20);
     assert_eq!(
         got[0],
-        ("issue:501".to_owned(), "plain description".to_owned())
+        (
+            "issue:501".to_owned(),
+            "OPS-1: Disk full on node 12\n\nplain description".to_owned()
+        )
     );
     // Mentions read as names; typed neutral tokens are broken.
     assert_eq!(got[19].1, "c24 @ann <\u{200B}@user:x>");
@@ -793,7 +796,11 @@ async fn restricted_context_never_leaves_its_own_conversation() {
     let bodies: Vec<&str> = got.iter().map(|g| g.1.as_str()).collect();
     assert_eq!(
         bodies,
-        ["plain description", "open words", "role-only canary"]
+        [
+            "OPS-1: Disk full on node 12\n\nplain description",
+            "open words",
+            "role-only canary"
+        ]
     );
     assert_eq!(got[0].0, ROLE_THREAD);
     assert_eq!(got[1].0, format!("comment:501:{open}"));

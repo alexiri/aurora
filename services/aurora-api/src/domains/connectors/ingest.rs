@@ -9,6 +9,7 @@ use super::auth::ConnectorCtx;
 use super::ops::{invalid, notify, require_active};
 use crate::app::AppState;
 use crate::domains::channels::addressed_reasons;
+use crate::domains::channels::location::{self, on_server};
 use crate::http::json::Json;
 use aurora_core::ApiError;
 use aurora_db::DbError;
@@ -17,8 +18,8 @@ use aurora_db::repo::channel_inbox as inbox;
 use aurora_db::repo::channel_integrations as integrations;
 use aurora_protocol::common::Validate;
 use aurora_protocol::connector::{
-    ErrorCode, EventKind, EventsRequest, EventsResponse, ItemAddressed, MAX_EVENTS_PER_BATCH,
-    RejectedEvent,
+    ErrorCode, EventKind, EventsRequest, EventsResponse, ItemAddressed, Location,
+    MAX_EVENTS_PER_BATCH, RejectedEvent,
 };
 use axum::extract::State;
 use axum::routing::post;
@@ -53,22 +54,23 @@ fn addressed_problem(
     None
 }
 
-/// Whether `url` is an `https` address under `server`: the same host and port, no credentials, and
-/// below the server's base path.
-fn on_server(url: &str, server: &str) -> bool {
-    let (Ok(u), Ok(s)) = (reqwest::Url::parse(url), reqwest::Url::parse(server)) else {
-        return false;
+/// (C-1235, SEC-186) The payload as it is stored: its `location`, if any, checked and rewritten
+/// ([`location::clean`]). A link that is not on the integration's server, and anything else
+/// that is not what it says, is left out; the event is never refused for its location.
+fn with_clean_location(payload: &mut serde_json::Value, server: Option<&str>) {
+    let Some(map) = payload.as_object_mut() else {
+        return;
     };
-    let base = s.path().trim_end_matches('/');
-    u.scheme() == "https"
-        && s.scheme() == "https"
-        && u.username().is_empty()
-        && u.password().is_none()
-        && u.host_str() == s.host_str()
-        && u.port_or_known_default() == s.port_or_known_default()
-        && u.path()
-            .strip_prefix(base)
-            .is_some_and(|r| r.starts_with('/'))
+    let Some(raw) = map.remove("location") else {
+        return;
+    };
+    let cleaned = serde_json::from_value::<Location>(raw)
+        .ok()
+        .and_then(|l| location::clean(l, server))
+        .and_then(|l| serde_json::to_value(l).ok());
+    if let Some(l) = cleaned {
+        map.insert("location".to_owned(), l);
+    }
 }
 
 async fn events(
@@ -91,9 +93,10 @@ async fn events(
 
     let mut out = EventsResponse::default();
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-    for e in req.events {
+    for mut e in req.events {
+        let event_id = e.event_id.clone();
         let reject = |code| RejectedEvent {
-            event_id: e.event_id.clone(),
+            event_id: event_id.clone(),
             code,
         };
         if e.validate().is_err() {
@@ -135,6 +138,14 @@ async fn events(
                 ErrorCode::from_wire("reserved_event_id").unwrap_or(ErrorCode::Invalid),
             ));
             continue;
+        }
+        if matches!(e.kind, EventKind::MessagePosted | EventKind::ItemAddressed)
+            && e.payload.get("location").is_some()
+        {
+            let server = integrations::get(&mut *tx, e.integration_id)
+                .await?
+                .and_then(|i| location::server_of(&i));
+            with_clean_location(&mut e.payload, server.as_deref());
         }
         let fresh = inbox::insert(
             &mut *tx,

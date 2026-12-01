@@ -1,5 +1,5 @@
-//! `history.read` (docs/27 §History): the issue's description first (without `after`), then its
-//! comments; at most 20, oldest first.
+//! `history.read` (docs/27 §History): the issue's key, title and description first (without
+//! `after`), then its comments; at most 20, oldest first.
 
 use aurora_protocol::connector::*;
 use serde_json::{Value, json};
@@ -143,18 +143,28 @@ pub async fn read(s: &Session<'_>, account: &Account, h: &HistoryReadOp) -> R<Va
     if after.is_none() {
         let issue: Issue = parse(
             s.get(&format!(
-                "/rest/api/2/issue/{}?fields=description,creator,created&expand=changelog",
+                "/rest/api/2/issue/{}?fields=summary,description,creator,created&expand=changelog",
                 thread.issue
             ))
             .await?,
         )?;
         let f = &issue.fields;
+        // The key and title first, so that an issue with no description still says what it
+        // is about.
+        let mut text = format!("{}: {}", issue.key, inbound::title(f.summary.as_deref()));
+        if let Some(d) = f.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            text.push_str("\n\n");
+            text.push_str(d);
+        }
         messages.push(HistoryMessage {
             message_ref: MessageRef::Issue(thread.clone()).to_string(),
             // Never the reporter: anyone who may edit the issue sets that.
             author: author(&me, description_speaker(&issue)),
-            text: inbound::readable(f.description.as_deref().unwrap_or_default()),
+            text: inbound::readable(&text),
             at: crate::model::time(&f.created).map_or_else(String::new, crate::model::rfc3339),
+            discussion_ref: None,
+            reply: None,
+            code: None,
         });
     }
     let room = limit - messages.len();
@@ -171,6 +181,9 @@ pub async fn read(s: &Session<'_>, account: &Account, h: &HistoryReadOp) -> R<Va
             author: author(&me, c.speaker()),
             text: inbound::readable(&c.body),
             at: crate::model::time(&c.created).map_or_else(String::new, crate::model::rfc3339),
+            discussion_ref: None,
+            reply: None,
+            code: None,
         })
     }));
     Ok(json!(HistoryResult { messages }))

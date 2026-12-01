@@ -835,6 +835,10 @@ async fn history_read(integ: &Arc<Integ>, h: HistoryReadOp) -> R<Value> {
             author: author(&u),
             text: neutralize_tokens(&p.message),
             at: rfc3339_ms(p.create_at),
+            // One thread, or a channel's own posts: nothing to tell apart.
+            discussion_ref: None,
+            reply: None,
+            code: None,
         });
     }
     Ok(json!({"messages": messages}))

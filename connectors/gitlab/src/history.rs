@@ -1,5 +1,8 @@
-//! `history.read` (docs/26 §History): the item's description first (without `after`), then its
-//! notes of every discussion, without system notes; at most 20, oldest first.
+//! `history.read` (docs/26 §History): the item's number, title and description first (without
+//! `after`), then its notes of every discussion, without system notes; at most 20, oldest first.
+//! A note says which discussion it answers in and which line of code it is on.
+
+use std::collections::HashMap;
 
 use aurora_protocol::connector::*;
 use serde::Deserialize;
@@ -9,7 +12,8 @@ use crate::api::{R, Session};
 use crate::inbound::neutralize_tokens;
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes::{self, Placed};
-use crate::refs::{MessageRef, Thread};
+use crate::place;
+use crate::refs::{ItemType, MessageRef, Thread, ThreadRef};
 use crate::todos::User;
 
 /// The core's cap.
@@ -17,6 +21,10 @@ const MAX_ENTRIES: u32 = 20;
 
 #[derive(Default, Deserialize)]
 struct Described {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    iid: Option<u64>,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -65,12 +73,49 @@ fn author(integ: &Integ, own: &str, u: &User) -> Author {
     }
 }
 
-fn note_message(integ: &Integ, own: &str, thread: &Thread, p: &Placed) -> HistoryMessage {
+/// One note; `answered` when its discussion has more than this one note to be read.
+fn note_message(
+    integ: &Integ,
+    own: &str,
+    thread: &Thread,
+    p: &Placed,
+    answered: bool,
+) -> HistoryMessage {
+    let code = p.position().and_then(|v| place::code(v, None));
+    let named = answered || p.reply || code.is_some();
     HistoryMessage {
         message_ref: MessageRef::note(thread.clone(), p.note.id, &p.discussion).to_string(),
         author: author(integ, own, &p.note.author),
         text: visible(&p.note.body),
         at: p.note.created_at.clone(),
+        discussion_ref: named.then(|| p.discussion.clone()),
+        reply: named.then_some(p.reply),
+        code,
+    }
+}
+
+/// The item's first line: what it is, its number and its title, so that an item with no
+/// description still says what it is about.
+fn heading(at: &Location, thread: &Thread, item: &Described) -> String {
+    let title = item.title.as_deref().unwrap_or_default().trim();
+    let name = match (&at.route, &thread.item) {
+        (Route::Commit { sha }, _) => {
+            return format!("Commit {}", sha.chars().take(8).collect::<String>());
+        }
+        (Route::Item { iid, .. }, ThreadRef::Item { kind, .. }) => {
+            let iid = item.iid.unwrap_or(*iid);
+            match kind {
+                ItemType::MergeRequest => format!("Merge request !{iid}"),
+                ItemType::Issue => format!("Issue #{iid}"),
+                ItemType::WorkItem => format!("Work item #{iid}"),
+            }
+        }
+        (Route::Item { iid, .. }, ThreadRef::Commit { .. }) => format!("Item {iid}"),
+    };
+    if title.is_empty() {
+        name
+    } else {
+        format!("{name}: {title}")
     }
 }
 
@@ -82,6 +127,7 @@ async fn description(
     at: &Location,
 ) -> R<HistoryMessage> {
     let item: Described = parse(s.get(&at.path()).await?)?;
+    let heading = heading(at, thread, &item);
     let (text, by) = if matches!(at.route, Route::Commit { .. }) {
         // A commit names its author as a name, not as an account.
         let name = item.author_name.unwrap_or_default();
@@ -102,11 +148,20 @@ async fn description(
             author(integ, own, &item.author.unwrap_or_default()),
         )
     };
+    // A commit's message is its title and description in one.
+    let text = if text.trim().is_empty() {
+        heading
+    } else {
+        format!("{heading}\n\n{text}")
+    };
     Ok(HistoryMessage {
         message_ref: thread.to_string(),
         author: by,
         text: visible(&text),
         at: item.created_at,
+        discussion_ref: None,
+        reply: None,
+        code: None,
     })
 }
 
@@ -172,6 +227,14 @@ pub async fn read(
     }
     let room = limit - messages.len();
     let newest = &readable[readable.len().saturating_sub(room)..];
-    messages.extend(newest.iter().map(|p| note_message(integ, &own, &thread, p)));
+    // Which discussions have more than one note to be read here.
+    let mut notes_in: HashMap<&str, usize> = HashMap::new();
+    for p in all.iter().filter(|p| internal || !p.note.is_internal()) {
+        *notes_in.entry(p.discussion.as_str()).or_default() += 1;
+    }
+    messages.extend(newest.iter().map(|p| {
+        let answered = notes_in.get(p.discussion.as_str()).is_some_and(|n| *n > 1);
+        note_message(integ, &own, &thread, p, answered)
+    }));
     Ok(json!(HistoryResult { messages }))
 }

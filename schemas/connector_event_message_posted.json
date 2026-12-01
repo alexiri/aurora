@@ -42,6 +42,82 @@
       "maxLength": 64,
       "type": "string"
     },
+    "CodePosition": {
+      "description": "(C-1235) Where in a diff a code comment is.",
+      "properties": {
+        "base_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`text` (a line or lines), `image`, or `file` (the whole file)."
+        },
+        "first_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinePoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first line of a comment on several lines (the last one is `line`)."
+        },
+        "head_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinePoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commented line; the last one of a range."
+        },
+        "new_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outdated": {
+          "description": "`true`: the comment is on an earlier version of the diff than the newest one. Absent\nwhen the platform does not tell.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "start_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FileRef": {
       "properties": {
         "content_type": {
@@ -65,6 +141,223 @@
         "size",
         "content_type"
       ],
+      "type": "object"
+    },
+    "ItemKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "LinePoint": {
+      "description": "(C-1235) One line of a diff: its number in the old file, in the new file, or both. `old`\nonly: a removed line; `new` only: an added line; both: an unchanged one.",
+      "properties": {
+        "new": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "old": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Location": {
+      "description": "(C-1235) Where on the platform a tag was made, so the agent can be told. Every value is\nuntrusted platform data. All of it is optional: a connector fills what it knows or can read\nwith the presence's own token. A location that does not parse is dropped, never the event.",
+      "properties": {
+        "audience": {
+          "description": "Set only when fewer people than the item's readers may read the message: who may, in\nthe platform's words (`internal note`, `restricted to role Developers`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file and line a code comment is on."
+        },
+        "container": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationContainer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project or channel the message is in."
+        },
+        "discussion_ref": {
+          "description": "The platform's discussion or thread the message is in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ids": {
+          "description": "The identifiers the platform's API takes, under the names its tools use\n(`project_id`, `merge_request_iid`, `discussion_id`).",
+          "items": {
+            "$ref": "#/$defs/LocationId"
+          },
+          "type": "array"
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationItem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The issue, merge request, commit or other item the message is about."
+        },
+        "reply": {
+          "description": "`true`: the message answers an earlier one; `false`: it starts the discussion or thread.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Permalink to the tagging message, or to the item when there is no message. `https`, on\nthe integration's server, or the core drops it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LocationContainer": {
+      "description": "(C-1235) A project or a channel.",
+      "properties": {
+        "key": {
+          "description": "The key, path or URL name (`group/project`, `OPS`, `town-square`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The display name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "team": {
+          "description": "The team or group the container belongs to, where the platform has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LocationId": {
+      "description": "(C-1235) One identifier a platform tool takes.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "LocationItem": {
+      "description": "(C-1235) The item a message is about.",
+      "properties": {
+        "draft": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "head_sha": {
+          "description": "The newest commit of a change request, when the message was read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "The number people use (`!12`, `#7`, `OPS-123`, a commit sha).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type_name": {
+          "description": "The platform's own name for the item's type (`Bug`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "`https`, on the integration's server, or the core drops it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "Mention": {
@@ -97,6 +390,10 @@
       "type": "object"
     },
     "MentionKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "PositionKind": {
       "maxLength": 64,
       "type": "string"
     },
@@ -152,6 +449,17 @@
         "$ref": "#/$defs/FileRef"
       },
       "type": "array"
+    },
+    "location": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Location"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "(C-1235) Where the message was written. Absent from an older connector."
     },
     "mentions": {
       "default": [],

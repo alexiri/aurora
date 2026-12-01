@@ -4389,6 +4389,24 @@ route, number or migration. These amend C-710 and C-1185.
   page on 10.3.28), up to 5 000; names are cut at 100 characters. `choices_query.projects` matches key or name, any
   case (`27 §The projects offered`). The number an agent listens in stays at most 50.
 
+## FIX-322: a pinged agent is told where it was pinged from (D-544)
+
+Connector contract v1, additive; no route, migration or new capability. SEC-186.
+
+- C-1235 **`location`.** `MessagePosted` and `ItemAddressed` gain optional `location` (the shape, the caps, the id
+  and sha shapes and the link rule: `13 §4.1`). The core rewrites it before storing the event, drops a link that is
+  not on the integration's server and a `location` that does not parse (never the event), and removes it from the
+  inbox row of an event that makes no turn. An older connector sends none; an older core ignores it. Schemas:
+  `schemas/connector_event_message_posted.json`, `…_item_addressed.json`.
+- C-1236 **Delivery.** The turn context of a `thread` turn renders the location (`10 §Turn context`, *Where a
+  platform message was written*). A `turn.message` (a steered follow-up) whose message has one is delivered as that
+  short block, a blank line and the follow-up's text; its shape (`{ turn_id, followup_id, text, speaker_label }`) is
+  unchanged, so supervisors and harnesses are unchanged. Without a location both are as before, except that a group
+  space with no binding is named by the event's `space.label`.
+- C-1237 **History.** `HistoryMessage` gains optional `discussion_ref`, `reply` and `code` (`schemas/
+  connector_result_history.json`), rendered as marks on its context line (`13 §5.1` step 8). The first message of an
+  item is its number and title, then its description. An empty text reads `(no text)`.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

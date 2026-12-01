@@ -32,6 +32,7 @@ pub(super) fn as_message(a: ItemAddressed) -> (MessagePosted, Tagged) {
         bot_mentioned: true,
         addressed_bot_ref: a.addressed_bot_ref,
         files: Vec::new(),
+        location: a.location,
     };
     (
         m,
@@ -140,6 +141,7 @@ mod tests {
             reason,
             message_ref: None,
             addressed_bot_ref: "BOT".into(),
+            location: None,
         }
     }
 

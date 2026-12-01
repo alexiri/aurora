@@ -158,6 +158,7 @@ async fn assign(State(f): Ctl, Json(a): Json<Assign>) -> Reply {
             reason,
             message_ref: a.message_ref.clone(),
             addressed_bot_ref: a.assignee_ref.clone(),
+            location: None,
         };
         let id = a.event_id.clone().unwrap_or_else(|| p.next_id("fake-tag-"));
         match serde_json::to_value(payload) {
@@ -418,6 +419,7 @@ async fn inject_message(State(f): Ctl, Json(m): Json<InjectMessage>) -> Reply {
             mentions,
             addressed_bot_ref: addressed,
             files: m.files.clone(),
+            location: None,
         };
         if !p.messages.iter().any(|x| x.message_ref == message_ref) {
             p.messages.push(PostedMessage {

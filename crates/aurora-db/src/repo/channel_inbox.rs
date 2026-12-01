@@ -81,7 +81,9 @@ pub async fn claim<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// Mark `done`; only the holder of claim number `attempts` can finish the row.
+/// Mark `done`; only the holder of claim number `attempts` can finish the row. (C-1235,
+/// SEC-186) An event that made no turn (refused, unlinked, closed, ignored) keeps nothing of
+/// where it was written: its payload's `location` is dropped.
 pub async fn complete<'e, E: PgExecutor<'e>>(
     exec: E,
     id: Uuid,
@@ -90,6 +92,10 @@ pub async fn complete<'e, E: PgExecutor<'e>>(
 ) -> Result<bool, DbError> {
     Ok(sqlx::query(
         "UPDATE channel_inbox SET status='done', outcome=$3, error=NULL, lease_until=NULL,
+                payload = CASE
+                    WHEN jsonb_typeof(payload) = 'object'
+                     AND coalesce($3::jsonb->>'result', '') NOT IN ('turn_created', 'duplicate')
+                    THEN payload - 'location' ELSE payload END,
                 updated_at=now()
           WHERE id=$1 AND status='processing' AND attempts=$2",
     )

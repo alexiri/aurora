@@ -616,6 +616,146 @@ pub struct Author {
     pub handle: Option<String>,
 }
 
+open_vocab! {
+    /// (C-1235) What a line or file comment points into.
+    pub enum PositionKind { Text = "text", Image = "image", File = "file" }
+}
+
+/// (C-1235) Max entries of [`Location::ids`].
+pub const MAX_LOCATION_IDS: usize = 16;
+
+/// (C-1235) Where on the platform a tag was made, so the agent can be told. Every value is
+/// untrusted platform data. All of it is optional: a connector fills what it knows or can read
+/// with the presence's own token. A location that does not parse is dropped, never the event.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Location {
+    /// Permalink to the tagging message, or to the item when there is no message. `https`, on
+    /// the integration's server, or the core drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The project or channel the message is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<LocationContainer>,
+    /// The issue, merge request, commit or other item the message is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<LocationItem>,
+    /// The platform's discussion or thread the message is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discussion_ref: Option<String>,
+    /// `true`: the message answers an earlier one; `false`: it starts the discussion or thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<bool>,
+    /// Set only when fewer people than the item's readers may read the message: who may, in
+    /// the platform's words (`internal note`, `restricted to role Developers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// The file and line a code comment is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodePosition>,
+    /// The identifiers the platform's API takes, under the names its tools use
+    /// (`project_id`, `merge_request_iid`, `discussion_id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<LocationId>,
+}
+
+/// (C-1235) A project or a channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LocationContainer {
+    /// The key, path or URL name (`group/project`, `OPS`, `town-square`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The team or group the container belongs to, where the platform has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+}
+
+/// (C-1235) The item a message is about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LocationItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ItemKind>,
+    /// The platform's own name for the item's type (`Bug`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    /// The number people use (`!12`, `#7`, `OPS-123`, a commit sha).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `https`, on the integration's server, or the core drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_branch: Option<String>,
+    /// The newest commit of a change request, when the message was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
+}
+
+/// (C-1235) One line of a diff: its number in the old file, in the new file, or both. `old`
+/// only: a removed line; `new` only: an added line; both: an unchanged one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LinePoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<u32>,
+}
+
+/// (C-1235) Where in a diff a code comment is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodePosition {
+    /// `text` (a line or lines), `image`, or `file` (the whole file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<PositionKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
+    /// The commented line; the last one of a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<LinePoint>,
+    /// The first line of a comment on several lines (the last one is `line`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_line: Option<LinePoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
+    /// `true`: the comment is on an earlier version of the diff than the newest one. Absent
+    /// when the platform does not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outdated: Option<bool>,
+}
+
+/// (C-1235) One identifier a platform tool takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LocationId {
+    pub name: String,
+    pub value: String,
+}
+
+/// An optional typed field that is absent, rather than an error, when it does not parse.
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Option::<Value>::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_value(v).ok()))
+}
+
 /// (C-1180) The item of an `item.addressed` event. Untrusted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Item {
@@ -639,6 +779,13 @@ pub struct ItemAddressed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_ref: Option<String>,
     pub addressed_bot_ref: String,
+    /// (C-1235) Where the tag was made. Absent from an older connector.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub location: Option<Location>,
 }
 
 impl Validate for ItemAddressed {
@@ -710,6 +857,13 @@ pub struct MessagePosted {
     pub addressed_bot_ref: String,
     #[serde(default)]
     pub files: Vec<FileRef>,
+    /// (C-1235) Where the message was written. Absent from an older connector.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub location: Option<Location>,
 }
 
 /// Payload of `message.edited` / `message.deleted`.
@@ -1353,6 +1507,20 @@ pub struct HistoryMessage {
     pub author: Author,
     pub text: String,
     pub at: String,
+    /// (C-1235) The discussion within the thread, named only where it tells messages apart: a
+    /// discussion with replies, or one on a line of code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discussion_ref: Option<String>,
+    /// (C-1235) `true`: an answer within `discussion_ref`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<bool>,
+    /// (C-1235) The file and line the message's discussion is on.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub code: Option<CodePosition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

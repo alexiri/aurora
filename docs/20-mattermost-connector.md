@@ -381,6 +381,25 @@ channel.
   `help|agents|use|link|unlink|bind|unbind|approve|deny`) are also mapped to
   `command.invoked` when slash commands are not registered.
 
+## Where a message was written (`location`, FIX-322, D-544, C-1235)
+
+Every `message.posted`, direct messages included, carries a `location` (`13 §4.1`):
+
+- `url`: the permalink `<server_url>/<team URL name>/pl/<post id>` (a direct message too). The
+  team's names are read once (`GET /api/v4/teams/{team}`, cached 10 minutes, a failure 1 minute)
+  with the shared bot's token, or that of the dedicated bot whose event it is, **never the admin
+  token**; without them there is no link. The core drops the link unless the server address is
+  `https` (`13 §4.1`).
+- `container`: the channel's URL name (`name`, not for a direct or group message, whose name is
+  made of ids), its display name (not for a direct message) and the team's display name.
+- `discussion_ref`: the thread's root post (the post itself when it starts one); `reply`: whether
+  the post has a root.
+- `ids`: `channel_id`, `post_id`, `root_id` (what an answer in the thread names as its root) and,
+  outside direct and group messages, `team_id`.
+
+The channel's kind and id are the event's `space`. `history.read` reads one thread (or a channel's
+own posts), so its messages name no discussion.
+
 ## Operations
 
 | Op | Mattermost API |

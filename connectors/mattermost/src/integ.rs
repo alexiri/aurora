@@ -17,8 +17,9 @@ use uuid::Uuid;
 
 use crate::api::{Mm, R, is_mm_id};
 use crate::events::{
-    Bots, MmChannel, MmFileInfo, MmPost, MmUser, WsEvent, command_from_text, dedupe_posts,
-    mentioned_channel_names, mentioned_usernames, message_posted, now_ms, rfc3339_ms, space,
+    Bots, MmChannel, MmFileInfo, MmPost, MmTeam, MmUser, WsEvent, command_from_text, dedupe_posts,
+    location, mentioned_channel_names, mentioned_usernames, message_posted, now_ms, rfc3339_ms,
+    space,
 };
 use crate::lanes::Lanes;
 use crate::render::{Lookups, MentionRefs};
@@ -157,6 +158,8 @@ pub struct Integ {
     channels: Mutex<HashMap<String, (Instant, MmChannel)>>,
     /// Member counts (docs/20 §Member counts).
     counts: Mutex<crate::stats::Counts>,
+    /// The team's names, for permalinks (a failed read too, for a minute).
+    team: Mutex<Option<(Instant, Option<MmTeam>)>>,
     /// `~name` (lowercase) → channel of the team, or none (negative answers included).
     channel_names: Mutex<HashMap<String, (Instant, Option<MmChannel>)>>,
     /// `(channel id, user id)` → is the user a member (private channels only).
@@ -316,6 +319,7 @@ impl Integ {
             mention_names: crate::mentions::NameCache::default(),
             channels: Mutex::new(HashMap::new()),
             counts: Mutex::default(),
+            team: Mutex::default(),
             channel_names: Mutex::new(HashMap::new()),
             memberships: Mutex::new(HashMap::new()),
             ready: AtomicBool::new(false),
@@ -777,6 +781,38 @@ impl Integ {
         s
     }
 
+    /// The integration's team, read with the shared bot's token, or the token of the bot whose
+    /// own event this is: never the admin token. `None` when neither may read it.
+    pub async fn team(&self) -> Option<MmTeam> {
+        if let Some((at, t)) = lock(&self.team).as_ref() {
+            let ttl = if t.is_some() {
+                CHANNEL_TTL
+            } else {
+                CHANNEL_NAME_TTL
+            };
+            if at.elapsed() < ttl {
+                return t.clone();
+            }
+        }
+        if !is_mm_id(&self.team_id) {
+            return None;
+        }
+        let found = self
+            .get_shared_or_acting(&format!("/teams/{}", self.team_id), &[])
+            .await
+            .ok()
+            .and_then(|(v, _)| serde_json::from_value::<MmTeam>(v).ok())
+            // The name goes into a link's path.
+            .filter(|t| {
+                !t.name.is_empty()
+                    && t.name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            });
+        *lock(&self.team) = Some((Instant::now(), found.clone()));
+        found
+    }
+
     /// The channel of this integration's team called `name` (lowercase), cached one minute;
     /// a failed lookup counts as "none", so a flood of `~x` cannot repeat the call.
     pub async fn channel_by_name(&self, name: &str) -> Option<MmChannel> {
@@ -988,6 +1024,15 @@ impl Integ {
             &self.bots(),
         );
         payload.space = self.space_of(&channel).await;
+        // Where it was written (one cached read of the team's name).
+        let team = self.team().await;
+        payload.location = Some(location(
+            post,
+            &channel,
+            self.mm.base(),
+            team.as_ref(),
+            &self.team_id,
+        ));
         self.emit(
             format!("posted:{}", post.id),
             EventKind::MessagePosted,

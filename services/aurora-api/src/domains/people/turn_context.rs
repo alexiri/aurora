@@ -3,9 +3,13 @@
 //! Built at dispatch and put in front of the delivered text; never stored. Every value comes
 //! from server data (the account, the schedule, the link, the binding), one line each, with
 //! `<`/`>` removed and clamped, so no name can close the tag or add a line. It names nobody but
-//! the turn's person (C-1052), and carries their e-mail only outside group spaces.
+//! the turn's person (C-1052), and carries their e-mail only outside group spaces. Where a
+//! platform message was written comes from the turn's door (C-1235, SEC-186), rendered by
+//! [`location::lines`]; a follow-up steered into a running turn gets its own ([`followup_block`]).
 
 use super::turn_person::{self, Scope, TurnPerson};
+use crate::domains::channels::location;
+use aurora_core::limits::TURN_TEXT_MAX;
 use aurora_core::sanitize;
 use aurora_db::DbError;
 use aurora_db::repo::agents::AgentRow;
@@ -15,6 +19,7 @@ use aurora_db::repo::{
     channel_integrations, channel_presences, connectors, conversations, schedules, space_bindings,
     user_links, webhooks, workspaces,
 };
+use aurora_protocol::connector::{Location, Space};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde_json::Value;
@@ -97,15 +102,120 @@ async fn turn_platform(
     })
 }
 
-/// A group space's label: its active binding's, else a neutral phrase.
-async fn space_label(conn: &mut PgConnection, l: &ThreadLinkRow) -> Result<String, DbError> {
-    Ok(
-        space_bindings::active_binding(&mut *conn, l.integration_id, &l.space_ref)
-            .await?
-            .map(|b| v(&b.space_label, VALUE_MAX))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "a group conversation".to_owned()),
+/// A group space's label: its active binding's, else what the event called it (C-1235; the
+/// turn's door, when it is about the same space), else a neutral phrase.
+async fn space_label(
+    conn: &mut PgConnection,
+    l: &ThreadLinkRow,
+    event: Option<&Space>,
+) -> Result<String, DbError> {
+    let bound = space_bindings::active_binding(&mut *conn, l.integration_id, &l.space_ref)
+        .await?
+        .map(|b| v(&b.space_label, VALUE_MAX))
+        .filter(|s| !s.is_empty());
+    Ok(bound
+        .or_else(|| {
+            event
+                .filter(|s| s.reference == l.space_ref)
+                .map(|s| v(&s.label, VALUE_MAX))
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "a group conversation".to_owned()))
+}
+
+/// The space as the event named it, from the turn's door.
+fn door_space(turn: &TurnRow) -> Option<Space> {
+    serde_json::from_value(turn.door.get("space")?.clone()).ok()
+}
+
+/// (C-1235, SEC-186) Where the message of `turn` was written, one fact per line, from what the
+/// turn's door keeps (checked at ingest and when the turn was made; checked once more here).
+/// Empty when the door has no location (not from a platform, or an older connector).
+async fn place_lines(
+    conn: &mut PgConnection,
+    turn: &TurnRow,
+    link: &ThreadLinkRow,
+) -> Result<Vec<String>, DbError> {
+    // Only the door's own link says where its message was written.
+    let own_link = turn
+        .door
+        .get("thread_link_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id == link.id.to_string());
+    let Some(raw) = turn.door.get("location").filter(|_| own_link) else {
+        return Ok(Vec::new());
+    };
+    let Ok(raw) = serde_json::from_value::<Location>(raw.clone()) else {
+        return Ok(Vec::new());
+    };
+    let integration = channel_integrations::get(&mut *conn, link.integration_id).await?;
+    let server = integration.as_ref().and_then(location::server_of);
+    let Some(l) = location::clean(raw, server.as_deref()) else {
+        return Ok(Vec::new());
+    };
+    let address = server.or_else(|| {
+        integration?
+            .config
+            .get("server_url")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let host = address
+        .and_then(|a| reqwest::Url::parse(&a).ok())
+        .and_then(|u| {
+            let host = u.host_str()?.to_owned();
+            Some(match u.port() {
+                Some(p) => format!("{host}:{p}"),
+                None => host,
+            })
+        })
+        .map(|h| v(&h, 120));
+    let platform = platform_name(conn, link.integration_id).await?;
+    Ok(location::lines(
+        platform.as_deref(),
+        host.as_deref(),
+        door_space(turn).as_ref(),
+        &l,
     )
+    .into_iter()
+    .map(|line| format!("- {line}"))
+    .collect())
+}
+
+/// (C-1236) The short block in front of a follow-up steered into a running turn: where **its**
+/// message was written, which need not be where the turn's was. `None` for a follow-up that
+/// carries no location (the dashboard, the platform's own notes, an older connector).
+pub async fn followup_block(
+    conn: &mut PgConnection,
+    followup: &TurnRow,
+) -> Result<Option<String>, DbError> {
+    if turn_person::door_kind(followup) != "thread" {
+        return Ok(None);
+    }
+    let Some(link) = link_of(conn, followup).await? else {
+        return Ok(None);
+    };
+    let lines = place_lines(conn, followup, &link).await?;
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "<turn_context>\nWhere this follow-up message was written. {}\n{}\n</turn_context>",
+        location::UNTRUSTED_NOTE,
+        lines.join("\n")
+    )))
+}
+
+/// `block`, a blank line, then `text`, within the delivered text's limit: it is the end of an
+/// over-long text that gives way, never the block.
+pub fn in_front(block: &str, text: &str) -> String {
+    let room = TURN_TEXT_MAX.saturating_sub(block.chars().count() + 2);
+    if text.chars().count() <= room {
+        format!("{block}\n\n{text}")
+    } else {
+        let cut: String = text.chars().take(room).collect();
+        format!("{block}\n\n{cut}")
+    }
 }
 
 fn clock(now: DateTime<Utc>, tz: Tz) -> String {
@@ -173,7 +283,7 @@ pub async fn build(
                 }
                 Some(l) => format!(
                     "{platform}, {} (a group: other people read your answers).",
-                    space_label(conn, l).await?
+                    space_label(conn, l, door_space(turn).as_ref()).await?
                 ),
                 None => format!("{platform}."),
             }
@@ -200,11 +310,21 @@ pub async fn build(
             .to_owned(),
     };
     lines.push(format!("Arrived through: {through}"));
-    // (P6-PINGS, C-1181) A tag names the item it came from.
+    // (C-1235) Where on the platform the message was written; else (an older connector)
+    // (P6-PINGS, C-1181) the item a tag came from.
     if let Some(l) = &link
-        && let Some(line) = tagged_item(conn, turn, l).await?
+        && kind == "thread"
     {
-        lines.push(line);
+        let place = place_lines(conn, turn, l).await?;
+        if place.is_empty() {
+            lines.extend(tagged_item(conn, turn, l).await?);
+        } else {
+            lines.push(format!(
+                "Where the message was written. {}",
+                location::UNTRUSTED_NOTE
+            ));
+            lines.extend(place);
+        }
     }
 
     let mut out = String::from("<turn_context>\n");
@@ -361,7 +481,7 @@ async fn schedule_sentence(
             if l.kind == "direct" {
                 format!("posted to {platform} direct message")
             } else {
-                format!("posted to {platform} {}", space_label(conn, l).await?)
+                format!("posted to {platform} {}", space_label(conn, l, None).await?)
             }
         }
         None => "shown only in the dashboard".to_owned(),

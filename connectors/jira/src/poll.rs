@@ -21,6 +21,7 @@ use crate::api::{R, Session, lock, parse};
 use crate::inbound;
 use crate::integ::{Account, Integ, Place};
 use crate::model::{self, Comment, CommentPage, History, Issue, SearchPage, User};
+use crate::place::{self, CommentPlace};
 use crate::refs::{self, MessageRef, Thread};
 use crate::rotation;
 use crate::wiki;
@@ -45,9 +46,9 @@ const SEARCH_PAGES: usize = 20;
 pub const COMMENT_PAGE: usize = 100;
 const MEMORY_MAX: usize = 20_000;
 
-const MENTION_FIELDS: &str =
-    "summary,assignee,updated,created,creator,reporter,description,project,issuetype,attachment";
-const ASSIGN_FIELDS: &str = "summary,assignee,updated,created,creator,project";
+const MENTION_FIELDS: &str = "summary,assignee,updated,created,creator,reporter,description,\
+     project,issuetype,status,attachment";
+const ASSIGN_FIELDS: &str = "summary,assignee,updated,created,creator,project,issuetype,status";
 
 /// What the polls of one presence have seen; all of it is lost with the process, which then
 /// starts again from the catch-up window.
@@ -674,6 +675,7 @@ impl Poll<'_> {
         let thread = Thread::public(id);
         let (text, mentions) = inbound::tokenize(&self.s, self.account, raw).await;
         let payload = MessagePosted {
+            location: Some(place::location(&self.integ.server, issue, None)),
             space: space(place),
             thread_ref: Some(thread.to_string()),
             message_ref: MessageRef::Issue(thread).to_string(),
@@ -776,6 +778,14 @@ impl Poll<'_> {
             };
             let (text, mentions) = inbound::tokenize(&self.s, self.account, &c.body).await;
             let payload = MessagePosted {
+                location: Some(place::location(
+                    &self.integ.server,
+                    issue,
+                    Some(CommentPlace {
+                        id: number,
+                        visibility: c.visibility.as_ref(),
+                    }),
+                )),
                 space: space(place),
                 thread_ref: Some(thread.to_string()),
                 message_ref: MessageRef::Comment {
@@ -886,13 +896,14 @@ impl Poll<'_> {
             }
             let thread = Thread::public(id).to_string();
             let payload = ItemAddressed {
+                location: Some(place::location(&self.integ.server, issue, None)),
                 space: space(&place),
                 thread_ref: thread.clone(),
                 item: Item {
                     reference: thread,
                     kind: ItemKind::Issue,
                     title: inbound::title(issue.fields.summary.as_deref()),
-                    url: format!("{}/browse/{}", self.integ.server, issue.key),
+                    url: place::issue_url(&self.integ.server, &issue.key),
                 },
                 actor: author(&by),
                 reason: AddressReason::Assigned,

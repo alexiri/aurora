@@ -238,6 +238,20 @@ impl Live {
     }
 }
 
+/// The merge request's diff shas, once GitLab has computed its diff.
+async fn eventually_diff_refs(t: &Live, noteable: &str) -> Value {
+    for _ in 0..60 {
+        let mr =
+            t.g.get(&t.ann.1, &format!("{}/{noteable}", t.project_path()))
+                .await;
+        if mr["diff_refs"]["head_sha"].is_string() {
+            return mr["diff_refs"].clone();
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    panic!("no diff for {noteable}");
+}
+
 fn message(e: &InboundEvent) -> MessagePosted {
     match e.parse() {
         Ok(EventPayload::MessagePosted(m)) => m,
@@ -522,6 +536,90 @@ async fn the_connector_against_a_real_gitlab_ce() {
     eprintln!(
         "to-dos: mention, group (dropped), assignment, description, review request, commit, task"
     );
+
+    // ---- (FIX-322, C-1235) comments on lines of the merge request's diff say where they are
+    let refs = eventually_diff_refs(&t, &mr_noteable).await;
+    let position = |extra: Value| {
+        let mut p = json!({"position_type": "text", "base_sha": refs["base_sha"],
+            "start_sha": refs["start_sha"], "head_sha": refs["head_sha"],
+            "old_path": "a.txt", "new_path": "a.txt"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let on_line =
+        t.g.post(
+            &t.ann.1,
+            &format!("{}/{mr_noteable}/discussions", t.project_path()),
+            json!({"body": format!("@{nm} this added line"),
+                   "position": position(json!({"new_line": 1}))}),
+        )
+        .await;
+    let seen = t.said(|m| m.text.contains("this added line")).await;
+    let place = seen.location.expect("a location");
+    let item = place.item.expect("the item");
+    assert_eq!(item.label.as_deref(), Some(&*format!("!{}", mr["iid"])));
+    assert_eq!(item.source_branch.as_deref(), Some("feature"));
+    assert_eq!(item.target_branch.as_deref(), Some("main"));
+    assert_eq!(
+        item.head_sha.as_deref(),
+        refs["head_sha"].as_str(),
+        "the to-do's merge request names its newest commit"
+    );
+    let code = place.code.expect("a line");
+    assert_eq!(
+        code.line,
+        Some(LinePoint {
+            old: None,
+            new: Some(1)
+        })
+    );
+    assert_eq!(code.new_path.as_deref(), Some("a.txt"));
+    assert_eq!(code.outdated, Some(false));
+    assert_eq!(place.reply, Some(false));
+    assert_eq!(place.discussion_ref.as_deref(), on_line["id"].as_str());
+    t.g.post(
+        &t.ann.1,
+        &format!(
+            "{}/{mr_noteable}/discussions/{}/notes",
+            t.project_path(),
+            on_line["id"].as_str().unwrap()
+        ),
+        json!({"body": format!("@{nm} and this reply")}),
+    )
+    .await;
+    let seen = t.said(|m| m.text.contains("and this reply")).await;
+    let place = seen.location.expect("a location");
+    assert_eq!(place.reply, Some(true));
+    assert_eq!(place.discussion_ref.as_deref(), on_line["id"].as_str());
+    assert_eq!(
+        place.code.and_then(|c| c.line),
+        Some(LinePoint {
+            old: None,
+            new: Some(1)
+        }),
+        "a reply says its discussion's line"
+    );
+    let read = t
+        .ok(
+            "history.read",
+            json!({"space_ref": t.project.to_string(), "thread_ref": mr_thread, "limit": 20}),
+        )
+        .await;
+    let read: HistoryResult = serde_json::from_value(read).unwrap();
+    assert_eq!(
+        read.messages[0].text,
+        format!("Merge request !{}: Add a", mr["iid"])
+    );
+    assert!(
+        read.messages
+            .iter()
+            .any(|m| m.reply == Some(true) && m.code.is_some()),
+        "{read:?}"
+    );
+    t.nothing_pending().await;
+    eprintln!("line comments: an added line and a reply in its discussion");
 
     // ---- the answer replies in the discussion; a commit answer too
     let answer = t

@@ -23,6 +23,8 @@ pub struct Project {
     pub path_with_namespace: String,
     #[serde(default)]
     pub visibility: String,
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -46,6 +48,17 @@ pub struct Target {
     pub message: Option<String>,
     #[serde(default)]
     pub web_url: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    /// A merge request's: draft, branches and newest commit.
+    #[serde(default)]
+    pub draft: Option<bool>,
+    #[serde(default)]
+    pub source_branch: Option<String>,
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    #[serde(default)]
+    pub sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

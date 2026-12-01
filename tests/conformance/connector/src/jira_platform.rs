@@ -467,8 +467,10 @@ impl JiraState {
             "assignee": i.assignee.as_deref().map(|n| self.user_json(n)),
             "created": second(i.created),
             "updated": second(i.updated),
-            "project": project.map(|p| json!({"id": p.id.to_string(), "key": p.key})),
+            "project": project.map(|p| json!({"id": p.id.to_string(), "key": p.key,
+                "name": format!("{} project", p.key)})),
             "issuetype": {"name": "Task"},
+            "status": {"name": "In Progress"},
             "attachment": i.attachments.iter().map(|(id, name, bytes)| self.attachment_json(*id, name, bytes.len())).collect::<Vec<_>>(),
         });
         let mut shown = serde_json::Map::new();

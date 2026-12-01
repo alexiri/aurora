@@ -15,6 +15,7 @@ use crate::api::{R, Session, lock};
 use crate::inbound::{self, mentions_account};
 use crate::integ::{Account, Integ, Location, Route, parse};
 use crate::notes;
+use crate::place::{self, ItemFacts, NotePlace};
 use crate::refs::{ItemType, MessageRef, Thread, ThreadRef, UNKNOWN_DISCUSSION};
 use crate::rotation;
 use crate::todos::{self, Action, Todo, User};
@@ -441,6 +442,8 @@ struct Subject {
     description: String,
     /// When the item last changed; `None` for a commit, whose message cannot.
     updated_at: Option<String>,
+    /// What the to-do says of the item, for the tag's location.
+    facts: ItemFacts,
 }
 
 fn subject(todo: &Todo) -> Option<Subject> {
@@ -485,7 +488,23 @@ fn subject(todo: &Todo) -> Option<Subject> {
         )
     };
     let updated_at = (kind != ItemKind::Commit).then(|| target.updated_at.clone());
+    let named = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let facts = ItemFacts {
+        project_path: todo
+            .project
+            .as_ref()
+            .and_then(|p| named(&p.path_with_namespace)),
+        project_name: todo.project.as_ref().and_then(|p| named(&p.name)),
+        title: title.clone(),
+        url: url.clone(),
+        state: target.state.clone(),
+        draft: target.draft,
+        source_branch: target.source_branch.clone(),
+        target_branch: target.target_branch.clone(),
+        head_sha: target.sha.clone(),
+    };
     Some(Subject {
+        facts,
         updated_at,
         thread,
         at: Location { project, route },
@@ -644,8 +663,11 @@ async fn mention(
     author: &User,
 ) -> R<Option<InboundEvent>> {
     let own = account.username();
+    // The comment the tag is in; none for a description.
+    let mut in_note = None;
     let (message_ref, raw) = match todos::note_id(&todo.target_url) {
         Some(id) => {
+            let newest = subject.facts.head_sha.as_deref();
             let Some(note) = read_note(s, &subject.at, id).await? else {
                 return Ok(None);
             };
@@ -664,6 +686,16 @@ async fn mention(
             // The reference keeps naming the note, so the answer can check who may read it. A
             // note's reply is never turned into a comment on the item, which anyone reads.
             let message = MessageRef::note(thread, id, &note.discussion);
+            in_note = Some(NotePlace {
+                id,
+                discussion: note.discussion,
+                reply: note.reply,
+                internal: note.internal,
+                code: match note.position {
+                    Some(p) => place::code(&p, newest),
+                    None => note.legacy,
+                },
+            });
             (message, note.body)
         }
         None => {
@@ -687,7 +719,20 @@ async fn mention(
     };
     let (text, mentions) = inbound::tokenize(integ, s, account, &raw).await;
     let text: String = text.chars().take(MAX_EVENT_TEXT_CHARS).collect();
+    let message_url = match &in_note {
+        Some(_) => todo.target_url.as_str(),
+        None => subject.url.as_str(),
+    };
+    let location = place::location(
+        subject.at.project,
+        &subject.at.route,
+        &subject.kind,
+        &subject.facts,
+        in_note.as_ref(),
+        message_url,
+    );
     let payload = MessagePosted {
+        location: Some(location),
         space: space(integ, s, todo, subject.at.project).await?,
         thread_ref: Some(message_ref.thread.to_string()),
         message_ref: message_ref.to_string(),
@@ -701,12 +746,74 @@ async fn mention(
     event(integ, todo, EventKind::MessagePosted, &payload).map(Some)
 }
 
-/// What a tagging note says, its discussion, and whether it is internal.
+/// What a tagging note says, its discussion, whether it is internal, and where it is.
 struct Tagging {
     body: String,
     updated_at: String,
     discussion: String,
     internal: bool,
+    /// Whether it answers an earlier note; unknown when its discussion is not listed.
+    reply: Option<bool>,
+    /// Its discussion's diff position, else its own.
+    position: Option<Value>,
+    /// The line of a commit comment that has no position (made through the commit comments
+    /// route).
+    legacy: Option<CodePosition>,
+}
+
+/// A commit comment as the commit comments route lists it: the one place that says which line
+/// a `LegacyDiffNote` is on (CE 19.5.9: the discussions give it no position).
+#[derive(serde::Deserialize)]
+struct CommitComment {
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    line_type: Option<String>,
+    #[serde(default)]
+    author: User,
+    #[serde(default)]
+    created_at: String,
+}
+
+/// The line of a legacy commit comment, read best-effort with the account's own token: the tag
+/// is delivered without it when the read fails or names no comment exactly.
+async fn legacy_line(
+    s: &Session<'_>,
+    at: &Location,
+    sha: &str,
+    note: &notes::Note,
+) -> Option<CodePosition> {
+    let reply = s
+        .get_q(&format!("{}/comments", at.path()), &[("per_page", "100")])
+        .await
+        .ok()?;
+    let list: Vec<CommitComment> = parse(reply.body).ok()?;
+    let c = list.into_iter().find(|c| {
+        c.author.id == note.author.id && c.created_at == note.created_at && c.note == note.body
+    })?;
+    let line = c.line.map(|n| match c.line_type.as_deref() {
+        Some("old") => LinePoint {
+            old: Some(n),
+            new: None,
+        },
+        _ => LinePoint {
+            old: None,
+            new: Some(n),
+        },
+    });
+    let path = c.path?;
+    Some(CodePosition {
+        content: Some(PositionKind::Text),
+        old_path: Some(path.clone()),
+        new_path: Some(path),
+        line,
+        head_sha: Some(sha.to_owned()),
+        ..CodePosition::default()
+    })
 }
 
 /// A tagging note. It does not name its discussion, so the item's discussions are listed.
@@ -715,15 +822,29 @@ struct Tagging {
 /// An internal note whose discussion is not listed is delivered all the same (its answer is a
 /// new internal note); any other waits for a later poll, since it could not be replied to.
 async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Tagging>> {
-    let tagging = |note: notes::Note, discussion: String| Tagging {
+    let tagging = |note: notes::Note, discussion: String, reply, position: Option<Value>| Tagging {
         internal: note.is_internal(),
         updated_at: note.updated_at,
         body: note.body,
         discussion,
+        reply,
+        position: position.or(note.position).filter(|p| !p.is_null()),
+        legacy: None,
     };
-    if matches!(at.route, Route::Commit { .. }) {
-        let found = notes::find(s, at, id).await?;
-        return Ok(found.map(|p| tagging(p.note, p.discussion)));
+    if let Route::Commit { sha } = &at.route {
+        let Some(p) = notes::find(s, at, id).await? else {
+            return Ok(None);
+        };
+        let position = p.position().cloned();
+        let legacy = match &position {
+            None if p.note.kind.as_deref() == Some("LegacyDiffNote") => {
+                legacy_line(s, at, sha, &p.note).await
+            }
+            _ => None,
+        };
+        let mut found = tagging(p.note, p.discussion, Some(p.reply), position);
+        found.legacy = legacy;
+        return Ok(Some(found));
     }
     let note = match s.get(&format!("{}/notes/{id}", at.path())).await {
         Ok(v) => parse::<notes::Note>(v)?,
@@ -731,8 +852,16 @@ async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Tagging>
         Err(e) => return Err(e),
     };
     match notes::find(s, at, id).await? {
-        Some(p) => Ok(Some(tagging(note, p.discussion))),
-        None if note.is_internal() => Ok(Some(tagging(note, UNKNOWN_DISCUSSION.to_owned()))),
+        Some(p) => {
+            let position = p.position().cloned();
+            Ok(Some(tagging(note, p.discussion, Some(p.reply), position)))
+        }
+        None if note.is_internal() => Ok(Some(tagging(
+            note,
+            UNKNOWN_DISCUSSION.to_owned(),
+            None,
+            None,
+        ))),
         None => Err(OpError::new(
             ErrorCode::Unavailable,
             "the note's discussion is not listed",
@@ -750,7 +879,16 @@ async fn addressed(
     reason: AddressReason,
 ) -> R<InboundEvent> {
     let thread = subject.thread.to_string();
+    let location = place::location(
+        subject.at.project,
+        &subject.at.route,
+        &subject.kind,
+        &subject.facts,
+        None,
+        &subject.url,
+    );
     let payload = ItemAddressed {
+        location: Some(location),
         space: space(integ, s, todo, subject.at.project).await?,
         thread_ref: thread.clone(),
         item: Item {
