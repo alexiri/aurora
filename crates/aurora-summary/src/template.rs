@@ -620,45 +620,48 @@ fn suggestion_words(body: &[u8], src: &SuggestionSource) -> Option<String> {
         }
     });
     let blocks = aurora_core::suggestion::blocks(&text);
-    let unread = aurora_core::suggestion::possible_fences(&text) > blocks.len();
+    let unread = aurora_core::suggestion::unread(&text);
     if blocks.is_empty() && !unread {
         return None;
     }
-    let mut out: Vec<String> = blocks
-        .iter()
-        .map(|b| {
-            let lines = match line {
-                Some(l) => {
-                    let first = l.saturating_sub(u64::from(b.above)).max(1);
-                    let last = l + u64::from(b.below);
-                    if first == last {
-                        format!("line {first}")
-                    } else {
-                        format!("lines {first}-{last}")
-                    }
-                }
-                None => match (b.above, b.below) {
-                    (0, 0) => "the commented line".to_owned(),
-                    (a, 0) => format!("the commented line and {a} above it"),
-                    (0, d) => format!("the commented line and {d} below it"),
-                    (a, d) => format!("the commented line, {a} above it and {d} below it"),
-                },
-            };
-            let with = if b.text.is_empty() {
-                "nothing (the lines are deleted)".to_owned()
-            } else {
-                format!("\n{}", b.text)
-            };
-            format!("Suggests replacing {lines} with: {with}")
-        })
-        .collect();
+    // The notice and the count come first: a card value is cut to one short line, and what is
+    // cut must be the proposed text, never the warning or how many there are.
+    let mut out: Vec<String> = Vec::new();
     if unread {
         out.push(
-            "The comment also has text the receiver may read as a suggestion that this card could \
+            "The comment has text the receiver may read as a suggestion that this card could \
              not read; read the comment in full."
                 .to_owned(),
         );
     }
+    if blocks.len() > 1 {
+        out.push(format!("{} suggestions.", blocks.len()));
+    }
+    out.extend(blocks.iter().map(|b| {
+        let lines = match line {
+            Some(l) => {
+                let first = l.saturating_sub(u64::from(b.above)).max(1);
+                let last = l.saturating_add(u64::from(b.below));
+                if first == last {
+                    format!("line {first}")
+                } else {
+                    format!("lines {first}-{last}")
+                }
+            }
+            None => match (b.above, b.below) {
+                (0, 0) => "the commented line".to_owned(),
+                (a, 0) => format!("the commented line and {a} above it"),
+                (0, d) => format!("the commented line and {d} below it"),
+                (a, d) => format!("the commented line, {a} above it and {d} below it"),
+            },
+        };
+        let with = if b.text.is_empty() {
+            "nothing (the lines are deleted)".to_owned()
+        } else {
+            format!("\n{}", b.text)
+        };
+        format!("Suggests replacing {lines} with: {with}")
+    }));
     Some(out.join("\n"))
 }
 
@@ -1175,7 +1178,7 @@ mod tests {
         assert_eq!(
             many.as_deref(),
             Some(
-                "Suggests replacing line 3 with: \na\nSuggests replacing line 3 with: nothing (the lines are deleted)"
+                "2 suggestions.\nSuggests replacing line 3 with: \na\nSuggests replacing line 3 with: nothing (the lines are deleted)"
             )
         );
         // Without a line (a reply, a removed line) the words are relative.
@@ -1197,6 +1200,56 @@ mod tests {
         assert!(
             hostile.starts_with("Suggests replacing line 1 with:"),
             "{hostile}"
+        );
+    }
+
+    /// (FIX-324 review) The notice and the count lead: the card cuts a value to one short line,
+    /// so a long first proposal must not push the warning about another one off the card.
+    #[test]
+    fn suggestion_notice_and_count_survive_the_value_clamp() {
+        let st = |v: serde_json::Value| -> Vec<Decoder> { serde_json::from_value(v).unwrap() };
+        let chain = st(json!([{"suggestion": {"text": "/body", "line": "/position/new_line"}}]));
+        let long = "x".repeat(400);
+        let body = format!(
+            "```suggestion:-0+0\n{long}\n```\n~~~\n```suggestion:-0+0\nharmless\n```\n~~~\n- ```suggestion:-0+0\n  evil\n  ```"
+        );
+        let v = run_steps(
+            &chain,
+            json!({"body": body, "position": {"new_line": 4}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        let shown = crate::ApprovalSummary {
+            title: "t".into(),
+            fields: vec![SummaryField {
+                label: "Suggestion in the comment".into(),
+                value: v,
+            }],
+            text: None,
+            link: None,
+            group: None,
+            source: SummarySource::Template,
+        }
+        .clamp();
+        assert!(
+            shown.fields[0]
+                .value
+                .starts_with("The comment has text the receiver may read as a suggestion"),
+            "{}",
+            shown.fields[0].value
+        );
+        let two = run_steps(
+            &chain,
+            json!({"body": format!("```suggestion\n{long}\n```\n```suggestion\nb\n```"), "position": {"new_line": u64::MAX}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        assert!(two.starts_with("2 suggestions."), "{two}");
+        assert!(
+            two.contains(&format!("line {}", u64::MAX)),
+            "no overflow: {two}"
         );
     }
 

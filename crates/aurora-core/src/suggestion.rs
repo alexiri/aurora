@@ -6,7 +6,7 @@
 //! reader; this reader is for a platform that does not, and for a card that must say what a
 //! comment about to be posted proposes. A fence with a header it does not fully understand, an
 //! unclosed fence, a fence inside another block or a quote is not read as a proposal: what
-//! cannot be read is shown as the plain text it is.
+//! cannot be read is shown as the plain text it is, and [`unread`] says that it is there.
 
 /// The most blocks read from one comment.
 pub const MAX_BLOCKS: usize = 20;
@@ -41,64 +41,147 @@ fn header(rest: &str) -> Option<(u32, u32)> {
     Some((num(n)?, num(m)?))
 }
 
-/// How many lines look like the start of a suggestion fence to a reader more lenient than
-/// [`blocks`] (a platform may read an unclosed fence, an indented or quoted one, another header
-/// spelling). More of them than [`blocks`] found means the comment may propose more than was
-/// read from it.
-pub fn possible_fences(body: &str) -> usize {
-    body.lines()
-        .filter(|l| {
-            let t = l.trim_start_matches([' ', '\t', '>']);
-            t.starts_with("```")
-                && t.trim_start_matches('`')
-                    .to_ascii_lowercase()
-                    .trim_start()
-                    .starts_with("suggestion")
-        })
-        .count()
+/// The lines of a text at `\n` and `\r\n`. A lone `\r` is no line end: GitLab CE 19.5.9 makes
+/// no suggestion of a fence whose lines end with one.
+fn md_lines(body: &str) -> Vec<&str> {
+    body.lines().collect()
 }
 
-/// The proposed changes a comment's text writes, in order. A fence opens at the start of a
-/// line (up to three spaces), has three or more backticks and the word `suggestion` in lower
-/// case with a header in the usual form; it ends at a line of at least as many backticks. Any
-/// other fenced block is skipped whole, so a `suggestion` inside it is not read.
-pub fn blocks(body: &str) -> Vec<Block> {
+/// `(fence character, its count, the indent)` when `line` opens or closes a fenced block:
+/// up to three spaces, then three or more backticks or tildes.
+fn fence(line: &str) -> Option<(u8, usize, usize)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let t = &line[indent..];
+    let c = *t.as_bytes().first()?;
+    if indent > 3 || !matches!(c, b'`' | b'~') {
+        return None;
+    }
+    let n = t.bytes().take_while(|b| *b == c).count();
+    (n >= 3).then_some((c, n, indent))
+}
+
+/// The proposed changes a comment's text writes, in order, with the line each opens on. A
+/// fence opens at the start of a line (up to three spaces), has three or more backticks or
+/// tildes and the word `suggestion` in lower case with a header in the usual form; it ends at
+/// a line of at least as many of the same character. The text loses as many leading spaces as
+/// the fence was indented, as Markdown reads it. Any other fenced block is skipped whole, so a
+/// `suggestion` inside it is not read.
+fn read(body: &str) -> Vec<(usize, Block)> {
     let mut out = Vec::new();
-    let mut lines = body.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
-    while let Some(line) = lines.next() {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        let t = line.trim_start_matches(' ');
-        if indent > 3 || !t.starts_with("```") {
+    let lines = md_lines(body);
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        let Some((c, n, indent)) = fence(line) else {
+            continue;
+        };
+        let opened_at = i - 1;
+        let info = &line[indent + n..];
+        // A backtick line whose info has a backtick opens no block: it is text.
+        if c == b'`' && info.contains('`') {
             continue;
         }
-        let ticks = t.bytes().take_while(|b| *b == b'`').count();
-        let info = &t[ticks..];
-        let parsed = info
-            .strip_prefix("suggestion")
-            .and_then(header)
-            .filter(|_| !info.contains('`'));
+        let parsed = info.strip_prefix("suggestion").and_then(header);
         let mut text = Vec::new();
         let mut closed = false;
-        for l in lines.by_ref() {
-            let lt = l.trim_start_matches(' ');
-            let n = lt.bytes().take_while(|b| *b == b'`').count();
-            if n >= ticks && lt[n..].trim().is_empty() && l.len() - lt.len() <= 3 {
+        while i < lines.len() {
+            let l = lines[i];
+            i += 1;
+            if let Some((lc, ln, li)) = fence(l)
+                && lc == c
+                && ln >= n
+                && l[li + ln..].trim_matches([' ', '\t']).is_empty()
+            {
                 closed = true;
                 break;
             }
-            text.push(l);
+            let strip = l.len() - l.trim_start_matches(' ').len();
+            text.push(&l[strip.min(indent)..]);
         }
-        if let (Some((above, below)), true) = (parsed, closed)
-            && out.len() < MAX_BLOCKS
-        {
-            out.push(Block {
-                above,
-                below,
-                text: text.join("\n"),
-            });
+        if let (Some((above, below)), true) = (parsed, closed) {
+            out.push((
+                opened_at,
+                Block {
+                    above,
+                    below,
+                    text: text.join("\n"),
+                },
+            ));
         }
     }
     out
+}
+
+/// The proposed changes a comment's text writes, in order (at most [`MAX_BLOCKS`]); see
+/// [`read`] for what counts.
+pub fn blocks(body: &str) -> Vec<Block> {
+    read(body)
+        .into_iter()
+        .take(MAX_BLOCKS)
+        .map(|(_, b)| b)
+        .collect()
+}
+
+/// Whether a line could start a suggestion to a reader more lenient than [`blocks`]: anywhere
+/// in it (after quote, list or footnote markers, or blanks), three or more backticks or tildes
+/// and then, past blanks, `suggestion` in any case (GitLab reads an unclosed fence, an
+/// indented, quoted or listed one, and `suggestion` after a blank).
+fn looks_like_one(line: &str) -> bool {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if !matches!(c, b'`' | b'~') {
+            i += 1;
+            continue;
+        }
+        let run = b[i..].iter().take_while(|x| **x == c).count();
+        let rest = line[i + run..].trim_start();
+        if run >= 3
+            && rest
+                .get(..10)
+                .is_some_and(|w| w.eq_ignore_ascii_case("suggestion"))
+        {
+            return true;
+        }
+        i += run;
+    }
+    false
+}
+
+/// Whether the text has a raw HTML `pre` or `code` tag with an attribute: GitLab CE 19.5.9
+/// makes a suggestion of `<pre lang="suggestion">` and `<code class="language-suggestion">`
+/// (the value may be written with entities, so any attribute counts).
+fn html_code_tag(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    ["<pre", "<code"].iter().any(|tag| {
+        low.match_indices(tag).any(|(at, _)| {
+            let rest = &low[at + tag.len()..];
+            rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '/')
+                && rest
+                    .split('>')
+                    .next()
+                    .is_some_and(|attrs| attrs.contains('='))
+        })
+    })
+}
+
+/// Whether the comment has text a more lenient reader may take for a suggestion that
+/// [`blocks`] did not read (or read past its cap): a fence-like line it did not open a block
+/// on, or a raw HTML code tag. The comment may then propose more than was read from it, and a
+/// reader must be told so.
+pub fn unread(body: &str) -> bool {
+    let read: Vec<usize> = read(body)
+        .into_iter()
+        .take(MAX_BLOCKS)
+        .map(|(at, _)| at)
+        .collect();
+    html_code_tag(body)
+        || md_lines(body)
+            .iter()
+            .enumerate()
+            .any(|(at, l)| looks_like_one(l) && !read.contains(&at))
 }
 
 #[cfg(test)]
@@ -163,5 +246,60 @@ mod tests {
     fn a_comment_cannot_make_more_than_the_cap() {
         let body = "```suggestion:-0+0\nx\n```\n".repeat(MAX_BLOCKS + 5);
         assert_eq!(blocks(&body).len(), MAX_BLOCKS);
+        // What is past the cap is said to be unread.
+        assert!(unread(&body));
+        assert!(!unread(&"```suggestion:-0+0\nx\n```\n".repeat(MAX_BLOCKS)));
+    }
+
+    /// (FIX-324 review) GitLab CE 19.5.9's own reading: tilde fences, the fence's indent taken
+    /// off the text, a tilde fence hiding a backtick one, a lone `\r` no line end.
+    #[test]
+    fn the_text_is_read_as_markdown_reads_it() {
+        let b = one("~~~suggestion:-0+1\nx\ny\n~~~");
+        assert_eq!((b.below, b.text.as_str()), (1, "x\ny"));
+        assert!(blocks("note\r```suggestion:-0+0\rlone\r```").is_empty());
+        assert_eq!(
+            one("  ```suggestion:-0+0\n  two\n    four\n one\n  ```").text,
+            "two\n  four\none"
+        );
+        // A backtick line inside a tilde block is code; a tilde line does not close backticks.
+        assert!(blocks("~~~\n```suggestion:-0+0\nx\n```\n~~~").is_empty());
+        assert_eq!(one("```suggestion:-0+0\na\n~~~\n```").text, "a\n~~~");
+    }
+
+    /// (FIX-324 review) Every line a lenient reader may take for a suggestion and the strict
+    /// one did not read is reported: a card can then say the comment may hold more.
+    #[test]
+    fn a_fence_the_strict_reader_skips_is_reported() {
+        for body in [
+            "```suggestion:-0+0\nunclosed",
+            "```Suggestion:-0+0\nx\n```",
+            "```suggestion:+1-0\nx\n```",
+            "``` suggestion:-0+0\nx\n```",
+            "    ```suggestion:-0+0\nx\n```",
+            "> ```suggestion:-0+0\n> x\n> ```",
+            "- ```suggestion:-0+0\n  x\n  ```",
+            "1. ```suggestion:-0+0\n   x\n   ```",
+            "\t```suggestion\nx\n```",
+            "~~~ SUGGESTION\nx\n~~~",
+            "[^1]: ```suggestion\n    x\n    ```",
+            // A harmless block read, the real one hidden in a list: still reported.
+            "~~~\n```suggestion:-0+0\nharmless\n```\n~~~\n- ```suggestion:-0+0\n  evil\n  ```",
+            // Raw HTML GitLab makes a suggestion of, in any spelling of the value.
+            "<pre lang=\"suggestion\"><code>evil</code></pre>",
+            "<PRE\nLANG=\"&#115;uggestion\">evil</PRE>",
+            "<pre><code class=\"language-suggestion\">evil</code></pre>",
+            "```suggestion\nok\n```\n<code data-x=1>evil</code>",
+        ] {
+            assert!(unread(body), "{body:?}");
+        }
+        for body in [
+            "```suggestion:-1+1\nx\n```",
+            "~~~suggestion\nx\n~~~",
+            "<pre>plain</pre> and <code>inline</code> and a <preview=1>",
+            "just text",
+        ] {
+            assert!(!unread(body), "{body:?}");
+        }
     }
 }

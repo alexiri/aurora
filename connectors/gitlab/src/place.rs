@@ -137,7 +137,7 @@ pub fn with_suggestions(
                 .into_iter()
                 .map(|b| CodeSuggestion {
                     first_line: line.map(|l| l.saturating_sub(b.above).max(1)),
-                    last_line: line.map(|l| l + b.below),
+                    last_line: line.map(|l| l.saturating_add(b.below)),
                     lines_above: Some(b.above),
                     lines_below: Some(b.below),
                     text: b.text,
