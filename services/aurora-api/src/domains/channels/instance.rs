@@ -439,6 +439,8 @@ pub async fn promote(
     let moved = reseal(s, &row, former).await?;
     let done = async {
         let mut tx = audit::begin(s).await?;
+        // First: the account's lock comes before any row's.
+        integrations::require_free_shared_bot(&mut tx, id, row.shared_bot.as_ref()).await?;
         let now = repo::get_for_update(&mut tx, id)
             .await?
             .ok_or_else(not_found)?;
@@ -448,6 +450,8 @@ pub async fn promote(
         if now.org_id != Some(former)
             || now.credentials_version != row.credentials_version
             || tokens != moved.tokens_read
+            // The shared bot that was just checked is the one promoted.
+            || now.shared_bot != row.shared_bot
         {
             return Err(ApiError::conflict(
                 "conflict",

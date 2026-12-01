@@ -71,6 +71,7 @@ fn sender(integ: &Integ, s: &Sender) -> R<(String, String)> {
         Sender::Presence { presence_id } => d
             .presences
             .get(presence_id)
+            .filter(|p| integ.may_use(*presence_id, p))
             .map(|p| (p.token.clone(), p.user_id.clone()))
             .ok_or_else(|| err(ErrorCode::NotFound, "unknown presence")),
         // (P4-UTOK) A person's token never goes through the bot's client: only the send and
@@ -849,6 +850,15 @@ pub async fn execute(
         .parse()
         .map_err(|e| err(ErrorCode::Invalid, e.to_string()))?;
     let acting = acting_of(op, &payload);
+    if let Some(presence) = acting {
+        // (C-1233) A pasted account is checked before its token is used at all.
+        let cleared = integ.clear(presence).await;
+        // `space.info` is the integration's op: it asks with the shared bot and, unchecked,
+        // with nothing else. Its failure must not read as the shared token's.
+        if !matches!(payload, OpPayload::SpaceInfo(_)) {
+            cleared?;
+        }
+    }
     crate::integ::as_presence(acting, run(integ, core, op, payload)).await
 }
 

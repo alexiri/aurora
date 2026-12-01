@@ -1195,6 +1195,177 @@ async fn reattaching_a_created_bot_needs_a_connection_that_creates_bots() {
     assert_eq!((s, code(&v)), (422, "provision_unavailable"), "{v}");
 }
 
+// ------------------------------------------------------------------ the reverse check
+
+fn validated(tenant: &str, shared_bot: &str) -> Value {
+    json!({"outcome": "ok", "data": {"tenant_ref": tenant, "tenant_label": tenant,
+        "shared_bot": {"platform_user_ref": shared_bot, "handle": "sb", "display_name": "Sb"}}})
+}
+
+/// A request the connector's one validation answers with `answer`.
+async fn validating(
+    w: &W,
+    who: &str,
+    method: Method,
+    path: &str,
+    body: Value,
+    answer: Value,
+) -> (u16, Value) {
+    let (r, ops) = tokio::join!(
+        w.call(who, method, path, Some(body)),
+        w.serve(&w.fake, 1, move |_| answer.clone())
+    );
+    assert_eq!(ops.len(), 1, "{r:?}");
+    r
+}
+
+/// An agent's pasted account `BOT-1` and a person's linked account `U-LINKED`, on one team's
+/// connection.
+async fn taken_accounts(w: &W) {
+    let one = w.integration(&w.fake, "T1").await;
+    let agent = w.agent("alphabot").await;
+    pasted(w, agent, one, "T1", "BOT-1").await;
+    link_row(w, one, w.users.wsmember, "U-LINKED").await;
+}
+
+const TAKEN: [(&str, &str, &str); 2] = [
+    (
+        "BOT-1",
+        "account_belongs_to_agent",
+        "This account already answers for an agent.",
+    ),
+    (
+        "U-LINKED",
+        "linked_person_account",
+        "This account is linked to a person.",
+    ),
+];
+
+fn names_nobody(w: &W, v: &Value) {
+    let said = v.to_string();
+    for private in ["alphabot", "@x.io", &w.org.to_string(), &w.ws.to_string()] {
+        assert!(!said.contains(private), "{said}");
+    }
+}
+
+/// (SEC-185 (4)) Connecting another team may not make an agent's account, or a person's linked
+/// one, its shared bot; nothing is left behind and the refusal names nobody.
+#[tokio::test]
+async fn a_new_integration_cannot_take_a_taken_account_as_its_shared_bot() {
+    let w = W::pasting().await;
+    taken_accounts(&w).await;
+    let path = format!("/v1/orgs/{}/channel-integrations", w.org);
+    let before = w.count("SELECT count(*) FROM channel_integrations").await;
+    for (account, want, words) in TAKEN {
+        let body = w.create_body(&w.fake);
+        let (s, v) = validating(
+            &w,
+            &w.owner,
+            Method::POST,
+            &path,
+            body,
+            validated("T2", account),
+        )
+        .await;
+        assert_eq!((s, code(&v), message(&v)), (422, want, words), "{v}");
+        names_nobody(&w, &v);
+        assert_eq!(
+            w.count("SELECT count(*) FROM channel_integrations").await,
+            before
+        );
+    }
+    let body = w.create_body(&w.fake);
+    let (s, v) = validating(
+        &w,
+        &w.owner,
+        Method::POST,
+        &path,
+        body,
+        validated("T2", "B-FREE"),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+}
+
+/// The same when an integration's credentials are replaced: it keeps what it had.
+#[tokio::test]
+async fn new_credentials_cannot_make_a_taken_account_the_shared_bot() {
+    let w = W::pasting().await;
+    taken_accounts(&w).await;
+    let two = w.integration(&w.fake, "T2").await;
+    let stored = || async {
+        sqlx::query_as::<_, (Value, i64, String)>(
+            "SELECT shared_bot, credentials_version, credentials_ref
+               FROM channel_integrations WHERE id=$1",
+        )
+        .bind(two)
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap()
+    };
+    let before = stored().await;
+    let path = format!("/v1/channel-integrations/{two}");
+    for (account, want, words) in TAKEN {
+        let body = json!({"credentials": {"token": "another"}});
+        let (s, v) = validating(
+            &w,
+            &w.owner,
+            Method::PATCH,
+            &path,
+            body,
+            validated("T2", account),
+        )
+        .await;
+        assert_eq!((s, code(&v), message(&v)), (422, want, words), "{v}");
+        names_nobody(&w, &v);
+        assert_eq!(stored().await, before, "{want}");
+    }
+    let body = json!({"credentials": {"token": "another"}});
+    let (s, v) = validating(
+        &w,
+        &w.owner,
+        Method::PATCH,
+        &path,
+        body,
+        validated("T2", "B-FREE"),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// Nor can a connection whose shared bot is taken be made the instance's.
+#[tokio::test]
+async fn a_connection_whose_shared_bot_is_taken_is_not_promoted() {
+    let w = W::pasting().await;
+    taken_accounts(&w).await;
+    let two = w.integration(&w.fake, "T2").await;
+    let path = format!("/v1/admin/channel-integrations/{two}/promote");
+    for (account, want, words) in TAKEN {
+        sqlx::query(
+            "UPDATE channel_integrations
+                SET shared_bot = jsonb_set(shared_bot, '{platform_user_ref}', to_jsonb($2::text))
+              WHERE id=$1",
+        )
+        .bind(two)
+        .bind(account)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+        let (s, v) = w
+            .call(&w.root, Method::POST, &path, Some(json!({"serves": "all"})))
+            .await;
+        assert_eq!((s, code(&v), message(&v)), (422, want, words), "{v}");
+        names_nobody(&w, &v);
+        let org: Option<Uuid> =
+            sqlx::query_scalar("SELECT org_id FROM channel_integrations WHERE id=$1")
+                .bind(two)
+                .fetch_one(w.h.pool())
+                .await
+                .unwrap();
+        assert_eq!(org, Some(w.org), "{want}");
+    }
+}
+
 // ------------------------------------------------------------------ stored narrowing
 
 /// A connector whose manifest does not declare `legacy_dedicated_narrowing` keeps a stored

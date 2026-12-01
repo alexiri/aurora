@@ -274,6 +274,27 @@ pub async fn account_in_use<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
+/// (D-542, SEC-185) Whether the account backs an agent's dedicated presence on any integration
+/// of the connector of `integration`: what an integration's shared bot may not be.
+pub async fn account_has_presence<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    platform_user_ref: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM channel_presences p
+               JOIN channel_integrations i ON i.id = p.integration_id
+               JOIN channel_integrations here
+                 ON here.id = $1 AND i.connector_id = here.connector_id
+              WHERE p.mode = 'dedicated' AND p.platform_user_ref = $2)",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .fetch_one(exec)
+    .await?)
+}
+
 /// (D-542) Whether the account is a person's: anybody linked it on any integration of the
 /// connector of `integration`.
 pub async fn account_is_linked<'e, E: PgExecutor<'e>>(

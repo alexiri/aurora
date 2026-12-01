@@ -169,6 +169,9 @@ pub struct Integ {
     /// (C-1233) Pasted accounts found to be no longer an agent's to have, by presence and
     /// credential version: not used again until the core serves newer credentials.
     refused: Mutex<HashSet<(Uuid, u64)>>,
+    /// (C-1233) Pasted accounts whose check has passed, by presence and credential version.
+    /// Until a pasted account is here its token is used for nothing but the check.
+    cleared: Mutex<HashSet<(Uuid, u64)>>,
     /// Dedicated bots with a running socket task: presence id → token it uses.
     bot_sockets: Mutex<HashMap<Uuid, String>>,
     /// Bumped whenever the presences change (wakes the per-bot socket tasks).
@@ -319,6 +322,7 @@ impl Integ {
             catching_up: AtomicBool::new(false),
             retired: Mutex::new(HashSet::new()),
             refused: Mutex::new(HashSet::new()),
+            cleared: Mutex::new(HashSet::new()),
             bot_sockets: Mutex::new(HashMap::new()),
             bots_gen: tokio::sync::watch::channel(0).0,
             recent_membership: Mutex::new(HashMap::new()),
@@ -405,7 +409,45 @@ impl Integ {
             return None;
         }
         let acting = ACTING.try_with(|p| *p).ok()?;
-        d.presences.get(&acting).map(|p| p.token.clone())
+        d.presences
+            .get(&acting)
+            .filter(|p| self.may_use(acting, p))
+            .map(|p| p.token.clone())
+    }
+
+    /// (C-1233, SEC-185 (1)) Whether a dedicated bot's token may be used: a created bot's
+    /// always; a pasted account's only once its check has passed.
+    pub(crate) fn may_use(&self, presence: Uuid, bot: &PresenceBot) -> bool {
+        !bot.pasted || lock(&self.cleared).contains(&(presence, bot.credentials_version))
+    }
+
+    /// Forgets that a pasted account passed: its socket is opening again.
+    fn check_again(&self, presence: Uuid) {
+        lock(&self.cleared).retain(|(p, _)| *p != presence);
+    }
+
+    /// Before an operation uses a presence's token: a pasted account that has not passed its
+    /// check yet is checked now. `Ok` means the token may be used (or there is no such
+    /// presence, which the sender's lookup says).
+    pub(crate) async fn clear(&self, presence: Uuid) -> R<()> {
+        use aurora_protocol::connector::ErrorCode;
+        match self.snapshot().presences.get(&presence) {
+            Some(bot) if !self.may_use(presence, bot) => {}
+            _ => return Ok(()),
+        }
+        match self.recheck(presence).await {
+            Standing::Fine => Ok(()),
+            Standing::Refused(_) => Err(OpError::new(ErrorCode::NotFound, "unknown presence")),
+            Standing::Dead => Err(OpError::new(
+                ErrorCode::CredentialDead,
+                "the account's token was rejected by Mattermost",
+            )),
+            // The core tries the operation again.
+            Standing::Unknown => Err(OpError::new(
+                ErrorCode::Unavailable,
+                "the account could not be checked yet",
+            )),
+        }
     }
 
     /// For the reads that never use the admin token (`file.fetch`, `history.read`): the shared
@@ -470,9 +512,13 @@ impl Integ {
             return Standing::Fine;
         }
         let standing = self.standing(&bot.token).await;
+        if standing == Standing::Fine {
+            lock(&self.cleared).insert((presence, bot.credentials_version));
+        }
         let Standing::Refused(reason) = &standing else {
             return standing;
         };
+        self.check_again(presence);
         lock(&self.refused).insert((presence, bot.credentials_version));
         {
             let mut d = self.dynamic.write().unwrap_or_else(|e| e.into_inner());
@@ -1270,9 +1316,12 @@ impl Integ {
         let d = self.snapshot();
         // The shared bot and every dedicated bot, each with its own channels and DMs.
         let mut bots = vec![(None, d.bot_id.clone(), d.bot_token.clone())];
+        // A pasted account not yet checked catches up when its own socket opens, after it
+        // passed.
         bots.extend(
             d.presences
                 .iter()
+                .filter(|(id, p)| self.may_use(**id, p))
                 .map(|(id, p)| (Some(*id), p.user_id.clone(), p.token.clone())),
         );
         let mut posts: Vec<MmPost> = Vec::new();
@@ -1364,6 +1413,7 @@ impl Integ {
             // (C-1233) A pasted account is checked before each time its socket opens; one that
             // cannot be checked is not listened as until it can.
             if let Some((id, _)) = &bot {
+                self.check_again(*id);
                 match self.recheck(*id).await {
                     Standing::Refused(_) => return,
                     Standing::Unknown => {
@@ -1834,6 +1884,118 @@ mod tests {
             Some("general")
         );
         assert!(r.integ.lookups(&refs, A_BOT).await.spaces.is_empty());
+    }
+
+    /// The paths A's token asked.
+    async fn asked_by_a(mm: &MockServer) -> Vec<String> {
+        let mut asked: Vec<String> = mm
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|q| {
+                q.headers
+                    .get("authorization")
+                    .is_some_and(|v| v.to_str().unwrap().ends_with("a-token"))
+            })
+            .map(|q| q.url.path().to_owned())
+            .collect();
+        asked.sort();
+        asked.dedup();
+        asked
+    }
+
+    /// (C-1233) A pasted account's token is used for nothing but the check until the check has
+    /// passed once: no operation, no catch-up, no read of its own. One that fails it is dropped
+    /// and reported.
+    #[tokio::test]
+    async fn an_unchecked_pasted_accounts_token_is_used_for_nothing() {
+        let declared: BTreeSet<String> = ["history"].into_iter().map(str::to_owned).collect();
+        let r = rig_with(|_| "https://connector.test".into(), declared).await;
+        let checks = ["/api/v4/users/me".to_owned()];
+        answers(&r.mm, "/users/me", "a-token", 500, json!({})).await;
+        r.integ.dynamic.write().unwrap().presences =
+            presence_bots(&[own_presence(PA, A_BOT, "a-token", true, 1)]);
+        let post = || {
+            own_op(
+                "message.post",
+                None,
+                json!({"target": {"space_ref": CH}, "sender": {"presence_id": PA},
+                    "content": {"text": "hi"}, "op_marker": "m1"}),
+            )
+        };
+        let history = own_op(
+            "history.read",
+            Some(PA),
+            json!({"space_ref": CH, "limit": 5}),
+        );
+        for op in [post(), history] {
+            let e = crate::ops::execute(&r.integ, None, &op).await.unwrap_err();
+            assert_eq!(e.code.as_str(), "unavailable", "{e:?}");
+        }
+        r.integ.catch_up().await;
+        assert!(
+            as_presence(Some(PA), r.integ.channel(HIDDEN))
+                .await
+                .is_err()
+        );
+        assert_eq!(asked_by_a(&r.mm).await, checks);
+
+        // Mattermost answers the check: the same operation goes out with the token.
+        r.mm.reset().await;
+        answers(
+            &r.mm,
+            "/users/me",
+            "a-token",
+            200,
+            json!({"roles": "system_user"}),
+        )
+        .await;
+        answers(
+            &r.mm,
+            "/users/me/teams",
+            "a-token",
+            200,
+            json!([{"id": TEAM}]),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v4/posts"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "id": "post0000000000000000000009", "channel_id": CH, "user_id": A_BOT,
+                "message": "hi", "create_at": 1
+            })))
+            .mount(&r.mm)
+            .await;
+        crate::ops::execute(&r.integ, None, &post()).await.unwrap();
+        assert!(
+            asked_by_a(&r.mm)
+                .await
+                .contains(&"/api/v4/posts".to_owned()),
+            "{:?}",
+            asked_by_a(&r.mm).await
+        );
+
+        // A socket opening again asks again, and one that now fails is never used.
+        r.integ.check_again(PA);
+        r.mm.reset().await;
+        answers(
+            &r.mm,
+            "/users/me",
+            "a-token",
+            200,
+            json!({"roles": "system_user system_admin"}),
+        )
+        .await;
+        let e = crate::ops::execute(&r.integ, None, &post())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code.as_str(), "not_found", "{e:?}");
+        assert_eq!(asked_by_a(&r.mm).await, checks);
+        assert_eq!(
+            removed(&r).await,
+            [(PA.to_string(), "account_too_powerful".to_owned())]
+        );
     }
 
     /// The rig's integration as the config feed would serve it again.
