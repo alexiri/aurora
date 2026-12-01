@@ -1503,7 +1503,14 @@ count it does not have (bindings, outbound messages).
     platform, so such an op is queued **held** (`channel_ops.payload.space_check`, the agents to ask for): no
     claim takes it. When its connector next asks for work, the API asks `space_open` and either releases it or
     settles it `dropped` with `error_code = space_closed` (a card's row becomes `failed`). An error leaves it
-    held; a count that cannot be had closes the space.
+    held, **for at most `SPACE_HELD_MAX_AGE` (10 minutes)**: an older one is never released, and is settled
+    `dropped` with `error_code = space_unknown` (before the connector's next question, and by the connector-op
+    sweep when it asks for nothing), so nothing said before an outage appears after it. A count that cannot be
+    had closes the space.
+  - **Settling a card without `edits`.** The "decided by" line is then a new post in the card's thread. It is
+    held like the others, whichever turn raised the request, and asked about for the requesting agent (a peer
+    task's card also for the thread's agent): in a closed space nothing is sent, and the dashboard has the
+    decision. An edit of the posted card (`edits`) and a line to a person are not held.
 - **Catch-up** (`20 §Transport`) replays events into the same inbound rules; nothing extra.
 
 **Who sees what.** Rule lists and limits are read by the people who edit them at that level, and by the owners of

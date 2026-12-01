@@ -912,6 +912,9 @@ pub const CHANNEL_SPACE_COUNT_TTL: Duration = Duration::from_secs(300);
 /// (C-1225) correlated questions about spaces one reading of an agent's bindings asks at a
 /// time, for counts the replica does not hold.
 pub const CHANNEL_SPACE_COUNTS_IN_FLIGHT: usize = 8;
+/// (P6-CHL-2) how long a chat post may wait, held, for the question about its space. One older
+/// is dropped unsent (`space_unknown`): a stale answer never appears after an outage.
+pub const SPACE_HELD_MAX_AGE: Duration = Duration::from_secs(600);
 /// (C-1195) longest automatic title, and (C-1201, P6-FRIC-1B) an admin's title.
 pub const FRICTION_TITLE_MAX: usize = 200;
 /// (C-1201, P6-FRIC-1B) longest admin description.

@@ -1344,7 +1344,9 @@ its instance counterpart beside it, none is loosened.)
   watch's and webhook's answer, failure line and working status stay out of a closed channel and go out while it
   is open; the same for approval cards and platform notes, with the accepted turn's still posted;
   `send_message "here"` and `read_conversation` refused before any approval; `edit_my_message` refused and
-  delete working; an approval not locked while `space.info` is waited for.
+  delete working; an approval not locked while `space.info` is waited for; a held post whose question keeps
+  failing, or that no connector collects, dropped as `space_unknown` after 10 minutes and never sent; on a
+  platform without `edits`, no "decided by" line into a channel closed since the card was posted.
 - **Connectors** (P6-CHL-2, C-1226): the protocol round trip; the fake connector's configurable count;
   Mattermost's unit tests (`stats.rs`: the 5 minute and 30 s caches and the log throttle; `integ.rs`: counts on
   events, none on a DM or after a failed read, `space.info` only for a team channel a bot is in, `spaces.list`

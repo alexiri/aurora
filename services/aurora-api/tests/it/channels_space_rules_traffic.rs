@@ -1240,6 +1240,163 @@ async fn an_approval_is_not_locked_while_the_space_is_asked_about() {
     assert_eq!(w.ops("message.post").await.len(), 0);
 }
 
+/// A held post does not wait for ever: one whose question keeps failing is dropped once it is
+/// too old, and is never sent, whatever the answer would be by then.
+#[tokio::test]
+async fn a_held_post_that_cannot_be_decided_is_dropped_when_it_is_too_old() {
+    let w = world().await;
+    let (a, conversation) = answered_thread(&w).await;
+    let open = [("C1", "general", Some(3))];
+    // The question cannot be answered: the rules cannot be read.
+    sqlx::query("ALTER TABLE channel_space_rules RENAME TO channel_space_rules_gone")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    start_schedule_run(&w, a, conversation).await;
+    w.finish("done", Some("this morning's news"), None).await;
+    let got = delivered(&w, &open).await;
+    assert!(!says(&got, "C1", "this morning's news"), "{got:?}");
+    let held =
+        "SELECT count(*) FROM channel_ops WHERE status = 'pending' AND kind = 'message.post'";
+    assert_eq!(w.count(held).await, 1, "still waiting while it is young");
+
+    // Eleven minutes later it is given up on, while the question still fails.
+    sqlx::query("UPDATE channel_ops SET created_at = now() - interval '11 minutes' WHERE status = 'pending'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let got = delivered(&w, &open).await;
+    assert!(!says(&got, "C1", "this morning's news"), "{got:?}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_ops WHERE kind = 'message.post' AND status = 'dropped' AND error_code = 'space_unknown' AND NOT payload ? 'space_check'").await,
+        1
+    );
+    // The rules are back and the space is open: the old post stays unsent.
+    sqlx::query("ALTER TABLE channel_space_rules_gone RENAME TO channel_space_rules")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    let got = delivered(&w, &open).await;
+    assert!(!says(&got, "C1", "this morning's news"), "{got:?}");
+
+    // The same for one nobody asked about in time (the connector was away).
+    start_schedule_run(&w, a, conversation).await;
+    w.finish("done", Some("news from a quiet week"), None).await;
+    sqlx::query(
+        "UPDATE channel_ops SET created_at = now() - interval '4 days' WHERE status = 'pending'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let got = delivered(&w, &open).await;
+    assert!(!says(&got, "C1", "news from a quiet week"), "{got:?}");
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_ops WHERE error_code = 'space_unknown' AND kind = 'message.post'").await,
+        2
+    );
+
+    // And without any connector asking for work, the connector-op sweep gives it up.
+    start_schedule_run(&w, a, conversation).await;
+    w.finish("done", Some("news nobody collects"), None).await;
+    sqlx::query("UPDATE channel_ops SET created_at = now() - interval '11 minutes' WHERE status = 'pending'")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    aurora_api::domains::channels::space_gate::drop_stale(w.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_ops WHERE error_code = 'space_unknown' AND kind = 'message.post'").await,
+        3
+    );
+}
+
+/// On a platform that cannot edit, saying who decided a card is a new post in its thread: none
+/// into a closed channel, whoever raised the request.
+#[tokio::test]
+async fn a_card_is_not_settled_with_a_new_post_into_a_closed_space() {
+    let caps: serde_json::Map<String, Value> = ALL_CAPS
+        .iter()
+        .filter(|c| **c != "edits")
+        .map(|c| ((*c).to_owned(), json!(true)))
+        .collect();
+    let w = world_caps(json!({}), Value::Object(caps)).await;
+    let (a, conversation) = answered_thread(&w).await;
+    let open = [("C1", "general", Some(3))];
+    let accepted: Uuid = sqlx::query_scalar("SELECT id FROM turns WHERE door->>'kind' = 'thread'")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    let decide = |status: &'static str| {
+        let w = &w;
+        async move {
+            sqlx::query("UPDATE approvals SET status = $1, decided_via = 'dashboard', decided_at = now(), decided_by_user_id = $2 WHERE status = 'pending'")
+                .bind(status)
+                .bind(w.owner)
+                .execute(w.h.pool())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE action_approvals SET status = 'rejected', decided_at = now() WHERE status = 'pending'")
+                .execute(w.h.pool())
+                .await
+                .unwrap();
+        }
+    };
+    let in_channel = |ops: &[Value], text: &str| {
+        ops.iter()
+            .filter(|o| {
+                o["kind"] == "message.post"
+                    && o["payload"]["target"]["space_ref"] == "C1"
+                    && o["payload"]["content"]["text"]
+                        .as_str()
+                        .is_some_and(|t| t.contains(text))
+            })
+            .count()
+    };
+
+    // Open: both cards post, and both outcomes follow in the thread.
+    held_requests(&w, a, conversation, accepted).await;
+    fan_cards_out(&w).await;
+    delivered(&w, &open).await;
+    // (The pass that learns the cards were delivered.)
+    fan_cards_out(&w).await;
+    decide("denied").await;
+    fan_cards_out(&w).await;
+    let got = delivered(&w, &open).await;
+    assert_eq!(in_channel(&got, "Denied by"), 2, "{got:?}");
+
+    // Closed after the cards went up: the decision is on the dashboard only.
+    sqlx::query(
+        "DELETE FROM gateway_instances WHERE id NOT IN (SELECT gateway_instance_id FROM approvals)",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    held_requests(&w, a, conversation, accepted).await;
+    fan_cards_out(&w).await;
+    let got = delivered(&w, &open).await;
+    assert_eq!(
+        got.iter().filter(|o| o["kind"] == "message.post").count(),
+        2,
+        "{got:?}"
+    );
+    fan_cards_out(&w).await;
+    rule(&w, "instance", None, None, None, w.integ, "C1", "deny").await;
+    decide("expired").await;
+    fan_cards_out(&w).await;
+    let got = delivered(&w, &open).await;
+    assert!(
+        got.iter()
+            .all(|o| o["payload"]["target"]["space_ref"] != "C1"),
+        "{got:?}"
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM channel_cards WHERE state = 'settled'")
+            .await,
+        4
+    );
+}
+
 fn tool_call<'a>(
     w: &'a W,
     agent: Uuid,

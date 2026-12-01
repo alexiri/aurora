@@ -162,14 +162,41 @@ pub async fn held<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// The space is open: these ops can be claimed, all at once. Returns how many were.
-pub async fn release_held<'e, E: PgExecutor<'e>>(exec: E, ids: &[Uuid]) -> Result<u64, DbError> {
+/// The `error_code` of an op dropped because it waited too long for the answer.
+pub const SPACE_UNKNOWN: &str = "space_unknown";
+
+/// The space is open: these ops can be claimed, all at once. One older than `max_age_secs` is
+/// not released, however late the answer ([`drop_stale`] settles it). Returns how many were.
+pub async fn release_held<'e, E: PgExecutor<'e>>(
+    exec: E,
+    ids: &[Uuid],
+    max_age_secs: f64,
+) -> Result<u64, DbError> {
     Ok(sqlx::query(
         "UPDATE channel_ops SET payload = payload - $2, updated_at = now()
-          WHERE id = ANY($1) AND status = 'pending' AND payload ? $2",
+          WHERE id = ANY($1) AND status = 'pending' AND payload ? $2
+            AND created_at > now() - make_interval(secs => $3)",
     )
     .bind(ids)
     .bind(SPACE_CHECK)
+    .bind(max_age_secs)
+    .execute(exec)
+    .await?
+    .rows_affected())
+}
+
+/// Gives up on the ops held longer than `max_age_secs`: dropped unsent as [`SPACE_UNKNOWN`].
+/// Returns how many.
+pub async fn drop_stale<'e, E: PgExecutor<'e>>(exec: E, max_age_secs: f64) -> Result<u64, DbError> {
+    Ok(sqlx::query(
+        "UPDATE channel_ops SET status = 'dropped', error_code = $2, completed_at = now(),
+                payload = payload - $1, updated_at = now()
+          WHERE status = 'pending' AND payload ? $1
+            AND created_at <= now() - make_interval(secs => $3)",
+    )
+    .bind(SPACE_CHECK)
+    .bind(SPACE_UNKNOWN)
+    .bind(max_age_secs)
     .execute(exec)
     .await?
     .rows_affected())

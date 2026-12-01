@@ -7,14 +7,15 @@
 //! asked, with the agent's levels, and each is released or dropped.
 //!
 //! It runs when the connector that would take the ops asks for work ([`kick`]), so there is
-//! somebody to answer `space.info`. An error leaves an op held, to be asked again.
+//! somebody to answer `space.info`. An error leaves an op held, to be asked again, for at most
+//! `SPACE_HELD_MAX_AGE`: then it is dropped unsent ([`drop_stale`]).
 
 use super::space_facts;
 use super::space_rules::{self, Levels};
 use crate::app::AppState;
 use crate::domains::connectors::ops;
 use aurora_core::ApiError;
-use aurora_core::limits::CHANNEL_SPACE_COUNTS_IN_FLIGHT;
+use aurora_core::limits::{CHANNEL_SPACE_COUNTS_IN_FLIGHT, SPACE_HELD_MAX_AGE};
 use aurora_db::DbError;
 use aurora_db::repo::channel_ops::{self as repo, Held, SPACE_CHECK};
 use aurora_db::repo::{agents, channel_integrations as integrations, connectors};
@@ -86,8 +87,24 @@ fn question_of(held: &Held) -> Question {
     (held.integration_id, agents, space.to_owned())
 }
 
+/// Gives up on every post held longer than `SPACE_HELD_MAX_AGE`: dropped unsent as
+/// `space_unknown`, so that nothing said before an outage appears after it. The text stays in
+/// its conversation. Run before the held ops are asked about, and by the connector-op sweep for
+/// a connector that asks for no work. Returns how many.
+pub async fn drop_stale(pool: &aurora_db::PgPool) -> Result<u64, ApiError> {
+    let dropped = repo::drop_stale(pool, SPACE_HELD_MAX_AGE.as_secs_f64()).await?;
+    if dropped > 0 {
+        tracing::warn!(
+            ops = dropped,
+            "chat posts not sent: whether their space is open could not be told in time"
+        );
+    }
+    Ok(dropped)
+}
+
 async fn decide_held(s: &AppState, connector: &str) -> Result<(), ApiError> {
     loop {
+        drop_stale(&s.pool).await?;
         let rows = repo::held(&s.pool, connector, BATCH).await?;
         if rows.is_empty() {
             return Ok(());
@@ -97,25 +114,38 @@ async fn decide_held(s: &AppState, connector: &str) -> Result<(), ApiError> {
             questions.entry(question_of(row)).or_default().push(row.id);
         }
         let questions: Vec<_> = questions.into_iter().collect();
+        let mut settled = 0;
+        let mut failed = None;
         for chunk in questions.chunks(CHANNEL_SPACE_COUNTS_IN_FLIGHT) {
             let answers =
                 futures::future::join_all(chunk.iter().map(|(question, _)| may_post(s, question)))
                     .await;
             for ((_, ids), open) in chunk.iter().zip(answers) {
                 // All of one question at once, so a long answer keeps its order.
-                if open? {
-                    repo::release_held(&s.pool, ids).await?;
-                    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-                    ops::wake(&mut conn, connector).await?;
-                } else {
-                    repo::drop_closed(&s.pool, ids).await?;
-                    tracing::info!(
-                        connector_id = %connector,
-                        ops = ids.len(),
-                        "posts of a turn with no door not sent: the space is closed"
-                    );
+                match open {
+                    Ok(true) => {
+                        settled +=
+                            repo::release_held(&s.pool, ids, SPACE_HELD_MAX_AGE.as_secs_f64())
+                                .await?;
+                        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+                        ops::wake(&mut conn, connector).await?;
+                    }
+                    Ok(false) => {
+                        settled += repo::drop_closed(&s.pool, ids).await?;
+                        tracing::info!(
+                            connector_id = %connector,
+                            ops = ids.len(),
+                            "posts of a turn with no door not sent: the space is closed"
+                        );
+                    }
+                    // One question that cannot be answered does not keep the others waiting.
+                    Err(e) => failed = Some(e),
                 }
             }
+        }
+        // Nothing moved: what is left is asked about again when the connector next comes.
+        if settled == 0 {
+            return failed.map_or(Ok(()), Err);
         }
     }
 }
