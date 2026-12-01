@@ -117,7 +117,12 @@ then `GET /api/v4/users/me/teams`. Refused: any role other than `system_user`,
 name (`account_not_in_team`). Any failed or
 unreadable lookup refuses. `tenant_ref` as the integration's; the result's
 `presence_identity` says `is_bot` and `auth_service`, and **the core decides** whether a
-regular account may be an agent's (`13 §5.7`).
+regular account may be an agent's (`13 §5.7`). One of the core's refusals applies **only
+where SSO-username linking is configured** on the connection (`sso_username_autolink` on,
+with its `identity_provider`): a regular account whose username is one served member's own
+at that sign-in service. Without it the core cannot know that username, and what keeps a
+person's account out is that nobody has linked it and the owner's word that it is a
+service account.
 
 **The account is checked again** while it is used: before each time its WebSocket opens
 and with every token check (`token_check_secs`), `GET /api/v4/users/me` and
@@ -125,7 +130,11 @@ and with every token check (`token_check_secs`), `GET /api/v4/users/me` and
 the connector stops using the token (until the core serves newer credentials) and posts
 `presence.removed` with `account_too_powerful` or `account_not_in_team`; the presence
 needs attention. A check Mattermost does not answer keeps an open socket and opens no new
-one; a dead token is reported as before.
+one; a dead token is reported as before. **Until the check has passed once** (after the
+connector starts, for newer credentials, and each time the socket opens again) the pasted
+token is used for nothing else: no socket, no catch-up, no read of its own, and no
+operation. An operation that needs it checks first; unanswered, it is `unavailable` and
+the core tries it again (`space.info` goes on with the shared bot's token alone).
 
 **Whose token reads** (SEC-185 (1)). Channels and posts are read with the shared bot's
 token, then the admin token (`file.fetch` and `history.read`: the shared bot's only).

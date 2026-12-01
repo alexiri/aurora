@@ -870,7 +870,10 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
   presence, or is a shared bot, nobody can link it** (sign-in link, administrator link,
   both auto-links). Its own posts are the platform's echo, as any presence's. The
   connector keeps checking a pasted account (`20`) and reports one that may no longer be
-  an agent's: `needs_attention` with `account_too_powerful` or `account_not_in_team`. Aurora does not own a pasted account: no rename or icon change, and its
+  an agent's: `needs_attention` with `account_too_powerful` or `account_not_in_team`; until
+  its check has passed once it uses the token for nothing. **The reverse holds too:** an
+  integration is not saved (create, re-validation, promote) with a shared bot that backs an
+  agent's dedicated presence or that a person has linked. Aurora does not own a pasted account: no rename or icon change, and its
   deprovision carries no credential and does nothing on the platform. Its token is
   replaced (`PUT /v1/presences/{id}/credentials`) or re-attached only with a token of
   the same account.

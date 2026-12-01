@@ -15,6 +15,7 @@ use aurora_core::{ApiError, Secret};
 use aurora_db::conflict_code;
 use aurora_db::repo::channel_integrations::{self as repo, IntegrationRow, NewIntegration};
 use aurora_db::repo::channel_ops;
+use aurora_db::repo::channel_presences;
 use aurora_db::repo::connectors;
 use aurora_db::repo::identities;
 use aurora_protocol::connector::CredentialsValidateResult;

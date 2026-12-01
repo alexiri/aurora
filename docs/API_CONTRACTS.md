@@ -4347,6 +4347,12 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
     connector, the sign-in link's confirm and
     `POST …/user-links` answer 422 `account_belongs_to_agent`, and neither auto-link (verified e-mail, SSO username)
     links it. Giving the account to an agent and linking it take the same per-account transaction lock.
+  - **The reverse:** saving an integration (create, a `PATCH` that re-validates, promote), organization's or
+    instance's, is refused when its `shared_bot.platform_user_ref` backs a dedicated presence on any integration of
+    the connector (422 `account_belongs_to_agent`, "This account already answers for an agent.") or is anyone's
+    linked account there (422 `linked_person_account`, "This account is linked to a person."), under the same lock.
+    Neither names anyone. A refused create leaves no integration; a refused change or promote changes nothing. Two
+    integrations may still share one shared bot.
   - **Connector contract:** `credentials.validate` for pasted fields names the `presence_id`; its stored op never
     holds the fields (a sealed copy, opened into `credentials` at claim, as C-1185's token); `config` carries
     `_shared_bot_refs` (the shared bots of all the connector's integrations). The config feed's `Presence` gains
