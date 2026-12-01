@@ -18,12 +18,29 @@ agent's organization and scrubs the op payload.
    existing dedicated rule) chooses either:
    - **Create a bot for this agent**: as today, and only where the connection has a Mattermost admin token;
    - **Use an existing bot**: paste that bot's access token. This works **without** an admin token.
-2. **Only a bot account, with no admin rights, in this team.** The pasted token must belong to an account with
-   `is_bot = true`, whose roles don't include `system_admin`, and which is a member of the connection's team.
-   - A person's own token is refused: speaking as a person is `send_as_me`, with its own approvals (`13 §5.11`).
-   - An administrator bot is refused, as least privilege. The connector would hold far more rights than posting
-     needs.
-   - A bot outside the team is refused with "Add the bot to <team> first."
+2. **(Amended by D-542.) A bot or a service account, with no admin rights, in this team.** At CERN an agent's
+   identity is usually a service account: a regular Mattermost user that Mattermost can't tell apart from a person.
+   - **Accepted:**
+     - a Mattermost bot account (`is_bot`);
+     - **or** a regular account that **no Aurora person has linked as their own chat account** on that connection
+       (`user_links`, any organization), that **is not the pasting person's own account**, and that the owner
+       **confirms is a service account** in the dialog.
+   - The confirmation is a checkbox, "This is a service account, not a person's account": `service_account: true` in
+     the attach body. It is required for a regular account; 422 `attestation_required`.
+   - Refusals, each naming nobody:
+     - a linked account: 422 `linked_person_account` ("This account is linked to a person in Aurora. Use a service
+       account or a bot.");
+     - roles including `system_admin`: 422 `account_too_powerful` (least privilege);
+     - an account outside the team: 422 `account_not_in_team` ("Add the account to <team> first.").
+   - **While an account backs an agent's presence, nobody can link it as their own chat account.** The sign-in link's
+     confirm and both auto-links (verified e-mail, SSO username) refuse it, saying it belongs to an agent and naming
+     nobody. The core's echo guard already treats a presence's account as this integration's own (check it does for a
+     regular account too).
+   - The presence reads "Own account @x · service account" (regular) or "Own bot @x · existing bot" (bot);
+     `Presence.account_kind: "bot" | "service_account"`.
+   - The refusal codes `not_a_bot` and `bot_too_powerful`/`bot_not_in_team` from the first draft become
+     `account_too_powerful`/`account_not_in_team`; `not_a_bot` is gone.
+   - Speaking as a **person** stays `send_as_me` (`13 §5.11`), with its own approvals.
 3. **One agent per bot.** A bot already used by another presence on the connection, or the connection's shared bot,
    is refused (409). The answer never names another agent, workspace or organization ("This bot already answers for
    another agent."). The existing unique `(integration_id, platform_user_ref)` backs it.
