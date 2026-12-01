@@ -16,8 +16,9 @@ use crate::api::{Mm, R};
 use crate::integ::{Integ, Settings, lock};
 use crate::ops;
 
-/// Capabilities of the manifest (`docs/20 §Manifest`). `presence_dedicated` is narrowed
-/// away per integration when there is no working system-admin token.
+/// Capabilities of the manifest (`docs/20 §Manifest`). `presence_provision` (creating a bot)
+/// is narrowed away per integration when there is no working system-admin token;
+/// `presence_dedicated` stays, because an existing bot's token can be pasted.
 pub const DEFAULT_CAPABILITIES: &[&str] = &[
     "threads",
     "edits",
@@ -29,6 +30,7 @@ pub const DEFAULT_CAPABILITIES: &[&str] = &[
     "history",
     "presence_shared",
     "presence_dedicated",
+    "presence_provision",
     "email_verified",
     "ephemeral",
     "native_status",
@@ -191,6 +193,17 @@ impl MattermostConnector {
         ]})
     }
 
+    /// (C-1233) `presence_setup`: an agent's own bot is created by the connector, or an
+    /// existing bot's access token is pasted (`fields_optional`: without fields, it is created).
+    fn presence_setup() -> Value {
+        json!({"dedicated": {"fields_optional": true, "fields": [
+            {"name": "bot_token", "label": "Bot access token", "type": "secret", "required": true,
+             "help": "In Mattermost: Integrations › Bot Accounts › Add Bot Account (or an \
+                      existing bot › Create New Token). Copy the access token, add the bot to \
+                      the team, and paste it here. Aurora never shows it again."},
+        ]}})
+    }
+
     fn setup_guide() -> String {
         "Create a bot account in System Console → Integrations → Bot Accounts, add it to your \
          team and to the channels it should serve, and paste its access token here. An optional \
@@ -216,6 +229,7 @@ impl MattermostConnector {
             "history",
             "presence_shared",
             "presence_dedicated",
+            "presence_provision",
             "email_verified",
             "ephemeral",
             "text_input",
@@ -249,6 +263,11 @@ impl MattermostConnector {
         else {
             return Err(OpError::new(ErrorCode::Invalid, "bad payload"));
         };
+        // (C-1233, SEC-185) A pasted bot is not Aurora's: no token is revoked and the bot is
+        // not disabled. No call reaches Mattermost.
+        if c.origin == Some(PresenceOrigin::Pasted) {
+            return Ok(json!({}));
+        }
         crate::presence::deprovision(&self.shared.all(), op, c).await
     }
 
@@ -351,6 +370,103 @@ impl MattermostConnector {
             choices: BTreeMap::from([("team".to_owned(), choices)]),
             warnings,
             presence: None,
+            presence_identity: None,
+        };
+        Ok(json!(res))
+    }
+
+    /// (C-1233, SEC-185) `credentials.validate` of an existing bot's pasted token (the op names
+    /// the presence). Reads only, with the pasted token alone; every check fails closed, and a
+    /// lookup that fails refuses. The refusal messages name no one.
+    async fn validate_pasted(&self, v: CredentialsValidateOp) -> R<Value> {
+        let invalid = |m: &str| OpError::new(ErrorCode::Invalid, m);
+        let text = |o: &Value, k: &str| {
+            o.get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let server =
+            text(&v.config, "server_url").ok_or_else(|| invalid("server_url is required"))?;
+        let team = text(&v.config, "team").ok_or_else(|| invalid("team is required"))?;
+        let token =
+            text(&v.credentials, "bot_token").ok_or_else(|| invalid("bot_token is required"))?;
+        // The URL guard runs here, before any request.
+        let mm = Mm::with_policy(&server, &self.shared.settings.net)
+            .map_err(|e| OpError::new(ErrorCode::Invalid, e))?;
+
+        // The account (401 → credential_dead).
+        let me = mm.get(&token, "/users/me").await?;
+        let unreadable = || invalid("Mattermost did not say which account this token belongs to");
+        let id = me
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|i| crate::api::is_mm_id(i))
+            .ok_or_else(unreadable)?;
+        let username = me
+            .get("username")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(unreadable)?;
+        let roles = me
+            .get("roles")
+            .and_then(Value::as_str)
+            .ok_or_else(unreadable)?;
+        check_account_type(&me)?;
+        if roles.split_whitespace().any(|r| r == "system_admin") {
+            return Err(OpError::new(
+                ErrorCode::BotTooPowerful,
+                "the account is a system administrator",
+            ));
+        }
+        if v.config.get(SHARED_BOT_REF).and_then(Value::as_str) == Some(id) {
+            return Err(OpError::new(
+                ErrorCode::BotInUse,
+                "the account is already in use",
+            ));
+        }
+
+        // A member of the connection's team (by name or id).
+        let teams = mm.get(&token, "/users/me/teams").await?;
+        let teams = teams.as_array().ok_or_else(|| {
+            OpError::new(
+                ErrorCode::Unavailable,
+                "unexpected mattermost response to users/me/teams",
+            )
+        })?;
+        let field = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
+        let team_id = teams
+            .iter()
+            .find(|t| {
+                field(t, "id").is_some_and(|i| i == team)
+                    || field(t, "name").is_some_and(|n| n.eq_ignore_ascii_case(&team))
+            })
+            .and_then(|t| field(t, "id"))
+            .ok_or_else(|| {
+                OpError::new(
+                    ErrorCode::BotNotInTeam,
+                    "the account is not a member of the team",
+                )
+            })?;
+
+        let res = CredentialsValidateResult {
+            tenant_ref: format!("{}/{}", mm.host(), team_id),
+            tenant_label: String::new(),
+            shared_bot: None,
+            capabilities: None,
+            choices: BTreeMap::new(),
+            warnings: Vec::new(),
+            presence: None,
+            presence_identity: Some(PresenceIdentity {
+                platform_user_ref: id.to_owned(),
+                handle: username.to_owned(),
+                is_bot: Some(is_bot(&me)),
+                auth_service: me
+                    .get("auth_service")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }),
         };
         Ok(json!(res))
     }
@@ -493,7 +609,7 @@ impl MattermostConnector {
         let mut caps: BTreeMap<String, Value> = BTreeMap::new();
         if !admin_ok {
             caps.insert("ephemeral".into(), json!(false));
-            caps.insert("presence_dedicated".into(), json!(false));
+            caps.insert("presence_provision".into(), json!(false));
         }
         if hides_email && !bot_is_admin {
             caps.insert("email_verified".into(), json!(false));
@@ -510,6 +626,7 @@ impl MattermostConnector {
             choices: BTreeMap::new(),
             warnings: Vec::new(),
             presence: None,
+            presence_identity: None,
         };
         Ok(json!(res))
     }
@@ -629,6 +746,27 @@ fn take_one(n: &AtomicU32) -> bool {
     false
 }
 
+/// The config key naming the integration's shared bot in a pasted-presence validation.
+const SHARED_BOT_REF: &str = "_shared_bot_ref";
+
+/// Mattermost omits `is_bot` for an account that is not a bot.
+fn is_bot(user: &Value) -> bool {
+    user.get("is_bot").and_then(Value::as_bool) == Some(true)
+}
+
+/// (D-541(b)) **Which kind of account may be an agent's own**: the one place that decides it
+/// here. Only a bot account: a person's token is refused.
+fn check_account_type(user: &Value) -> R<()> {
+    if is_bot(user) {
+        Ok(())
+    } else {
+        Err(OpError::new(
+            ErrorCode::NotABot,
+            "the account is not a bot account",
+        ))
+    }
+}
+
 fn roles_include_admin(user: &Value) -> bool {
     user.get("roles")
         .and_then(Value::as_str)
@@ -652,7 +790,7 @@ impl Connector for MattermostConnector {
             },
             capabilities: self.manifest_caps(),
             integration_setup: Self::setup_fields(),
-            presence_setup: json!({"dedicated": {"fields": []}}),
+            presence_setup: Self::presence_setup(),
             limits: ManifestLimits {
                 message_max_chars: Some(ops::MESSAGE_MAX_CHARS as u32),
                 writes_per_space_per_minute: Some(30),
@@ -732,7 +870,13 @@ impl Connector for MattermostConnector {
                     );
                 }
             };
-            return match self.validate(parsed).await {
+            // (C-1233) An op that names a presence checks that presence's pasted credentials.
+            let done = if op.presence_id.is_some() && !parsed.is_probe() {
+                self.validate_pasted(parsed).await
+            } else {
+                self.validate(parsed).await
+            };
+            return match done {
                 Ok(data) => OpResult::ok(op.op_id, data),
                 Err(e) => OpResult::err(op.op_id, e),
             };
@@ -994,6 +1138,220 @@ mod tests {
             mm.received_requests().await.unwrap().is_empty(),
             "the guard must refuse before dialling"
         );
+    }
+
+    // -------------------------------------------- an existing bot's pasted token (C-1233)
+
+    const BOT_ID: &str = "bot00000000000000000000001";
+    const SHARED_ID: &str = "shared00000000000000000001";
+    const TEAM_ID: &str = "team0000000000000000000001";
+    const PASTED: &str = "pasted-token-SECRET";
+
+    fn validate_op(
+        server: &str,
+        presence: Option<Uuid>,
+        config_extra: Value,
+        credentials: Value,
+    ) -> Operation {
+        let mut config = json!({"server_url": server, "team": "core"});
+        if let (Some(c), Some(x)) = (config.as_object_mut(), config_extra.as_object()) {
+            c.extend(x.clone());
+        }
+        let mut op = json!({"op_id": Uuid::from_u128(1), "kind": "credentials.validate",
+            "payload": {"config": config, "credentials": credentials}});
+        if let Some(p) = presence {
+            op["presence_id"] = json!(p);
+        }
+        serde_json::from_value(op).unwrap()
+    }
+
+    async fn get_answers(mm: &MockServer, at: &str, status: u16, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4{at}")))
+            .and(wiremock::matchers::header(
+                "authorization",
+                format!("Bearer {PASTED}").as_str(),
+            ))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(mm)
+            .await;
+    }
+
+    fn account(extra: Value) -> Value {
+        let mut me = json!({"id": BOT_ID, "username": "helper", "is_bot": true,
+            "roles": "system_user", "auth_service": ""});
+        if let (Some(m), Some(x)) = (me.as_object_mut(), extra.as_object()) {
+            m.extend(x.clone());
+        }
+        me
+    }
+
+    fn teams() -> Value {
+        json!([{"id": TEAM_ID, "name": "core", "display_name": "Core"}])
+    }
+
+    /// Validates the pasted token against a server answering `me` and `teams`; also checks that
+    /// only reads with the pasted token reached it and that nothing repeats the token.
+    async fn check_pasted(me: (u16, Value), in_teams: (u16, Value), config: Value) -> OpResult {
+        let mm = MockServer::start().await;
+        get_answers(&mm, "/users/me", me.0, me.1).await;
+        get_answers(&mm, "/users/me/teams", in_teams.0, in_teams.1).await;
+        let r = connector(NetPolicy::allow_all())
+            .execute(validate_op(
+                &mm.uri(),
+                Some(Uuid::from_u128(9)),
+                config,
+                json!({"bot_token": PASTED}),
+            ))
+            .await;
+        for q in mm.received_requests().await.unwrap() {
+            assert_eq!(q.method.as_str(), "GET", "{}", q.url);
+        }
+        assert!(!serde_json::to_string(&r).unwrap().contains(PASTED));
+        r
+    }
+
+    fn code(r: &OpResult) -> &str {
+        r.error.as_ref().map_or("ok", |e| e.code.as_str())
+    }
+
+    #[tokio::test]
+    async fn a_pasted_bot_token_of_the_team_is_accepted_with_its_account() {
+        let r = check_pasted(
+            (200, account(json!({}))),
+            (200, teams()),
+            json!({"_shared_bot_ref": SHARED_ID}),
+        )
+        .await;
+        assert_eq!(code(&r), "ok", "{r:?}");
+        let data = r.data.unwrap();
+        assert!(
+            data["tenant_ref"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("/{TEAM_ID}")),
+            "{data}"
+        );
+        assert_eq!(
+            data["presence_identity"],
+            json!({"platform_user_ref": BOT_ID, "handle": "helper", "is_bot": true,
+                   "auth_service": ""})
+        );
+        assert!(data.get("shared_bot").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pasted_token_of_an_administrator_or_outside_the_team_is_refused() {
+        let admin = account(json!({"roles": "system_user system_admin"}));
+        let r = check_pasted((200, admin), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "bot_too_powerful", "{r:?}");
+
+        let elsewhere = json!([{"id": "team0000000000000000000002", "name": "other"}]);
+        let r = check_pasted((200, account(json!({}))), (200, elsewhere), json!({})).await;
+        assert_eq!(code(&r), "bot_not_in_team", "{r:?}");
+
+        let r = check_pasted(
+            (200, account(json!({}))),
+            (200, teams()),
+            json!({"_shared_bot_ref": BOT_ID}),
+        )
+        .await;
+        assert_eq!(code(&r), "bot_in_use", "{r:?}");
+    }
+
+    /// Every check fails closed: a lookup that fails, or an answer without what is checked, is a
+    /// refusal.
+    #[tokio::test]
+    async fn a_pasted_token_that_cannot_be_checked_is_refused() {
+        let ok = || (200, account(json!({})));
+        for (me, in_teams, want) in [
+            ((401, json!({})), (200, teams()), "credential_dead"),
+            ((500, json!({})), (200, teams()), "unavailable"),
+            (ok(), (500, json!({})), "unavailable"),
+            (ok(), (403, json!({})), "forbidden"),
+            (ok(), (200, json!({"not": "a list"})), "unavailable"),
+        ] {
+            let r = check_pasted(me, in_teams, json!({})).await;
+            assert_eq!(code(&r), want, "{r:?}");
+        }
+        let mut no_roles = account(json!({}));
+        no_roles.as_object_mut().unwrap().remove("roles");
+        let r = check_pasted((200, no_roles), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "invalid", "{r:?}");
+    }
+
+    /// (D-541(b)) A person's token (Mattermost omits `is_bot`) is refused.
+    #[tokio::test]
+    async fn a_pasted_token_of_an_account_that_is_not_a_bot_is_refused() {
+        let mut person = account(json!({"username": "jane", "auth_service": "saml"}));
+        person.as_object_mut().unwrap().remove("is_bot");
+        let r = check_pasted((200, person), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "not_a_bot", "{r:?}");
+    }
+
+    /// Detaching a pasted bot makes no call to Mattermost: Aurora neither revokes its tokens nor
+    /// disables it, whatever the op carries.
+    #[tokio::test]
+    async fn deprovisioning_a_pasted_bot_makes_no_call() {
+        let mm = MockServer::start().await;
+        for credentials in [None, Some(json!({"admin_token": "adm"}))] {
+            let mut op = json!({"op_id": Uuid::from_u128(1), "kind": "presence.deprovision",
+                "payload": {"presence_id": Uuid::from_u128(2), "reason": "detached",
+                    "platform_user_ref": BOT_ID, "tenant_ref": "t", "tenant_label": "T",
+                    "config": {"server_url": mm.uri()}, "origin": "pasted"}});
+            if let Some(c) = credentials {
+                op["credentials"] = c;
+            }
+            let r = connector(NetPolicy::allow_all())
+                .execute(serde_json::from_value(op).unwrap())
+                .await;
+            assert_eq!(code(&r), "ok", "{r:?}");
+        }
+        assert!(mm.received_requests().await.unwrap().is_empty());
+    }
+
+    /// An existing bot can be pasted; without a working admin token only creating one is
+    /// narrowed away.
+    #[tokio::test]
+    async fn the_manifest_offers_pasting_and_validation_narrows_only_creating() {
+        let c = connector(NetPolicy::allow_all());
+        let m = serde_json::to_value(c.manifest()).unwrap();
+        assert_eq!(m["capabilities"]["presence_dedicated"], true);
+        assert_eq!(m["capabilities"]["presence_provision"], true);
+        let dedicated = &m["presence_setup"]["dedicated"];
+        assert_eq!(dedicated["fields_optional"], true);
+        assert_eq!(dedicated["fields"][0]["name"], "bot_token");
+        assert_eq!(dedicated["fields"][0]["type"], "secret");
+        assert_eq!(dedicated["fields"][0]["label"], "Bot access token");
+
+        let mm = MockServer::start().await;
+        for (at, body) in [
+            ("/users/me", json!({"id": SHARED_ID, "username": "daneel"})),
+            ("/teams/name/core", json!({"id": TEAM_ID, "display_name": "Core"})),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v4{at}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&mm)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4/teams/{TEAM_ID}/members/{SHARED_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&mm)
+            .await;
+        let r = c
+            .execute(validate_op(
+                &mm.uri(),
+                None,
+                json!({}),
+                json!({"bot_token": "tok"}),
+            ))
+            .await;
+        let caps = r.data.unwrap()["capabilities"].clone();
+        assert_eq!(caps["presence_provision"], false, "{caps}");
+        assert_eq!(caps["ephemeral"], false, "{caps}");
+        assert!(caps.get("presence_dedicated").is_none(), "{caps}");
     }
 
     /// A manifest copy change must keep the digest pins in step: the managed manifest's setup

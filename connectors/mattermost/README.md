@@ -2,8 +2,9 @@
 
 The Mattermost connector (connector contract v1, `docs/20`). **Shared mode** (MM-001): one bot
 per integration, bindings and DM defaults handled by the core. **Dedicated mode** (MM-002): one
-bot account per agent (`presence.*`, `presence_dedicated`), offered only when the integration has a
-working system-admin token.
+bot account per agent (`presence_dedicated`). The connector creates the bot (`presence.*`,
+`presence_provision`) only when the integration has a working system-admin token; without one, a
+person can paste an existing bot's access token.
 
 ## Run
 

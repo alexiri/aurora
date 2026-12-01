@@ -316,8 +316,8 @@ impl Integ {
     }
 
     /// GET with the shared bot's token; a bot that is not in the channel (a DM of a
-    /// dedicated bot) gets 403/404, which the admin token (required for dedicated
-    /// mode) can still read.
+    /// dedicated bot) gets 403/404, which the admin token can still read. Without one, the
+    /// dedicated bots' own tokens are tried.
     pub async fn read(&self, path: &str, q: &[(&str, &str)]) -> R<Value> {
         let d = self.snapshot();
         match self.mm.get_q(&d.bot_token, path, q).await {
@@ -330,11 +330,23 @@ impl Integ {
             {
                 match d.admin_token {
                     Some(a) => self.mm.get_q(&a, path, q).await,
-                    None => Err(e),
+                    None => self.read_as_presence(&d, path, q).await.ok_or(e),
                 }
             }
             other => other,
         }
+    }
+
+    /// (C-1233) Without an admin token, what only a dedicated bot may read (its direct
+    /// messages, a private channel only it is in) is read with such a bot's own token. `None`
+    /// when no dedicated bot can read it either.
+    async fn read_as_presence(&self, d: &Dynamic, path: &str, q: &[(&str, &str)]) -> Option<Value> {
+        for bot in d.presences.values() {
+            if let Ok(v) = self.mm.get_q(&bot.token, path, q).await {
+                return Some(v);
+            }
+        }
+        None
     }
 
     /// Starts a socket task for every dedicated bot that has none (or whose token
@@ -1300,6 +1312,50 @@ mod tests {
         );
         assert_eq!(i.org_id, Uuid::nil());
         assert_eq!(feed(json!({})).scope, None);
+    }
+
+    /// (C-1233) Without an admin token, a channel only an agent's own bot is in (its direct
+    /// message) is read with that bot's token; one no bot can read keeps the first refusal.
+    #[tokio::test]
+    async fn without_an_admin_token_a_dedicated_bot_reads_its_own_direct_messages() {
+        const DM: &str = "dm000000000000000000000001";
+        const OTHER: &str = "dm000000000000000000000002";
+        let r = rig().await;
+        let refused = ResponseTemplate::new(403).set_body_json(json!({"message": "no"}));
+        for ch in [DM, OTHER] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v4/channels/{ch}")))
+                .and(wiremock::matchers::header("authorization", "Bearer bot"))
+                .respond_with(refused.clone())
+                .mount(&r.mm)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4/channels/{DM}")))
+            .and(wiremock::matchers::header("authorization", "Bearer own-token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": DM, "team_id": "", "type": "D", "name": "x__y"})),
+            )
+            .mount(&r.mm)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4/channels/{OTHER}")))
+            .and(wiremock::matchers::header("authorization", "Bearer own-token"))
+            .respond_with(refused.clone())
+            .mount(&r.mm)
+            .await;
+        let presence: Presence = serde_json::from_value(json!({
+            "id": Uuid::from_u128(7), "integration_id": Uuid::from_u128(1), "mode": "dedicated",
+            "agent": {"id": Uuid::from_u128(8), "handle": "own", "name": "Own"},
+            "platform_user_ref": "own0000000000000000000001a",
+            "handle": "own", "credentials": {"bot_token": "own-token"}, "status": "active"
+        }))
+        .unwrap();
+        r.integ.dynamic.write().unwrap().presences = presence_bots(&[presence]);
+        assert_eq!(r.integ.channel(DM).await.unwrap().kind, "D");
+        let e = r.integ.channel(OTHER).await.unwrap_err();
+        assert_eq!(e.code, aurora_protocol::connector::ErrorCode::Forbidden);
     }
 
     #[test]

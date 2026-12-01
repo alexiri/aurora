@@ -154,6 +154,14 @@ open_vocab! {
         TooLarge = "too_large",
         Unsupported = "unsupported",
         StaleVersion = "stale_version",
+        /// (C-1233) Pasted presence credentials: the account is not a bot account.
+        NotABot = "not_a_bot",
+        /// (C-1233) The account has administrator rights.
+        BotTooPowerful = "bot_too_powerful",
+        /// (C-1233) The account is not in the integration's team.
+        BotNotInTeam = "bot_not_in_team",
+        /// (C-1233) The account is the integration's shared bot.
+        BotInUse = "bot_in_use",
     }
 }
 open_vocab! {
@@ -1377,6 +1385,21 @@ pub struct PresenceDeprovisionOp {
     /// The integration's non-secret setup fields (e.g. a server URL).
     #[serde(default)]
     pub config: Value,
+    /// (C-1233) Whose account it is; absent means `created`. For `pasted` the connector does
+    /// nothing on the platform and the op carries no credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PresenceOrigin>,
+}
+
+/// (C-1233) How a dedicated presence got its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceOrigin {
+    /// Aurora had the connector create it.
+    Created,
+    /// A person pasted the credential of an account that already existed: not Aurora's to
+    /// disable, rename or re-icon.
+    Pasted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1460,6 +1483,25 @@ pub struct CredentialsValidateResult {
     /// (phase 6, C-1185) For a presence token (`credentials: { token }`): the account it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presence: Option<ValidatedPresence>,
+    /// (C-1233) For pasted presence fields (the op names a `presence_id`): the account they
+    /// belong to. Required then; the core refuses a result without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_identity: Option<PresenceIdentity>,
+}
+
+/// (C-1233) The platform account pasted presence fields belong to. Never carries a credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PresenceIdentity {
+    pub platform_user_ref: String,
+    /// The account's username.
+    pub handle: String,
+    /// Whether the platform calls it a bot account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_bot: Option<bool>,
+    /// Where the platform authenticates it (e.g. `saml`, `ldap`, `gitlab`); absent or empty =
+    /// the platform's own accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_service: Option<String>,
 }
 
 /// (C-1185) The platform account a presence token belongs to.
