@@ -397,6 +397,7 @@ async fn the_connector_against_a_real_gitlab_ce() {
             config: json!({"server_url": t.g.base}),
             credentials: json!({"token": t.nm.1}),
             mode: Some("probe".into()),
+            choices_query: Default::default(),
         })
         .await
         .unwrap();

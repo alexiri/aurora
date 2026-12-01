@@ -1152,6 +1152,85 @@ async fn a_probe_names_the_account_and_stores_nothing() {
     );
 }
 
+/// (FIX-321) A probe hands the connector the text to search a field's choices for, and says
+/// which of the answered lists were cut.
+#[tokio::test]
+async fn a_probe_passes_the_search_on_and_says_which_choices_were_cut() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let path = format!("/v1/agents/{agent}/presences:probe");
+    let plain = json!({"integration_id": w.integ, "connection": {"token": CANARY}});
+
+    // Complete choices: no search is sent and nothing says "cut".
+    let mut answer = account(ACCOUNT);
+    answer["data"]["choices"] = json!({"projects": [{"value": "OPS", "label": "Ops"}]});
+    let (reply, ops) = tokio::join!(
+        w.call(&w.owner, Method::POST, &path, Some(plain.clone())),
+        w.play(1, |_| answer.clone())
+    );
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    assert!(ops[0]["payload"].get("choices_query").is_none(), "{ops:?}");
+    assert!(reply.1.get("choices_truncated").is_none(), "{}", reply.1);
+
+    let mut search = plain.clone();
+    search["choices_query"] = json!({"projects": "netw"});
+    answer["data"]["choices_truncated"] = json!({"projects": true});
+    let (reply, ops) = tokio::join!(
+        w.call(&w.owner, Method::POST, &path, Some(search)),
+        w.play(1, |_| answer.clone())
+    );
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    assert_eq!(
+        ops[0]["payload"]["choices_query"],
+        json!({"projects": "netw"})
+    );
+    assert_eq!(ops[0]["payload"]["mode"], "probe");
+    assert_eq!(reply.1["choices_truncated"], json!({"projects": true}));
+
+    // A search that is too long is refused before the platform is asked.
+    let mut long = plain;
+    long["choices_query"] = json!({"projects": "x".repeat(201)});
+    let (s, v) = w.call(&w.owner, Method::POST, &path, Some(long)).await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (400, Some("invalid_request")),
+        "{v}"
+    );
+    assert_eq!(v["error"]["details"]["fields"][0]["path"], "/choices_query");
+}
+
+/// (FIX-321) A full list (5 000 projects with the longest names a Jira connector sends) fits
+/// through the connector's result route and reaches the caller whole; a longer list is cut
+/// there and says so.
+#[tokio::test]
+async fn a_probe_carries_five_thousand_choices_and_never_cuts_quietly() {
+    let w = world().await;
+    let agent = w.agent("rex").await;
+    let path = format!("/v1/agents/{agent}/presences:probe");
+    let body = json!({"integration_id": w.integ, "connection": {"token": CANARY}});
+    for (count, cut) in [(5_000_usize, false), (5_001, true)] {
+        let mut answer = account(ACCOUNT);
+        // 100 characters of two bytes each.
+        let projects: Vec<Value> = (0..count)
+            .map(|n| json!({"value": format!("PROJECT{n:04}"), "label": "é".repeat(100)}))
+            .collect();
+        answer["data"]["choices"] = json!({"projects": projects});
+        let (reply, _) = tokio::join!(
+            w.call(&w.owner, Method::POST, &path, Some(body.clone())),
+            w.play(1, |_| answer.clone())
+        );
+        assert_eq!(reply.0, 200, "{count}");
+        let got = reply.1["choices"]["projects"].as_array().unwrap();
+        assert_eq!(got.len(), 5_000, "{count}");
+        assert_eq!(got[4_999]["value"], "PROJECT4999");
+        assert_eq!(
+            reply.1["choices_truncated"]["projects"].as_bool(),
+            cut.then_some(true),
+            "{count}"
+        );
+    }
+}
+
 // ------------------------------------------------------------------ removal
 
 #[tokio::test]

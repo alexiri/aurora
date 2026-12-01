@@ -27,7 +27,13 @@ export function CheckList({
   status,
   emptyText,
   noMatchText,
+  search,
 }: {
+  /**
+   * The search field is the caller's: `options` are shown as given (already narrowed, e.g. by a server search), so a
+   * list too long to hold whole can be searched. Without it the list narrows its own `options`.
+   */
+  search?: { query: string; onChange: (query: string) => void };
   /** The id of the search field. */
   id: string;
   searchLabel: string;
@@ -40,23 +46,38 @@ export function CheckList({
   emptyText: string;
   noMatchText: string;
 }) {
-  const [query, setQuery] = useState("");
-  const shown = options.filter((o) => matchesFilter(query, o.label, o.value));
+  const [own, setOwn] = useState("");
+  const query = search ? search.query : own;
+  const setQuery = search ? search.onChange : setOwn;
+  const shown = search ? options : options.filter((o) => matchesFilter(query, o.label, o.value));
+  // Nothing to show while searching is "no match", not an empty list.
+  const none = options.length === 0 && query.trim() === "";
   const full = max !== undefined && value.length >= max;
   return (
     <div className="min-w-0 space-y-3">
       <Field id={id} label={searchLabel}>
-        <input id={id} type="search" className={inputClass} autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {/* Enter in a search must not send the form around it. */}
+        <input
+          id={id}
+          type="search"
+          className={inputClass}
+          autoComplete="off"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.preventDefault();
+          }}
+        />
       </Field>
       {status ? (
         <p role="status" className="text-xs text-muted">
           {status}
         </p>
       ) : null}
-      {options.length === 0 ? (
+      {none ? (
         <p className="text-sm text-muted">{emptyText}</p>
       ) : shown.length === 0 ? (
-        <p className="text-sm text-muted">{noMatchText}</p>
+        noMatchText ? <p className="text-sm text-muted">{noMatchText}</p> : null
       ) : (
         <ul className="max-h-60 space-y-1 overflow-y-auto rounded-control border border-line p-2">
           {shown.map((o) => {

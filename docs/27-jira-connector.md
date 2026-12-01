@@ -94,8 +94,31 @@ validation.
 
 Presence setup: `token` (the connection, `13 §5.13`) and **`projects`**: the project keys the agent
 listens in for mentions, at most 50, chosen in the attach dialog from the projects the token can
-browse (`GET /rest/api/2/project`, returned as `choices.projects` by the presence probe, C-1185),
-stored in the presence's `setup` and editable later (`PATCH /v1/presences/{id}`, `can_own`).
+browse (returned as `choices.projects` by the presence probe, C-1185), stored in the presence's
+`setup` and editable later (`PATCH /v1/presences/{id}`, `can_own`). The 50 is the number **listened
+in** (mentions are searched per project list on every poll), not the number offered.
+
+### The projects offered (FIX-321)
+
+- **One call, the whole list.** `GET /rest/api/2/project` with the presence's own token. On 10.3.28 it
+  answers **every** project that account can browse in one reply and does not page: with 600 projects,
+  `startAt` and `maxResults` change nothing; an account kept out of 3 of them got 597; a caller
+  without a token got `[]`. Data Center 10.3.28 has no `/rest/api/2/project/search` (that is Cloud's;
+  here `404 No project could be found with key 'search'.`).
+- **Every key is offered**, sorted by key, up to a safety ceiling of **5 000**
+  (`MAX_PROJECT_CHOICES`). A key that is not letters, digits and `_` is dropped (it would go into
+  JQL). A name is cut at 100 characters so that a full list fits in one operation result.
+- **Never a quiet cut.** Past the ceiling the probe answers the first 5 000 and
+  `choices_truncated: { "projects": true }` (C-710).
+- **Search.** `choices_query: { "projects": "<text>" }` in the probe (C-1185) keeps the projects whose
+  key or name contains the text (any case, surrounding blanks ignored), from the same full list, with
+  the same ceiling and flag. The connector does **not** use `GET /rest/api/2/projects/picker?query=`:
+  on 10.3.28 it answers at most 100 matches (`maxResults=1000` gives 100 of 598) and matches only the
+  start of a word (`Oper` finds "Alpha Network Operations"; `twork` and the middle of a key find
+  nothing).
+- **Not checked:** another Jira version, and the time the list takes with many thousands of projects
+  (600 took 0.25 to 0.6 s, 341 kB). The core waits 10 s for a probe; a slower list answers
+  `connector_unavailable`.
 
 ## The token
 
@@ -492,6 +515,9 @@ names over 40 characters and lifetimes over 365 days are refused, an eternal tok
 9999, the 11th token is refused `403`, and the search's `updated` is to the second. Not checked:
 another version, a Jira below a base path (tested against the fake), `429`/`503` from Jira, and
 tokens with administrator-required expiry.
+
+FIX-321 added the project list (2026-12-01, 600 projects): the probe offered every project the
+agent's account browsed, and a search found one by its key (§The projects offered).
 
 **What the owner's first real use should watch for:** the account row's expiry (a date, not "a
 person renews the token": that appears when the account has more than one token or the list is

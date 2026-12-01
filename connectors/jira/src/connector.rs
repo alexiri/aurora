@@ -20,8 +20,11 @@ use crate::{ops, poll, render};
 /// Below Jira's default comment limit of 32 767 characters.
 pub const MESSAGE_MAX_CHARS: u32 = 30_000;
 pub const MAX_FILE_BYTES: u64 = 10_485_760;
-/// Most projects the attach dialog offers.
-const MAX_CHOICES: usize = 500;
+/// Most projects one probe offers: a safety ceiling, said when it cuts the list.
+pub const MAX_PROJECT_CHOICES: usize = 5_000;
+/// Longest project name a choice carries, so that a full list stays well inside what the core
+/// takes as one operation result.
+const MAX_PROJECT_LABEL: usize = 100;
 const CLOUD: &str = "This is Jira Cloud. Only Jira Data Center is supported for now.";
 
 /// The official Jira glyph (Simple Icons, `plugins/builtin/ICONS.md`).
@@ -230,22 +233,14 @@ impl JiraConnector {
             token_expires_at: expires,
         });
         if op.is_probe() {
-            let mut projects: Vec<ProjectRef> = parse(s.get("/rest/api/2/project").await?)?;
-            projects.retain(|p| crate::integ::is_project_key(&p.key));
-            projects.sort_by(|a, b| a.key.cmp(&b.key));
-            let choices: Vec<ValidateChoice> = projects
-                .into_iter()
-                .take(MAX_CHOICES)
-                .map(|p| ValidateChoice {
-                    label: if p.name.is_empty() {
-                        p.key.clone()
-                    } else {
-                        p.name
-                    },
-                    value: p.key,
-                })
-                .collect();
+            // Every project the token's account can browse: Jira answers them in one reply.
+            let projects: Vec<ProjectRef> = parse(s.get("/rest/api/2/project").await?)?;
+            let search = op.choices_query.get("projects").map(String::as_str);
+            let (choices, truncated) = project_choices(projects, search);
             out["choices"] = json!({"projects": choices});
+            if truncated {
+                out["choices_truncated"] = json!({"projects": true});
+            }
         }
         Ok(out)
     }
@@ -336,6 +331,35 @@ impl JiraConnector {
             tokio::spawn(poll::run(integ.clone(), account));
         }
     }
+}
+
+/// The choices among `projects`, by key: those whose key or name contains `search` (any
+/// case; none or blank matches all), at most [`MAX_PROJECT_CHOICES`]; `true` when more
+/// matched than that.
+fn project_choices(
+    mut projects: Vec<ProjectRef>,
+    search: Option<&str>,
+) -> (Vec<ValidateChoice>, bool) {
+    let needle = search.map_or_else(String::new, |t| t.trim().to_lowercase());
+    projects.retain(|p| {
+        crate::integ::is_project_key(&p.key)
+            && (p.key.to_lowercase().contains(&needle) || p.name.to_lowercase().contains(&needle))
+    });
+    projects.sort_by(|a, b| a.key.cmp(&b.key));
+    let truncated = projects.len() > MAX_PROJECT_CHOICES;
+    let choices = projects
+        .into_iter()
+        .take(MAX_PROJECT_CHOICES)
+        .map(|p| ValidateChoice {
+            label: if p.name.is_empty() {
+                p.key.clone()
+            } else {
+                p.name.chars().take(MAX_PROJECT_LABEL).collect()
+            },
+            value: p.key,
+        })
+        .collect();
+    (choices, truncated)
 }
 
 /// `serverInfo` must name a Data Center (or Server): Cloud differs in sign-in, user ids and

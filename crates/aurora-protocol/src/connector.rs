@@ -1420,6 +1420,11 @@ pub struct CredentialsValidateOp {
     /// return `choices`/`warnings`; absent = the full validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// (FIX-321, probe mode) per field a text to search that field's choices for. Sent when
+    /// the field's choices were cut ([`CredentialsValidateResult::choices_truncated`]); a
+    /// connector that does not search ignores it and answers its usual choices.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_query: BTreeMap<String, String>,
 }
 
 impl CredentialsValidateOp {
@@ -1454,6 +1459,9 @@ pub struct CredentialsValidateResult {
     /// (C-710, probe mode) per field choices.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub choices: BTreeMap<String, Vec<ValidateChoice>>,
+    /// (FIX-321, probe mode) `true` for a field whose `choices` are not all of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_truncated: BTreeMap<String, bool>,
     /// (C-710, probe mode) user-readable notes, never a credential.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,

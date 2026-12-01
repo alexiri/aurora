@@ -211,6 +211,8 @@ for (const scheme of ["light", "dark"] as const) {
       await clean(page, "tracker-attach-account");
       await page.getByRole("button", { name: "Next", exact: true }).click();
       await page.getByRole("checkbox", { name: "Network" }).check();
+      await expect(page.getByTestId("tracker-attach-projects")).toContainText("Showing all 2 projects Daneel's account can browse");
+      await expect(page.getByTestId("tracker-attach-projects")).toContainText("Daneel can listen in up to 50 projects (1 chosen)");
       await clean(page, "tracker-attach-projects");
       await page.getByRole("button", { name: "Next", exact: true }).click();
       await clean(page, "tracker-attach-access");

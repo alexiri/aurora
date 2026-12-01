@@ -21,7 +21,7 @@ import { formFields } from "@/lib/api/connectors";
 import type { components } from "@/lib/api/schema";
 import { attachErrorText, tokenHint, type AttachContext } from "@/lib/channels";
 
-import { ProjectPicker, type Project } from "./project-picker";
+import { ProjectPicker, projectsOf } from "./project-picker";
 import { channelError } from "./shared";
 
 type Step = "account" | "projects" | "access";
@@ -31,8 +31,6 @@ type Source = "token" | "existing";
 /** Whether the platform's setup asks which projects to listen in (a field whose choices come from Check). */
 export const asksProjects = (presence_setup: unknown): boolean =>
   formFields((presence_setup as { dedicated?: unknown } | null)?.dedicated).some((f) => f.name === "projects");
-
-export const projectsOf = (choices: unknown): Project[] => ((choices as { projects?: Project[] } | null)?.projects ?? []);
 
 const scopeWords = (s: string) => (s === "organization" ? "Shared by your organization" : "This workspace");
 
@@ -141,6 +139,9 @@ export function TrackerAttachDialog({
     picked: picked?.account,
   };
   const said = (e: unknown) => attachErrorText(e, context) ?? channelError(e);
+  /** The server's search of a cut project list: the same probe, with the text to search for. */
+  const searchProjects = async (text: string) =>
+    projectsOf(await probePresence(agentId, { integration_id: option.integration_id, connection: input!, choices_query: { projects: text } }));
 
   const next = () => setStep(step === "account" && wantsProjects ? "projects" : "access");
   const back = () => {
@@ -238,7 +239,14 @@ export function TrackerAttachDialog({
               ) : null}
             </div>
           ) : step === "projects" ? (
-            <ProjectPicker agentName={agentName} projects={projectsOf(probe?.choices)} value={projects} onChange={setProjects} />
+            <ProjectPicker
+              agentName={agentName}
+              list={projectsOf(probe)}
+              search={searchProjects}
+              formatError={said}
+              value={projects}
+              onChange={setProjects}
+            />
           ) : (
             <div className="space-y-3" data-testid="tracker-attach-access">
               <p className="text-sm font-medium text-ink">What may {agentName} do with this account?</p>
