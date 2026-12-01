@@ -19,8 +19,17 @@ is not a target (MM-001 findings were identical on 12.0.2).
   `commands`, `history`, `presence_shared`, `presence_dedicated`,
   `email_verified`, `ephemeral` = true; `text_input`, `native_status`,
   `user_tokens` = true (phase 5, P4-UTOK, D-281: per-person personal access tokens for `send_as_me`, `13 §5.11`; read-as-user stays hidden, Q-UTOK-1). Per-integration narrowing at `credentials.validate`:
-  without a system-admin token → no `ephemeral`, no `presence_dedicated`;
+  without a system-admin token → no `ephemeral`, no `presence_provision` (phase 6,
+  P6-BOTTOKEN, C-1233: `presence_dedicated` stays, because an existing account's token
+  can be pasted; a narrowing stored before this, `presence_dedicated: false` without a
+  `presence_provision` key, is read as this one, so no connection has to be saved again);
   when the server hides email addresses from the bot → no `email_verified`.
+- (phase 6, C-1233) `presence_setup: { dedicated: { fields_optional: true, fields: [
+  { name: "bot_token", type: "secret", label: "Bot access token", help } ] } }`.
+  A new capability and a new presence field: after an upgrade an instance administrator
+  **approves the new manifest** (Administration › Connectors shows "New capability:
+  presence_provision." and the new presence field); until then connections behave as
+  before.
   (phase 1, RFE-001) Even when `email_verified` is offered, the core uses it only
   if an org admin enabled `verified_email_autolink` on the integration (default
   off); otherwise the connector's `author.email` only pre-fills the sign-in link
@@ -89,6 +98,27 @@ failure is a probe error; an unset `team` is not.
 register (or update) a team slash command `/aurora` pointing to
 `<connector public URL>/mm/commands` and store its verification token in the
 integration config.
+
+**An existing account's pasted token** (phase 6, P6-BOTTOKEN, C-1233, SEC-185:
+`credentials.validate` naming a `presence_id`). Reads only, with the pasted token alone:
+`GET /api/v4/users/me` (`id`, `username` and `roles` required; `is_bot`, `auth_service`),
+then `GET /api/v4/users/me/teams`. Refused: roles with `system_admin`
+(`account_too_powerful`); the shared bot, `config._shared_bot_ref` (`bot_in_use`); not a
+member of the connection's team, by id or name (`account_not_in_team`). Any failed or
+unreadable lookup refuses. `tenant_ref` as the integration's; the result's
+`presence_identity` says `is_bot` and `auth_service`, and **the core decides** whether a
+regular account may be an agent's (`13 §5.7`).
+
+**Whose token reads** (SEC-185 (1)). Channels and posts are read with the shared bot's
+token, then the admin token. Without an admin token, a dedicated account's token is used
+only for **its own** work: events that arrived on its own WebSocket (its catch-up
+included) and operations it sends. It never reads for another presence's or the shared
+bot's events. `file.fetch`, `history.read` and `space.info` use the shared bot (and, where
+they did before, the admin token) only. So, without an admin token, what only a dedicated
+account can see is not read by those: its direct messages' files and thread history are
+unavailable, and a post of a turn that did not start in a chat thread (a schedule, say)
+into a private channel only that account is in is not sent once the member count the core
+saw has expired.
 
 ## Transport
 
@@ -330,7 +360,7 @@ integration config.
 | `space.info` (phase 6, C-1226) | `GET /api/v4/channels/{id}` (read each time: the kind may have changed), `GET /api/v4/channels/{id}/members/{bot}` for the shared bot and then the dedicated ones, and `…/stats`. `not_found` for a deleted channel, another team's channel, or one none of the integration's bots is in |
 | `history.read` | `GET /api/v4/posts/{root}/thread` or `GET /api/v4/channels/{id}/posts`. (phase 6, P6-PINGS, D-519(e), C-1181; P6-PING-1) `after`: only the thread's posts with `create_at` after that post's (ties broken by id), at most the newest `limit` of them, returned oldest first; an `after` that is gone answers the newest `limit` |
 | `presence.provision` (admin) | `POST /api/v4/bots` (`username = <handle>` or `<handle>-agent` on collision), add to team, `POST /api/v4/users/{id}/tokens`, set image from `avatar_url` |
-| `presence.deprovision` | revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |
+| `presence.deprovision` | (phase 6, C-1233) `origin: pasted`: **no call**. Otherwise: revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |
 | `presence.rename` / `set_icon` | `PUT /api/v4/bots/{id}`, `POST /api/v4/users/{id}/image` |
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `GET /api/v4/users/me` with the person's token only (`user_credential`); the result must be the person's own platform user (the core compares it with their link). `401` → `credential_dead` |
 | `message.post` with `sender.user_token` (phase 5, P4-UTOK, C-857) | `POST /api/v4/posts` with the person's token (`user_credential`), the post ending with the footer below. No other endpoint is called with a person's token: no user, token, team or channel-membership write, no reads in phase 5 |

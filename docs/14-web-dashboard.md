@@ -2141,6 +2141,18 @@ structure for every level". Members don't see Manage, D-508(e).)
     editor above is FIX-022: specified since phase 0, not yet built.)
   - **Channels** — presences (attach dedicated/shared per integration
     capabilities; status; re-attach/detach), space bindings, reach requests.
+    (phase 6, P6-BOTTOKEN, C-1233, D-542) **Identity** offers, by `dedicated_ways`,
+    **Its own bot: create one**, **Its own bot: use an existing bot** (the password field
+    "Bot access token"; for Mattermost the help names the team: "In Mattermost:
+    Integrations › Bot Accounts › Add Bot Account (or an existing bot › Create New Token).
+    Copy the access token, add the bot to <team>, and paste it here. Aurora never shows it
+    again. For a service account, create a personal access token while signed in as it.")
+    and **Shared bot**. The checkbox "This is a service account, not a person's account"
+    appears once an attach was refused with `attestation_required`, and goes when the
+    token or the choice changes. Every refusal is said in words. A presence row of a
+    pasted account reads "Own bot @x · existing bot" or "Own account @x · service
+    account", and has **Replace token…** (owners) beside Re-attach, which for a pasted
+    account asks for the token too; a created bot's reads "Own bot @x" as before.
     (FIX-127, D-195(g), C-713/C-714) One integration is preselected. After attaching, a **Next steps**
     panel offers "Talk to it: DM @bot" (link) and "Add it to a channel: invite @bot, then bind
     here" with an **Add to a channel** picker (`GET /v1/integrations/{id}/spaces?mine=true`: spaces

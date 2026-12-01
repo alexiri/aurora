@@ -4302,6 +4302,49 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   administrator without own access (D-477, D-538), `workspace_mismatch` for a key of another workspace; 404 for a
   caller who cannot see it, another organization's owner or organization key included.
 
+## P6-BOTTOKEN: an agent's own account whose token a person pastes (D-541, D-542)
+
+- C-1233 **An existing account as an agent's own** (a dedicated presence). Rules: `13 §5.7`; Mattermost: `20`.
+  - **Capability `presence_provision`** (bool): the connector can create a dedicated account. A manifest without it
+    means what `presence_dedicated` says. Mattermost declares it and narrows **it** (no longer `presence_dedicated`)
+    at `credentials.validate` without a working admin token. **Stored narrowings:** under a manifest that names
+    `presence_provision`, an integration whose `config._capabilities` has no `presence_provision` key and has
+    `presence_dedicated: false` is read as `presence_provision: false`, `presence_dedicated` as the manifest says (no
+    data change). The connector applies the same reading.
+  - **Manifest:** `presence_setup.dedicated.fields_optional: true` (without the fields, the connector creates the
+    account). It is also in `GET /v1/connectors`. Mattermost's field: `bot_token` (secret, "Bot access token").
+  - **Options:** `PresenceOption.dedicated_ways: ("create"|"paste")[]`: `create` where `presence_provision` is on and
+    the fields are absent or optional; `paste` where fields are named. `modes` has `dedicated` only while it is
+    non-empty.
+  - **`Presence`** gains `origin: "created"|"pasted"` and `account_kind: "bot"|"service_account"` (also in the D-538
+    summary: both say what the bot is, as `mode` does).
+  - **Attach** (`POST /v1/agents/{agent}/presences`, `mode: "dedicated"`; `can_own`): `fields?` and
+    `service_account?: bool`. With `fields`: checked, `origin: pasted`. Without: provisioning, `origin: created`;
+    where it can't, 422 `provision_unavailable`.
+  - **Refusals of a pasted account**, none naming an agent, workspace, organization or person: 422
+    `account_too_powerful` (system administrator); 422 `account_not_in_team` ("Add the account to <team> first.");
+    422 `linked_person_account` (anyone linked it on this integration, of which a tenant has one; or the caller
+    linked it as their own on any integration of the connector); 422
+    `attestation_required` (not a bot and no `service_account: true`); 409 `bot_in_use` (the shared bot, or another
+    presence's account; "This account already answers for another agent."); 422 `credentials_invalid`; 502
+    `connector_error` (a result without `presence_identity`).
+  - **Replace token:** `PUT /v1/presences/{id}/credentials` `{ fields }` → 200 `Presence`. `can_own`; 422
+    `not_pasted` unless a pasted dedicated presence; the same checks, then 422 `different_bot` unless the same
+    `platform_user_ref`; an account that was a bot and no longer is: 422 `attestation_required`. A refusal changes
+    nothing. The old sealed copy is discarded after commit. Audit `channel_presence.replace_token`.
+  - **Re-attach** of a pasted presence takes `fields` under the same rules (same account); it never provisions. A
+    created one takes none where `fields_optional`, and needs `presence_provision` (422 `provision_unavailable`).
+  - **Linking:** while an account backs a dedicated presence on an integration, the sign-in link's confirm and
+    `POST …/user-links` answer 422 `account_belongs_to_agent`, and neither auto-link (verified e-mail, SSO username)
+    links it. Giving the account to an agent and linking it take the same per-account transaction lock.
+  - **Connector contract:** `credentials.validate` for pasted fields names the `presence_id`; its stored op never
+    holds the fields (a sealed copy, opened into `credentials` at claim, as C-1185's token); `config` carries
+    `_shared_bot_ref`. `CredentialsValidateResult.presence_identity?: { platform_user_ref, handle, is_bot?,
+    auth_service? }` is required for it. New op error codes: `account_too_powerful`, `account_not_in_team`,
+    `bot_in_use`. A `credential_dead` answer to such a check disables nothing. `presence.deprovision` gains
+    `origin`; for `pasted` the op carries **no credential** and the connector does nothing on the platform.
+    `presence.rename` and `presence.set_icon` are not queued for a pasted presence.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

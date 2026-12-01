@@ -265,6 +265,8 @@ export function useAttachPresence(agent: string) {
 export function useReattachPresence(agent: string) {
   const qc = useQueryClient();
   return useMutation({
+    // The request can hold a pasted token (C-1233).
+    gcTime: 0,
     mutationFn: ({ id, fields }: { id: string; fields?: Record<string, string> }) =>
       unwrap(
         api.POST("/v1/presences/{id}/reattach", {
@@ -278,6 +280,19 @@ export function useReattachPresence(agent: string) {
         qc.invalidateQueries({ queryKey: channelKeys.presenceOptions(agent) }),
         invalidateChatSummaries(qc),
       ]),
+  });
+}
+
+/** (C-1233) A new token of the account a pasted presence already uses. */
+export function useReplacePresenceToken(agent: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    // With the caller's `reset()` after success, the token leaves the mutation cache at once.
+    gcTime: 0,
+    mutationFn: ({ id, fields }: { id: string; fields: Record<string, string> }) =>
+      unwrap(api.PUT("/v1/presences/{id}/credentials", { params: { path: { id } }, body: { fields } })),
+    onSettled: () =>
+      Promise.all([qc.invalidateQueries({ queryKey: channelKeys.presences(agent) }), invalidateChatSummaries(qc)]),
   });
 }
 

@@ -4,6 +4,7 @@ use super::Retry;
 use super::send::{self, Ctx};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::channels::links;
 use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::domains::connectors::inbox::InboxError;
 use aurora_core::sanitize;
@@ -95,8 +96,17 @@ async fn link_by_verified_email(
     if !member {
         return Ok(None);
     }
-    match user_links::insert(pool, ctx.id(), user_ref, user.id, "verified_email").await {
+    let mut tx = pool.begin().await.retry()?;
+    // (D-542) An agent's account is nobody's to link.
+    if links::backs_an_agent(&mut tx, ctx.id(), user_ref)
+        .await
+        .retry()?
+    {
+        return Ok(None);
+    }
+    match user_links::insert(&mut *tx, ctx.id(), user_ref, user.id, "verified_email").await {
         Ok(link_id) => {
+            tx.commit().await.retry()?;
             queue_lookup(state, ctx, link_id, user_ref).await;
             Ok(Some(Speaker::User(user.id)))
         }
@@ -137,6 +147,12 @@ async fn link_by_sso_username(
         return Ok(None);
     };
     let mut tx = audit::begin(state).await.retry()?;
+    if links::backs_an_agent(&mut tx, ctx.id(), user_ref)
+        .await
+        .retry()?
+    {
+        return Ok(None);
+    }
     let link_id =
         match user_links::insert(&mut *tx, ctx.id(), user_ref, *user, "sso_username").await {
             Ok(id) => id,

@@ -308,6 +308,62 @@ impl PresenceMode {
     }
 }
 
+/// (C-1233) How a presence got its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceOrigin {
+    /// Aurora had it created (and every shared or connection-backed presence).
+    Created,
+    /// It existed, and a person pasted its token.
+    Pasted,
+}
+
+impl PresenceOrigin {
+    pub fn parse(s: &str) -> Self {
+        if s == "pasted" {
+            Self::Pasted
+        } else {
+            Self::Created
+        }
+    }
+}
+
+/// (D-542) What a presence's account is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceAccountKind {
+    /// The platform calls it a bot.
+    Bot,
+    /// A regular account that a person confirmed is a service account.
+    ServiceAccount,
+}
+
+impl PresenceAccountKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bot => "bot",
+            Self::ServiceAccount => "service_account",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        if s == "service_account" {
+            Self::ServiceAccount
+        } else {
+            Self::Bot
+        }
+    }
+}
+
+/// (C-1233) A way to an account of the agent's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DedicatedWay {
+    /// The connector creates one.
+    Create,
+    /// A person pastes the token of one that exists.
+    Paste,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PresenceStatus {
@@ -336,6 +392,10 @@ pub struct Presence {
     pub connector_id: String,
     pub tenant_label: String,
     pub mode: PresenceMode,
+    /// (C-1233) `pasted` while the account is one whose token a person pasted.
+    pub origin: PresenceOrigin,
+    /// (D-542) Meaningful for a pasted account.
+    pub account_kind: PresenceAccountKind,
     pub handle: Option<String>,
     pub status: PresenceStatus,
     pub status_reason: Option<String>,
@@ -379,6 +439,9 @@ pub struct PresenceOption {
     pub scope: ChannelScope,
     /// (C-1182) The modes the caller may attach: a dedicated presence needs `can_own`.
     pub can_attach: Vec<PresenceMode>,
+    /// (C-1233) The ways to an account of the agent's own that the integration offers; empty
+    /// while `modes` has no `dedicated`.
+    pub dedicated_ways: Vec<DedicatedWay>,
     /// (C-1182) The app connection a dedicated presence here is backed by, with the
     /// connections the caller may give; null for any other platform.
     pub connection: Option<PresenceConnectionSpec>,
@@ -398,9 +461,15 @@ pub struct PresenceList {
 pub struct AttachPresenceRequest {
     pub integration_id: Uuid,
     pub mode: PresenceMode,
-    /// Values for the connector's `presence_setup.dedicated.fields` (manual setup).
+    /// Values for the connector's `presence_setup.dedicated.fields`: an existing account's
+    /// token (write-only). Where the connector declares `fields_optional`, without them it
+    /// creates the account (C-1233).
     #[serde(default)]
     pub fields: Option<BTreeMap<String, String>>,
+    /// (D-542) "This is a service account, not a person's account": required to paste the
+    /// token of an account that is not a bot.
+    #[serde(default)]
+    pub service_account: Option<bool>,
     /// (C-1185) The agent's account on a platform whose presence is backed by an app
     /// connection: a pasted token (write-only) or an existing connection.
     #[serde(default)]
@@ -503,6 +572,14 @@ pub struct PresenceConnectionSpec {
 pub enum PresencePoll {
     Normal,
     Slowed,
+}
+
+/// `PUT /v1/presences/{id}/credentials` (C-1233).
+#[derive(Deserialize, ToSchema)]
+pub struct ReplacePresenceCredentialsRequest {
+    /// A new token of the same account, in the connector's
+    /// `presence_setup.dedicated.fields` (write-only).
+    pub fields: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, ToSchema, Default)]

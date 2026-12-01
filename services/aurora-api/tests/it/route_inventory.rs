@@ -302,6 +302,7 @@ const OWN: &[(&str, &[&str])] = &[
     ("/previews/{id}", &["get", "patch", "delete"]),
     ("/previews/{id}/start", &["post"]),
     ("/presences/{id}", &["delete", "patch"]),
+    ("/presences/{id}/credentials", &["put"]),
     ("/presences/{id}/reattach", &["post"]),
     ("/space-bindings/{id}", &["patch", "delete"]),
 ];

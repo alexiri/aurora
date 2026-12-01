@@ -898,6 +898,86 @@ async fn verified_email_auto_links_only_when_verified_everywhere() {
     assert_eq!(lookups().await, 1);
 }
 
+/// (D-542, SEC-185 (1)) Neither auto-link takes an account that backs an agent's presence. The
+/// echo guard already ignores what such an account writes, so the window is an account given to
+/// an agent while a message of it is being processed: both sides take the account's lock.
+#[tokio::test]
+async fn no_auto_link_takes_an_account_that_becomes_a_presence_meanwhile() {
+    for config in [
+        json!({"verified_email_autolink": true}),
+        json!({"sso_username_autolink": true, "identity_provider": "dev"}),
+    ] {
+        let w = world_with(config.clone()).await;
+        let a = w.agent("rex").await;
+        w.presence(w.integ, a, "dedicated", Some("BD1")).await;
+        let b = w.agent("max").await;
+        sqlx::query("UPDATE users SET email_verified_at=now() WHERE id=$1")
+            .bind(w.member)
+            .execute(w.h.pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO user_identities (id, user_id, provider_id, subject, email_at_link, username) VALUES ($1,$2,'dev','s','m@x.io'::citext,'jdoe')")
+            .bind(Uuid::now_v7())
+            .bind(w.member)
+            .execute(w.h.pool())
+            .await
+            .unwrap();
+        let mut p = dm("U5", "hi", "BD1");
+        p["author"]["email"] = json!("member@x.io");
+        p["author"]["email_verified"] = json!(true);
+        p["author"]["handle"] = json!("@jdoe");
+        // The attach holds the account's lock; the message passes the echo guard meanwhile.
+        let mut attach = w.h.pool().begin().await.unwrap();
+        aurora_db::repo::channel_presences::lock_account(&mut attach, w.integ, "U5")
+            .await
+            .unwrap();
+        tokio::join!(w.post(w.integ, "e1", p), async {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while w
+                .count(
+                    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                      AND database = (SELECT oid FROM pg_database
+                                       WHERE datname = current_database())",
+                )
+                .await
+                == 0
+            {
+                assert!(Instant::now() < deadline, "the auto-link took no lock: {config}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            sqlx::query("INSERT INTO channel_presences (id, agent_id, integration_id, mode, status, platform_user_ref, origin, account_kind) VALUES ($1,$2,$3,'dedicated','active','U5','pasted','service_account')")
+                .bind(Uuid::now_v7())
+                .bind(b)
+                .bind(w.integ)
+                .execute(&mut *attach)
+                .await
+                .unwrap();
+            attach.commit().await.unwrap();
+        });
+        assert_eq!(w.count("SELECT count(*) FROM user_links").await, 0, "{config}");
+        assert_eq!(w.count("SELECT count(*) FROM turns").await, 0, "{config}");
+    }
+}
+
+/// (SEC-185 (1)) A regular account behind a presence is this connection's own, as a bot is: what
+/// it writes starts nothing, however the platform describes its author.
+#[tokio::test]
+async fn what_a_service_accounts_presence_writes_is_an_echo() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    let p = w.presence(w.integ, a, "dedicated", Some("U-SVC")).await;
+    sqlx::query("UPDATE channel_presences SET origin='pasted', account_kind='service_account' WHERE id=$1")
+        .bind(p)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    // `dm()` describes the author as a person.
+    w.post(w.integ, "e1", dm("U-SVC", "self talk", "U-SVC")).await;
+    assert_eq!(w.outcome("e1").await["reason"], "echo");
+    assert_eq!(w.count("SELECT count(*) FROM turns").await, 0);
+    assert_eq!(w.count("SELECT count(*) FROM link_requests").await, 0);
+}
+
 #[tokio::test]
 async fn verified_email_never_links_when_the_integration_did_not_opt_in() {
     for config in [json!({}), json!({"verified_email_autolink": false})] {

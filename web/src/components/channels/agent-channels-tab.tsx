@@ -28,6 +28,7 @@ import {
   usePresences,
   useReach,
   useReattachPresence,
+  useReplacePresenceToken,
   useSpaceBindings,
   type Listen,
   type Presence,
@@ -35,12 +36,13 @@ import {
   type PresenceOption,
   type SpaceBinding,
 } from "@/lib/api/channels";
-import { attachErrorText, isTrackerConnector, isTrackerPresence, ownerOnlyText } from "@/lib/channels";
+import { attachErrorText, dedicatedWays, isTrackerConnector, isTrackerPresence, ownerOnlyText, pasteFields, type DedicatedWay } from "@/lib/channels";
 import { useAltitude } from "@/lib/altitude";
-import { answersInText, botText } from "@/lib/chat-presence";
+import { answersInText, botText, ownAccountText } from "@/lib/chat-presence";
 import { ErrorNotice } from "@/components/ui/notice";
+import { ApiError } from "@/lib/api/client";
 import { usePatchAgent } from "@/lib/api/agents";
-import { dedicatedFields, formFields, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
+import { dedicatedFields, fieldsOptional, formFields, useConnectors, type ConnectorInfo } from "@/lib/api/connectors";
 import { useOrg, useWorkspace } from "@/lib/api/queries";
 import { orgRoutes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -150,12 +152,28 @@ function AttachForms({ agentId, orgId, agentName, workspaceName, hideDenied }: {
   );
 }
 
+/** The attach form's "Identity": the two ways to an own bot (C-1233), or the shared one. */
+type Identity = DedicatedWay | "shared";
+
+const IDENTITY_LABEL: Record<Identity, string> = {
+  create: "Its own bot: create one",
+  paste: "Its own bot: use an existing bot",
+  shared: "Shared bot",
+};
+
 function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: { agentId: string; usable: PresenceOption[]; agentName: string; workspaceName: string; hideDenied: boolean }) {
   const attach = useAttachPresence(agentId);
   const [pickedIntegration, setIntegrationId] = useState("");
-  const [pickedMode, setMode] = useState<PresenceMode | "">("");
+  const [pickedIdentity, setIdentity] = useState<Identity | "">("");
   const [values, setValues] = useState<FieldValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // (D-542) Asked once the server said the token's account is not a bot; the answer is about that token only.
+  const [askService, setAskService] = useState(false);
+  const [service, setService] = useState(false);
+  const forgetService = () => {
+    setAskService(false);
+    setService(false);
+  };
 
   // One integration → preselected; a shared bot is the only mode with no fields, so it is preselected too.
   const integrationId = pickedIntegration || (usable.length === 1 ? usable[0]!.integration_id : "");
@@ -167,9 +185,18 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
   // (FIX-314) With `hideDenied` the choice isn't offered at all; the reason stays.
   const shownModes = hideDenied ? modes.filter(allowed) : modes;
   const platform = integration?.connector_name ?? "";
-  const mode: PresenceMode | "" = pickedMode || (modes.length === 1 && modes[0] === "shared" ? "shared" : "");
-  const dedicated = integration ? formFields((integration.presence_setup as { dedicated?: unknown }).dedicated) : [];
-  const fields = mode === "dedicated" ? dedicated : [];
+  const identity: Identity | "" = pickedIdentity || (modes.length === 1 && modes[0] === "shared" ? "shared" : "");
+  const mode: PresenceMode | "" = identity === "" || identity === "shared" ? identity : "dedicated";
+  const dedicated = integration
+    ? pasteFields(formFields((integration.presence_setup as { dedicated?: unknown }).dedicated), integration.connector_id, integration.tenant_label)
+    : [];
+  const identities: Identity[] = integration
+    ? [
+        ...(shownModes.includes("dedicated") ? dedicatedWays(integration, dedicated.length > 0) : []),
+        ...(shownModes.includes("shared") ? (["shared"] as const) : []),
+      ]
+    : [];
+  const fields = identity === "paste" ? dedicated : [];
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -180,12 +207,21 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
     const sent: Record<string, string> = {};
     for (const f of visibleFields(fields, values)) if (values[f.name]) sent[f.name] = values[f.name];
     attach.mutate(
-      { integration_id: integration.integration_id, mode, ...(fields.length ? { fields: sent } : {}) },
       {
+        integration_id: integration.integration_id,
+        mode,
+        ...(fields.length ? { fields: sent } : {}),
+        ...(identity === "paste" && askService && service ? { service_account: true } : {}),
+      },
+      {
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "attestation_required") setAskService(true);
+        },
         onSuccess: () => {
           setIntegrationId("");
-          setMode("");
+          setIdentity("");
           setValues({});
+          forgetService();
           // The request held the bot's credentials: drop it.
           attach.reset();
         },
@@ -208,8 +244,9 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
           value={integrationId}
           onChange={(e) => {
             setIntegrationId(e.target.value);
-            setMode("");
+            setIdentity("");
             setValues({});
+            forgetService();
           }}
         >
           <option value="">Select…</option>
@@ -231,19 +268,19 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
             <select
               id="att-mode"
               className={inputClass}
-              value={mode}
+              value={identity}
               onChange={(e) => {
-                setMode(e.target.value as PresenceMode);
+                setIdentity(e.target.value as Identity);
                 setValues(defaultValues(dedicated));
+                forgetService();
               }}
             >
               <option value="">Select…</option>
-              {shownModes.includes("dedicated") ? (
-                <option value="dedicated" disabled={!allowed("dedicated")}>
-                  Dedicated bot for this agent
+              {identities.map((i) => (
+                <option key={i} value={i} disabled={i !== "shared" && !allowed("dedicated")}>
+                  {IDENTITY_LABEL[i]}
                 </option>
-              ) : null}
-              {shownModes.includes("shared") ? <option value="shared">Shared bot</option> : null}
+              ))}
             </select>
             {ownerOnly ? <p className="text-sm text-ink-2">{ownerOnlyText(workspaceName, agentName, platform)}</p> : null}
           </div>
@@ -254,7 +291,18 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
           fields={fields}
           values={values}
           errors={errors}
-          onChange={(n, v) => setValues((p) => ({ ...p, [n]: v }))}
+          onChange={(n, v) => {
+            setValues((p) => ({ ...p, [n]: v }));
+            forgetService();
+          }}
+        />
+      ) : null}
+      {askService && identity === "paste" ? (
+        <CheckboxField
+          id="att-service-account"
+          label="This is a service account, not a person's account"
+          checked={service}
+          onChange={setService}
         />
       ) : null}
       <ErrorNotice
@@ -297,18 +345,40 @@ function PresenceRow({
   const ownerOnly = p.mode === "dedicated" && !canOwn;
   const reattach = useReattachPresence(agentId);
   const detach = useDetachPresence(agentId);
-  const fields = connector && p.mode === "dedicated" ? dedicatedFields(connector) : [];
-  const [open, setOpen] = useState(false);
+  const replace = useReplacePresenceToken(agentId);
+  // (C-1233) An account somebody pasted: its token can be replaced. A server that doesn't say: not one.
+  const pasted = p.mode === "dedicated" && p.origin === "pasted";
+  const tokenFields = connector && p.mode === "dedicated" ? pasteFields(dedicatedFields(connector), p.connector_id, p.tenant_label) : [];
+  // Re-attaching a bot Aurora creates takes no fields, where the platform can do without them.
+  const reattachFields = pasted || !(connector && fieldsOptional(connector)) ? tokenFields : [];
+  const [open, setOpen] = useState<"reattach" | "replace" | null>(null);
   const [detaching, setDetaching] = useState(false);
   const [values, setValues] = useState<FieldValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const fields = open === "replace" ? tokenFields : open === "reattach" ? reattachFields : [];
+  function show(which: "reattach" | "replace") {
+    setOpen((v) => (v === which ? null : which));
+    setValues({});
+    setErrors({});
+    reattach.reset();
+    replace.reset();
+  }
+  function done() {
+    setOpen(null);
+    // The form and the request held the token: drop both.
+    setValues({});
+    reattach.reset();
+    replace.reset();
+  }
   return (
     <li className="space-y-3 p-3 sm:px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium text-ink">{connector?.display_name ?? p.connector_id}</span>
         <span className="min-w-0 break-all text-sm text-ink-2">{p.tenant_label}</span>
         {/* A tracker's "bot" is an account. The connector says so: an administrator without own access gets a presence with no connection. */}
-        <span className="min-w-0 break-all text-sm text-ink-2">{botText(p.mode, p.handle, isTrackerConnector(connector))}</span>
+        <span className="min-w-0 break-all text-sm text-ink-2">
+          {pasted ? ownAccountText(p) : botText(p.mode, p.handle, isTrackerConnector(connector))}
+        </span>
         {paused ? null : <StatusChip status={p.status} />}
       </div>
       {paused ? <PausedPresence orgId={orgId} label={p.tenant_label} /> : null}
@@ -324,9 +394,14 @@ function PresenceRow({
               variant="outline"
               size="sm"
               disabled={reattach.isPending || ownerOnly}
-              onClick={() => (fields.length ? setOpen((v) => !v) : reattach.mutate({ id: p.id }))}
+              onClick={() => (reattachFields.length ? show("reattach") : reattach.mutate({ id: p.id }))}
             >
               Re-attach
+            </Button>
+          )}
+          {!pasted || !tokenFields.length || paused || (hideDenied && ownerOnly) ? null : (
+            <Button variant="outline" size="sm" disabled={replace.isPending || ownerOnly} onClick={() => show("replace")}>
+              Replace token…
             </Button>
           )}
           <Button variant="outline" size="sm" disabled={detach.isPending} onClick={() => setDetaching(true)}>
@@ -355,7 +430,7 @@ function PresenceRow({
             if (Object.keys(errs).length) return;
             const sent: Record<string, string> = {};
             for (const f of visibleFields(fields, values)) if (values[f.name]) sent[f.name] = values[f.name];
-            reattach.mutate({ id: p.id, fields: sent }, { onSuccess: () => setOpen(false) });
+            (open === "replace" ? replace : reattach).mutate({ id: p.id, fields: sent }, { onSuccess: done });
           }}
         >
           <DynamicForm
@@ -364,13 +439,13 @@ function PresenceRow({
             errors={errors}
             onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))}
           />
-          <Button type="submit" size="sm" disabled={reattach.isPending}>
-            Re-attach with these values
+          <Button type="submit" size="sm" disabled={reattach.isPending || replace.isPending}>
+            {open === "replace" ? "Replace token" : "Re-attach with these values"}
           </Button>
         </form>
       ) : null}
       <ErrorNotice
-        error={reattach.error ?? detach.error}
+        error={replace.error ?? reattach.error ?? detach.error}
         format={(e) => attachErrorText(e, { agent: agentName, workspace: workspaceName, platform, host: p.tenant_label }) ?? channelError(e)}
       />
     </li>

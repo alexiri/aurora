@@ -191,7 +191,7 @@ describe("a bring-your-own agent's Connect page", () => {
     // Attaching: the shared bot only. The agent's own bot or account is not offered at all.
     const identity = await within(group).findByRole("combobox", { name: "Identity" });
     expect(within(identity).getByRole("option", { name: "Shared bot" })).toBeInTheDocument();
-    expect(within(group).queryByRole("option", { name: "Dedicated bot for this agent" })).toBeNull();
+    expect(within(group).queryByRole("option", { name: /^Its own bot/ })).toBeNull();
     expect(within(group).queryByRole("button", { name: "Connect Scout's Jira account" })).toBeNull();
   });
 
@@ -202,7 +202,7 @@ describe("a bring-your-own agent's Connect page", () => {
       true,
     );
     const group = await chatsGroup();
-    expect(await within(group).findByRole("option", { name: "Dedicated bot for this agent" })).toBeEnabled();
+    expect(await within(group).findByRole("option", { name: "Its own bot: create one" })).toBeEnabled();
     const list = within(group).getByRole("list", { name: "Presence list" });
     expect(await within(list).findByRole("button", { name: "Re-attach" })).toBeEnabled();
     expect(within(list).getByRole("button", { name: "Detach" })).toBeEnabled();

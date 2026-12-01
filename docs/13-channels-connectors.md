@@ -302,9 +302,9 @@ code `reserved_event_id`.
 | `spaces.list` / `space.members` | `{ query?, limit }` / `{ space_ref }` → lists |
 | `history.read` | `{ space_ref, thread_ref?, limit ≤ 50, before?, after? }` → `{ messages: [{ message_ref, author, text, at }] }`. (phase 6, P6-PINGS, C-1181) `after` (a `message_ref` of the same thread): only messages after that one, oldest first; a connector of an `open_spaces` platform returns the item's description as the thread's **first** message (its `message_ref` is the item's ref) when `after` is absent, and never when it is present; an `after` the connector cannot find answers as if absent minus the description (the newest `limit`). Every connector that declares `history` supports `after` (D-519(e); Mattermost: the thread's posts created after that post, `20 §Operations`) |
 | `presence.provision` | `{ agent: { handle, name, avatar_url } }` → `{ platform_user_ref, handle, credentials }` |
-| `presence.deprovision` / `presence.rename` / `presence.set_icon` | `{ presence_id, … }` |
+| `presence.deprovision` / `presence.rename` / `presence.set_icon` | `{ presence_id, … }`. (phase 6, C-1233) `presence.deprovision` carries `origin: "created"\|"pasted"`: for `pasted` the op has no credential and the connector does nothing on the platform; rename and icon changes are not queued for a pasted account |
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `{ config, user_credential_ref }` (a per-op sealed copy of a person's token, §5.11; opened at claim and delivered as `user_credential`) → `{ platform_user_ref, handle }`; a platform `401` answers `credential_dead` |
-| `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities? }` — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
+| `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities?, presence_identity? }`. (phase 6, C-1233) An op naming a `presence_id` checks that presence's **pasted** fields: the stored op never holds them (a sealed copy, opened into `credentials` at claim), `config._shared_bot_ref` names the shared bot, the answer must carry `presence_identity: { platform_user_ref, handle, is_bot?, auth_service? }`, refusals use the codes `account_too_powerful`, `account_not_in_team` and `bot_in_use`, and a `credential_dead` disables nothing. — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
 | `space.members` listing for binding | (FIX-127) also used by `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces?mine=true` (§5.3) to check the caller's linked account is a member |
 | `space.info` (phase 6, P6-CHANLIST, C-1226) | `{ space_ref }` → `{ space: Space }` (`ref`, `kind`, `label`, `member_count`); correlated. Every connector of a platform without `open_spaces` implements it; `unsupported` or a failure leaves the count unknown (§5.15: closed). `spaces.list` items also carry `member_count` where the platform reports it |
 
@@ -852,6 +852,23 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
   `presence.provision` op; result stores bot identity and credentials →
   `active`. Platforms without provisioning use `presence_setup` fields (manual
   token paste) validated by `credentials.validate`.
+  (phase 6, P6-BOTTOKEN, D-541, D-542, C-1233, SEC-185) **Two ways to an own account.**
+  *Create* needs `presence_provision` (absent from a manifest: what `presence_dedicated`
+  says) and takes no fields; *paste* takes `presence_setup.dedicated.fields`, which
+  `fields_optional: true` makes optional beside creating. A pasted account has `origin:
+  pasted`. The connector's check (`credentials.validate` naming the `presence_id`) must
+  answer `presence_identity`; the core then requires, under a per-account lock: the
+  integration's tenant; not the shared bot and no other presence's account; **no
+  person's account** (nobody linked it on this integration, of which a tenant has one,
+  and the person pasting it linked it nowhere on the connector); and **a bot, or
+  `service_account: true`** from the person (what the
+  connector does not call a bot is a regular account). `account_kind` records which.
+  **While an account backs a dedicated presence nobody can link it** (sign-in link,
+  administrator link, both auto-links). Its own posts are the platform's echo, as any
+  presence's. Aurora does not own a pasted account: no rename or icon change, and its
+  deprovision carries no credential and does nothing on the platform. Its token is
+  replaced (`PUT /v1/presences/{id}/credentials`) or re-attached only with a token of
+  the same account.
   (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **The rule: an attach that widens
   who can give the agent work needs `can_own`** of the agent's workspace (own right,
   FIX-234); one that does not stays `can_use`. Applied the same way on every

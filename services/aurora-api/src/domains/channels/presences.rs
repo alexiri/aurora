@@ -6,11 +6,11 @@ use super::deprovision;
 use super::dto::*;
 use super::integrations::discard;
 use super::presence_connection::{self as backed, Platform};
-use super::{capability_enabled, map_correlated, not_served};
+use super::{capability_enabled, map_correlated, not_served, provision_enabled};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
 use crate::domains::connect::fields;
-use crate::domains::connectors::ops::{self, CORRELATED_WAIT, NewOp};
+use crate::domains::connectors::ops::{self, CORRELATED_WAIT, CorrelatedError, NewOp};
 use crate::domains::connectors::presence_seal_ctx;
 use crate::domains::conversations::service::load_agent;
 use crate::http::auth::{Caller, require_own};
@@ -20,12 +20,18 @@ use aurora_db::repo::channel_ops;
 use aurora_db::repo::channel_presences::{self as repo, NewPresence, PresenceRow};
 use aurora_db::repo::{agents, connectors, memory};
 use aurora_db::{DbError, conflict_code};
-use aurora_protocol::connector::{CredentialsValidateResult, PresenceProvisionResult};
+use aurora_protocol::connector::{
+    CredentialsValidateResult, PresenceIdentity, PresenceProvisionResult,
+};
 use aurora_registry::manifest::FormField;
+use aurora_secrets::ValueSource;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+/// `channel_presences.origin` of an account whose token a person pasted (C-1233).
+const PASTED: &str = "pasted";
 
 pub(super) const AGENT_INTEGRATION_CONSTRAINT: &str =
     "channel_presences_agent_id_integration_id_key";
@@ -97,6 +103,8 @@ pub fn view(r: &PresenceRow) -> Presence {
         connector_id: r.connector_id.clone(),
         tenant_label: r.tenant_label.clone(),
         mode: PresenceMode::parse(&r.mode),
+        origin: PresenceOrigin::parse(&r.origin),
+        account_kind: PresenceAccountKind::parse(&r.account_kind),
         handle: r.handle.clone(),
         status: PresenceStatus::parse(&r.status),
         status_reason: r.status_reason.clone(),
@@ -139,7 +147,8 @@ pub async fn on_agent_renamed(s: &AppState, agent: Uuid, name: &str) -> Result<(
         return Ok(());
     }
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-    for t in targets {
+    // (C-1233, SEC-185) A pasted account's profile is not Aurora's to change.
+    for t in targets.into_iter().filter(|t| t.origin != PASTED) {
         ops::enqueue(
             &mut tx,
             NewOp {
@@ -169,7 +178,7 @@ pub async fn on_avatar_changed(
         return Ok(());
     }
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-    for t in targets {
+    for t in targets.into_iter().filter(|t| t.origin != PASTED) {
         ops::enqueue(
             &mut tx,
             NewOp {
@@ -211,7 +220,7 @@ fn offered_modes(
     if !connector_active {
         return out;
     }
-    if capability_enabled(manifest, &integ.config, "presence_dedicated") {
+    if !dedicated_ways(manifest, &integ.config).is_empty() {
         out.push(PresenceMode::Dedicated);
     }
     // (C-1182) A space of an open-spaces platform is not a room someone invites a bot into:
@@ -223,6 +232,37 @@ fn offered_modes(
         out.push(PresenceMode::Shared);
     }
     out
+}
+
+/// (C-1233) The ways to an account of the agent's own that an integration offers: creating one,
+/// where the connector can for it and needs no fields to; pasting one's token, where the manifest
+/// names fields for it.
+fn dedicated_ways(manifest: Option<&Value>, config: &Value) -> Vec<DedicatedWay> {
+    let mut ways = Vec::new();
+    if !capability_enabled(manifest, config, "presence_dedicated") {
+        return ways;
+    }
+    let paste = !manual_fields(manifest).is_empty();
+    if (!paste || fields_optional(manifest)) && provision_enabled(manifest, config) {
+        ways.push(DedicatedWay::Create);
+    }
+    if paste {
+        ways.push(DedicatedWay::Paste);
+    }
+    ways
+}
+
+/// `presence_setup.dedicated.fields_optional`: without fields the connector creates the account.
+fn fields_optional(manifest: Option<&Value>) -> bool {
+    manifest.and_then(|m| m.pointer("/presence_setup/dedicated/fields_optional"))
+        == Some(&Value::Bool(true))
+}
+
+fn provision_unavailable() -> ApiError {
+    ApiError::unprocessable(
+        "provision_unavailable",
+        "This connection can't create bots; paste an existing bot's token instead.",
+    )
 }
 
 /// Integrations an agent can attach to (C-39, `can_use`): metadata only, never config or
@@ -278,8 +318,14 @@ pub async fn options(
                 }
                 _ => None,
             };
+            let ways = if modes.contains(&PresenceMode::Dedicated) {
+                dedicated_ways(manifest, &integ.config)
+            } else {
+                Vec::new()
+            };
             out.push(PresenceOption {
                 can_attach,
+                dedicated_ways: ways,
                 connection,
                 integration_id: integ.id,
                 connector_id: integ.connector_id.clone(),
@@ -424,6 +470,8 @@ pub async fn attach(
         ));
     }
     let id = Uuid::now_v7();
+    // (C-1233) The kind of a pasted account, once it is the presence's.
+    let mut pasted_account = None;
     match req.mode {
         PresenceMode::Shared => {
             if integ.shared_bot.is_none() {
@@ -438,13 +486,16 @@ pub async fn attach(
         }
         PresenceMode::Dedicated => {
             let fields_def = manual_fields(manifest);
+            let given = req.fields.as_ref().is_some_and(|f| !f.is_empty());
             let parsed = if fields_def.is_empty() {
-                if req.fields.as_ref().is_some_and(|f| !f.is_empty()) {
+                if given {
                     return Err(unprocessable_field(
                         "/fields",
                         "this connector takes no setup fields",
                     ));
                 }
+                None
+            } else if !given && fields_optional(manifest) {
                 None
             } else {
                 Some(fields::parse(
@@ -452,6 +503,9 @@ pub async fn attach(
                     &req.fields.clone().unwrap_or_default(),
                 )?)
             };
+            if parsed.is_none() && !provision_enabled(manifest, &integ.config) {
+                return Err(provision_unavailable());
+            }
             let mut tx = s.pool.begin().await.map_err(DbError::from)?;
             repo::insert(
                 &mut *tx,
@@ -467,6 +521,10 @@ pub async fn attach(
             )
             .await
             .map_err(map_insert)?;
+            if parsed.is_some() {
+                // From the start: nothing may ever take a pasted account for a created one.
+                repo::set_pasted(&mut *tx, id, PresenceAccountKind::Bot.as_str()).await?;
+            }
             if parsed.is_none() {
                 enqueue_provision(
                     &mut tx,
@@ -480,25 +538,34 @@ pub async fn attach(
             }
             memory::bump_agent_sync(&mut tx, agent_id).await?;
             tx.commit().await.map_err(DbError::from)?;
-            if let Some(p) = parsed
-                && let Err(e) = validate_manual(s, &integ, id, agent.org_id, &p.credentials).await
-            {
-                // Like C-33: the half-created presence does not stay behind.
-                if let Err(d) = delete_row(s, id, agent_id).await {
-                    tracing::error!(error = %d, "failed presence not removed");
+            if let Some(p) = parsed {
+                let pasted = Pasted {
+                    integ: &integ,
+                    presence: id,
+                    agent_org: agent.org_id,
+                    by: c.user_id,
+                    attested: req.service_account == Some(true),
+                    same_account: None,
+                };
+                match validate_manual(s, &pasted, &p.credentials).await {
+                    Ok(kind) => pasted_account = Some(kind),
+                    Err(e) => {
+                        // Like C-33: the half-created presence does not stay behind.
+                        if let Err(d) = delete_row(s, id, agent_id).await {
+                            tracing::error!(error = %d, "failed presence not removed");
+                        }
+                        return Err(e);
+                    }
                 }
-                return Err(e);
             }
         }
     }
-    audit_presence(
-        s,
-        c,
-        &agent,
-        "channel_presence.attach",
-        id,
-        json!({"integration_id": integ.id, "mode": req.mode.as_str()}),
-    );
+    let mut metadata = json!({"integration_id": integ.id, "mode": req.mode.as_str()});
+    if let Some(kind) = pasted_account {
+        metadata["origin"] = json!(PASTED);
+        metadata["account_kind"] = json!(kind.as_str());
+    }
+    audit_presence(s, c, &agent, "channel_presence.attach", id, metadata);
     let row = repo::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::internal("Presence vanished."))?;
@@ -690,89 +757,312 @@ async fn enqueue_provision(
     Ok(())
 }
 
-/// Manual presence setup: the pasted fields go through a correlated `credentials.validate`
-/// (op carries `presence_id`); success stores the sealed credentials and activates.
-async fn validate_manual(
-    s: &AppState,
-    integ: &integ_repo::IntegrationRow,
+/// A pasted account being checked, and what it must be.
+struct Pasted<'a> {
+    integ: &'a integ_repo::IntegrationRow,
     presence: Uuid,
     agent_org: Uuid,
-    credentials: &serde_json::Map<String, Value>,
-) -> Result<(), ApiError> {
-    let credentials = Value::Object(credentials.clone());
-    let out = ops::call_correlated(
+    /// Who pasted it.
+    by: Uuid,
+    /// The person said it is a service account (a presence's own, again: it was attached so).
+    attested: bool,
+    /// The presence's own account, when only a new token of it will do.
+    same_account: Option<&'a str>,
+}
+
+/// (C-1233) The longest platform user reference taken from a connector.
+const ACCOUNT_REF_MAX: usize = 512;
+
+/// (D-541(b), D-542) **Which kind of account may be an agent's own: the one place the core
+/// decides it.** An account the connector calls a bot; any other only when the person said it is
+/// a service account. What the connector does not say counts as "not a bot". (That a person's
+/// linked account is never taken is checked apart, whatever the kind.)
+fn account_kind(
+    account: &PresenceIdentity,
+    attested: bool,
+) -> Result<PresenceAccountKind, ApiError> {
+    match account.is_bot {
+        Some(true) => Ok(PresenceAccountKind::Bot),
+        _ if attested => Ok(PresenceAccountKind::ServiceAccount),
+        _ => Err(ApiError::unprocessable(
+            "attestation_required",
+            "This isn't a bot account. Confirm that it is a service account, not a person's \
+             account.",
+        )),
+    }
+}
+
+/// (SEC-185 (4)) It never says who uses the account.
+fn account_in_use() -> ApiError {
+    ApiError::conflict("bot_in_use", "This account already answers for another agent.")
+}
+
+/// What the connector's refusal of a pasted account means, in the core's own words.
+fn paste_refusal(e: CorrelatedError, integ: &integ_repo::IntegrationRow) -> ApiError {
+    let CorrelatedError::Failed { code, .. } = &e else {
+        return map_correlated(e);
+    };
+    match code.as_str() {
+        "account_too_powerful" => ApiError::unprocessable(
+            "account_too_powerful",
+            "This account is a system administrator. Use an account without that role.",
+        ),
+        "account_not_in_team" => {
+            // The label is "<team> on <host>" where the platform has teams.
+            let team = integ
+                .tenant_label
+                .rsplit_once(" on ")
+                .map_or(integ.tenant_label.as_str(), |(team, _)| team);
+            ApiError::unprocessable(
+                "account_not_in_team",
+                format!("Add the account to {} first.", sanitize::label(team)),
+            )
+        }
+        "bot_in_use" => account_in_use(),
+        _ => map_correlated(e),
+    }
+}
+
+/// The connector's check of pasted fields: a correlated `credentials.validate` naming the
+/// presence. The stored op never holds the fields: a sealed copy rides it, which the claim opens
+/// into the payload the connector receives (SEC-185 (3)).
+async fn check_pasted(
+    s: &AppState,
+    p: &Pasted<'_>,
+    credentials: &[u8],
+) -> Result<CredentialsValidateResult, ApiError> {
+    let op = Uuid::now_v7();
+    let ctx = backed::token_copy_ctx(op, p.agent_org);
+    let sealed = s
+        .vault
+        .seal(&ctx, Secret::from(credentials.to_vec()))
+        .await
+        .map_err(crate::domains::secrets::service::secret_err)?;
+    let mut config = p.integ.config.clone();
+    if let (Some(config), Some(bot)) = (config.as_object_mut(), shared_bot_ref(p.integ)) {
+        config.insert("_shared_bot_ref".to_owned(), json!(bot));
+    }
+    let mut payload = json!({"config": config, "credentials": {}});
+    payload[backed::FIELDS_REF] = json!(sealed.to_column());
+    payload[backed::TOKEN_ORG] = json!(p.agent_org);
+    let out = ops::call_correlated_with_id(
         s,
+        op,
         NewOp {
             kind: "credentials.validate".to_owned(),
-            connector_id: Some(integ.connector_id.clone()),
+            connector_id: Some(p.integ.connector_id.clone()),
             integration_id: None,
-            presence_id: Some(presence),
-            payload: json!({"config": integ.config, "credentials": credentials}),
+            presence_id: Some(p.presence),
+            payload,
             dedupe_key: None,
         },
         CORRELATED_WAIT,
     )
     .await;
-    if let Err(e) = channel_ops::scrub_validate_payloads(&s.pool, &integ.connector_id).await {
+    if let Err(e) = s.vault.discard(&ctx, &sealed, ValueSource::Managed).await {
+        tracing::warn!(error = %e, "pasted credentials copy not discarded");
+    }
+    if let Err(e) = channel_ops::scrub_validate_payloads(&s.pool, &p.integ.connector_id).await {
         tracing::warn!(error = %e, "validate payload not scrubbed");
     }
-    let res: CredentialsValidateResult = serde_json::from_value(out.map_err(map_correlated)?)
-        .map_err(|_| {
-            ApiError::bad_gateway(
-                "connector_error",
-                "The connector returned an invalid validation result.",
-            )
-        })?;
-    if res.tenant_ref != integ.tenant_ref {
+    serde_json::from_value(out.map_err(|e| paste_refusal(e, p.integ))?).map_err(|_| {
+        ApiError::bad_gateway(
+            "connector_error",
+            "The connector returned an invalid validation result.",
+        )
+    })
+}
+
+fn shared_bot_ref(integ: &integ_repo::IntegrationRow) -> Option<&str> {
+    integ
+        .shared_bot
+        .as_ref()
+        .and_then(|b| b.get("platform_user_ref"))
+        .and_then(Value::as_str)
+}
+
+/// Manual presence setup (C-1233): the pasted fields are checked by the connector, then the
+/// core's own rules; success stores them sealed under the agent's organization and activates.
+/// Any refusal leaves the presence as it was.
+async fn validate_manual(
+    s: &AppState,
+    p: &Pasted<'_>,
+    credentials: &serde_json::Map<String, Value>,
+) -> Result<PresenceAccountKind, ApiError> {
+    let bytes = serde_json::to_vec(credentials).map_err(|e| ApiError::internal(e.to_string()))?;
+    let res = check_pasted(s, p, &bytes).await?;
+    if res.tenant_ref != p.integ.tenant_ref {
         return Err(ApiError::unprocessable(
             "credentials_invalid",
             "These credentials belong to a different workspace.",
         ));
     }
-    let bytes = serde_json::to_vec(&credentials).map_err(|e| ApiError::internal(e.to_string()))?;
+    // A result that does not say whose the credentials are is no check.
+    let account = res
+        .presence_identity
+        .filter(|a| {
+            !a.platform_user_ref.is_empty() && a.platform_user_ref.len() <= ACCOUNT_REF_MAX
+        })
+        .ok_or_else(|| {
+            ApiError::bad_gateway(
+                "connector_error",
+                "The connector returned an invalid validation result.",
+            )
+        })?;
+    if p.same_account
+        .is_some_and(|same| same != account.platform_user_ref)
+    {
+        return Err(ApiError::unprocessable(
+            "different_bot",
+            "That token belongs to a different account. Paste a token of the account this agent \
+             already uses.",
+        ));
+    }
+    if shared_bot_ref(p.integ) == Some(account.platform_user_ref.as_str()) {
+        return Err(account_in_use());
+    }
+    let ctx = presence_seal_ctx(p.presence, p.agent_org);
     let sealed = s
         .vault
-        .seal(&presence_seal_ctx(presence, agent_org), Secret::from(bytes))
+        .seal(&ctx, Secret::from(bytes))
         .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let bot = res.shared_bot.as_ref();
-    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-    let done = repo::activate(
-        &mut *tx,
-        presence,
-        bot.map(|b| b.platform_user_ref.as_str()),
-        bot.map(|b| b.handle.as_str()),
-        &sealed.to_column(),
-    )
-    .await;
-    match done {
-        Ok(true) => {
-            if let Some(p) = repo::get(&mut *tx, presence).await? {
-                memory::bump_agent_sync(&mut tx, p.agent_id).await?;
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .to_column();
+    match activate_pasted(s, p, &account, &sealed).await {
+        Ok((kind, replaced)) => {
+            if let Some(old) = replaced {
+                discard(s, &ctx, &old).await;
             }
-            tx.commit().await.map_err(DbError::from)?;
-            Ok(())
-        }
-        Ok(false) => {
-            discard(
-                s,
-                &presence_seal_ctx(presence, agent_org),
-                &sealed.to_column(),
-            )
-            .await;
-            Err(ApiError::not_found("Presence not found."))
+            Ok(kind)
         }
         Err(e) => {
-            drop(tx);
-            discard(
-                s,
-                &presence_seal_ctx(presence, agent_org),
-                &sealed.to_column(),
-            )
-            .await;
-            Err(map_insert(e))
+            discard(s, &ctx, &sealed).await;
+            Err(e)
         }
     }
+}
+
+/// One transaction, under the account's lock: nobody's linked account, a kind that may be an
+/// agent's, and no other presence's. Returns the kind and the copy this one replaced.
+async fn activate_pasted(
+    s: &AppState,
+    p: &Pasted<'_>,
+    account: &PresenceIdentity,
+    sealed: &str,
+) -> Result<(PresenceAccountKind, Option<String>), ApiError> {
+    let reference = account.platform_user_ref.as_str();
+    let mut tx = s.pool.begin().await.map_err(DbError::from)?;
+    repo::lock_account(&mut tx, p.integ.id, reference).await?;
+    let row = repo::get_for_update(&mut tx, p.presence)
+        .await?
+        // Detached meanwhile, or its account changed under a replacement.
+        .filter(|r| {
+            r.origin == PASTED
+                && p.same_account
+                    .is_none_or(|same| r.platform_user_ref.as_deref() == Some(same))
+        })
+        .ok_or_else(|| ApiError::not_found("Presence not found."))?;
+    if repo::account_is_linked(&mut *tx, p.integ.id, reference, p.by).await? {
+        return Err(ApiError::unprocessable(
+            "linked_person_account",
+            "This account is linked to a person in Aurora. Use a service account or a bot.",
+        ));
+    }
+    let kind = account_kind(account, p.attested)?;
+    let handle = sanitize::one_line(&account.handle, 200);
+    repo::activate(
+        &mut *tx,
+        p.presence,
+        Some(reference),
+        Some(&handle),
+        sealed,
+    )
+    .await
+    .map_err(|e| match e {
+        DbError::UniqueViolation { ref constraint }
+            if constraint.as_deref() == Some(IDENTITY_CONSTRAINT) =>
+        {
+            account_in_use()
+        }
+        other => map_insert(other),
+    })?;
+    repo::set_pasted(&mut *tx, p.presence, kind.as_str()).await?;
+    memory::bump_agent_sync(&mut tx, row.agent_id).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok((kind, row.credentials_ref))
+}
+
+/// `PUT /v1/presences/{id}/credentials` (C-1233): a new token of the account a pasted presence
+/// already uses. The right a dedicated attach needs; a refusal leaves the presence as it was.
+pub async fn replace_credentials(
+    s: &AppState,
+    c: &Caller,
+    id: Uuid,
+    fields_in: BTreeMap<String, String>,
+) -> Result<Presence, ApiError> {
+    let (row, agent) = load_presence(s, c, id).await?;
+    let connector = connectors::get(&s.pool, &row.connector_id).await?;
+    let platform = platform_label(connector.as_ref(), &row.connector_id);
+    require_attach(s, c, &agent, PresenceMode::Dedicated, &platform).await?;
+    if row.mode != "dedicated" || row.origin != PASTED || row.connection_id.is_some() {
+        return Err(ApiError::unprocessable(
+            "not_pasted",
+            "This presence has no pasted token to replace.",
+        ));
+    }
+    if !row.served {
+        return Err(not_served());
+    }
+    let integ = integ_repo::get(&s.pool, row.integration_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Presence not found."))?;
+    if integ.status != "active" {
+        return Err(ApiError::conflict(
+            "conflict",
+            "The integration is not active.",
+        ));
+    }
+    let connector = connector.filter(|r| r.status == "active").ok_or_else(|| {
+        ApiError::unavailable("connector_unavailable", "The connector is not active.")
+    })?;
+    let manifest = crate::domains::connectors::effective_manifest_ref(&connector);
+    let defs = manual_fields(manifest);
+    if defs.is_empty() || !capability_enabled(manifest, &integ.config, "presence_dedicated") {
+        return Err(ApiError::unprocessable(
+            "mode_unsupported",
+            "This connector does not offer that presence mode.",
+        ));
+    }
+    let parsed = fields::parse(&defs, &fields_in)?;
+    let account = row
+        .platform_user_ref
+        .as_deref()
+        .ok_or_else(|| ApiError::conflict("conflict", "The presence is not set up yet."))?;
+    let pasted = Pasted {
+        integ: &integ,
+        presence: id,
+        agent_org: row.org_id,
+        by: c.user_id,
+        attested: row.account_kind == PresenceAccountKind::ServiceAccount.as_str(),
+        same_account: Some(account),
+    };
+    let kind = validate_manual(s, &pasted, &parsed.credentials).await?;
+    if row.status != "active" {
+        // (C-1180) Tags from before now are not this attach's.
+        repo::set_attached_now(&s.pool, id).await?;
+    }
+    audit_presence(
+        s,
+        c,
+        &agent,
+        "channel_presence.replace_token",
+        id,
+        json!({"integration_id": row.integration_id, "account_kind": kind.as_str()}),
+    );
+    let row = repo::get(&s.pool, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Presence not found."))?;
+    view_of(s, row).await
 }
 
 async fn delete_row(s: &AppState, id: Uuid, agent: Uuid) -> Result<(), ApiError> {
@@ -882,9 +1172,10 @@ pub async fn reattach(
             .ok_or_else(|| {
                 ApiError::unavailable("connector_unavailable", "The connector is not active.")
             })?;
-        let defs = manual_fields(crate::domains::connectors::effective_manifest_ref(
-            &connector,
-        ));
+        let manifest = crate::domains::connectors::effective_manifest_ref(&connector);
+        let defs = manual_fields(manifest);
+        // (C-1233) A pasted presence is checked with a pasted token, never provisioned.
+        let pasted = row.origin == PASTED;
         // (C-1187) A backed presence is checked again with the connection's current token.
         if row.connection_id.is_some() {
             let spec = backed::connection_spec(&connector).ok_or_else(|| {
@@ -899,7 +1190,16 @@ pub async fn reattach(
                 spec,
             };
             backed::reattach(s, &row, &p).await?;
-        } else if defs.is_empty() {
+        } else if !pasted && (defs.is_empty() || fields_optional(manifest)) {
+            if fields_in.as_ref().is_some_and(|f| !f.is_empty()) {
+                return Err(unprocessable_field(
+                    "/fields",
+                    "this presence takes no setup fields",
+                ));
+            }
+            if !provision_enabled(manifest, &integ.config) {
+                return Err(provision_unavailable());
+            }
             let mut tx = s.pool.begin().await.map_err(DbError::from)?;
             repo::set_status(&mut *tx, id, "pending_setup", None).await?;
             enqueue_provision(
@@ -913,8 +1213,27 @@ pub async fn reattach(
             .await?;
             tx.commit().await.map_err(DbError::from)?;
         } else {
+            if defs.is_empty() {
+                return Err(ApiError::unprocessable(
+                    "mode_unsupported",
+                    "This connector does not offer that presence mode.",
+                ));
+            }
             let parsed = fields::parse(&defs, &fields_in.unwrap_or_default())?;
-            validate_manual(s, &integ, id, row.org_id, &parsed.credentials).await?;
+            // A presence from before `origin` was recorded is pasted from here on.
+            if !pasted {
+                repo::set_pasted(&s.pool, id, PresenceAccountKind::Bot.as_str()).await?;
+            }
+            let check = Pasted {
+                integ: &integ,
+                presence: id,
+                agent_org: row.org_id,
+                by: c.user_id,
+                attested: row.account_kind == PresenceAccountKind::ServiceAccount.as_str(),
+                // (SEC-185 (2)) A pasted account is only ever replaced by itself.
+                same_account: row.platform_user_ref.as_deref().filter(|_| pasted),
+            };
+            validate_manual(s, &check, &parsed.credentials).await?;
         }
     }
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;

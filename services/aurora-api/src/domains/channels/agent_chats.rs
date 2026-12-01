@@ -122,6 +122,10 @@ fn summary_only(p: Presence, account_handle: bool) -> Presence {
         connector_id,
         tenant_label,
         mode,
+        // (C-1233) Part of what the bot is, as the mode is; no name and nothing of the
+        // workspace's.
+        origin,
+        account_kind,
         handle,
         status,
         status_reason: _,
@@ -139,6 +143,8 @@ fn summary_only(p: Presence, account_handle: bool) -> Presence {
         connector_id,
         tenant_label,
         mode,
+        origin,
+        account_kind,
         handle: handle.filter(|_| !account_handle),
         status,
         status_reason: None,

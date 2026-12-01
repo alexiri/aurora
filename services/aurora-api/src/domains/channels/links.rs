@@ -193,6 +193,9 @@ pub async fn admin_create(
         ));
     }
     let mut tx = audit::begin(s).await?;
+    if backs_an_agent(&mut tx, integration, refl).await? {
+        return Err(account_belongs_to_agent());
+    }
     let id = repo::insert(&mut *tx, integration, refl, req.user_id, "admin")
         .await
         .map_err(|e| conflict_code(e, &[(LINK_CONSTRAINT, "already_linked")]))?;
@@ -280,6 +283,25 @@ pub async fn delete_mine(s: &AppState, c: &SessionCaller, id: Uuid) -> Result<()
         .metadata(json!({"integration_id": row.integration_id, "self": true}));
     remove(s, &row, &ev).await?;
     Ok(())
+}
+
+/// (D-542, SEC-185 (1)) While an account backs an agent's presence, nobody links it as their
+/// own. Takes the account's lock, so call it in the transaction that inserts the link.
+pub(super) async fn backs_an_agent(
+    conn: &mut sqlx::PgConnection,
+    integration: Uuid,
+    platform_user_ref: &str,
+) -> Result<bool, aurora_db::DbError> {
+    channel_presences::lock_account(conn, integration, platform_user_ref).await?;
+    channel_presences::account_backs_presence(conn, integration, platform_user_ref).await
+}
+
+/// It names no agent, workspace or organization.
+fn account_belongs_to_agent() -> ApiError {
+    ApiError::unprocessable(
+        "account_belongs_to_agent",
+        "This chat account belongs to an agent, so nobody can link it.",
+    )
 }
 
 fn link_expired() -> ApiError {
@@ -373,6 +395,9 @@ pub async fn confirm(
         Some(l) if l.user_id == c.user_id => l.id,
         Some(_) => return Err(already_linked()),
         None => {
+            if backs_an_agent(&mut tx, lr.integration_id, &lr.platform_user_ref).await? {
+                return Err(account_belongs_to_agent());
+            }
             let id = repo::insert(
                 &mut *tx,
                 lr.integration_id,

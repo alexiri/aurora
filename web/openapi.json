@@ -38757,6 +38757,130 @@
         ]
       }
     },
+    "/v1/presences/{id}/credentials": {
+      "put": {
+        "tags": [
+          "channels"
+        ],
+        "summary": "A new token of the account a pasted presence already uses (C-1233; `can_own`). The token is\nnever returned; a refusal leaves the presence as it was.",
+        "operationId": "replacePresenceCredentials",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Presence id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacePresenceCredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/presences/{id}/reattach": {
       "post": {
         "tags": [
@@ -54783,7 +54907,7 @@
               "object",
               "null"
             ],
-            "description": "Values for the connector's `presence_setup.dedicated.fields` (manual setup).",
+            "description": "Values for the connector's `presence_setup.dedicated.fields`: an existing account's\ntoken (write-only). Where the connector declares `fields_optional`, without them it\ncreates the account (C-1233).",
             "additionalProperties": {
               "type": "string"
             },
@@ -54808,6 +54932,13 @@
           },
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
+          },
+          "service_account": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "(D-542) \"This is a service account, not a person's account\": required to paste the\ntoken of an account that is not a bot."
           },
           "setup": {
             "type": [
@@ -59827,6 +59958,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "DedicatedWay": {
+        "type": "string",
+        "description": "(C-1233) A way to an account of the agent's own.",
+        "enum": [
+          "create",
+          "paste"
+        ]
       },
       "DefaultAction": {
         "type": "string",
@@ -76140,6 +76279,8 @@
           "connector_id",
           "tenant_label",
           "mode",
+          "origin",
+          "account_kind",
           "status",
           "created_at",
           "poll",
@@ -76147,6 +76288,10 @@
           "bindings"
         ],
         "properties": {
+          "account_kind": {
+            "$ref": "#/components/schemas/PresenceAccountKind",
+            "description": "(D-542) Meaningful for a pasted account."
+          },
           "agent_id": {
             "type": "string",
             "format": "uuid"
@@ -76190,6 +76335,10 @@
           "mode": {
             "$ref": "#/components/schemas/PresenceMode"
           },
+          "origin": {
+            "$ref": "#/components/schemas/PresenceOrigin",
+            "description": "(C-1233) `pasted` while the account is one whose token a person pasted."
+          },
           "poll": {
             "$ref": "#/components/schemas/PresencePoll",
             "description": "(C-1187) `slowed` while its polling was slowed to keep within the platform's limits."
@@ -76218,6 +76367,14 @@
             "type": "string"
           }
         }
+      },
+      "PresenceAccountKind": {
+        "type": "string",
+        "description": "(D-542) What a presence's account is.",
+        "enum": [
+          "bot",
+          "service_account"
+        ]
       },
       "PresenceBindings": {
         "type": "object",
@@ -76378,7 +76535,8 @@
           "presence_setup",
           "attached",
           "scope",
-          "can_attach"
+          "can_attach",
+          "dedicated_ways"
         ],
         "properties": {
           "attached": {
@@ -76408,6 +76566,13 @@
           },
           "connector_name": {
             "type": "string"
+          },
+          "dedicated_ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DedicatedWay"
+            },
+            "description": "(C-1233) The ways to an account of the agent's own that the integration offers; empty\nwhile `modes` has no `dedicated`."
           },
           "integration_id": {
             "type": "string",
@@ -76445,6 +76610,14 @@
             }
           }
         }
+      },
+      "PresenceOrigin": {
+        "type": "string",
+        "description": "(C-1233) How a presence got its account.",
+        "enum": [
+          "created",
+          "pasted"
+        ]
       },
       "PresencePoll": {
         "type": "string",
@@ -78098,6 +78271,25 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ReplacePresenceCredentialsRequest": {
+        "type": "object",
+        "description": "`PUT /v1/presences/{id}/credentials` (C-1233).",
+        "required": [
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "A new token of the same account, in the connector's\n`presence_setup.dedicated.fields` (write-only).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

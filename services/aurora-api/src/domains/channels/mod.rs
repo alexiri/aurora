@@ -139,9 +139,36 @@ pub(crate) fn capability_enabled(manifest: Option<&Value>, config: &Value, name:
         Some(Value::Object(_)) => true,
         _ => false,
     };
-    on(manifest.and_then(|m| m.pointer(&format!("/capabilities/{name}"))))
-        && !matches!(
+    let narrowed = |name: &str| {
+        matches!(
             config.pointer(&format!("/_capabilities/{name}")),
             Some(Value::Bool(false))
         )
+    };
+    // (C-1233) A narrowing stored before `presence_provision` existed said "no admin token"
+    // with `presence_dedicated: false`. Under a manifest that names `presence_provision`, and
+    // while nothing stored does, it is read as narrowing that instead.
+    let before_provision = manifest.is_some_and(|m| m.pointer(PROVISION_IN_MANIFEST).is_some())
+        && config.pointer("/_capabilities/presence_provision").is_none()
+        && narrowed("presence_dedicated");
+    let off = match name {
+        "presence_dedicated" if before_provision => false,
+        "presence_provision" if before_provision => true,
+        _ => narrowed(name),
+    };
+    on(manifest.and_then(|m| m.pointer(&format!("/capabilities/{name}")))) && !off
+}
+
+const PROVISION_IN_MANIFEST: &str = "/capabilities/presence_provision";
+
+/// (C-1233) Whether the connector can create an account of an agent's own for this integration.
+/// A manifest without `presence_provision` means what `presence_dedicated` says.
+pub(crate) fn provision_enabled(manifest: Option<&Value>, config: &Value) -> bool {
+    if !capability_enabled(manifest, config, "presence_dedicated") {
+        return false;
+    }
+    if manifest.is_some_and(|m| m.pointer(PROVISION_IN_MANIFEST).is_some()) {
+        return capability_enabled(manifest, config, "presence_provision");
+    }
+    config.pointer("/_capabilities/presence_provision") != Some(&Value::Bool(false))
 }

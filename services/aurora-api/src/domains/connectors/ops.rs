@@ -360,15 +360,23 @@ async fn open_deprovision_copy(s: &AppState, r: &ops::Claimed) -> Result<Option<
 }
 
 /// The payload of a claimed op: for a presence token check, the sealed copy becomes
-/// `credentials: { token }` and the internal keys are dropped.
+/// `credentials: { token }` (or, for pasted presence fields, the fields) and the internal keys
+/// are dropped.
 async fn open_presence_token(s: &AppState, r: &ops::Claimed) -> Result<Value, ()> {
-    use crate::domains::channels::presence_connection::{TOKEN_ORG, TOKEN_REF, token_copy_ctx};
+    use crate::domains::channels::presence_connection::{
+        FIELDS_REF, TOKEN_ORG, TOKEN_REF, token_copy_ctx,
+    };
     let mut payload = r.payload.clone();
-    if r.kind != "credentials.validate" || payload.get(TOKEN_REF).is_none() {
+    let key = if payload.get(FIELDS_REF).is_some() {
+        FIELDS_REF
+    } else {
+        TOKEN_REF
+    };
+    if r.kind != "credentials.validate" || payload.get(key).is_none() {
         return Ok(payload);
     }
     let sealed = payload
-        .get(TOKEN_REF)
+        .get(key)
         .and_then(Value::as_str)
         .and_then(|v| v.parse::<aurora_secrets::SecretRef>().ok());
     let org = payload
@@ -385,11 +393,15 @@ async fn open_presence_token(s: &AppState, r: &ops::Claimed) -> Result<Value, ()
         .map_err(|e| {
             tracing::warn!(op_id = %r.id, error = %e, "presence token copy not opened");
         })?;
-    let token = String::from_utf8(plain.expose().clone()).map_err(|_| ())?;
+    let credentials = if key == FIELDS_REF {
+        serde_json::from_slice::<Value>(plain.expose()).map_err(|_| ())?
+    } else {
+        json!({ "token": String::from_utf8(plain.expose().clone()).map_err(|_| ())? })
+    };
     if let Some(o) = payload.as_object_mut() {
-        o.remove(TOKEN_REF);
+        o.remove(key);
         o.remove(TOKEN_ORG);
-        o.insert("credentials".into(), json!({ "token": token }));
+        o.insert("credentials".into(), credentials);
     }
     Ok(payload)
 }
@@ -680,6 +692,12 @@ async fn apply_result(s: &AppState, c: &ConnectorCtx, r: OpResult) -> Result<(),
                 // The presence row is gone: nothing to disable or tell an operator about
                 // (the failure audit row says it).
                 "credential_dead" if deprovision => {}
+                // (C-1233) A check of pasted credentials: what was rejected is what a person
+                // just pasted, not what the presence holds. It stays as it is.
+                "credential_dead"
+                    if op.kind == "credentials.validate" && op.presence_id.is_some() => {}
+                // (C-1233) Refusals of a pasted account: the caller says them.
+                "account_too_powerful" | "account_not_in_team" | "bot_in_use" => {}
                 // (P4-UTOK, C-857) A person's token was rejected: the token ends `invalid`; the
                 // presence and the integration are untouched.
                 "credential_dead" if user_op => {

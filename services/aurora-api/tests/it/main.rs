@@ -38,6 +38,7 @@ mod byo;
 mod calendar_invitations;
 mod channel_doorbell;
 mod channel_presence_connection;
+mod channel_presence_pasted;
 mod channels_cards;
 mod channels_inbox;
 mod channels_instance;

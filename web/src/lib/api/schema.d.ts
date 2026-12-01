@@ -6461,6 +6461,26 @@ export interface paths {
         patch: operations["patchPresence"];
         trace?: never;
     };
+    "/v1/presences/{id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * A new token of the account a pasted presence already uses (C-1233; `can_own`). The token is
+         *     never returned; a refusal leaves the presence as it was.
+         */
+        put: operations["replacePresenceCredentials"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/presences/{id}/reattach": {
         parameters: {
             query?: never;
@@ -9628,7 +9648,11 @@ export interface components {
         };
         AttachPresenceRequest: {
             connection?: components["schemas"]["PresenceConnectionInput"] | null;
-            /** @description Values for the connector's `presence_setup.dedicated.fields` (manual setup). */
+            /**
+             * @description Values for the connector's `presence_setup.dedicated.fields`: an existing account's
+             *     token (write-only). Where the connector declares `fields_optional`, without them it
+             *     creates the account (C-1233).
+             */
             fields?: {
                 [key: string]: string;
             } | null;
@@ -9636,6 +9660,11 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /**
+             * @description (D-542) "This is a service account, not a person's account": required to paste the
+             *     token of an account that is not a bot.
+             */
+            service_account?: boolean | null;
             /** @description (C-1185) The non-secret presence settings (e.g. the projects to watch). */
             setup?: Record<string, never> | null;
         };
@@ -11319,6 +11348,11 @@ export interface components {
             /** @description A message the askers read with the notice: plain text, 1..300 characters after trimming. */
             message?: string | null;
         };
+        /**
+         * @description (C-1233) A way to an account of the agent's own.
+         * @enum {string}
+         */
+        DedicatedWay: "create" | "paste";
         /** @enum {string} */
         DefaultAction: "none" | "allow" | "block";
         /** @description The model the next turn would use without further input (C-500). */
@@ -16523,6 +16557,8 @@ export interface components {
             items: components["schemas"]["PolicyWarning"][];
         };
         Presence: {
+            /** @description (D-542) Meaningful for a pasted account. */
+            account_kind: components["schemas"]["PresenceAccountKind"];
             /** Format: uuid */
             agent_id: string;
             /**
@@ -16540,6 +16576,8 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
+            /** @description (C-1233) `pasted` while the account is one whose token a person pasted. */
+            origin: components["schemas"]["PresenceOrigin"];
             /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
             poll: components["schemas"]["PresencePoll"];
             /**
@@ -16553,6 +16591,11 @@ export interface components {
             status_reason?: string | null;
             tenant_label: string;
         };
+        /**
+         * @description (D-542) What a presence's account is.
+         * @enum {string}
+         */
+        PresenceAccountKind: "bot" | "service_account";
         PresenceBindings: {
             /**
              * Format: int64
@@ -16605,6 +16648,11 @@ export interface components {
             connection?: components["schemas"]["PresenceConnectionSpec"] | null;
             connector_id: string;
             connector_name: string;
+            /**
+             * @description (C-1233) The ways to an account of the agent's own that the integration offers; empty
+             *     while `modes` has no `dedicated`.
+             */
+            dedicated_ways: components["schemas"]["DedicatedWay"][];
             /** Format: uuid */
             integration_id: string;
             modes: components["schemas"]["PresenceMode"][];
@@ -16620,6 +16668,11 @@ export interface components {
         PresenceOptionList: {
             items: components["schemas"]["PresenceOption"][];
         };
+        /**
+         * @description (C-1233) How a presence got its account.
+         * @enum {string}
+         */
+        PresenceOrigin: "created" | "pasted";
         /** @enum {string} */
         PresencePoll: "normal" | "slowed";
         PresenceProbe: {
@@ -17151,6 +17204,16 @@ export interface components {
         };
         RenameSshKeyRequest: {
             name: string;
+        };
+        /** @description `PUT /v1/presences/{id}/credentials` (C-1233). */
+        ReplacePresenceCredentialsRequest: {
+            /**
+             * @description A new token of the same account, in the connector's
+             *     `presence_setup.dedicated.fields` (write-only).
+             */
+            fields: {
+                [key: string]: string;
+            };
         };
         Replica: {
             advertised_host: string;
@@ -48243,6 +48306,98 @@ export interface operations {
             };
             /** @description Too many requests: the per-principal rate limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replacePresenceCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Presence id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplacePresenceCredentialsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Presence"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17,6 +17,7 @@ const CHANNEL_MESSAGES: Record<string, string> = {
   mode_unsupported: "This chat platform does not support that mode.",
   link_expired: "This link has expired or was already used. Ask for a new one in the chat.",
   already_linked: "That chat account is already linked to another Aurora user.",
+  account_belongs_to_agent: "This chat account belongs to an agent, so nobody can link it.",
   link_reference_mismatch: "That is not the chat account this link was made for. Ask for a new link in the chat.",
   agent_not_reachable: "You cannot reach that agent from this chat platform.",
   stale_revision: "This request changed in the meantime. The latest version has been loaded.",

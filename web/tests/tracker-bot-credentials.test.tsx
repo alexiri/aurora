@@ -50,7 +50,7 @@ async function attach(answer: () => Response) {
       <AgentChannelsTab agentId="a1" agentName="Daneel" orgId="o1" wsId="w1" canOwn />
     </QueryClientProvider>,
   );
-  fireEvent.change(await screen.findByLabelText("Identity"), { target: { value: "dedicated" } });
+  fireEvent.change(await screen.findByLabelText("Identity"), { target: { value: "paste" } });
   fireEvent.change(await screen.findByLabelText("Bot token"), { target: { value: SECRET } });
   fireEvent.click(screen.getByRole("button", { name: "Attach" }));
   await waitFor(() => expect(calls.some((c) => c.key === "POST /v1/agents/a1/presences")).toBe(true));

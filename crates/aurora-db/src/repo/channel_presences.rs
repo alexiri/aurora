@@ -36,6 +36,11 @@ pub struct PresenceRow {
     pub platform_label: String,
     /// (C-1229) The agent's active space bindings on this integration.
     pub bindings_count: i64,
+    /// (C-1233) `created` (Aurora had the account made) or `pasted` (it existed and a person
+    /// pasted its token).
+    pub origin: String,
+    /// (D-542) `bot`, or `service_account`: a regular account a person said is one.
+    pub account_kind: String,
 }
 
 impl std::fmt::Debug for PresenceRow {
@@ -58,7 +63,8 @@ fn select() -> String {
         i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup, {served} AS served,
         COALESCE(NULLIF(btrim(co.display_name), ''), i.connector_id) AS platform_label,
         (SELECT count(*) FROM space_bindings sb WHERE sb.agent_id = p.agent_id
-            AND sb.integration_id = p.integration_id AND sb.active) AS bindings_count
+            AND sb.integration_id = p.integration_id AND sb.active) AS bindings_count,
+        p.origin, p.account_kind
     FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
     JOIN agents pa ON pa.id = p.agent_id
     LEFT JOIN connectors co ON co.id = i.connector_id",
@@ -198,6 +204,81 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewPresence<'_>) -> Resu
     .execute(exec)
     .await?;
     Ok(())
+}
+
+/// (C-1233) The presence's account is one whose token a person pasted.
+pub async fn set_pasted<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    account_kind: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_presences SET origin='pasted', account_kind=$2, updated_at=now()
+          WHERE id=$1",
+    )
+    .bind(id)
+    .bind(account_kind)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// (D-542, SEC-185) Serializes, for the transaction, giving the platform account to an agent and
+/// linking it to a person: both take this before they look at the other.
+pub async fn lock_account(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    platform_user_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+             'channel-account:' || connector_id || ':' || $2, 0))
+           FROM channel_integrations WHERE id = $1",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// (D-542) Whether the account backs an agent's dedicated presence on `integration`.
+pub async fn account_backs_presence<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    platform_user_ref: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_presences
+          WHERE integration_id = $1 AND mode = 'dedicated' AND platform_user_ref = $2)",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// (D-542) Whether the account is a person's: anybody linked it on `integration` (a tenant has
+/// one integration), or `paster` linked it as their own on any integration of the same
+/// connector (the same server's other teams).
+pub async fn account_is_linked<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    platform_user_ref: &str,
+    paster: Uuid,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_links l
+           JOIN channel_integrations li ON li.id = l.integration_id
+           JOIN channel_integrations here
+             ON here.id = $1 AND li.connector_id = here.connector_id
+          WHERE l.platform_user_ref = $2 AND (li.id = here.id OR l.user_id = $3))",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .bind(paster)
+    .fetch_one(exec)
+    .await?)
 }
 
 /// (C-1185) Point a presence at the app connection that holds its token, with its setup fields.
@@ -363,13 +444,15 @@ pub struct DeprovisionTarget {
     pub integration_credentials_ref: String,
     /// (C-1185) Backed by an app connection: its deprovision carries no credential.
     pub connection_backed: bool,
+    /// (C-1233) `created` or `pasted`.
+    pub origin: String,
 }
 
 const TARGETS: &str = "SELECT p.id AS presence_id, p.integration_id, i.connector_id, p.agent_id,
         p.handle, a.org_id, i.org_id AS integration_org_id, p.platform_user_ref, i.tenant_ref,
         i.tenant_label, i.config,
         i.credentials_ref AS integration_credentials_ref,
-        p.connection_id IS NOT NULL AS connection_backed
+        p.connection_id IS NOT NULL AS connection_backed, p.origin
     FROM channel_presences p
     JOIN channel_integrations i ON i.id = p.integration_id
     JOIN agents a ON a.id = p.agent_id

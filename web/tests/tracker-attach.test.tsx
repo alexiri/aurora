@@ -261,7 +261,7 @@ describe("who may give an agent its own account", () => {
     const calls = setup([mm({})]);
     view(false);
     const mode = await screen.findByLabelText("Identity");
-    expect(within(mode).getByRole("option", { name: "Dedicated bot for this agent" })).toBeDisabled();
+    expect(within(mode).getByRole("option", { name: "Its own bot: create one" })).toBeDisabled();
     expect(within(mode).getByRole("option", { name: "Shared bot" })).toBeEnabled();
     expect(
       screen.getByText("Only owners of Operations can give Daneel its own Mattermost account, because everyone there could then give it work."),
@@ -308,7 +308,7 @@ describe("who may give an agent its own account", () => {
   it("words a stale page's 403 on a shared-bot platform too", async () => {
     setup([mm({ can_attach: ["dedicated", "shared"] })], { "POST /v1/agents/a1/presences": () => err(403, "presence_attach_owner_only") });
     view();
-    fireEvent.change(await screen.findByLabelText("Identity"), { target: { value: "dedicated" } });
+    fireEvent.change(await screen.findByLabelText("Identity"), { target: { value: "create" } });
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Only owners of Operations can give Daneel its own Mattermost account, because everyone there could then give it work.",

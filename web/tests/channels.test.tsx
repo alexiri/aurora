@@ -291,6 +291,7 @@ describe("AgentChannelsTab", () => {
     expect(opts.some((o) => o?.startsWith("Dedicated"))).toBe(false);
     fireEvent.change(mode, { target: { value: "shared" } });
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    expect(opts.some((o) => o?.startsWith("Its own bot"))).toBe(false);
     expect((await screen.findByRole("alert")).textContent).toContain("no shared bot");
     expect(calls.find((c) => c.key === "POST /v1/agents/a1/presences")?.body).toEqual({ integration_id: "i1", mode: "shared" });
   });
