@@ -847,7 +847,11 @@ async fn the_connector_against_a_real_gitlab_ce() {
     let history = t
         .ok("history.read", json!({"space_ref": t.project.to_string(), "thread_ref": format!("Issue:{}", unseen["id"]), "limit": 5}))
         .await;
-    assert_eq!(history["messages"][0]["text"], json!("nobody tagged"));
+    // The item's number and title first, then its description.
+    assert_eq!(
+        history["messages"][0]["text"],
+        json!(format!("Issue #{}: Quiet\n\nnobody tagged", unseen["iid"]))
+    );
     eprintln!("GraphQL global-id resolution works");
 
     // ---- files
