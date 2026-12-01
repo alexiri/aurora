@@ -164,7 +164,10 @@ async fn pasting_works_without_an_admin_token_and_creating_does_not() {
     let o = option(&w, agent, integ).await;
     assert_eq!(o["dedicated_ways"], json!(["paste"]), "{o}");
     assert_eq!(o["modes"], json!(["dedicated", "shared"]), "{o}");
-    assert_eq!(o["presence_setup"]["dedicated"]["fields"][0]["name"], "bot_token");
+    assert_eq!(
+        o["presence_setup"]["dedicated"]["fields"][0]["name"],
+        "bot_token"
+    );
 
     let (s, v) = w.attach(&w.owner, agent, integ, "dedicated").await;
     assert_eq!((s, code(&v)), (422, "provision_unavailable"), "{v}");
@@ -229,7 +232,10 @@ async fn pasting_works_without_an_admin_token_and_creating_does_not() {
     assert_eq!(v["handle"], "helper");
     assert!(!v.to_string().contains(TOKEN));
     let id: Uuid = v["id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(served_credentials(&w, id).await, json!({"bot_token": TOKEN}));
+    assert_eq!(
+        served_credentials(&w, id).await,
+        json!({"bot_token": TOKEN})
+    );
     let (_, listed) = w.call(&w.owner, Method::GET, &path, None).await;
     assert_eq!(listed["items"][0]["origin"], "pasted", "{listed}");
     assert!(!listed.to_string().contains(TOKEN));
@@ -280,7 +286,11 @@ async fn a_refused_token_attaches_nothing() {
         (refusal("bot_in_use"), 409, "bot_in_use"),
         (refusal("credential_dead"), 422, "credentials_invalid"),
         (refusal("unavailable_forever"), 502, "connector_error"),
-        (identity("T-OTHER", "BOT-1", true), 422, "credentials_invalid"),
+        (
+            identity("T-OTHER", "BOT-1", true),
+            422,
+            "credentials_invalid",
+        ),
         // A result that does not say whose token it is.
         (
             json!({"outcome": "ok", "data": {"tenant_ref": "T1"}}),
@@ -558,7 +568,12 @@ async fn an_account_in_use_is_refused_and_names_nobody() {
     assert_eq!((s, code(&v)), (409, "bot_in_use"), "{v}");
     assert_eq!(message(&v), IN_USE);
     let said = v.to_string();
-    for private in ["alphabot", "Alpha-organization-name", &w.org.to_string(), &first.to_string()] {
+    for private in [
+        "alphabot",
+        "Alpha-organization-name",
+        &w.org.to_string(),
+        &first.to_string(),
+    ] {
         assert!(!said.contains(private), "{said}");
     }
     assert_eq!(rows(&w).await, 1);
@@ -614,7 +629,11 @@ async fn a_pasted_account_is_not_renamed_re_iconed_or_given_a_credential_on_deta
     let stored = w.ops_of("presence.deprovision").await;
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].4["origin"], "pasted", "{}", stored[0].4);
-    assert!(stored[0].4.get("credentials_ref").is_none(), "{}", stored[0].4);
+    assert!(
+        stored[0].4.get("credentials_ref").is_none(),
+        "{}",
+        stored[0].4
+    );
     let claimed = w
         .serve(&w.fake, 1, |_| json!({"outcome": "ok", "data": {}}))
         .await;
@@ -644,9 +663,8 @@ async fn a_pasted_account_is_not_renamed_re_iconed_or_given_a_credential_on_deta
 // ------------------------------------------------------------------ replace, re-attach
 
 async fn replace(w: &W, who: &str, presence: Uuid, token: &str) -> (u16, Value) {
-    let (s, _, v) = w
-        .h
-        .send(
+    let (s, _, v) =
+        w.h.send(
             Method::PUT,
             &format!("/v1/presences/{presence}/credentials"),
             &hd(who),
@@ -712,9 +730,8 @@ async fn replacing_the_token_takes_only_the_same_account() {
     assert_ne!(state_of(&w, p).await.2, before.2);
     no_token_stored(&w).await;
     // An unknown field is refused before anything is asked.
-    let (s, _, v) = w
-        .h
-        .send(
+    let (s, _, v) =
+        w.h.send(
             Method::PUT,
             &format!("/v1/presences/{p}/credentials"),
             &hd(&w.owner),
@@ -761,6 +778,49 @@ async fn reattaching_a_pasted_presence_takes_a_token_of_the_same_account() {
     assert_eq!((s, v["status"].as_str()), (200, Some("active")), "{v}");
     assert_eq!(v["origin"], "pasted");
     no_token_stored(&w).await;
+}
+
+/// A presence pasted before `origin` was recorded reads `created`. A refused re-attach leaves it
+/// so; only a token that passes the checks makes it pasted.
+#[tokio::test]
+async fn a_refused_reattach_changes_nothing_of_a_presence_from_before_origin() {
+    let w = W::new().await;
+    let integ = w.integration(&w.manual, "M1").await;
+    let agent = w.agent("a1").await;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO channel_presences (id, agent_id, integration_id, mode, platform_user_ref,
+             handle, status)
+         VALUES ($1,$2,$3,'dedicated','BOT-OLD','old','disabled')",
+    )
+    .bind(id)
+    .bind(agent)
+    .bind(integ)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let path = format!("/v1/presences/{id}/reattach");
+    let again = async |answer: Value| {
+        let body = json!({"fields": {"token": TOKEN}});
+        let (r, _) = tokio::join!(
+            w.call(&w.owner, Method::POST, &path, Some(body)),
+            w.serve(&w.manual, 1, move |_| answer.clone())
+        );
+        r
+    };
+    let origin = || async {
+        sqlx::query_scalar::<_, String>("SELECT origin FROM channel_presences WHERE id=$1")
+            .bind(id)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap()
+    };
+    let (s, v) = again(refusal("account_too_powerful")).await;
+    assert_eq!((s, code(&v)), (422, "account_too_powerful"), "{v}");
+    assert_eq!(origin().await, "created");
+    let (s, v) = again(identity("M1", "BOT-OLD", true)).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(origin().await, "pasted");
 }
 
 /// Re-attaching a created bot provisions it again, so it needs a connection that can create one.

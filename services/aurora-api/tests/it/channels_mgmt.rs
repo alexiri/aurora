@@ -115,7 +115,10 @@ impl W {
         (Self::build(Some(mem.clone()), json!({})).await, mem)
     }
 
-    async fn build(mem: Option<std::sync::Arc<aurora_secrets::MemoryStore>>, fake_setup: Value) -> W {
+    async fn build(
+        mem: Option<std::sync::Arc<aurora_secrets::MemoryStore>>,
+        fake_setup: Value,
+    ) -> W {
         let mut h = Harness::new().await;
         if let Some(mem) = mem {
             let keyring = std::sync::Arc::new(

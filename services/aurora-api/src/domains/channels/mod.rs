@@ -149,7 +149,9 @@ pub(crate) fn capability_enabled(manifest: Option<&Value>, config: &Value, name:
     // with `presence_dedicated: false`. Under a manifest that names `presence_provision`, and
     // while nothing stored does, it is read as narrowing that instead.
     let before_provision = manifest.is_some_and(|m| m.pointer(PROVISION_IN_MANIFEST).is_some())
-        && config.pointer("/_capabilities/presence_provision").is_none()
+        && config
+            .pointer("/_capabilities/presence_provision")
+            .is_none()
         && narrowed("presence_dedicated");
     let off = match name {
         "presence_dedicated" if before_provision => false,

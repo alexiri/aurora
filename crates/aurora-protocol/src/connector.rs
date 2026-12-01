@@ -1496,8 +1496,8 @@ pub struct PresenceIdentity {
     /// Whether the platform calls it a bot account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_bot: Option<bool>,
-    /// Where the platform authenticates it (e.g. `saml`, `ldap`, `gitlab`); absent or empty =
-    /// the platform's own accounts.
+    /// Where the platform authenticates it, in the platform's own words (e.g. `saml`, `ldap`);
+    /// absent or empty = the platform's own accounts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_service: Option<String>,
 }

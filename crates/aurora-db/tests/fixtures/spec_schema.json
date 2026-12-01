@@ -498,6 +498,7 @@
       "status"
     ],
     "channel_presences": [
+      "account_kind",
       "agent_id",
       "attached_at",
       "connection_id",
@@ -507,6 +508,7 @@
       "id",
       "integration_id",
       "mode",
+      "origin",
       "platform_user_ref",
       "setup",
       "status",
@@ -2429,6 +2431,7 @@
       "status": "text"
     },
     "channel_presences": {
+      "account_kind": "text not null",
       "agent_id": "uuid",
       "attached_at": "timestamptz null",
       "connection_id": "uuid null",
@@ -2438,6 +2441,7 @@
       "id": "uuid not null",
       "integration_id": "uuid",
       "mode": "text",
+      "origin": "text not null",
       "platform_user_ref": "text null",
       "setup": "jsonb null",
       "status": "text",

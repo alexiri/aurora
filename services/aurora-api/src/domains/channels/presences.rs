@@ -794,7 +794,10 @@ fn account_kind(
 
 /// (SEC-185 (4)) It never says who uses the account.
 fn account_in_use() -> ApiError {
-    ApiError::conflict("bot_in_use", "This account already answers for another agent.")
+    ApiError::conflict(
+        "bot_in_use",
+        "This account already answers for another agent.",
+    )
 }
 
 /// What the connector's refusal of a pasted account means, in the core's own words.
@@ -900,9 +903,7 @@ async fn validate_manual(
     // A result that does not say whose the credentials are is no check.
     let account = res
         .presence_identity
-        .filter(|a| {
-            !a.platform_user_ref.is_empty() && a.platform_user_ref.len() <= ACCOUNT_REF_MAX
-        })
+        .filter(|a| !a.platform_user_ref.is_empty() && a.platform_user_ref.len() <= ACCOUNT_REF_MAX)
         .ok_or_else(|| {
             ApiError::bad_gateway(
                 "connector_error",
@@ -955,11 +956,13 @@ async fn activate_pasted(
     repo::lock_account(&mut tx, p.integ.id, reference).await?;
     let row = repo::get_for_update(&mut tx, p.presence)
         .await?
-        // Detached meanwhile, or its account changed under a replacement.
+        // Detached meanwhile, or its account changed under a replacement. (Without one to
+        // match, a manual presence from before `origin` was recorded becomes pasted here, and
+        // only on success.)
         .filter(|r| {
-            r.origin == PASTED
-                && p.same_account
-                    .is_none_or(|same| r.platform_user_ref.as_deref() == Some(same))
+            p.same_account.is_none_or(|same| {
+                r.origin == PASTED && r.platform_user_ref.as_deref() == Some(same)
+            })
         })
         .ok_or_else(|| ApiError::not_found("Presence not found."))?;
     if repo::account_is_linked(&mut *tx, p.integ.id, reference, p.by).await? {
@@ -970,22 +973,16 @@ async fn activate_pasted(
     }
     let kind = account_kind(account, p.attested)?;
     let handle = sanitize::one_line(&account.handle, 200);
-    repo::activate(
-        &mut *tx,
-        p.presence,
-        Some(reference),
-        Some(&handle),
-        sealed,
-    )
-    .await
-    .map_err(|e| match e {
-        DbError::UniqueViolation { ref constraint }
-            if constraint.as_deref() == Some(IDENTITY_CONSTRAINT) =>
-        {
-            account_in_use()
-        }
-        other => map_insert(other),
-    })?;
+    repo::activate(&mut *tx, p.presence, Some(reference), Some(&handle), sealed)
+        .await
+        .map_err(|e| match e {
+            DbError::UniqueViolation { ref constraint }
+                if constraint.as_deref() == Some(IDENTITY_CONSTRAINT) =>
+            {
+                account_in_use()
+            }
+            other => map_insert(other),
+        })?;
     repo::set_pasted(&mut *tx, p.presence, kind.as_str()).await?;
     memory::bump_agent_sync(&mut tx, row.agent_id).await?;
     tx.commit().await.map_err(DbError::from)?;
@@ -1220,10 +1217,6 @@ pub async fn reattach(
                 ));
             }
             let parsed = fields::parse(&defs, &fields_in.unwrap_or_default())?;
-            // A presence from before `origin` was recorded is pasted from here on.
-            if !pasted {
-                repo::set_pasted(&s.pool, id, PresenceAccountKind::Bot.as_str()).await?;
-            }
             let check = Pasted {
                 integ: &integ,
                 presence: id,

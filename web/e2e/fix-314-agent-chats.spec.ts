@@ -126,7 +126,6 @@ for (const scheme of ["light", "dark"] as const) {
         // Registered after `open`'s routes, so it answers first.
         await pasteStack(page, bodies);
         await page.goto("/o/acme/w/main/agents/daneel?tab=channels");
-        await page.getByText("Attach, detach and progress in chat").click();
         const identity = page.getByLabel("Identity");
         await expect(identity.locator("option")).toHaveText(["Select…", "Its own bot: create one", "Its own bot: use an existing bot", "Shared bot"]);
         await identity.selectOption("paste");

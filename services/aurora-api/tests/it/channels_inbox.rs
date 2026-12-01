@@ -942,7 +942,10 @@ async fn no_auto_link_takes_an_account_that_becomes_a_presence_meanwhile() {
                 .await
                 == 0
             {
-                assert!(Instant::now() < deadline, "the auto-link took no lock: {config}");
+                assert!(
+                    Instant::now() < deadline,
+                    "the auto-link took no lock: {config}"
+                );
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             sqlx::query("INSERT INTO channel_presences (id, agent_id, integration_id, mode, status, platform_user_ref, origin, account_kind) VALUES ($1,$2,$3,'dedicated','active','U5','pasted','service_account')")
@@ -954,7 +957,11 @@ async fn no_auto_link_takes_an_account_that_becomes_a_presence_meanwhile() {
                 .unwrap();
             attach.commit().await.unwrap();
         });
-        assert_eq!(w.count("SELECT count(*) FROM user_links").await, 0, "{config}");
+        assert_eq!(
+            w.count("SELECT count(*) FROM user_links").await,
+            0,
+            "{config}"
+        );
         assert_eq!(w.count("SELECT count(*) FROM turns").await, 0, "{config}");
     }
 }
@@ -966,13 +973,16 @@ async fn what_a_service_accounts_presence_writes_is_an_echo() {
     let w = world().await;
     let a = w.agent("rex").await;
     let p = w.presence(w.integ, a, "dedicated", Some("U-SVC")).await;
-    sqlx::query("UPDATE channel_presences SET origin='pasted', account_kind='service_account' WHERE id=$1")
-        .bind(p)
-        .execute(w.h.pool())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE channel_presences SET origin='pasted', account_kind='service_account' WHERE id=$1",
+    )
+    .bind(p)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
     // `dm()` describes the author as a person.
-    w.post(w.integ, "e1", dm("U-SVC", "self talk", "U-SVC")).await;
+    w.post(w.integ, "e1", dm("U-SVC", "self talk", "U-SVC"))
+        .await;
     assert_eq!(w.outcome("e1").await["reason"], "echo");
     assert_eq!(w.count("SELECT count(*) FROM turns").await, 0);
     assert_eq!(w.count("SELECT count(*) FROM link_requests").await, 0);

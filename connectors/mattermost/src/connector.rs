@@ -1330,7 +1330,10 @@ mod tests {
         let mm = MockServer::start().await;
         for (at, body) in [
             ("/users/me", json!({"id": SHARED_ID, "username": "daneel"})),
-            ("/teams/name/core", json!({"id": TEAM_ID, "display_name": "Core"})),
+            (
+                "/teams/name/core",
+                json!({"id": TEAM_ID, "display_name": "Core"}),
+            ),
         ] {
             Mock::given(method("GET"))
                 .and(path(format!("/api/v4{at}")))
