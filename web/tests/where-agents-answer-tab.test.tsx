@@ -163,3 +163,14 @@ describe("binding a closed channel", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Blocked by your workspace.");
   });
 });
+
+describe("a signed-in read without a user", () => {
+  it("shows the closed line with no link to the instance's page", async () => {
+    setup([binding({ reason: "denied", level: "instance" })], { "GET /v1/me": () => json(200, {}) });
+    view();
+    const row = await screen.findByTestId("binding-closed");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(row.textContent).toBe("Not answeringBlocked for the whole instance.");
+    expect(within(row).queryByRole("link")).toBeNull();
+  });
+});

@@ -263,3 +263,63 @@ P6-CHL-2's merge* above: nothing of it is left.
 - `pnpm run typecheck` clean; `eslint src tests e2e` 0 errors (the same 7 warnings in other files);
   `scripts/guards/run-all.sh` all passed; `extract-schema.py --check` up to date; `cargo fmt --all --check` clean.
 - Not run: as above (real-stack and production Playwright, `scripts/e2e/*`, the rest of the web suite).
+
+## CI fix (2026-12-01, after run 46554317490)
+
+On local master `7672b2ef` (fast-forward). **Red:** job `web`, `tests/refine-17-18-feeds.test.tsx`, 3 tests:
+`OrgWhereAgentsAnswer` read `org.data.settings.channel_max_members`, that test's organization has no `settings`, and
+the throw took down the whole Chat platforms page.
+
+**Why the gate missed it:** I chose the vitest files by name and did not search for every test that renders a
+changed component. `ChannelsView` has six such files; `refine-17-18-feeds` was not in my 37.
+
+**Fix, in the product.** Every new reader now tolerates an absent object or field, as "inherit" or "not told":
+- organization `settings` (the crash) and `effective_channel_max_members`; the lists of organization integrations,
+  workspace agents and agent presences;
+- the instance settings section without `settings` (no limit field);
+- an effective rule without `entries`: "The rules couldn't be read." (not told is not "nothing is blocked");
+- a session read without `user` (no link to the instance's page).
+Workspace and agent limit fields already fell back to inherit. The real API requires `Org.settings` in its schema;
+`refine-17-18-feeds.test.tsx` is unchanged and **no fixture of it gained a field**.
+
+**Tests added:** five in `where-agents-answer.test.tsx` ("answers without the optional fields", the organization
+without `settings` among them) and one in `where-agents-answer-tab.test.tsx` (session without `user`). **Seen failing
+first:** all six, with CI's three (9 failed of 55, five different `TypeError`s), before the product change. One
+expectation was then changed on purpose: the effective rule without `entries` first expected the "No channel is
+blocked…" sentence.
+
+**What was run this time.** Vitest files: every test whose imports reach a changed or new component (followed
+through the import graph, 33 files), plus every file matching their test ids and routes, plus the drift and earlier
+ones. **59 files, 896/896:**
+    admin-attention.test.tsx admin-page-merge.test.tsx admin-settings.test.tsx admin-sign-in-page.test.tsx
+    agent-chats.test.tsx agent-empty-states.test.tsx agent-next-steps.test.tsx agent-page-header.test.tsx
+    agent-sandbox-failure.test.tsx altitude-registry.test.ts arbitrary-values.test.ts ask-admin.test.tsx
+    audit-actions.test.ts audit-sentences.test.tsx automations-page.test.tsx automations.test.tsx
+    bulk-automations-lists.test.tsx byo.test.tsx channels-guided.test.tsx channels.test.tsx
+    command-palette.test.tsx connectors-admin.test.tsx context-switcher.test.tsx copy-as-curl-webhook.test.tsx
+    dashboard-links.test.tsx field-errors.test.ts general-rename.test.tsx instance-integrations.test.tsx
+    labels.test.ts legacy-routes.test.ts narration-switch.test.tsx new-agent-page.test.tsx org-manage.test.tsx
+    org-pages.test.tsx places.test.tsx polish-11-review-fixes.test.tsx polish-2-primitives.test.tsx push-sw.test.ts
+    refine-17-18-feeds.test.tsx refine-2-shell.test.tsx routes.test.ts set-in-helm.test.tsx
+    settings-in-words.test.tsx settings-section-fields.test.tsx setup-checklist.test.tsx
+    skill-libraries-ui.test.tsx terminal-tab.test.tsx tool-problems-settings.test.tsx tracker-attach.test.tsx
+    tracker-bot-credentials.test.tsx tracker-integration.test.tsx tracker-presence-row.test.tsx ui-text.test.ts
+    usage-placement.test.tsx visible-topics.test.ts webhook-gating.test.tsx where-agents-answer-tab.test.tsx
+    where-agents-answer.test.tsx who-can.test.tsx
+
+Mocked Playwright, whole specs, no name filter: every spec matching the pages' routes, test ids or navigation
+names (22). `stage4-routes stage4-axe` **526/526**; the other twenty **438/438**:
+
+    admin-attention admin-settings agent-fill-pane agent-tabs automations fix-127-mattermost
+    fix-247-template-review-diff fix-248-webhook-secret fix-250-template-diff-sections fix-277-reader
+    fix-314-agent-chats ia-4 ia-navigation instance-integrations new-agent-templates p6-chl-3-where-agents-answer
+    places refine-16 tool-problems tracker-pings
+
+**CI's later steps.** The `web` job stopped at `pnpm test`, so its build, drift check and both Playwright steps
+never ran on the merged code. Run here: `pnpm lint` (the CI command, the whole of `web/`: 0 errors, 7 warnings in
+other files; it caught an unescaped apostrophe in this fix before the commit), `pnpm typecheck`, `pnpm build`,
+`pnpm gen:api` with no drift in `schema.d.ts`; guards, `extract-schema.py --check`, `cargo fmt --all --check`.
+**Not run:** the rest of the mocked project, the production Playwright project (no `*.prod.spec.ts` matches these
+pages), the vitest files outside the 59, real-stack specs and `scripts/e2e/*`.
+
+The new tests were appended with a shell heredoc and one import line with `sed`, against the file-tools rule.
