@@ -760,6 +760,18 @@ async fn the_connector_against_a_real_gitlab_ce() {
     assert_eq!(denied, 403);
     // A batch: two suggestions on different lines, one commit by the applying account.
     let mut batch = Vec::new();
+    // The applied suggestion made a commit: the new proposals are on the new version of the diff.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let refs = eventually_diff_refs(&t, &mr_noteable).await;
+    let position = |extra: Value| {
+        let mut p = json!({"position_type": "text", "base_sha": refs["base_sha"],
+            "start_sha": refs["start_sha"], "head_sha": refs["head_sha"],
+            "old_path": "a.txt", "new_path": "a.txt"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
     for (line, text) in [(2, "B batch"), (4, "D batch")] {
         let posted =
             t.g.post(

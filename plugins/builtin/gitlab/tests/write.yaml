@@ -693,7 +693,7 @@
     summary:
       title: "start a discussion on a merge request"
       fields:
-        Suggestion in the comment: "The comment also has text GitLab may read as a suggestion that this card could not read; read the comment in full."
+        Suggestion in the comment: "The comment also has text the receiver may read as a suggestion that this card could not read; read the comment in full."
         Comment: "```suggestion:+1-0 x ```"
 - name: "create_merge_request_discussion: a comment with no suggestion has no suggestion line"
   connection: { credentials: { access_token: "tok-fixture-1" } }

@@ -114,6 +114,83 @@
             "string",
             "null"
           ]
+        },
+        "suggestions": {
+          "description": "(C-1240) The code changes the comment proposes, in the order they are in the comment.",
+          "items": {
+            "$ref": "#/$defs/CodeSuggestion"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CodeSuggestion": {
+      "description": "(C-1240) A change a comment proposes to the lines it is on: the lines are replaced by `text`.\n`text` is untrusted data.",
+      "properties": {
+        "first_line": {
+          "description": "The first and last line, of the file as it is after the change under review, that the\nproposal replaces. Absent when the platform does not state them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "from_text": {
+          "description": "`true`: the platform did not report this proposal; the connector read it from the\ncomment's text, so it may be less than the platform understands.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The platform's id for it, under which its tools take it (apply).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lines_above": {
+          "description": "The lines of the commented line that the header of the proposal asks to replace above\nand below it, when the platform did not state the lines.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lines_below": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuggestionState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent: the platform does not say."
+        },
+        "text": {
+          "default": "",
+          "description": "The proposed replacement (empty: the lines are deleted).",
+          "type": "string"
         }
       },
       "type": "object"
@@ -189,6 +266,10 @@
       "type": "object"
     },
     "PositionKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "SuggestionState": {
       "maxLength": 64,
       "type": "string"
     }

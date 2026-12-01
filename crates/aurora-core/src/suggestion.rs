@@ -1,5 +1,5 @@
 //! Reading the proposed changes written in a comment's text (a fenced block that starts with
-//! `suggestion`, as GitLab writes them: <code>```suggestion:-3+1</code>, the lines above and
+//! `suggestion`, as code review tools write them: <code>```suggestion:-3+1</code>, the lines above and
 //! below the commented one that the block replaces).
 //!
 //! Strict on purpose. A platform that states its suggestions is believed instead of this
@@ -10,7 +10,7 @@
 
 /// The most blocks read from one comment.
 pub const MAX_BLOCKS: usize = 20;
-/// The most lines above or below GitLab allows in a header.
+/// The most lines above or below a header may name.
 pub const MAX_LINES: u32 = 100;
 
 /// One proposed change as written in a comment.
@@ -42,7 +42,7 @@ fn header(rest: &str) -> Option<(u32, u32)> {
 }
 
 /// How many lines look like the start of a suggestion fence to a reader more lenient than
-/// [`blocks`] (GitLab reads an unclosed fence, an indented or quoted one, another header
+/// [`blocks`] (a platform may read an unclosed fence, an indented or quoted one, another header
 /// spelling). More of them than [`blocks`] found means the comment may propose more than was
 /// read from it.
 pub fn possible_fences(body: &str) -> usize {
@@ -60,7 +60,7 @@ pub fn possible_fences(body: &str) -> usize {
 
 /// The proposed changes a comment's text writes, in order. A fence opens at the start of a
 /// line (up to three spaces), has three or more backticks and the word `suggestion` in lower
-/// case with a header in GitLab's form; it ends at a line of at least as many backticks. Any
+/// case with a header in the usual form; it ends at a line of at least as many backticks. Any
 /// other fenced block is skipped whole, so a `suggestion` inside it is not read.
 pub fn blocks(body: &str) -> Vec<Block> {
     let mut out = Vec::new();
@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn the_forms_gitlab_writes() {
+    fn the_forms_review_tools_write() {
         let b = one("Try:\n```suggestion:-0+0\nfoo()\n```\n");
         assert_eq!((b.above, b.below, b.text.as_str()), (0, 0, "foo()"));
         let b = one("```suggestion:-2+1\na\n  b\n```");

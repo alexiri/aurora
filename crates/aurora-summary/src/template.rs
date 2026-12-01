@@ -654,7 +654,7 @@ fn suggestion_words(body: &[u8], src: &SuggestionSource) -> Option<String> {
         .collect();
     if unread {
         out.push(
-            "The comment also has text GitLab may read as a suggestion that this card could \
+            "The comment also has text the receiver may read as a suggestion that this card could \
              not read; read the comment in full."
                 .to_owned(),
         );
