@@ -4268,6 +4268,70 @@ use it (`13 §5.14`). Vocabulary: "connected for every organization" / "for sele
   from the direct-message options, C-1222 as built), the linked account reads "None of your organizations uses <Label>
   at the moment." in place of the choice; **Unlink** stays. The link page shows the server's own sentence.
 
+### 16. Where agents answer (phase 6, P6-CHL-3, D-534, C-1223..C-1227)
+
+`13 §5.15` is the rule; these are its screens. One card, **Where agents answer**
+(`components/channels/where-agents-answer*.tsx`), at four levels. A level's card is drawn only for a viewer the
+server lets edit that level, and reads and writes through that level's routes only: no screen reads a route of a
+higher role to fill a gap.
+
+**The card.**
+- **Member limit**: the field "Answer only in channels with at most … members" with its own **Save member limit**
+  (disabled until the value changes; "Saved." after). Only "a whole number, at least 2" is checked in the browser.
+  Below the instance an empty field saves `null` (inherit) and its placeholder is the inherited value. The hint
+  names the limit above in one sentence ("The instance allows at most 100.", "Your organization allows at most
+  80.", "Your workspace allows at most 50."), then "Direct messages are always answered.". A 422
+  `channel_limit_above_ceiling` is the field's error: "Can't be more than <ceiling> (the <level> limit).", the
+  level in the words instance, organization, workspace.
+- An organization reads the instance's value only while it is the one in force. With its own lower value the hint
+  is "It can be at most the instance's limit." and the empty field's placeholder is "Same as the instance"; the
+  refusal still names the number.
+- **Channels**: one list per platform connection, headed "<Platform> · <label>", with **Add channel**. A row is the
+  channel (`~name`; an issue tracker's space as it is; **A private channel** when the API sends no label, never its
+  id), the platform, the badge **Allowed** or **Blocked**, and **Remove**, which asks first and says what changes
+  (a private channel: "Only a member of a private channel can add it again."). With an allowed row the list says
+  "Agents here answer only in allowed channels on <Platform>." A connection that takes no new entry (not active, or
+  not serving the level) shows only while it has entries, without **Add channel**.
+- **Add channel**: a dialog with a search field (searched on the server, `…/spaces?for=rules`), the channels as a
+  single choice with "N members" (and "Private"; an issue tracker's spaces show no count), and **Block** (chosen
+  first: a first allowed entry closes every other channel) or **Allow**. Errors, in the dialog: "~<name> is already
+  on this list.", "A list holds at most 200 channels.", and the shared connector-unavailable sentence.
+
+**Where.**
+- **Administration**: a connection's page (**Connected for organizations**) has the card after **Who uses it**: that
+  connection's lists and the instance's limit (`channels.max_members`), hint "Default 100. Applies to every
+  platform. Direct messages are always answered.". It is saved as any instance setting (preview, then a
+  confirmation when the server calls it a loosening) and is read-only with the lock pill when Helm sets it. An issue
+  tracker's page has no limit field. **Chat platforms** itself shows the limit alone: it is the topic page of the
+  settings section `channels` (All settings and Set in Helm link there).
+- **Organization › Chat platforms**: the card below the connected platforms, for owners and admins.
+- **Workspace › Settings › General**: the card below the form, for the workspace's owners in their own right (the
+  Bring-your-own field's rule: hidden for everyone else). The platforms its lists can name are those one of the
+  workspace's agents can be put on (`presence-options`; the organization's own list is for its owners and admins).
+  With no agent it says "Add an agent to this workspace to list channels here.".
+- **Agent › Automations › Chats** (and a bring-your-own agent's Connect page): the card with the agent's own limit
+  and one list per platform it is on, for owners of its workspace in their own right; a Set up control (line
+  **Member limit and channel lists**). Under it the fold **Where <Agent> answers** (read when opened): the limit in
+  force with who set it, and per platform the entries of the four levels that apply, each "Set by the instance /
+  your organization / your workspace / <Agent>". Anyone else, an organization's owners and admins without their own
+  access included (D-538), gets neither and no read is made for them.
+
+**Why an agent is silent** (Agent › Chats).
+- A bound channel with `closed` shows **Not answering** and one line, at every view level: "Blocked by your
+  organization." (or "for the whole instance", "by your workspace", "for <Agent>"), "Not on your workspace's
+  allowed channels." (or the instance's, your organization's, <Agent>'s), "~<name> has 312 members; agents here
+  answer in channels of at most 100 (instance).", or "Member count couldn't be read.". A bound space that is not a
+  public channel comes without its member count (C-1225): the line is then "~<name> has more members than agents
+  here answer.", with no number. **Add to a channel** and its 422 are for the channel's members and keep it.
+- The line links to the level's page where this viewer may open it: the instance's Chat platforms (instance
+  admins), the organization's (its owners and admins), the workspace's General (its owners). The badge is amber
+  (`AttentionChip`) only with that link, and the danger badge without one. The agent's own level has no link: its
+  card is on the same page.
+- **Add to a channel** asks with `agent_id`. A closed channel is a disabled option marked "(not answering)", with
+  each one's reason listed under the field. A 422 `space_closed` on adding shows the same sentence.
+- Test ids: `where-agents-answer`, `channel-limit`, `channel-list-<integration>`, `binding-closed`,
+  `agent-effective-rules`.
+
 ### Rules for every screen in this section
 
 - §Visual design applies: tokens, shared primitives, both themes, no horizontal scroll at 390 px, axe-clean.

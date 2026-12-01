@@ -15,6 +15,7 @@ import {
   type Presence,
 } from "@/lib/api/channels";
 import { ApiError } from "@/lib/api/client";
+import { closedFromError, closedText } from "@/lib/channel-rules";
 import { cn } from "@/lib/utils";
 
 import { dmUrl } from "./connected-done";
@@ -26,8 +27,17 @@ export function isTalkable(p: Presence): boolean {
 }
 
 /** The refusals of `POST /v1/agents/{agent}/space-bindings` (C-713) that name a next action. */
-function BindError({ error }: { error: unknown }) {
+function BindError({ error, space, agentName }: { error: unknown; space?: string; agentName: string }) {
   if (!error) return null;
+  // (P6-CHL-3, C-1225) Closed for this agent: the same sentence as on a bound channel.
+  const closed = closedFromError(error);
+  if (closed) {
+    return (
+      <Notice tone="danger" role="alert">
+        {closedText(closed, { space, agent: agentName })}
+      </Notice>
+    );
+  }
   if (error instanceof ApiError && error.code === "link_required") {
     return (
       <Notice tone="pending" role="alert" className="space-y-2">
@@ -45,13 +55,15 @@ function BindError({ error }: { error: unknown }) {
  * "Add it to a channel": the channels the person is in where the bot already is
  * (`GET /v1/integrations/{id}/spaces?mine=true`), bound with `POST …/space-bindings` (C-713/C-714).
  */
-function ChannelPicker({ agentId, integrationId, botLabel }: { agentId: string; integrationId: string; botLabel: string }) {
-  const spaces = useMySpaces(integrationId, true);
+function ChannelPicker({ agentId, agentName, integrationId, botLabel }: { agentId: string; agentName: string; integrationId: string; botLabel: string }) {
+  const spaces = useMySpaces(integrationId, agentId, true);
   const create = useCreateSpaceBinding(agentId);
   const [space, setSpace] = useState("");
   const [listen, setListen] = useState<Listen>("mentions");
 
   const items = spaces.data?.items ?? [];
+  const shut = items.flatMap((s) => (s.closed ? [{ ref: s.space_ref, label: s.label, why: closedText(s.closed, { space: s.label, agent: agentName }) }] : []));
+  const asked = items.find((s) => s.space_ref === create.variables?.space_ref)?.label;
   const bound = create.isSuccess ? items.find((s) => s.space_ref === create.variables?.space_ref) : undefined;
 
   function submit(e: React.FormEvent) {
@@ -63,7 +75,7 @@ function ChannelPicker({ agentId, integrationId, botLabel }: { agentId: string; 
   return (
     <form className="space-y-3" onSubmit={submit} aria-busy={create.isPending}>
       {spaces.isPending ? <p className="text-sm text-muted">Looking for the channels you are in…</p> : null}
-      {spaces.isError ? <BindError error={spaces.error} /> : null}
+      {spaces.isError ? <BindError error={spaces.error} agentName={agentName} /> : null}
       {spaces.isSuccess && items.length === 0 ? (
         <Notice tone="neutral" role="status">
           No channel to show yet. Invite {botLabel} to a channel you are in (a private channel too), then reload this list.
@@ -75,13 +87,24 @@ function ChannelPicker({ agentId, integrationId, botLabel }: { agentId: string; 
             <select id="bind-space" className={inputClass} value={space} onChange={(e) => setSpace(e.target.value)}>
               <option value="">Select…</option>
               {items.map((s) => (
-                <option key={s.space_ref} value={s.space_ref}>
+                <option key={s.space_ref} value={s.space_ref} disabled={!!s.closed}>
                   {s.kind === "private" ? "Private · " : "# "}
                   {s.label}
+                  {s.closed ? " (not answering)" : ""}
                 </option>
               ))}
             </select>
           </Field>
+          {/* A native option can't carry a hint: why each disabled one can't be added is said under the list. */}
+          {shut.length > 0 ? (
+            <ul aria-label="Channels that can't be added" className="space-y-1 text-xs text-muted">
+              {shut.map((s) => (
+                <li key={s.ref} className="break-words">
+                  <span className="font-medium text-ink-2">{s.label}</span>: {s.why}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <Field id="bind-listen" label="Listen">
             <Select id="bind-listen" value={listen} onChange={(v) => setListen(v as Listen)} options={[{ value: "mentions", label: "Only when mentioned" }, { value: "all", label: "Every message" }]} />
           </Field>
@@ -92,7 +115,7 @@ function ChannelPicker({ agentId, integrationId, botLabel }: { agentId: string; 
           Bound. {botLabel} announced itself in {bound.label}.
         </Notice>
       ) : null}
-      <BindError error={create.error} />
+      <BindError error={create.error} space={asked} agentName={agentName} />
       <div className="flex flex-wrap gap-2">
         {items.length ? (
           <Button type="submit" disabled={!space || create.isPending}>
@@ -112,7 +135,7 @@ function ChannelPicker({ agentId, integrationId, botLabel }: { agentId: string; 
  * (FIX-127 Part C) What to do after attaching: talk to the bot in a DM, or invite it to a channel and
  * bind it here. Shown for an active shared presence, to people who own the agent.
  */
-export function NextSteps({ agentId, orgId, presence }: { agentId: string; orgId?: string; presence: Presence }) {
+export function NextSteps({ agentId, agentName = "this agent", orgId, presence }: { agentId: string; agentName?: string; orgId?: string; presence: Presence }) {
   // The owner-only list may be refused to a workspace owner who is not an org admin: then no DM link.
   const integrations = useIntegrations(orgId);
   const integration = integrations.data?.items.find((i) => i.id === presence.integration_id);
@@ -148,7 +171,7 @@ export function NextSteps({ agentId, orgId, presence }: { agentId: string; orgId
         <h4 className="text-sm font-semibold text-ink">Add it to a channel</h4>
         <p className="text-sm text-ink-2">Invite {botLabel} to the channel first, then bind it here.</p>
         {open ? (
-          <ChannelPicker agentId={agentId} integrationId={presence.integration_id} botLabel={botLabel} />
+          <ChannelPicker agentId={agentId} agentName={agentName} integrationId={presence.integration_id} botLabel={botLabel} />
         ) : (
           <Button variant="outline" onClick={() => setOpen(true)}>
             Add to a channel

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 
 import { IntegrationDialog } from "@/components/channels/integration-dialog";
 import { IntegrationSettings } from "@/components/channels/integration-settings";
+import { InstanceWhereAgentsAnswer } from "@/components/channels/where-agents-answer-levels";
 import { MutationError, StatusChip } from "@/components/channels/shared";
 import { EVERY_ORGANIZATION, servingBody, servingError, WhoUsesChoice, type Serving } from "@/components/channels/who-uses";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
@@ -247,6 +248,8 @@ export function InstanceIntegrationPage({ connector, id, onBack }: { connector: 
         </div>
       </Section>
       <WhoUses row={row} />
+      {/* (P6-CHL-3) The instance's lists of this connection, and its member limit. */}
+      <InstanceWhereAgentsAnswer row={row} connector={info} />
       <LinkedPeople row={row} />
       <Delete row={row} noun={noun} onDeleted={onBack} />
       {updating && info ? <IntegrationDialog owner={OWNER} connector={info} existing={row} onClose={() => setUpdating(false)} /> : null}

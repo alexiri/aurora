@@ -105,6 +105,7 @@ const SETTINGS_SECTION_PAGE: Record<string, { path: string; tab?: string }> = {
   limits: { path: "/admin/platform", tab: "limits" },
   outgoing_webhooks: { path: "/admin/apps", tab: "advanced" },
   tool_problems: { path: "/admin/tool-problems" },
+  channels: { path: "/admin/chat-platforms" },
 };
 
 /** Where else a section's keys are shown (`governance` splits three ways): the topic and the page of each part. */

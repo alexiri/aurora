@@ -52,7 +52,7 @@ export const channelKeys = {
   presences: (agent: string) => ["agents", agent, "presences"] as const,
   presenceOptions: (agent: string) => ["agents", agent, "presence-options"] as const,
   bindings: (agent: string) => ["agents", agent, "space-bindings"] as const,
-  mySpaces: (integration: string) => ["channel-integrations", integration, "my-spaces"] as const,
+  mySpaces: (integration: string, agent: string) => ["channel-integrations", integration, "my-spaces", agent] as const,
   reach: (agent: string) => ["agents", agent, "reach"] as const,
   workspaceChats: (ws: string) => ["workspaces", ws, "agent-chats"] as const,
   /** Under the organization's integrations, so whatever changes those reads this again. */
@@ -332,14 +332,14 @@ export function useSpaceBindings(agent: string, enabled = true) {
   });
 }
 
-/** The spaces the caller is in where the integration's shared bot is present (C-714). */
-export function useMySpaces(integration: string, enabled: boolean) {
+/** The spaces the caller is in where the integration's shared bot is present (C-714), each with whether it is closed for the agent (C-1225). */
+export function useMySpaces(integration: string, agent: string, enabled: boolean) {
   return useQuery({
-    queryKey: channelKeys.mySpaces(integration),
+    queryKey: channelKeys.mySpaces(integration, agent),
     queryFn: () =>
       unwrap(
         api.GET("/v1/integrations/{id}/spaces", {
-          params: { path: { id: integration }, query: { mine: true } },
+          params: { path: { id: integration }, query: { mine: true, agent_id: agent } },
         }),
       ),
     enabled,

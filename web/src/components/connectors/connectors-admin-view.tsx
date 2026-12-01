@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { InstanceLimitCard } from "@/components/channels/where-agents-answer-levels";
 import { SecretOnce } from "@/components/ui/secret-once";
 import { EmptyState, ErrorState, Loading } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,8 @@ export function ConnectorsAdminView() {
     body = (
       <>
         <PlatformsList connectors={q.data.items} onAdd={() => setView({ kind: "add" })} onManage={(id) => setView({ kind: "detail", id })} />
+        {/* (P6-CHL-3) Settings section `channels` lives here: All settings and Set in Helm link to this page. */}
+        <InstanceLimitCard />
         <details className="group rounded-card border border-line bg-surface shadow-card" data-testid="chat-platforms-advanced">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink">
             Advanced · connector hosts, tokens and replicas

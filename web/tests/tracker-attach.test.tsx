@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { err, json } from "./support/api";
+import { agentRuleRoutes } from "./support/channel-rules";
 import { wrap } from "./support/render";
 import {
   gitlab,
@@ -30,6 +31,7 @@ const OWNER_ONLY = "Only owners of Operations can give Daneel its own GitLab acc
 
 function setup(options: unknown[], extra: Record<string, Handler> = {}, presences: unknown[] = []) {
   return recordingFetch({
+    ...agentRuleRoutes(),
     "GET /v1/connectors": () => json(200, { items: [gitlab, jira, mattermost] }),
     "GET /v1/workspaces/w1": () => json(200, workspace),
     "GET /v1/agents/a1/presences": () => json(200, { items: presences }),

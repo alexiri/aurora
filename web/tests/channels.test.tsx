@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { wrap } from "./support/render";
 import { err, json } from "./support/api";
+import { agentRuleRoutes, instanceRuleRoutes, orgRuleRoutes } from "./support/channel-rules";
 
 let search = "token=aui_secret";
 vi.mock("next/navigation", () => ({
@@ -58,6 +59,7 @@ const integ = {
 describe("ChannelsView", () => {
   function setup(post: Handler) {
     return mockFetch({
+      ...orgRuleRoutes(),
       "GET /v1/connectors": () => json(200, { items: [slack] }),
       "GET /v1/orgs/o1/channel-integrations": () => json(200, { items: [integ], next_cursor: null }),
       "POST /v1/orgs/o1/channel-integrations": post,
@@ -112,6 +114,7 @@ describe("ChannelsView verified-email auto-link switch (RFE-001)", () => {
   const withEmail = { ...slack, capabilities: { ...slack.capabilities, email_verified: true } };
   function setup(connector: unknown, config: Record<string, unknown>) {
     return mockFetch({
+      ...orgRuleRoutes(),
       "GET /v1/connectors": () => json(200, { items: [connector] }),
       "GET /v1/orgs/o1/channel-integrations": () => json(200, { items: [{ ...integ, config }], next_cursor: null }),
       "PATCH /v1/channel-integrations/i1": () => json(200, { ...integ, config }),
@@ -240,6 +243,7 @@ describe("ConnectorsAdminView", () => {
 
   it("maps connector_in_use on delete", async () => {
     mockFetch({
+      ...instanceRuleRoutes(),
       "GET /v1/admin/connectors": () => json(200, { items: [{ ...pending, status: "active", widening: [] }] }),
       "DELETE /v1/admin/connectors/slack": () => err(409, "connector_in_use"),
     });
@@ -257,6 +261,7 @@ describe("AgentChannelsTab", () => {
   };
   function setup(extra: Record<string, Handler> = {}, caps: Record<string, boolean> = { presence_shared: true }) {
     return mockFetch({
+      ...agentRuleRoutes(),
       "GET /v1/connectors": () => json(200, { items: [{ ...slack, capabilities: caps }] }),
       "GET /v1/orgs/o1/channel-integrations": () => json(200, { items: [integ], next_cursor: null }),
       "GET /v1/agents/a1/presences": () => json(200, { items: [] }),
@@ -270,7 +275,7 @@ describe("AgentChannelsTab", () => {
           ],
         }),
       "GET /v1/agents/a1/space-bindings": () =>
-        json(200, { items: [{ id: "b1", integration_id: "i1", space_ref: "C1", space_label: "#general", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T }] }),
+        json(200, { items: [{ id: "b1", integration_id: "i1", space_ref: "C1", space_label: "#general", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T, closed: null }] }),
       "GET /v1/agents/a1/reach": () => json(200, { items: [grant, { ...grant, id: "g2", subject_label: "#old", state: "blocked" }], next_cursor: null }),
       ...extra,
     });

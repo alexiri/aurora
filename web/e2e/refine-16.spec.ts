@@ -84,7 +84,7 @@ for (const scheme of ["light", "dark"] as const) {
       test("Renaming the workspace says Saved and the switcher shows the new name", async ({ page }) => {
         const errors = await open(page, "/o/acme/w/main/settings", scheme);
         await page.getByLabel("Name").fill("Bob's Lab");
-        await page.getByRole("button", { name: "Save" }).click();
+        await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect(page.getByTestId("saved-name")).toContainText("Saved. The workspace is now called Bob's Lab.");
         await check(page, errors);
       });

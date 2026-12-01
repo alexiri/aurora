@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { wrap } from "./support/render";
 import { err, json } from "./support/api";
+import { agentRuleRoutes } from "./support/channel-rules";
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(""),
@@ -54,10 +55,11 @@ const spaces = {
     { space_ref: "G1", label: "secret-plans", kind: "private", bot_present: true },
   ],
 };
-const binding = { id: "b1", integration_id: "i1", space_ref: "C1", space_label: "town-square", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T };
+const binding = { id: "b1", integration_id: "i1", space_ref: "C1", space_label: "town-square", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T, closed: null };
 
 function setup(extra: Record<string, Handler> = {}, presences: unknown[] = [presence], options: unknown[] = [{ ...option, attached: true }]) {
   return mockFetch({
+    ...agentRuleRoutes(),
     "GET /v1/connectors": () => json(200, { items: [] }),
     "GET /v1/orgs/o1": () => json(200, { id: "o1", slug: "acme", name: "Acme", external_id: null, app_posture: "open", settings: {}, my_role: "admin", created_at: T }),
     "GET /v1/orgs/o1/channel-integrations": () => json(200, { items: [integ], next_cursor: null }),
@@ -120,7 +122,7 @@ describe("Add to a channel", () => {
   it("lists my spaces and binds with the default listen mode", async () => {
     const calls = setup({ "POST /v1/agents/a1/space-bindings": () => json(201, binding) });
     const select = await openPicker();
-    expect(calls.find((c) => c.key === "GET /v1/integrations/i1/spaces")?.url).toBe("?mine=true");
+    expect(calls.find((c) => c.key === "GET /v1/integrations/i1/spaces")?.url).toBe("?mine=true&agent_id=a1");
     expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Select…", "# town-square", "Private · secret-plans"]);
     expect(screen.getByLabelText("Listen")).toHaveValue("mentions");
     const submit = screen.getByRole("button", { name: "Add to this channel" });

@@ -883,6 +883,17 @@ export async function mockApi(
     }
     // (FIX-314, C-1231) The organization's agents on a connection: rows of their own shape, none by default.
     if (/^\/v1\/orgs\/[^/]+\/channel-integrations\/[^/]+\/agents$/.test(p)) return json({ items: [] });
+    // (P6-CHL-3, C-1224, C-1225) "Where agents answer": no entry at any level, and the instance's default limit.
+    if (/\/channel-space-rules$/.test(p)) return json({ items: [], next_cursor: null });
+    if (/^\/v1\/agents\/[^/]+\/channel-rules$/.test(p)) return json({ max_members: { value: 100, level: "instance" }, entries: [] });
+    if (p === "/v1/admin/settings/channels") {
+      return json({
+        section: "channels", title: "Chat channels", description: "Where agents answer in chat.", editable: true, generation: 1,
+        settings: [{ key: "channels.max_members", value: 100, default: 100, source: "default", locked: false, helm_key: "channels.maxMembers", schema: { kind: "int" } }],
+        fields: [{ key: "channels.max_members", label: "Largest channel agents answer in", help: "Agents stay silent in larger channels.", kind: "int" }],
+      });
+    }
+    if (p === `/v1/agents/${agent.id}`) return json({ ...agent, channel_max_members: null, effective_channel_max_members: { value: 100, level: "instance" } });
     if (p.endsWith("/agents")) return json({ items: [agent] });
     // P4-PRV-1: the agent's preview shares (the Previews tab; the sandbox view marks port 3000 shared).
     if (/^\/v1\/agents\/[^/]+\/previews$/.test(p)) return json({ shares: previewShares });

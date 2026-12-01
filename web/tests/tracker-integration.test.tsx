@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { err, json } from "./support/api";
+import { orgRuleRoutes } from "./support/channel-rules";
 import { wrap } from "./support/render";
 import { gitlab, instance, integration, mattermost, org, recordingFetch, type Handler } from "./support/tracker";
 
@@ -19,6 +20,7 @@ const WARNING =
 
 function setup(items: unknown[] = [], extra: Record<string, Handler> = {}, providers?: { id: string; display_name: string }[]) {
   return recordingFetch({
+    ...orgRuleRoutes(),
     "GET /v1/connectors": () => json(200, { items: [gitlab, mattermost] }),
     "GET /v1/instance": () => json(200, instance(providers)),
     "GET /v1/orgs/o1": () => json(200, org),
