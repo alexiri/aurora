@@ -157,6 +157,7 @@ pub async fn apply(
                     crate::domains::channels::mirror::post_platform_note(
                         tx,
                         f.conversation_id,
+                        &f.door,
                         &format!("steer-failed:{}", f.id),
                         "Couldn't steer your message in (the agent missed it). It will run after the current turn.",
                     )
@@ -186,6 +187,7 @@ pub async fn apply(
                 crate::domains::channels::mirror::post_platform_note(
                     tx,
                     t.conversation_id,
+                    &t.door,
                     &format!("send-now-failed:{}:{outcome}", t.id),
                     if outcome == "nothing_running" {
                         "Nothing was running to move to the background."

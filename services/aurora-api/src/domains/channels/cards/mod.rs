@@ -27,8 +27,10 @@ use aurora_crypto::DerivedKeys;
 use aurora_db::DbError;
 use aurora_db::bus::Channel;
 use aurora_db::repo::channel_cards::{self as repo, CardRow, NewCard};
-use aurora_db::repo::channel_ops::{self as ops, InsertOp, SPEAKS_FOR};
-use aurora_db::repo::{channel_integrations as integrations, connectors};
+use aurora_db::repo::channel_ops::{self as ops, InsertOp, SPACE_CHECK, SPEAKS_FOR};
+use aurora_db::repo::{
+    action_approvals, approvals, channel_integrations as integrations, connectors, thread_links,
+};
 use aurora_protocol::connector::{MessagePostOp, MessageUpdateOp, Sender, Target};
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -202,6 +204,9 @@ pub struct NewPost<'a> {
     /// The agent the card is about (13 §5.14: not shown while its organization is not
     /// served); `None` for the platform's own menus.
     pub speaks_for: Option<Uuid>,
+    /// (13 §5.15) The agents the card's space must be open for before it is sent: set for a
+    /// request of a turn that was not accepted through that thread. Empty: not asked.
+    pub asks_first: Vec<Uuid>,
 }
 
 /// Queue the card's `message.post` and its `channel_cards` row. `false` = already posted
@@ -265,6 +270,10 @@ pub async fn post_card(
             .is_some_and(|i| i.is_instance())
     {
         payload[SPEAKS_FOR] = json!(agent);
+    }
+    // A card that is never sent leaves its row `failed`; the request stays in the dashboard.
+    if !p.asks_first.is_empty() {
+        payload[SPACE_CHECK] = json!(p.asks_first);
     }
     if !enqueue(
         conn,
@@ -372,6 +381,50 @@ pub async fn resettle_card(
     send_settle(conn, card, caps, summary, &format!("resettle:{}", card.id)).await
 }
 
+/// Whom a request card's space must be open for before a **new** line about it is posted
+/// there: the requesting agent, and where the thread is another agent's (a peer task's card in
+/// its origin's thread) that one too. Empty for a direct message and for the cards that only
+/// ever go to a person. A request that is gone names nobody who could be open (the nil id), so
+/// its line is dropped.
+async fn settle_asks_first(conn: &mut PgConnection, card: &CardRow) -> Result<Vec<Uuid>, ApiError> {
+    let agent = match card.subject_kind.as_str() {
+        "approval" => approvals::get(&mut *conn, card.subject_id)
+            .await?
+            .map(|a| a.agent_id),
+        "action_approval" => action_approvals::get(&mut *conn, card.subject_id)
+            .await?
+            .map(|a| a.agent_id),
+        _ => return Ok(Vec::new()),
+    };
+    if thread_links::is_direct_space(&mut *conn, card.integration_id, &card.space_ref).await? {
+        return Ok(Vec::new());
+    }
+    let Some(agent) = agent else {
+        return Ok(vec![Uuid::nil()]);
+    };
+    let mut ask = vec![agent];
+    let own = thread_links::thread_link(
+        &mut *conn,
+        card.integration_id,
+        agent,
+        &card.space_ref,
+        &card.thread_ref,
+    )
+    .await?;
+    if own.is_none()
+        && let Some(other) = thread_links::latest_for_thread(
+            &mut *conn,
+            card.integration_id,
+            &card.space_ref,
+            &card.thread_ref,
+        )
+        .await?
+    {
+        ask.push(other.agent_id);
+    }
+    Ok(ask)
+}
+
 /// Enqueue the platform op that shows `summary` on the card: an in-place edit where the platform
 /// supports it, else a short post in the thread.
 async fn send_settle(
@@ -430,7 +483,8 @@ async fn send_settle(
                 thread_ref: (!card.thread_ref.is_empty()).then(|| card.thread_ref.clone()),
             },
         };
-        let payload = mark(to_json(&MessagePostOp {
+        let in_space = matches!(target, Target::Space { .. });
+        let mut payload = mark(to_json(&MessagePostOp {
             target,
             sender,
             content: to_json(&Content::platform(summary))?,
@@ -441,6 +495,14 @@ async fn send_settle(
             reply_to: None,
             mention_speaker: None,
         })?);
+        // (13 §5.15) A new line in a thread is a new post: held until the space has been
+        // asked about, whichever turn raised the request.
+        if in_space {
+            let ask = settle_asks_first(conn, card).await?;
+            if !ask.is_empty() {
+                payload[SPACE_CHECK] = json!(ask);
+            }
+        }
         enqueue(
             conn,
             card.integration_id,

@@ -152,6 +152,8 @@ pub fn space(ch: &MmChannel) -> Space {
         reference: ch.id.clone(),
         kind: space_kind(&ch.kind),
         label,
+        // Added where the count can be read (`Integ::space_of`).
+        member_count: None,
     }
 }
 

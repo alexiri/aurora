@@ -13,7 +13,7 @@ use aurora_core::{ApiError, sanitize};
 use aurora_db::DbError;
 use aurora_db::repo::{
     action_approvals, agents, approvals, channel_integrations, channel_ops, peer_tasks,
-    reach_grants,
+    reach_grants, turns,
 };
 use aurora_protocol::connector::{Sender, Target};
 use std::collections::HashMap;
@@ -160,10 +160,12 @@ async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
     )?;
     let approvals_url =
         super::workspace_page_url(&mut tx, state, row.workspace_id, "approvals").await?;
+    let asks_first = asks_first(&mut tx, &link, row.turn_id, row.agent_id).await?;
     let posted = post_card(
         &mut tx,
         &caps,
         NewPost {
+            asks_first,
             integration_id: link.integration_id,
             subject_kind: "approval",
             subject_id: id,
@@ -209,10 +211,12 @@ async fn post_action_approval(state: &AppState, id: Uuid) -> Result<bool, ApiErr
     let card = build::action_approval(&m, &row, label)?;
     let approvals_url =
         super::workspace_page_url(&mut tx, state, row.workspace_id, "approvals").await?;
+    let asks_first = asks_first(&mut tx, &link, row.turn_id, row.agent_id).await?;
     let posted = post_card(
         &mut tx,
         &caps,
         NewPost {
+            asks_first,
             integration_id: link.integration_id,
             subject_kind: "action_approval",
             subject_id: id,
@@ -232,6 +236,36 @@ async fn post_action_approval(state: &AppState, id: Uuid) -> Result<bool, ApiErr
     .await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(posted)
+}
+
+/// (13 §5.15) Whom a card's space must be open for before it is sent into `link`: nobody in a
+/// direct message, or when the turn that raised the request was accepted through that thread.
+/// Else the requesting agent, and the thread's own agent where that is another (a peer task's
+/// card in its origin's thread).
+async fn asks_first(
+    conn: &mut sqlx::PgConnection,
+    link: &aurora_db::repo::thread_links::ThreadLinkRow,
+    turn: Option<Uuid>,
+    agent: Uuid,
+) -> Result<Vec<Uuid>, ApiError> {
+    if link.kind == "direct" {
+        return Ok(Vec::new());
+    }
+    let turn = match turn {
+        Some(t) => turns::get(&mut *conn, t).await?,
+        None => None,
+    };
+    if turn.is_some_and(|t| {
+        t.conversation_id == link.conversation_id
+            && crate::domains::channels::mirror::accepted_door(&t.door, link)
+    }) {
+        return Ok(Vec::new());
+    }
+    let mut ask = vec![agent];
+    if link.agent_id != agent {
+        ask.push(link.agent_id);
+    }
+    Ok(ask)
 }
 
 async fn integration_active(conn: &mut sqlx::PgConnection, id: Uuid) -> Result<bool, ApiError> {

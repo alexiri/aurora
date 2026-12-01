@@ -13,6 +13,8 @@
 
 use super::cards::{self, fanout};
 use super::dto::{ReachDecision, ReachDecisionRequest};
+use super::space_facts;
+use super::space_rules::{self, Closed, Levels};
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::action_approvals::dto::ActionDecision;
@@ -25,12 +27,13 @@ use crate::http::auth::{Caller, Principal};
 use aurora_channels::{ActionKind, ActionToken, Content, Decision, TokenError};
 use aurora_core::ApiError;
 use aurora_db::DbError;
+use aurora_db::repo::agents::AgentRow;
 use aurora_db::repo::channel_cards as card_repo;
 use aurora_db::repo::channel_inbox::InboxRow;
 use aurora_db::repo::channel_integrations::IntegrationRow;
 use aurora_db::repo::{
     action_approvals, agent_links, agents, approvals, channel_integrations, channel_presences,
-    dm_defaults, peer_tasks, reach_grants, space_bindings, turns, user_links, users,
+    connectors, dm_defaults, peer_tasks, reach_grants, space_bindings, turns, user_links, users,
 };
 use aurora_protocol::connector::ActionInvoked;
 use chrono::{DateTime, Utc};
@@ -226,6 +229,26 @@ impl Click<'_> {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// `space_open` for binding `agent` to a space, on the count the core holds or the
+    /// platform answers (13 §5.15).
+    async fn closed(&self, agent: &AgentRow, space_ref: &str) -> Result<Option<Closed>, Stop> {
+        let manifest = connectors::get(&self.state.pool, &self.integ.connector_id)
+            .await?
+            .and_then(|c| crate::domains::connectors::effective_manifest(&c));
+        let open_spaces =
+            super::capability_enabled(manifest.as_ref(), &self.integ.config, "open_spaces");
+        let (facts, _) =
+            space_facts::known(self.state, self.integ.id, space_ref, open_spaces).await?;
+        Ok(space_rules::space_open(
+            &self.state.pool,
+            self.state.ops().channels.max_members,
+            Levels::for_agent(agent),
+            &self.integ,
+            &facts,
+        )
+        .await?)
     }
 
     /// Record the use of the token. Called after the access law passed.
@@ -492,6 +515,18 @@ impl Click<'_> {
                     return refuse(
                         "unavailable",
                         "That agent is not available in this workspace chat.",
+                    );
+                }
+                // (13 §5.15, C-1225) A space closed for the agent is not bound. The select
+                // is in the adder's direct message, so the reason is said there; the choice
+                // is not used up.
+                if let Some(closed) = self.closed(&agent, space_ref.as_str()).await? {
+                    return refuse(
+                        "space_closed",
+                        &format!(
+                            "This agent can't answer in that channel: {}.",
+                            closed.words()
+                        ),
                     );
                 }
                 self.consume(claims, exp).await?;

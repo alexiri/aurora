@@ -1736,6 +1736,55 @@ async fn s21_a_persons_token_verifies_and_posts_as_that_person() -> R {
     Ok(())
 }
 
+// ------------------------------------------------ 26. member counts (phase 6, C-1226)
+
+/// A chat connector says how many members a space has: on the events that carry a space (never
+/// for a direct message), on `spaces.list` items and in `space.info`, which knows only spaces
+/// the bot can see.
+#[tokio::test]
+async fn s26_spaces_report_their_member_count() -> R {
+    let c = ctx(StartOptions::default()).await?;
+    let d =
+        c.0.driver
+            .post_message(msg("U1", Some("C1"), "hey <@bot:B1> how many are we"))
+            .await?;
+    assert_eq!(d.ack, Ack::Accepted);
+    let space = c.message_event(&d.message_ref).await?.space;
+    let counted = space.member_count.expect("an event's space has a count");
+    assert!(counted >= 1, "{counted}");
+
+    let dm = c.0.driver.post_message(msg("U1", None, "and here")).await?;
+    let dm = c.message_event(&dm.message_ref).await?.space;
+    assert_eq!((dm.kind, dm.member_count), (SpaceKind::Dm, None));
+
+    let r = c.op("spaces.list", json!({"limit": 50})).await?;
+    let listed: SpacesResult = serde_json::from_value(ok_data(&r))?;
+    let item = listed
+        .spaces
+        .iter()
+        .find(|s| s.reference == space.reference)
+        .expect("the channel is listed");
+    assert!(item.member_count.is_some_and(|n| n >= 1), "{item:?}");
+
+    let r = c
+        .op("space.info", json!({"space_ref": space.reference}))
+        .await?;
+    let info: SpaceInfoResult = serde_json::from_value(ok_data(&r))?;
+    assert_eq!(info.space.reference, space.reference);
+    assert_eq!(info.space.kind, SpaceKind::Channel);
+    assert!(info.space.member_count.is_some_and(|n| n >= 1), "{info:?}");
+
+    let r = c
+        .op(
+            "space.info",
+            json!({"space_ref": "nosuchchannel0000000000000"}),
+        )
+        .await?;
+    assert_eq!(err_code(&r), ErrorCode::NotFound);
+    c.0.finish().await?;
+    Ok(())
+}
+
 // ------------------------------------------------ open_spaces (phase 6)
 //
 // An issue tracker. The platform's side (items, assignments, the doorbell, rotation) is the

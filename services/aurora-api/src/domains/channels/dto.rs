@@ -1,5 +1,6 @@
 //! API-006 wire types (docs/API_CONTRACTS.md §M6).
 
+use super::space_rules::Closed;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -552,6 +553,9 @@ pub struct SpaceBinding {
     pub active: bool,
     pub bound_by: Option<UserRef>,
     pub created_at: DateTime<Utc>,
+    /// Why the rules close this space for the agent now (C-1225); `null` while it is open. A
+    /// binding of a closed space routes nothing until it opens again.
+    pub closed: Option<Closed>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -581,6 +585,8 @@ pub struct MySpacesQuery {
     pub query: Option<String>,
     /// 1..=50, default 25.
     pub limit: Option<u32>,
+    /// With `mine=true`: each item also says whether it is closed for this agent (`can_own`).
+    pub agent_id: Option<Uuid>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -594,6 +600,11 @@ pub struct MySpace {
     /// The platform's member count; absent when the connector sent none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_count: Option<u32>,
+    /// Only with `agent_id=`: why the space is closed for that agent, `null` when it is open
+    /// (C-1225). Absent without `agent_id=`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Closed>)]
+    pub closed: Option<Option<Closed>>,
 }
 
 #[derive(Serialize, ToSchema)]

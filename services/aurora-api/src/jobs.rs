@@ -914,6 +914,10 @@ pub fn spawn(
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e.message(), "orphan receipt sweep failed"),
             }
+            // (P6-CHL-2) A chat post held too long is given up, connector or no connector.
+            if let Err(e) = crate::domains::channels::space_gate::drop_stale(&cp).await {
+                tracing::warn!(error = %e.message(), "stale held post sweep failed");
+            }
             // (P4-NARR) Late collapses and trailing card updates.
             if let Err(e) = crate::domains::channels::narration::sweep(&cp).await {
                 tracing::warn!(error = %e.message(), "narration sweep failed");

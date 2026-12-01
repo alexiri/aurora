@@ -56,7 +56,38 @@ fn space() -> Space {
         reference: "C1".into(),
         kind: SpaceKind::Channel,
         label: "general".into(),
+        member_count: None,
     }
+}
+
+/// (C-1226) A space's member count is optional and absent from the wire when unknown, and
+/// `space.info` is an operation of its own whose answer is one space.
+#[test]
+fn space_member_count_is_optional_and_space_info_parses() -> R {
+    let without = serde_json::to_value(space())?;
+    assert!(without.get("member_count").is_none(), "{without}");
+    let old: Space = serde_json::from_value(json!({"ref": "C1", "kind": "channel"}))?;
+    assert_eq!(old.member_count, None);
+    let with: SpaceInfoResult = serde_json::from_value(json!({
+        "space": {"ref": "C1", "kind": "channel", "label": "general", "member_count": 0}
+    }))?;
+    assert_eq!(with.space.member_count, Some(0));
+    assert_eq!(
+        serde_json::to_value(&with)?["space"]["member_count"],
+        json!(0)
+    );
+    let op: Operation = serde_json::from_value(json!({
+        "op_id": "018f6a80-0000-7000-8000-000000000001",
+        "integration_id": "018f6a80-0000-7000-8000-000000000002",
+        "kind": "space.info",
+        "payload": {"space_ref": "C1"}
+    }))?;
+    assert_eq!(op.kind, OpKind::SpaceInfo);
+    assert!(
+        matches!(op.parse()?, OpPayload::SpaceInfo(i) if i.space_ref == "C1"),
+        "space.info parses as its own payload"
+    );
+    Ok(())
 }
 
 /// (C-1146) `handle` and `label` are optional and absent from the wire when unset.

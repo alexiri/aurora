@@ -40,6 +40,24 @@ const FULL: [&str; 7] = [
     "reactions",
 ];
 
+/// Answers every `space.info` until the test ends.
+fn answer_space_info(pool: sqlx::PgPool) {
+    tokio::spawn(async move {
+        loop {
+            let _ = sqlx::query(
+                "UPDATE channel_ops SET status='done', completed_at=now(),
+                    result=jsonb_build_object('space', jsonb_build_object(
+                        'ref', payload->>'space_ref', 'kind', 'channel',
+                        'label', payload->>'space_ref', 'member_count', 3))
+                  WHERE kind='space.info' AND status='pending'",
+            )
+            .execute(&pool)
+            .await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    });
+}
+
 fn caps(names: &[&str]) -> Value {
     let mut m = serde_json::Map::new();
     for n in names {
@@ -96,6 +114,8 @@ impl W {
         let gw = Uuid::now_v7();
         sqlx::query("INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at) VALUES ($1,'h','0',now(),now())")
             .bind(gw).execute(p).await.unwrap();
+        // (P6-CHL-2) The platform knows how big its spaces are: every one a channel of three.
+        answer_space_info(p.clone());
         W {
             h,
             org,
@@ -808,6 +828,91 @@ async fn shared_presence(w: &W, agent: Uuid, bot: &str) {
         .bind(Uuid::now_v7()).bind(agent).bind(w.integ).bind(bot).execute(w.pool()).await.unwrap();
 }
 
+/// An instance deny entry for `space` of `integ`.
+async fn deny_everywhere(w: &W, space: &str) {
+    sqlx::query(
+        "INSERT INTO channel_space_rules (id, level, integration_id, space_ref, space_label,
+             space_kind, effect)
+         VALUES ($1, 'instance', $2, $3, $3, 'channel', 'deny')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(w.integ)
+    .bind(space)
+    .execute(w.pool())
+    .await
+    .unwrap();
+}
+
+/// (P6-CHL-2, 13 §5.15 *Clicks*) A card posted before its space closed still works for an
+/// authorized clicker.
+#[tokio::test]
+async fn a_card_click_in_a_space_that_has_closed_still_works() {
+    let w = W::new(&FULL).await;
+    let (id, op) = w.approval_card().await;
+    deny_everywhere(&w, "C1").await;
+    let out = w
+        .click_in(
+            w.integ,
+            &W::token(&op, "Allow once"),
+            "U_MEMBER",
+            None,
+            Some("C1"),
+        )
+        .await;
+    assert_eq!(out["result"], "done", "{out}");
+    assert_eq!(w.status("approvals", id).await, "approved");
+}
+
+/// (P6-CHL-2, C-1225) The `binding.choose` choice binds no closed space.
+#[tokio::test]
+async fn binding_choose_binds_no_closed_space() {
+    let w = W::new(&FULL).await;
+    shared_presence(&w, w.agent, "B1").await;
+    let mut tx = w.pool().begin().await.unwrap();
+    card_requests(&w.h.state)
+        .binding_choose(
+            &mut tx,
+            BindingChoose {
+                integration_id: w.integ,
+                actor_user_id: w.owner,
+                actor_ref: "U_OWNER".into(),
+                space_ref: "C9".into(),
+                space_label: "C9".into(),
+                allowed_agent_ids: vec![w.agent],
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let op = w.ops("message.post").await.pop().unwrap().1;
+    let tok = W::token(&op, "select");
+    // Closed since the select was sent: by a deny entry, so nothing needs to be asked.
+    deny_everywhere(&w, "C9").await;
+    let out = w
+        .click_in(
+            w.integ,
+            &tok,
+            "U_OWNER",
+            Some(&w.agent.to_string()),
+            Some("D_OWNER"),
+        )
+        .await;
+    assert_eq!(out["reason"], "space_closed", "{out}");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM space_bindings")
+            .fetch_one(w.pool())
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(w.token_uses().await, 0, "the select is not used up");
+    let lines = w.notice_lines().await;
+    assert!(
+        lines.iter().any(|l| l.contains("it is on a deny list")),
+        "{lines:?}"
+    );
+}
+
 #[tokio::test]
 async fn binding_choose_creates_the_binding_for_owners_only() {
     let w = W::new(&FULL).await;
@@ -1116,7 +1221,7 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
         "Couldn't steer your message in (the agent missed it). It will run after the current turn.";
     for _ in 0..2 {
         let mut conn = w.pool().acquire().await.unwrap();
-        mirror::post_platform_note(&mut conn, w.conv, "steer-failed:one", text).await;
+        mirror::post_platform_note(&mut conn, w.conv, &json!({}), "steer-failed:one", text).await;
     }
     let posts: Vec<_> = w
         .ops("message.post")
@@ -1128,7 +1233,8 @@ async fn a_failed_control_is_posted_to_the_chat_thread_as_a_platform_note_once()
     assert_eq!(posts[0].1["target"]["thread_ref"], "T1");
     // A conversation without a chat thread posts nothing and fails nothing.
     let mut conn = w.pool().acquire().await.unwrap();
-    mirror::post_platform_note(&mut conn, Uuid::now_v7(), "steer-failed:two", text).await;
+    let nowhere = Uuid::now_v7();
+    mirror::post_platform_note(&mut conn, nowhere, &json!({}), "steer-failed:two", text).await;
     assert_eq!(
         w.ops("message.post")
             .await

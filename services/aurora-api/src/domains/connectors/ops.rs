@@ -129,6 +129,11 @@ pub(super) async fn notify(
         .map_err(|e| ApiError::internal(e.to_string()))
 }
 
+/// Wake the connector's claim long-poll: ops of it became claimable without being enqueued.
+pub(crate) async fn wake(conn: &mut PgConnection, connector: &str) -> Result<(), ApiError> {
+    notify(conn, Channel::Ops, &json!({"connector": connector})).await
+}
+
 /// Drop the queued ops of agents that are gone or whose organization their integration no
 /// longer serves ([`ops::drop_unserved`]) and wake whoever waits for one. Call in the
 /// transaction that stops serving or deletes: with `integration` for a change of who is
@@ -404,6 +409,9 @@ async fn claim(
     };
     let deadline = Instant::now() + wait;
     loop {
+        // (13 §5.15) Posts waiting for the question about their space are decided while the
+        // connector that would send them is here to answer it.
+        crate::domains::channels::space_gate::kick(&s, &c.connector.id);
         let rows = ops::claim(
             &s.pool,
             &c.connector.id,
