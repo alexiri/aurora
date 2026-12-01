@@ -54,7 +54,7 @@ is not a target (MM-001 findings were identical on 12.0.2).
 | `server_url` | text | https URL of the Mattermost server |
 | `team` | text | team name or id |
 | `bot_token` | secret | access token of a bot account (shared mode; required) |
-| `admin_token` | secret, optional | system-admin personal access token: enables dedicated presences, ephemeral posts, slash-command registration |
+| `admin_token` | secret, optional | system-admin personal access token: enables **creating** an agent's own bot (`presence_provision`; pasting an existing account's token needs none), ephemeral posts, slash-command registration |
 | `shared_bot_display_name` | text, default `agents.default_name` (`Daneel`) | applied to the bot profile when the bot token allows |
 
 `verified_email_autolink` (boolean, default `false`) is **not** a connector setup

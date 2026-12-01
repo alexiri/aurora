@@ -166,3 +166,113 @@ a pasted one. Errors show the refusals in words. The rule for owners in their ow
 
 ## Numbers
 D-541, C-1233, SEC-185, migration `20261201000308`.
+
+## Completion report
+
+Built on `alexiri/p6-bottoken`, base `e7450adc` with local master `a35282a4` (D-542) merged. Master has since gained two
+docs-only commits (`feffc908`, `a8beeda1`), not merged here. Not pushed, not merged into master. D-542 and the amended
+decision 2 override the first draft's "Contract", "Security" and "Tests" wording above (`not_a_bot` is gone).
+
+### Done, by scope item
+- **Protocol:** `presence_identity { platform_user_ref, handle, is_bot?, auth_service? }`; `presence.deprovision`
+  `origin`; op error codes `account_too_powerful`, `account_not_in_team`, `bot_in_use`; schemas regenerated.
+- **Mattermost:** `presence_provision` declared and narrowed instead of `presence_dedicated`; `bot_token` field with
+  `fields_optional`; read-only validation of a pasted token (admin, shared bot, team; every failed or unreadable lookup
+  refuses); no call on deprovision of a pasted account; stored old narrowing read as `presence_provision: false`.
+- **Own-token reads (finding 1, SEC-185 (1)):** one function, `Integ::read_as_acting` (`integ.rs`). It runs only
+  without an admin token and uses only the presence named by `as_presence`, which is set for events from that
+  presence's own WebSocket (catch-up included) and for operations it sends.
+- **Fake:** `fields_optional` paste, pasted validation, pasted deprovision does nothing.
+- **API:** `dedicated_ways`, `Presence.origin` and `account_kind`, attach `service_account`, `PUT
+  /v1/presences/{id}/credentials`, `provision_unavailable`, re-attach rules, no rename or icon change for pasted
+  accounts, linking guard on all four paths under a per-account advisory lock, migration `20261201000308` (both
+  columns), read-time compatibility for stored narrowings, `fields_optional` in `GET /v1/connectors`.
+- **Account kind** is decided in one core function, `presences::account_kind`. The connector no longer decides it.
+- **Web:** three identities, paste field and help, confirmation checkbox, refusals in words, row text, Replace token,
+  audit label.
+- **Docs:** `03`, `05`, `13`, `14`, `20`, `API_CONTRACTS` (C-1233), operator guide, Mattermost README. `PROGRESS` and
+  `FEATURES` are left to the coordinator.
+
+### Decisions in the lane
+- **Confirmation UI:** the simpler way. The checkbox appears after the server answers `attestation_required`, and goes
+  when the token or the choice changes.
+- **Names:** `bot_in_use` is kept. Its message is "This account already answers for another agent." The help text has
+  one added sentence about a service account's token. New code `account_belongs_to_agent` for the refused link.
+- **"On that connection"** is the integration itself: `(connector_id, tenant_ref)` is unique, so a tenant has one. The
+  paster's own link is also checked on every integration of the connector (the same server's other teams).
+- The linked-account refusal applies to bots too (stricter).
+- The pasted fields travel as a sealed copy opened at claim, so no stored op ever holds them (stronger than scrubbing).
+  A pasted deprovision carries **no credential**, so even a connector that ignores `origin` cannot disable the bot.
+- A `credential_dead` answer to a check of pasted fields no longer disables the presence. Without this, a typo in
+  Replace token would disable a working presence. It also applies to re-attach.
+- Re-attach of a pasted presence takes a token of the same account. A refused re-attach of a manual presence from
+  before `origin` changes nothing.
+- Connection-backed (tracker) presences stay `origin: created`, `account_kind: bot`.
+
+### For the security review (SEC-185)
+- **D-538 summary:** an administrator without own access now also sees `origin` and `account_kind` (they describe the
+  bot, as `mode` does). Nothing else in the summary changed. Please confirm.
+- **Linking guard covers every dedicated presence,** tracker and provisioned ones too: nobody can link such an account.
+- **Not covered (by the "on that connection" wording):** an account that backs a presence on one team's connection can
+  still be linked on another team's connection to the same server, and can back one agent on each of the two.
+- **Shared caches in the connector:** what a presence's own read fetched (channel record, member count, a channel found
+  by name) is cached per integration as before, and may serve a later event. No other token is used; the private channel
+  name rule still checks the author's membership. A cached "count unreadable" is asked again during a presence's own work.
+- Auto-link on the same connection is already stopped by the echo guard; the new check matters only in the race where
+  the account becomes a presence while its message is being processed. The test drives that race through the lock.
+
+### Limits without an admin token
+`file.fetch`, `history.read` and `space.info` still never use a presence's token. So files and thread history in a
+pasted account's direct messages are unavailable. A post from a turn that did not start in a chat thread (a schedule,
+say) into a private channel that only that account is in is not sent once the core's cached member count has expired
+(5 minutes). Ordinary replies in the thread are not affected. Lifting this needs `space.info` to name the presence it
+asks for: a follow-up if wanted. Documented in `20`.
+
+### What the instance admin sees on upgrade
+The Mattermost manifest is widened ("New capability: presence_provision." and a new presence setup field,
+`bot_token`), so it **waits for approval** in Administration › Connectors (only `plugins.allow_unsigned`, development,
+auto-approves). Until then connections behave as before. After approval, connections saved without an admin token offer
+pasting without being saved again.
+
+### Compatibility
+A manual connector (fields, no backing connection) must now answer `presence_identity`, else 502. Its presences are
+`pasted` from now on (no rename, icon or platform deprovision), and one that is not reported as a bot needs the
+confirmation. One existing test's fake answer was updated for this (`presence_manual_setup_fields_are_validated`).
+
+### Tests added and changed
+- Added: `tests/it/channel_presence_pasted.rs` (16), two in `channels_inbox.rs` (auto-link race, echo of a service
+  account), Mattermost unit tests (pasted validation, deprovision, manifest and narrowing, token isolation, stored
+  narrowing), one fake test, `web/tests/presence-pasted.test.tsx` (20), one journey in `fix-314-agent-chats.spec.ts`
+  (both themes, 390 and 1280 px, axe and overflow).
+- Changed: `channels_mgmt.rs` (pasting world; the manual answer above), `permission_matrix.rs`, `route_inventory.rs`,
+  and four web files for the new identity options (`agent-chats`, `channels`, `tracker-attach`,
+  `tracker-bot-credentials`). Nothing skipped or loosened.
+- **Seen failing first:** 15 API tests against the old implementation (all 15 failed). 17 of the 20 web tests against
+  the old `web/src` (the other 3 pin behaviour that already held). 6 Mattermost tests against a deliberately broken
+  implementation (before D-542 reshaped some of them).
+- **Not seen failing:** the Mattermost manifest/narrowing and stored-narrowing tests, the fake test, the legacy
+  re-attach test, the new Playwright journey, and the auto-link race test in its final form. The first version of that
+  test could not be set up (two connections to one tenant), so it was rewritten after the implementation. In the owner
+  test, I corrected the expected 403 code for an org admin to the existing `workspace_access_required`.
+
+### Gate (all through `test.sh` / `heavy.sh`, lane `p6-bottoken`)
+- `rust -p aurora-api -E 'test(/^channel/) | test(/^agent_chats::/) | test(/^connector/) | test(/^permission_matrix::/)
+  | test(/^route_inventory::/) | test(/openapi/) | test(/space_rule/) | test(/user_tokens::/)'`: final code, 481 of
+  482 passed in one run; the last (`permission_matrix_routes_by_principal`) was cut off by my run's own time limit and
+  passed when rerun alone.
+- `rust --crates aurora-db,aurora-connector-mattermost,aurora-connector-fake,aurora-protocol`: 94, 143, 9, 46 passed.
+- `web vitest`, 34 files found with `rg` (every test importing the changed components or helpers, plus the drift
+  tests): 440 passed; the 20 new ones failed only on a wrong test import, and 20/20 passed after the fix.
+- `web playwright --project=mocked`: `fix-314-agent-chats` 16, `tracker-pings` 12, `agent-tabs` 14, `automations` 28,
+  `p6-chl-3-where-agents-answer` 20, `instance-integrations` 14, all passed.
+- `cargo fmt --all --check`; `cargo clippy -p aurora-protocol -p aurora-connector-mattermost -p aurora-connector-fake
+  -p aurora-db -p aurora-api --all-targets -- -D warnings`; `cargo check --workspace --all-targets`: clean.
+- `bash scripts/guards/run-all.sh`: all passed. `python3 scripts/extract-schema.py --check`: up to date.
+- `pnpm typecheck` clean; `pnpm lint` 0 errors, 7 warnings, none in the files I linted from this change.
+- `web/openapi.json`, `schema.d.ts` and `schemas/` regenerated.
+
+### Left
+- **No real Mattermost was used.** The connector is tested against a mock server only. Still to prove on 11.7: a bot
+  token and a service account's token can read `users/me` (`is_bot`, `roles`) and `users/me/teams`, and an agent
+  answers a direct message to a pasted account on a connection without an admin token.
+- The conformance suite and `scripts/e2e` journeys were not run (CI). I found nothing in them to change; they compile.

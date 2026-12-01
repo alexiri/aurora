@@ -303,6 +303,20 @@ linked one, *Invite @bot to the channel, then try again* when the bot is not in 
 a plain "you are not a member" when you are not in the channel (nobody can bind an agent to a
 conversation they are not part of). Direct conversations cannot be bound.
 
+**An agent's own account.** On *Attach*, a workspace's owner can give the agent its own
+identity instead of the shared bot. **Its own bot: create one** needs the connection's admin
+token. **Its own bot: use an existing bot** needs none: paste the access token of a bot
+account, or of a service account (a regular account that is nobody's own; the owner confirms
+that), after adding it to the team. A system administrator's account, an account a person has
+linked in Aurora and an account another agent uses are refused. Aurora never changes or
+disables a pasted account; revoke its token in Mattermost when you no longer want it used.
+
+*Upgrading:* this adds the `presence_provision` capability and the `bot_token` presence
+field to the Mattermost connector's manifest, so an instance administrator is asked to
+**approve the new manifest** (*Administration → Connectors*). Until then, connections behave
+as before. After it, connections saved without an admin token offer pasting without being
+saved again.
+
 ## Self-hosted connectors (advanced)
 
 A self-hosted connector is a service you deploy yourself, with its own `aun_…` token and the
