@@ -68,9 +68,10 @@ pub fn kick(state: &AppState, connector: &str) {
     });
 }
 
-/// (integration, agents, space): one question. The space must be open for every agent: the one
-/// speaking, and for a peer task's card also the one whose thread it is.
-type Question = (Uuid, Vec<Uuid>, String);
+/// (integration, agents, space, posting presence): one question. The space must be open for
+/// every agent: the one speaking, and for a peer task's card also the one whose thread it is.
+/// The presence is the dedicated one that sends the held post, if one does (C-1233).
+type Question = (Uuid, Vec<Uuid>, String, Option<Uuid>);
 
 fn question_of(held: &Held) -> Question {
     let agents = held
@@ -84,7 +85,12 @@ fn question_of(held: &Held) -> Question {
         .or_else(|| held.payload.get("space_ref"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    (held.integration_id, agents, space.to_owned())
+    let posting = held
+        .payload
+        .pointer("/sender/presence_id")
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse().ok());
+    (held.integration_id, agents, space.to_owned(), posting)
 }
 
 /// Gives up on every post held longer than `SPACE_HELD_MAX_AGE`: dropped unsent as
@@ -152,7 +158,10 @@ async fn decide_held(s: &AppState, connector: &str) -> Result<(), ApiError> {
 
 /// `space_open` for the question. What cannot be told apart from a closed space (no agent, no
 /// active integration, no space named) is closed; an error is neither.
-async fn may_post(s: &AppState, (integration, asked, space): &Question) -> Result<bool, ApiError> {
+async fn may_post(
+    s: &AppState,
+    (integration, asked, space, posting): &Question,
+) -> Result<bool, ApiError> {
     if asked.is_empty() {
         return Ok(false);
     }
@@ -169,7 +178,7 @@ async fn may_post(s: &AppState, (integration, asked, space): &Question) -> Resul
         .await?
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     let open_spaces = super::capability_enabled(manifest.as_ref(), &integ.config, "open_spaces");
-    let (facts, _) = space_facts::known(s, integ.id, space, open_spaces).await?;
+    let (facts, _) = space_facts::known(s, integ.id, space, open_spaces, *posting).await?;
     for agent in asked {
         let Some(agent) = agents::get(&s.pool, *agent).await? else {
             return Ok(false);

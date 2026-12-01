@@ -44,6 +44,7 @@ use aurora_core::{ApiError, sanitize};
 use serde_json::Value;
 
 use crate::domains::connectors::ops::CorrelatedError;
+use aurora_db::repo::channel_presences::AccountScope;
 
 pub use dto::*;
 pub use links::queue_handle_lookup;
@@ -139,9 +140,73 @@ pub(crate) fn capability_enabled(manifest: Option<&Value>, config: &Value, name:
         Some(Value::Object(_)) => true,
         _ => false,
     };
-    on(manifest.and_then(|m| m.pointer(&format!("/capabilities/{name}"))))
-        && !matches!(
+    let narrowed = |name: &str| {
+        matches!(
             config.pointer(&format!("/_capabilities/{name}")),
             Some(Value::Bool(false))
         )
+    };
+    // (C-1233) A narrowing stored before `presence_provision` existed said "no admin token"
+    // with `presence_dedicated: false`. Under a manifest that declares it narrowed with that
+    // meaning (`legacy_dedicated_narrowing`) and names `presence_provision`, and while nothing
+    // stored does, it is read as narrowing that instead. Without the declaration
+    // `presence_dedicated: false` keeps saying no dedicated presence at all.
+    let before_provision = manifest.is_some_and(|m| {
+        on(m.pointer("/capabilities/legacy_dedicated_narrowing"))
+            && m.pointer(PROVISION_IN_MANIFEST).is_some()
+    }) && config
+        .pointer("/_capabilities/presence_provision")
+        .is_none()
+        && narrowed("presence_dedicated");
+    let off = match name {
+        "presence_dedicated" if before_provision => false,
+        "presence_provision" if before_provision => true,
+        _ => narrowed(name),
+    };
+    on(manifest.and_then(|m| m.pointer(&format!("/capabilities/{name}")))) && !off
+}
+
+const PROVISION_IN_MANIFEST: &str = "/capabilities/presence_provision";
+
+/// (SEC-185) The scope every question "whose account is this?" is asked over, for an
+/// integration on `tenant_ref` (its stored one unless it is being validated): the integration
+/// alone, unless its connector's **approved** manifest says `account_scope: "host"`, which
+/// makes it every integration of the connector on the same host (the part of `tenant_ref`
+/// before the first `/`). Never read from the connector's name.
+pub(crate) async fn account_scope(
+    conn: &mut sqlx::PgConnection,
+    integration: uuid::Uuid,
+    tenant_ref: Option<&str>,
+) -> Result<AccountScope, aurora_db::DbError> {
+    let integ = aurora_db::repo::channel_integrations::get(&mut *conn, integration)
+        .await?
+        .ok_or(aurora_db::DbError::NotFound)?;
+    let connector = aurora_db::repo::connectors::get(&mut *conn, &integ.connector_id).await?;
+    let host_wide = connector
+        .as_ref()
+        .and_then(crate::domains::connectors::effective_manifest_ref)
+        .and_then(|m| m.pointer("/capabilities/account_scope"))
+        .and_then(Value::as_str)
+        == Some("host");
+    let host = host_wide.then(|| {
+        let tenant = tenant_ref.unwrap_or(&integ.tenant_ref);
+        tenant.split('/').next().unwrap_or(tenant).to_owned()
+    });
+    Ok(AccountScope {
+        integration,
+        connector_id: integ.connector_id,
+        host,
+    })
+}
+
+/// (C-1233) Whether the connector can create an account of an agent's own for this integration.
+/// A manifest without `presence_provision` means what `presence_dedicated` says.
+pub(crate) fn provision_enabled(manifest: Option<&Value>, config: &Value) -> bool {
+    if !capability_enabled(manifest, config, "presence_dedicated") {
+        return false;
+    }
+    if manifest.is_some_and(|m| m.pointer(PROVISION_IN_MANIFEST).is_some()) {
+        return capability_enabled(manifest, config, "presence_provision");
+    }
+    config.pointer("/_capabilities/presence_provision") != Some(&Value::Bool(false))
 }

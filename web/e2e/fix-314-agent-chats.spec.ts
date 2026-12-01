@@ -77,10 +77,77 @@ async function clean(page: Page, shot: string, scheme: Scheme, width: number) {
   expect(await serious(page)).toEqual([]);
 }
 
+/**
+ * (P6-BOTTOKEN, C-1233, D-542) An owner on a connection that offers both ways to an own bot, the agent in no chat yet:
+ * the first attach of a regular account's token is refused until the owner says it is a service account.
+ */
+async function pasteStack(page: Page, bodies: unknown[]) {
+  const pasted = {
+    ...presence, mode: "dedicated", origin: "pasted", account_kind: "service_account", handle: "daneel-service-account-of-the-physics-department",
+    bindings: { count: 0 },
+  };
+  let attached = false;
+  await page.route("**/v1/**", async (route) => {
+    const request = route.request();
+    const p = new URL(request.url()).pathname;
+    const reply = (status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (p === "/v1/connectors") {
+      const field = { name: "bot_token", label: "Bot access token", type: "secret", required: true };
+      return reply(200, { items: [{ ...connector, presence_setup: { dedicated: { fields: [field], fields_optional: true } } }] });
+    }
+    if (p === `/v1/agents/${agent.id}/presence-options`) {
+      return reply(200, { items: [{
+        integration_id: integrationId, scope: "org", connector_id: "mattermost", connector_name: "Mattermost", tenant_label: LABEL,
+        modes: ["dedicated", "shared"], can_attach: ["dedicated", "shared"], dedicated_ways: ["create", "paste"],
+        presence_setup: { dedicated: { fields: [{ name: "bot_token", label: "Bot access token", type: "secret", required: true }] } },
+        connection: null, attached,
+      }] });
+    }
+    if (p === `/v1/agents/${agent.id}/presences`) {
+      if (request.method() !== "POST") return reply(200, { items: attached ? [pasted] : [] });
+      const body = request.postDataJSON() as { service_account?: boolean };
+      bodies.push(body);
+      if (!body.service_account) return reply(422, { error: { code: "attestation_required", message: "x" } });
+      attached = true;
+      return reply(201, pasted);
+    }
+    return route.fallback();
+  });
+}
+
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [390, 1280]) {
     test.describe(`${scheme} theme, ${width} px`, () => {
       test.use({ viewport: { width, height: 900 } });
+
+      test("an owner pastes an existing account's token and says it is a service account", async ({ page }) => {
+        const bodies: unknown[] = [];
+        await open(page, "/o/acme/w/main/agents/daneel", scheme, "admin");
+        // Registered after `open`'s routes, so it answers first.
+        await pasteStack(page, bodies);
+        await page.goto("/o/acme/w/main/agents/daneel?tab=channels");
+        const identity = page.getByLabel("Identity");
+        await expect(identity.locator("option")).toHaveText(["Select…", "Its own bot: create one", "Its own bot: use an existing bot", "Shared bot"]);
+        await identity.selectOption("paste");
+        await page.getByLabel("Bot access token", { exact: true }).fill("an-account-token");
+        await expect(page.getByText("In Mattermost: Integrations › Bot Accounts", { exact: false })).toBeVisible();
+        await page.getByRole("button", { name: "Attach", exact: true }).click();
+        const confirm = page.getByLabel("This is a service account, not a person's account");
+        await expect(confirm).toBeVisible();
+        await clean(page, "owner-paste-confirm", scheme, width);
+        await confirm.check();
+        await page.getByRole("button", { name: "Attach", exact: true }).click();
+        const list = page.getByRole("list", { name: "Presence list" });
+        await expect(list).toContainText("Own account @daneel-service-account-of-the-physics-department · service account");
+        await expect(list.getByRole("button", { name: "Replace token…" })).toBeVisible();
+        await list.getByRole("button", { name: "Replace token…" }).click();
+        await expect(list.getByRole("button", { name: "Replace token", exact: true })).toBeVisible();
+        await clean(page, "owner-pasted-row", scheme, width);
+        expect(bodies).toEqual([
+          { integration_id: integrationId, mode: "dedicated", fields: { bot_token: "an-account-token" } },
+          { integration_id: integrationId, mode: "dedicated", fields: { bot_token: "an-account-token" }, service_account: true },
+        ]);
+      });
 
       test("a member sees the bot and the channel count on the header and in Automations", async ({ page }) => {
         const calls = await open(page, "/o/acme/w/main/agents/daneel", scheme, "member");

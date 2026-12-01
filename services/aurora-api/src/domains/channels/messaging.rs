@@ -129,6 +129,11 @@ impl Platform {
         }
     }
 
+    /// The agent's own (dedicated) presence, when that is what posts here.
+    fn own_presence(&self) -> Option<Uuid> {
+        (self.presence.mode != "shared").then_some(self.presence.id)
+    }
+
     fn connector(&self) -> &str {
         &self.presence.connector_id
     }
@@ -433,12 +438,15 @@ async fn closed_for(
     ctx: &Ctx,
     space_ref: &str,
     listed: Option<&Space>,
+    // (C-1233) The dedicated presence about to post there, whose own question this then is.
+    posting: Option<Uuid>,
 ) -> Result<Option<Closed>, Fail> {
     let open_spaces = ctx.open_spaces();
     let facts = match listed {
         Some(space) if space.member_count.is_some() => SpaceFacts::of(space, open_spaces),
         _ => {
-            let (mut facts, _) = space_facts::known(s, ctx.id(), space_ref, open_spaces).await?;
+            let (mut facts, _) =
+                space_facts::known(s, ctx.id(), space_ref, open_spaces, posting).await?;
             if let Some(space) = listed {
                 facts.kind = space.kind.clone();
             }
@@ -461,6 +469,8 @@ pub(crate) async fn facts_for_approval(
     s: &AppState,
     integration: Uuid,
     space_ref: &str,
+    // Whose approved post it is; `None` for a post as a person, which no presence sends.
+    agent: Option<Uuid>,
 ) -> Option<SpaceFacts> {
     let asked: Result<SpaceFacts, Fail> = async {
         let integ = channel_integrations::get(&s.pool, integration)
@@ -470,7 +480,17 @@ pub(crate) async fn facts_for_approval(
             .await?
             .and_then(|c| crate::domains::connectors::effective_manifest(&c));
         let open_spaces = Ctx::new(integ, manifest).open_spaces();
-        let (facts, _) = space_facts::known(s, integration, space_ref, open_spaces).await?;
+        let own = match agent {
+            Some(agent) => {
+                let mut conn = s.pool.acquire().await?;
+                load_platform(&mut conn, integration, agent)
+                    .await
+                    .ok()
+                    .and_then(|platform| platform.own_presence())
+            }
+            None => None,
+        };
+        let (facts, _) = space_facts::known(s, integration, space_ref, open_spaces, own).await?;
         Ok(facts)
     }
     .await;
@@ -519,7 +539,8 @@ pub(crate) async fn require_open(
     space_ref: &str,
     label: &str,
 ) -> Result<(), Fail> {
-    match closed_for(s, agent, &platform.ctx, space_ref, None).await? {
+    let own = platform.own_presence();
+    match closed_for(s, agent, &platform.ctx, space_ref, None, own).await? {
         Some(closed) => Err(space_closed(label, closed)),
         None => Ok(()),
     }
@@ -616,7 +637,8 @@ pub(crate) async fn outbound_gate(
         return denied(unreachable(r, &platform));
     }
     drop(conn);
-    match closed_for(s, agent, &platform.ctx, &r.reference, None).await? {
+    let own = platform.own_presence();
+    match closed_for(s, agent, &platform.ctx, &r.reference, None, own).await? {
         Some(closed) => Err(space_closed(&r.label, closed)),
         None => Ok(None),
     }
@@ -894,7 +916,8 @@ async fn lookup_and_pin(
         if !may_reach {
             continue;
         }
-        match closed_for(s, agent, &p.ctx, &sp.reference, Some(sp)).await? {
+        // A listing, not a post: asked as nobody's own.
+        match closed_for(s, agent, &p.ctx, &sp.reference, Some(sp), None).await? {
             Some(why) => closed.push((r.label, why)),
             None => {
                 open.insert(sp.reference.clone());
@@ -1701,7 +1724,7 @@ impl ActionHandler for SendMessage {
         if p.kind != "space" {
             return None;
         }
-        facts_for_approval(state, p.integration_id, &p.reference).await
+        facts_for_approval(state, p.integration_id, &p.reference, Some(p.agent_id)).await
     }
 
     async fn execute(

@@ -340,6 +340,55 @@ async fn neutral_errors_and_capability_gating() -> R {
     Ok(())
 }
 
+/// (C-1233) Pasted presence fields are checked as an existing account's token, and a pasted
+/// account is left alone when it is detached.
+#[tokio::test]
+async fn a_pasted_account_token_is_validated_and_never_deprovisioned() -> R {
+    let f = FakeConnector::default();
+    seed(&f);
+    let token = f
+        .platform
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .new_account_token("B1", None);
+    let manifest = f.manifest();
+    assert_eq!(
+        manifest.presence_setup["dedicated"]["fields_optional"],
+        true
+    );
+    let validate = |config: Value, token: &str| {
+        let mut o = op(
+            "credentials.validate",
+            json!({"config": config, "credentials": {"bot_token": token}}),
+        );
+        o.kind = OpKind::CredentialsValidate;
+        o.presence_id = Some(Uuid::now_v7());
+        o
+    };
+    let r = f.execute(validate(json!({}), &token)).await;
+    let data = r.data.ok_or("no data")?;
+    assert_eq!(
+        data["presence_identity"],
+        json!({"platform_user_ref": "B1", "handle": "b1", "is_bot": true})
+    );
+    let r = f
+        .execute(validate(json!({"_shared_bot_refs": ["B0", "B1"]}), &token))
+        .await;
+    assert_eq!(r.error.map(|e| e.code), Some(ErrorCode::BotInUse));
+    let r = f.execute(validate(json!({}), "unknown")).await;
+    assert_eq!(r.error.map(|e| e.code), Some(ErrorCode::CredentialDead));
+    let mut gone = op(
+        "presence.deprovision",
+        json!({"presence_id": Uuid::now_v7(), "reason": "detached", "platform_user_ref": "B1",
+               "tenant_ref": "t", "tenant_label": "T", "origin": "pasted"}),
+    );
+    gone.kind = OpKind::PresenceDeprovision;
+    assert_eq!(f.execute(gone).await.outcome, Outcome::Ok);
+    let p = f.platform.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(p.users.contains_key("B1"), "the account is still there");
+    Ok(())
+}
+
 struct EchoEvents;
 impl Respond for EchoEvents {
     fn respond(&self, req: &Request) -> ResponseTemplate {

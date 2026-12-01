@@ -4,6 +4,7 @@ use super::Retry;
 use super::send::{self, Ctx};
 use crate::app::AppState;
 use crate::audit::{self, AuditActor, AuditEvent, Outcome};
+use crate::domains::channels::links;
 use crate::domains::channels::sign_in_link::{self, SignInLink};
 use crate::domains::connectors::inbox::InboxError;
 use aurora_core::sanitize;
@@ -95,8 +96,17 @@ async fn link_by_verified_email(
     if !member {
         return Ok(None);
     }
-    match user_links::insert(pool, ctx.id(), user_ref, user.id, "verified_email").await {
+    let mut tx = pool.begin().await.retry()?;
+    // (D-542) An agent's account is nobody's to link.
+    if links::backs_an_agent(&mut tx, ctx.id(), user_ref)
+        .await
+        .retry()?
+    {
+        return Ok(None);
+    }
+    match user_links::insert(&mut *tx, ctx.id(), user_ref, user.id, "verified_email").await {
         Ok(link_id) => {
+            tx.commit().await.retry()?;
             queue_lookup(state, ctx, link_id, user_ref).await;
             Ok(Some(Speaker::User(user.id)))
         }
@@ -115,28 +125,20 @@ async fn link_by_sso_username(
     user_ref: &str,
     handle: Option<&str>,
 ) -> Result<Option<Speaker>, InboxError> {
-    let Some(provider) = sso_autolink_provider(&ctx.integ.config) else {
-        return Ok(None);
-    };
-    // The username is the handle without its sigil: nothing else is stripped or folded.
-    let Some(username) = handle
-        .map(|h| h.strip_prefix('@').unwrap_or(h))
-        .filter(|u| !u.is_empty() && u.chars().count() <= 255)
+    let Some((provider, user)) = sso_member(state, ctx.id(), &ctx.integ.config, handle)
+        .await
+        .retry()?
     else {
         return Ok(None);
     };
-    // A provider that was removed from the configuration links nobody.
-    if crate::domains::oidc::service::provider(state, provider).is_err() {
+    let user = &user;
+    let mut tx = audit::begin(state).await.retry()?;
+    if links::backs_an_agent(&mut tx, ctx.id(), user_ref)
+        .await
+        .retry()?
+    {
         return Ok(None);
     }
-    // "Exactly one" counts the active members of every served organization.
-    let members = identities::active_members_by_username(&state.pool, provider, ctx.id(), username)
-        .await
-        .retry()?;
-    let [user] = members.as_slice() else {
-        return Ok(None);
-    };
-    let mut tx = audit::begin(state).await.retry()?;
     let link_id =
         match user_links::insert(&mut *tx, ctx.id(), user_ref, *user, "sso_username").await {
             Ok(id) => id,
@@ -165,6 +167,40 @@ async fn link_by_sso_username(
     audit::commit_critical(tx, &ev).await.retry()?;
     queue_lookup(state, ctx, link_id, user_ref).await;
     Ok(Some(Speaker::User(*user)))
+}
+
+/// (C-1183, 13 §5.14) **The SSO-username predicate**: with the integration's opt-in on and its
+/// sign-in service configured, the **one** active member of a served organization whose username
+/// there is `handle`, as `(provider, user)`. None or several: `None`. The auto-link links that
+/// member; a regular account with such a username is that person's, never an agent's (D-542).
+pub(crate) async fn sso_member<'a>(
+    state: &AppState,
+    integration: Uuid,
+    config: &'a serde_json::Value,
+    handle: Option<&str>,
+) -> Result<Option<(&'a str, Uuid)>, aurora_db::DbError> {
+    let Some(provider) = sso_autolink_provider(config) else {
+        return Ok(None);
+    };
+    // The username is the handle without its sigil: nothing else is stripped or folded.
+    let Some(username) = handle
+        .map(|h| h.strip_prefix('@').unwrap_or(h))
+        .filter(|u| !u.is_empty() && u.chars().count() <= 255)
+    else {
+        return Ok(None);
+    };
+    // A provider that was removed from the configuration names nobody.
+    if crate::domains::oidc::service::provider(state, provider).is_err() {
+        return Ok(None);
+    }
+    // "Exactly one" counts the active members of every served organization.
+    let members =
+        identities::active_members_by_username(&state.pool, provider, integration, username)
+            .await?;
+    Ok(match members.as_slice() {
+        [user] => Some((provider, *user)),
+        _ => None,
+    })
 }
 
 /// The provider of the integration's SSO-username opt-in, when the switch is on.

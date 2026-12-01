@@ -399,6 +399,7 @@ async fn live() -> Option<Live> {
         connection_id: Some(connection),
         setup: Some(json!({"projects": [project, "NOSUCHPROJECT"]})),
         attached_at: Some(chrono::Utc::now().to_rfc3339()),
+        origin: None,
     });
     let driver = Arc::new(JiraDriver::new(
         Arc::new(FakeJira::start().await),

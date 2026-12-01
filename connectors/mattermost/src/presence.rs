@@ -1,6 +1,8 @@
 //! Dedicated presences (docs/20 §Operations): `presence.provision`, `.deprovision`,
-//! `.rename`, `.set_icon`. Every call needs the integration's system-admin token
-//! (the manifest only offers `presence_dedicated` when it is present and works).
+//! `.rename`, `.set_icon`. Every call here needs the integration's system-admin token
+//! (`presence_provision` is only offered when it is present and works). An existing bot whose
+//! token a person pasted (C-1233) never reaches these: the core queues no rename or icon change
+//! for it, and its deprovision does nothing on the platform.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -98,6 +98,32 @@ export function tokenHint(appId: string, host: string): { text: string; href: st
   return { text: "Create a personal access token while signed in as the agent's account.", href: null };
 }
 
+export type DedicatedWay = "create" | "paste";
+
+/**
+ * (C-1233) How an own bot can be had on an integration. A server that doesn't say: pasting where the platform takes
+ * fields, else creating.
+ */
+export function dedicatedWays(o: { modes: string[]; dedicated_ways?: DedicatedWay[] }, takesFields: boolean): DedicatedWay[] {
+  if (!o.modes.includes("dedicated")) return [];
+  return o.dedicated_ways ?? [takesFields ? "paste" : "create"];
+}
+
+/** The Mattermost team of a connection, from its label "<team> on <host>". */
+const teamOf = (tenantLabel: string): string => {
+  const at = tenantLabel.lastIndexOf(" on ");
+  return at > 0 ? tenantLabel.slice(0, at) : tenantLabel;
+};
+
+export const mattermostTokenHelp = (team: string): string =>
+  `In Mattermost: Integrations › Bot Accounts › Add Bot Account (or an existing bot › Create New Token). Copy the access token, add the bot to ${team}, and paste it here. Aurora never shows it again. For a service account, create a personal access token while signed in as it.`;
+
+/** (C-1233) The fields that paste an existing account's token; Mattermost's help names the team. */
+export function pasteFields<F extends { name: string }>(fields: F[], connectorId: string, tenantLabel: string): F[] {
+  if (connectorId !== "mattermost") return fields;
+  return fields.map((f) => (f.name === "bot_token" ? { ...f, help: mattermostTokenHelp(teamOf(tenantLabel)) } : f));
+}
+
 export const MAX_PROJECTS = 50;
 
 /** What the screens need to say why a probe or an attach was refused (C-1185). */
@@ -134,6 +160,23 @@ export function attachErrorText(error: unknown, c: AttachContext): string | null
       return `${c.platform} refused this token.${error.message ? ` ${error.message}` : ""}`;
     case "setup_invalid":
       return "Some of these settings aren't valid. Check them and try again.";
+    // (C-1233, D-542) A pasted account's refusals. None of them says who uses an account.
+    case "attestation_required":
+      return "This isn't a bot account. If it is a service account, confirm that below and try again.";
+    case "linked_person_account":
+      return "This account is linked to a person in Aurora. Use a service account or a bot.";
+    case "account_too_powerful":
+      return "This account is a system administrator. Use an account without that role.";
+    case "account_not_in_team":
+      return error.message || `Add the account to your team on ${c.platform} first.`;
+    case "bot_in_use":
+      return "This account already answers for another agent.";
+    case "provision_unavailable":
+      return "This connection can't create bots; paste an existing bot's token instead.";
+    case "different_bot":
+      return "That token belongs to a different account. Paste a token of the account this agent already uses.";
+    case "not_pasted":
+      return "Aurora created this bot, so there is no token to replace.";
     case "conflict":
       return `${c.agent} is already connected to ${c.host}.`;
     case "presence_attach_owner_only":

@@ -487,6 +487,8 @@ async fn do_config(
                 p.attached_at
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             ),
+            origin: (p.origin == "pasted")
+                .then_some(aurora_protocol::connector::PresenceOrigin::Pasted),
         });
     }
     for b in bindings

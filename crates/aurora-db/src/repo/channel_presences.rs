@@ -36,6 +36,11 @@ pub struct PresenceRow {
     pub platform_label: String,
     /// (C-1229) The agent's active space bindings on this integration.
     pub bindings_count: i64,
+    /// (C-1233) `created` (Aurora had the account made) or `pasted` (it existed and a person
+    /// pasted its token).
+    pub origin: String,
+    /// (D-542) `bot`, or `service_account`: a regular account a person said is one.
+    pub account_kind: String,
 }
 
 impl std::fmt::Debug for PresenceRow {
@@ -58,7 +63,8 @@ fn select() -> String {
         i.connector_id, i.tenant_label, pa.org_id, p.connection_id, p.setup, {served} AS served,
         COALESCE(NULLIF(btrim(co.display_name), ''), i.connector_id) AS platform_label,
         (SELECT count(*) FROM space_bindings sb WHERE sb.agent_id = p.agent_id
-            AND sb.integration_id = p.integration_id AND sb.active) AS bindings_count
+            AND sb.integration_id = p.integration_id AND sb.active) AS bindings_count,
+        p.origin, p.account_kind
     FROM channel_presences p JOIN channel_integrations i ON i.id = p.integration_id
     JOIN agents pa ON pa.id = p.agent_id
     LEFT JOIN connectors co ON co.id = i.connector_id",
@@ -198,6 +204,158 @@ pub async fn insert<'e, E: PgExecutor<'e>>(exec: E, n: &NewPresence<'_>) -> Resu
     .execute(exec)
     .await?;
     Ok(())
+}
+
+/// (C-1233) The presence's account is one whose token a person pasted.
+pub async fn set_pasted<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    account_kind: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE channel_presences SET origin='pasted', account_kind=$2, updated_at=now()
+          WHERE id=$1",
+    )
+    .bind(id)
+    .bind(account_kind)
+    .execute(exec)
+    .await?;
+    Ok(())
+}
+
+/// (D-542, SEC-185) Serializes, for the transaction, giving the platform account to an agent and
+/// linking it to a person: both take this before they look at the other.
+pub async fn lock_account(
+    conn: &mut PgConnection,
+    integration: Uuid,
+    platform_user_ref: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+             'channel-account:' || connector_id || ':' || $2, 0))
+           FROM channel_integrations WHERE id = $1",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// (SEC-185) **The integrations whose account ids mean the same accounts** as one
+/// integration's: what every question "whose account is this?" is asked over. Account ids are
+/// an integration's own, unless its connector says a whole host shares them (a chat server with
+/// one integration per team). Ids of different servers may collide, so nothing wider is asked.
+#[derive(Debug, Clone)]
+pub struct AccountScope {
+    pub integration: Uuid,
+    pub connector_id: String,
+    /// The part of `tenant_ref` before its first `/` that every integration in the scope
+    /// shares; `None`: the scope is the integration alone.
+    pub host: Option<String>,
+}
+
+/// The integrations (alias `i`) of a scope bound as `$1` connector, `$2` host, `$3` integration.
+const IN_SCOPE: &str = "i.connector_id = $1 AND CASE WHEN $2::text IS NULL THEN i.id = $3
+     ELSE split_part(i.tenant_ref, '/', 1) = $2 END";
+
+/// (D-542, SEC-185) Whether the account is already an agent identity in the scope: a dedicated
+/// presence's (other than `except`) or an integration's shared bot.
+pub async fn account_in_use<'e, E: PgExecutor<'e>>(
+    exec: E,
+    scope: &AccountScope,
+    platform_user_ref: &str,
+    except: Option<Uuid>,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (
+             SELECT 1 FROM channel_presences p
+               JOIN channel_integrations i ON i.id = p.integration_id
+              WHERE {IN_SCOPE} AND p.mode = 'dedicated' AND p.platform_user_ref = $4
+                AND ($5::uuid IS NULL OR p.id <> $5))
+          OR EXISTS (
+             SELECT 1 FROM channel_integrations i
+              WHERE {IN_SCOPE} AND i.shared_bot->>'platform_user_ref' = $4)"
+    )))
+    .bind(&scope.connector_id)
+    .bind(&scope.host)
+    .bind(scope.integration)
+    .bind(platform_user_ref)
+    .bind(except)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// (D-542, SEC-185) Whether the account backs an agent's dedicated presence in the scope: what
+/// an integration's shared bot may not be.
+pub async fn account_has_presence<'e, E: PgExecutor<'e>>(
+    exec: E,
+    scope: &AccountScope,
+    platform_user_ref: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (
+             SELECT 1 FROM channel_presences p
+               JOIN channel_integrations i ON i.id = p.integration_id
+              WHERE {IN_SCOPE} AND p.mode = 'dedicated' AND p.platform_user_ref = $4)"
+    )))
+    .bind(&scope.connector_id)
+    .bind(&scope.host)
+    .bind(scope.integration)
+    .bind(platform_user_ref)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// (D-542) Whether the account is a person's: anybody linked it on an integration of the scope.
+pub async fn account_is_linked<'e, E: PgExecutor<'e>>(
+    exec: E,
+    scope: &AccountScope,
+    platform_user_ref: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM user_links l
+           JOIN channel_integrations i ON i.id = l.integration_id
+          WHERE {IN_SCOPE} AND l.platform_user_ref = $4)"
+    )))
+    .bind(&scope.connector_id)
+    .bind(&scope.host)
+    .bind(scope.integration)
+    .bind(platform_user_ref)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// The shared bot of every integration of the scope.
+pub async fn shared_bot_refs<'e, E: PgExecutor<'e>>(
+    exec: E,
+    scope: &AccountScope,
+) -> Result<Vec<String>, DbError> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT i.shared_bot->>'platform_user_ref' FROM channel_integrations i
+          WHERE {IN_SCOPE} AND i.shared_bot->>'platform_user_ref' IS NOT NULL
+          ORDER BY 1"
+    )))
+    .bind(&scope.connector_id)
+    .bind(&scope.host)
+    .bind(scope.integration)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// Every integration of the scope with its settings.
+pub async fn scope_configs<'e, E: PgExecutor<'e>>(
+    exec: E,
+    scope: &AccountScope,
+) -> Result<Vec<(Uuid, serde_json::Value)>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.id, i.config FROM channel_integrations i WHERE {IN_SCOPE} ORDER BY i.id"
+    )))
+    .bind(&scope.connector_id)
+    .bind(&scope.host)
+    .bind(scope.integration)
+    .fetch_all(exec)
+    .await?)
 }
 
 /// (C-1185) Point a presence at the app connection that holds its token, with its setup fields.
@@ -363,13 +521,15 @@ pub struct DeprovisionTarget {
     pub integration_credentials_ref: String,
     /// (C-1185) Backed by an app connection: its deprovision carries no credential.
     pub connection_backed: bool,
+    /// (C-1233) `created` or `pasted`.
+    pub origin: String,
 }
 
 const TARGETS: &str = "SELECT p.id AS presence_id, p.integration_id, i.connector_id, p.agent_id,
         p.handle, a.org_id, i.org_id AS integration_org_id, p.platform_user_ref, i.tenant_ref,
         i.tenant_label, i.config,
         i.credentials_ref AS integration_credentials_ref,
-        p.connection_id IS NOT NULL AS connection_backed
+        p.connection_id IS NOT NULL AS connection_backed, p.origin
     FROM channel_presences p
     JOIN channel_integrations i ON i.id = p.integration_id
     JOIN agents a ON a.id = p.agent_id

@@ -299,7 +299,14 @@ fn info(r: &ConnectorRow) -> Option<ConnectorInfo> {
     let fields_of = |v: Option<&Value>| json!({"fields": v.and_then(|v| v.get("fields")).cloned().unwrap_or_else(|| json!([]))});
     let presence = m.get("presence_setup");
     let presence_setup = match presence.and_then(|p| p.get("dedicated")) {
-        Some(d) => json!({"dedicated": fields_of(Some(d))}),
+        Some(d) => {
+            let mut dedicated = fields_of(Some(d));
+            // (C-1233) Without the fields, the connector creates the account.
+            if d.get("fields_optional") == Some(&json!(true)) {
+                dedicated["fields_optional"] = json!(true);
+            }
+            json!({ "dedicated": dedicated })
+        }
         None => json!({}),
     };
     Some(ConnectorInfo {

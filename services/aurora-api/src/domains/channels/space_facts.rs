@@ -142,6 +142,7 @@ pub async fn info(
     s: &AppState,
     integration: Uuid,
     space_ref: &str,
+    posting: Option<Uuid>,
 ) -> Result<Space, CorrelatedError> {
     let value = ops::call_correlated(
         s,
@@ -151,7 +152,8 @@ pub async fn info(
             integration_id: Some(integration),
             presence_id: None,
             payload: json!(SpaceInfoOp {
-                space_ref: space_ref.to_owned()
+                space_ref: space_ref.to_owned(),
+                presence_id: posting,
             }),
             dedupe_key: None,
         },
@@ -210,11 +212,13 @@ pub async fn known(
     integration: Uuid,
     space_ref: &str,
     open_spaces: bool,
+    // (C-1233) The dedicated presence whose own post this is asked for.
+    posting: Option<Uuid>,
 ) -> Result<(SpaceFacts, bool), DbError> {
     if let Some(facts) = cached(s, integration, space_ref, open_spaces) {
         return Ok((facts, true));
     }
-    match info(s, integration, space_ref).await {
+    match info(s, integration, space_ref, posting).await {
         Ok(space) => {
             observe(s, integration, &space).await?;
             Ok((SpaceFacts::of(&space, open_spaces), true))

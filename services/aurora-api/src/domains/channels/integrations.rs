@@ -15,6 +15,7 @@ use aurora_core::{ApiError, Secret};
 use aurora_db::conflict_code;
 use aurora_db::repo::channel_integrations::{self as repo, IntegrationRow, NewIntegration};
 use aurora_db::repo::channel_ops;
+use aurora_db::repo::channel_presences;
 use aurora_db::repo::connectors;
 use aurora_db::repo::identities;
 use aurora_protocol::connector::CredentialsValidateResult;
@@ -386,6 +387,46 @@ fn shared_bot_json(res: &CredentialsValidateResult) -> Option<Value> {
         .and_then(|b| serde_json::to_value(b).ok())
 }
 
+/// The platform account a shared bot is.
+fn shared_ref(shared: Option<&Value>) -> Option<&str> {
+    shared
+        .and_then(|b| b.get("platform_user_ref"))
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+}
+
+/// (P6-BOTTOKEN, SEC-185 (4)) The reverse of the pasted-account checks, run in the transaction
+/// that saves an integration: its shared bot may not be an account that backs an agent's
+/// dedicated presence, nor one a person linked, in the integration's account scope on
+/// `tenant_ref`. Takes the account's lock (the one attaching and linking take) and holds it
+/// until the save commits, so call it before the transaction locks anything else. The
+/// refusals name nobody.
+pub(super) async fn require_free_shared_bot(
+    tx: &mut sqlx::PgConnection,
+    integration: Uuid,
+    tenant_ref: &str,
+    shared: Option<&Value>,
+) -> Result<(), ApiError> {
+    let Some(account) = shared_ref(shared) else {
+        return Ok(());
+    };
+    channel_presences::lock_account(tx, integration, account).await?;
+    let scope = super::account_scope(tx, integration, Some(tenant_ref)).await?;
+    if channel_presences::account_has_presence(&mut *tx, &scope, account).await? {
+        return Err(ApiError::unprocessable(
+            "account_belongs_to_agent",
+            "This account already answers for an agent.",
+        ));
+    }
+    if channel_presences::account_is_linked(&mut *tx, &scope, account).await? {
+        return Err(ApiError::unprocessable(
+            "linked_person_account",
+            "This account is linked to a person.",
+        ));
+    }
+    Ok(())
+}
+
 /// Runs the correlated `credentials.validate`. The op carries no integration id: it must be
 /// claimable by any live replica of the connector (13 §4.2), because the integration is not
 /// served (and so not owned) until it is `active`.
@@ -691,6 +732,11 @@ pub(super) async fn connect(
             return Err(e);
         }
     };
+    if let Err(e) = require_free_shared_bot(&mut tx, id, &res.tenant_ref, shared.as_ref()).await {
+        drop(tx);
+        remove_failed(s, &row).await;
+        return Err(e);
+    }
     if let Err(e) = repo::complete_validation(
         &mut *tx,
         id,
@@ -841,6 +887,14 @@ pub async fn patch(
                 return Err(e);
             }
         };
+        if let Err(e) =
+            require_free_shared_bot(&mut t, row.id, &row.tenant_ref, shared.as_ref()).await
+        {
+            if let Some(new) = &col {
+                discard(s, &integration_seal_ctx(row.id, row.org_id), new).await;
+            }
+            return Err(e);
+        }
         // The secret carried over was read before the connector was asked: a newer one made
         // meanwhile must not be put back.
         if has_doorbell && col.is_some() {

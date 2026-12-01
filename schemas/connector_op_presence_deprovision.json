@@ -8,6 +8,21 @@
         "org_deleted"
       ],
       "type": "string"
+    },
+    "PresenceOrigin": {
+      "description": "(C-1233) How a dedicated presence got its account.",
+      "oneOf": [
+        {
+          "const": "created",
+          "description": "Aurora had the connector create it.",
+          "type": "string"
+        },
+        {
+          "const": "pasted",
+          "description": "A person pasted the credential of an account that already existed: not Aurora's to\ndisable, rename or re-icon.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -23,6 +38,17 @@
         "string",
         "null"
       ]
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PresenceOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "(C-1233) Whose account it is; absent means `created`. For `pasted` the connector does\nnothing on the platform and the op carries no credential."
     },
     "platform_user_ref": {
       "type": "string"

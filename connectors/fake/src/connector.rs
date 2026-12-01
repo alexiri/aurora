@@ -677,7 +677,8 @@ impl FakeConnector {
                 // lookup (it may be gone and never owned by this replica).
                 // A tracker account is a person's to remove: nothing happens on the platform
                 // (C-1185; the op of a connection-backed presence carries no credential).
-                if self.open {
+                // (C-1233) Nor for a pasted account: it is not Aurora's.
+                if self.open || c.origin == Some(PresenceOrigin::Pasted) {
                     return ok(json!({}));
                 }
                 let token = op
@@ -704,7 +705,21 @@ impl FakeConnector {
                 let _ = c;
                 ok(json!({}))
             }
-            OpPayload::CredentialsValidate(c) if self.open => ok(crate::tracker::validate(&p, &c)?),
+            OpPayload::CredentialsValidate(c) if self.open => {
+                let mut out = crate::tracker::validate(&p, &c)?;
+                // (C-1233) Pasted presence fields: the account they belong to.
+                if op.presence_id.is_some() && out.get("presence").is_some() {
+                    let account = &out["presence"];
+                    out["presence_identity"] = json!({
+                        "platform_user_ref": account["platform_user_ref"],
+                        "handle": account["handle"],
+                    });
+                }
+                ok(out)
+            }
+            OpPayload::CredentialsValidate(c) if op.presence_id.is_some() => {
+                ok(validate_pasted(&p, &c)?)
+            }
             OpPayload::CredentialsValidate(c) => {
                 let token = c
                     .credentials
@@ -744,6 +759,35 @@ impl FakeConnector {
             )),
         }
     }
+}
+
+/// (C-1233) A pasted account token (`credentials.bot_token`): the account it belongs to, with
+/// whether it is a bot. The integration's shared bot is refused.
+fn validate_pasted(p: &Platform, op: &CredentialsValidateOp) -> Result<Value, OpError> {
+    let account = op
+        .credentials
+        .get("bot_token")
+        .and_then(Value::as_str)
+        .and_then(|t| p.account_tokens.get(t))
+        .and_then(|t| p.users.get(&t.user_ref))
+        .ok_or_else(|| OpError::new(ErrorCode::CredentialDead, "token rejected"))?;
+    let shared = op.config.get("_shared_bot_refs").and_then(Value::as_array);
+    if shared.is_some_and(|refs| {
+        refs.iter()
+            .any(|r| r.as_str() == Some(account.reference.as_str()))
+    }) {
+        return Err(OpError::new(
+            ErrorCode::BotInUse,
+            "the account is already in use",
+        ));
+    }
+    Ok(json!({
+        "tenant_ref": "fake-tenant",
+        "presence_identity": {
+            "platform_user_ref": account.reference, "handle": account.handle,
+            "is_bot": account.is_bot,
+        },
+    }))
 }
 
 fn user_json(u: &FakeUser) -> Value {
@@ -796,7 +840,10 @@ impl Connector for FakeConnector {
             capabilities.insert("open_spaces".into(), Value::Bool(true));
             capabilities.insert("addressed".into(), json!(ADDRESSED));
         }
-        let mut dedicated = json!({"fields": []});
+        // (C-1233) The chat fake creates a bot, or takes an existing account's pasted token.
+        let mut dedicated = json!({"fields_optional": true, "fields": [
+            {"name": "bot_token", "label": "Bot access token", "type": "secret",
+             "required": true}]});
         if self.open {
             dedicated = json!({"fields": [
                 {"name": "token", "label": "Access token", "type": "secret", "required": true}]});

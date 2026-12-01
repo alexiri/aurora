@@ -125,6 +125,11 @@ export function dedicatedFields(info: ConnectorInfo): FormField[] {
   return formFields(d);
 }
 
+/** (C-1233) Whether an own bot can be had without filling in the fields (the platform can create one). */
+export function fieldsOptional(info: ConnectorInfo): boolean {
+  return (info.presence_setup as { dedicated?: { fields_optional?: unknown } } | null)?.dedicated?.fields_optional === true;
+}
+
 /** A capability counts as supported unless explicitly false/absent. */
 export function hasCapability(info: ConnectorInfo, name: string): boolean {
   return (info.capabilities as Record<string, unknown> | null)?.[name] === true;

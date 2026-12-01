@@ -105,8 +105,9 @@ fn store_unavailable() -> ApiError {
 struct Item {
     op_id: Uuid,
     target: DeprovisionTarget,
-    /// `None` for a connection-backed presence (C-1185): its op carries no credential, the
-    /// connector answers `ok` without touching the platform, and a person revokes the token there.
+    /// `None` for a connection-backed presence (C-1185) and for a pasted account (C-1233): its
+    /// op carries no credential, the connector answers `ok` without touching the platform, and a
+    /// person revokes the token there.
     sealed: Option<SecretRef>,
 }
 
@@ -134,7 +135,9 @@ pub async fn prepare(s: &AppState, scope: Scope) -> Result<Prepared, ApiError> {
     // One decryption per integration.
     let mut creds: HashMap<Uuid, Option<Vec<u8>>> = HashMap::new();
     for t in targets {
-        if t.connection_backed {
+        // (SEC-185 (5)) Nothing to act on a pasted account with: a connector that did not
+        // read `origin` could not disable it either.
+        if t.connection_backed || t.origin == "pasted" {
             prepared.items.push(Item {
                 op_id: Uuid::now_v7(),
                 target: t,
@@ -235,6 +238,7 @@ impl Prepared {
                 "tenant_ref": t.tenant_ref,
                 "tenant_label": t.tenant_label,
                 "config": t.config,
+                "origin": t.origin,
                 // Internal: stripped at claim.
                 "org_id": t.org_id,
             });

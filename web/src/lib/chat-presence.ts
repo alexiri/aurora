@@ -13,6 +13,21 @@ export function atHandle(handle: string | null | undefined): string | null {
   return handle ? `@${handle.replace(/^@/, "")}` : null;
 }
 
+/**
+ * (C-1233, D-542) "Own bot @x · existing bot" or "Own account @x · service account" for an account whose token somebody
+ * pasted; "Own bot @x" for one Aurora created, and for a presence that doesn't say.
+ */
+export function ownAccountText(p: {
+  handle?: string | null;
+  origin?: S["PresenceOrigin"] | null;
+  account_kind?: S["PresenceAccountKind"] | null;
+}): string {
+  if (p.origin !== "pasted") return botText("dedicated", p.handle);
+  const at = atHandle(p.handle);
+  const [kind, note] = p.account_kind === "service_account" ? ["Own account", "service account"] : ["Own bot", "existing bot"];
+  return `${at ? `${kind} ${at}` : kind} · ${note}`;
+}
+
 /** "Shared bot @aurora", "Own bot @ops-helper"; on an issue tracker the agent's own is an account. */
 export function botText(mode: Mode, handle: string | null | undefined, tracker = false): string {
   const kind = mode === "shared" ? "Shared bot" : tracker ? "Own account" : "Own bot";

@@ -19,8 +19,30 @@ is not a target (MM-001 findings were identical on 12.0.2).
   `commands`, `history`, `presence_shared`, `presence_dedicated`,
   `email_verified`, `ephemeral` = true; `text_input`, `native_status`,
   `user_tokens` = true (phase 5, P4-UTOK, D-281: per-person personal access tokens for `send_as_me`, `13 §5.11`; read-as-user stays hidden, Q-UTOK-1). Per-integration narrowing at `credentials.validate`:
-  without a system-admin token → no `ephemeral`, no `presence_dedicated`;
+  without a system-admin token → no `ephemeral`, no `presence_provision` (phase 6,
+  P6-BOTTOKEN, C-1233: `presence_dedicated` stays, because an existing account's token
+  can be pasted; a narrowing stored before this, `presence_dedicated: false` without a
+  `presence_provision` key, is read as this one, so no connection has to be saved again:
+  the manifest declares `legacy_dedicated_narrowing` for that, `13 §4.5`).
+  **Operator note:** a connector started with an explicit capability list (the test
+  profile's) must name `presence_provision` **and** `legacy_dedicated_narrowing` beside
+  `presence_dedicated`. Without the first it declares `presence_provision: false`, so no bot
+  is created even with an admin token; without either, a stored `presence_dedicated: false`
+  is read as written, so such a connection offers no dedicated presence until it is saved
+  again;
   when the server hides email addresses from the bot → no `email_verified`.
+- (phase 6, C-1233, SEC-185) `account_scope: "host"`, always declared (a fact of the
+  platform, so no capability list leaves it out): a server's user ids are the same in all its
+  teams, and `tenant_ref` is `host/team_id`, so the core asks whose an account is over every
+  connection of this connector to the same host (`13 §4.5`).
+- (phase 6, C-1233) `presence_setup: { dedicated: { fields_optional: true, fields: [
+  { name: "bot_token", type: "secret", label: "Bot access token", help } ] } }`.
+  New capabilities and a new presence field: after an upgrade an instance administrator
+  **approves the new manifest** (Administration › Connectors shows "New capability:
+  presence_provision.", "New capability: legacy_dedicated_narrowing." and the new
+  presence field); until then connections behave as before (`account_scope` included: it
+  needs no approval of its own, as it only adds checks, and takes effect with the rest;
+  dropping it again would need approval).
   (phase 1, RFE-001) Even when `email_verified` is offered, the core uses it only
   if an org admin enabled `verified_email_autolink` on the integration (default
   off); otherwise the connector's `author.email` only pre-fills the sign-in link
@@ -45,7 +67,7 @@ is not a target (MM-001 findings were identical on 12.0.2).
 | `server_url` | text | https URL of the Mattermost server |
 | `team` | text | team name or id |
 | `bot_token` | secret | access token of a bot account (shared mode; required) |
-| `admin_token` | secret, optional | system-admin personal access token: enables dedicated presences, ephemeral posts, slash-command registration |
+| `admin_token` | secret, optional | system-admin personal access token: enables **creating** an agent's own bot (`presence_provision`; pasting an existing account's token needs none), ephemeral posts, slash-command registration |
 | `shared_bot_display_name` | text, default `agents.default_name` (`Daneel`) | applied to the bot profile when the bot token allows |
 
 `verified_email_autolink` (boolean, default `false`) is **not** a connector setup
@@ -89,6 +111,48 @@ failure is a probe error; an unset `team` is not.
 register (or update) a team slash command `/aurora` pointing to
 `<connector public URL>/mm/commands` and store its verification token in the
 integration config.
+
+**An existing account's pasted token** (phase 6, P6-BOTTOKEN, C-1233, SEC-185:
+`credentials.validate` naming a `presence_id`). Reads only, with the pasted token alone:
+`GET /api/v4/users/me` (`id`, `username` and `roles` required; `is_bot`, `auth_service`),
+then `GET /api/v4/users/me/teams`. Refused: any role other than `system_user`,
+`system_guest`, `system_post_all`, `system_post_all_public` and
+`system_user_access_token`, custom roles included, or no role at all
+(`account_too_powerful`); a shared bot of a connection to the same server,
+`config._shared_bot_refs` (`bot_in_use`); not a member of the connection's team, by id or
+name (`account_not_in_team`). Any failed or
+unreadable lookup refuses. `tenant_ref` as the integration's; the result's
+`presence_identity` says `is_bot` and `auth_service`, and **the core decides** whether a
+regular account may be an agent's (`13 §5.7`). One of the core's refusals applies **only
+where SSO-username linking is configured** on a connection to that server
+(`sso_username_autolink` on, with its `identity_provider`; the one being pasted on or any
+other): a regular account whose username is one member's own at that sign-in service, among
+those the configured connection serves. Without it the core cannot know that username, and what keeps a
+person's account out is that nobody has linked it and the owner's word that it is a
+service account.
+
+**The account is checked again** while it is used: before each time its WebSocket opens
+and with every token check (`token_check_secs`), `GET /api/v4/users/me` and
+`/users/me/teams` with its token. The same role list and the team must still hold. If not,
+the connector stops using the token (until the core serves newer credentials) and posts
+`presence.removed` with `account_too_powerful` or `account_not_in_team`; the presence
+needs attention. A check Mattermost does not answer keeps an open socket and opens no new
+one; a dead token is reported as before. **Until the check has passed once** (after the
+connector starts, for newer credentials, and each time the socket opens again) the pasted
+token is used for nothing else: no socket, no catch-up, no read of its own, and no
+operation. An operation that needs it checks first; unanswered, it is `unavailable` and
+the core tries it again (`space.info` goes on with the shared bot's token alone).
+
+**Whose token reads** (SEC-185 (1)). Channels and posts are read with the shared bot's
+token, then the admin token (`file.fetch` and `history.read`: the shared bot's only).
+Without an admin token, a dedicated account's token is used only for **its own** work:
+events that arrived on its own WebSocket (its catch-up included), the operations it sends,
+`file.fetch` and `history.read` the core runs for its conversation (`presence_id` on the
+op), and a `space.info` asked for its own post (`presence_id` in the payload). It never
+reads for another presence's or the shared bot's work. **What only its token could read
+enters none of the connector's caches** (channels, users, channels by name, member counts,
+memberships). In a message a channel is named only when the bot that sends it is in that
+channel.
 
 ## Transport
 
@@ -330,7 +394,7 @@ integration config.
 | `space.info` (phase 6, C-1226) | `GET /api/v4/channels/{id}` (read each time: the kind may have changed), `GET /api/v4/channels/{id}/members/{bot}` for the shared bot and then the dedicated ones, and `…/stats`. `not_found` for a deleted channel, another team's channel, or one none of the integration's bots is in |
 | `history.read` | `GET /api/v4/posts/{root}/thread` or `GET /api/v4/channels/{id}/posts`. (phase 6, P6-PINGS, D-519(e), C-1181; P6-PING-1) `after`: only the thread's posts with `create_at` after that post's (ties broken by id), at most the newest `limit` of them, returned oldest first; an `after` that is gone answers the newest `limit` |
 | `presence.provision` (admin) | `POST /api/v4/bots` (`username = <handle>` or `<handle>-agent` on collision), add to team, `POST /api/v4/users/{id}/tokens`, set image from `avatar_url` |
-| `presence.deprovision` | revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |
+| `presence.deprovision` | (phase 6, C-1233) `origin: pasted`: **no call**. Otherwise: revoke tokens, `POST /api/v4/bots/{id}/disable` — (phase 3, RFE-024) driven entirely by the op's own payload and `credentials` (`platform_user_ref`, `tenant_ref`, `config.server_url`, the admin token from `credentials.admin_token`), never by looking up the integration or presence rows, which may already be deleted; 404 on the bot → `not_found` (`dropped`) |
 | `presence.rename` / `set_icon` | `PUT /api/v4/bots/{id}`, `POST /api/v4/users/{id}/image` |
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `GET /api/v4/users/me` with the person's token only (`user_credential`); the result must be the person's own platform user (the core compares it with their link). `401` → `credential_dead` |
 | `message.post` with `sender.user_token` (phase 5, P4-UTOK, C-857) | `POST /api/v4/posts` with the person's token (`user_credential`), the post ending with the footer below. No other endpoint is called with a person's token: no user, token, team or channel-membership write, no reads in phase 5 |

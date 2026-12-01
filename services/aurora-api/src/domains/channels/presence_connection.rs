@@ -238,6 +238,9 @@ async fn validate_token(
 /// Internal payload keys of the sealed token copy of a presence check (stripped at claim).
 pub const TOKEN_REF: &str = "presence_token_ref";
 pub const TOKEN_ORG: &str = "presence_token_org";
+/// (C-1233) As [`TOKEN_REF`], for pasted presence fields: the sealed copy is the fields' JSON
+/// object, which becomes `credentials` at claim.
+pub const FIELDS_REF: &str = "presence_fields_ref";
 
 /// The seal context of the per-op token copy.
 pub fn token_copy_ctx(op: Uuid, org: Uuid) -> SealContext {

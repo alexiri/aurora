@@ -1695,6 +1695,9 @@ const ROWS: &[Row] = &[
         false,
     ),
     r("PATCH", "/v1/presences/{id}", G::WsOwn, false),
+    // (P6-BOTTOKEN, C-1233, SEC-185 (2)) A new token for a pasted account: the dedicated
+    // attach rule.
+    r("PUT", "/v1/presences/{id}/credentials", G::WsOwn, false),
     // (P6-CHL-1, D-534, D-536, C-1224, C-1225, SEC-184) Where agents answer: the four levels'
     // allow and deny lists and the agent's effective rule. A POST body's space is empty, so an
     // authorized caller is answered 400 before any integration is looked at.
@@ -2382,6 +2385,7 @@ fn body_for_inner(method: &str, path: &str, fx: &Fx) -> Value {
             json!({"integration_id": Uuid::now_v7(), "connection": {"token": "matrix"}})
         }
         ("PATCH", "/v1/presences/{id}") => json!({"setup": {}}),
+        ("PUT", "/v1/presences/{id}/credentials") => json!({"fields": {"bot_token": "matrix"}}),
         ("POST", "/v1/channel-links/confirm") => {
             json!({"token": "aui_matrix", "platform_user_ref": "U1"})
         }

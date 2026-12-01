@@ -302,9 +302,9 @@ code `reserved_event_id`.
 | `spaces.list` / `space.members` | `{ query?, limit }` / `{ space_ref }` → lists |
 | `history.read` | `{ space_ref, thread_ref?, limit ≤ 50, before?, after? }` → `{ messages: [{ message_ref, author, text, at }] }`. (phase 6, P6-PINGS, C-1181) `after` (a `message_ref` of the same thread): only messages after that one, oldest first; a connector of an `open_spaces` platform returns the item's description as the thread's **first** message (its `message_ref` is the item's ref) when `after` is absent, and never when it is present; an `after` the connector cannot find answers as if absent minus the description (the newest `limit`). Every connector that declares `history` supports `after` (D-519(e); Mattermost: the thread's posts created after that post, `20 §Operations`) |
 | `presence.provision` | `{ agent: { handle, name, avatar_url } }` → `{ platform_user_ref, handle, credentials }` |
-| `presence.deprovision` / `presence.rename` / `presence.set_icon` | `{ presence_id, … }` |
+| `presence.deprovision` / `presence.rename` / `presence.set_icon` | `{ presence_id, … }`. (phase 6, C-1233) `presence.deprovision` carries `origin: "created"\|"pasted"`: for `pasted` the op has no credential and the connector does nothing on the platform; rename and icon changes are not queued for a pasted account |
 | `user_token.verify` (phase 5, P4-UTOK, C-854) | `{ config, user_credential_ref }` (a per-op sealed copy of a person's token, §5.11; opened at claim and delivered as `user_credential`) → `{ platform_user_ref, handle }`; a platform `401` answers `credential_dead` |
-| `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities? }` — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. (FIX-321, C-710) A probe may also carry `choices_query: { <field>: "<text>" }` (search that field's choices; a connector that does not search ignores it) and may answer `choices_truncated: { <field>: true }` for a list that is not all of them. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
+| `credentials.validate` | `{ config, credentials, mode?: "probe" }` → `{ tenant_ref, tenant_label, shared_bot?, capabilities?, presence_identity? }`. (phase 6, C-1233) An op naming a `presence_id` checks that presence's **pasted** fields: the stored op never holds them (a sealed copy, opened into `credentials` at claim), `config._shared_bot_refs` lists every shared bot of the connector's integrations, the answer must carry `presence_identity: { platform_user_ref, handle, is_bot?, auth_service? }`, refusals use the codes `account_too_powerful`, `account_not_in_team` and `bot_in_use`, and a `credential_dead` disables nothing. — `capabilities` may only **narrow** the manifest's for this integration (e.g. no `ephemeral` without an admin token); stored in `channel_integrations.config._capabilities` and used by the core for fallbacks. (FIX-127, C-710, D-217) **Probe mode**: `mode: "probe"` validates what it can (a field not yet set is not an error), has **no effect on the platform** (no command registration, profile edit or webhook) and returns `choices: { <field>: [{ value, label }] }` for every `integration_setup` field declaring `choices: "from_validate"`, plus `warnings: [string]`; the result fields above become optional. (FIX-321, C-710) A probe may also carry `choices_query: { <field>: "<text>" }` (search that field's choices; a connector that does not search ignores it) and may answer `choices_truncated: { <field>: true }` for a list that is not all of them. Nothing is stored. A connector without probe support returns `unsupported`. The dashboard's guided setup uses it (`§5.8`) |
 | `space.members` listing for binding | (FIX-127) also used by `POST /v1/agents/{agent}/space-bindings` and `GET /v1/integrations/{id}/spaces?mine=true` (§5.3) to check the caller's linked account is a member |
 | `space.info` (phase 6, P6-CHANLIST, C-1226) | `{ space_ref }` → `{ space: Space }` (`ref`, `kind`, `label`, `member_count`); correlated. Every connector of a platform without `open_spaces` implements it; `unsupported` or a failure leaves the count unknown (§5.15: closed). `spaces.list` items also carry `member_count` where the platform reports it |
 
@@ -530,6 +530,9 @@ must match the event's. The connector never interprets tokens.
 
 **Receipt lifetime (phase 5, FIX-158, D-319, C-908).** The seen-receipt belongs to the message. It is removed only when the thread link gets the answer or the failure line (that post also removes the still-open receipts of earlier finished messages of the link), or the turn is aborted, or the turn ended with nothing posted and no follow-on work is pending (armed watch, pending approval or gateway hold of that turn, `joining` follow-up, queued/dispatched/running turn). Otherwise it stays open; the channel-op sweep clears an open receipt after `RECEIPT_ORPHAN_SECS` without an active turn or pending work. A `reaction.remove` is never claimed while its `reaction.add` is `pending`/`claimed`; an add still `pending` at clear time is dropped and no remove is queued. Every add and clear logs one `info` line on target `aurora_api::channels::receipt` (`event_id`, `turn_id`, `integration_id`, `reason`: `message_received`, `answer_posted`, `failed`, `aborted`, `no_followon`, `follow_on_pending`, `orphan`).
 | `presence_dedicated` / `presence_shared` | only the other mode is offered |
+| `presence_provision` (phase 6, C-1233) | the connector cannot create a dedicated account: only pasting one is offered, where `presence_setup.dedicated.fields` names fields (§5.7). A manifest without it means what `presence_dedicated` says |
+| `legacy_dedicated_narrowing` (phase 6, C-1233) | a declaration about **stored** data, off when absent: this connector once narrowed `presence_dedicated: false` to mean only "cannot create". With it (in the approved manifest, beside `presence_provision`), an integration whose stored `config._capabilities` has `presence_dedicated: false` and no `presence_provision` key is read as `presence_provision: false`, with `presence_dedicated` as the manifest says. Without it a stored `presence_dedicated: false` is kept as it is. Only the Mattermost connector declares it. Another connector could only through a manifest an instance admin approves, and it changes only how that connector's own integrations' stored narrowing is read |
+| `account_scope` (phase 6, C-1233, SEC-185) | a string, off when absent. `"host"`: an account id means the same account on every integration of this connector whose `tenant_ref` has the same part before the first `/` (the host), so every "whose account is this?" question (§5.7) is asked over all of them. Absent: an id means something only within its own integration. Only the Mattermost connector declares it (`tenant_ref` = `host/team_id`). Read from the approved manifest, never from the connector's name; a manifest that drops it waits for approval, because dropping it removes checks |
 | `user_tokens` | read-as-user / send-as-user features hidden (phase 0 implements none). (phase 5, P4-UTOK, D-281) `true` on Mattermost: `send_as_me` is offered where a person has added a token and granted the agent (§5.11); read-as-user stays hidden (Q-UTOK-1) |
 | `email_verified` | linking always uses the sign-in link (phase 1, RFE-001: also whenever the integration's `verified_email_autolink` is `false`, which is the default; the platform email then only pre-fills the flow) |
 | `files` | the core enforces min(core caps, platform caps) |
@@ -852,6 +855,32 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
   `presence.provision` op; result stores bot identity and credentials →
   `active`. Platforms without provisioning use `presence_setup` fields (manual
   token paste) validated by `credentials.validate`.
+  (phase 6, P6-BOTTOKEN, D-541, D-542, C-1233, SEC-185) **Two ways to an own account.**
+  *Create* needs `presence_provision` (absent from a manifest: what `presence_dedicated`
+  says) and takes no fields; *paste* takes `presence_setup.dedicated.fields`, which
+  `fields_optional: true` makes optional beside creating. A pasted account has `origin:
+  pasted`. The connector's check (`credentials.validate` naming the `presence_id`) must
+  answer `presence_identity`; the core then requires, under a per-account lock: the
+  integration's tenant; no integration's shared bot and no other presence's account; **no
+  person's account** (nobody linked it, and, for a regular account under the
+  SSO-username opt-in of any integration in the account scope, its username is not one
+  member's own among those that integration serves); and **a bot, or
+  `service_account: true`** from the person (what the
+  connector does not call a bot is a regular account). `account_kind` records which.
+  **Every one of these is asked over the integration's account scope** (§4.5
+  `account_scope`): the integration alone, or, where account ids are the server's while a
+  tenant is one team, every integration of the connector on that host. **While an account backs a dedicated
+  presence, or is a shared bot, nobody can link it** (sign-in link, administrator link,
+  both auto-links). Its own posts are the platform's echo, as any presence's. The
+  connector keeps checking a pasted account (`20`) and reports one that may no longer be
+  an agent's: `needs_attention` with `account_too_powerful` or `account_not_in_team`; until
+  its check has passed once it uses the token for nothing. **The reverse holds too:** an
+  integration is not saved (create, re-validation, promote) with a shared bot that backs an
+  agent's dedicated presence or that a person has linked, in the same account scope.
+  Aurora does not own a pasted account: no rename or icon change, and its
+  deprovision carries no credential and does nothing on the platform. Its token is
+  replaced (`PUT /v1/presences/{id}/credentials`) or re-attached only with a token of
+  the same account.
   (phase 6, P6-PINGS, D-493(e), D-519(e), C-1182) **The rule: an attach that widens
   who can give the agent work needs `can_own`** of the agent's workspace (own right,
   FIX-234); one that does not stays `can_use`. Applied the same way on every

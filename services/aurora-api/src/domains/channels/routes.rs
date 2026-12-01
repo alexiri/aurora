@@ -35,6 +35,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(presence_options))
         .routes(routes!(detach_presence))
         .routes(routes!(reattach_presence))
+        .routes(routes!(replace_presence_credentials))
         .routes(routes!(probe_presence))
         .routes(routes!(patch_presence))
         .routes(routes!(list_bindings, create_binding))
@@ -460,7 +461,27 @@ async fn reattach_presence(
             ApiError::invalid_field("Invalid request body.", "", "expected {\"fields\"?: {…}}")
         })?
     };
-    Ok(Json(presences::reattach(&s, &c, id, req.fields).await?))
+    Ok(Json(presences::reattach(&s, &c, id, req).await?))
+}
+
+/// A new token of the account a pasted presence already uses (C-1233; `can_own`). The token is
+/// never returned; a refusal leaves the presence as it was.
+#[utoipa::path(put, path = "/presences/{id}/credentials", operation_id = "replacePresenceCredentials",
+    tag = "channels",
+    params(("id" = Uuid, Path, description = "Presence id")),
+    request_body = ReplacePresenceCredentialsRequest,
+    responses((status = 200, body = Presence), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope), (status = 409, body = ErrorEnvelope),
+        (status = 422, body = ErrorEnvelope), (status = 502, body = ErrorEnvelope),
+        (status = 503, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn replace_presence_credentials(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ReplacePresenceCredentialsRequest>,
+) -> Result<Json<Presence>, ApiError> {
+    Ok(Json(presences::replace_credentials(&s, &c, id, req).await?))
 }
 
 /// The account a token reads, before the agent's own account is attached (C-1185; `can_own`).

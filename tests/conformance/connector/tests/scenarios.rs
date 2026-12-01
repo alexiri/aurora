@@ -1193,6 +1193,7 @@ async fn dedicated_presence_lifecycle(opts: StartOptions) -> R {
         connection_id: None,
         setup: None,
         attached_at: None,
+        origin: None,
     });
     let pop = |kind: &'static str, payload: Value| {
         let c = &c;
@@ -1979,6 +1980,7 @@ async fn tracker_served(on: On, instance: bool) -> anyhow::Result<Option<Tracker
         // Jira finds mentions in the presence's projects only.
         setup: (on == On::Jira).then(|| json!({"projects": [jira_driver::PROJECT_KEY]})),
         attached_at: None,
+        origin: None,
     });
     for (item, title) in [(ITEM, "The build fails"), ("p1#2", "Another one")] {
         t.done(

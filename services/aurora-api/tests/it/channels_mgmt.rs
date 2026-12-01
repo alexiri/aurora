@@ -56,7 +56,8 @@ pub(crate) fn hd(c: &str) -> [(&str, &str); 2] {
 }
 
 fn manifest(id: &str, presence_setup: Value) -> Value {
-    json!({
+    let optional = presence_setup["dedicated"]["fields_optional"] == true;
+    let mut m = json!({
         "package": {"id": id, "version": "1.0.0", "contract": 1, "publisher": "acme"},
         "about": {"name": id},
         "capabilities": {"threads": true, "presence_dedicated": true, "presence_shared": true,
@@ -65,7 +66,18 @@ fn manifest(id: &str, presence_setup: Value) -> Value {
         "presence_setup": presence_setup,
         "limits": {},
         "public_callbacks": []
-    })
+    });
+    // (C-1233) A connector that both creates accounts and takes pasted ones says which.
+    if optional {
+        m["capabilities"]["presence_provision"] = json!(true);
+    }
+    m
+}
+
+/// (C-1233) The `presence_setup` of a connector like Mattermost's: pasting is optional.
+fn pasting_setup() -> Value {
+    json!({"dedicated": {"fields_optional": true, "fields": [
+        {"name": "bot_token", "label": "Bot access token", "type": "secret", "required": true}]}})
 }
 
 pub(crate) async fn plane(
@@ -88,17 +100,25 @@ pub(crate) async fn plane(
 
 impl W {
     pub(crate) async fn new() -> W {
-        Self::build(None).await
+        Self::build(None, json!({})).await
+    }
+
+    /// (C-1233) As `new`, with the `fake` connector offering both ways to an own account.
+    pub(crate) async fn pasting() -> W {
+        Self::build(None, pasting_setup()).await
     }
 
     /// As `new`, with a memory store as the default secret store (so a test can make it
     /// unavailable and count its managed values).
     pub(crate) async fn with_memory_store() -> (W, std::sync::Arc<aurora_secrets::MemoryStore>) {
         let mem = std::sync::Arc::new(aurora_secrets::MemoryStore::new("memory"));
-        (Self::build(Some(mem.clone())).await, mem)
+        (Self::build(Some(mem.clone()), json!({})).await, mem)
     }
 
-    async fn build(mem: Option<std::sync::Arc<aurora_secrets::MemoryStore>>) -> W {
+    async fn build(
+        mem: Option<std::sync::Arc<aurora_secrets::MemoryStore>>,
+        fake_setup: Value,
+    ) -> W {
         let mut h = Harness::new().await;
         if let Some(mem) = mem {
             let keyring = std::sync::Arc::new(
@@ -129,7 +149,7 @@ impl W {
         assert_eq!(s, 201, "{v}");
         let mut conns = Vec::new();
         for (id, presence_setup) in [
-            ("fake", json!({})),
+            ("fake", fake_setup),
             (
                 "manual",
                 json!({"dedicated": {"fields": [{"name": "token", "label": "Bot token", "type": "secret", "required": true}]}}),
@@ -1323,10 +1343,12 @@ async fn presence_manual_setup_fields_are_validated() {
         .await
         .unwrap();
     assert_eq!(n, 0);
-    // Accepted.
+    // Accepted: the connector says whose the token is (C-1233).
     let ((s, v), _) = tokio::join!(
         w.call(&w.owner, Method::POST, &path, Some(body)),
-        w.serve(&w.manual, 1, |_| validate_ok("M1"))
+        w.serve(&w.manual, 1, |_| json!({"outcome": "ok", "data": {
+            "tenant_ref": "M1",
+            "presence_identity": {"platform_user_ref": "BM1", "handle": "mine", "is_bot": true}}}))
     );
     assert_eq!(s, 201, "{v}");
     assert_eq!(v["status"], "active");
@@ -1743,7 +1765,7 @@ async fn admin_user_links_and_already_linked() {
     );
 }
 
-async fn link_url(w: &W, integ: Uuid, platform: &str) -> String {
+pub(crate) async fn link_url(w: &W, integ: Uuid, platform: &str) -> String {
     // The integration must be owned by the connector replica (link-start is owner-only).
     sqlx::query("UPDATE channel_integrations SET owner_replica_id=$1, owner_lease_until=now() + interval '1 hour' WHERE id=$2")
         .bind(w.fake.replica)

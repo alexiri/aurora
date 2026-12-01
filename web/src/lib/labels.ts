@@ -847,6 +847,7 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "channel_presence.update": plain("changed what an agent watches on a chat platform"),
   "channel_presence.detach": plain("took an agent off a chat platform"),
   "channel_presence.reattach": plain("put an agent back on a chat platform"),
+  "channel_presence.replace_token": plain("replaced the token of an agent's own chat account"),
   "channel.credential_dead": { sentence: () => "A chat platform stopped accepting its credential", weight: "important" },
   "presence.deprovision_failed": { sentence: () => "An agent could not be removed from a chat platform", weight: "important" },
   "channel_space_rule.create": plain("added a channel to a list of where agents answer"),

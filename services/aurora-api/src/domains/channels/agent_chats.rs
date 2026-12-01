@@ -62,7 +62,8 @@ pub(super) async fn presence_reader(
 }
 
 /// (D-538) The presences, by id, whose handle is **a person's account** and not a bot: an issue
-/// tracker's (`open_spaces`), and any backed by an app connection. Someone who only administers
+/// tracker's (`open_spaces`), any backed by an app connection, and a pasted regular account (a
+/// service account, which the platform cannot tell from a person's). Someone who only administers
 /// the workspace does not read it. A handle counts as a bot's only when the connector's manifest
 /// can be read and says the platform is no tracker; otherwise it counts as an account's.
 async fn account_handles(s: &AppState, rows: &[PresenceRow]) -> Result<HashSet<Uuid>, ApiError> {
@@ -86,7 +87,7 @@ async fn account_handles(s: &AppState, rows: &[PresenceRow]) -> Result<HashSet<U
                 chat
             }
         };
-        if !chat || row.connection_id.is_some() {
+        if !chat || row.connection_id.is_some() || row.account_kind == "service_account" {
             out.insert(row.id);
         }
     }
@@ -122,6 +123,9 @@ fn summary_only(p: Presence, account_handle: bool) -> Presence {
         connector_id,
         tenant_label,
         mode,
+        // (D-538, SEC-185) How the account was got, and what it is, are the workspace's.
+        origin: _,
+        account_kind: _,
         handle,
         status,
         status_reason: _,
@@ -139,6 +143,8 @@ fn summary_only(p: Presence, account_handle: bool) -> Presence {
         connector_id,
         tenant_label,
         mode,
+        origin: None,
+        account_kind: None,
         handle: handle.filter(|_| !account_handle),
         status,
         status_reason: None,
