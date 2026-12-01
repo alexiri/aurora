@@ -39,7 +39,8 @@ function InstanceLimitForm({ section, onReload }: { section: SettingsSection; on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [asking, setAsking] = useState<{ preview: SettingsPreview; send: () => void } | null>(null);
-  const setting = section.settings.find((s) => s.key === LIMIT_KEY);
+  // A section without the setting shows no field: nothing on the page depends on it.
+  const setting = section.settings?.find((s) => s.key === LIMIT_KEY);
   if (!setting) return null;
   const effective = Number(setting.value as unknown);
   // `id` is the setting's key, so a link from All settings or Set in Helm lands on it.
@@ -193,7 +194,7 @@ export function OrgWhereAgentsAnswer({ orgId }: { orgId: string }) {
   else {
     platforms = {
       state: "ready",
-      items: integrations.data.items.map((i) => {
+      items: (integrations.data.items ?? []).map((i) => {
         const connector = connectors.data?.items.find((c) => c.id === i.connector_id);
         return {
           id: i.id,
@@ -215,7 +216,7 @@ export function OrgWhereAgentsAnswer({ orgId }: { orgId: string }) {
         ) : org.data ? (
           <LevelLimit
             scope={{ level: "org", orgId }}
-            stored={org.data.settings.channel_max_members ?? null}
+            stored={org.data.settings?.channel_max_members ?? null}
             ceiling={ceiling}
             unknownCeiling="It can be at most the instance's limit."
             inherit="Same as the instance"
@@ -239,7 +240,7 @@ export function WorkspaceWhereAgentsAnswer({ workspace }: { workspace: Workspace
   const fresh = useWorkspace(workspace.id);
   const org = useOrg(workspace.org_id);
   const agents = useAgents(workspace.id);
-  const agent = agents.data?.items[0]?.id;
+  const agent = agents.data?.items?.[0]?.id;
   const options = usePresenceOptions(agent ?? "", !!agent);
   const connectors = useConnectors();
 
@@ -295,7 +296,7 @@ export function AgentWhereAgentsAnswer({ agentId, agentName, wsId }: { agentId: 
   if (presences.isError) platforms = { state: "error", error: presences.error, retry: () => void presences.refetch() };
   else if (!presences.data || connectors.isPending) platforms = { state: "pending" };
   else {
-    items = presences.data.items.map((p) => {
+    items = (presences.data.items ?? []).map((p) => {
       const connector = connectors.data?.items.find((c) => c.id === p.connector_id);
       return {
         id: p.integration_id,

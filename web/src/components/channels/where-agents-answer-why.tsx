@@ -24,7 +24,7 @@ export function useRuleLevelHref(orgId: string | undefined, wsId: string | undef
   const org = useOrg(orgId);
   const workspace = useWorkspace(wsId);
   return (level) => {
-    if (level === "instance") return session.data?.user.is_instance_admin ? adminRoutes.chatPlatforms() : null;
+    if (level === "instance") return session.data?.user?.is_instance_admin ? adminRoutes.chatPlatforms() : null;
     const slug = org.data?.slug;
     if (level === "org") return slug && (org.data?.my_role === "owner" || org.data?.my_role === "admin") ? orgRoutes(slug).chatPlatforms() : null;
     if (level === "workspace") {
@@ -78,6 +78,9 @@ export function AgentEffectiveRules({ agentId, agentName, platforms }: { agentId
                   <Loading />
                 ) : read.isError ? (
                   <ErrorState error={read.error} onRetry={() => void read.refetch()} />
+                ) : !read.data.entries ? (
+                  // Not told is not "none".
+                  <p className="text-ink-2">{"The rules couldn't be read."}</p>
                 ) : read.data.entries.length === 0 ? (
                   <p className="text-ink-2">No channel is blocked or on a list of allowed channels.</p>
                 ) : (

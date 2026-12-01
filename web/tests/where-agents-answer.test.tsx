@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 
 import {
   AgentWhereAgentsAnswer,
+  InstanceLimitCard,
   InstanceWhereAgentsAnswer,
   OrgWhereAgentsAnswer,
   WorkspaceWhereAgentsAnswer,
@@ -373,5 +374,65 @@ describe("the agent's card", () => {
       "A private channelAllowedSet by your workspace",
     ]);
     expect(calls.find((c) => c.key === "GET /v1/agents/a1/channel-rules")?.url).toBe("?integration_id=i1");
+  });
+});
+
+// A read that lacks a field (an older server, a reduced answer) is "inherit" or "not told": it never takes the page down.
+describe("answers without the optional fields", () => {
+  const bare = { id: "o1", slug: "acme", name: "Acme", my_role: "owner" };
+
+  it("an organization with no settings and no limit in force: the field is empty, and the card stands", async () => {
+    orgSetup({ "GET /v1/orgs/o1": () => json(200, bare) });
+    wrap(<OrgWhereAgentsAnswer orgId="o1" />);
+    const input = await limitInput();
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("Same as the instance");
+    expect(hintOf(input)).toBe("It can be at most the instance's limit. Direct messages are always answered.");
+    expect(await screen.findByRole("button", { name: /Add channel/ })).toBeInTheDocument();
+  });
+
+  it("a workspace and its organization without limit fields", async () => {
+    workspaceSetup({
+      "GET /v1/orgs/o1": () => json(200, bare),
+      "GET /v1/workspaces/w1": () => json(200, { id: "w1", org_id: "o1", slug: "ops", name: "Operations", my_role: "owner" }),
+      "GET /v1/workspaces/w1/agents": () => json(200, {}),
+    });
+    wrap(<WorkspaceWhereAgentsAnswer workspace={workspace() as never} />);
+    const input = await limitInput();
+    expect(input.value).toBe("");
+    expect(hintOf(input)).toBe("Direct messages are always answered.");
+    expect(await screen.findByText("Add an agent to this workspace to list channels here.")).toBeInTheDocument();
+  });
+
+  it("an agent, its workspace and its presences without them, and an effective rule with nothing in it", async () => {
+    agentSetup({
+      "GET /v1/agents/a1": () => json(200, { id: "a1" }),
+      "GET /v1/workspaces/w1": () => json(200, { id: "w1" }),
+      "GET /v1/agents/a1/channel-rules": () => json(200, {}),
+    });
+    wrap(<AgentWhereAgentsAnswer agentId="a1" agentName="Daneel" wsId="w1" />);
+    expect((await limitInput()).value).toBe("");
+    const details = (await screen.findByText("Where Daneel answers")).closest("details")!;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(await screen.findByText("The rules couldn't be read.")).toBeInTheDocument();
+    expect(screen.queryByText("No channel is blocked or on a list of allowed channels.")).toBeNull();
+  });
+
+  it("an agent whose chats answer has no list", async () => {
+    agentSetup({ "GET /v1/agents/a1/presences": () => json(200, {}) });
+    wrap(<AgentWhereAgentsAnswer agentId="a1" agentName="Daneel" wsId="w1" />);
+    expect(await screen.findByText("Daneel isn't on a chat platform yet.")).toBeInTheDocument();
+  });
+
+  it("an instance settings section without its settings: no limit field, and the card stands", async () => {
+    const calls = recordingFetch({ ...instanceRuleRoutes(), "GET /v1/admin/settings/channels": () => json(200, { items: [] }) });
+    wrap(<InstanceLimitCard />);
+    await waitFor(() => expect(calls.some((c) => c.key === "GET /v1/admin/settings/channels")).toBe(true));
+    expect(await screen.findByRole("heading", { name: "Where agents answer" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("status", { name: /Loading/ })).toBeNull());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByRole("heading", { name: "Where agents answer" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Answer only in channels with at most … members")).toBeNull();
   });
 });
