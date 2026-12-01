@@ -466,8 +466,12 @@ line code`; a head sha that is not a version of the diff is `500`; a `line_range
 is that of the next old line, for a removed line the new number is that of the next new line) and only the
 last line is checked; `body` and `position[...]` are read from the JSON body, a form body or the
 address, a JSON body winning over the address; **a name repeated in the address or a form is read
-last-wins**. The approval cards show what the body, the address and a form each say; a repeated name
-shows only its first value (a gap of the shared summary decoders, not of this app).
+last-wins**, `[body]`, `body]` and ` body` are read as `body`, and a body sent as a form or with no
+content type is read as a form even when it is JSON (`{"title":"A","x":"&title=B&"}` creates the issue
+"B"); a multipart body is read too. The approval cards of every write tool show what the JSON body, the
+address and a form each say, and where a receiver could read a value another way than the card (a
+repeated or folded name, a JSON body not sent as JSON that also names a value as a form, a multipart
+body) they show no value from there and say so (`09 §3.4`, FIX-323 review).
 
 Error mapping: `401` → `credential_dead`; `403` → `forbidden`; `404` → `not_found`; `429` →
 `rate_limited` (`retry_after` from `Retry-After` or `RateLimit-Reset`); `413` → `too_large`; `5xx` and

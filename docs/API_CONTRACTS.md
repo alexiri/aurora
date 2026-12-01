@@ -4417,7 +4417,10 @@ No route, migration or core change; the built-in GitLab app 1.5.0 → 1.6.0 (a m
   `reply_merge_request_discussion`, `reply_issue_discussion` (`POST …/discussions/*/notes`) and
   `create_commit_comment` (`POST …/repository/commits/*/comments`); each write has an approval card naming the
   file and lines, and showing what is sent in the address or a form (`body`, `note`, `position[…]`, `path`, `line`)
-  beside the JSON body. The cards of `create_issue_note` and `create_merge_request_note` gained the same. Existing
+  beside the JSON body. The cards of `create_issue_note` and `create_merge_request_note` gained the same, and (review)
+  so did every other write card (`create_issue`, `update_issue`, `create_merge_request`, `update_merge_request`,
+  `create_branch`, `create_commit`, `write_repository_file`; `create_pipeline` also shows a ref sent in the body). The
+  summary decoders show no value a receiver may read another way (`09 §3.4`). Existing
   tools and their defaults are unchanged; new tools arrive blocked in existing custom grants (`09 §10`). Skill:
   `gitlab-line-comments`. `26 §Posting`.
 
