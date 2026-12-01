@@ -799,6 +799,52 @@
     summary:
       title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
       fields: { Warning: "A name in the form is given twice or in another spelling, so the values this card reads from the form are not shown." }
+- name: "apply_suggestions: one number as a plain JSON value is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json }
+    body: '{"ids":5}'
+  expect:
+    tool: apply_suggestions
+    summary: { title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)", fields: { Suggestion number: "5" } }
+- name: "apply_suggestions: numbers and a message sent once in the address are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=7&commit_message=Address%20message"
+  expect:
+    tool: apply_suggestions
+    summary:
+      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+      fields:
+        Suggestion numbers (sent in the address): "7"
+        Commit message (sent in the address): "Address message"
+- name: "apply_suggestions: numbers and a message sent once as a form are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "ids%5B%5D=8&commit_message=Form+message"
+  expect:
+    tool: apply_suggestions
+    summary:
+      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+      fields:
+        Suggestion numbers (sent as a form): "8"
+        Commit message (sent as a form): "Form message"
+- name: "apply_suggestions: a plain ids beside ids[] in the address is doubt, not a partial list"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=7&ids=3"
+  expect:
+    tool: apply_suggestions
+    summary:
+      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+      fields: { Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown." }
 - name: "negative apply_suggestions: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/batch_apply" }

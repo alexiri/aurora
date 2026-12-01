@@ -296,10 +296,8 @@ apps:
           - { label: Suggestion number, source: body, steps: [ { json: /ids } ] }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
           - { label: Suggestion numbers (sent in the address), source: query, name: "ids[]" }
-          - { label: Suggestion numbers (sent in the address as a list), source: query, name: ids }
           - { label: Commit message (sent in the address), source: query, name: commit_message }
           - { label: Suggestion numbers (sent as a form), source: body, steps: [ { form: "ids[]" } ] }
-          - { label: Suggestion numbers (sent as a form as a list), source: body, steps: [ { form: ids } ] }
           - { label: Commit message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       create_commit_comment:
         title: comment on a commit

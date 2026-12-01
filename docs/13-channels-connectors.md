@@ -303,7 +303,9 @@ location = {
   audience?,                   // only when fewer people than the item's readers may read it
   code?: { content?: "text"|"image"|"file", old_path?, new_path?,
            line?: { old?, new? }, first_line?: { old?, new? },   // new only: added; old only: removed;
-           base_sha?, start_sha?, head_sha?, outdated? },        // both: unchanged
+           base_sha?, start_sha?, head_sha?, outdated?,          // both: unchanged
+           suggestions?: [{ id?, first_line?, last_line?, lines_above?, lines_below?, text,
+                            state?: "open"|"applied"|"outdated", from_text? }] },  // C-1239
   ids: [{ name, value }]       // under the names the platform's tools and API take
 }
 ```
@@ -324,6 +326,16 @@ finished. **Compatibility:** an older connector sends none and the turn is as be
 still named from the event); an older core ignores the field.
 
 `history.read`'s messages likewise take optional `discussion_ref`, `reply` and `code` (§4.2).
+
+**Suggestions** (FIX-324, C-1239). A comment on a line of code that proposes a change to it says so in
+`code.suggestions`: the platform's id for each (the number its apply tool takes), the lines of the new file it
+replaces, the proposed text and whether it can still be applied. A connector fills only what the platform
+**states**: a state the platform does not give is left out (the agent is told "state unknown"). A platform
+that states nothing may have the comment's text read instead, only for a fully valid form, and then marks it
+`from_text: true` and gives no id and no state; text that merely looks like a proposal is never one. The
+core caps (5 per place, 1 500 characters each), rewrites (control and format characters out, ids and lines in
+their shape) and renders each as a line of its own with the text as a JSON string; it never calls anything a
+suggestion that the connector did not.
 
 ### 4.2 Outbound operations (core → platform)
 

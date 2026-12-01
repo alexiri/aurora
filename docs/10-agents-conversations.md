@@ -386,7 +386,12 @@ to reach them, use send_message with to "me". Your final answer is shown only in
   ```
 
   Further lines say that only some readers may see the message (an internal note, a restricted
-  comment), and that a code comment is on an earlier version of the diff. It replaces the "This
+  comment), and that a code comment is on an earlier version of the diff. (FIX-324, C-1239) A comment that
+  proposes a change adds one line per proposal after the diff lines, for example `- Suggests replacing lines
+  12-14 of file "src/a.rs" with: "let a = 1;\n    b();" (not applied yet, can be applied; suggestion_id=27)`
+  (states: not applied yet, can be applied; already applied; cannot be applied any more; state unknown; "read
+  from the comment's text, not confirmed by the platform" where the platform reported none). An earlier message
+  in the thread's history that proposes one carries the same sentence as a mark. The text is a JSON string. It replaces the "This
   message came from …" sentence of `13 §5.7`. Free values are JSON strings with `<` and `>` written
   as `<` and `>`: none can end its line, close the block or pass for another line, and a
   path or branch name reads back exactly (brackets, asterisks and spaces stay). Ids and links are

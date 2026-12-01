@@ -4424,6 +4424,30 @@ No route, migration or core change; the built-in GitLab app 1.5.0 → 1.6.0 (a m
   tools and their defaults are unchanged; new tools arrive blocked in existing custom grants (`09 §10`). Skill:
   `gitlab-line-comments`. `26 §Posting`.
 
+## FIX-324: GitLab code suggestions (D-545)
+
+Connector contract v1, additive; no route or migration; the built-in GitLab app 1.6.0 → 1.7.0. SEC-187.
+
+- C-1239 **`location.code.suggestions`.** `CodePosition` (in `location` and in a history message's `code`) gains
+  optional `suggestions: [ { id?, first_line?, last_line?, lines_above?, lines_below?, text, state?, from_text? } ]`
+  (schemas `connector_event_message_posted.json`, `…_item_addressed.json`, `connector_result_history.json`).
+  `id` is the platform's number for the proposal (the apply tools take it); `first_line`..`last_line` are lines of
+  the new file it replaces, where the platform states them; `text` is the proposed replacement (empty: delete); `state`
+  is `open` | `applied` | `outdated` (cannot be applied any more) and absent when the platform does not say
+  (rendered "state unknown", never guessed); `from_text: true` marks a proposal the connector read from the
+  comment's text because the platform reported none. The core keeps at most 5 per place, 1 500 characters of text
+  each (cut with `…`), ids only in their shape and no backwards or absurd range, and writes each as one line
+  `Suggests replacing lines X-Y of file "…" with: "<JSON string>" (<state>[; …]; suggestion_id=N)`
+  (`10 §Turn context`), in history as a mark (first proposal, 300 characters, "and N more"). The text is untrusted
+  data like every platform value: a JSON string with `<` `>` escaped. An older core ignores the field; an older
+  connector sends none.
+- C-1240 **GitLab app tools and cards.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`, body
+  `{ commit_message? }`) and `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`, body `{ ids: [integer],
+  commit_message? }`), held for approval; their cards say the lines and text are not on them, and show the number(s),
+  the count and the commit message (address and form spellings too, repeated `ids[]` as doubt). New summary
+  decoder `suggestion` (`{ suggestion: { text: <pointer>, line?: <pointer> } }`, `09 §3.4`); the two discussion
+  posting cards gain "Suggestion in the comment". New skill `gitlab-suggestions`. `26 §Suggestions`.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._
