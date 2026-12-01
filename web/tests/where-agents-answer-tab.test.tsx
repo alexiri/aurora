@@ -52,6 +52,12 @@ describe("a closed channel", () => {
       "~town-square has 312 members; agents here answer in channels of at most 100 (instance).",
     ],
     ["an unknown member count", { reason: "member_count_unknown", level: null }, "Member count couldn't be read."],
+    // A private channel's binding comes without `member_count` (C-1225): no number is made up.
+    [
+      "too many members, count not told",
+      { reason: "too_many_members", level: "workspace", limit: 50 },
+      "~town-square has more members than agents here answer.",
+    ],
   ];
 
   it.each(cases)("%s: Not answering, with the reason", async (_name, closed, reason) => {

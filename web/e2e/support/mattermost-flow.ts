@@ -128,7 +128,7 @@ export async function mockMattermostFlow(page: Page, opts: FlowOptions = {}): Pr
       const label = body.space_ref === "chan-secret" ? "secret-plans" : "town-square";
       bindings.push({
         id: `00000000-0000-4000-8000-00000000080${bindings.length + 1}`, integration_id: integration.id, space_ref: body.space_ref, space_label: label,
-        agent_id: agent.id, listen: body.listen ?? "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: now,
+        agent_id: agent.id, listen: body.listen ?? "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: now, closed: null,
       });
       return json(bindings[bindings.length - 1], 201);
     }

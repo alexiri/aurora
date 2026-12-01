@@ -228,3 +228,38 @@ the settings routes (preview, a confirmation on a loosening, Helm lock).
   `cargo fmt --all --check`: clean. No clippy (no crate touched).
 - Not run: `scripts/e2e/*.sh` and the real-stack Playwright project (their specs have no locator the new card makes
   ambiguous, by search), the production project, the rest of the web suite (GitHub CI).
+
+## After P6-CHL-2 (2026-12-01)
+
+Local master `8ea105eb` (P6-CHL-2) is merged in (`df25689e`), with no conflict. This section replaces *Left for
+P6-CHL-2's merge* above: nothing of it is left.
+
+- `pnpm run gen:api` on the merged tree leaves no diff: master's `schema.d.ts` already matches its
+  `web/openapi.json`.
+- `Closed` is now `components["schemas"]["Closed"]`; `SpaceBinding` and `MySpace` are the generated types;
+  `useMySpaces` sends `agent_id` without a cast, and the two return-type annotations added for the local type are
+  gone. No `TODO(P6-CHL-2)` is left in `web/`.
+- **A count that isn't told** (`SpaceBinding.closed` for a space that isn't a public channel, as built, C-1225):
+  the product code already printed no number there, so only a comment was added: "~<name> has more members than
+  agents here answer." The limit is left out of that sentence too, and its level with it; the link to the level's
+  page stays. **Add to a channel** and the 422 `space_closed` show the count and the limit when the API sends
+  them. No other screen reads `member_count` from `Closed`; the rules picker's "N members" shows only when the
+  item has a count. `14 §16` says so.
+- What else P6-CHL-2 built needs nothing here: `agent_id` needs `can_own` on the agent and a served
+  organization, and the picker is only offered to the workspace's own-right owners on an unpaused presence.
+  Nothing was widened.
+- **Fixtures:** `closed: null` on the bindings of `e2e/support/mattermost-flow.ts` and of the `agent-chats`,
+  `agent-next-steps` and `channels` tests. The new spec's and the new tab test's bindings already had `closed`.
+- **Test added:** one case in `where-agents-answer-tab.test.tsx`, a `too_many_members` without `member_count`.
+  It passed on its first run (the behaviour was already there), so it was not seen failing.
+
+**Gate on the merged tree** (through `test.sh p6-chl-3` / `heavy.sh p6-chl-3`):
+- the same 37 vitest files: **572/572**;
+- `web playwright … --project=mocked`: `ia-4 refine-16 p6-chl-3-where-agents-answer stage4-routes stage4-axe`
+  with `-g "ia-4|refine-16|p6-chl-3|chat-platforms|ws-settings"` **89/89**; `fix-277-reader ia-navigation
+  admin-attention agent-fill-pane tool-problems` **152/152**; `fix-314-agent-chats tracker-pings
+  instance-integrations automations fix-127-mattermost agent-tabs refine-16 admin-settings ia-4
+  fix-248-webhook-secret` **224/224**;
+- `pnpm run typecheck` clean; `eslint src tests e2e` 0 errors (the same 7 warnings in other files);
+  `scripts/guards/run-all.sh` all passed; `extract-schema.py --check` up to date; `cargo fmt --all --check` clean.
+- Not run: as above (real-stack and production Playwright, `scripts/e2e/*`, the rest of the web suite).

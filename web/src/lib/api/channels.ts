@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
-import type { Closed } from "./channel-rules";
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
 import { useInvalidatingMutation } from "./mutations";
@@ -39,14 +38,12 @@ export type PresenceOption = S["PresenceOption"];
 export type PresenceSummary = S["PresenceSummary"];
 export type IntegrationAgent = S["IntegrationAgent"];
 export type PresenceMode = S["PresenceMode"];
-/** `closed` says why the agent doesn't answer there. TODO(P6-CHL-2): in the generated type then. */
-export type SpaceBinding = S["SpaceBinding"] & { closed?: Closed | null };
+export type SpaceBinding = S["SpaceBinding"];
 export type UserLink = S["UserLink"];
 export type DmDefault = S["DmDefault"];
 export type ReachGrant = S["ReachGrant"];
 export type Listen = S["Listen"];
-/** With `agent_id` the list says which channels are closed for that agent. TODO(P6-CHL-2): `closed` in the generated type. */
-export type MySpace = S["MySpace"] & { closed?: Closed | null };
+export type MySpace = S["MySpace"];
 
 export const channelKeys = {
   integrations: (org: string) => ["orgs", org, "channel-integrations"] as const,
@@ -329,7 +326,7 @@ export function useDetachPresence(agent: string) {
 export function useSpaceBindings(agent: string, enabled = true) {
   return useQuery({
     queryKey: channelKeys.bindings(agent),
-    queryFn: async (): Promise<{ items: SpaceBinding[] }> => unwrap(api.GET("/v1/agents/{agent}/space-bindings", { params: { path: { agent } } })),
+    queryFn: () => unwrap(api.GET("/v1/agents/{agent}/space-bindings", { params: { path: { agent } } })),
     enabled,
     retry: retryUnlessClientError,
   });
@@ -339,11 +336,10 @@ export function useSpaceBindings(agent: string, enabled = true) {
 export function useMySpaces(integration: string, agent: string, enabled: boolean) {
   return useQuery({
     queryKey: channelKeys.mySpaces(integration, agent),
-    queryFn: async (): Promise<{ items: MySpace[] }> =>
+    queryFn: () =>
       unwrap(
         api.GET("/v1/integrations/{id}/spaces", {
-          // TODO(P6-CHL-2): `agent_id` is in the generated query type then, and the cast goes.
-          params: { path: { id: integration }, query: { mine: true, agent_id: agent } as { mine: boolean } },
+          params: { path: { id: integration }, query: { mine: true, agent_id: agent } },
         }),
       ),
     enabled,

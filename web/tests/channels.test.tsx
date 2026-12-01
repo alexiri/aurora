@@ -275,7 +275,7 @@ describe("AgentChannelsTab", () => {
           ],
         }),
       "GET /v1/agents/a1/space-bindings": () =>
-        json(200, { items: [{ id: "b1", integration_id: "i1", space_ref: "C1", space_label: "#general", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T }] }),
+        json(200, { items: [{ id: "b1", integration_id: "i1", space_ref: "C1", space_label: "#general", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T, closed: null }] }),
       "GET /v1/agents/a1/reach": () => json(200, { items: [grant, { ...grant, id: "g2", subject_label: "#old", state: "blocked" }], next_cursor: null }),
       ...extra,
     });

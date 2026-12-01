@@ -16,16 +16,8 @@ export type RuleLevel = S["RuleLevel"];
 export type EffectiveChannelRules = S["EffectiveChannelRules"];
 export type PickerSpace = S["MySpace"];
 
-/**
- * Why a space is closed for an agent (C-1225).
- * TODO(P6-CHL-2): replace with `S["Closed"]` once the generated types carry it.
- */
-export interface Closed {
-  reason: "denied" | "not_allowed" | "too_many_members" | "member_count_unknown";
-  level?: RuleLevel | null;
-  limit?: number | null;
-  member_count?: number | null;
-}
+/** Why a space is closed for an agent (C-1225). A bound space that isn't a public channel comes without `member_count`. */
+export type Closed = S["Closed"];
 
 /** Whose lists and limit a screen edits. Each has its own routes, for the people who may edit it (C-1224). */
 export type RuleScope =

@@ -55,7 +55,7 @@ const spaces = {
     { space_ref: "G1", label: "secret-plans", kind: "private", bot_present: true },
   ],
 };
-const binding = { id: "b1", integration_id: "i1", space_ref: "C1", space_label: "town-square", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T };
+const binding = { id: "b1", integration_id: "i1", space_ref: "C1", space_label: "town-square", agent_id: "a1", listen: "mentions", followups_need_mention: false, active: true, bound_by: null, created_at: T, closed: null };
 
 function setup(extra: Record<string, Handler> = {}, presences: unknown[] = [presence], options: unknown[] = [{ ...option, attached: true }]) {
   return mockFetch({

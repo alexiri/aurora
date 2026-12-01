@@ -4320,7 +4320,9 @@ higher role to fill a gap.
 - A bound channel with `closed` shows **Not answering** and one line, at every view level: "Blocked by your
   organization." (or "for the whole instance", "by your workspace", "for <Agent>"), "Not on your workspace's
   allowed channels." (or the instance's, your organization's, <Agent>'s), "~<name> has 312 members; agents here
-  answer in channels of at most 100 (instance).", or "Member count couldn't be read.".
+  answer in channels of at most 100 (instance).", or "Member count couldn't be read.". A bound space that is not a
+  public channel comes without its member count (C-1225): the line is then "~<name> has more members than agents
+  here answer.", with no number. **Add to a channel** and its 422 are for the channel's members and keep it.
 - The line links to the level's page where this viewer may open it: the instance's Chat platforms (instance
   admins), the organization's (its owners and admins), the workspace's General (its owners). The badge is amber
   (`AttentionChip`) only with that link, and the danger badge without one. The agent's own level has no link: its

@@ -47,7 +47,7 @@ const presence = (over: Record<string, unknown> = {}) => ({
 });
 const own = presence({ id: "p2", integration_id: "i2", tenant_label: "other.example.com", mode: "dedicated", handle: "@ops-helper", bindings: { count: 0 } });
 const bindingRow = {
-  id: "b1", integration_id: "i1", space_ref: "C1", space_label: "~secret-room", agent_id: "a1", listen: "mentions", followups_need_mention: false,
+  id: "b1", integration_id: "i1", space_ref: "C1", space_label: "~secret-room", agent_id: "a1", listen: "mentions", followups_need_mention: false, closed: null,
   active: true, bound_by: null, created_at: "2026-01-01T00:00:00Z",
 };
 const connectors = [{ id: "mattermost", display_name: "Mattermost", icon_url: "/v1/connectors/mattermost/icon", capabilities: {}, presence_setup: {}, integration_setup: {} }];

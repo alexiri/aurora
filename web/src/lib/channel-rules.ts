@@ -80,6 +80,7 @@ export function closedText(closed: Closed, { space, agent }: { space?: string | 
       return level ? `Not on ${ownerOf(level, agent)} allowed channels.` : "Not on the allowed channels.";
     case "too_many_members": {
       const who = space ? channelName(space) : "This channel";
+      // A bound space that isn't a public channel comes without its count: the sentence then has no number at all.
       if (closed.member_count == null || closed.limit == null) return `${who} has more members than agents here answer.`;
       const at = level ? ` (${LEVEL_WORD[level]})` : "";
       return `${who} has ${closed.member_count} members; agents here answer in channels of at most ${closed.limit}${at}.`;
