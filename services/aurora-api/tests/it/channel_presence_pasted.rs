@@ -1197,6 +1197,38 @@ async fn reattaching_a_created_bot_needs_a_connection_that_creates_bots() {
 
 // ------------------------------------------------------------------ stored narrowing
 
+/// A connector whose manifest does not declare `legacy_dedicated_narrowing` keeps a stored
+/// `presence_dedicated: false` as written, even while it names `presence_provision`: no
+/// dedicated presence at all, pasted or created.
+#[tokio::test]
+async fn a_connector_without_the_marker_keeps_a_stored_narrowing_as_written() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    sqlx::query(
+        "UPDATE channel_integrations
+            SET config = jsonb_set(config, '{_capabilities}', '{\"presence_dedicated\": false}')
+          WHERE id=$1",
+    )
+    .bind(integ)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let agent = w.agent("a1").await;
+    let o = option(&w, agent, integ).await;
+    assert_eq!(o["modes"], json!(["shared"]), "{o}");
+    assert_eq!(o["dedicated_ways"], json!([]), "{o}");
+    let (s, v) = w
+        .call(
+            &w.owner,
+            Method::POST,
+            &presences_of(agent),
+            Some(paste_body(integ, TOKEN, json!({}))),
+        )
+        .await;
+    assert_eq!((s, code(&v)), (422, "mode_unsupported"), "{v}");
+    assert!(w.ops_of("credentials.validate").await.len() == 1);
+}
+
 /// A Mattermost connection validated before creating bots had a capability of its own stored
 /// `presence_dedicated: false` for "no admin token": once the manifest names
 /// `presence_provision`, that offers pasting, without saving the connection again.
@@ -1214,11 +1246,10 @@ async fn a_narrowing_stored_before_presence_provision_offers_pasting() {
     .await
     .unwrap();
     let agent = w.agent("a1").await;
-    // Any other connector's narrowing keeps saying no dedicated presence at all.
-    let o = option(&w, agent, integ).await;
-    assert_eq!(o["modes"], json!(["shared"]), "{o}");
+    // The approved manifest declares that it stored "no admin token" that way.
     sqlx::query(
-        "UPDATE connectors SET manifest = jsonb_set(manifest, '{package,id}', '\"mattermost\"')
+        "UPDATE connectors SET manifest =
+             jsonb_set(manifest, '{capabilities,legacy_dedicated_narrowing}', 'true')
           WHERE id='fake'",
     )
     .execute(w.h.pool())

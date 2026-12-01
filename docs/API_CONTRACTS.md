@@ -4309,7 +4309,7 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   - **Capability `presence_provision`** (bool): the connector can create a dedicated account. A manifest without it
     means what `presence_dedicated` says. Mattermost declares it and narrows **it** (no longer `presence_dedicated`)
     at `credentials.validate` without a working admin token. **Stored narrowings:** under a manifest that names
-    `presence_provision` **and has `package.id: "mattermost"`**, an integration whose `config._capabilities` has no
+    `presence_provision` **and declares `legacy_dedicated_narrowing`** (only Mattermost's does; `13 §4.5`), an integration whose `config._capabilities` has no
     `presence_provision` key and has `presence_dedicated: false` is read as `presence_provision: false`,
     `presence_dedicated` as the manifest says (no data change). The Mattermost connector applies the same reading.
   - **Manifest:** `presence_setup.dedicated.fields_optional: true` (without the fields, the connector creates the

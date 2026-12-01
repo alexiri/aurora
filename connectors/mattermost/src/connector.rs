@@ -31,6 +31,8 @@ pub const DEFAULT_CAPABILITIES: &[&str] = &[
     "presence_shared",
     "presence_dedicated",
     "presence_provision",
+    // (C-1233) This connector once stored "no admin token" as `presence_dedicated: false`.
+    "legacy_dedicated_narrowing",
     "email_verified",
     "ephemeral",
     "native_status",
@@ -230,6 +232,7 @@ impl MattermostConnector {
             "presence_shared",
             "presence_dedicated",
             "presence_provision",
+            "legacy_dedicated_narrowing",
             "email_verified",
             "ephemeral",
             "text_input",
@@ -1381,6 +1384,7 @@ mod tests {
         let m = serde_json::to_value(c.manifest()).unwrap();
         assert_eq!(m["capabilities"]["presence_dedicated"], true);
         assert_eq!(m["capabilities"]["presence_provision"], true);
+        assert_eq!(m["capabilities"]["legacy_dedicated_narrowing"], true);
         let dedicated = &m["presence_setup"]["dedicated"];
         assert_eq!(dedicated["fields_optional"], true);
         assert_eq!(dedicated["fields"][0]["name"], "bot_token");

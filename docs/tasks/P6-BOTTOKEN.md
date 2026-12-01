@@ -277,3 +277,80 @@ confirmation. One existing test's fake answer was updated for this (`presence_ma
   token and a service account's token can read `users/me` (`is_bot`, `roles`) and `users/me/teams`, and an agent
   answers a direct message to a pasted account on a connection without an admin token.
 - The conformance suite and `scripts/e2e` journeys were not run (CI). I found nothing in them to change; they compile.
+
+## Review follow-up (SEC-185 review of `0ac1ffa2`)
+
+Local master is merged (up to `b2929180`, with FIX-321; `choices_truncated` added to the new struct literal; two doc
+conflicts, both sides kept). **This section replaces what the report above says** under "On that connection", the D-538
+summary, "Shared caches", "Not covered", "Limits without an admin token" and the stored-narrowing rule.
+
+API tests are in `tests/it/channel_presence_pasted.rs` (`api:`); connector tests in `connectors/mattermost` (`mm:`);
+web tests in `web/tests/presence-pasted.test.tsx` (`web:`).
+
+- **A, server-wide scope.** "In use" (any dedicated presence or any integration's shared bot), "linked" (any
+  `user_links` row) and the linking guard are asked over all the connector's integrations. The guard includes shared
+  bots. The connector gets all of them as `_shared_bot_refs`. The paster no longer needs a case of their own.
+  Tests: `api: an_account_in_use_on_another_teams_connection_is_refused` (same service account on two teams; another
+  team's shared bot), `a_linked_persons_account_is_refused_and_names_nobody` (linked only on team 2; this assertion is
+  reversed from before), `an_agents_account_cannot_be_linked_on_another_teams_connection`.
+- **B, roles.** Only the five listed roles; anything else, custom or none, is `account_too_powerful`.
+  Test: `mm: a_pasted_account_with_any_role_outside_the_list_is_refused`.
+- **C, D-538.** `origin` and `account_kind` are `null` in the summary. A service account's handle is hidden in C-1229,
+  C-1230 and C-1231 (the last two never carried the two fields).
+  Tests: `api: an_administrators_summary_says_nothing_of_a_pasted_account`; `web: reads a summary without origin or kind…`.
+- **D, caches.** What only a bot's own token read is not cached: channel, user, channel by name, member count and
+  membership. So such reads are repeated each time. A channel is named only when the sending bot is in it; a post as a
+  person uses the shared bot's membership. Tests: `mm: what_a_bots_own_token_read_serves_nobody_else`,
+  `a_channel_is_named_only_when_the_sender_is_in_it`.
+- **E, re-check.** Before each socket open and with each token check, for pasted presences only (the feed's `Presence`
+  gains `origin`). `presence.removed` gains `account_too_powerful` and `account_not_in_team` → `needs_attention` with
+  that reason; the feed then leaves the presence out, and the connector refuses that credential version itself. An
+  unanswered check opens no new socket and keeps an open one. Tests: `mm: a_pasted_account_that_may_no_longer_be_one_is_dropped`
+  (socket-open path; the periodic tick calls the same function but no test drives it, as it needs a WebSocket server),
+  `api: an_account_that_may_no_longer_be_one_needs_attention`.
+  Left as is: an operation, or a catch-up started by another bot's socket, can use the token before its own first check.
+- **F, stored narrowing.** My `connector_id == "mattermost"` check failed the guard
+  `the_channels_domain_names_no_connector`; on the coordinator's answer it is a declared capability,
+  `legacy_dedicated_narrowing`, which only Mattermost declares, applied only under an approved manifest. The guard is
+  untouched. **A third-party connector could opt in only through an admin-approved manifest, and that changes only how
+  its own integrations' stored narrowing is read.** The upgrade now shows the admin that capability too. Documented in
+  `13 §4.5` and `20`, with the explicit-capability-list note. Tests:
+  `api: a_connector_without_the_marker_keeps_a_stored_narrowing_as_written`,
+  `a_narrowing_stored_before_presence_provision_offers_pasting`;
+  `mm: a_narrowing_stored_before_presence_provision_keeps_dedicated` (with and without).
+- **G, re-attest.** `service_account` on re-attach and replace, own-right as before. The row's form shows the same
+  checkbox. Tests: `api: a_regular_account_can_be_confirmed_again_with_its_new_token`;
+  `web: Replace token… / Re-attach asks to confirm a service account…`.
+- **H, SSO username.** The auto-link's predicate, now one function (`speaker::sso_member`). It includes the opt-in:
+  **with SSO-username linking off, nothing is asked.** Test:
+  `api: a_regular_account_named_like_a_members_sign_in_username_is_a_persons`.
+- **I, own operations.** Without an admin token, the presence's token also serves its `file.fetch` and `history.read`
+  (the core already named it on those ops) and `space.info` for its own post (`presence_id` in the payload, so a dead
+  shared token is never blamed on the presence). The core names it for held posts, tool posts and approved sends; not
+  for listings, bindings, button clicks or `send_as_me`. The scheduled-post limit above is gone. All of it goes
+  through `Integ::acting_token`. Tests: `mm: a_dedicated_bots_token_serves_only_its_own_operations`,
+  `a_dedicated_bots_token_reads_only_for_its_own_events`;
+  `api: a_held_posts_space_is_asked_about_as_the_posting_presences_own` (the tool-post and approved-send paths have no
+  test of their own for the id).
+
+**Noticed, not changed (not in the list).** The checks run when an account becomes an agent's, or a link is made. The
+reverse is not checked: creating or re-credentialing an integration can make an account that already backs a presence,
+or is linked, its shared bot. The core's cached member count is still per integration and space, so a count learned
+through a presence's `space.info` answers later open-or-closed questions about that space.
+
+**Tests moved.** The cross-team link assertion (A) and the stored-narrowing setup (F) changed because the rule did.
+The Jira, GitLab and conformance struct literals gained `origin: None`. Nothing skipped or loosened.
+
+**Seen failing** with the fix deliberately broken: B, D (both), E (connector); the three own-token tests (I,
+connector); nine API tests for A (3), C, E, F (the rewritten narrowing test, before the marker), G, H and I. The two
+new web checkbox tests failed against the previous row component. **Not seen failing:** the without-marker API test,
+the without-marker assertion in the connector test, and the web summary test.
+
+**Gate on the final code** (lane `p6-bottoken`):
+- `aurora-api`, the filters above plus `domains::{channels,connectors,user_tokens}` and `turn_person`: 537/537.
+- `aurora-db` 94, `aurora-protocol` 46, Mattermost 148, fake 9, Jira 107 (1 skipped), GitLab 88 (1 skipped).
+- Web vitest, the same 34 files: 468/468. Mocked Playwright: `fix-314-agent-chats` 16, `tracker-pings` 12,
+  `agent-tabs` 14, `automations` 28, `p6-chl-3-where-agents-answer` 20, `instance-integrations` 14.
+- fmt, clippy (the eight touched crates, `-D warnings`), `cargo check --workspace --all-targets`, typecheck, lint
+  (0 errors; none of the warnings in changed files), guards, `extract-schema --check`.
+- Still not tried against a real Mattermost.

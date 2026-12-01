@@ -188,7 +188,8 @@ pub fn effective_caps(declared: &BTreeSet<String>, config: &Value) -> BTreeSet<S
     if let Some(n) = config.get("_capabilities").and_then(Value::as_object) {
         // (C-1233) A narrowing stored before `presence_provision` existed said "no admin
         // token" with `presence_dedicated: false`: it narrows creating bots only.
-        let before_provision = declared.contains("presence_provision")
+        let before_provision = declared.contains("legacy_dedicated_narrowing")
+            && declared.contains("presence_provision")
             && !n.contains_key("presence_provision")
             && n.get("presence_dedicated") == Some(&Value::Bool(false));
         for (name, v) in n {
@@ -1928,10 +1929,15 @@ mod tests {
     /// only.
     #[test]
     fn a_narrowing_stored_before_presence_provision_keeps_dedicated() {
-        let declared: BTreeSet<String> = ["presence_dedicated", "presence_provision", "threads"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let mut declared: BTreeSet<String> =
+            ["presence_dedicated", "presence_provision", "threads"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        // Without the declaration it is taken as written.
+        let stored = json!({"_capabilities": {"presence_dedicated": false}});
+        assert!(!effective_caps(&declared, &stored).contains("presence_dedicated"));
+        declared.insert("legacy_dedicated_narrowing".to_owned());
         let caps = effective_caps(
             &declared,
             &json!({"_capabilities": {"presence_dedicated": false}}),

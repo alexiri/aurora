@@ -311,7 +311,8 @@ that), after adding it to the team. A system administrator's account, an account
 linked in Aurora and an account another agent uses are refused. Aurora never changes or
 disables a pasted account; revoke its token in Mattermost when you no longer want it used.
 
-*Upgrading:* this adds the `presence_provision` capability and the `bot_token` presence
+*Upgrading:* this adds the `presence_provision` and `legacy_dedicated_narrowing`
+capabilities and the `bot_token` presence
 field to the Mattermost connector's manifest, so an instance administrator is asked to
 **approve the new manifest** (*Administration → Connectors*). Until then, connections behave
 as before. After it, connections saved without an admin token offer pasting without being

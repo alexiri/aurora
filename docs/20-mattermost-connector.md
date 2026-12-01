@@ -22,18 +22,21 @@ is not a target (MM-001 findings were identical on 12.0.2).
   without a system-admin token → no `ephemeral`, no `presence_provision` (phase 6,
   P6-BOTTOKEN, C-1233: `presence_dedicated` stays, because an existing account's token
   can be pasted; a narrowing stored before this, `presence_dedicated: false` without a
-  `presence_provision` key, is read as this one, so no connection has to be saved again).
+  `presence_provision` key, is read as this one, so no connection has to be saved again:
+  the manifest declares `legacy_dedicated_narrowing` for that, `13 §4.5`).
   **Operator note:** a connector started with an explicit capability list (the test
-  profile's) must name `presence_provision` beside `presence_dedicated`. A list without it
-  declares `presence_provision: false`, so no bot is created even with an admin token, and
-  the connector itself then reads a stored `presence_dedicated: false` as written;
+  profile's) must name `presence_provision` **and** `legacy_dedicated_narrowing` beside
+  `presence_dedicated`. Without the first it declares `presence_provision: false`, so no bot
+  is created even with an admin token; without either, a stored `presence_dedicated: false`
+  is read as written, so such a connection offers no dedicated presence until it is saved
+  again;
   when the server hides email addresses from the bot → no `email_verified`.
 - (phase 6, C-1233) `presence_setup: { dedicated: { fields_optional: true, fields: [
   { name: "bot_token", type: "secret", label: "Bot access token", help } ] } }`.
-  A new capability and a new presence field: after an upgrade an instance administrator
+  New capabilities and a new presence field: after an upgrade an instance administrator
   **approves the new manifest** (Administration › Connectors shows "New capability:
-  presence_provision." and the new presence field); until then connections behave as
-  before.
+  presence_provision.", "New capability: legacy_dedicated_narrowing." and the new
+  presence field); until then connections behave as before.
   (phase 1, RFE-001) Even when `email_verified` is offered, the core uses it only
   if an org admin enabled `verified_email_autolink` on the integration (default
   off); otherwise the connector's `author.email` only pre-fills the sign-in link
