@@ -126,6 +126,164 @@
       "tool": "get_merge_request_diffs"
     },
     {
+      "id": "list_merge_request_discussions",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/discussions",
+      "summary": "Discussions of a merge request: general ones and ones on a line of code (each note's position has the file and line)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_merge_request_discussions"
+    },
+    {
+      "id": "get_merge_request_discussion",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/discussions/{discussion}",
+      "summary": "One discussion of a merge request with all its replies",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" },
+        { "name": "discussion", "in": "path", "required": true, "type": "string", "description": "Discussion id (40 hex characters)" }
+      ],
+      "tool": "get_merge_request_discussion"
+    },
+    {
+      "id": "list_merge_request_versions",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/versions",
+      "summary": "Diff versions of a merge request, newest first; each has the base_commit_sha, start_commit_sha and head_commit_sha a comment on a line needs",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "items": "$",
+      "tool": "list_merge_request_versions"
+    },
+    {
+      "id": "list_issue_discussions",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/issues/{iid}/discussions",
+      "summary": "Discussions of an issue with their replies",
+      "tags": ["issues"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Issue number inside the project" },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_issue_discussions"
+    },
+    {
+      "id": "list_commit_comments",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/commits/{sha}/comments",
+      "summary": "Comments on a commit, with the file and line of each",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "sha", "in": "path", "required": true, "type": "string", "description": "Commit sha" }
+      ],
+      "items": "$",
+      "tool": "list_commit_comments"
+    },
+    {
+      "id": "list_commit_discussions",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/commits/{sha}/discussions",
+      "summary": "Discussions on a commit with their replies",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "sha", "in": "path", "required": true, "type": "string", "description": "Commit sha" }
+      ],
+      "items": "$",
+      "tool": "list_commit_discussions"
+    },
+    {
+      "id": "create_merge_request_discussion",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/discussions",
+      "summary": "Start a discussion on a merge request (a write); on a line of code the JSON body has a position object: use --body @file, see the gitlab-line-comments skill",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json"
+      },
+      "tool": "create_merge_request_discussion"
+    },
+    {
+      "id": "reply_merge_request_discussion",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/discussions/{discussion}/notes",
+      "summary": "Reply in a discussion of a merge request (a write)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" },
+        { "name": "discussion", "in": "path", "required": true, "type": "string", "description": "Discussion id (40 hex characters)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "body", "required": true, "type": "string", "description": "The reply, in Markdown" }
+        ]
+      },
+      "tool": "reply_merge_request_discussion"
+    },
+    {
+      "id": "reply_issue_discussion",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/issues/{iid}/discussions/{discussion}/notes",
+      "summary": "Reply in a discussion of an issue (a write)",
+      "tags": ["issues"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Issue number inside the project" },
+        { "name": "discussion", "in": "path", "required": true, "type": "string", "description": "Discussion id (40 hex characters)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "body", "required": true, "type": "string", "description": "The reply, in Markdown" }
+        ]
+      },
+      "tool": "reply_issue_discussion"
+    },
+    {
+      "id": "create_commit_comment",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/repository/commits/{sha}/comments",
+      "summary": "Comment on a commit, or on a line of its diff with path, line and line_type (a write)",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "sha", "in": "path", "required": true, "type": "string", "description": "Commit sha" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "note", "required": true, "type": "string", "description": "The comment" },
+          { "name": "path", "type": "string", "description": "File the comment is on" },
+          { "name": "line", "type": "integer", "description": "Line number in the new or old file" },
+          { "name": "line_type", "type": "string", "enum": ["new", "old"], "description": "Which file the line number counts in" }
+        ]
+      },
+      "tool": "create_commit_comment"
+    },
+    {
       "id": "list_pipelines",
       "method": "GET",
       "path": "/api/v4/projects/{project}/pipelines",

@@ -447,6 +447,28 @@ rest stays pending), the interval doubles (at most 300 s) and the slowed poll is
   (`<!-- aurora-op:<op_marker> -->`); on a re-claim it reads the item's last 50 notes for one of its
   own account with it before posting again.
 
+**What the agent itself can post (the built-in GitLab app, 1.6.0, FIX-323, D-544).** The connector's
+answer above is the answer to a tag; it is posted already. Anything else an agent writes goes through
+the app's tools, with the approvals of `09`: a general note (`create_issue_note`,
+`create_merge_request_note`), and, new, `create_merge_request_discussion` (a discussion on a line,
+several lines, a file or general: `POST …/merge_requests/:iid/discussions` with a `position`),
+`reply_merge_request_discussion` and `reply_issue_discussion` (`POST …/discussions/:discussion_id/notes`),
+and `create_commit_comment` (`POST …/repository/commits/:sha/comments`, `note`, `path`, `line`,
+`line_type`); reads: the discussions of a merge request (list, one), an issue's and a commit's
+discussions, a commit's comments and the merge request's diff versions (`GET …/versions`: the
+`base_commit_sha`, `start_commit_sha` and `head_commit_sha` a position's `base_sha`, `start_sha` and
+`head_sha` take). Resolving, editing or deleting a note, draft notes and approving are not in the app.
+The app's skill `gitlab-line-comments` gives the working JSON. **(CE 19.5.9, all posted for real)** an
+added line is `new_line` alone, a removed one `old_line` alone, an unchanged one both (one of them for an
+unchanged line is refused); a line that is not in the diff is `400` with `line_code … must be a valid
+line code`; a head sha that is not a version of the diff is `500`; a `line_range` is stored as given
+(`line_code` is the SHA-1 of the path, `_`, old number, `_`, new number; for an added line the old number
+is that of the next old line, for a removed line the new number is that of the next new line) and only the
+last line is checked; `body` and `position[...]` are read from the JSON body, a form body or the
+address, a JSON body winning over the address; **a name repeated in the address or a form is read
+last-wins**. The approval cards show what the body, the address and a form each say; a repeated name
+shows only its first value (a gap of the shared summary decoders, not of this app).
+
 Error mapping: `401` → `credential_dead`; `403` → `forbidden`; `404` → `not_found`; `429` →
 `rate_limited` (`retry_after` from `Retry-After` or `RateLimit-Reset`); `413` → `too_large`; `5xx` and
 timeouts → `unavailable`.

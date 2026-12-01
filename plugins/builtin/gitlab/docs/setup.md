@@ -33,13 +33,18 @@ Aurora uses the authorization code flow with PKCE.
 ## What agents can do
 
 Reading is allowed by default: your profile, projects and groups, issues and comments, merge
-requests, diffs and comments, pipelines, jobs and job logs, branches, commits, repository
-files, and `git clone` / `git fetch`.
+requests, diffs, comments and discussions (including the ones on a line of code), diff versions,
+commit comments, pipelines, jobs and job logs, branches, commits, repository files, and
+`git clone` / `git fetch`.
 
 Changing things is a separate permission and is held for approval: creating or updating issues and
-merge requests, commenting, merging, running, retrying or cancelling pipelines, creating or deleting branches,
-committing and changing files, and `git push`. The approval shows the project, the item and, for
-JSON requests, the title or message.
+merge requests, commenting, starting a discussion on a merge request (on a line, several lines or a
+file), replying in an issue or merge request discussion, commenting on a commit, merging, running,
+retrying or cancelling pipelines, creating or deleting branches, committing and changing files, and
+`git push`. The approval shows the project, the item and, for JSON requests, the title or message; for a
+line comment it shows the file and the line or lines, and whatever else of the comment is sent in the
+address or in a form. Resolving discussions, editing or deleting comments and approving merge requests
+are not available.
 
 ## Self-managed GitLab
 

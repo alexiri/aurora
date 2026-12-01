@@ -109,6 +109,54 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/notes" }
   expect: { app: gitlab }
+- name: "list_merge_request_discussions"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions?per_page=100" }
+  expect: { tool: list_merge_request_discussions }
+- name: "negative list_merge_request_discussions: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions" }
+  expect: { app: gitlab }
+- name: "get_merge_request_discussion"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7" }
+  expect: { tool: get_merge_request_discussion }
+- name: "negative get_merge_request_discussion: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7" }
+  expect: { app: gitlab }
+- name: "list_merge_request_versions"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/versions" }
+  expect: { tool: list_merge_request_versions }
+- name: "negative list_merge_request_versions: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/versions" }
+  expect: { app: gitlab }
+- name: "list_issue_discussions"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions" }
+  expect: { tool: list_issue_discussions }
+- name: "negative list_issue_discussions: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions" }
+  expect: { app: gitlab }
+- name: "list_commit_comments"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments" }
+  expect: { tool: list_commit_comments }
+- name: "negative list_commit_comments: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments" }
+  expect: { app: gitlab }
+- name: "list_commit_discussions"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/discussions" }
+  expect: { tool: list_commit_discussions }
+- name: "negative list_commit_discussions: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/discussions" }
+  expect: { app: gitlab }
 - name: "list_pipelines"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/pipelines?status=failed" }

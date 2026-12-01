@@ -4407,6 +4407,20 @@ Connector contract v1, additive; no route, migration or new capability. SEC-186.
   connector_result_history.json`), rendered as marks on its context line (`13 §5.1` step 8). The first message of an
   item is its number and title, then its description. An empty text reads `(no text)`.
 
+## FIX-323: agents comment on lines in GitLab (D-544)
+
+No route, migration or core change; the built-in GitLab app 1.5.0 → 1.6.0 (a minor: nothing widens). SEC-186.
+
+- C-1238 **GitLab app tools.** New read tools `list_merge_request_discussions`, `get_merge_request_discussion`,
+  `list_merge_request_versions`, `list_issue_discussions`, `list_commit_comments`, `list_commit_discussions`; new
+  write tools `create_merge_request_discussion` (`POST …/merge_requests/*/discussions`),
+  `reply_merge_request_discussion`, `reply_issue_discussion` (`POST …/discussions/*/notes`) and
+  `create_commit_comment` (`POST …/repository/commits/*/comments`); each write has an approval card naming the
+  file and lines, and showing what is sent in the address or a form (`body`, `note`, `position[…]`, `path`, `line`)
+  beside the JSON body. The cards of `create_issue_note` and `create_merge_request_note` gained the same. Existing
+  tools and their defaults are unchanged; new tools arrive blocked in existing custom grants (`09 §10`). Skill:
+  `gitlab-line-comments`. `26 §Posting`.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._
