@@ -415,3 +415,42 @@ conversation).
   crate tests were not run again. Not run: as listed above (real Mattermost, e2e, Playwright, whole suites).
 - Lane note: for the conflict markers, one test string and one repeated field in `cards/requests.rs` I used
   `sed` rather than the edit tool.
+
+## Follow-up 2 (2026-12-01): held posts expire; settle lines are asked
+
+The coordinator accepted the held-op design and asked for two narrowing changes. Local master had not moved since
+Follow-up 1. Code commit `88d57c3c`. No migration, route or DTO change.
+
+1. **A held post expires.** New limit `aurora_core::limits::SPACE_HELD_MAX_AGE` (10 minutes, row in `02`). An
+   older held op is settled `dropped` with `error_code = space_unknown` and the key removed, by
+   `channel_ops::drop_stale`. It runs before every pass of the gate, and in the connector-op sweep (`jobs.rs`),
+   so a connector that asks for nothing is covered. `release_held` also refuses an op past the age, so a late
+   answer cannot release one the sweep has not reached. The text stays in its conversation; a card's row becomes
+   `failed`, like any dropped card.
+   - Also fixed: one question that failed ended the whole pass, so it kept every other held post of that
+     connector waiting. A failed question is now skipped, the others are decided, and the pass ends when nothing
+     more moves.
+2. **Settling a card on a platform without `edits`.** `cards::send_settle` now holds the new "decided by" line
+   when it goes into a space, whichever turn raised the request, the accepted one included. It asks for the
+   requesting agent, and for a peer task's card in another agent's thread that agent too. A request that no
+   longer exists is dropped. Not held: an edit of the posted card, a line to a person (`user:` target), and a
+   space with a `direct` thread link (a DM). This also covers the second parked-approval line (`resettle_card`).
+   This closes the first bullet of Follow-up 1's *Still outside the rule*.
+
+**`/aurora` and a real Mattermost** (replaces Follow-up 1's "not verified" line): the coordinator checked
+Mattermost's server source, `app/command.go`, `CreateCommandPost`: an ephemeral or empty `response_type` with
+empty text and no attachments posts nothing and raises no error, so `{}` is fine. That check is the
+coordinator's; this lane did not read Mattermost's source or run a real server.
+
+**Tests, both seen failing first:** `a_held_post_that_cannot_be_decided_is_dropped_when_it_is_too_old` (the
+rules table renamed so the question keeps failing; after 11 minutes the post is dropped and never claimed, with
+the rules back too; the same for one nobody asked about for days; its last part, the sweep with no connector,
+was added with the code) and `a_card_is_not_settled_with_a_new_post_into_a_closed_space` (the fake connector
+without `edits`: both outcome lines posted while open; none once the channel is denied, all four cards settled).
+No existing test changed.
+
+**Gate:** `test.sh … -p aurora-api` with Follow-up 1's filter list: **848/848**; `-p aurora-db channel_
+instance_integrations deletion schema` 21/21; `-p aurora-core limits` 1/1; `cargo fmt --all --check` clean;
+clippy `-p aurora-api -p aurora-db -p aurora-core --all-targets -- -D warnings` clean (the only crates changed);
+`scripts/guards/run-all.sh` all passed; `extract-schema.py --check` up to date. Not run: as before (real
+Mattermost conformance, e2e, Playwright, whole suites).
