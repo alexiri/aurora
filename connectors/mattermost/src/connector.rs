@@ -375,9 +375,11 @@ impl MattermostConnector {
         Ok(json!(res))
     }
 
-    /// (C-1233, SEC-185) `credentials.validate` of an existing bot's pasted token (the op names
-    /// the presence). Reads only, with the pasted token alone; every check fails closed, and a
-    /// lookup that fails refuses. The refusal messages name no one.
+    /// (C-1233, SEC-185) `credentials.validate` of an existing account's pasted token (the op
+    /// names the presence): a bot's or a service account's. Reads only, with the pasted token
+    /// alone; every check fails closed, and a lookup that fails refuses. The refusal messages
+    /// name no one. Whether a regular account may be an agent's is the core's decision
+    /// (D-542): it alone knows who has linked it; the answer says what it needs for that.
     async fn validate_pasted(&self, v: CredentialsValidateOp) -> R<Value> {
         let invalid = |m: &str| OpError::new(ErrorCode::Invalid, m);
         let text = |o: &Value, k: &str| {
@@ -413,10 +415,9 @@ impl MattermostConnector {
             .get("roles")
             .and_then(Value::as_str)
             .ok_or_else(unreadable)?;
-        check_account_type(&me)?;
         if roles.split_whitespace().any(|r| r == "system_admin") {
             return Err(OpError::new(
-                ErrorCode::BotTooPowerful,
+                ErrorCode::AccountTooPowerful,
                 "the account is a system administrator",
             ));
         }
@@ -445,7 +446,7 @@ impl MattermostConnector {
             .and_then(|t| field(t, "id"))
             .ok_or_else(|| {
                 OpError::new(
-                    ErrorCode::BotNotInTeam,
+                    ErrorCode::AccountNotInTeam,
                     "the account is not a member of the team",
                 )
             })?;
@@ -752,19 +753,6 @@ const SHARED_BOT_REF: &str = "_shared_bot_ref";
 /// Mattermost omits `is_bot` for an account that is not a bot.
 fn is_bot(user: &Value) -> bool {
     user.get("is_bot").and_then(Value::as_bool) == Some(true)
-}
-
-/// (D-541(b)) **Which kind of account may be an agent's own**: the one place that decides it
-/// here. Only a bot account: a person's token is refused.
-fn check_account_type(user: &Value) -> R<()> {
-    if is_bot(user) {
-        Ok(())
-    } else {
-        Err(OpError::new(
-            ErrorCode::NotABot,
-            "the account is not a bot account",
-        ))
-    }
 }
 
 fn roles_include_admin(user: &Value) -> bool {
@@ -1244,11 +1232,11 @@ mod tests {
     async fn a_pasted_token_of_an_administrator_or_outside_the_team_is_refused() {
         let admin = account(json!({"roles": "system_user system_admin"}));
         let r = check_pasted((200, admin), (200, teams()), json!({})).await;
-        assert_eq!(code(&r), "bot_too_powerful", "{r:?}");
+        assert_eq!(code(&r), "account_too_powerful", "{r:?}");
 
         let elsewhere = json!([{"id": "team0000000000000000000002", "name": "other"}]);
         let r = check_pasted((200, account(json!({}))), (200, elsewhere), json!({})).await;
-        assert_eq!(code(&r), "bot_not_in_team", "{r:?}");
+        assert_eq!(code(&r), "account_not_in_team", "{r:?}");
 
         let r = check_pasted(
             (200, account(json!({}))),
@@ -1280,13 +1268,28 @@ mod tests {
         assert_eq!(code(&r), "invalid", "{r:?}");
     }
 
-    /// (D-541(b)) A person's token (Mattermost omits `is_bot`) is refused.
+    /// (D-542) A regular account (Mattermost omits `is_bot`) is reported as one, with how it
+    /// signs in: the core decides whether it may be an agent's. The same limits hold for it.
     #[tokio::test]
-    async fn a_pasted_token_of_an_account_that_is_not_a_bot_is_refused() {
-        let mut person = account(json!({"username": "jane", "auth_service": "saml"}));
-        person.as_object_mut().unwrap().remove("is_bot");
-        let r = check_pasted((200, person), (200, teams()), json!({})).await;
-        assert_eq!(code(&r), "not_a_bot", "{r:?}");
+    async fn a_pasted_token_of_a_regular_account_says_it_is_not_a_bot() {
+        let regular = |extra: Value| {
+            let mut a = account(json!({"username": "svc-helper", "auth_service": "saml"}));
+            a.as_object_mut().unwrap().remove("is_bot");
+            if let (Some(a), Some(x)) = (a.as_object_mut(), extra.as_object()) {
+                a.extend(x.clone());
+            }
+            a
+        };
+        let r = check_pasted((200, regular(json!({}))), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "ok", "{r:?}");
+        assert_eq!(
+            r.data.unwrap()["presence_identity"],
+            json!({"platform_user_ref": BOT_ID, "handle": "svc-helper", "is_bot": false,
+                   "auth_service": "saml"})
+        );
+        let admin = regular(json!({"roles": "system_user system_admin"}));
+        let r = check_pasted((200, admin), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "account_too_powerful", "{r:?}");
     }
 
     /// Detaching a pasted bot makes no call to Mattermost: Aurora neither revokes its tokens nor

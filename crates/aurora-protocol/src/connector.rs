@@ -154,12 +154,10 @@ open_vocab! {
         TooLarge = "too_large",
         Unsupported = "unsupported",
         StaleVersion = "stale_version",
-        /// (C-1233) Pasted presence credentials: the account is not a bot account.
-        NotABot = "not_a_bot",
-        /// (C-1233) The account has administrator rights.
-        BotTooPowerful = "bot_too_powerful",
+        /// (C-1233) Pasted presence credentials: the account has administrator rights.
+        AccountTooPowerful = "account_too_powerful",
         /// (C-1233) The account is not in the integration's team.
-        BotNotInTeam = "bot_not_in_team",
+        AccountNotInTeam = "account_not_in_team",
         /// (C-1233) The account is the integration's shared bot.
         BotInUse = "bot_in_use",
     }

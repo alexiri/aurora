@@ -844,6 +844,31 @@ pub async fn execute(
     let payload = op
         .parse()
         .map_err(|e| err(ErrorCode::Invalid, e.to_string()))?;
+    // (SEC-185 (1)) An operation a dedicated bot sends is that bot's own work.
+    let acting = match sender_of(&payload) {
+        Some(Sender::Presence { presence_id }) => Some(*presence_id),
+        _ => None,
+    };
+    crate::integ::as_presence(acting, run(integ, core, op, payload)).await
+}
+
+fn sender_of(payload: &OpPayload) -> Option<&Sender> {
+    match payload {
+        OpPayload::MessagePost(m) => Some(&m.sender),
+        OpPayload::MessageUpdate(m) => Some(&m.sender),
+        OpPayload::MessageDelete(m) => Some(&m.sender),
+        OpPayload::ReactionAdd(r) | OpPayload::ReactionRemove(r) => Some(&r.sender),
+        OpPayload::StatusSet(s) | OpPayload::StatusClear(s) => Some(&s.sender),
+        _ => None,
+    }
+}
+
+async fn run(
+    integ: &Arc<Integ>,
+    core: Option<Arc<CoreClient>>,
+    op: &Operation,
+    payload: OpPayload,
+) -> R<Value> {
     match payload {
         OpPayload::MessagePost(m) => message_post(integ, core, op, m).await,
         OpPayload::MessageUpdate(m) => message_update(integ, m).await,

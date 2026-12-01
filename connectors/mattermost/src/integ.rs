@@ -167,14 +167,42 @@ pub struct Integ {
 pub fn effective_caps(declared: &BTreeSet<String>, config: &Value) -> BTreeSet<String> {
     let mut caps = declared.clone();
     if let Some(n) = config.get("_capabilities").and_then(Value::as_object) {
+        // (C-1233) A narrowing stored before `presence_provision` existed said "no admin
+        // token" with `presence_dedicated: false`: it narrows creating bots only.
+        let before_provision = declared.contains("presence_provision")
+            && !n.contains_key("presence_provision")
+            && n.get("presence_dedicated") == Some(&Value::Bool(false));
         for (name, v) in n {
             let on = v.as_bool().unwrap_or_else(|| v.is_object());
+            let name = if before_provision && name == "presence_dedicated" {
+                "presence_provision"
+            } else {
+                name.as_str()
+            };
             if !on {
                 caps.remove(name);
             }
         }
     }
     caps
+}
+
+tokio::task_local! {
+    /// (SEC-185 (1)) The dedicated bot whose own work is being done: an event that arrived on
+    /// its WebSocket, or an operation it sends.
+    static ACTING: Uuid;
+}
+
+/// Runs `work` as the dedicated bot `presence`'s own (`None`: the shared bot's, or nobody's).
+/// Only inside it may [`Integ::read`] use that bot's token.
+pub(crate) async fn as_presence<T>(
+    presence: Option<Uuid>,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    match presence {
+        Some(p) => ACTING.scope(p, work).await,
+        None => work.await,
+    }
 }
 
 fn str_field(v: &Value, key: &str) -> Option<String> {
@@ -316,8 +344,8 @@ impl Integ {
     }
 
     /// GET with the shared bot's token; a bot that is not in the channel (a DM of a
-    /// dedicated bot) gets 403/404, which the admin token can still read. Without one, the
-    /// dedicated bots' own tokens are tried.
+    /// dedicated bot) gets 403/404, which the admin token can still read. Without one, only
+    /// the dedicated bot whose own work this is reads with its own token (SEC-185 (1)).
     pub async fn read(&self, path: &str, q: &[(&str, &str)]) -> R<Value> {
         let d = self.snapshot();
         match self.mm.get_q(&d.bot_token, path, q).await {
@@ -330,23 +358,21 @@ impl Integ {
             {
                 match d.admin_token {
                     Some(a) => self.mm.get_q(&a, path, q).await,
-                    None => self.read_as_presence(&d, path, q).await.ok_or(e),
+                    None => self.read_as_acting(&d, path, q).await.ok_or(e),
                 }
             }
             other => other,
         }
     }
 
-    /// (C-1233) Without an admin token, what only a dedicated bot may read (its direct
-    /// messages, a private channel only it is in) is read with such a bot's own token. `None`
-    /// when no dedicated bot can read it either.
-    async fn read_as_presence(&self, d: &Dynamic, path: &str, q: &[(&str, &str)]) -> Option<Value> {
-        for bot in d.presences.values() {
-            if let Ok(v) = self.mm.get_q(&bot.token, path, q).await {
-                return Some(v);
-            }
-        }
-        None
+    /// (C-1233, SEC-185 (1)) **The one place a dedicated bot's token reads in the shared bot's
+    /// stead**, when there is no admin token: only the bot [`as_presence`] names, so a bot's
+    /// token serves its own events and operations (its direct messages, a private channel only
+    /// it is in) and never another presence's or the shared bot's. `None`: not read.
+    async fn read_as_acting(&self, d: &Dynamic, path: &str, q: &[(&str, &str)]) -> Option<Value> {
+        let acting = ACTING.try_with(|p| *p).ok()?;
+        let bot = d.presences.get(&acting)?;
+        self.mm.get_q(&bot.token, path, q).await.ok()
     }
 
     /// Starts a socket task for every dedicated bot that has none (or whose token
@@ -500,7 +526,11 @@ impl Integ {
     /// The channel's member count as Mattermost counts it (docs/20 §Member counts), cached
     /// [`crate::stats::COUNT_TTL`]; `None` when it could not be read.
     pub async fn member_count(&self, channel_id: &str) -> Option<u32> {
-        if let Some(known) = self.cached_member_count(channel_id) {
+        // "Could not be read" may be the shared bot's answer: a dedicated bot's own event
+        // asks again, since its token may be the one that can.
+        if let Some(known) = self.cached_member_count(channel_id)
+            && (known.is_some() || ACTING.try_with(|_| ()).is_err())
+        {
             return known;
         }
         if !is_mm_id(channel_id) {
@@ -986,6 +1016,11 @@ impl Integ {
     }
 
     pub async fn handle_ws_event(self: &Arc<Self>, ev: WsEvent, via: Option<Uuid>) {
+        // `via`: the dedicated bot on whose socket the event arrived.
+        as_presence(via, self.handle_ws_event_of(ev, via)).await;
+    }
+
+    async fn handle_ws_event_of(self: &Arc<Self>, ev: WsEvent, via: Option<Uuid>) {
         tracing::debug!(event = %ev.event, seq = ev.seq, "websocket event");
         match ev.event.as_str() {
             "posted" => {
@@ -1085,14 +1120,16 @@ impl Integ {
         let since = now_ms() - i64::try_from(window.as_millis()).unwrap_or(i64::MAX / 2);
         let d = self.snapshot();
         // The shared bot and every dedicated bot, each with its own channels and DMs.
-        let mut bots: Vec<(String, String)> = vec![(d.bot_id.clone(), d.bot_token.clone())];
+        let mut bots = vec![(None, d.bot_id.clone(), d.bot_token.clone())];
         bots.extend(
             d.presences
-                .values()
-                .map(|p| (p.user_id.clone(), p.token.clone())),
+                .iter()
+                .map(|(id, p)| (Some(*id), p.user_id.clone(), p.token.clone())),
         );
         let mut posts: Vec<MmPost> = Vec::new();
-        for (bot_id, token) in &bots {
+        // Whose catch-up a post is: the first bot that listed it, the shared one first.
+        let mut whose: HashMap<String, Option<Uuid>> = HashMap::new();
+        for (presence, bot_id, token) in &bots {
             let path = format!("/users/{bot_id}/teams/{}/channels", self.team_id);
             let channels: Vec<MmChannel> = match self
                 .mm
@@ -1110,16 +1147,20 @@ impl Integ {
                 .iter()
                 .filter(|c| c.kind != "O" || !c.id.is_empty())
             {
-                posts.extend(
-                    self.channel_posts_since(token, &ch.id, since, per_page, max_pages)
-                        .await,
-                );
+                let found = self
+                    .channel_posts_since(token, &ch.id, since, per_page, max_pages)
+                    .await;
+                for p in &found {
+                    whose.entry(p.id.clone()).or_insert(*presence);
+                }
+                posts.extend(found);
             }
         }
         let posts = dedupe_posts(posts, since);
         tracing::info!(count = posts.len(), "catch-up replays recent posts");
         for p in &posts {
-            self.handle_post(p).await;
+            let presence = whose.get(&p.id).copied().flatten();
+            as_presence(presence, self.handle_post(p)).await;
         }
     }
 
@@ -1314,48 +1355,86 @@ mod tests {
         assert_eq!(feed(json!({})).scope, None);
     }
 
-    /// (C-1233) Without an admin token, a channel only an agent's own bot is in (its direct
-    /// message) is read with that bot's token; one no bot can read keeps the first refusal.
+    /// (C-1233, SEC-185 (1)) Without an admin token a dedicated bot's own work reads its own
+    /// direct messages with its own token, and **no other bot's token** is ever tried: not for
+    /// another presence's event, not for the shared bot's.
     #[tokio::test]
-    async fn without_an_admin_token_a_dedicated_bot_reads_its_own_direct_messages() {
+    async fn a_dedicated_bots_token_reads_only_for_its_own_events() {
         const DM: &str = "dm000000000000000000000001";
-        const OTHER: &str = "dm000000000000000000000002";
+        let (a, b) = (Uuid::from_u128(7), Uuid::from_u128(9));
         let r = rig().await;
-        let refused = ResponseTemplate::new(403).set_body_json(json!({"message": "no"}));
-        for ch in [DM, OTHER] {
+        // Only B's token may read the channel; the shared bot and A are refused.
+        for (token, status) in [("bot", 403), ("a-token", 403), ("b-token", 200)] {
             Mock::given(method("GET"))
-                .and(path(format!("/api/v4/channels/{ch}")))
-                .and(wiremock::matchers::header("authorization", "Bearer bot"))
-                .respond_with(refused.clone())
+                .and(path(format!("/api/v4/channels/{DM}")))
+                .and(wiremock::matchers::header(
+                    "authorization",
+                    format!("Bearer {token}").as_str(),
+                ))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(
+                        json!({"id": DM, "team_id": "", "type": "D", "name": "x__y"}),
+                    ),
+                )
                 .mount(&r.mm)
                 .await;
         }
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v4/channels/{DM}")))
-            .and(wiremock::matchers::header("authorization", "Bearer own-token"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({"id": DM, "team_id": "", "type": "D", "name": "x__y"})),
-            )
-            .mount(&r.mm)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v4/channels/{OTHER}")))
-            .and(wiremock::matchers::header("authorization", "Bearer own-token"))
-            .respond_with(refused.clone())
-            .mount(&r.mm)
-            .await;
-        let presence: Presence = serde_json::from_value(json!({
-            "id": Uuid::from_u128(7), "integration_id": Uuid::from_u128(1), "mode": "dedicated",
-            "agent": {"id": Uuid::from_u128(8), "handle": "own", "name": "Own"},
-            "platform_user_ref": "own0000000000000000000001a",
-            "handle": "own", "credentials": {"bot_token": "own-token"}, "status": "active"
-        }))
-        .unwrap();
-        r.integ.dynamic.write().unwrap().presences = presence_bots(&[presence]);
-        assert_eq!(r.integ.channel(DM).await.unwrap().kind, "D");
-        let e = r.integ.channel(OTHER).await.unwrap_err();
-        assert_eq!(e.code, aurora_protocol::connector::ErrorCode::Forbidden);
+        let presence = |id: Uuid, name: &str| {
+            serde_json::from_value::<Presence>(json!({
+                "id": id, "integration_id": Uuid::from_u128(1), "mode": "dedicated",
+                "agent": {"id": Uuid::from_u128(8), "handle": name, "name": name},
+                "platform_user_ref": format!("{name:0<26}"), "handle": name,
+                "credentials": {"bot_token": format!("{name}-token")}, "status": "active"
+            }))
+            .unwrap()
+        };
+        r.integ.dynamic.write().unwrap().presences =
+            presence_bots(&[presence(a, "a"), presence(b, "b")]);
+        let used = async || {
+            let mut used: Vec<String> =
+                r.mm.received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|q| q.headers["authorization"].to_str().unwrap().to_owned())
+                    .collect();
+            used.sort();
+            used.dedup();
+            used
+        };
+        let refused = aurora_protocol::connector::ErrorCode::Forbidden;
+        // The shared bot's work: no presence token at all.
+        assert_eq!(r.integ.channel(DM).await.unwrap_err().code, refused);
+        assert_eq!(used().await, ["Bearer bot"]);
+        // A's work: A's token, never B's.
+        let e = as_presence(Some(a), r.integ.channel(DM)).await.unwrap_err();
+        assert_eq!(e.code, refused);
+        assert_eq!(used().await, ["Bearer a-token", "Bearer bot"]);
+        // B's own work reads its direct message.
+        let ch = as_presence(Some(b), r.integ.channel(DM)).await.unwrap();
+        assert_eq!(ch.kind, "D");
+    }
+
+    /// (C-1233) A narrowing stored before `presence_provision` existed narrows creating bots
+    /// only.
+    #[test]
+    fn a_narrowing_stored_before_presence_provision_keeps_dedicated() {
+        let declared: BTreeSet<String> = ["presence_dedicated", "presence_provision", "threads"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let caps = effective_caps(
+            &declared,
+            &json!({"_capabilities": {"presence_dedicated": false}}),
+        );
+        assert!(caps.contains("presence_dedicated"));
+        assert!(!caps.contains("presence_provision"));
+        // Stored by this version: taken as written.
+        let caps = effective_caps(
+            &declared,
+            &json!({"_capabilities": {"presence_dedicated": false, "presence_provision": true}}),
+        );
+        assert!(!caps.contains("presence_dedicated"));
     }
 
     #[test]
