@@ -180,6 +180,40 @@ describe("the presence row", () => {
     expect(sent(calls, "PUT /v1/presences/p1/credentials")[1]).toEqual({ fields: { bot_token: SECRET } });
   });
 
+  it.each([
+    ["Replace token…", "Replace token", "PUT /v1/presences/p1/credentials"],
+    ["Re-attach", "Re-attach with these values", "POST /v1/presences/p1/reattach"],
+  ])("%s asks to confirm a service account when the server says it is not a bot", async (opener, submit, route) => {
+    let first = true;
+    const calls = setup({
+      presences: [presence()],
+      options: [option({ attached: true })],
+      routes: {
+        [route]: () => {
+          if (!first) return json(200, presence({ account_kind: "service_account" }));
+          first = false;
+          return err(422, "attestation_required", "x");
+        },
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: opener }));
+    typeToken();
+    expect(screen.queryByLabelText(BOX)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: submit }));
+    fireEvent.click(await screen.findByLabelText(BOX));
+    fireEvent.click(screen.getByRole("button", { name: submit }));
+    await waitFor(() => expect(sent(calls, route)).toHaveLength(2));
+    expect(sent(calls, route)).toEqual([{ fields: { bot_token: SECRET } }, { fields: { bot_token: SECRET }, service_account: true }]);
+  });
+
+  // (D-538) An administrator without own access gets neither field.
+  it("reads a summary without origin or kind as an own bot, with or without a handle", async () => {
+    setup({ presences: [presence({ origin: null, account_kind: null, handle: null })], options: [option({ attached: true })] });
+    const list = await screen.findByRole("list", { name: "Presence list" });
+    expect(within(list).getByText("Own bot", { exact: true })).toBeInTheDocument();
+    expect(within(list).queryByRole("button", { name: "Replace token…" })).toBeNull();
+  });
+
   it("re-attaching a pasted account asks for its token; a bot Aurora made takes none", async () => {
     const calls = setup({
       presences: [presence({ origin: "created" })],

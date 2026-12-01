@@ -205,7 +205,7 @@ async fn pasting_works_without_an_admin_token_and_creating_does_not() {
                 assert_eq!(op["kind"], "credentials.validate");
                 assert!(op["presence_id"].is_string(), "{op}");
                 assert_eq!(op["payload"]["credentials"], json!({"bot_token": TOKEN}));
-                assert_eq!(op["payload"]["config"]["_shared_bot_ref"], "B1");
+                assert_eq!(op["payload"]["config"]["_shared_bot_refs"], json!(["B1"]));
                 assert!(op["payload"].get("presence_fields_ref").is_none(), "{op}");
                 no_token_stored(&w).await;
                 let mut r = identity("T1", "BOT-7", true);
@@ -435,8 +435,9 @@ async fn link_row(w: &W, integ: Uuid, user: Uuid, account: &str) {
     .unwrap();
 }
 
-/// (D-542) A person's own linked account is never an agent's, whatever the owner says: linked on
-/// this connection by anyone, or by the person pasting it on any connection of the connector.
+/// (D-542) A person's own linked account is never an agent's, whatever the owner says: linked by
+/// anyone on any connection of the connector (one server has one connection per team, and its
+/// account ids are the server's).
 #[tokio::test]
 async fn a_linked_persons_account_is_refused_and_names_nobody() {
     let w = W::pasting().await;
@@ -463,7 +464,7 @@ async fn a_linked_persons_account_is_refused_and_names_nobody() {
         assert!(!v.to_string().contains("@x.io"), "{v}");
         assert_eq!(rows(&w).await, 0);
     }
-    // Somebody else's link on a connection to another team says nothing about this one.
+    // Linked only on the other team's connection, by somebody else.
     link_row(&w, elsewhere, w.users.wsmember, "U-FAR").await;
     let (s, v) = paste_as(
         &w,
@@ -474,7 +475,304 @@ async fn a_linked_persons_account_is_refused_and_names_nobody() {
         identity("T1", "U-FAR", false),
     )
     .await;
+    assert_eq!((s, code(&v)), (422, "linked_person_account"), "{v}");
+    assert_eq!(rows(&w).await, 0);
+}
+
+/// Two teams of one server: two connections of the connector, the second with a shared bot of
+/// its own (`B2`).
+async fn two_teams(w: &W) -> (Uuid, Uuid) {
+    let one = w.integration(&w.fake, "T1").await;
+    let two = w.integration(&w.fake, "T2").await;
+    sqlx::query(
+        "UPDATE channel_integrations
+            SET shared_bot = jsonb_set(shared_bot, '{platform_user_ref}', '\"B2\"') WHERE id=$1",
+    )
+    .bind(two)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    (one, two)
+}
+
+/// (SEC-185 (4)) One server's accounts are one identity whichever team's connection names them:
+/// an account behind a presence on one is refused on another, and so is another team's shared
+/// bot.
+#[tokio::test]
+async fn an_account_in_use_on_another_teams_connection_is_refused() {
+    let w = W::pasting().await;
+    let (one, two) = two_teams(&w).await;
+    let service = json!({"service_account": true});
+    let first = w.agent("a1").await;
+    let (s, v) = paste_as(
+        &w,
+        &w.owner,
+        first,
+        one,
+        service.clone(),
+        identity("T1", "U-SVC", false),
+    )
+    .await;
     assert_eq!(s, 201, "{v}");
+    let second = w.agent("a2").await;
+    let (s, v) = paste_as(
+        &w,
+        &w.owner,
+        second,
+        two,
+        service,
+        identity("T2", "U-SVC", false),
+    )
+    .await;
+    assert_eq!((s, code(&v)), (409, "bot_in_use"), "{v}");
+    assert_eq!(message(&v), IN_USE);
+    let (s, v) = paste(&w, second, one, identity("T1", "B2", true)).await;
+    assert_eq!((s, code(&v)), (409, "bot_in_use"), "{v}");
+    assert_eq!(rows(&w).await, 1);
+}
+
+/// (SEC-185 (1)) Nor can it be linked on another team's connection, and no team's shared bot can
+/// be linked at all.
+#[tokio::test]
+async fn an_agents_account_cannot_be_linked_on_another_teams_connection() {
+    let w = W::pasting().await;
+    let (one, two) = two_teams(&w).await;
+    let agent = w.agent("a1").await;
+    pasted(&w, agent, one, "T1", "BOT-1").await;
+    for (integ, account) in [(two, "BOT-1"), (one, "B2")] {
+        let (s, v) = w
+            .call(
+                &w.owner,
+                Method::POST,
+                &format!("/v1/channel-integrations/{integ}/user-links"),
+                Some(json!({"platform_user_ref": account, "user_id": w.users.wsmember})),
+            )
+            .await;
+        assert_eq!((s, code(&v)), (422, "account_belongs_to_agent"), "{v}");
+    }
+    let token = link_url(&w, two, "BOT-1").await;
+    let (s, v) = w
+        .call(
+            &w.wsmember,
+            Method::POST,
+            "/v1/channel-links/confirm",
+            Some(json!({"token": token, "platform_user_ref": "BOT-1"})),
+        )
+        .await;
+    assert_eq!((s, code(&v)), (422, "account_belongs_to_agent"), "{v}");
+    assert_eq!(w.count("SELECT count(*) FROM user_links").await, 0);
+}
+
+/// (D-542) A regular account whose username is one member's own at the connection's sign-in
+/// service is that person's, whatever anybody says; a bot's name says nothing of the kind.
+#[tokio::test]
+async fn a_regular_account_named_like_a_members_sign_in_username_is_a_persons() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    sqlx::query(
+        "UPDATE channel_integrations SET config = config ||
+             '{\"sso_username_autolink\": true, \"identity_provider\": \"dev\"}' WHERE id=$1",
+    )
+    .bind(integ)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_identities (id, user_id, provider_id, subject, email_at_link, username)
+         VALUES ($1,$2,'dev','s-jdoe','wsm@x.io','jdoe')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(w.users.wsmember)
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+    let named = |handle: &str, is_bot: bool| {
+        json!({"outcome": "ok", "data": {"tenant_ref": "T1", "presence_identity": {
+            "platform_user_ref": "U-J", "handle": handle, "is_bot": is_bot}}})
+    };
+    let agent = w.agent("a1").await;
+    let service = json!({"service_account": true});
+    for handle in ["jdoe", "JDoe"] {
+        let (s, v) = paste_as(
+            &w,
+            &w.owner,
+            agent,
+            integ,
+            service.clone(),
+            named(handle, false),
+        )
+        .await;
+        assert_eq!((s, code(&v)), (422, "linked_person_account"), "{v}");
+        assert!(!v.to_string().contains("wsm@x.io"), "{v}");
+        assert_eq!(rows(&w).await, 0);
+    }
+    let (s, v) = paste_as(
+        &w,
+        &w.owner,
+        agent,
+        integ,
+        service,
+        named("svc-jdoe", false),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+    let other = w.agent("a2").await;
+    let bot = json!({"outcome": "ok", "data": {"tenant_ref": "T1", "presence_identity": {
+        "platform_user_ref": "BOT-J", "handle": "jdoe", "is_bot": true}}});
+    let (s, v) = paste(&w, other, integ, bot).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+/// (D-538, SEC-185) An administrator without own access reads neither how an agent's account was
+/// got nor what kind it is, and not the handle of a regular account, in any of the three reads. A
+/// bot's handle stays.
+#[tokio::test]
+async fn an_administrators_summary_says_nothing_of_a_pasted_account() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let service = w.agent("a1").await;
+    let (s, v) = paste_as(
+        &w,
+        &w.owner,
+        service,
+        integ,
+        json!({"service_account": true}),
+        identity("T1", "U-SVC", false),
+    )
+    .await;
+    assert_eq!(s, 201, "{v}");
+    let bot = w.agent("a2").await;
+    pasted(&w, bot, integ, "T1", "BOT-1").await;
+    for (agent, handle) in [(service, Value::Null), (bot, json!("helper"))] {
+        let (s, v) = w
+            .call(&w.admin, Method::GET, &presences_of(agent), None)
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let p = &v["items"][0];
+        assert_eq!(p["origin"], Value::Null, "{v}");
+        assert_eq!(p["account_kind"], Value::Null, "{v}");
+        assert_eq!(p["handle"], handle, "{v}");
+        let (_, own) = w
+            .call(&w.owner, Method::GET, &presences_of(agent), None)
+            .await;
+        assert_eq!(own["items"][0]["origin"], "pasted", "{own}");
+        assert_eq!(own["items"][0]["handle"], "helper", "{own}");
+    }
+    // The workspace's list (C-1230) and the connection's (C-1231).
+    for path in [
+        format!("/v1/workspaces/{}/agent-chats", w.ws),
+        format!("/v1/orgs/{}/channel-integrations/{integ}/agents", w.org),
+    ] {
+        let (s, v) = w.call(&w.admin, Method::GET, &path, None).await;
+        assert_eq!(s, 200, "{path}: {v}");
+        let said = v.to_string();
+        for private in ["pasted", "service_account", "account_kind", "origin"] {
+            assert!(!said.contains(private), "{path}: {said}");
+        }
+        // Exactly one handle is left: the bot's.
+        assert_eq!(said.matches("\"helper\"").count(), 1, "{path}: {said}");
+    }
+}
+
+/// (C-1233) The connector's report that a pasted account may no longer be an agent's: the
+/// presence needs attention with the reason, and the connector is served its token no more.
+#[tokio::test]
+async fn an_account_that_may_no_longer_be_one_needs_attention() {
+    for reason in ["account_too_powerful", "account_not_in_team"] {
+        let w = W::pasting().await;
+        let integ = w.integration(&w.fake, "T1").await;
+        let agent = w.agent("a1").await;
+        let p = pasted(&w, agent, integ, "T1", "BOT-1").await;
+        w.feed_etag(&w.fake).await;
+        let (s, _, feed) = plane(
+            &w.h,
+            &w.fake.tok,
+            Some(w.fake.replica),
+            Method::GET,
+            "/config",
+            None,
+        )
+        .await;
+        assert_eq!(s, 200, "{feed}");
+        assert_eq!(feed["presences"][0]["origin"], "pasted", "{feed}");
+        let event = json!({"events": [{"event_id": format!("gone-{reason}"),
+            "integration_id": integ, "kind": "presence.removed",
+            "occurred_at": "2026-12-01T00:00:00Z",
+            "payload": {"presence_id": p, "bot_ref": "BOT-1", "reason": reason}}]});
+        let (s, _, v) = plane(
+            &w.h,
+            &w.fake.tok,
+            Some(w.fake.replica),
+            Method::POST,
+            "/events",
+            Some(event),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        let handlers = aurora_api::domains::channels::inbox::handlers();
+        aurora_api::domains::connectors::inbox::process_batch(&w.h.state, &handlers)
+            .await
+            .unwrap();
+        let (status, said): (String, Option<String>) =
+            sqlx::query_as("SELECT status, status_reason FROM channel_presences WHERE id=$1")
+                .bind(p)
+                .fetch_one(w.h.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            (status.as_str(), said.as_deref()),
+            ("needs_attention", Some(reason))
+        );
+        assert_eq!(served_credentials(&w, p).await, Value::Null);
+    }
+}
+
+/// (C-1233) A post of a turn with no door waits on `space.info`: it is asked as the posting
+/// presence's own question, and as nobody's for the shared bot's.
+#[tokio::test]
+async fn a_held_posts_space_is_asked_about_as_the_posting_presences_own() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    let agent = w.agent("a1").await;
+    let p = pasted(&w, agent, integ, "T1", "BOT-1").await;
+    for (sender, space, asked_as) in [
+        (json!({"presence_id": p}), "C-OWN", json!(p)),
+        (json!("shared"), "C-SHARED", Value::Null),
+    ] {
+        let mut tx = w.h.pool().begin().await.unwrap();
+        aurora_api::domains::connectors::ops::enqueue(
+            &mut tx,
+            aurora_api::domains::connectors::ops::NewOp {
+                kind: "message.post".to_owned(),
+                connector_id: None,
+                integration_id: Some(integ),
+                presence_id: None,
+                payload: json!({"target": {"space_ref": space}, "sender": sender,
+                    "content": {"text": "hi"}, "op_marker": space,
+                    aurora_db::repo::channel_ops::SPACE_CHECK: [agent]}),
+                dedupe_key: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ops = w
+            .serve(&w.fake, 1, |op| {
+                assert_eq!(op["kind"], "space.info", "{op}");
+                json!({"outcome": "ok", "data": {"space": {"ref": op["payload"]["space_ref"],
+                    "kind": "private", "label": "x", "member_count": 3}}})
+            })
+            .await;
+        assert_eq!(ops[0]["payload"]["presence_id"], asked_as, "{}", ops[0]);
+        assert!(ops[0].get("presence_id").is_none(), "{}", ops[0]);
+        // The released post.
+        w.serve(
+            &w.fake,
+            1,
+            |_| json!({"outcome": "ok", "data": {"message_ref": "m1", "thread_ref": ""}}),
+        )
+        .await;
+    }
 }
 
 /// (D-542) While an account backs a presence nobody can link it as their own: not by the sign-in
@@ -663,15 +961,62 @@ async fn a_pasted_account_is_not_renamed_re_iconed_or_given_a_credential_on_deta
 // ------------------------------------------------------------------ replace, re-attach
 
 async fn replace(w: &W, who: &str, presence: Uuid, token: &str) -> (u16, Value) {
+    replace_with(w, who, presence, json!({"fields": {"bot_token": token}})).await
+}
+
+async fn replace_with(w: &W, who: &str, presence: Uuid, body: Value) -> (u16, Value) {
     let (s, _, v) =
         w.h.send(
             Method::PUT,
             &format!("/v1/presences/{presence}/credentials"),
             &hd(who),
-            Some(json!({"fields": {"bot_token": token}})),
+            Some(body),
         )
         .await;
     (s.as_u16(), v)
+}
+
+/// (D-542) An account that turned into a regular one is taken again only on the owner's word,
+/// given with the new token: on replacing it, or on re-attaching.
+#[tokio::test]
+async fn a_regular_account_can_be_confirmed_again_with_its_new_token() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    for route in ["replace", "reattach"] {
+        let agent = w.agent(&format!("a-{route}")).await;
+        let account = format!("U-{route}");
+        let p = pasted(&w, agent, integ, "T1", &account).await;
+        let reattach = format!("/v1/presences/{p}/reattach");
+        let send = |who: String, body: Value| {
+            let (w, reattach) = (&w, reattach.clone());
+            async move {
+                if route == "replace" {
+                    replace_with(w, &who, p, body).await
+                } else {
+                    w.call(&who, Method::POST, &reattach, Some(body)).await
+                }
+            }
+        };
+        let plain = json!({"fields": {"bot_token": ROTATED}});
+        let confirmed = json!({"fields": {"bot_token": ROTATED}, "service_account": true});
+        let (s, v) = send(w.wsmember.clone(), confirmed.clone()).await;
+        assert_eq!((s, code(&v)), (403, "presence_attach_owner_only"), "{v}");
+        let (s, v) = checked(
+            &w,
+            send(w.owner.clone(), plain),
+            identity("T1", &account, false),
+        )
+        .await;
+        assert_eq!((s, code(&v)), (422, "attestation_required"), "{v}");
+        let (s, v) = checked(
+            &w,
+            send(w.owner.clone(), confirmed),
+            identity("T1", &account, false),
+        )
+        .await;
+        assert_eq!(s, 200, "{route}: {v}");
+        assert_eq!(v["account_kind"], "service_account", "{v}");
+    }
 }
 
 async fn checked(
@@ -852,7 +1197,7 @@ async fn reattaching_a_created_bot_needs_a_connection_that_creates_bots() {
 
 // ------------------------------------------------------------------ stored narrowing
 
-/// A connection validated before creating bots had a capability of its own stored
+/// A Mattermost connection validated before creating bots had a capability of its own stored
 /// `presence_dedicated: false` for "no admin token": once the manifest names
 /// `presence_provision`, that offers pasting, without saving the connection again.
 #[tokio::test]
@@ -869,6 +1214,16 @@ async fn a_narrowing_stored_before_presence_provision_offers_pasting() {
     .await
     .unwrap();
     let agent = w.agent("a1").await;
+    // Any other connector's narrowing keeps saying no dedicated presence at all.
+    let o = option(&w, agent, integ).await;
+    assert_eq!(o["modes"], json!(["shared"]), "{o}");
+    sqlx::query(
+        "UPDATE connectors SET manifest = jsonb_set(manifest, '{package,id}', '\"mattermost\"')
+          WHERE id='fake'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
     let o = option(&w, agent, integ).await;
     assert_eq!(o["dedicated_ways"], json!(["paste"]), "{o}");
     assert_eq!(o["modes"], json!(["dedicated", "shared"]), "{o}");

@@ -155,6 +155,8 @@ function AttachForms({ agentId, orgId, agentName, workspaceName, hideDenied }: {
 /** The attach form's "Identity": the two ways to an own bot (C-1233), or the shared one. */
 type Identity = DedicatedWay | "shared";
 
+const SERVICE_ACCOUNT_LABEL = "This is a service account, not a person's account";
+
 const IDENTITY_LABEL: Record<Identity, string> = {
   create: "Its own bot: create one",
   paste: "Its own bot: use an existing bot",
@@ -300,7 +302,7 @@ function AttachForm({ agentId, usable, agentName, workspaceName, hideDenied }: {
       {askService && identity === "paste" ? (
         <CheckboxField
           id="att-service-account"
-          label="This is a service account, not a person's account"
+          label={SERVICE_ACCOUNT_LABEL}
           checked={service}
           onChange={setService}
         />
@@ -356,8 +358,16 @@ function PresenceRow({
   const [values, setValues] = useState<FieldValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const fields = open === "replace" ? tokenFields : open === "reattach" ? reattachFields : [];
+  // (D-542) As on the attach form: asked once the server said the account is not a bot.
+  const [askService, setAskService] = useState(false);
+  const [service, setService] = useState(false);
+  const forgetService = () => {
+    setAskService(false);
+    setService(false);
+  };
   function show(which: "reattach" | "replace") {
     setOpen((v) => (v === which ? null : which));
+    forgetService();
     setValues({});
     setErrors({});
     reattach.reset();
@@ -365,6 +375,7 @@ function PresenceRow({
   }
   function done() {
     setOpen(null);
+    forgetService();
     // The form and the request held the token: drop both.
     setValues({});
     reattach.reset();
@@ -430,15 +441,29 @@ function PresenceRow({
             if (Object.keys(errs).length) return;
             const sent: Record<string, string> = {};
             for (const f of visibleFields(fields, values)) if (values[f.name]) sent[f.name] = values[f.name];
-            (open === "replace" ? replace : reattach).mutate({ id: p.id, fields: sent }, { onSuccess: done });
+            (open === "replace" ? replace : reattach).mutate(
+              { id: p.id, fields: sent, ...(askService && service ? { service_account: true } : {}) },
+              {
+                onSuccess: done,
+                onError: (error) => {
+                  if (error instanceof ApiError && error.code === "attestation_required") setAskService(true);
+                },
+              },
+            );
           }}
         >
           <DynamicForm
             fields={fields}
             values={values}
             errors={errors}
-            onChange={(n, v) => setValues((s) => ({ ...s, [n]: v }))}
+            onChange={(n, v) => {
+              setValues((s) => ({ ...s, [n]: v }));
+              forgetService();
+            }}
           />
+          {askService ? (
+            <CheckboxField id={`service-account-${p.id}`} label={SERVICE_ACCOUNT_LABEL} checked={service} onChange={setService} />
+          ) : null}
           <Button type="submit" size="sm" disabled={reattach.isPending || replace.isPending}>
             {open === "replace" ? "Replace token" : "Re-attach with these values"}
           </Button>

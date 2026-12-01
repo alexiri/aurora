@@ -178,6 +178,7 @@ pub fn presence_of(
         connection_id: Some(connection),
         setup: None,
         attached_at: None,
+        origin: None,
     }
 }
 

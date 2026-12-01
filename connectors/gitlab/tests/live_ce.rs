@@ -324,6 +324,7 @@ async fn start(g: Gitlab) -> Live {
         connection_id: Some(connection),
         setup: None,
         attached_at: None,
+        origin: None,
     });
     let unused = Arc::new(FakeGitlab::start().await);
     let driver = Arc::new(GitlabDriver::new(
@@ -397,6 +398,7 @@ async fn the_connector_against_a_real_gitlab_ce() {
             config: json!({"server_url": t.g.base}),
             credentials: json!({"token": t.nm.1}),
             mode: Some("probe".into()),
+            choices_query: Default::default(),
         })
         .await
         .unwrap();

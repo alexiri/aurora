@@ -14,7 +14,9 @@ use aurora_db::repo::{
     agents, channel_integrations as integrations, connectors, memory, reach_grants, space_bindings,
     user_links,
 };
-use aurora_protocol::connector::{BotMembership, CommandInvoked, PresenceRemoved, Sender};
+use aurora_protocol::connector::{
+    BotMembership, CommandInvoked, PresenceRemoved, PresenceRemovedReason, Sender,
+};
 use serde_json::{Value, json};
 
 pub(super) async fn handle(state: &AppState, row: &InboxRow) -> Result<Value, InboxError> {
@@ -263,7 +265,16 @@ async fn presence_removed(
         .await
         .map_err(aurora_db::DbError::from)
         .retry()?;
-    presences::set_status(&mut *tx, t.id, "disabled", Some(p.reason.as_str()))
+    // (C-1233) A pasted account that is no longer one an agent may have is the owner's to
+    // put right (or replace): the presence needs attention. Either way nothing is routed to it
+    // and the connector is no longer given its token.
+    let status = match p.reason {
+        PresenceRemovedReason::AccountTooPowerful | PresenceRemovedReason::AccountNotInTeam => {
+            "needs_attention"
+        }
+        _ => "disabled",
+    };
+    presences::set_status(&mut *tx, t.id, status, Some(p.reason.as_str()))
         .await
         .retry()?;
     memory::bump_agent_sync(&mut tx, t.agent_id).await.retry()?;

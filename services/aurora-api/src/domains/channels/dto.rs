@@ -392,10 +392,11 @@ pub struct Presence {
     pub connector_id: String,
     pub tenant_label: String,
     pub mode: PresenceMode,
-    /// (C-1233) `pasted` while the account is one whose token a person pasted.
-    pub origin: PresenceOrigin,
-    /// (D-542) Meaningful for a pasted account.
-    pub account_kind: PresenceAccountKind,
+    /// (C-1233) `pasted` while the account is one whose token a person pasted. Null for a
+    /// caller who only administers the workspace (D-538).
+    pub origin: Option<PresenceOrigin>,
+    /// (D-542) Meaningful for a pasted account. Null for such a caller too.
+    pub account_kind: Option<PresenceAccountKind>,
     pub handle: Option<String>,
     pub status: PresenceStatus,
     pub status_reason: Option<String>,
@@ -517,6 +518,10 @@ pub struct PatchPresenceRequest {
 pub struct ProbePresenceRequest {
     pub integration_id: Uuid,
     pub connection: PresenceConnectionInput,
+    /// Per setup field a text to search that field's choices for (e.g. `projects`), for a
+    /// list that came back in `choices_truncated`.
+    #[serde(default)]
+    pub choices_query: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -532,6 +537,10 @@ pub struct PresenceProbe {
     /// Per setup field that declares `choices: "from_validate"` (e.g. `projects`).
     #[schema(value_type = Object)]
     pub choices: BTreeMap<String, Vec<ProbeChoice>>,
+    /// `true` for a field whose `choices` are not all of them; left out when every list is
+    /// complete.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_truncated: BTreeMap<String, bool>,
     pub warnings: Vec<String>,
 }
 
@@ -580,6 +589,10 @@ pub struct ReplacePresenceCredentialsRequest {
     /// A new token of the same account, in the connector's
     /// `presence_setup.dedicated.fields` (write-only).
     pub fields: BTreeMap<String, String>,
+    /// (D-542) "This is a service account, not a person's account": needed when the account is
+    /// not a bot and nobody said so when it was attached.
+    #[serde(default)]
+    pub service_account: Option<bool>,
 }
 
 #[derive(Deserialize, ToSchema, Default)]
@@ -587,6 +600,9 @@ pub struct ReattachRequest {
     /// Values for the connector's `presence_setup.dedicated.fields` (manual setup).
     #[serde(default)]
     pub fields: Option<BTreeMap<String, String>>,
+    /// (D-542) As on the attach, for a pasted account that is not a bot.
+    #[serde(default)]
+    pub service_account: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

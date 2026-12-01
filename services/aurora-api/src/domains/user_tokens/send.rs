@@ -328,7 +328,7 @@ impl ActionHandler for SendAsMe {
         if p.own_thread {
             return None;
         }
-        m::facts_for_approval(state, p.integration_id, &p.space_ref).await
+        m::facts_for_approval(state, p.integration_id, &p.space_ref, None).await
     }
 
     async fn execute(

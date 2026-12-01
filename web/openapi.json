@@ -76279,8 +76279,6 @@
           "connector_id",
           "tenant_label",
           "mode",
-          "origin",
-          "account_kind",
           "status",
           "created_at",
           "poll",
@@ -76289,8 +76287,15 @@
         ],
         "properties": {
           "account_kind": {
-            "$ref": "#/components/schemas/PresenceAccountKind",
-            "description": "(D-542) Meaningful for a pasted account."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceAccountKind",
+                "description": "(D-542) Meaningful for a pasted account. Null for such a caller too."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "agent_id": {
             "type": "string",
@@ -76336,8 +76341,15 @@
             "$ref": "#/components/schemas/PresenceMode"
           },
           "origin": {
-            "$ref": "#/components/schemas/PresenceOrigin",
-            "description": "(C-1233) `pasted` while the account is one whose token a person pasted."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PresenceOrigin",
+                "description": "(C-1233) `pasted` while the account is one whose token a person pasted. Null for a\ncaller who only administers the workspace (D-538)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "poll": {
             "$ref": "#/components/schemas/PresencePoll",
@@ -76640,6 +76652,16 @@
           "choices": {
             "type": "object",
             "description": "Per setup field that declares `choices: \"from_validate\"` (e.g. `projects`)."
+          },
+          "choices_truncated": {
+            "type": "object",
+            "description": "`true` for a field whose `choices` are not all of them; left out when every list is\ncomplete.",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "token_expires_at": {
             "type": [
@@ -77142,6 +77164,19 @@
           "connection"
         ],
         "properties": {
+          "choices_query": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Per setup field a text to search that field's choices for (e.g. `projects`), for a\nlist that came back in `choices_truncated`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "connection": {
             "$ref": "#/components/schemas/PresenceConnectionInput"
           },
@@ -78113,6 +78148,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "service_account": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "(D-542) As on the attach, for a pasted account that is not a bot."
           }
         }
       },
@@ -78290,6 +78332,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "service_account": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "(D-542) \"This is a service account, not a person's account\": needed when the account is\nnot a bot and nobody said so when it was attached."
           }
         }
       },

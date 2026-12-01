@@ -491,6 +491,7 @@ async fn validate_reads_the_server_and_the_account() {
             config: json!({"server_url": "HTTPS://Tracker.test/"}),
             credentials,
             mode: mode.map(str::to_owned),
+            choices_query: Default::default(),
         };
         async move { c.validate(op).await }
     };

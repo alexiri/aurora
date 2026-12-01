@@ -22,7 +22,11 @@ is not a target (MM-001 findings were identical on 12.0.2).
   without a system-admin token → no `ephemeral`, no `presence_provision` (phase 6,
   P6-BOTTOKEN, C-1233: `presence_dedicated` stays, because an existing account's token
   can be pasted; a narrowing stored before this, `presence_dedicated: false` without a
-  `presence_provision` key, is read as this one, so no connection has to be saved again);
+  `presence_provision` key, is read as this one, so no connection has to be saved again).
+  **Operator note:** a connector started with an explicit capability list (the test
+  profile's) must name `presence_provision` beside `presence_dedicated`. A list without it
+  declares `presence_provision: false`, so no bot is created even with an admin token, and
+  the connector itself then reads a stored `presence_dedicated: false` as written;
   when the server hides email addresses from the bot → no `email_verified`.
 - (phase 6, C-1233) `presence_setup: { dedicated: { fields_optional: true, fields: [
   { name: "bot_token", type: "secret", label: "Bot access token", help } ] } }`.
@@ -102,23 +106,34 @@ integration config.
 **An existing account's pasted token** (phase 6, P6-BOTTOKEN, C-1233, SEC-185:
 `credentials.validate` naming a `presence_id`). Reads only, with the pasted token alone:
 `GET /api/v4/users/me` (`id`, `username` and `roles` required; `is_bot`, `auth_service`),
-then `GET /api/v4/users/me/teams`. Refused: roles with `system_admin`
-(`account_too_powerful`); the shared bot, `config._shared_bot_ref` (`bot_in_use`); not a
-member of the connection's team, by id or name (`account_not_in_team`). Any failed or
+then `GET /api/v4/users/me/teams`. Refused: any role other than `system_user`,
+`system_guest`, `system_post_all`, `system_post_all_public` and
+`system_user_access_token`, custom roles included, or no role at all
+(`account_too_powerful`); a shared bot of any of the connector's integrations,
+`config._shared_bot_refs` (`bot_in_use`); not a member of the connection's team, by id or
+name (`account_not_in_team`). Any failed or
 unreadable lookup refuses. `tenant_ref` as the integration's; the result's
 `presence_identity` says `is_bot` and `auth_service`, and **the core decides** whether a
 regular account may be an agent's (`13 §5.7`).
 
+**The account is checked again** while it is used: before each time its WebSocket opens
+and with every token check (`token_check_secs`), `GET /api/v4/users/me` and
+`/users/me/teams` with its token. The same role list and the team must still hold. If not,
+the connector stops using the token (until the core serves newer credentials) and posts
+`presence.removed` with `account_too_powerful` or `account_not_in_team`; the presence
+needs attention. A check Mattermost does not answer keeps an open socket and opens no new
+one; a dead token is reported as before.
+
 **Whose token reads** (SEC-185 (1)). Channels and posts are read with the shared bot's
-token, then the admin token. Without an admin token, a dedicated account's token is used
-only for **its own** work: events that arrived on its own WebSocket (its catch-up
-included) and operations it sends. It never reads for another presence's or the shared
-bot's events. `file.fetch`, `history.read` and `space.info` use the shared bot (and, where
-they did before, the admin token) only. So, without an admin token, what only a dedicated
-account can see is not read by those: its direct messages' files and thread history are
-unavailable, and a post of a turn that did not start in a chat thread (a schedule, say)
-into a private channel only that account is in is not sent once the member count the core
-saw has expired.
+token, then the admin token (`file.fetch` and `history.read`: the shared bot's only).
+Without an admin token, a dedicated account's token is used only for **its own** work:
+events that arrived on its own WebSocket (its catch-up included), the operations it sends,
+`file.fetch` and `history.read` the core runs for its conversation (`presence_id` on the
+op), and a `space.info` asked for its own post (`presence_id` in the payload). It never
+reads for another presence's or the shared bot's work. **What only its token could read
+enters none of the connector's caches** (channels, users, channels by name, member counts,
+memberships). In a message a channel is named only when the bot that sends it is in that
+channel.
 
 ## Transport
 

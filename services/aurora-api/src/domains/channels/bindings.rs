@@ -138,9 +138,14 @@ async fn facts_of(
                 Some(facts) => facts,
                 None if quiet => space_facts::unknown(&asked.space_ref, open_spaces),
                 None => {
-                    let (facts, answered) =
-                        space_facts::known(s, asked.integration, &asked.space_ref, open_spaces)
-                            .await?;
+                    let (facts, answered) = space_facts::known(
+                        s,
+                        asked.integration,
+                        &asked.space_ref,
+                        open_spaces,
+                        None,
+                    )
+                    .await?;
                     if !answered {
                         silent
                             .lock()

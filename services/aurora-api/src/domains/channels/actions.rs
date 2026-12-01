@@ -240,7 +240,7 @@ impl Click<'_> {
         let open_spaces =
             super::capability_enabled(manifest.as_ref(), &self.integ.config, "open_spaces");
         let (facts, _) =
-            space_facts::known(self.state, self.integ.id, space_ref, open_spaces).await?;
+            space_facts::known(self.state, self.integ.id, space_ref, open_spaces, None).await?;
         Ok(space_rules::space_open(
             &self.state.pool,
             self.state.ops().channels.max_members,

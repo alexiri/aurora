@@ -3305,7 +3305,8 @@ body. No route here is ever an agent tool.
 type PresenceConnectionSpec = { app_id: string; app_name: string; method_id: string;
   /** existing connections the caller may give for this server: */ candidates: { id: Uuid; label: string; scope: "workspace" | "organization"; account: string | null }[] };
 interface PresenceProbe { account: { handle: string; display_name: string }; token_expires_at: Timestamp | null;
-  choices: { projects?: { value: string; label: string }[] }; warnings: string[] }
+  choices: { projects?: { value: string; label: string }[] }; warnings: string[];
+  choices_truncated?: Record<string, boolean> /* FIX-321 */ }
 // Presence (M6) gains: connection, setup, poll (C-1187). PresenceOption (C-39) gains: can_attach, connection (C-1182).
 // UserLink.method gains "sso_username" (C-1183). Connection gains: token, backs_presences (C-1187).
 ```
@@ -4308,42 +4309,75 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   - **Capability `presence_provision`** (bool): the connector can create a dedicated account. A manifest without it
     means what `presence_dedicated` says. Mattermost declares it and narrows **it** (no longer `presence_dedicated`)
     at `credentials.validate` without a working admin token. **Stored narrowings:** under a manifest that names
-    `presence_provision`, an integration whose `config._capabilities` has no `presence_provision` key and has
-    `presence_dedicated: false` is read as `presence_provision: false`, `presence_dedicated` as the manifest says (no
-    data change). The connector applies the same reading.
+    `presence_provision` **and has `package.id: "mattermost"`**, an integration whose `config._capabilities` has no
+    `presence_provision` key and has `presence_dedicated: false` is read as `presence_provision: false`,
+    `presence_dedicated` as the manifest says (no data change). The Mattermost connector applies the same reading.
   - **Manifest:** `presence_setup.dedicated.fields_optional: true` (without the fields, the connector creates the
     account). It is also in `GET /v1/connectors`. Mattermost's field: `bot_token` (secret, "Bot access token").
   - **Options:** `PresenceOption.dedicated_ways: ("create"|"paste")[]`: `create` where `presence_provision` is on and
     the fields are absent or optional; `paste` where fields are named. `modes` has `dedicated` only while it is
     non-empty.
-  - **`Presence`** gains `origin: "created"|"pasted"` and `account_kind: "bot"|"service_account"` (also in the D-538
-    summary: both say what the bot is, as `mode` does).
+  - **`Presence`** gains `origin: "created"|"pasted"|null` and `account_kind: "bot"|"service_account"|null`. **Both
+    are `null` in the D-538 summary** (an administrator without own access), and so is the `handle` of a
+    `service_account` there, in C-1229, C-1230 and C-1231 alike (the last two carry neither field).
+  - **Server-wide scope.** A platform's account ids can be server-wide while a tenant is one team, so every account
+    check below is over **all integrations of the same connector**.
   - **Attach** (`POST /v1/agents/{agent}/presences`, `mode: "dedicated"`; `can_own`): `fields?` and
     `service_account?: bool`. With `fields`: checked, `origin: pasted`. Without: provisioning, `origin: created`;
     where it can't, 422 `provision_unavailable`.
   - **Refusals of a pasted account**, none naming an agent, workspace, organization or person: 422
-    `account_too_powerful` (system administrator); 422 `account_not_in_team` ("Add the account to <team> first.");
-    422 `linked_person_account` (anyone linked it on this integration, of which a tenant has one; or the caller
-    linked it as their own on any integration of the connector); 422
-    `attestation_required` (not a bot and no `service_account: true`); 409 `bot_in_use` (the shared bot, or another
-    presence's account; "This account already answers for another agent."); 422 `credentials_invalid`; 502
-    `connector_error` (a result without `presence_identity`).
-  - **Replace token:** `PUT /v1/presences/{id}/credentials` `{ fields }` → 200 `Presence`. `can_own`; 422
+    `account_too_powerful` (any role outside `system_user`, `system_guest`, `system_post_all`,
+    `system_post_all_public`, `system_user_access_token`, custom roles included, or none at all); 422
+    `account_not_in_team` ("Add the account to <team> first."); 422 `linked_person_account` (anyone linked it on any
+    integration of the connector; or it is not a bot and its username is, under the integration's SSO-username
+    opt-in, exactly one active served member's at its sign-in service: the C-1183 auto-link's predicate, so nothing
+    is asked while the opt-in is off); 422 `attestation_required` (not a bot and no `service_account: true`); 409
+    `bot_in_use` (any integration's shared bot, or any other dedicated presence's account, on the connector; "This
+    account already answers for another agent."); 422 `credentials_invalid`; 502 `connector_error` (a result without
+    `presence_identity`).
+  - **Replace token:** `PUT /v1/presences/{id}/credentials` `{ fields, service_account? }` → 200 `Presence`. `can_own`; 422
     `not_pasted` unless a pasted dedicated presence; the same checks, then 422 `different_bot` unless the same
-    `platform_user_ref`; an account that was a bot and no longer is: 422 `attestation_required`. A refusal changes
-    nothing. The old sealed copy is discarded after commit. Audit `channel_presence.replace_token`.
-  - **Re-attach** of a pasted presence takes `fields` under the same rules (same account); it never provisions. A
-    created one takes none where `fields_optional`, and needs `presence_provision` (422 `provision_unavailable`).
-  - **Linking:** while an account backs a dedicated presence on an integration, the sign-in link's confirm and
+    `platform_user_ref`; an account that was a bot and no longer is: 422 `attestation_required` unless
+    `service_account: true`. A refusal changes nothing. The old sealed copy is discarded after commit. Audit
+    `channel_presence.replace_token`.
+  - **Re-attach** of a pasted presence takes `fields` and `service_account?` under the same rules (same account); it
+    never provisions. A created one takes none where `fields_optional`, and needs `presence_provision` (422
+    `provision_unavailable`).
+  - **Linking:** while an account backs a dedicated presence, or is a shared bot, on any integration of the
+    connector, the sign-in link's confirm and
     `POST …/user-links` answer 422 `account_belongs_to_agent`, and neither auto-link (verified e-mail, SSO username)
     links it. Giving the account to an agent and linking it take the same per-account transaction lock.
   - **Connector contract:** `credentials.validate` for pasted fields names the `presence_id`; its stored op never
     holds the fields (a sealed copy, opened into `credentials` at claim, as C-1185's token); `config` carries
-    `_shared_bot_ref`. `CredentialsValidateResult.presence_identity?: { platform_user_ref, handle, is_bot?,
+    `_shared_bot_refs` (the shared bots of all the connector's integrations). The config feed's `Presence` gains
+    `origin: "pasted"` (absent otherwise); `presence.removed` gains the reasons `account_too_powerful` and
+    `account_not_in_team`, which put the presence in `needs_attention` with that reason (its credentials are no
+    longer served); `space.info` gains `presence_id?` in its payload, the dedicated presence whose own post the
+    question is for. `CredentialsValidateResult.presence_identity?: { platform_user_ref, handle, is_bot?,
     auth_service? }` is required for it. New op error codes: `account_too_powerful`, `account_not_in_team`,
     `bot_in_use`. A `credential_dead` answer to such a check disables nothing. `presence.deprovision` gains
     `origin`; for `pasted` the op carries **no credential** and the connector does nothing on the platform.
     `presence.rename` and `presence.set_icon` are not queued for a pasted presence.
+
+## FIX-321: a Jira agent chooses from every project its account browses
+
+Nothing is widened: the list is what the agent's own account browses, read with its own token, as before. No new
+route, number or migration. These amend C-710 and C-1185.
+
+- **C-710 amendment.** The `credentials.validate` op gains optional `choices_query: { "<field>": string }` (probe
+  mode): a text to search that field's choices for. The result gains optional `choices_truncated: { "<field>":
+  boolean }`: `true` when `choices.<field>` is not all of them (or, with a query, not all the matches). Both are
+  additive; a connector that does not search ignores the query and a dashboard treats an absent map as complete.
+  C-710's limit of 100 entries per field stays for the integration probe (C-711); the presence probe allows 5 000.
+- **C-1185 amendment.** `POST /v1/agents/{agent}/presences:probe` body gains optional `choices_query` (at most 8
+  entries, field names ≤ 64 characters, texts ≤ 200; else 400 `invalid_request`, `details.fields[0].path =
+  "/choices_query"`), passed to the connector unchanged. `PresenceProbe` gains optional `choices_truncated:
+  Record<string, boolean>`, left out when nothing was cut. The core keeps at most **5 000** entries per field (it kept
+  500 before, saying nothing) and sets `choices_truncated.<field>` when it cuts one itself. Rate class (`check`),
+  authorization (`can_own`) and "nothing stored, the token never echoed" are unchanged.
+- **Jira.** `choices.projects` is every project of `GET /rest/api/2/project` for the presence's token (it does not
+  page on 10.3.28), up to 5 000; names are cut at 100 characters. `choices_query.projects` matches key or name, any
+  case (`27 §The projects offered`). The number an agent listens in stays at most 50.
 
 ## Shared schemas
 

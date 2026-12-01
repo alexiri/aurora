@@ -10,6 +10,7 @@ use aurora_protocol::connector::*;
 use futures::StreamExt;
 use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::api::{R, is_mm_id};
 use crate::events::{MmChannel, MmPost, MmUser, author, display_name, rfc3339_ms};
@@ -154,7 +155,9 @@ async fn person_post(integ: &Arc<Integ>, op: &Operation, m: MessagePostOp) -> R<
     if c.card.is_some() || c.narration.is_some() {
         return Err(err(ErrorCode::Invalid, "a post as a person is plain text"));
     }
-    let (body, _) = render_content(integ, &m.content).await?;
+    // No bot sends a person's post: channel names are what the shared bot is in.
+    let shared_bot = integ.snapshot().bot_id;
+    let (body, _) = render_content(integ, &m.content, &shared_bot).await?;
     let message = format!(
         "{body}\n\n{}",
         crate::render::user_footer(&footer.agent_name, &footer.owner_label)
@@ -216,7 +219,12 @@ async fn person_post(integ: &Arc<Integ>, op: &Operation, m: MessagePostOp) -> R<
 }
 
 /// Neutral content → `(message, props.attachments)`, honouring the integration's capabilities.
-pub(crate) async fn render_content(integ: &Integ, content: &Value) -> R<(String, Vec<Value>)> {
+/// `sender`: the user id of the bot that sends it.
+pub(crate) async fn render_content(
+    integ: &Integ,
+    content: &Value,
+    sender: &str,
+) -> R<(String, Vec<Value>)> {
     let c: Content = serde_json::from_value(content.clone())
         .map_err(|e| err(ErrorCode::Invalid, e.to_string()))?;
     // (P4-NARR, C-851) A narration card is a platform-authored post, rendered as data.
@@ -267,7 +275,7 @@ pub(crate) async fn render_content(integ: &Integ, content: &Value) -> R<(String,
             }
         }
     }
-    let lk = integ.lookups(&refs).await;
+    let lk = integ.lookups(&refs, sender).await;
     let message = render_text(&text, &lk);
     let mut attachments = Vec::new();
     if let Some(cd) = card {
@@ -411,7 +419,7 @@ async fn message_post(
             (ch.id, String::new())
         }
     };
-    let (message, attachments) = render_content(integ, &m.content).await?;
+    let (message, attachments) = render_content(integ, &m.content, &bot_id).await?;
 
     // At-most-once in practice: a re-claimed post may already be there.
     if op.maybe_sent && m.ephemeral_to.is_none() {
@@ -498,7 +506,7 @@ async fn message_post(
 
 async fn message_update(integ: &Arc<Integ>, m: MessageUpdateOp) -> R<Value> {
     need(integ, Capability::Edits)?;
-    let (token, _) = sender(integ, &m.sender)?;
+    let (token, bot_id) = sender(integ, &m.sender)?;
     need_id(&m.message_ref, "message")?;
     let existing: MmPost = serde_json::from_value(
         integ
@@ -510,7 +518,7 @@ async fn message_update(integ: &Arc<Integ>, m: MessageUpdateOp) -> R<Value> {
     if existing.channel_id != m.space_ref {
         return Err(err(ErrorCode::NotFound, "no such message"));
     }
-    let (message, attachments) = render_content(integ, &m.content).await?;
+    let (message, attachments) = render_content(integ, &m.content, &bot_id).await?;
     let marker = existing.props.get("aurora_op").and_then(Value::as_str);
     let sent_attachments = attachments.clone();
     let patched = integ
@@ -615,14 +623,11 @@ async fn file_fetch(
 ) -> R<Value> {
     need(integ, Capability::Files)?;
     need_id(&f.file_ref, "file")?;
-    let token = integ.snapshot().bot_token;
-    let info: crate::events::MmFileInfo = serde_json::from_value(
-        integ
-            .mm
-            .get(&token, &format!("/files/{}/info", f.file_ref))
-            .await?,
-    )
-    .map_err(bad_shape)?;
+    // The shared bot's token, or the acting presence's own for a file only it can see.
+    let (info, token) = integ
+        .get_shared_or_acting(&format!("/files/{}/info", f.file_ref), &[])
+        .await?;
+    let info: crate::events::MmFileInfo = serde_json::from_value(info).map_err(bad_shape)?;
     if info.size > f.max_bytes {
         return Err(err(
             ErrorCode::TooLarge,
@@ -782,18 +787,17 @@ async fn history_read(integ: &Arc<Integ>, h: HistoryReadOp) -> R<Value> {
     h.validate()
         .map_err(|e| err(ErrorCode::Invalid, e.to_string()))?;
     need_id(&h.space_ref, "space")?;
-    let token = integ.snapshot().bot_token;
     let limit = h.limit.to_string();
-    let v = match &h.thread_ref {
+    let (v, _) = match &h.thread_ref {
         Some(t) if !t.is_empty() => {
             need_id(t, "thread")?;
-            integ.mm.get(&token, &format!("/posts/{t}/thread")).await?
+            integ
+                .get_shared_or_acting(&format!("/posts/{t}/thread"), &[])
+                .await?
         }
         _ => {
             integ
-                .mm
-                .get_q(
-                    &token,
+                .get_shared_or_acting(
                     &format!("/channels/{}/posts", h.space_ref),
                     &[("per_page", &limit)],
                 )
@@ -844,21 +848,26 @@ pub async fn execute(
     let payload = op
         .parse()
         .map_err(|e| err(ErrorCode::Invalid, e.to_string()))?;
-    // (SEC-185 (1)) An operation a dedicated bot sends is that bot's own work.
-    let acting = match sender_of(&payload) {
-        Some(Sender::Presence { presence_id }) => Some(*presence_id),
-        _ => None,
-    };
+    let acting = acting_of(op, &payload);
     crate::integ::as_presence(acting, run(integ, core, op, payload)).await
 }
 
-fn sender_of(payload: &OpPayload) -> Option<&Sender> {
-    match payload {
-        OpPayload::MessagePost(m) => Some(&m.sender),
-        OpPayload::MessageUpdate(m) => Some(&m.sender),
-        OpPayload::MessageDelete(m) => Some(&m.sender),
-        OpPayload::ReactionAdd(r) | OpPayload::ReactionRemove(r) => Some(&r.sender),
-        OpPayload::StatusSet(s) | OpPayload::StatusClear(s) => Some(&s.sender),
+/// (SEC-185 (1)) The dedicated presence whose **own** work an operation is: the one that sends
+/// it; the one whose conversation's files or history are read (the core names it on the op); the
+/// one whose post a `space.info` is asked for. `None`: the shared bot's, or nobody's.
+fn acting_of(op: &Operation, payload: &OpPayload) -> Option<Uuid> {
+    let sender = match payload {
+        OpPayload::MessagePost(m) => &m.sender,
+        OpPayload::MessageUpdate(m) => &m.sender,
+        OpPayload::MessageDelete(m) => &m.sender,
+        OpPayload::ReactionAdd(r) | OpPayload::ReactionRemove(r) => &r.sender,
+        OpPayload::StatusSet(s) | OpPayload::StatusClear(s) => &s.sender,
+        OpPayload::FileFetch(_) | OpPayload::HistoryRead(_) => return op.presence_id,
+        OpPayload::SpaceInfo(i) => return i.presence_id,
+        _ => return None,
+    };
+    match sender {
+        Sender::Presence { presence_id } => Some(*presence_id),
         _ => None,
     }
 }

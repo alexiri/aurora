@@ -761,6 +761,8 @@ pub struct FeedPresence {
     pub status_reason: Option<String>,
     /// (C-1180) The presence's creation, or its last re-attach.
     pub attached_at: DateTime<Utc>,
+    /// (C-1233) `created` or `pasted`.
+    pub origin: String,
 }
 
 impl std::fmt::Debug for FeedPresence {
@@ -785,7 +787,7 @@ pub async fn active_presences<'e, E: PgExecutor<'e>>(
                 p.credentials_ref, p.credentials_version, p.status,
                 a.id AS agent_id, a.handle AS agent_handle, a.name AS agent_name,
                 a.avatar_public_key AS agent_avatar_public_key, p.connection_id, p.setup,
-                p.status_reason, COALESCE(p.attached_at, p.created_at) AS attached_at
+                p.status_reason, COALESCE(p.attached_at, p.created_at) AS attached_at, p.origin
            FROM channel_presences p
            JOIN channel_integrations ci ON ci.id=p.integration_id
            JOIN agents a ON a.id=p.agent_id

@@ -221,6 +221,7 @@ async fn an_edited_old_comment_is_delivered_unless_it_was_answered() {
     let t = start(
         Options {
             attached_at: Some((hour_ago - chrono::Duration::hours(1)).to_rfc3339()),
+            origin: None,
             ..Options::default()
         },
         |_| {},
@@ -361,6 +362,7 @@ async fn a_new_issue_made_before_the_attach_is_left_alone() {
     let t = start(
         Options {
             attached_at: Some((Utc::now() + chrono::Duration::seconds(120)).to_rfc3339()),
+            origin: None,
             ..Options::default()
         },
         |_| {},

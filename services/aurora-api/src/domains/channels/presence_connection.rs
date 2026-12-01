@@ -29,8 +29,8 @@ use aurora_registry::manifest::{Connect, FieldType, FormField};
 use aurora_registry::snapshot::Snapshot;
 use aurora_secrets::{Purpose, SealContext, SecretRef, ValueSource};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 /// Why a connection-backed presence has no token to hand out (the presence's `status_reason`).
@@ -39,6 +39,12 @@ pub const CONNECTION_UNAVAILABLE: &str = "connection_unavailable";
 pub const POLL_SLOWED: &str = "poll_slowed";
 const SETUP_KEYS_MAX: usize = 50;
 const TOKEN_MAX: usize = 8 * 1024;
+/// A probe keeps this many fields' choices, and this many choices of each.
+const CHOICE_FIELDS_MAX: usize = 8;
+const CHOICES_MAX: usize = 5_000;
+/// Longest search text of a probe, and longest field name it names (in characters).
+const SEARCH_MAX: usize = 200;
+const SEARCH_FIELD_MAX: usize = 64;
 
 /// `presence_setup.dedicated.connection` of the connector's **approved** manifest, only for a
 /// managed connector: a self-hosted one can never be handed an app connection's token (D-519(a)).
@@ -177,7 +183,8 @@ async fn validate_token(
     connector_id: &str,
     integration: &IntegrationRow,
     token: &str,
-    probe: bool,
+    // `Some` for a probe, with the texts to search choices for (often none).
+    probe: Option<&BTreeMap<String, String>>,
     // The agent's: the copy is sealed under it.
     org: Uuid,
 ) -> Result<CredentialsValidateResult, ApiError> {
@@ -194,8 +201,11 @@ async fn validate_token(
         TOKEN_REF: sealed.to_column(),
         TOKEN_ORG: org,
     });
-    if probe {
+    if let Some(search) = probe {
         payload["mode"] = json!("probe");
+        if !search.is_empty() {
+            payload["choices_query"] = json!(search);
+        }
     }
     let out = ops::call_correlated_with_id(
         s,
@@ -429,7 +439,19 @@ pub async fn probe(
     agent: &AgentRow,
     p: &Platform<'_>,
     connection: &PresenceConnectionInput,
+    search: &BTreeMap<String, String>,
 ) -> Result<PresenceProbe, ApiError> {
+    if search.len() > CHOICE_FIELDS_MAX
+        || search.iter().any(|(field, text)| {
+            field.chars().count() > SEARCH_FIELD_MAX || text.chars().count() > SEARCH_MAX
+        })
+    {
+        return Err(ApiError::invalid_field(
+            "Invalid request.",
+            "/choices_query",
+            "the search is too long",
+        ));
+    }
     let snap = registry::active_typed(s).await?;
     let token = match connection {
         PresenceConnectionInput::Token { token } => pasted(token)?.to_owned(),
@@ -452,18 +474,26 @@ pub async fn probe(
         &p.connector.id,
         p.integration,
         &token,
-        true,
+        Some(search),
         agent.org_id,
     )
     .await?;
+    // What the connector says it cut, and what is cut here: never quietly.
+    let choices_truncated = res
+        .choices
+        .iter()
+        .take(CHOICE_FIELDS_MAX)
+        .filter(|(k, v)| v.len() > CHOICES_MAX || res.choices_truncated.get(*k) == Some(&true))
+        .map(|(k, _)| (k.clone(), true))
+        .collect();
     let choices = res
         .choices
         .iter()
-        .take(8)
+        .take(CHOICE_FIELDS_MAX)
         .map(|(k, v)| {
             let items = v
                 .iter()
-                .take(500)
+                .take(CHOICES_MAX)
                 .map(|c| ProbeChoice {
                     value: c.value.chars().take(256).collect(),
                     label: c.label.chars().take(200).collect(),
@@ -486,6 +516,7 @@ pub async fn probe(
         },
         token_expires_at: who.token_expires_at.as_deref().and_then(timestamp),
         choices,
+        choices_truncated,
         warnings,
     })
 }
@@ -549,15 +580,7 @@ pub async fn attach(
         Source::Pasted(t) => *t,
         Source::Existing(_, t) => t.as_str(),
     };
-    let res = validate_token(
-        s,
-        &p.connector.id,
-        p.integration,
-        token,
-        false,
-        agent.org_id,
-    )
-    .await?;
+    let res = validate_token(s, &p.connector.id, p.integration, token, None, agent.org_id).await?;
     let who = account_of(res, p.integration)?;
     let level = req.grant.as_ref().map(|g| g.level);
     let (prepared, connection_id) = match &source {
@@ -753,7 +776,7 @@ pub async fn reattach(
         &p.connector.id,
         p.integration,
         &token,
-        false,
+        None,
         presence.org_id,
     )
     .await?;

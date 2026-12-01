@@ -242,15 +242,51 @@ pub async fn lock_account(
     Ok(())
 }
 
-/// (D-542) Whether the account backs an agent's dedicated presence on `integration`.
-pub async fn account_backs_presence<'e, E: PgExecutor<'e>>(
+/// (D-542, SEC-185) Whether the account is already an agent identity **anywhere on the
+/// connector** of `integration`: a dedicated presence's (other than `except`) or any
+/// integration's shared bot. A platform's account ids may be server-wide while one server has
+/// one integration per team, so the question is never asked of one integration alone; matching
+/// across servers does no harm, ids being random.
+pub async fn account_in_use<'e, E: PgExecutor<'e>>(
+    exec: E,
+    integration: Uuid,
+    platform_user_ref: &str,
+    except: Option<Uuid>,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM channel_presences p
+               JOIN channel_integrations i ON i.id = p.integration_id
+               JOIN channel_integrations here
+                 ON here.id = $1 AND i.connector_id = here.connector_id
+              WHERE p.mode = 'dedicated' AND p.platform_user_ref = $2
+                AND ($3::uuid IS NULL OR p.id <> $3))
+          OR EXISTS (
+             SELECT 1 FROM channel_integrations i
+               JOIN channel_integrations here
+                 ON here.id = $1 AND i.connector_id = here.connector_id
+              WHERE i.shared_bot->>'platform_user_ref' = $2)",
+    )
+    .bind(integration)
+    .bind(platform_user_ref)
+    .bind(except)
+    .fetch_one(exec)
+    .await?)
+}
+
+/// (D-542) Whether the account is a person's: anybody linked it on any integration of the
+/// connector of `integration`.
+pub async fn account_is_linked<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
     platform_user_ref: &str,
 ) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channel_presences
-          WHERE integration_id = $1 AND mode = 'dedicated' AND platform_user_ref = $2)",
+        "SELECT EXISTS (SELECT 1 FROM user_links l
+           JOIN channel_integrations li ON li.id = l.integration_id
+           JOIN channel_integrations here
+             ON here.id = $1 AND li.connector_id = here.connector_id
+          WHERE l.platform_user_ref = $2)",
     )
     .bind(integration)
     .bind(platform_user_ref)
@@ -258,26 +294,20 @@ pub async fn account_backs_presence<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// (D-542) Whether the account is a person's: anybody linked it on `integration` (a tenant has
-/// one integration), or `paster` linked it as their own on any integration of the same
-/// connector (the same server's other teams).
-pub async fn account_is_linked<'e, E: PgExecutor<'e>>(
+/// The shared bot of every integration of `integration`'s connector.
+pub async fn shared_bot_refs<'e, E: PgExecutor<'e>>(
     exec: E,
     integration: Uuid,
-    platform_user_ref: &str,
-    paster: Uuid,
-) -> Result<bool, DbError> {
+) -> Result<Vec<String>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM user_links l
-           JOIN channel_integrations li ON li.id = l.integration_id
+        "SELECT DISTINCT i.shared_bot->>'platform_user_ref' FROM channel_integrations i
            JOIN channel_integrations here
-             ON here.id = $1 AND li.connector_id = here.connector_id
-          WHERE l.platform_user_ref = $2 AND (li.id = here.id OR l.user_id = $3))",
+             ON here.id = $1 AND i.connector_id = here.connector_id
+          WHERE i.shared_bot->>'platform_user_ref' IS NOT NULL
+          ORDER BY 1",
     )
     .bind(integration)
-    .bind(platform_user_ref)
-    .bind(paster)
-    .fetch_one(exec)
+    .fetch_all(exec)
     .await?)
 }
 

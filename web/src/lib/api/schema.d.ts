@@ -16557,8 +16557,7 @@ export interface components {
             items: components["schemas"]["PolicyWarning"][];
         };
         Presence: {
-            /** @description (D-542) Meaningful for a pasted account. */
-            account_kind: components["schemas"]["PresenceAccountKind"];
+            account_kind?: components["schemas"]["PresenceAccountKind"] | null;
             /** Format: uuid */
             agent_id: string;
             /**
@@ -16576,8 +16575,7 @@ export interface components {
             /** Format: uuid */
             integration_id: string;
             mode: components["schemas"]["PresenceMode"];
-            /** @description (C-1233) `pasted` while the account is one whose token a person pasted. */
-            origin: components["schemas"]["PresenceOrigin"];
+            origin?: components["schemas"]["PresenceOrigin"] | null;
             /** @description (C-1187) `slowed` while its polling was slowed to keep within the platform's limits. */
             poll: components["schemas"]["PresencePoll"];
             /**
@@ -16679,6 +16677,13 @@ export interface components {
             account: components["schemas"]["ProbedAccount"];
             /** @description Per setup field that declares `choices: "from_validate"` (e.g. `projects`). */
             choices: Record<string, never>;
+            /**
+             * @description `true` for a field whose `choices` are not all of them; left out when every list is
+             *     complete.
+             */
+            choices_truncated?: {
+                [key: string]: boolean;
+            };
             /** Format: date-time */
             token_expires_at?: string | null;
             warnings: string[];
@@ -16837,6 +16842,13 @@ export interface components {
         };
         /** @description `POST /v1/agents/{agent}/presences:probe`. */
         ProbePresenceRequest: {
+            /**
+             * @description Per setup field a text to search that field's choices for (e.g. `projects`), for a
+             *     list that came back in `choices_truncated`.
+             */
+            choices_query?: {
+                [key: string]: string;
+            } | null;
             connection: components["schemas"]["PresenceConnectionInput"];
             /** Format: uuid */
             integration_id: string;
@@ -17150,6 +17162,8 @@ export interface components {
             fields?: {
                 [key: string]: string;
             } | null;
+            /** @description (D-542) As on the attach, for a pasted account that is not a bot. */
+            service_account?: boolean | null;
         };
         /** @description (phase 2, RFE-010) `POST .../redact` body. */
         RedactRequest: {
@@ -17214,6 +17228,11 @@ export interface components {
             fields: {
                 [key: string]: string;
             };
+            /**
+             * @description (D-542) "This is a service account, not a person's account": needed when the account is
+             *     not a bot and nobody said so when it was attached.
+             */
+            service_account?: boolean | null;
         };
         Replica: {
             advertised_host: string;

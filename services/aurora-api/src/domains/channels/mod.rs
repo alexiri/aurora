@@ -147,11 +147,15 @@ pub(crate) fn capability_enabled(manifest: Option<&Value>, config: &Value, name:
     };
     // (C-1233) A narrowing stored before `presence_provision` existed said "no admin token"
     // with `presence_dedicated: false`. Under a manifest that names `presence_provision`, and
-    // while nothing stored does, it is read as narrowing that instead.
-    let before_provision = manifest.is_some_and(|m| m.pointer(PROVISION_IN_MANIFEST).is_some())
-        && config
-            .pointer("/_capabilities/presence_provision")
-            .is_none()
+    // while nothing stored does, it is read as narrowing that instead. Only for Mattermost:
+    // it is the one connector that ever narrowed with that meaning (another's
+    // `presence_dedicated: false` keeps saying no dedicated presence at all).
+    let before_provision = manifest.is_some_and(|m| {
+        m.pointer(PROVISION_IN_MANIFEST).is_some()
+            && m.pointer("/package/id").and_then(Value::as_str) == Some("mattermost")
+    }) && config
+        .pointer("/_capabilities/presence_provision")
+        .is_none()
         && narrowed("presence_dedicated");
     let off = match name {
         "presence_dedicated" if before_provision => false,

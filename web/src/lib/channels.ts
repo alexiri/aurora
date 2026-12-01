@@ -162,7 +162,7 @@ export function attachErrorText(error: unknown, c: AttachContext): string | null
       return "Some of these settings aren't valid. Check them and try again.";
     // (C-1233, D-542) A pasted account's refusals. None of them says who uses an account.
     case "attestation_required":
-      return "This isn't a bot account. If it is a service account, confirm that below and attach again.";
+      return "This isn't a bot account. If it is a service account, confirm that below and try again.";
     case "linked_person_account":
       return "This account is linked to a person in Aurora. Use a service account or a bot.";
     case "account_too_powerful":

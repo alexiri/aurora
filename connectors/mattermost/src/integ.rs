@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use aurora_connector_sdk::{EventAck, EventSink, IntegrationHandle};
 use aurora_protocol::connector::{
     BotMembership, CommandInvoked, EventKind, InboundEvent, Integration, MessageChanged, OpError,
-    Presence, PresenceRemoved, PresenceRemovedReason, ReactionAdded, Space,
+    Presence, PresenceOrigin, PresenceRemoved, PresenceRemovedReason, ReactionAdded, Space,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -61,6 +61,22 @@ pub struct PresenceBot {
     pub token: String,
     pub user_id: String,
     pub username: String,
+    /// (C-1233) An existing account whose token a person pasted: checked again whenever its
+    /// socket opens and with the token checks.
+    pub pasted: bool,
+    pub credentials_version: u64,
+}
+
+/// What a pasted account's token says of the account now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Standing {
+    Fine,
+    /// No longer one an agent may have.
+    Refused(PresenceRemovedReason),
+    /// The token is dead.
+    Dead,
+    /// The platform did not say.
+    Unknown,
 }
 
 /// The parts of an integration that change on `update_integration`.
@@ -150,6 +166,9 @@ pub struct Integ {
     /// Bots this connector disabled itself (`presence.deprovision`): their
     /// `user_updated` is not a `presence.removed`.
     retired: Mutex<HashSet<String>>,
+    /// (C-1233) Pasted accounts found to be no longer an agent's to have, by presence and
+    /// credential version: not used again until the core serves newer credentials.
+    refused: Mutex<HashSet<(Uuid, u64)>>,
     /// Dedicated bots with a running socket task: presence id → token it uses.
     bot_sockets: Mutex<HashMap<Uuid, String>>,
     /// Bumped whenever the presences change (wakes the per-bot socket tasks).
@@ -227,6 +246,8 @@ pub fn presence_bots(presences: &[Presence]) -> HashMap<Uuid, PresenceBot> {
                     token,
                     user_id: p.platform_user_ref.clone()?,
                     username: p.handle.clone().unwrap_or_default(),
+                    pasted: p.origin == Some(PresenceOrigin::Pasted),
+                    credentials_version: p.credentials_version.unwrap_or(0),
                 },
             ))
         })
@@ -296,6 +317,7 @@ impl Integ {
             ready: AtomicBool::new(false),
             catching_up: AtomicBool::new(false),
             retired: Mutex::new(HashSet::new()),
+            refused: Mutex::new(HashSet::new()),
             bot_sockets: Mutex::new(HashMap::new()),
             bots_gen: tokio::sync::watch::channel(0).0,
             recent_membership: Mutex::new(HashMap::new()),
@@ -319,6 +341,9 @@ impl Integ {
         d.credentials_version = integration.credentials_version;
         d.caps = effective_caps(declared, &integration.config);
         d.presences = presence_bots(presences);
+        let refused = lock(&self.refused);
+        d.presences
+            .retain(|id, p| !refused.contains(&(*id, p.credentials_version)));
     }
 
     /// Where this integration's buttons and `/aurora` call back; `None` when no public URL is set
@@ -347,32 +372,140 @@ impl Integ {
     /// dedicated bot) gets 403/404, which the admin token can still read. Without one, only
     /// the dedicated bot whose own work this is reads with its own token (SEC-185 (1)).
     pub async fn read(&self, path: &str, q: &[(&str, &str)]) -> R<Value> {
+        self.read_from(path, q).await.map(|(v, _)| v)
+    }
+
+    /// [`Integ::read`], and whether what was read may enter the integration's caches: not what
+    /// only a dedicated bot's own token could read, which is for that bot's work alone.
+    async fn read_from(&self, path: &str, q: &[(&str, &str)]) -> R<(Value, bool)> {
         let d = self.snapshot();
         match self.mm.get_q(&d.bot_token, path, q).await {
-            Err(e)
-                if matches!(
-                    e.code,
-                    aurora_protocol::connector::ErrorCode::Forbidden
-                        | aurora_protocol::connector::ErrorCode::NotFound
-                ) =>
-            {
-                match d.admin_token {
-                    Some(a) => self.mm.get_q(&a, path, q).await,
-                    None => self.read_as_acting(&d, path, q).await.ok_or(e),
-                }
-            }
-            other => other,
+            Err(e) if refused_to_see(&e) => match &d.admin_token {
+                Some(a) => self.mm.get_q(a, path, q).await.map(|v| (v, true)),
+                None => match self.acting_token(&d) {
+                    Some(t) => match self.mm.get_q(&t, path, q).await {
+                        Ok(v) => Ok((v, false)),
+                        Err(_) => Err(e),
+                    },
+                    None => Err(e),
+                },
+            },
+            other => other.map(|v| (v, true)),
         }
     }
 
-    /// (C-1233, SEC-185 (1)) **The one place a dedicated bot's token reads in the shared bot's
-    /// stead**, when there is no admin token: only the bot [`as_presence`] names, so a bot's
-    /// token serves its own events and operations (its direct messages, a private channel only
-    /// it is in) and never another presence's or the shared bot's. `None`: not read.
-    async fn read_as_acting(&self, d: &Dynamic, path: &str, q: &[(&str, &str)]) -> Option<Value> {
+    /// (C-1233, SEC-185 (1)) **The one place a dedicated bot's token is taken to read in the
+    /// shared bot's stead**, when there is no admin token: only the bot [`as_presence`] names,
+    /// so a bot's token serves its own events and operations (its direct messages, a private
+    /// channel only it is in, the files and history of its own conversation) and never another
+    /// presence's or the shared bot's.
+    fn acting_token(&self, d: &Dynamic) -> Option<String> {
+        if d.admin_token.is_some() {
+            return None;
+        }
         let acting = ACTING.try_with(|p| *p).ok()?;
-        let bot = d.presences.get(&acting)?;
-        self.mm.get_q(&bot.token, path, q).await.ok()
+        d.presences.get(&acting).map(|p| p.token.clone())
+    }
+
+    /// For the reads that never use the admin token (`file.fetch`, `history.read`): the shared
+    /// bot's, else the acting dedicated bot's. Also says which token read.
+    pub(crate) async fn get_shared_or_acting(
+        &self,
+        path: &str,
+        q: &[(&str, &str)],
+    ) -> R<(Value, String)> {
+        let d = self.snapshot();
+        match self.mm.get_q(&d.bot_token, path, q).await {
+            Err(e) if refused_to_see(&e) => match self.acting_token(&d) {
+                Some(t) => match self.mm.get_q(&t, path, q).await {
+                    Ok(v) => Ok((v, t)),
+                    Err(_) => Err(e),
+                },
+                None => Err(e),
+            },
+            other => other.map(|v| (v, d.bot_token)),
+        }
+    }
+
+    // --------------------------------------------------- pasted accounts
+
+    /// (C-1233, SEC-185 (1)) What the account behind a pasted token is now: it must still have
+    /// only allowed roles and be in the team.
+    async fn standing(&self, token: &str) -> Standing {
+        let me = match self.mm.get(token, "/users/me").await {
+            Ok(me) => me,
+            Err(e) if e.code == aurora_protocol::connector::ErrorCode::CredentialDead => {
+                return Standing::Dead;
+            }
+            Err(_) => return Standing::Unknown,
+        };
+        let Some(roles) = me.get("roles").and_then(Value::as_str) else {
+            return Standing::Unknown;
+        };
+        if !crate::connector::roles_allowed(roles) {
+            return Standing::Refused(PresenceRemovedReason::AccountTooPowerful);
+        }
+        let teams = self.mm.get(token, "/users/me/teams").await;
+        let Some(teams) = teams.as_ref().ok().and_then(Value::as_array) else {
+            return Standing::Unknown;
+        };
+        let member = teams
+            .iter()
+            .any(|t| t.get("id").and_then(Value::as_str) == Some(self.team_id.as_str()));
+        if member {
+            Standing::Fine
+        } else {
+            Standing::Refused(PresenceRemovedReason::AccountNotInTeam)
+        }
+    }
+
+    /// Checks a pasted presence's account. One that is refused is dropped (its token reads,
+    /// sends and listens no more) and the core is told why.
+    pub(crate) async fn recheck(&self, presence: Uuid) -> Standing {
+        let Some(bot) = self.snapshot().presences.get(&presence).cloned() else {
+            return Standing::Fine;
+        };
+        if !bot.pasted {
+            return Standing::Fine;
+        }
+        let standing = self.standing(&bot.token).await;
+        let Standing::Refused(reason) = &standing else {
+            return standing;
+        };
+        lock(&self.refused).insert((presence, bot.credentials_version));
+        {
+            let mut d = self.dynamic.write().unwrap_or_else(|e| e.into_inner());
+            // Unless newer credentials arrived while this one was checked.
+            if d.presences
+                .get(&presence)
+                .is_some_and(|p| p.credentials_version == bot.credentials_version)
+            {
+                d.presences.remove(&presence);
+            }
+        }
+        lock(&self.bot_sockets).remove(&presence);
+        tracing::warn!(
+            presence = %presence,
+            reason = reason.as_str(),
+            "a pasted account may no longer be an agent's: its token is not used"
+        );
+        let payload = PresenceRemoved {
+            presence_id: Some(presence),
+            bot_ref: bot.user_id.clone(),
+            reason: reason.clone(),
+        };
+        self.emit(
+            format!(
+                "presence_removed:{}:{}:{}",
+                bot.user_id,
+                reason.as_str(),
+                now_ms()
+            ),
+            EventKind::PresenceRemoved,
+            &payload,
+        )
+        .await;
+        standing
     }
 
     /// Starts a socket task for every dedicated bot that has none (or whose token
@@ -429,9 +562,11 @@ impl Integ {
         {
             return Ok(u.clone());
         }
-        let v = self.read(&format!("/users/{id}"), &[]).await?;
+        let (v, shared) = self.read_from(&format!("/users/{id}"), &[]).await?;
         let u: MmUser = serde_json::from_value(v).map_err(bad_shape)?;
-        lock(&self.users).insert(id.to_owned(), (Instant::now(), u.clone()));
+        if shared {
+            lock(&self.users).insert(id.to_owned(), (Instant::now(), u.clone()));
+        }
         Ok(u)
     }
 
@@ -500,9 +635,11 @@ impl Integ {
                 "no such channel",
             ));
         }
-        let v = self.read(&format!("/channels/{id}"), &[]).await?;
+        let (v, shared) = self.read_from(&format!("/channels/{id}"), &[]).await?;
         let c: MmChannel = serde_json::from_value(v).map_err(bad_shape)?;
-        lock(&self.channels).insert(id.to_owned(), (Instant::now(), c.clone()));
+        if shared {
+            lock(&self.channels).insert(id.to_owned(), (Instant::now(), c.clone()));
+        }
         Ok(c)
     }
 
@@ -537,15 +674,16 @@ impl Integ {
             return None;
         }
         let read = self
-            .read(
+            .read_from(
                 &format!("/channels/{channel_id}/stats"),
                 &[("exclude_files_count", "true")],
             )
             .await
-            .and_then(|v| {
+            .and_then(|(v, shared)| {
                 v.get("member_count")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok())
+                    .map(|n| (n, shared))
                     .ok_or_else(|| {
                         OpError::new(
                             aurora_protocol::connector::ErrorCode::Unavailable,
@@ -556,8 +694,10 @@ impl Integ {
         let mut counts = lock(&self.counts);
         let now = Instant::now();
         match read {
-            Ok(n) => {
-                counts.put(channel_id, Some(n), now);
+            Ok((n, shared)) => {
+                if shared {
+                    counts.put(channel_id, Some(n), now);
+                }
                 Some(n)
             }
             Err(e) => {
@@ -599,15 +739,17 @@ impl Integ {
             return c.clone();
         }
         let path = format!("/teams/{}/channels/name/{name}", self.team_id);
-        let found = match self.read(&path, &[]).await {
-            Ok(v) => serde_json::from_value::<MmChannel>(v).ok(),
-            Err(_) => None,
+        let (found, shared) = match self.read_from(&path, &[]).await {
+            Ok((v, shared)) => (serde_json::from_value::<MmChannel>(v).ok(), shared),
+            Err(_) => (None, true),
         };
-        insert_bounded(
-            &mut lock(&self.channel_names),
-            name.to_owned(),
-            found.clone(),
-        );
+        if shared {
+            insert_bounded(
+                &mut lock(&self.channel_names),
+                name.to_owned(),
+                found.clone(),
+            );
+        }
         found
     }
 
@@ -624,11 +766,13 @@ impl Integ {
             return *m;
         }
         match self
-            .read(&format!("/channels/{channel_id}/members/{user_id}"), &[])
+            .read_from(&format!("/channels/{channel_id}/members/{user_id}"), &[])
             .await
         {
-            Ok(_) => {
-                insert_bounded(&mut lock(&self.memberships), key, true);
+            Ok((_, shared)) => {
+                if shared {
+                    insert_bounded(&mut lock(&self.memberships), key, true);
+                }
                 true
             }
             Err(e) => {
@@ -668,7 +812,9 @@ impl Integ {
         out
     }
 
-    pub async fn lookups(&self, refs: &MentionRefs) -> Lookups {
+    /// What the references of a message sent by the bot `sender` render as. A channel's name
+    /// is given only when that bot is in the channel.
+    pub async fn lookups(&self, refs: &MentionRefs, sender: &str) -> Lookups {
         let mut lk = Lookups::default();
         for id in &refs.users {
             if let Ok(u) = self.user(id).await {
@@ -676,7 +822,9 @@ impl Integ {
             }
         }
         for id in &refs.spaces {
-            if let Ok(c) = self.channel(id).await {
+            if self.is_channel_member(id, sender).await
+                && let Ok(c) = self.channel(id).await
+            {
                 lk.spaces.insert(id.clone(), c.name);
             }
         }
@@ -1212,6 +1360,24 @@ impl Integ {
             if self.handle.is_closed() {
                 return;
             }
+            // (C-1233) A pasted account is checked before each time its socket opens; one that
+            // cannot be checked is not listened as until it can.
+            if let Some((id, _)) = &bot {
+                match self.recheck(*id).await {
+                    Standing::Refused(_) => return,
+                    Standing::Unknown => {
+                        tracing::warn!(presence = %id, "a pasted account could not be checked");
+                        tokio::select! {
+                            () = tokio::time::sleep(backoff) => {}
+                            () = self.handle.closed() => return,
+                        }
+                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                    // A dead token is reported by the connection's refusal below.
+                    Standing::Fine | Standing::Dead => {}
+                }
+            }
             // (user id, token) this socket authenticates as.
             let (user_id, token) = match &bot {
                 None => {
@@ -1252,6 +1418,11 @@ impl Integ {
                                         self.report_token_revoked(&bot, &user_id).await;
                                     }
                                     break;
+                                }
+                                if let Some((id, _)) = &bot
+                                    && matches!(self.recheck(*id).await, Standing::Refused(_))
+                                {
+                                    return;
                                 }
                                 continue;
                             }
@@ -1306,6 +1477,15 @@ impl Integ {
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     }
+}
+
+/// The token that asked may not see it (403, or 404 for what it cannot see).
+fn refused_to_see(e: &OpError) -> bool {
+    matches!(
+        e.code,
+        aurora_protocol::connector::ErrorCode::Forbidden
+            | aurora_protocol::connector::ErrorCode::NotFound
+    )
 }
 
 pub fn bad_shape(e: serde_json::Error) -> OpError {
@@ -1413,6 +1593,335 @@ mod tests {
         // B's own work reads its direct message.
         let ch = as_presence(Some(b), r.integ.channel(DM)).await.unwrap();
         assert_eq!(ch.kind, "D");
+    }
+
+    // ------------------------------------------------ a pasted account's token (SEC-185 (1))
+
+    const PA: Uuid = Uuid::from_u128(7);
+    const PB: Uuid = Uuid::from_u128(9);
+    const A_BOT: &str = "abot0000000000000000000001";
+    const B_BOT: &str = "bbot0000000000000000000001";
+    const HIDDEN: &str = "hide0000000000000000000001";
+    const THREAD: &str = "root0000000000000000000001";
+    const FILE: &str = "file0000000000000000000001";
+
+    fn own_presence(id: Uuid, bot: &str, token: &str, pasted: bool, version: u64) -> Presence {
+        let mut v = json!({
+            "id": id, "integration_id": Uuid::from_u128(1), "mode": "dedicated",
+            "agent": {"id": Uuid::from_u128(8), "handle": "x", "name": "X"},
+            "platform_user_ref": bot, "handle": "x", "credentials": {"bot_token": token},
+            "credentials_version": version, "status": "active"
+        });
+        if pasted {
+            v["origin"] = json!("pasted");
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// `GET path` with `token` answers `status` and `body`.
+    async fn answers(mm: &MockServer, at: &str, token: &str, status: u16, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v4{at}")))
+            .and(wiremock::matchers::header(
+                "authorization",
+                format!("Bearer {token}").as_str(),
+            ))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(mm)
+            .await;
+    }
+
+    /// The tokens that asked anything whose path holds `part`.
+    async fn tokens_used(mm: &MockServer, part: &str) -> Vec<String> {
+        let mut used: Vec<String> = mm
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|q| q.url.path().contains(part))
+            .map(|q| {
+                q.headers["authorization"]
+                    .to_str()
+                    .unwrap()
+                    .trim_start_matches("Bearer ")
+                    .to_owned()
+            })
+            .collect();
+        used.sort();
+        used.dedup();
+        used
+    }
+
+    /// What only B's own token reads: a private channel, a user, a thread and a file.
+    async fn only_b_can_see(r: &Rig) {
+        let channel = json!({"id": HIDDEN, "team_id": TEAM, "type": "P", "name": "secret-room",
+            "display_name": "Secret"});
+        for (at, body) in [
+            (format!("/channels/{HIDDEN}"), channel),
+            (format!("/channels/{HIDDEN}/members/{B_BOT}"), json!({})),
+            (
+                format!("/users/{USER}"),
+                json!({"id": USER, "username": "seen-by-b"}),
+            ),
+            (
+                format!("/posts/{THREAD}/thread"),
+                json!({"order": [], "posts": {}}),
+            ),
+            (
+                format!("/files/{FILE}/info"),
+                json!({"id": FILE, "name": "f", "size": 99}),
+            ),
+            (
+                format!("/channels/{HIDDEN}/stats"),
+                json!({"member_count": 3}),
+            ),
+        ] {
+            answers(&r.mm, &at, "b-token", 200, body).await;
+            for refused in ["bot", "a-token"] {
+                answers(&r.mm, &at, refused, 403, json!({"message": "no"})).await;
+            }
+        }
+        r.integ.dynamic.write().unwrap().presences = presence_bots(&[
+            own_presence(PA, A_BOT, "a-token", false, 1),
+            own_presence(PB, B_BOT, "b-token", false, 1),
+        ]);
+    }
+
+    fn own_op(
+        kind: &str,
+        presence: Option<Uuid>,
+        payload: Value,
+    ) -> aurora_protocol::connector::Operation {
+        let mut op = json!({"op_id": Uuid::from_u128(11), "kind": kind,
+            "integration_id": Uuid::from_u128(1), "payload": payload});
+        if let Some(p) = presence {
+            op["presence_id"] = json!(p);
+        }
+        serde_json::from_value(op).unwrap()
+    }
+
+    /// A presence's token reads the history, a file and the space of **its own** operations
+    /// only: never for another presence's, nor the shared bot's.
+    #[tokio::test]
+    async fn a_dedicated_bots_token_serves_only_its_own_operations() {
+        let r = rig_with(
+            |_| "https://connector.test".into(),
+            ["history", "files"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        )
+        .await;
+        only_b_can_see(&r).await;
+        let history = json!({"space_ref": HIDDEN, "thread_ref": THREAD, "limit": 10});
+        // The file is refused as too large once it can be read: nothing else is needed.
+        let file = json!({"file_ref": FILE, "max_bytes": 1, "conversation_id": Uuid::from_u128(5)});
+        for (kind, payload) in [("history.read", history), ("file.fetch", file)] {
+            for who in [None, Some(PA)] {
+                let e = crate::ops::execute(&r.integ, None, &own_op(kind, who, payload.clone()))
+                    .await
+                    .unwrap_err();
+                assert_eq!(e.code.as_str(), "forbidden", "{kind} {who:?}: {e:?}");
+            }
+        }
+        let space = |who: Option<Uuid>| {
+            let mut p = json!({"space_ref": HIDDEN});
+            if let Some(w) = who {
+                p["presence_id"] = json!(w);
+            }
+            own_op("space.info", None, p)
+        };
+        for who in [None, Some(PA)] {
+            assert!(
+                crate::ops::execute(&r.integ, None, &space(who))
+                    .await
+                    .is_err(),
+                "{who:?}"
+            );
+        }
+        assert!(
+            !tokens_used(&r.mm, "/")
+                .await
+                .contains(&"b-token".to_owned()),
+            "B's token was used for another's work"
+        );
+        // B's own.
+        let op = own_op(
+            "history.read",
+            Some(PB),
+            json!({"space_ref": HIDDEN, "thread_ref": THREAD, "limit": 10}),
+        );
+        crate::ops::execute(&r.integ, None, &op).await.unwrap();
+        let op = own_op(
+            "file.fetch",
+            Some(PB),
+            json!({"file_ref": FILE, "max_bytes": 1, "conversation_id": Uuid::from_u128(5)}),
+        );
+        let e = crate::ops::execute(&r.integ, None, &op).await.unwrap_err();
+        assert_eq!(e.code.as_str(), "too_large", "{e:?}");
+        let info = crate::ops::execute(&r.integ, None, &space(Some(PB)))
+            .await
+            .unwrap();
+        assert_eq!(info["space"]["member_count"], 3, "{info}");
+    }
+
+    /// What B's own token read stays out of the integration's caches: A's message does not
+    /// render the channel's name, and nobody else is told of the channel or the user.
+    #[tokio::test]
+    async fn what_a_bots_own_token_read_serves_nobody_else() {
+        let r = rig().await;
+        only_b_can_see(&r).await;
+        let b = Some(PB);
+        assert_eq!(
+            as_presence(b, r.integ.channel(HIDDEN)).await.unwrap().name,
+            "secret-room"
+        );
+        assert_eq!(
+            as_presence(b, r.integ.user(USER)).await.unwrap().username,
+            "seen-by-b"
+        );
+        assert_eq!(as_presence(b, r.integ.member_count(HIDDEN)).await, Some(3));
+        assert!(as_presence(b, r.integ.is_channel_member(HIDDEN, B_BOT)).await);
+        let refs = MentionRefs {
+            spaces: vec![HIDDEN.to_owned()],
+            users: vec![USER.to_owned()],
+            ..MentionRefs::default()
+        };
+        for who in [Some(PA), None] {
+            assert!(as_presence(who, r.integ.channel(HIDDEN)).await.is_err());
+            assert!(as_presence(who, r.integ.user(USER)).await.is_err());
+            assert_eq!(as_presence(who, r.integ.member_count(HIDDEN)).await, None);
+            assert!(!as_presence(who, r.integ.is_channel_member(HIDDEN, B_BOT)).await);
+            let lk = as_presence(who, r.integ.lookups(&refs, A_BOT)).await;
+            assert!(lk.spaces.is_empty() && lk.users.is_empty(), "{who:?}");
+        }
+        let lookup = own_op("user.lookup", None, json!({"user_ref": USER}));
+        assert!(crate::ops::execute(&r.integ, None, &lookup).await.is_err());
+    }
+
+    /// A channel is named in a message only when the bot that sends it is in it.
+    #[tokio::test]
+    async fn a_channel_is_named_only_when_the_sender_is_in_it() {
+        let r = rig().await;
+        answers(
+            &r.mm,
+            &format!("/channels/{CH}/members/{BOT}"),
+            "bot",
+            200,
+            json!({}),
+        )
+        .await;
+        answers(
+            &r.mm,
+            &format!("/channels/{CH}/members/{A_BOT}"),
+            "bot",
+            404,
+            json!({"message": "no"}),
+        )
+        .await;
+        let refs = MentionRefs {
+            spaces: vec![CH.to_owned()],
+            ..MentionRefs::default()
+        };
+        assert_eq!(
+            r.integ
+                .lookups(&refs, BOT)
+                .await
+                .spaces
+                .get(CH)
+                .map(String::as_str),
+            Some("general")
+        );
+        assert!(r.integ.lookups(&refs, A_BOT).await.spaces.is_empty());
+    }
+
+    /// The rig's integration as the config feed would serve it again.
+    fn feed_integration(r: &Rig) -> Integration {
+        serde_json::from_value(json!({
+            "id": Uuid::from_u128(1), "org_id": Uuid::nil(), "tenant_ref": format!("mm.test/{TEAM}"),
+            "tenant_label": "T", "status": "active", "config": {"server_url": r.mm.uri()},
+            "credentials": {"bot_token": "bot"}
+        }))
+        .unwrap()
+    }
+
+    /// The reasons the fake core was told for presences that were removed.
+    async fn removed(r: &Rig) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for q in r.core.received_requests().await.unwrap() {
+            let body: Value = serde_json::from_slice(&q.body).unwrap_or_default();
+            for e in body["events"].as_array().into_iter().flatten() {
+                if e["kind"] == "presence.removed" {
+                    out.push((
+                        e["payload"]["presence_id"].as_str().unwrap().to_owned(),
+                        e["payload"]["reason"].as_str().unwrap().to_owned(),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// (C-1233) A pasted account is checked again before its socket opens and with the token
+    /// checks: one that gained rights or left the team is reported and no longer used, until
+    /// newer credentials arrive. A created bot is not checked.
+    #[tokio::test]
+    async fn a_pasted_account_that_may_no_longer_be_one_is_dropped() {
+        let ok_teams = json!([{"id": TEAM}]);
+        for (me, teams, reason) in [
+            (
+                json!({"roles": "system_user system_admin"}),
+                ok_teams.clone(),
+                "account_too_powerful",
+            ),
+            (
+                json!({"roles": "system_user"}),
+                json!([]),
+                "account_not_in_team",
+            ),
+        ] {
+            let r = rig().await;
+            answers(&r.mm, "/users/me", "a-token", 200, me).await;
+            answers(&r.mm, "/users/me/teams", "a-token", 200, teams).await;
+            let presence = own_presence(PA, A_BOT, "a-token", true, 1);
+            r.integ.dynamic.write().unwrap().presences =
+                presence_bots(std::slice::from_ref(&presence));
+            // The socket is never opened: the check comes first.
+            r.integ.sync_bot_sockets();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while removed(&r).await.is_empty() {
+                assert!(Instant::now() < deadline, "{reason} was not reported");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(removed(&r).await, [(PA.to_string(), reason.to_owned())]);
+            assert!(r.integ.snapshot().presences.is_empty());
+            assert!(tokens_used(&r.mm, "websocket").await.is_empty());
+            // The same credentials stay unused, whatever the feed still says.
+            let (integration, declared) = (feed_integration(&r), BTreeSet::new());
+            r.integ
+                .update(&integration, std::slice::from_ref(&presence), &declared);
+            assert!(r.integ.snapshot().presences.is_empty());
+            // Newer ones are tried.
+            let newer = own_presence(PA, A_BOT, "a-token", true, 2);
+            r.integ.update(&integration, &[newer], &declared);
+            assert_eq!(r.integ.snapshot().presences.len(), 1);
+            r.integ.handle.close();
+        }
+        let r = rig().await;
+        answers(&r.mm, "/users/me", "a-token", 500, json!({})).await;
+        r.integ.dynamic.write().unwrap().presences =
+            presence_bots(&[own_presence(PA, A_BOT, "a-token", true, 1)]);
+        assert_eq!(r.integ.recheck(PA).await, Standing::Unknown);
+        assert_eq!(r.integ.snapshot().presences.len(), 1);
+        r.integ.dynamic.write().unwrap().presences =
+            presence_bots(&[own_presence(PB, B_BOT, "b-token", false, 1)]);
+        assert_eq!(r.integ.recheck(PB).await, Standing::Fine);
+        assert!(
+            tokens_used(&r.mm, "/users/me")
+                .await
+                .iter()
+                .all(|t| t != "b-token")
+        );
     }
 
     /// (C-1233) A narrowing stored before `presence_provision` existed narrows creating bots
@@ -1697,9 +2206,10 @@ mod tests {
         .await;
         assert!(own.integ.callback_is_server());
         assert_eq!(own.integ.actions_url(), None);
-        let (_, attachments) = crate::ops::render_content(&own.integ, &approval_card_content())
-            .await
-            .unwrap();
+        let (_, attachments) =
+            crate::ops::render_content(&own.integ, &approval_card_content(), BOT)
+                .await
+                .unwrap();
         assert!(
             attachments.iter().all(|a| a
                 .get("actions")
@@ -1713,9 +2223,10 @@ mod tests {
         )
         .await;
         assert!(!other.integ.callback_is_server());
-        let (_, attachments) = crate::ops::render_content(&other.integ, &approval_card_content())
-            .await
-            .unwrap();
+        let (_, attachments) =
+            crate::ops::render_content(&other.integ, &approval_card_content(), BOT)
+                .await
+                .unwrap();
         assert!(
             attachments.iter().any(|a| a
                 .get("actions")
@@ -2077,9 +2588,11 @@ mod tests {
                 .await;
             mount_stats(&rig, &id, stats(12)).await;
         }
-        let ours = crate::ops::space_info(&rig.integ, SpaceInfoOp { space_ref: cid(21) })
-            .await
-            .unwrap();
+        let asked = SpaceInfoOp {
+            space_ref: cid(21),
+            presence_id: None,
+        };
+        let ours = crate::ops::space_info(&rig.integ, asked).await.unwrap();
         assert_eq!(
             ours,
             json!({"space": {"ref": cid(21), "kind": "private", "label": "N", "member_count": 12}})
@@ -2089,6 +2602,7 @@ mod tests {
                 &rig.integ,
                 SpaceInfoOp {
                     space_ref: id.clone(),
+                    presence_id: None,
                 },
             )
             .await

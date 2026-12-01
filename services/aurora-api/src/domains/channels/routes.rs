@@ -461,7 +461,7 @@ async fn reattach_presence(
             ApiError::invalid_field("Invalid request body.", "", "expected {\"fields\"?: {…}}")
         })?
     };
-    Ok(Json(presences::reattach(&s, &c, id, req.fields).await?))
+    Ok(Json(presences::reattach(&s, &c, id, req).await?))
 }
 
 /// A new token of the account a pasted presence already uses (C-1233; `can_own`). The token is
@@ -481,9 +481,7 @@ async fn replace_presence_credentials(
     Path(id): Path<Uuid>,
     Json(req): Json<ReplacePresenceCredentialsRequest>,
 ) -> Result<Json<Presence>, ApiError> {
-    Ok(Json(
-        presences::replace_credentials(&s, &c, id, req.fields).await?,
-    ))
+    Ok(Json(presences::replace_credentials(&s, &c, id, req).await?))
 }
 
 /// The account a token reads, before the agent's own account is attached (C-1185; `can_own`).

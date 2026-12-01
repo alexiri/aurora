@@ -368,6 +368,7 @@ impl MattermostConnector {
             shared_bot: None,
             capabilities: None,
             choices: BTreeMap::from([("team".to_owned(), choices)]),
+            choices_truncated: BTreeMap::new(),
             warnings,
             presence: None,
             presence_identity: None,
@@ -415,13 +416,14 @@ impl MattermostConnector {
             .get("roles")
             .and_then(Value::as_str)
             .ok_or_else(unreadable)?;
-        if roles.split_whitespace().any(|r| r == "system_admin") {
+        if !roles_allowed(roles) {
             return Err(OpError::new(
                 ErrorCode::AccountTooPowerful,
-                "the account is a system administrator",
+                "the account has more rights than an agent's may have",
             ));
         }
-        if v.config.get(SHARED_BOT_REF).and_then(Value::as_str) == Some(id) {
+        let shared = v.config.get(SHARED_BOT_REFS).and_then(Value::as_array);
+        if shared.is_some_and(|refs| refs.iter().any(|r| r.as_str() == Some(id))) {
             return Err(OpError::new(
                 ErrorCode::BotInUse,
                 "the account is already in use",
@@ -457,6 +459,7 @@ impl MattermostConnector {
             shared_bot: None,
             capabilities: None,
             choices: BTreeMap::new(),
+            choices_truncated: BTreeMap::new(),
             warnings: Vec::new(),
             presence: None,
             presence_identity: Some(PresenceIdentity {
@@ -625,6 +628,7 @@ impl MattermostConnector {
             }),
             capabilities: (!caps.is_empty()).then_some(caps),
             choices: BTreeMap::new(),
+            choices_truncated: BTreeMap::new(),
             warnings: Vec::new(),
             presence: None,
             presence_identity: None,
@@ -747,8 +751,30 @@ fn take_one(n: &AtomicU32) -> bool {
     false
 }
 
-/// The config key naming the integration's shared bot in a pasted-presence validation.
-const SHARED_BOT_REF: &str = "_shared_bot_ref";
+/// The config key listing the shared bot of every integration of this connector, in a
+/// pasted-presence validation.
+const SHARED_BOT_REFS: &str = "_shared_bot_refs";
+
+/// (C-1233, SEC-185 (1)) The system roles an agent's pasted account may have: an ordinary
+/// user's or guest's, and what lets it post and have a token. **Anything else refuses**, a
+/// custom role included.
+const ALLOWED_ROLES: [&str; 5] = [
+    "system_user",
+    "system_guest",
+    "system_post_all",
+    "system_post_all_public",
+    "system_user_access_token",
+];
+
+/// Whether `roles` (Mattermost's space-separated list) is non-empty and wholly allowed.
+pub(crate) fn roles_allowed(roles: &str) -> bool {
+    let mut any = false;
+    let all = roles.split_whitespace().all(|r| {
+        any = true;
+        ALLOWED_ROLES.contains(&r)
+    });
+    any && all
+}
 
 /// Mattermost omits `is_bot` for an account that is not a bot.
 fn is_bot(user: &Value) -> bool {
@@ -973,6 +999,7 @@ mod tests {
             config,
             credentials,
             mode: Some(CredentialsValidateOp::PROBE.to_owned()),
+            choices_query: BTreeMap::new(),
         }
     }
 
@@ -1208,7 +1235,7 @@ mod tests {
         let r = check_pasted(
             (200, account(json!({}))),
             (200, teams()),
-            json!({"_shared_bot_ref": SHARED_ID}),
+            json!({"_shared_bot_refs": [SHARED_ID]}),
         )
         .await;
         assert_eq!(code(&r), "ok", "{r:?}");
@@ -1241,10 +1268,43 @@ mod tests {
         let r = check_pasted(
             (200, account(json!({}))),
             (200, teams()),
-            json!({"_shared_bot_ref": BOT_ID}),
+            // Another integration's shared bot, not this one's.
+            json!({"_shared_bot_refs": [SHARED_ID, BOT_ID]}),
         )
         .await;
         assert_eq!(code(&r), "bot_in_use", "{r:?}");
+    }
+
+    /// (SEC-185 (1)) Only an ordinary user's roles: any other system role, and a custom one,
+    /// is too much, for a bot and for a regular account alike.
+    #[tokio::test]
+    async fn a_pasted_account_with_any_role_outside_the_list_is_refused() {
+        for extra in [
+            "system_manager",
+            "system_user_manager",
+            "system_read_only_admin",
+            "custom_group_user",
+            "abcdefghijklmnopqrstuvwxyz",
+        ] {
+            for is_bot in [true, false] {
+                let me =
+                    account(json!({"roles": format!("system_user {extra}"), "is_bot": is_bot}));
+                let r = check_pasted((200, me), (200, teams()), json!({})).await;
+                assert_eq!(code(&r), "account_too_powerful", "{extra}: {r:?}");
+            }
+        }
+        let allowed = "system_user system_guest system_post_all system_post_all_public \
+                       system_user_access_token";
+        let me = account(json!({"roles": allowed}));
+        let r = check_pasted((200, me), (200, teams()), json!({})).await;
+        assert_eq!(code(&r), "ok", "{r:?}");
+        let r = check_pasted(
+            (200, account(json!({"roles": ""}))),
+            (200, teams()),
+            json!({}),
+        )
+        .await;
+        assert_eq!(code(&r), "account_too_powerful", "{r:?}");
     }
 
     /// Every check fails closed: a lookup that fails, or an answer without what is checked, is a

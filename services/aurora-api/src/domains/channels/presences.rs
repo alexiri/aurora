@@ -4,6 +4,7 @@
 use super::agent_chats::{Reading, summaries_only};
 use super::deprovision;
 use super::dto::*;
+use super::inbox::speaker::sso_member;
 use super::integrations::discard;
 use super::presence_connection::{self as backed, Platform};
 use super::{capability_enabled, map_correlated, not_served, provision_enabled};
@@ -27,7 +28,6 @@ use aurora_registry::manifest::FormField;
 use aurora_secrets::ValueSource;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// `channel_presences.origin` of an account whose token a person pasted (C-1233).
@@ -103,8 +103,8 @@ pub fn view(r: &PresenceRow) -> Presence {
         connector_id: r.connector_id.clone(),
         tenant_label: r.tenant_label.clone(),
         mode: PresenceMode::parse(&r.mode),
-        origin: PresenceOrigin::parse(&r.origin),
-        account_kind: PresenceAccountKind::parse(&r.account_kind),
+        origin: Some(PresenceOrigin::parse(&r.origin)),
+        account_kind: Some(PresenceAccountKind::parse(&r.account_kind)),
         handle: r.handle.clone(),
         status: PresenceStatus::parse(&r.status),
         status_reason: r.status_reason.clone(),
@@ -543,7 +543,6 @@ pub async fn attach(
                     integ: &integ,
                     presence: id,
                     agent_org: agent.org_id,
-                    by: c.user_id,
                     attested: req.service_account == Some(true),
                     same_account: None,
                 };
@@ -602,7 +601,15 @@ pub async fn probe(
         connector: &connector,
         spec,
     };
-    backed::probe(s, c, &agent, &p, &req.connection).await
+    backed::probe(
+        s,
+        c,
+        &agent,
+        &p,
+        &req.connection,
+        &req.choices_query.unwrap_or_default(),
+    )
+    .await
 }
 
 /// `PATCH /v1/presences/{id}` (C-1185): the non-secret settings, under the attach rule.
@@ -762,12 +769,16 @@ struct Pasted<'a> {
     integ: &'a integ_repo::IntegrationRow,
     presence: Uuid,
     agent_org: Uuid,
-    /// Who pasted it.
-    by: Uuid,
-    /// The person said it is a service account (a presence's own, again: it was attached so).
+    /// The person said it is a service account (now, or when the presence was attached).
     attested: bool,
     /// The presence's own account, when only a new token of it will do.
     same_account: Option<&'a str>,
+}
+
+/// (D-542) Whether a person has said the presence's account is a service account: when it was
+/// attached, or with this request.
+fn attested(row: &PresenceRow, now: Option<bool>) -> bool {
+    now == Some(true) || row.account_kind == PresenceAccountKind::ServiceAccount.as_str()
 }
 
 /// (C-1233) The longest platform user reference taken from a connector.
@@ -841,9 +852,11 @@ async fn check_pasted(
         .seal(&ctx, Secret::from(credentials.to_vec()))
         .await
         .map_err(crate::domains::secrets::service::secret_err)?;
+    // Every shared bot of the platform, for the connector to refuse as well.
+    let shared = repo::shared_bot_refs(&s.pool, p.integ.id).await?;
     let mut config = p.integ.config.clone();
-    if let (Some(config), Some(bot)) = (config.as_object_mut(), shared_bot_ref(p.integ)) {
-        config.insert("_shared_bot_ref".to_owned(), json!(bot));
+    if let Some(config) = config.as_object_mut() {
+        config.insert("_shared_bot_refs".to_owned(), json!(shared));
     }
     let mut payload = json!({"config": config, "credentials": {}});
     payload[backed::FIELDS_REF] = json!(sealed.to_column());
@@ -874,14 +887,6 @@ async fn check_pasted(
             "The connector returned an invalid validation result.",
         )
     })
-}
-
-fn shared_bot_ref(integ: &integ_repo::IntegrationRow) -> Option<&str> {
-    integ
-        .shared_bot
-        .as_ref()
-        .and_then(|b| b.get("platform_user_ref"))
-        .and_then(Value::as_str)
 }
 
 /// Manual presence setup (C-1233): the pasted fields are checked by the connector, then the
@@ -919,8 +924,14 @@ async fn validate_manual(
              already uses.",
         ));
     }
-    if shared_bot_ref(p.integ) == Some(account.platform_user_ref.as_str()) {
-        return Err(account_in_use());
+    // (D-542) A regular account whose username is, at the platform's sign-in service, one
+    // member's own is that person's, whatever anybody says of it.
+    if account.is_bot != Some(true)
+        && sso_member(s, p.integ.id, &p.integ.config, Some(&account.handle))
+            .await?
+            .is_some()
+    {
+        return Err(linked_person_account());
     }
     let ctx = presence_seal_ctx(p.presence, p.agent_org);
     let sealed = s
@@ -943,8 +954,16 @@ async fn validate_manual(
     }
 }
 
-/// One transaction, under the account's lock: nobody's linked account, a kind that may be an
-/// agent's, and no other presence's. Returns the kind and the copy this one replaced.
+fn linked_person_account() -> ApiError {
+    ApiError::unprocessable(
+        "linked_person_account",
+        "This account is linked to a person in Aurora. Use a service account or a bot.",
+    )
+}
+
+/// One transaction, under the account's lock: no agent identity anywhere on the platform, nobody's
+/// linked account, and a kind that may be an agent's. Returns the kind and the copy this one
+/// replaced.
 async fn activate_pasted(
     s: &AppState,
     p: &Pasted<'_>,
@@ -965,11 +984,11 @@ async fn activate_pasted(
             })
         })
         .ok_or_else(|| ApiError::not_found("Presence not found."))?;
-    if repo::account_is_linked(&mut *tx, p.integ.id, reference, p.by).await? {
-        return Err(ApiError::unprocessable(
-            "linked_person_account",
-            "This account is linked to a person in Aurora. Use a service account or a bot.",
-        ));
+    if repo::account_in_use(&mut *tx, p.integ.id, reference, Some(p.presence)).await? {
+        return Err(account_in_use());
+    }
+    if repo::account_is_linked(&mut *tx, p.integ.id, reference).await? {
+        return Err(linked_person_account());
     }
     let kind = account_kind(account, p.attested)?;
     let handle = sanitize::one_line(&account.handle, 200);
@@ -995,7 +1014,7 @@ pub async fn replace_credentials(
     s: &AppState,
     c: &Caller,
     id: Uuid,
-    fields_in: BTreeMap<String, String>,
+    req: ReplacePresenceCredentialsRequest,
 ) -> Result<Presence, ApiError> {
     let (row, agent) = load_presence(s, c, id).await?;
     let connector = connectors::get(&s.pool, &row.connector_id).await?;
@@ -1030,7 +1049,7 @@ pub async fn replace_credentials(
             "This connector does not offer that presence mode.",
         ));
     }
-    let parsed = fields::parse(&defs, &fields_in)?;
+    let parsed = fields::parse(&defs, &req.fields)?;
     let account = row
         .platform_user_ref
         .as_deref()
@@ -1039,8 +1058,7 @@ pub async fn replace_credentials(
         integ: &integ,
         presence: id,
         agent_org: row.org_id,
-        by: c.user_id,
-        attested: row.account_kind == PresenceAccountKind::ServiceAccount.as_str(),
+        attested: attested(&row, req.service_account),
         same_account: Some(account),
     };
     let kind = validate_manual(s, &pasted, &parsed.credentials).await?;
@@ -1132,8 +1150,9 @@ pub async fn reattach(
     s: &AppState,
     c: &Caller,
     id: Uuid,
-    fields_in: Option<BTreeMap<String, String>>,
+    req: ReattachRequest,
 ) -> Result<Presence, ApiError> {
+    let fields_in = req.fields;
     let (row, agent) = load_presence(s, c, id).await?;
     let integ = integ_repo::get(&s.pool, row.integration_id)
         .await?
@@ -1221,8 +1240,7 @@ pub async fn reattach(
                 integ: &integ,
                 presence: id,
                 agent_org: row.org_id,
-                by: c.user_id,
-                attested: row.account_kind == PresenceAccountKind::ServiceAccount.as_str(),
+                attested: attested(&row, req.service_account),
                 // (SEC-185 (2)) A pasted account is only ever replaced by itself.
                 same_account: row.platform_user_ref.as_deref().filter(|_| pasted),
             };

@@ -372,7 +372,7 @@ async fn a_pasted_account_token_is_validated_and_never_deprovisioned() -> R {
         json!({"platform_user_ref": "B1", "handle": "b1", "is_bot": true})
     );
     let r = f
-        .execute(validate(json!({"_shared_bot_ref": "B1"}), &token))
+        .execute(validate(json!({"_shared_bot_refs": ["B0", "B1"]}), &token))
         .await;
     assert_eq!(r.error.map(|e| e.code), Some(ErrorCode::BotInUse));
     let r = f.execute(validate(json!({}), "unknown")).await;

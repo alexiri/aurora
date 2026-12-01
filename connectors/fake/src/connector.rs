@@ -771,8 +771,11 @@ fn validate_pasted(p: &Platform, op: &CredentialsValidateOp) -> Result<Value, Op
         .and_then(|t| p.account_tokens.get(t))
         .and_then(|t| p.users.get(&t.user_ref))
         .ok_or_else(|| OpError::new(ErrorCode::CredentialDead, "token rejected"))?;
-    if op.config.get("_shared_bot_ref").and_then(Value::as_str) == Some(account.reference.as_str())
-    {
+    let shared = op.config.get("_shared_bot_refs").and_then(Value::as_array);
+    if shared.is_some_and(|refs| {
+        refs.iter()
+            .any(|r| r.as_str() == Some(account.reference.as_str()))
+    }) {
         return Err(OpError::new(
             ErrorCode::BotInUse,
             "the account is already in use",

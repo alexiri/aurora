@@ -201,6 +201,7 @@ pub fn presence_of(
         connection_id: Some(connection),
         setup: Some(json!({"projects": ["OPS"]})),
         attached_at: None,
+        origin: None,
     }
 }
 

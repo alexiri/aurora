@@ -399,6 +399,7 @@ async fn live() -> Option<Live> {
         connection_id: Some(connection),
         setup: Some(json!({"projects": [project, "NOSUCHPROJECT"]})),
         attached_at: Some(chrono::Utc::now().to_rfc3339()),
+        origin: None,
     });
     let driver = Arc::new(JiraDriver::new(
         Arc::new(FakeJira::start().await),
@@ -473,6 +474,7 @@ async fn the_connector_against_a_real_data_center() {
             config: json!({"server_url": "https://tracker.test"}),
             credentials: json!({"token": token}),
             mode: Some("probe".into()),
+            choices_query: Default::default(),
         })
         .await
         .expect("validate");
@@ -489,6 +491,36 @@ async fn the_connector_against_a_real_data_center() {
             .any(|c| c["value"] == l.project.as_str())
     );
     println!("ok validate and probe: account, expiry, projects");
+
+    // Every project the agent's account browses is offered, and a search narrows them.
+    let browsable = l
+        .jira
+        .ok(agent, Method::GET, "/rest/api/2/project", None)
+        .await
+        .as_array()
+        .expect("projects")
+        .len();
+    let offered = validated["choices"]["projects"].as_array().unwrap().len();
+    assert_eq!(offered, browsable.min(5_000));
+    assert_eq!(
+        validated["choices_truncated"]["projects"].as_bool(),
+        (browsable > 5_000).then_some(true)
+    );
+    let searched = l
+        .connector
+        .validate(CredentialsValidateOp {
+            config: json!({"server_url": "https://tracker.test"}),
+            credentials: json!({"token": token}),
+            mode: Some("probe".into()),
+            choices_query: [("projects".to_owned(), l.project.to_lowercase())].into(),
+        })
+        .await
+        .expect("search");
+    assert_eq!(
+        searched["choices"]["projects"],
+        json!([{"value": l.project, "label": format!("Live {}", l.project)}])
+    );
+    println!("ok projects: {offered} offered, {browsable} browsable, one found by search");
 
     // ---------------------------------------------------------- receiving
     // The presence was attached just now; wait out the clock skew allowance.

@@ -185,6 +185,17 @@
         "mode": {
           "$ref": "#/$defs/PresenceMode"
         },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "(C-1233) `pasted` for an account whose token a person pasted: the connector checks that\nit is still one an agent may have. Absent otherwise."
+        },
         "platform_user_ref": {
           "type": [
             "string",
@@ -217,6 +228,21 @@
     "PresenceMode": {
       "maxLength": 64,
       "type": "string"
+    },
+    "PresenceOrigin": {
+      "description": "(C-1233) How a dedicated presence got its account.",
+      "oneOf": [
+        {
+          "const": "created",
+          "description": "Aurora had the connector create it.",
+          "type": "string"
+        },
+        {
+          "const": "pasted",
+          "description": "A person pasted the credential of an account that already existed: not Aurora's to\ndisable, rename or re-icon.",
+          "type": "string"
+        }
+      ]
     },
     "SharedBot": {
       "properties": {

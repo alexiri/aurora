@@ -178,6 +178,9 @@ open_vocab! {
 open_vocab! {
     pub enum PresenceRemovedReason {
         Uninstalled = "uninstalled", TokenRevoked = "token_revoked", Deleted = "deleted",
+        // (C-1233) A pasted account that is no longer one an agent may have. The presence
+        // needs attention.
+        AccountTooPowerful = "account_too_powerful", AccountNotInTeam = "account_not_in_team",
     }
 }
 open_vocab! {
@@ -501,6 +504,10 @@ pub struct Presence {
     /// (RFC 3339). A tracker connector sends no tag made before it. Absent from an older core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_at: Option<String>,
+    /// (C-1233) `pasted` for an account whose token a person pasted: the connector checks that
+    /// it is still one an agent may have. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PresenceOrigin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1310,6 +1317,11 @@ pub struct SpacesResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SpaceInfoOp {
     pub space_ref: String,
+    /// (C-1233) The dedicated presence whose own post the question is for: without an admin
+    /// token the connector may then ask with that presence's token. In the payload, not on the
+    /// op, so that a rejected shared token is never taken for this presence's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presence_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1441,6 +1453,11 @@ pub struct CredentialsValidateOp {
     /// return `choices`/`warnings`; absent = the full validation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// (FIX-321, probe mode) per field a text to search that field's choices for. Sent when
+    /// the field's choices were cut ([`CredentialsValidateResult::choices_truncated`]); a
+    /// connector that does not search ignores it and answers its usual choices.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_query: BTreeMap<String, String>,
 }
 
 impl CredentialsValidateOp {
@@ -1475,6 +1492,9 @@ pub struct CredentialsValidateResult {
     /// (C-710, probe mode) per field choices.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub choices: BTreeMap<String, Vec<ValidateChoice>>,
+    /// (FIX-321, probe mode) `true` for a field whose `choices` are not all of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_truncated: BTreeMap<String, bool>,
     /// (C-710, probe mode) user-readable notes, never a credential.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
