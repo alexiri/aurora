@@ -694,7 +694,14 @@ async fn mention(
                 code: match note.position {
                     Some(p) => place::code(&p, newest),
                     None => note.legacy,
-                },
+                }
+                .map(|c| {
+                    let on_mr = matches!(
+                        subject.at.route,
+                        Route::Item { kind: ItemType::MergeRequest, .. }
+                    );
+                    place::with_suggestions(c, note.suggestions.as_ref(), &note.body, on_mr)
+                }),
             });
             (message, note.body)
         }
@@ -759,6 +766,8 @@ struct Tagging {
     /// The line of a commit comment that has no position (made through the commit comments
     /// route).
     legacy: Option<CodePosition>,
+    /// The note's own `suggestions` member ([`place::with_suggestions`]).
+    suggestions: Option<Value>,
 }
 
 /// A commit comment as the commit comments route lists it: the one place that says which line
@@ -830,6 +839,7 @@ async fn read_note(s: &Session<'_>, at: &Location, id: u64) -> R<Option<Tagging>
         reply,
         position: position.or(note.position).filter(|p| !p.is_null()),
         legacy: None,
+        suggestions: note.suggestions,
     };
     if let Route::Commit { sha } = &at.route {
         let Some(p) = notes::find(s, at, id).await? else {

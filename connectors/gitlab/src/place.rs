@@ -4,8 +4,8 @@
 //! list answer and the reads a tag needs anyway, all with the agent's own token.
 
 use aurora_protocol::connector::{
-    CodePosition, ItemKind, LinePoint, Location, LocationContainer, LocationId, LocationItem,
-    PositionKind,
+    CodePosition, CodeSuggestion, ItemKind, LinePoint, Location, LocationContainer, LocationId,
+    LocationItem, PositionKind, SuggestionState,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -111,6 +111,69 @@ pub fn code(position: &Value, newest: Option<&str>) -> Option<CodePosition> {
         start_sha: p.start_sha,
         head_sha: p.head_sha,
         outdated,
+        suggestions: Vec::new(),
+    })
+}
+
+/// `code` with the code changes the note proposes. GitLab states them in the note's
+/// `suggestions` (CE 19.5.9): its id, the lines of the new file it replaces, the replacement
+/// and whether it can still be applied (`applied`, else `appliable`; a proposal that is neither
+/// cannot be applied now: its lines changed or the merge request no longer takes changes). A
+/// note with no such member on a merge request (an older server) has the fences in its text
+/// that fully parse read instead, marked as read from the text and with no state. On a commit
+/// or an issue nothing is proposed: a fence there is only text.
+pub fn with_suggestions(
+    mut code: CodePosition,
+    stated_by_gitlab: Option<&Value>,
+    body: &str,
+    merge_request: bool,
+) -> CodePosition {
+    code.suggestions = match stated_by_gitlab {
+        Some(Value::Array(list)) if merge_request => list.iter().filter_map(stated).collect(),
+        Some(_) => Vec::new(),
+        None if merge_request && code.content != Some(PositionKind::File) => {
+            let line = code.line.and_then(|l| l.new);
+            aurora_core::suggestion::blocks(body)
+                .into_iter()
+                .map(|b| CodeSuggestion {
+                    first_line: line.map(|l| l.saturating_sub(b.above).max(1)),
+                    last_line: line.map(|l| l + b.below),
+                    lines_above: Some(b.above),
+                    lines_below: Some(b.below),
+                    text: b.text,
+                    from_text: Some(true),
+                    ..CodeSuggestion::default()
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    code
+}
+
+fn stated(v: &Value) -> Option<CodeSuggestion> {
+    let id = v.get("id")?.as_u64()?;
+    let line = |k: &str| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool);
+    let state = match (flag("applied"), flag("appliable")) {
+        (Some(true), _) => Some(SuggestionState::Applied),
+        (_, Some(true)) => Some(SuggestionState::Open),
+        (_, Some(false)) => Some(SuggestionState::Outdated),
+        _ => None,
+    };
+    let text = v.get("to_content").and_then(Value::as_str).unwrap_or_default();
+    // GitLab ends every line with its own line break; the last one is not part of the text.
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    Some(CodeSuggestion {
+        id: Some(id.to_string()),
+        first_line: line("from_line"),
+        last_line: line("to_line"),
+        text: text.to_owned(),
+        state,
+        ..CodeSuggestion::default()
     })
 }
 
@@ -269,5 +332,78 @@ mod tests {
         for junk in [json!(null), json!("x"), json!({"new_line": 3}), json!([1])] {
             assert!(code(&junk, None).is_none(), "{junk}");
         }
+    }
+
+    fn on_line() -> CodePosition {
+        CodePosition {
+            new_path: Some("a.txt".into()),
+            line: Some(point(None, Some(8))),
+            ..Default::default()
+        }
+    }
+
+    /// The `suggestions` GitLab CE 19.5.9 sends (docs/26 §Suggestions).
+    #[test]
+    fn what_gitlab_states_of_a_suggestion() {
+        let sent = json!([
+            {"id": 2, "from_line": 7, "to_line": 9, "appliable": true, "applied": false,
+             "from_content": "added A\nadded B\nline7\n", "to_content": "A2\nB2\nline7 changed\n"},
+            {"id": 1, "from_line": 3, "to_line": 3, "appliable": false, "applied": true,
+             "to_content": "line three FIXED\n"},
+            {"id": 9, "from_line": 3, "to_line": 3, "appliable": false, "applied": false,
+             "to_content": "x\r\n"},
+            {"id": 18, "from_line": 5, "to_line": 5, "appliable": true, "applied": false,
+             "to_content": ""},
+            {"id": 31, "from_line": 4, "to_line": 4, "to_content": "no newline"},
+            {"from_line": 1}
+        ]);
+        let got = with_suggestions(on_line(), Some(&sent), "ignored", true).suggestions;
+        let one = |i: usize| {
+            let s = &got[i];
+            (
+                s.id.as_deref(),
+                s.first_line,
+                s.last_line,
+                s.text.as_str(),
+                s.state.clone(),
+                s.from_text,
+            )
+        };
+        assert_eq!(got.len(), 5, "an entry with no id is not read");
+        assert_eq!(
+            one(0),
+            (Some("2"), Some(7), Some(9), "A2\nB2\nline7 changed", Some(SuggestionState::Open), None)
+        );
+        assert_eq!(one(1).4, Some(SuggestionState::Applied));
+        assert_eq!(one(2).3, "x");
+        assert_eq!(one(2).4, Some(SuggestionState::Outdated));
+        assert_eq!(one(3).3, "", "an empty replacement deletes the lines");
+        assert_eq!(one(4).4, None, "no state is stated: unknown");
+        // An empty list says there is none, whatever the text looks like.
+        let text = "```suggestion:-0+0\nx\n```";
+        let none = with_suggestions(on_line(), Some(&json!([])), text, true);
+        assert!(none.suggestions.is_empty());
+        // Not on a merge request, or not a list: only text.
+        assert!(with_suggestions(on_line(), None, text, false).suggestions.is_empty());
+        assert!(
+            with_suggestions(on_line(), Some(&json!("x")), text, true)
+                .suggestions
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_server_that_states_nothing_has_its_text_read_and_says_so() {
+        let body = "Try:\n```suggestion:-1+2\nnew\n```\nand ```suggestion:-9+9``` here";
+        let got = with_suggestions(on_line(), None, body, true).suggestions;
+        assert_eq!(got.len(), 1);
+        let s = &got[0];
+        assert_eq!((s.first_line, s.last_line), (Some(7), Some(10)));
+        assert_eq!((s.lines_above, s.lines_below), (Some(1), Some(2)));
+        assert_eq!((s.id.clone(), s.state.clone(), s.from_text), (None, None, Some(true)));
+        // A comment on a whole file has no line to count from.
+        let mut file = on_line();
+        file.content = Some(PositionKind::File);
+        assert!(with_suggestions(file, None, body, true).suggestions.is_empty());
     }
 }

@@ -81,7 +81,18 @@ fn note_message(
     p: &Placed,
     answered: bool,
 ) -> HistoryMessage {
-    let code = p.position().and_then(|v| place::code(v, None));
+    let on_mr = matches!(
+        thread.item,
+        ThreadRef::Item {
+            kind: ItemType::MergeRequest,
+            ..
+        }
+    );
+    // The note's own proposals, on its discussion's line.
+    let code = p
+        .position()
+        .and_then(|v| place::code(v, None))
+        .map(|c| place::with_suggestions(c, p.note.suggestions.as_ref(), &p.note.body, on_mr));
     let named = answered || p.reply || code.is_some();
     HistoryMessage {
         message_ref: MessageRef::note(thread.clone(), p.note.id, &p.discussion).to_string(),

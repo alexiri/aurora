@@ -38,6 +38,30 @@ pub struct Note {
     /// Where in a diff the note is, as GitLab sends it ([`crate::place`] reads it).
     #[serde(default)]
     pub position: Option<serde_json::Value>,
+    /// The code changes the note proposes, as GitLab reads them from its text. Absent on a
+    /// note that is not on code and on a server that does not say; an empty list says the
+    /// note has none (a fence on a removed line is not one).
+    #[serde(default)]
+    pub suggestions: Option<serde_json::Value>,
+}
+
+/// One `suggestions` entry of a diff note (CE 19.5.9, docs/26 §Suggestions).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApiSuggestion {
+    pub id: u64,
+    /// The lines of the new file it replaces.
+    #[serde(default)]
+    pub from_line: Option<u32>,
+    #[serde(default)]
+    pub to_line: Option<u32>,
+    /// What can be applied now.
+    #[serde(default)]
+    pub appliable: Option<bool>,
+    #[serde(default)]
+    pub applied: Option<bool>,
+    /// The replacement, with the line break GitLab ends each line with.
+    #[serde(default)]
+    pub to_content: Option<String>,
 }
 
 impl Note {
