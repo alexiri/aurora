@@ -281,7 +281,9 @@ fn once(raw: &[u8], name: &str, plus_is_space: bool) -> Result<String, Outcome> 
         // `Action` as one parameter given twice. The value is taken only from the exact spelling;
         // two spellings are repeated, and a lone variant is doubt, never "absent": a caller that
         // needs the parameter absent (the query-versus-body check) must not read it as absent.
-        if k.eq_ignore_ascii_case(name) {
+        // (FIX-322/323 review, SEC-186) White space and brackets fold too: Rack reads `[Action]`,
+        // `Action]` and ` Action` as `Action`.
+        if folded(&k) == folded(name) {
             spellings += 1;
             if spellings > 1 {
                 return Err(Outcome::Repeated);
@@ -296,6 +298,14 @@ fn once(raw: &[u8], name: &str, plus_is_space: bool) -> Result<String, Outcome> 
         (None, 0) => Err(Outcome::Missing),
         (None, _) => Err(Outcome::Repeated),
     }
+}
+
+/// A parameter name as receivers may fold it: without case, white space or brackets.
+fn folded(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 fn pairs(raw: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
@@ -594,6 +604,16 @@ mod tests {
         assert!(!m("Action=DescribeInstances&action=TerminateInstances"));
         // A lone variant is not our parameter: no match (and not a match by folding either).
         assert!(!m("ACTION=DescribeInstances"));
+        // (SEC-186) White space and brackets fold too (Rack reads these as `Action`).
+        for body in [
+            "Action=DescribeInstances&%5BAction%5D=TerminateInstances",
+            "Action=DescribeInstances&Action%5D=TerminateInstances",
+            "Action=DescribeInstances&+Action=TerminateInstances",
+            "Action=DescribeInstances&%20Action=TerminateInstances",
+        ] {
+            assert!(!m(body), "{body}");
+        }
+        assert!(!m("[Action]=DescribeInstances"));
         // In the query, and in the query-versus-body conflict check.
         let q = vec![cond(ParamSource::Query, "Action", prefix("Describe"))];
         let qi = |query: &str| matches(&q, &form_input(Some(query), &[], "", false));
