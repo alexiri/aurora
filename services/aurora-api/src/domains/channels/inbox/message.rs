@@ -40,6 +40,8 @@ use uuid::Uuid;
 /// Earlier messages fetched for a thread the agent joins mid-way.
 const CONTEXT_MESSAGES: u32 = 20;
 const CONTEXT_MSG_CHARS: usize = 1_000;
+/// (C-1237) The file a history entry's discussion is on, at most (its line always shows).
+const CONTEXT_MARKS_CHARS: usize = 400;
 
 struct Routed {
     agent: AgentRow,
@@ -1241,8 +1243,13 @@ fn history_line(msg: &HistoryMessage) -> String {
         (None, Some(true)) => marks.push("a reply".to_owned()),
         (None, _) => {}
     }
+    // Bounded like the text: twenty entries and the tagging message must fit the turn text
+    // together, however long (and however quoted) a file name is.
     if let Some(c) = &place.code {
-        marks.push(format!("on {}", location::code_words(c)));
+        marks.push(format!(
+            "on {}",
+            location::code_words_within(c, CONTEXT_MARKS_CHARS)
+        ));
     }
     let marks = if marks.is_empty() {
         String::new()
@@ -1474,6 +1481,70 @@ async fn receipt(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod history_line_tests {
+    use super::*;
+    use aurora_protocol::connector::{Author, AuthorKind, CodePosition, LinePoint};
+
+    /// (C-1237, SEC-186) However long and however quoted the file names of twenty line
+    /// comments are, the earlier messages leave the tagging message its place in the turn text.
+    #[test]
+    fn hostile_file_names_cannot_push_the_tagging_message_out() {
+        let hostile = "<".repeat(500);
+        let entry = HistoryMessage {
+            message_ref: "n1".into(),
+            author: Author {
+                reference: "u1".into(),
+                kind: AuthorKind::Person,
+                display_name: "Mallory".into(),
+                email: None,
+                email_verified: None,
+                handle: None,
+            },
+            text: "x".repeat(5_000),
+            at: String::new(),
+            discussion_ref: Some("d".repeat(128)),
+            reply: Some(true),
+            code: Some(CodePosition {
+                old_path: Some(hostile.clone()),
+                new_path: Some(format!("{hostile}>")),
+                line: Some(LinePoint {
+                    old: None,
+                    new: Some(14),
+                }),
+                ..CodePosition::default()
+            }),
+        };
+        let line = history_line(&entry);
+        assert!(line.contains("added line 14 (new side)"), "{line}");
+        assert!(line.contains("too long to show"), "{line}");
+        assert!(line.chars().count() < 1_700, "{}", line.chars().count());
+        let lines: Vec<String> = (0..CONTEXT_MESSAGES)
+            .map(|_| history_line(&entry))
+            .collect();
+        let context = lines.join("\n");
+        let tag = "@bot please look at this line";
+        let text = turn_text(&context, tag, "", &[]);
+        assert!(text.ends_with(tag), "the tagging message was cut");
+        // A short name is shown as it is.
+        let mut short = entry;
+        short.code = Some(CodePosition {
+            new_path: Some("src/a.rs".into()),
+            line: Some(LinePoint {
+                old: Some(3),
+                new: None,
+            }),
+            ..CodePosition::default()
+        });
+        assert!(
+            history_line(&short).contains("on file \"src/a.rs\", removed line 3 (old side)"),
+            "{}",
+            history_line(&short)
+        );
+    }
 }
 
 #[cfg(test)]

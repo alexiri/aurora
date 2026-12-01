@@ -216,7 +216,7 @@ fn point_words(p: &LinePoint) -> String {
 
 /// `file "a.rs", added line 14 (new side)`: the file and line in a few words.
 pub(crate) fn code_words(c: &CodePosition) -> String {
-    let mut out = match (&c.old_path, &c.new_path) {
+    let file = match (&c.old_path, &c.new_path) {
         (Some(o), Some(n)) if o != n => {
             format!("file {} (before the change: {})", quoted(n), quoted(o))
         }
@@ -225,6 +225,26 @@ pub(crate) fn code_words(c: &CodePosition) -> String {
             quoted(n.as_deref().or(o.as_deref()).unwrap_or_default())
         ),
     };
+    file + &where_in_file(c)
+}
+
+/// [`code_words`] in at most about `max` characters: a file name that does not fit is left
+/// out (quoting can make a name six times longer), the line never is.
+pub(crate) fn code_words_within(c: &CodePosition, max: usize) -> String {
+    let full = code_words(c);
+    if full.chars().count() <= max {
+        full
+    } else {
+        format!(
+            "a file whose name is too long to show here{}",
+            where_in_file(c)
+        )
+    }
+}
+
+/// `, added line 14 (new side)`, `, the file as a whole`, or nothing.
+fn where_in_file(c: &CodePosition) -> String {
+    let mut out = String::new();
     match (&c.content, &c.first_line, &c.line) {
         (Some(PositionKind::File), _, _) => out.push_str(", the file as a whole"),
         (Some(PositionKind::Image), _, _) => out.push_str(", a spot on the image"),
