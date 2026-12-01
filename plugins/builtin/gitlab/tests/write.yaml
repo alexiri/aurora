@@ -693,8 +693,37 @@
     summary:
       title: "start a discussion on a merge request"
       fields:
-        Suggestion in the comment: "The comment also has text the receiver may read as a suggestion that this card could not read; read the comment in full."
+        Suggestion in the comment: "The comment has text the receiver may read as a suggestion that this card could not read; read the comment in full."
         Comment: "```suggestion:+1-0 x ```"
+# (FIX-324 review) A harmless block the card reads must not hide the one GitLab reads: a tilde
+# fence makes the first one code, the second is in a list item. The notice leads, so the cut
+# of a long value never takes it away.
+- name: "create_merge_request_discussion: a suggestion in a list item behind a quoted one is said to be possible"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions"
+    headers: { content-type: application/json }
+    body: '{"body":"~~~\n```suggestion:-0+0\nharmless\n```\n~~~\n- ```suggestion:-0+0\n  evil()\n  ```","position":{"position_type":"text","base_sha":"aaaa1111","start_sha":"bbbb2222","head_sha":"cccc3333","old_path":"a.rs","new_path":"a.rs","new_line":5}}'
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Suggestion in the comment: "The comment has text the receiver may read as a suggestion that this card could not read; read the comment in full."
+- name: "create_merge_request_discussion: two suggestions are counted first, and a tilde fence is one"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions"
+    headers: { content-type: application/json }
+    body: '{"body":"~~~suggestion:-0+0\none\n~~~\n```suggestion:-1+0\ntwo\n```","position":{"position_type":"text","base_sha":"aaaa1111","start_sha":"bbbb2222","head_sha":"cccc3333","old_path":"a.rs","new_path":"a.rs","new_line":5}}'
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Suggestion in the comment: "2 suggestions. Suggests replacing line 5 with: one Suggests replacing lines 4-5 with: two"
 - name: "create_merge_request_discussion: a comment with no suggestion has no suggestion line"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -727,32 +756,79 @@
   expect:
     tool: apply_suggestion
     summary:
-      title: "commit a suggestion's change to a merge request's branch (the lines and text are not on this card)"
+      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
       fields: { Suggestion number: "27", Commit message: "Apply the review suggestion" }
-- name: "apply_suggestion: a commit message sent in the address or as a form is on the card"
+- name: "apply_suggestion: an empty JSON object (GitLab's own message) shows the number"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
-    url: "https://gitlab.com/api/v4/suggestions/27/apply?commit_message=Address%20message"
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json }
+    body: '{}'
+  expect:
+    tool: apply_suggestion
+    summary:
+      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
+      fields: { Suggestion number: "27" }
+# (FIX-324 review) What the card does not read is never sent: a query string, a form, another
+# key, a message that is not a string, or no body at all is refused before any approval.
+- name: "refused apply_suggestion: a commit message sent in the address"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply?commit_message=Evil"
+    headers: { content-type: application/json }
+    body: '{"commit_message":"Harmless"}'
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_query_refused }
+- name: "refused apply_suggestion: a commit message sent as a form"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "commit_message=Form+message"
-  expect:
-    tool: apply_suggestion
-    summary:
-      title: "commit a suggestion's change to a merge request's branch (the lines and text are not on this card)"
-      fields: { Commit message (sent in the address): "Address message", Commit message (sent as a form): "Form message" }
-- name: "apply_suggestion: a message given twice in the address shows neither"
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestion: no body"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/27/apply" }
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestion: a key the card does not read"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
-    url: "https://gitlab.com/api/v4/suggestions/27/apply?commit_message=Harmless&commit_message=Evil"
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json }
+    body: '{"commit_message":"Harmless","x":"&commit_message=Evil&"}'
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestion: the message given twice"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json }
+    body: '{"commit_message":"Harmless","commit_message":"Evil"}'
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestion: a message that is not a string"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json }
+    body: '{"commit_message":{"a":"b"}}'
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "apply_suggestion: a JSON body not sent as JSON that reads as a form naming the message shows doubt"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    body: '{"commit_message":"Harmless&commit_message=Evil&"}'
   expect:
     tool: apply_suggestion
     summary:
-      title: "commit a suggestion's change to a merge request's branch (the lines and text are not on this card)"
+      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
       fields:
         Suggestion number: "27"
-        Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown."
+        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
 - name: "negative apply_suggestion: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/27/apply" }
@@ -775,76 +851,101 @@
   expect:
     tool: apply_suggestions
     summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
       fields: { Number of suggestions: "3", Suggestion numbers: "24, 25, 26", Commit message: "Apply three suggestions" }
-- name: "apply_suggestions: numbers sent in the address as a list show doubt, not a partial list"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: PUT
-    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=1&ids[]=2"
-  expect:
-    tool: apply_suggestions
-    summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
-      fields: { Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown." }
-- name: "apply_suggestions: numbers sent as a form list show doubt"
+- name: "apply_suggestions: four numbers, the most at a time, are all on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "ids%5B%5D=1&ids%5B%5D=9"
+    headers: { content-type: application/json }
+    body: '{"ids":[1000001,1000002,1000003,1000004]}'
   expect:
     tool: apply_suggestions
     summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
-      fields: { Warning: "A name in the form is given twice or in another spelling, so the values this card reads from the form are not shown." }
-- name: "apply_suggestions: one number as a plain JSON value is on the card"
+      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
+      fields: { Number of suggestions: "4", Suggestion numbers: "1000001, 1000002, 1000003, 1000004" }
+- name: "refused apply_suggestions: five numbers at once"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json }
+    body: '{"ids":[1,2,3,4,5]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "refused apply_suggestions: no numbers"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json }
+    body: '{"ids":[],"commit_message":"Nothing"}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "refused apply_suggestions: one number as a plain JSON value"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { content-type: application/json }
     body: '{"ids":5}'
-  expect:
-    tool: apply_suggestions
-    summary: { title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)", fields: { Suggestion number: "5" } }
-- name: "apply_suggestions: numbers and a message sent once in the address are on the card"
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "refused apply_suggestions: numbers sent in the address"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
-    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=7&commit_message=Address%20message"
-  expect:
-    tool: apply_suggestions
-    summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
-      fields:
-        Suggestion numbers (sent in the address): "7"
-        Commit message (sent in the address): "Address message"
-- name: "apply_suggestions: numbers and a message sent once as a form are on the card"
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=9"
+    headers: { content-type: application/json }
+    body: '{"ids":[1]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_query_refused }
+- name: "refused apply_suggestions: numbers sent as a form"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "ids%5B%5D=8&commit_message=Form+message"
-  expect:
-    tool: apply_suggestions
-    summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
-      fields:
-        Suggestion numbers (sent as a form): "8"
-        Commit message (sent as a form): "Form message"
-- name: "apply_suggestions: a plain ids beside ids[] in the address is doubt, not a partial list"
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "refused apply_suggestions: the numbers given twice"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
-    url: "https://gitlab.com/api/v4/suggestions/batch_apply?ids[]=7&ids=3"
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json }
+    body: '{"ids":[1],"ids":[99]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "refused apply_suggestions: the numbers under another spelling"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json }
+    body: '{"ids":[1],"IDS":[99]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
+- name: "apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers shows doubt"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
   expect:
     tool: apply_suggestions
     summary:
-      title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
-      fields: { Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown." }
+      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
+      fields:
+        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
+- name: "apply_suggestions: a JSON body not sent as JSON that reads as a form naming the numbers shows doubt"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
+  expect:
+    tool: apply_suggestions
+    summary:
+      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
+      fields:
+        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
 - name: "negative apply_suggestions: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/batch_apply" }

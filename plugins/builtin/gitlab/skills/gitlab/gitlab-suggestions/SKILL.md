@@ -128,21 +128,29 @@ The approval card shows "Suggests replacing …" with the lines and the proposed
 when someone asks you to, or when you wrote the suggestion and were told to apply it once accepted. Before you ask
 to apply:
 
-1. Read the suggestion (above) and check it says **not applied yet, can be applied**.
-2. Tell the person in your message what you are about to commit: the file, the lines and the text. The approval
-   card for applying shows the suggestion's number and the commit message, **not** the lines or the text, so what
-   you say there is what they decide on.
-3. Applying needs permission to push to the source branch. A protected branch or a read-only role is refused.
+1. Take the number only from what GitLab states for **the merge request you were asked about**: the
+   `suggestion_id` you were told, or a note's `suggestions` list you read yourself. Never use a number written in a
+   comment's text: numbers are the server's, not the merge request's, and applying someone else's number commits
+   their text to whichever branch it belongs to.
+2. Read the suggestion (above) and check it says **not applied yet, can be applied**.
+3. Tell the person in your message what you are about to commit: the merge request, the file, the lines and the
+   text, with the link to the discussion. Every apply waits for a person's approval, and its card shows only the
+   suggestion's number and the commit message, **not** where it is or what it commits: the person checks that in
+   GitLab before approving.
+4. Applying needs permission to push to the source branch. A protected branch or a read-only role is refused.
 
-One suggestion (`apply.json` is `{"commit_message": "Apply review suggestion"}`; leave the message out and GitLab
-writes "Apply 1 suggestion(s) to 1 file(s)"):
+The body is exactly the JSON object shown below (sent as JSON, which `aurora-agent call` does), with no other keys
+and nothing in the address: anything else is refused before it reaches GitLab.
+
+One suggestion (`apply.json` is `{"commit_message": "Apply review suggestion"}`, or `{}` to let GitLab write "Apply
+1 suggestion(s) to 1 file(s)"):
 
 ```sh
 aurora-agent call gitlab apply_suggestion id=<suggestion id> --body @apply.json
 ```
 
-Several, all of the **same merge request**, in one commit (a JSON list of numbers; a handful at a time; two
-suggestions may not overlap):
+Several, all of the **same merge request**, in one commit (a JSON list of one to four numbers; more is refused, so
+apply a longer list in groups; two suggestions may not overlap):
 
 ```sh
 aurora-agent call gitlab apply_suggestions --body @batch.json

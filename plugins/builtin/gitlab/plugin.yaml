@@ -148,8 +148,37 @@ apps:
           - { id: create_merge_request_discussion, description: "Starts a discussion on a merge request: on a line or lines of the diff, on a file, or general.", name: Start a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions", methods: [POST] }
           - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
           - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
-          - { id: apply_suggestion, description: "Applies one code suggestion: commits it to the source branch of its merge request.", name: Apply a code suggestion, host: "{instance}", path: "/api/v4/suggestions/*/apply", methods: [PUT] }
-          - { id: apply_suggestions, description: "Applies several code suggestions of one merge request in one commit to its source branch.", name: Apply code suggestions in one commit, host: "{instance}", path: "/api/v4/suggestions/batch_apply", methods: [PUT] }
+          # Applying commits text someone else wrote, held by GitLab under a number the request
+          # names, and the card cannot show that text: these two always ask first unless a rule
+          # names them (the Act level and broad allows do not), take no query string, and send
+          # only the JSON body their card reads (at most four numbers at a time).
+          - id: apply_suggestion
+            description: "Applies one code suggestion: commits it to the source branch of its merge request."
+            name: Apply a code suggestion
+            host: "{instance}"
+            path: "/api/v4/suggestions/*/apply"
+            methods: [PUT]
+            approval: ask
+            refuse_query: true
+            body_check:
+              allow_keys: [commit_message]
+              kinds: { commit_message: [string] }
+          - id: apply_suggestions
+            description: "Applies up to four code suggestions of one merge request in one commit to its source branch."
+            name: Apply code suggestions in one commit
+            host: "{instance}"
+            path: "/api/v4/suggestions/batch_apply"
+            methods: [PUT]
+            approval: ask
+            refuse_query: true
+            body_check:
+              allow_keys: [ids, commit_message]
+              kinds: { commit_message: [string] }
+              one_of:
+                - { exact_len: { ids: 1 } }
+                - { exact_len: { ids: 2 } }
+                - { exact_len: { ids: 3 } }
+                - { exact_len: { ids: 4 } }
           - { id: create_commit_comment, description: "Comments on a commit, optionally on a line of its diff.", name: Comment on a commit, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/comments", methods: [POST] }
           - { id: create_pipeline, description: "Starts a pipeline.", name: Run a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipeline", methods: [POST] }
           - { id: retry_pipeline, description: "Runs the failed jobs of a pipeline again.", name: Retry a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST] }
@@ -278,27 +307,23 @@ apps:
           - { label: Comment (sent in the address), source: query, name: body }
           - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
       # Applying commits the change GitLab holds for the suggestion to the source branch of its
-      # merge request, as this account. The request names only the suggestion's number (and the
-      # commit message), so the card cannot show the lines or the text that will be committed:
-      # it says so in its title and the person reads them in the agent's message first.
+      # merge request, as this account. The request names only the suggestion's number (global
+      # to the server) and the commit message, so the card cannot show which merge request,
+      # file, lines or text will be committed: its title says so, and the person checks them in
+      # the merge request (the agent's message says them, but it is not the card). The tools
+      # refuse a query string and any body but this JSON (`body_check`), so the card reads all
+      # that is sent.
       apply_suggestion:
-        title: "commit a suggestion's change to a merge request's branch (the lines and text are not on this card)"
+        title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
         fields:
           - { label: Suggestion number, source: path, segment: 4 }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
-          - { label: Commit message (sent in the address), source: query, name: commit_message }
-          - { label: Commit message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       apply_suggestions:
-        title: "commit several suggestions' changes to a merge request's branch (the lines and text are not on this card)"
+        title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
         fields:
           - { label: Number of suggestions, source: body, steps: [ { json_count: /ids } ] }
           - { label: Suggestion numbers, source: body, steps: [ { json: /ids/* } ] }
-          - { label: Suggestion number, source: body, steps: [ { json: /ids } ] }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
-          - { label: Suggestion numbers (sent in the address), source: query, name: "ids[]" }
-          - { label: Commit message (sent in the address), source: query, name: commit_message }
-          - { label: Suggestion numbers (sent as a form), source: body, steps: [ { form: "ids[]" } ] }
-          - { label: Commit message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       create_commit_comment:
         title: comment on a commit
         fields:

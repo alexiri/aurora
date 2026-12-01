@@ -577,6 +577,62 @@ fn caldav_scheduling_messages_and_webhook_sends_default_to_ask() {
     }
 }
 
+/// (FIX-324 review, SEC-187) GitLab asks first for exactly the two tools that commit a code
+/// suggestion (text someone else wrote, which their card cannot show), whatever the level: and
+/// they send only the JSON body their card reads, never a query string, at most four numbers.
+#[test]
+fn gitlab_asks_first_for_applying_suggestions_and_sends_only_what_the_card_reads() {
+    use aurora_registry::manifest::ToolDefaultApproval::Ask;
+    let y = std::fs::read_to_string(format!(
+        "{}/../../plugins/builtin/gitlab/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let m = Manifest::parse(&y, RUNNING).unwrap();
+    assert!(validate::manifest(&m).is_empty());
+    let tools = m.apps[0].tools.as_ref().unwrap();
+    let all: Vec<_> = tools
+        .read
+        .iter()
+        .chain(tools.write.iter())
+        .flat_map(|g| g.items.iter())
+        .collect();
+    let asked: Vec<&str> = all
+        .iter()
+        .filter(|i| i.approval == Some(Ask))
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(asked, ["apply_suggestion", "apply_suggestions"]);
+    for id in asked {
+        let t = all.iter().find(|i| i.id == id).unwrap();
+        assert!(t.refuse_query, "{id}");
+        let bc = t.body_check.as_ref().unwrap();
+        assert!(
+            bc.violation(br#"{"commit_message":"m"}"#, false).is_none()
+                == (id == "apply_suggestion"),
+            "{id}"
+        );
+        for bad in [
+            &b"commit_message=m"[..],
+            b"",
+            br#"{"commit_message":"m","x":1}"#,
+            br#"{"commit_message":1}"#,
+        ] {
+            assert!(bc.violation(bad, false).is_some(), "{id}: {bad:?}");
+        }
+        if id == "apply_suggestions" {
+            assert!(bc.violation(br#"{"ids":[1,2,3,4]}"#, false).is_none());
+            for bad in [
+                &br#"{"ids":[1,2,3,4,5]}"#[..],
+                br#"{"ids":[]}"#,
+                br#"{"ids":5}"#,
+            ] {
+                assert!(bc.violation(bad, false).is_some(), "{bad:?}");
+            }
+        }
+    }
+}
+
 /// (FIX-184, D-400) `google-workspace` and `microsoft-365` lint clean and ask first for exactly the
 /// write tools that send mail or invitations to other people, and for no read tool.
 #[test]

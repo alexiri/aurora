@@ -283,13 +283,13 @@
       "id": "apply_suggestions",
       "method": "PUT",
       "path": "/api/v4/suggestions/batch_apply",
-      "summary": "Apply several code suggestions of one merge request in one commit to its source branch, as you (a write; only when asked; see the gitlab-suggestions skill)",
+      "summary": "Apply up to four code suggestions of one merge request in one commit to its source branch, as you (a write; only when asked; see the gitlab-suggestions skill)",
       "tags": ["merge_requests"],
       "params": [],
       "body": {
         "content_type": "application/json",
         "fields": [
-          { "name": "ids", "required": true, "type": "array", "description": "The suggestions' numbers, as a JSON list of integers" },
+          { "name": "ids", "required": true, "type": "array", "description": "The suggestions' numbers, as a JSON list of one to four integers" },
           { "name": "commit_message", "required": false, "type": "string", "description": "The commit message; GitLab writes one when it is left out" }
         ]
       },
