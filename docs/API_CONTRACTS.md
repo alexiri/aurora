@@ -4320,8 +4320,11 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   - **`Presence`** gains `origin: "created"|"pasted"|null` and `account_kind: "bot"|"service_account"|null`. **Both
     are `null` in the D-538 summary** (an administrator without own access), and so is the `handle` of a
     `service_account` there, in C-1229, C-1230 and C-1231 alike (the last two carry neither field).
-  - **Server-wide scope.** A platform's account ids can be server-wide while a tenant is one team, so every account
-    check below is over **all integrations of the same connector**.
+  - **Account scope.** Every account check below is over the integration's **account scope**: the integration
+    alone, unless its connector's approved manifest has the capability `account_scope: "host"` (`13 §4.5`; only
+    Mattermost's does), where it is every integration of the same connector whose `tenant_ref` has the same part
+    before the first `/` (a platform's account ids can be server-wide while a tenant is one team). Dropping the
+    capability needs approval.
   - **Attach** (`POST /v1/agents/{agent}/presences`, `mode: "dedicated"`; `can_own`): `fields?` and
     `service_account?: bool`. With `fields`: checked, `origin: pasted`. Without: provisioning, `origin: created`;
     where it can't, 422 `provision_unavailable`.
@@ -4329,10 +4332,11 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
     `account_too_powerful` (any role outside `system_user`, `system_guest`, `system_post_all`,
     `system_post_all_public`, `system_user_access_token`, custom roles included, or none at all); 422
     `account_not_in_team` ("Add the account to <team> first."); 422 `linked_person_account` (anyone linked it on any
-    integration of the connector; or it is not a bot and its username is, under the integration's SSO-username
-    opt-in, exactly one active served member's at its sign-in service: the C-1183 auto-link's predicate, so nothing
-    is asked while the opt-in is off); 422 `attestation_required` (not a bot and no `service_account: true`); 409
-    `bot_in_use` (any integration's shared bot, or any other dedicated presence's account, on the connector; "This
+    integration in the account scope; or it is not a bot and its username is, under the SSO-username opt-in of any
+    integration in the scope, exactly one active member's, among those that integration serves, at its sign-in
+    service: the C-1183 auto-link's predicate, so an integration with the opt-in off asks nothing); 422
+    `attestation_required` (not a bot and no `service_account: true`); 409
+    `bot_in_use` (any shared bot, or any other dedicated presence's account, in the account scope; "This
     account already answers for another agent."); 422 `credentials_invalid`; 502 `connector_error` (a result without
     `presence_identity`).
   - **Replace token:** `PUT /v1/presences/{id}/credentials` `{ fields, service_account? }` → 200 `Presence`. `can_own`; 422
@@ -4343,19 +4347,19 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   - **Re-attach** of a pasted presence takes `fields` and `service_account?` under the same rules (same account); it
     never provisions. A created one takes none where `fields_optional`, and needs `presence_provision` (422
     `provision_unavailable`).
-  - **Linking:** while an account backs a dedicated presence, or is a shared bot, on any integration of the
-    connector, the sign-in link's confirm and
+  - **Linking:** while an account backs a dedicated presence, or is a shared bot, on any integration in the
+    account scope, the sign-in link's confirm and
     `POST …/user-links` answer 422 `account_belongs_to_agent`, and neither auto-link (verified e-mail, SSO username)
     links it. Giving the account to an agent and linking it take the same per-account transaction lock.
   - **The reverse:** saving an integration (create, a `PATCH` that re-validates, promote), organization's or
-    instance's, is refused when its `shared_bot.platform_user_ref` backs a dedicated presence on any integration of
-    the connector (422 `account_belongs_to_agent`, "This account already answers for an agent.") or is anyone's
+    instance's, is refused when its `shared_bot.platform_user_ref` backs a dedicated presence on any integration in
+    its account scope (a create: by the validated `tenant_ref`) (422 `account_belongs_to_agent`, "This account already answers for an agent.") or is anyone's
     linked account there (422 `linked_person_account`, "This account is linked to a person."), under the same lock.
     Neither names anyone. A refused create leaves no integration; a refused change or promote changes nothing. Two
     integrations may still share one shared bot.
   - **Connector contract:** `credentials.validate` for pasted fields names the `presence_id`; its stored op never
     holds the fields (a sealed copy, opened into `credentials` at claim, as C-1185's token); `config` carries
-    `_shared_bot_refs` (the shared bots of all the connector's integrations). The config feed's `Presence` gains
+    `_shared_bot_refs` (the shared bots in the account scope). The config feed's `Presence` gains
     `origin: "pasted"` (absent otherwise); `presence.removed` gains the reasons `account_too_powerful` and
     `account_not_in_team`, which put the presence in `needs_attention` with that reason (its credentials are no
     longer served); `space.info` gains `presence_id?` in its payload, the dedicated presence whose own post the

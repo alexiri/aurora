@@ -354,3 +354,47 @@ the without-marker assertion in the connector test, and the web summary test.
 - fmt, clippy (the eight touched crates, `-D warnings`), `cargo check --workspace --all-targets`, typecheck, lint
   (0 errors; none of the warnings in changed files), guards, `extract-schema --check`.
 - Still not tried against a real Mattermost.
+
+## Review follow-up 2
+
+**This replaces, in the section above,** "A, server-wide scope" and the first part of "Noticed, not changed" (the
+reverse check now exists). Test prefixes as above.
+
+- **Reverse check.** Create, a `PATCH` that re-validates and promote refuse a shared bot that backs an agent's
+  dedicated presence (422 `account_belongs_to_agent`, "This account already answers for an agent.") or is anyone's
+  linked account (422 `linked_person_account`, "This account is linked to a person."), under the per-account lock.
+  Nobody is named; a refused create leaves nothing, a refused change or promote changes nothing. A create is judged on
+  the validated `tenant_ref`. Tests: `api: a_new_integration_cannot_take_a_taken_account_as_its_shared_bot`,
+  `new_credentials_cannot_make_a_taken_account_the_shared_bot`,
+  `a_connection_whose_shared_bot_is_taken_is_not_promoted`.
+- **No use before the first re-check** (Mattermost). Until a pasted presence's check has passed once (connector
+  start, newer credentials, each socket open) its token is used for nothing else: no socket events, no operations, no
+  own read, no catch-up. An operation that needs it checks first; refused marks the presence as in E; unanswered is
+  `unavailable` (`space.info` goes on with the shared bot's token alone, as its `credential_dead` would disable the
+  integration). This closes the item "Left as is" under E. Test:
+  `mm: an_unchecked_pasted_accounts_token_is_used_for_nothing`.
+- **A-scope.** Every account question (in use, shared bot, linked person, the guard on all four link paths, the
+  reverse check, H, `_shared_bot_refs`) is asked over the same connector **and account scope**: the integration alone,
+  as on master, unless the approved manifest has `account_scope: "host"`, which makes it the connector's integrations
+  whose `tenant_ref` has the same part before the first `/`. Only Mattermost declares it, always (also with an
+  explicit capability list). One addition beyond the request, stricter only: a manifest that **drops** it waits for
+  approval, since otherwise the checks would shrink unseen. On upgrade it takes effect when the new manifest is
+  approved (that approval is already asked for the new capabilities). Documented in `13 §4.5`/`§5.7`, `20`, `17`,
+  C-1233. Tests: the cross-team ones now run host-scoped on two teams of one host;
+  `api: the_same_id_outside_the_account_scope_is_somebody_else` (another host; no capability, with different and with
+  equal host text: linking, pasting and a shared bot all allowed);
+  `domains::connectors::manifest` `what_widens_a_connectors_reach_waits_for_approval`; the Mattermost manifest test.
+- **H-scope.** H asks every integration in the account scope that links by sign-in username, each among the members
+  it serves. Test: `api: a_username_known_to_another_team_of_the_server_is_a_persons` (opt-in on the other team only:
+  refused; another host: allowed).
+- **Accepted, noted.** H applies only where SSO-username linking is configured on a connection in the scope (`20`).
+
+**Known limits** (accepted by the coordinator):
+- The rendering of a post sent as a person (D) names a channel by the shared bot's membership, not the person's
+  (as before this change; master showed more).
+- The core's cached member count, kept per integration and space, can be learned through a presence's own
+  `space.info` and then answer later open-or-closed questions about that space. A count is shown for public channels,
+  and otherwise only in "my spaces" to a person just verified as a member.
+- "One agent per account" also refuses the same agent using one service account on two teams of one server.
+- No test drives the periodic re-check tick (it needs a WebSocket server), and nothing was tried against a real
+  Mattermost.

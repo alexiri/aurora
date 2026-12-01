@@ -44,6 +44,7 @@ use aurora_core::{ApiError, sanitize};
 use serde_json::Value;
 
 use crate::domains::connectors::ops::CorrelatedError;
+use aurora_db::repo::channel_presences::AccountScope;
 
 pub use dto::*;
 pub use links::queue_handle_lookup;
@@ -166,6 +167,37 @@ pub(crate) fn capability_enabled(manifest: Option<&Value>, config: &Value, name:
 }
 
 const PROVISION_IN_MANIFEST: &str = "/capabilities/presence_provision";
+
+/// (SEC-185) The scope every question "whose account is this?" is asked over, for an
+/// integration on `tenant_ref` (its stored one unless it is being validated): the integration
+/// alone, unless its connector's **approved** manifest says `account_scope: "host"`, which
+/// makes it every integration of the connector on the same host (the part of `tenant_ref`
+/// before the first `/`). Never read from the connector's name.
+pub(crate) async fn account_scope(
+    conn: &mut sqlx::PgConnection,
+    integration: uuid::Uuid,
+    tenant_ref: Option<&str>,
+) -> Result<AccountScope, aurora_db::DbError> {
+    let integ = aurora_db::repo::channel_integrations::get(&mut *conn, integration)
+        .await?
+        .ok_or(aurora_db::DbError::NotFound)?;
+    let connector = aurora_db::repo::connectors::get(&mut *conn, &integ.connector_id).await?;
+    let host_wide = connector
+        .as_ref()
+        .and_then(crate::domains::connectors::effective_manifest_ref)
+        .and_then(|m| m.pointer("/capabilities/account_scope"))
+        .and_then(Value::as_str)
+        == Some("host");
+    let host = host_wide.then(|| {
+        let tenant = tenant_ref.unwrap_or(&integ.tenant_ref);
+        tenant.split('/').next().unwrap_or(tenant).to_owned()
+    });
+    Ok(AccountScope {
+        integration,
+        connector_id: integ.connector_id,
+        host,
+    })
+}
 
 /// (C-1233) Whether the connector can create an account of an agent's own for this integration.
 /// A manifest without `presence_provision` means what `presence_dedicated` says.

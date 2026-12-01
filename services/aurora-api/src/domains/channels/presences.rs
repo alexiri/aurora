@@ -852,8 +852,12 @@ async fn check_pasted(
         .seal(&ctx, Secret::from(credentials.to_vec()))
         .await
         .map_err(crate::domains::secrets::service::secret_err)?;
-    // Every shared bot of the platform, for the connector to refuse as well.
-    let shared = repo::shared_bot_refs(&s.pool, p.integ.id).await?;
+    // Every shared bot in the account scope, for the connector to refuse as well.
+    let shared = {
+        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+        let scope = super::account_scope(&mut conn, p.integ.id, None).await?;
+        repo::shared_bot_refs(&mut *conn, &scope).await?
+    };
     let mut config = p.integ.config.clone();
     if let Some(config) = config.as_object_mut() {
         config.insert("_shared_bot_refs".to_owned(), json!(shared));
@@ -926,11 +930,9 @@ async fn validate_manual(
     }
     // (D-542) A regular account whose username is, at the platform's sign-in service, one
     // member's own is that person's, whatever anybody says of it.
-    if account.is_bot != Some(true)
-        && sso_member(s, p.integ.id, &p.integ.config, Some(&account.handle))
-            .await?
-            .is_some()
-    {
+    // Asked of every integration in the account scope (each only where it links by SSO
+    // username): the account is the same one on all of them.
+    if account.is_bot != Some(true) && is_a_members(s, p.integ.id, &account.handle).await? {
         return Err(linked_person_account());
     }
     let ctx = presence_seal_ctx(p.presence, p.agent_org);
@@ -952,6 +954,20 @@ async fn validate_manual(
             Err(e)
         }
     }
+}
+
+async fn is_a_members(s: &AppState, integration: Uuid, handle: &str) -> Result<bool, ApiError> {
+    let configs = {
+        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+        let scope = super::account_scope(&mut conn, integration, None).await?;
+        repo::scope_configs(&mut *conn, &scope).await?
+    };
+    for (id, config) in configs {
+        if sso_member(s, id, &config, Some(handle)).await?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn linked_person_account() -> ApiError {
@@ -984,10 +1000,11 @@ async fn activate_pasted(
             })
         })
         .ok_or_else(|| ApiError::not_found("Presence not found."))?;
-    if repo::account_in_use(&mut *tx, p.integ.id, reference, Some(p.presence)).await? {
+    let scope = super::account_scope(&mut tx, p.integ.id, None).await?;
+    if repo::account_in_use(&mut *tx, &scope, reference, Some(p.presence)).await? {
         return Err(account_in_use());
     }
-    if repo::account_is_linked(&mut *tx, p.integ.id, reference).await? {
+    if repo::account_is_linked(&mut *tx, &scope, reference).await? {
         return Err(linked_person_account());
     }
     let kind = account_kind(account, p.attested)?;

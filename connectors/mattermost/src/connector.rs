@@ -239,7 +239,8 @@ impl MattermostConnector {
             "native_status",
             "user_tokens",
         ];
-        all.iter()
+        let mut caps: BTreeMap<String, Value> = all
+            .iter()
             .map(|n| {
                 let on = self.declared.contains(*n);
                 let v = if *n == "files" && on {
@@ -249,7 +250,11 @@ impl MattermostConnector {
                 };
                 ((*n).to_owned(), v)
             })
-            .collect()
+            .collect();
+        // A server's user ids are the same in every team (`tenant_ref` is `host/team_id`). A
+        // fact of the platform, so it is not one of the switchable capabilities.
+        caps.insert("account_scope".to_owned(), json!("host"));
+        caps
     }
 
     /// Self-contained `presence.deprovision` (RFE-024).
@@ -1385,6 +1390,7 @@ mod tests {
         assert_eq!(m["capabilities"]["presence_dedicated"], true);
         assert_eq!(m["capabilities"]["presence_provision"], true);
         assert_eq!(m["capabilities"]["legacy_dedicated_narrowing"], true);
+        assert_eq!(m["capabilities"]["account_scope"], "host");
         let dedicated = &m["presence_setup"]["dedicated"];
         assert_eq!(dedicated["fields_optional"], true);
         assert_eq!(dedicated["fields"][0]["name"], "bot_token");

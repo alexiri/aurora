@@ -435,14 +435,31 @@ async fn link_row(w: &W, integ: Uuid, user: Uuid, account: &str) {
     .unwrap();
 }
 
+// Two teams of one server, and a team of another.
+const ONE: &str = "host-a/T1";
+const TWO: &str = "host-a/T2";
+const FAR: &str = "host-b/T3";
+
+/// The `fake` connector's approved manifest now says that a server's account ids are the same in
+/// all its teams (`tenant_ref` is `host/team`).
+async fn host_scoped(w: &W) {
+    sqlx::query(
+        "UPDATE connectors SET manifest =
+             jsonb_set(manifest, '{capabilities,account_scope}', '\"host\"') WHERE id='fake'",
+    )
+    .execute(w.h.pool())
+    .await
+    .unwrap();
+}
+
 /// (D-542) A person's own linked account is never an agent's, whatever the owner says: linked by
-/// anyone on any connection of the connector (one server has one connection per team, and its
-/// account ids are the server's).
+/// anyone on any connection in the account scope.
 #[tokio::test]
 async fn a_linked_persons_account_is_refused_and_names_nobody() {
     let w = W::pasting().await;
-    let integ = w.integration(&w.fake, "T1").await;
-    let elsewhere = w.integration(&w.fake, "T2").await;
+    host_scoped(&w).await;
+    let integ = w.integration(&w.fake, ONE).await;
+    let elsewhere = w.integration(&w.fake, TWO).await;
     let agent = w.agent("a1").await;
     link_row(&w, integ, w.users.wsmember, "U-MEMBER").await;
     link_row(&w, elsewhere, w.users.owner, "U-OWNER").await;
@@ -453,7 +470,7 @@ async fn a_linked_persons_account_is_refused_and_names_nobody() {
             agent,
             integ,
             json!({"service_account": true}),
-            identity("T1", account, is_bot),
+            identity(ONE, account, is_bot),
         )
         .await;
         assert_eq!((s, code(&v)), (422, "linked_person_account"), "{v}");
@@ -472,7 +489,7 @@ async fn a_linked_persons_account_is_refused_and_names_nobody() {
         agent,
         integ,
         json!({"service_account": true}),
-        identity("T1", "U-FAR", false),
+        identity(ONE, "U-FAR", false),
     )
     .await;
     assert_eq!((s, code(&v)), (422, "linked_person_account"), "{v}");
@@ -482,8 +499,9 @@ async fn a_linked_persons_account_is_refused_and_names_nobody() {
 /// Two teams of one server: two connections of the connector, the second with a shared bot of
 /// its own (`B2`).
 async fn two_teams(w: &W) -> (Uuid, Uuid) {
-    let one = w.integration(&w.fake, "T1").await;
-    let two = w.integration(&w.fake, "T2").await;
+    host_scoped(w).await;
+    let one = w.integration(&w.fake, ONE).await;
+    let two = w.integration(&w.fake, TWO).await;
     sqlx::query(
         "UPDATE channel_integrations
             SET shared_bot = jsonb_set(shared_bot, '{platform_user_ref}', '\"B2\"') WHERE id=$1",
@@ -510,7 +528,7 @@ async fn an_account_in_use_on_another_teams_connection_is_refused() {
         first,
         one,
         service.clone(),
-        identity("T1", "U-SVC", false),
+        identity(ONE, "U-SVC", false),
     )
     .await;
     assert_eq!(s, 201, "{v}");
@@ -521,12 +539,12 @@ async fn an_account_in_use_on_another_teams_connection_is_refused() {
         second,
         two,
         service,
-        identity("T2", "U-SVC", false),
+        identity(TWO, "U-SVC", false),
     )
     .await;
     assert_eq!((s, code(&v)), (409, "bot_in_use"), "{v}");
     assert_eq!(message(&v), IN_USE);
-    let (s, v) = paste(&w, second, one, identity("T1", "B2", true)).await;
+    let (s, v) = paste(&w, second, one, identity(ONE, "B2", true)).await;
     assert_eq!((s, code(&v)), (409, "bot_in_use"), "{v}");
     assert_eq!(rows(&w).await, 1);
 }
@@ -538,7 +556,7 @@ async fn an_agents_account_cannot_be_linked_on_another_teams_connection() {
     let w = W::pasting().await;
     let (one, two) = two_teams(&w).await;
     let agent = w.agent("a1").await;
-    pasted(&w, agent, one, "T1", "BOT-1").await;
+    pasted(&w, agent, one, ONE, "BOT-1").await;
     for (integ, account) in [(two, "BOT-1"), (one, "B2")] {
         let (s, v) = w
             .call(
@@ -563,12 +581,82 @@ async fn an_agents_account_cannot_be_linked_on_another_teams_connection() {
     assert_eq!(w.count("SELECT count(*) FROM user_links").await, 0);
 }
 
-/// (D-542) A regular account whose username is one member's own at the connection's sign-in
-/// service is that person's, whatever anybody says; a bot's name says nothing of the kind.
+/// An account id means something only within its account scope. With `account_scope: "host"`
+/// another server's account of the same id is somebody else; without the capability (ids that
+/// are numbers or short names, one server per connection) so is another connection's.
 #[tokio::test]
-async fn a_regular_account_named_like_a_members_sign_in_username_is_a_persons() {
+async fn the_same_id_outside_the_account_scope_is_somebody_else() {
+    for (hosted, first, other, third) in [
+        (true, ONE, FAR, "host-c/T4"),
+        (false, "server-a", "server-b", "server-c"),
+        // The same host in the text, and no capability to say it means anything.
+        (false, ONE, TWO, "host-a/T4"),
+    ] {
+        let w = W::pasting().await;
+        if hosted {
+            host_scoped(&w).await;
+        }
+        let here = w.integration(&w.fake, first).await;
+        let there = w.integration(&w.fake, other).await;
+        let a1 = w.agent("a1").await;
+        pasted(&w, a1, here, first, "1234").await;
+        // A person who is `1234` there links their account.
+        let (s, v) = w
+            .call(
+                &w.owner,
+                Method::POST,
+                &format!("/v1/channel-integrations/{there}/user-links"),
+                Some(json!({"platform_user_ref": "1234", "user_id": w.users.wsmember})),
+            )
+            .await;
+        assert_eq!(s, 201, "{first} {other}: {v}");
+        // (The link queued a lookup of the account's name.)
+        w.serve(&w.fake, 1, |_| refusal("not_found")).await;
+        // Their link says nothing of `1234` here, and an agent there may be `5678` while
+        // somebody is `5678` here.
+        link_row(&w, here, w.users.owner, "5678").await;
+        let a2 = w.agent("a2").await;
+        pasted(&w, a2, there, other, "5678").await;
+        // Nor does either stop a third connection naming it as its shared bot.
+        let body = w.create_body(&w.fake);
+        let (s, v) = validating(
+            &w,
+            &w.owner,
+            Method::POST,
+            &format!("/v1/orgs/{}/channel-integrations", w.org),
+            body,
+            validated(third, "1234"),
+        )
+        .await;
+        assert_eq!(s, 201, "{first} {third}: {v}");
+    }
+}
+
+/// (D-542) The username check is asked of every connection in the account scope that links by
+/// sign-in username, not only of the one the token is pasted on.
+#[tokio::test]
+async fn a_username_known_to_another_team_of_the_server_is_a_persons() {
     let w = W::pasting().await;
-    let integ = w.integration(&w.fake, "T1").await;
+    let (one, two) = two_teams(&w).await;
+    let far = w.integration(&w.fake, FAR).await;
+    links_by_username(&w, two).await;
+    member_jdoe(&w).await;
+    let named = |tenant: &str| {
+        json!({"outcome": "ok", "data": {"tenant_ref": tenant, "presence_identity": {
+            "platform_user_ref": "U-J", "handle": "jdoe", "is_bot": false}}})
+    };
+    let agent = w.agent("a1").await;
+    let service = json!({"service_account": true});
+    let (s, v) = paste_as(&w, &w.owner, agent, one, service.clone(), named(ONE)).await;
+    assert_eq!((s, code(&v)), (422, "linked_person_account"), "{v}");
+    names_nobody(&w, &v);
+    assert_eq!(rows(&w).await, 0);
+    // Another server's sign-in service says nothing of this one's account.
+    let (s, v) = paste_as(&w, &w.owner, agent, far, service, named(FAR)).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+async fn links_by_username(w: &W, integ: Uuid) {
     sqlx::query(
         "UPDATE channel_integrations SET config = config ||
              '{\"sso_username_autolink\": true, \"identity_provider\": \"dev\"}' WHERE id=$1",
@@ -577,6 +665,10 @@ async fn a_regular_account_named_like_a_members_sign_in_username_is_a_persons() 
     .execute(w.h.pool())
     .await
     .unwrap();
+}
+
+/// `wsmember` is `jdoe` at the sign-in service.
+async fn member_jdoe(w: &W) {
     sqlx::query(
         "INSERT INTO user_identities (id, user_id, provider_id, subject, email_at_link, username)
          VALUES ($1,$2,'dev','s-jdoe','wsm@x.io','jdoe')",
@@ -586,6 +678,16 @@ async fn a_regular_account_named_like_a_members_sign_in_username_is_a_persons() 
     .execute(w.h.pool())
     .await
     .unwrap();
+}
+
+/// (D-542) A regular account whose username is one member's own at the connection's sign-in
+/// service is that person's, whatever anybody says; a bot's name says nothing of the kind.
+#[tokio::test]
+async fn a_regular_account_named_like_a_members_sign_in_username_is_a_persons() {
+    let w = W::pasting().await;
+    let integ = w.integration(&w.fake, "T1").await;
+    links_by_username(&w, integ).await;
+    member_jdoe(&w).await;
     let named = |handle: &str, is_bot: bool| {
         json!({"outcome": "ok", "data": {"tenant_ref": "T1", "presence_identity": {
             "platform_user_ref": "U-J", "handle": handle, "is_bot": is_bot}}})
@@ -1222,9 +1324,10 @@ async fn validating(
 /// An agent's pasted account `BOT-1` and a person's linked account `U-LINKED`, on one team's
 /// connection.
 async fn taken_accounts(w: &W) {
-    let one = w.integration(&w.fake, "T1").await;
+    host_scoped(w).await;
+    let one = w.integration(&w.fake, ONE).await;
     let agent = w.agent("alphabot").await;
-    pasted(w, agent, one, "T1", "BOT-1").await;
+    pasted(w, agent, one, ONE, "BOT-1").await;
     link_row(w, one, w.users.wsmember, "U-LINKED").await;
 }
 
@@ -1264,7 +1367,7 @@ async fn a_new_integration_cannot_take_a_taken_account_as_its_shared_bot() {
             Method::POST,
             &path,
             body,
-            validated("T2", account),
+            validated(TWO, account),
         )
         .await;
         assert_eq!((s, code(&v), message(&v)), (422, want, words), "{v}");
@@ -1281,7 +1384,7 @@ async fn a_new_integration_cannot_take_a_taken_account_as_its_shared_bot() {
         Method::POST,
         &path,
         body,
-        validated("T2", "B-FREE"),
+        validated(TWO, "B-FREE"),
     )
     .await;
     assert_eq!(s, 201, "{v}");
@@ -1292,7 +1395,7 @@ async fn a_new_integration_cannot_take_a_taken_account_as_its_shared_bot() {
 async fn new_credentials_cannot_make_a_taken_account_the_shared_bot() {
     let w = W::pasting().await;
     taken_accounts(&w).await;
-    let two = w.integration(&w.fake, "T2").await;
+    let two = w.integration(&w.fake, TWO).await;
     let stored = || async {
         sqlx::query_as::<_, (Value, i64, String)>(
             "SELECT shared_bot, credentials_version, credentials_ref
@@ -1313,7 +1416,7 @@ async fn new_credentials_cannot_make_a_taken_account_the_shared_bot() {
             Method::PATCH,
             &path,
             body,
-            validated("T2", account),
+            validated(TWO, account),
         )
         .await;
         assert_eq!((s, code(&v), message(&v)), (422, want, words), "{v}");
@@ -1327,7 +1430,7 @@ async fn new_credentials_cannot_make_a_taken_account_the_shared_bot() {
         Method::PATCH,
         &path,
         body,
-        validated("T2", "B-FREE"),
+        validated(TWO, "B-FREE"),
     )
     .await;
     assert_eq!(s, 200, "{v}");
@@ -1338,7 +1441,7 @@ async fn new_credentials_cannot_make_a_taken_account_the_shared_bot() {
 async fn a_connection_whose_shared_bot_is_taken_is_not_promoted() {
     let w = W::pasting().await;
     taken_accounts(&w).await;
-    let two = w.integration(&w.fake, "T2").await;
+    let two = w.integration(&w.fake, TWO).await;
     let path = format!("/v1/admin/channel-integrations/{two}/promote");
     for (account, want, words) in TAKEN {
         sqlx::query(

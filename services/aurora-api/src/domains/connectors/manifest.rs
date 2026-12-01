@@ -170,6 +170,14 @@ pub fn widening(base: Option<&ConnectorManifest>, new: &ConnectorManifest) -> Ve
     if !base.has_dm() && new.has_dm() {
         out.push("New capability: dm.".to_owned());
     }
+    // (SEC-185) Dropping `account_scope: "host"` would stop asking whose an account is across
+    // a server's integrations.
+    let host_wide = |m: &ConnectorManifest| {
+        m.capabilities.get("account_scope").and_then(Value::as_str) == Some("host")
+    };
+    if host_wide(base) && !host_wide(new) {
+        out.push("Accounts are no longer checked across a server's connections.".to_owned());
+    }
     // (C-1180) A new `item.addressed` reason, and (C-1185) a new or changed backing app
     // connection, are widenings.
     let reasons = base.addressed_reasons();
@@ -530,6 +538,14 @@ mod widening_tests {
         ] {
             assert_eq!(widening(Some(&base), &new), vec![reason.to_owned()]);
         }
+        // Declaring one server-wide account scope only adds checks; dropping it removes them.
+        let hosted = manifest(json!({"account_scope": "host"}), json!({}));
+        let unhosted = manifest(json!({}), json!({}));
+        assert!(widening(Some(&unhosted), &hosted).is_empty());
+        assert_eq!(
+            widening(Some(&hosted), &unhosted),
+            vec!["Accounts are no longer checked across a server's connections.".to_owned()]
+        );
         // A platform that had a private channel loses nothing by saying it has none.
         let chat = manifest(json!({}), json!({}));
         assert!(widening(Some(&chat), &manifest(json!({"dm": false}), json!({}))).is_empty());

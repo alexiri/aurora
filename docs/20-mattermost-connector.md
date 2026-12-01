@@ -31,12 +31,18 @@ is not a target (MM-001 findings were identical on 12.0.2).
   is read as written, so such a connection offers no dedicated presence until it is saved
   again;
   when the server hides email addresses from the bot → no `email_verified`.
+- (phase 6, C-1233, SEC-185) `account_scope: "host"`, always declared (a fact of the
+  platform, so no capability list leaves it out): a server's user ids are the same in all its
+  teams, and `tenant_ref` is `host/team_id`, so the core asks whose an account is over every
+  connection of this connector to the same host (`13 §4.5`).
 - (phase 6, C-1233) `presence_setup: { dedicated: { fields_optional: true, fields: [
   { name: "bot_token", type: "secret", label: "Bot access token", help } ] } }`.
   New capabilities and a new presence field: after an upgrade an instance administrator
   **approves the new manifest** (Administration › Connectors shows "New capability:
   presence_provision.", "New capability: legacy_dedicated_narrowing." and the new
-  presence field); until then connections behave as before.
+  presence field); until then connections behave as before (`account_scope` included: it
+  needs no approval of its own, as it only adds checks, and takes effect with the rest;
+  dropping it again would need approval).
   (phase 1, RFE-001) Even when `email_verified` is offered, the core uses it only
   if an org admin enabled `verified_email_autolink` on the integration (default
   off); otherwise the connector's `author.email` only pre-fills the sign-in link
@@ -112,15 +118,16 @@ integration config.
 then `GET /api/v4/users/me/teams`. Refused: any role other than `system_user`,
 `system_guest`, `system_post_all`, `system_post_all_public` and
 `system_user_access_token`, custom roles included, or no role at all
-(`account_too_powerful`); a shared bot of any of the connector's integrations,
+(`account_too_powerful`); a shared bot of a connection to the same server,
 `config._shared_bot_refs` (`bot_in_use`); not a member of the connection's team, by id or
 name (`account_not_in_team`). Any failed or
 unreadable lookup refuses. `tenant_ref` as the integration's; the result's
 `presence_identity` says `is_bot` and `auth_service`, and **the core decides** whether a
 regular account may be an agent's (`13 §5.7`). One of the core's refusals applies **only
-where SSO-username linking is configured** on the connection (`sso_username_autolink` on,
-with its `identity_provider`): a regular account whose username is one served member's own
-at that sign-in service. Without it the core cannot know that username, and what keeps a
+where SSO-username linking is configured** on a connection to that server
+(`sso_username_autolink` on, with its `identity_provider`; the one being pasted on or any
+other): a regular account whose username is one member's own at that sign-in service, among
+those the configured connection serves. Without it the core cannot know that username, and what keeps a
 person's account out is that nobody has linked it and the owner's word that it is a
 service account.
 

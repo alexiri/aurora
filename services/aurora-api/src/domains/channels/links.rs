@@ -285,16 +285,17 @@ pub async fn delete_mine(s: &AppState, c: &SessionCaller, id: Uuid) -> Result<()
     Ok(())
 }
 
-/// (D-542, SEC-185 (1)) While an account is an agent identity anywhere on the connector (a
-/// dedicated presence's, or a shared bot), nobody links it as their own. Takes the account's
-/// lock, so call it in the transaction that inserts the link.
+/// (D-542, SEC-185 (1)) While an account is an agent identity in the integration's account
+/// scope (a dedicated presence's, or a shared bot), nobody links it as their own. Takes the
+/// account's lock, so call it in the transaction that inserts the link.
 pub(super) async fn backs_an_agent(
     conn: &mut sqlx::PgConnection,
     integration: Uuid,
     platform_user_ref: &str,
 ) -> Result<bool, aurora_db::DbError> {
     channel_presences::lock_account(conn, integration, platform_user_ref).await?;
-    channel_presences::account_in_use(conn, integration, platform_user_ref, None).await
+    let scope = super::account_scope(conn, integration, None).await?;
+    channel_presences::account_in_use(conn, &scope, platform_user_ref, None).await
 }
 
 /// It names no agent, workspace or organization.

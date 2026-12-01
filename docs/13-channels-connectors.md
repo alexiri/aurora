@@ -532,6 +532,7 @@ must match the event's. The connector never interprets tokens.
 | `presence_dedicated` / `presence_shared` | only the other mode is offered |
 | `presence_provision` (phase 6, C-1233) | the connector cannot create a dedicated account: only pasting one is offered, where `presence_setup.dedicated.fields` names fields (§5.7). A manifest without it means what `presence_dedicated` says |
 | `legacy_dedicated_narrowing` (phase 6, C-1233) | a declaration about **stored** data, off when absent: this connector once narrowed `presence_dedicated: false` to mean only "cannot create". With it (in the approved manifest, beside `presence_provision`), an integration whose stored `config._capabilities` has `presence_dedicated: false` and no `presence_provision` key is read as `presence_provision: false`, with `presence_dedicated` as the manifest says. Without it a stored `presence_dedicated: false` is kept as it is. Only the Mattermost connector declares it. Another connector could only through a manifest an instance admin approves, and it changes only how that connector's own integrations' stored narrowing is read |
+| `account_scope` (phase 6, C-1233, SEC-185) | a string, off when absent. `"host"`: an account id means the same account on every integration of this connector whose `tenant_ref` has the same part before the first `/` (the host), so every "whose account is this?" question (§5.7) is asked over all of them. Absent: an id means something only within its own integration. Only the Mattermost connector declares it (`tenant_ref` = `host/team_id`). Read from the approved manifest, never from the connector's name; a manifest that drops it waits for approval, because dropping it removes checks |
 | `user_tokens` | read-as-user / send-as-user features hidden (phase 0 implements none). (phase 5, P4-UTOK, D-281) `true` on Mattermost: `send_as_me` is offered where a person has added a token and granted the agent (§5.11); read-as-user stays hidden (Q-UTOK-1) |
 | `email_verified` | linking always uses the sign-in link (phase 1, RFE-001: also whenever the integration's `verified_email_autolink` is `false`, which is the default; the platform email then only pre-fills the flow) |
 | `files` | the core enforces min(core caps, platform caps) |
@@ -862,18 +863,21 @@ them in chat can ask for the approval by DM (`approve <code>` answers privately)
   answer `presence_identity`; the core then requires, under a per-account lock: the
   integration's tenant; no integration's shared bot and no other presence's account; **no
   person's account** (nobody linked it, and, for a regular account under the
-  SSO-username opt-in, its username is not one served member's own); and **a bot, or
+  SSO-username opt-in of any integration in the account scope, its username is not one
+  member's own among those that integration serves); and **a bot, or
   `service_account: true`** from the person (what the
   connector does not call a bot is a regular account). `account_kind` records which.
-  **Every one of these is asked over all integrations of the connector:** account ids can
-  be server-wide while a tenant is one team. **While an account backs a dedicated
+  **Every one of these is asked over the integration's account scope** (§4.5
+  `account_scope`): the integration alone, or, where account ids are the server's while a
+  tenant is one team, every integration of the connector on that host. **While an account backs a dedicated
   presence, or is a shared bot, nobody can link it** (sign-in link, administrator link,
   both auto-links). Its own posts are the platform's echo, as any presence's. The
   connector keeps checking a pasted account (`20`) and reports one that may no longer be
   an agent's: `needs_attention` with `account_too_powerful` or `account_not_in_team`; until
   its check has passed once it uses the token for nothing. **The reverse holds too:** an
   integration is not saved (create, re-validation, promote) with a shared bot that backs an
-  agent's dedicated presence or that a person has linked. Aurora does not own a pasted account: no rename or icon change, and its
+  agent's dedicated presence or that a person has linked, in the same account scope.
+  Aurora does not own a pasted account: no rename or icon change, and its
   deprovision carries no credential and does nothing on the platform. Its token is
   replaced (`PUT /v1/presences/{id}/credentials`) or re-attached only with a token of
   the same account.
