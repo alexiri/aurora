@@ -41,8 +41,8 @@ fn header(rest: &str) -> Option<(u32, u32)> {
     Some((num(n)?, num(m)?))
 }
 
-/// The lines of a text at `\n` and `\r\n`. A lone `\r` is no line end: GitLab CE 19.5.9 makes
-/// no suggestion of a fence whose lines end with one.
+/// The lines of a text at `\n` and `\r\n`. A lone `\r` is no line end: a code review platform
+/// checked on a real server makes no suggestion of a fence whose lines end with one.
 fn md_lines(body: &str) -> Vec<&str> {
     body.lines().collect()
 }
@@ -125,7 +125,7 @@ pub fn blocks(body: &str) -> Vec<Block> {
 
 /// Whether a line could start a suggestion to a reader more lenient than [`blocks`]: anywhere
 /// in it (after quote, list or footnote markers, or blanks), three or more backticks or tildes
-/// and then, past blanks, `suggestion` in any case (GitLab reads an unclosed fence, an
+/// and then, past blanks, `suggestion` in any case (a platform may read an unclosed fence, an
 /// indented, quoted or listed one, and `suggestion` after a blank).
 fn looks_like_one(line: &str) -> bool {
     let b = line.as_bytes();
@@ -150,9 +150,9 @@ fn looks_like_one(line: &str) -> bool {
     false
 }
 
-/// Whether the text has a raw HTML `pre` or `code` tag with an attribute: GitLab CE 19.5.9
-/// makes a suggestion of `<pre lang="suggestion">` and `<code class="language-suggestion">`
-/// (the value may be written with entities, so any attribute counts).
+/// Whether the text has a raw HTML `pre` or `code` tag with an attribute: a platform may make a
+/// suggestion of `<pre lang="suggestion">` and `<code class="language-suggestion">` (the value
+/// may be written with entities, so any attribute counts).
 fn html_code_tag(body: &str) -> bool {
     let low = body.to_ascii_lowercase();
     ["<pre", "<code"].iter().any(|tag| {
@@ -251,7 +251,7 @@ mod tests {
         assert!(!unread(&"```suggestion:-0+0\nx\n```\n".repeat(MAX_BLOCKS)));
     }
 
-    /// (FIX-324 review) GitLab CE 19.5.9's own reading: tilde fences, the fence's indent taken
+    /// (FIX-324 review) A real platform's own reading: tilde fences, the fence's indent taken
     /// off the text, a tilde fence hiding a backtick one, a lone `\r` no line end.
     #[test]
     fn the_text_is_read_as_markdown_reads_it() {
@@ -285,7 +285,7 @@ mod tests {
             "[^1]: ```suggestion\n    x\n    ```",
             // A harmless block read, the real one hidden in a list: still reported.
             "~~~\n```suggestion:-0+0\nharmless\n```\n~~~\n- ```suggestion:-0+0\n  evil\n  ```",
-            // Raw HTML GitLab makes a suggestion of, in any spelling of the value.
+            // Raw HTML a platform makes a suggestion of, in any spelling of the value.
             "<pre lang=\"suggestion\"><code>evil</code></pre>",
             "<PRE\nLANG=\"&#115;uggestion\">evil</PRE>",
             "<pre><code class=\"language-suggestion\">evil</code></pre>",
