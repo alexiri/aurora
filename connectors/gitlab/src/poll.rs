@@ -698,7 +698,10 @@ async fn mention(
                 .map(|c| {
                     let on_mr = matches!(
                         subject.at.route,
-                        Route::Item { kind: ItemType::MergeRequest, .. }
+                        Route::Item {
+                            kind: ItemType::MergeRequest,
+                            ..
+                        }
                     );
                     place::with_suggestions(c, note.suggestions.as_ref(), &note.body, on_mr)
                 }),

@@ -1259,7 +1259,11 @@ fn history_line(msg: &HistoryMessage) -> String {
             marks.push(format!(
                 "{}{}",
                 location::suggestion_words(c, first, false, CONTEXT_SUGGESTION_CHARS),
-                if more > 0 { format!("; and {more} more") } else { String::new() }
+                if more > 0 {
+                    format!("; and {more} more")
+                } else {
+                    String::new()
+                }
             ));
         }
     }
@@ -1558,7 +1562,7 @@ mod history_line_tests {
         );
     }
 
-    /// (C-1239) An earlier message that proposes a change says so, bounded: twenty of them
+    /// (C-1240) An earlier message that proposes a change says so, bounded: twenty of them
     /// with the longest, most escaped proposals still leave the tagging message its place.
     #[test]
     fn a_proposal_in_an_earlier_message_is_shown_and_bounded() {

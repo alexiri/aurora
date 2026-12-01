@@ -621,7 +621,7 @@ async fn the_connector_against_a_real_gitlab_ce() {
     t.nothing_pending().await;
     eprintln!("line comments: an added line and a reply in its discussion");
 
-    // ---- (FIX-324, C-1239) suggestions: what GitLab states reaches the agent, in every state
+    // ---- (FIX-324, C-1240) suggestions: what GitLab states reaches the agent, in every state
     let mr_path = format!("{}/{mr_noteable}", t.project_path());
     let fence = |spec: &str, text: &str| format!("@{nm} look:\n```suggestion{spec}\n{text}\n```");
     let one =
@@ -636,7 +636,13 @@ async fn the_connector_against_a_real_gitlab_ce() {
     assert_eq!(code.suggestions.len(), 1, "{code:?}");
     let s = &code.suggestions[0];
     assert_eq!(
-        (s.first_line, s.last_line, s.text.as_str(), s.state.clone(), s.from_text),
+        (
+            s.first_line,
+            s.last_line,
+            s.text.as_str(),
+            s.state.clone(),
+            s.from_text
+        ),
         (Some(1), Some(1), "A one", Some(SuggestionState::Open), None)
     );
     let one_id = s.id.clone().expect("GitLab names the suggestion");
@@ -656,10 +662,16 @@ async fn the_connector_against_a_real_gitlab_ce() {
     let seen = t.said(|m| m.text.contains("B two")).await;
     let s = seen.location.unwrap().code.unwrap().suggestions.remove(0);
     assert_eq!((s.first_line, s.last_line), (Some(2), Some(4)));
-    assert_eq!(s.text, "B two\nC three\nD four", "GitLab's trailing line break is not part of it");
+    assert_eq!(
+        s.text, "B two\nC three\nD four",
+        "GitLab's trailing line break is not part of it"
+    );
     t.g.post(
         &t.ann.1,
-        &format!("{mr_path}/discussions/{}/notes", multi["id"].as_str().unwrap()),
+        &format!(
+            "{mr_path}/discussions/{}/notes",
+            multi["id"].as_str().unwrap()
+        ),
         json!({"body": fence(":-0+0", "E five")}),
     )
     .await;
@@ -667,7 +679,11 @@ async fn the_connector_against_a_real_gitlab_ce() {
     let place = seen.location.unwrap();
     assert_eq!(place.reply, Some(true));
     let s = place.code.unwrap().suggestions.remove(0);
-    assert_eq!((s.first_line, s.last_line), (Some(3), Some(3)), "a reply replaces its discussion's line");
+    assert_eq!(
+        (s.first_line, s.last_line),
+        (Some(3), Some(3)),
+        "a reply replaces its discussion's line"
+    );
     // A fence on a removed line, and on a general comment, is no suggestion: GitLab says none.
     t.g.post(
         &t.ann.1,
@@ -676,7 +692,10 @@ async fn the_connector_against_a_real_gitlab_ce() {
     )
     .await;
     let seen = t.said(|m| m.text.contains("General text")).await;
-    assert!(seen.location.unwrap().code.is_none(), "a general comment is on no code");
+    assert!(
+        seen.location.unwrap().code.is_none(),
+        "a general comment is on no code"
+    );
     // Applied: GitLab commits it (the account of the token is the author) and says so.
     t.g.call(
         &t.ann.1,
@@ -704,26 +723,77 @@ async fn the_connector_against_a_real_gitlab_ce() {
         "{states:?}"
     );
     assert!(
-        states
-            .iter()
-            .any(|(id, st)| *id != one_id && matches!(st, Some(SuggestionState::Open | SuggestionState::Outdated))),
+        states.iter().any(|(id, st)| *id != one_id
+            && matches!(st, Some(SuggestionState::Open | SuggestionState::Outdated))),
         "the others keep their own state: {states:?}"
     );
-    let (again, body) = t
-        .g
-        .raw(&t.ann.1, Method::PUT, &format!("/suggestions/{one_id}/apply"), Some(json!({})))
+    let (again, body) =
+        t.g.raw(
+            &t.ann.1,
+            Method::PUT,
+            &format!("/suggestions/{one_id}/apply"),
+            Some(json!({})),
+        )
         .await;
     assert_eq!(again, 400, "applied twice: {body}");
     // Without the permission to push (a reporter) GitLab refuses.
-    let (rid, rtoken) = t.g.user(&format!("rep{}", Uuid::new_v4().simple()), 7).await;
-    t.g.post(&t.g.admin, &format!("{}/members", t.project_path()), json!({"user_id": rid, "access_level": 20}))
-        .await;
-    let (denied, _) = t
-        .g
-        .raw(&rtoken, Method::PUT, &format!("/suggestions/{}/apply", multi["notes"][0]["suggestions"][0]["id"]), Some(json!({})))
+    let (rid, rtoken) =
+        t.g.user(&format!("rep{}", Uuid::new_v4().simple()), 7)
+            .await;
+    t.g.post(
+        &t.g.admin,
+        &format!("{}/members", t.project_path()),
+        json!({"user_id": rid, "access_level": 20}),
+    )
+    .await;
+    let (denied, _) =
+        t.g.raw(
+            &rtoken,
+            Method::PUT,
+            &format!(
+                "/suggestions/{}/apply",
+                multi["notes"][0]["suggestions"][0]["id"]
+            ),
+            Some(json!({})),
+        )
         .await;
     assert_eq!(denied, 403);
-    eprintln!("suggestions: one line, several lines, a reply, a general comment, applied, apply twice 400, reporter 403");
+    // A batch: two suggestions on different lines, one commit by the applying account.
+    let mut batch = Vec::new();
+    for (line, text) in [(2, "B batch"), (4, "D batch")] {
+        let posted =
+            t.g.post(
+                &t.ann.1,
+                &format!("{mr_path}/discussions"),
+                json!({"body": fence(":-0+0", text), "position": position(json!({"new_line": line}))}),
+            )
+            .await;
+        batch.push(posted["notes"][0]["suggestions"][0]["id"].clone());
+    }
+    // GitLab moves the other suggestions to the new version a few seconds after a commit.
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    t.g.call(
+        &t.ann.1,
+        Method::PUT,
+        "/suggestions/batch_apply",
+        Some(json!({"ids": batch, "commit_message": "Apply both"})),
+    )
+    .await;
+    let branch =
+        t.g.get(
+            &t.ann.1,
+            &format!("{}/repository/commits?ref_name=feature", t.project_path()),
+        )
+        .await;
+    assert_eq!(branch[0]["message"], json!("Apply both"));
+    assert_eq!(
+        branch[0]["author_name"],
+        json!(format!("{} Tester", t.name.1)),
+        "the applying account"
+    );
+    eprintln!(
+        "suggestions: one line, several lines, a reply, a general comment, applied, apply twice 400, reporter 403"
+    );
 
     // ---- the answer replies in the discussion; a commit answer too
     let answer = t

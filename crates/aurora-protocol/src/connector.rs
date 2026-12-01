@@ -737,18 +737,18 @@ pub struct CodePosition {
     /// when the platform does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outdated: Option<bool>,
-    /// (C-1239) The code changes the comment proposes, in the order they are in the comment.
+    /// (C-1240) The code changes the comment proposes, in the order they are in the comment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggestions: Vec<CodeSuggestion>,
 }
 
 open_vocab! {
-    /// (C-1239) Whether a proposed change can still be applied, as the platform states it. A
+    /// (C-1240) Whether a proposed change can still be applied, as the platform states it. A
     /// connector leaves the state out when the platform does not say.
     pub enum SuggestionState { Open = "open", Applied = "applied", Outdated = "outdated" }
 }
 
-/// (C-1239) A change a comment proposes to the lines it is on: the lines are replaced by `text`.
+/// (C-1240) A change a comment proposes to the lines it is on: the lines are replaced by `text`.
 /// `text` is untrusted data.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CodeSuggestion {

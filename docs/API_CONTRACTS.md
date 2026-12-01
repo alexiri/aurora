@@ -4428,7 +4428,7 @@ No route, migration or core change; the built-in GitLab app 1.5.0 → 1.6.0 (a m
 
 Connector contract v1, additive; no route or migration; the built-in GitLab app 1.6.0 → 1.7.0. SEC-187.
 
-- C-1239 **`location.code.suggestions`.** `CodePosition` (in `location` and in a history message's `code`) gains
+- C-1240 **`location.code.suggestions`.** `CodePosition` (in `location` and in a history message's `code`) gains
   optional `suggestions: [ { id?, first_line?, last_line?, lines_above?, lines_below?, text, state?, from_text? } ]`
   (schemas `connector_event_message_posted.json`, `…_item_addressed.json`, `connector_result_history.json`).
   `id` is the platform's number for the proposal (the apply tools take it); `first_line`..`last_line` are lines of
@@ -4441,7 +4441,7 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   (`10 §Turn context`), in history as a mark (first proposal, 300 characters, "and N more"). The text is untrusted
   data like every platform value: a JSON string with `<` `>` escaped. An older core ignores the field; an older
   connector sends none.
-- C-1240 **GitLab app tools and cards.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`, body
+- C-1241 **GitLab app tools and cards.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`, body
   `{ commit_message? }`) and `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`, body `{ ids: [integer],
   commit_message? }`), held for approval; their cards say the lines and text are not on them, and show the number(s),
   the count and the commit message (address and form spellings too, repeated `ids[]` as doubt). New summary

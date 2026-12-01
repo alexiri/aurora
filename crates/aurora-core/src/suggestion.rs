@@ -124,7 +124,10 @@ mod tests {
         assert_eq!(one("```suggestion:-0+0\n```").text, "");
         // CRLF comments, four backticks around a block that contains three.
         assert_eq!(one("```suggestion:-0+0\r\nx\r\n```\r\n").text, "x");
-        assert_eq!(one("````suggestion:-0+0\na\n```\nb\n````").text, "a\n```\nb");
+        assert_eq!(
+            one("````suggestion:-0+0\na\n```\nb\n````").text,
+            "a\n```\nb"
+        );
         // Two blocks, in order.
         let two = blocks("```suggestion:-0+0\none\n```\nand\n```suggestion:-1+0\ntwo\n```");
         assert_eq!(two.len(), 2);
@@ -150,7 +153,10 @@ mod tests {
             assert!(blocks(body).is_empty(), "{body:?}");
         }
         // A block that ends the quote of another is read once, from where it really starts.
-        assert_eq!(blocks("```diff\n-a\n```\n```suggestion:-0+0\nb\n```").len(), 1);
+        assert_eq!(
+            blocks("```diff\n-a\n```\n```suggestion:-0+0\nb\n```").len(),
+            1
+        );
     }
 
     #[test]

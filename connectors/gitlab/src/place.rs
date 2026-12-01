@@ -153,7 +153,11 @@ pub fn with_suggestions(
 
 fn stated(v: &Value) -> Option<CodeSuggestion> {
     let id = v.get("id")?.as_u64()?;
-    let line = |k: &str| v.get(k).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+    let line = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
     let flag = |k: &str| v.get(k).and_then(Value::as_bool);
     let state = match (flag("applied"), flag("appliable")) {
         (Some(true), _) => Some(SuggestionState::Applied),
@@ -161,7 +165,10 @@ fn stated(v: &Value) -> Option<CodeSuggestion> {
         (_, Some(false)) => Some(SuggestionState::Outdated),
         _ => None,
     };
-    let text = v.get("to_content").and_then(Value::as_str).unwrap_or_default();
+    let text = v
+        .get("to_content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     // GitLab ends every line with its own line break; the last one is not part of the text.
     let text = text
         .strip_suffix("\r\n")
@@ -372,7 +379,14 @@ mod tests {
         assert_eq!(got.len(), 5, "an entry with no id is not read");
         assert_eq!(
             one(0),
-            (Some("2"), Some(7), Some(9), "A2\nB2\nline7 changed", Some(SuggestionState::Open), None)
+            (
+                Some("2"),
+                Some(7),
+                Some(9),
+                "A2\nB2\nline7 changed",
+                Some(SuggestionState::Open),
+                None
+            )
         );
         assert_eq!(one(1).4, Some(SuggestionState::Applied));
         assert_eq!(one(2).3, "x");
@@ -384,7 +398,11 @@ mod tests {
         let none = with_suggestions(on_line(), Some(&json!([])), text, true);
         assert!(none.suggestions.is_empty());
         // Not on a merge request, or not a list: only text.
-        assert!(with_suggestions(on_line(), None, text, false).suggestions.is_empty());
+        assert!(
+            with_suggestions(on_line(), None, text, false)
+                .suggestions
+                .is_empty()
+        );
         assert!(
             with_suggestions(on_line(), Some(&json!("x")), text, true)
                 .suggestions
@@ -400,10 +418,17 @@ mod tests {
         let s = &got[0];
         assert_eq!((s.first_line, s.last_line), (Some(7), Some(10)));
         assert_eq!((s.lines_above, s.lines_below), (Some(1), Some(2)));
-        assert_eq!((s.id.clone(), s.state.clone(), s.from_text), (None, None, Some(true)));
+        assert_eq!(
+            (s.id.clone(), s.state.clone(), s.from_text),
+            (None, None, Some(true))
+        );
         // A comment on a whole file has no line to count from.
         let mut file = on_line();
         file.content = Some(PositionKind::File);
-        assert!(with_suggestions(file, None, body, true).suggestions.is_empty());
+        assert!(
+            with_suggestions(file, None, body, true)
+                .suggestions
+                .is_empty()
+        );
     }
 }

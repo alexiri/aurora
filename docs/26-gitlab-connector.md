@@ -473,7 +473,7 @@ address and a form each say, and where a receiver could read a value another way
 repeated or folded name, a JSON body not sent as JSON that also names a value as a form, a multipart
 body) they show no value from there and say so (`09 §3.4`, FIX-323 review).
 
-## Suggestions (FIX-324, D-545, C-1239, C-1240, SEC-187)
+## Suggestions (FIX-324, D-545, C-1240, C-1241, SEC-187)
 
 A suggestion is a note whose text holds a fence <code>```suggestion:-N+M</code> (N lines above and M below
 the commented line are replaced as well) on a **merge request diff note**. Everything below was posted and read

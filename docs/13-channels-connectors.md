@@ -305,7 +305,7 @@ location = {
            line?: { old?, new? }, first_line?: { old?, new? },   // new only: added; old only: removed;
            base_sha?, start_sha?, head_sha?, outdated?,          // both: unchanged
            suggestions?: [{ id?, first_line?, last_line?, lines_above?, lines_below?, text,
-                            state?: "open"|"applied"|"outdated", from_text? }] },  // C-1239
+                            state?: "open"|"applied"|"outdated", from_text? }] },  // C-1240
   ids: [{ name, value }]       // under the names the platform's tools and API take
 }
 ```
@@ -327,7 +327,7 @@ still named from the event); an older core ignores the field.
 
 `history.read`'s messages likewise take optional `discussion_ref`, `reply` and `code` (§4.2).
 
-**Suggestions** (FIX-324, C-1239). A comment on a line of code that proposes a change to it says so in
+**Suggestions** (FIX-324, C-1240). A comment on a line of code that proposes a change to it says so in
 `code.suggestions`: the platform's id for each (the number its apply tool takes), the lines of the new file it
 replaces, the proposed text and whether it can still be applied. A connector fills only what the platform
 **states**: a state the platform does not give is left out (the agent is told "state unknown"). A platform

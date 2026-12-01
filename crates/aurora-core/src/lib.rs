@@ -21,10 +21,10 @@ pub mod names;
 pub mod pgservice;
 pub mod ranges;
 pub mod sanitize;
-pub mod suggestion;
 pub mod secret;
 #[cfg(feature = "service")]
 pub mod service;
+pub mod suggestion;
 #[cfg(feature = "service")]
 pub mod telemetry;
 pub mod token;

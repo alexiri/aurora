@@ -386,7 +386,7 @@ to reach them, use send_message with to "me". Your final answer is shown only in
   ```
 
   Further lines say that only some readers may see the message (an internal note, a restricted
-  comment), and that a code comment is on an earlier version of the diff. (FIX-324, C-1239) A comment that
+  comment), and that a code comment is on an earlier version of the diff. (FIX-324, C-1240) A comment that
   proposes a change adds one line per proposal after the diff lines, for example `- Suggests replacing lines
   12-14 of file "src/a.rs" with: "let a = 1;\n    b();" (not applied yet, can be applied; suggestion_id=27)`
   (states: not applied yet, can be applied; already applied; cannot be applied any more; state unknown; "read
