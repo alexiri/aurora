@@ -240,14 +240,15 @@ A manual connector (fields, no backing connection) must now answer `presence_ide
 confirmation. One existing test's fake answer was updated for this (`presence_manual_setup_fields_are_validated`).
 
 ### Tests added and changed
-- Added: `tests/it/channel_presence_pasted.rs` (16), two in `channels_inbox.rs` (auto-link race, echo of a service
+- Added: `tests/it/channel_presence_pasted.rs` (14), two in `channels_inbox.rs` (auto-link race, echo of a service
   account), Mattermost unit tests (pasted validation, deprovision, manifest and narrowing, token isolation, stored
   narrowing), one fake test, `web/tests/presence-pasted.test.tsx` (20), one journey in `fix-314-agent-chats.spec.ts`
   (both themes, 390 and 1280 px, axe and overflow).
 - Changed: `channels_mgmt.rs` (pasting world; the manual answer above), `permission_matrix.rs`, `route_inventory.rs`,
   and four web files for the new identity options (`agent-chats`, `channels`, `tracker-attach`,
   `tracker-bot-credentials`). Nothing skipped or loosened.
-- **Seen failing first:** 15 API tests against the old implementation (all 15 failed). 17 of the 20 web tests against
+- **Seen failing first:** 15 API tests against the old implementation (13 of the new file and the 2 in
+  `channels_inbox.rs`; all failed). 17 of the 20 web tests against
   the old `web/src` (the other 3 pin behaviour that already held). 6 Mattermost tests against a deliberately broken
   implementation (before D-542 reshaped some of them).
 - **Not seen failing:** the Mattermost manifest/narrowing and stored-narrowing tests, the fake test, the legacy
