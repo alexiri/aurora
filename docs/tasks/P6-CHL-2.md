@@ -318,6 +318,100 @@ All Rust tests through `scripts/dev/test.sh p6-chl-2`.
   `scripts/e2e/*`, Playwright, whole-crate `aurora-api` and workspace suites (GitHub CI).
 
 ### Left
-- The two gaps above.
+- The two gaps above (closed by Follow-up 1).
 - P6-CHL-3 (web) still has to show `closed`; the typecheck passes without it. The Playwright mock in
   `web/e2e/support/mattermost-flow.ts` builds bindings without `closed` (web is outside this lane).
+
+## Follow-up 1 (2026-12-01): the two open gaps and the security review's fixes A–G
+
+The coordinator decided both gaps (narrowing, `13 §6` invariant 8) and then passed on the Opus review of
+`6833655b` (mergeable, no blocker). Local master is merged again: `ba9e4e4c` has FIX-314. Conflicts were in `05`
+(its `GET …/space-bindings` text and my `closed` note are now one row) and `FEATURES` (each side changed its own
+row). Commits `cc190ff0`, `07dc2190`, `ba9e4e4c`.
+
+### The rule (`13 §5.15` *Where it applies*, `§5.10`, `§5.2`)
+Only a turn whose **door** is that thread link (`mirror::accepted_door`: kind `thread` and the same
+`thread_link_id`) uses the thread without being asked. Only the inbox writes that door (one place,
+`inbox/message.rs` `door_of`), after both closed checks; a promoted follow-up keeps the door and has no
+`source_event_id`, so the door is the evidence, not the event id. Every other turn is asked with `space_open`.
+A `direct` thread is a DM and is never asked.
+
+**How a mirrored post waits (a design choice to review).** The mirror and the card fan-out run in transactions,
+without `AppState` for the mirror, so they cannot wait for `space.info`; deciding on cached counts alone would
+have dropped nearly every schedule report in an open channel. Their ops are queued **held**
+(`payload.space_check`, the agents to ask for), and `ops::claim` never takes a held op. When the connector asks
+for work, `channels/space_gate.rs` asks, off the request, and releases them (a group at once, then wakes the
+poll) or settles them `dropped` / `space_closed`. An error leaves them held. A held working status whose turn
+ends first is dropped with no clear. No migration. A doorless post into an open channel now takes one extra
+step, and a connector that does not answer `space.info` while polling loses that **chat** post (it stays in the
+conversation).
+
+### The review's items
+- **A (doorless turns, every site).** `send_message "here"` and `read_conversation` (no target, or the thread's
+  space) ask first; "here" in an open space still needs no reach and no approval. `mirror` answer, failure line,
+  files and working status: held. Approval cards (gateway and action, `cards/fanout.rs`): held unless the
+  request's turn was accepted through that link; a peer task's card in its origin's thread needs both agents
+  open. Platform notes, including steer-failed and send-now (`post_platform_note` now takes the turn's door):
+  held the same way. Narration needed no change: `narration::target_of` only makes a card for a `thread` door,
+  through that door's own link. Tests per class: `a_turn_with_no_door_posts_nothing_into_a_space_closed_since`
+  (answer, failure line, status, and a platform count over the limit),
+  `a_turn_with_no_door_puts_no_card_into_a_closed_space` (both card kinds, with narration on; the accepted
+  turn's two cards still go), `a_platform_note_of_a_turn_with_no_door_stays_out_of_a_closed_space`,
+  `send_here_from_a_turn_with_no_door_is_refused_in_a_closed_space` (here under `off`/`ask`/`allow`, and
+  `read_conversation`). The narration part passed before the change too.
+- **B.** `edit_my_message` is asked before `message.update` is queued, even from the accepted turn; a DM is not.
+  `delete_my_message` is unchanged. Test `an_own_message_in_a_closed_space_can_be_deleted_but_not_edited`.
+  The error names the binding's label, else the approved grant's, else the platform ref.
+- **C.** `choosable()` is back on the shared bot's `spaces.list` (the first 1000), as on master: nothing is
+  widened. It still refreshes the stored kind of what it finds. `space.info` is now used only for counts of
+  spaces the agent already reaches. So P6-CHL-1's `TODO` about `spaces.list` is deliberately not done;
+  C-1224 says so. Test `a_channel_only_a_dedicated_bot_is_in_cannot_be_listed`.
+- **D.** `SpaceBinding.closed` (list and patch) has no `member_count` unless the space is a public channel. The
+  422 and the bind picker, which are for members, keep it. Test
+  `a_closed_private_binding_does_not_say_how_many_are_in_the_channel`.
+- **E.** A retried event still updates a stored kind toward `private` (never toward `channel`, and it feeds no
+  count). Test: the extended `an_events_space_kind_replaces_an_entrys_stored_one`.
+- **F.** `bind` with no agent row answers `bind_not_found` and binds nothing. **No test:** a presence cannot
+  outlive its agent row (cascade), so only a deletion racing the command reaches it.
+- **G.** New `ActionHandler::prepare`, run before the execution lock: `send_message` and `send_as_me` ask for the
+  space's facts there; inside the transaction only the rules are read again (`require_open_as_asked`; nothing
+  learnt = closed). Test `an_approval_is_not_locked_while_the_space_is_asked_about` (`send_message`;
+  `send_as_me` uses the same hook, and its closed-after-approval case is covered in `user_tokens.rs`).
+
+### What `/aurora`'s empty 200 changed in **open** channels
+- Before (`2882afee`, `connectors/mattermost/src/callbacks.rs:188`) the HTTP answer was
+  `{"response_type": "ephemeral", "text": "Working…"}`: an acknowledgement shown only to the person who typed
+  the command. It never held the command's reply.
+- Now (`callbacks.rs:189`) it is `{}`.
+- Replies went, and still go, as operations. `commands.rs:104-116` `reply` calls `send::private`
+  (`inbox/send.rs:317`: an ephemeral post, `:329`, or a DM where there is no ephemeral, `:334`). The sign-in link
+  goes through `send_link_prompt` (`commands.rs:590`), then `send::private` (`inbox/speaker.rs:286`). `bind`'s
+  public announcement is `send::say` (`commands.rs:378`). This lane changed none of these paths for open spaces.
+- So no reply is lost and nothing became public. The only thing gone is "Working…". A command whose reply is
+  slow or never comes now shows nothing in the meantime.
+- **Not verified on a real Mattermost** that it shows no error for `{}`. The unit test pins the body; the
+  real-server conformance run and e2e were not run here.
+
+### Still outside the rule (not changed)
+- **Settling a card on a platform without `edits`** posts a new "decided by …" line in the card's thread. If the
+  space closed after the card was posted, that line is still sent (`cards/mod.rs` `settle_card`).
+- Removals (reaction, status, deleting a message) are never held back: they only take away.
+- The private replies to a **click** are unchanged (the brief: clicks work).
+
+### Tests and gate
+- **Seen failing first:** all nine new or extended tests named above: the three for the two gaps, then the six
+  for the card, note, D, E, G and C, before their code. For the cards test, one later assertion (no delivery
+  after the turn ends) failed on the first implementation run (a `status.clear` for a status never sent) and
+  was fixed in `clear_working`.
+- **Changed tests:** `a_turn_accepted_while_open_still_finishes_in_its_thread` now checks the answer reaches the
+  connector through the claim route; the two `post_platform_note` calls in `channels_cards.rs` pass a door;
+  `channels_space_rules`' fake `space.info` also knows a dedicated-bot-only channel. Nothing removed or loosened.
+- On the merged tree: `scripts/dev/test.sh p6-chl-2 rust -p aurora-api channels_ connector approval agent_link
+  peer_ user_tokens turn_person followup send_ narration schedule space_ label_membership permission_matrix
+  route_inventory openapi tagged`: **846/846**; `-p aurora-db channel_ instance_integrations deletion schema`:
+  21/21; `cargo fmt --all --check` clean; clippy through `heavy.sh` on the same nine crates, `--all-targets --
+  -D warnings`: clean; `scripts/guards/run-all.sh` all passed; `extract-schema.py --check` up to date; `gen:api`
+  leaves no diff; web `typecheck` clean. No connector or protocol code changed in this follow-up, so their
+  crate tests were not run again. Not run: as listed above (real Mattermost, e2e, Playwright, whole suites).
+- Lane note: for the conflict markers, one test string and one repeated field in `cards/requests.rs` I used
+  `sed` rather than the edit tool.
