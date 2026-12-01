@@ -786,7 +786,17 @@ scalar leaves joined with `, `: `/message/toRecipients/*/emailAddress/address`),
 text) and `mime_attachments` (the number of attachments of a message). **A summary of a request
 that sends content to people outside the workspace (mail, calendar invitations, public issues and
 pages) lists every recipient and shows a clamped preview of the content; packages use a
-`summarize` hook where a template cannot.** Link
+`summarize` hook where a template cannot.** (FIX-323 review, SEC-186) What a receiver reads
+is what the card shows, or the card says it does not show it: a `query` source, and a `form`
+step, read a name only when it is there exactly once in one spelling; given twice (some
+receivers read the first, GitLab the last), in a spelling a receiver folds into it (another
+case, white space, brackets: Rack reads `[body]` and ` body` as `body`), or split differently
+when `;` also separates, none of that source's values is shown and a warning says so. A `form`
+step that starts a body chain reads only a body sent as a form (`application/x-www-form-urlencoded`,
+or no content type, which Rack reads as a form). No body value is shown, with a warning, for a
+`multipart/` body, nor for a JSON body that is not sent as JSON and, read as a form, names a
+member a JSON field of the card reads (GitLab reads `{"title":"A","x":"&title=B&"}` sent as a
+form, or without a content type, as the title `B`). Link
 templates may use `{request.host}`, `{path.N}`, `{query.name}`, `{field.Label}`
 and must resolve to https on a host in `hosts` or `about.web_hosts`, or on the held request's own
 host (FIX-224, D-467(e)). For a request to a registered instance with a base path,

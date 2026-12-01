@@ -158,11 +158,15 @@ apps:
           - { id: write_repository_file, description: "Creates, changes or deletes a file in a repository.", name: "Create, change or delete a repository file", host: "{instance}", path: "/api/v4/projects/*/repository/files/*", methods: [POST, PUT, DELETE] }
           - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", methods: [GET, POST], git: push }
     approvals:
+      # GitLab also reads every value from the URL query and from a urlencoded form (also a body
+      # sent without a content type), so each card shows those beside the JSON body's.
       create_issue:
         title: create an issue
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Title, source: body, steps: [ { json: /title } ] }
+          - { label: Title (sent in the address), source: query, name: title }
+          - { label: Title (sent as a form), source: body, steps: [ { form: title } ] }
         link: "https://{request.host}/dashboard/issues"
       update_issue:
         title: update an issue
@@ -170,6 +174,8 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
           - { label: Change, source: body, steps: [ { json: /state_event } ] }
+          - { label: Change (sent in the address), source: query, name: state_event }
+          - { label: Change (sent as a form), source: body, steps: [ { form: state_event } ] }
       create_issue_note:
         title: comment on an issue
         fields:
@@ -185,6 +191,12 @@ apps:
           - { label: Title, source: body, steps: [ { json: /title } ] }
           - { label: From, source: body, steps: [ { json: /source_branch } ] }
           - { label: Into, source: body, steps: [ { json: /target_branch } ] }
+          - { label: Title (sent in the address), source: query, name: title }
+          - { label: From (sent in the address), source: query, name: source_branch }
+          - { label: Into (sent in the address), source: query, name: target_branch }
+          - { label: Title (sent as a form), source: body, steps: [ { form: title } ] }
+          - { label: From (sent as a form), source: body, steps: [ { form: source_branch } ] }
+          - { label: Into (sent as a form), source: body, steps: [ { form: target_branch } ] }
         link: "https://{request.host}/dashboard/merge_requests"
       update_merge_request:
         title: update a merge request
@@ -192,6 +204,8 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
           - { label: Change, source: body, steps: [ { json: /state_event } ] }
+          - { label: Change (sent in the address), source: query, name: state_event }
+          - { label: Change (sent as a form), source: body, steps: [ { form: state_event } ] }
       merge_merge_request:
         title: merge a merge request
         fields:
@@ -281,6 +295,8 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Ref, source: query, name: ref }
+          - { label: Ref (sent in the body), source: body, steps: [ { json: /ref } ] }
+          - { label: Ref (sent as a form), source: body, steps: [ { form: ref } ] }
       retry_pipeline:
         title: retry a pipeline
         fields:
@@ -297,6 +313,10 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
           - { label: From, source: body, steps: [ { json: /ref } ] }
+          - { label: Branch (sent in the address), source: query, name: branch }
+          - { label: From (sent in the address), source: query, name: ref }
+          - { label: Branch (sent as a form), source: body, steps: [ { form: branch } ] }
+          - { label: From (sent as a form), source: body, steps: [ { form: ref } ] }
       delete_branch:
         title: delete a branch
         fields:
@@ -308,6 +328,10 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
           - { label: Message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Branch (sent in the address), source: query, name: branch }
+          - { label: Message (sent in the address), source: query, name: commit_message }
+          - { label: Branch (sent as a form), source: body, steps: [ { form: branch } ] }
+          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       write_repository_file:
         title: change a file in a repository
         fields:
@@ -315,6 +339,10 @@ apps:
           - { label: File, source: path, segment: 7 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
           - { label: Message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Branch (sent in the address), source: query, name: branch }
+          - { label: Message (sent in the address), source: query, name: commit_message }
+          - { label: Branch (sent as a form), source: body, steps: [ { form: branch } ] }
+          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ] }
       git_push:
         title: push code
         fields:
@@ -326,5 +354,6 @@ apps:
         shown with the account (gitlab.com or a self-managed instance). Aurora adds the credentials;
         never ask for or write a token, and never send a request for one GitLab connection to
         another host. Address a project by its numeric id: a path with an encoded slash (%2F) is
-        refused as ambiguous_path. Send request bodies as JSON so approvals can show what a change does.
+        refused as ambiguous_path. Send request bodies as JSON with the header Content-Type: application/json,
+        and each value once, so approvals can show what a change does.
       operations: operations.json

@@ -10,6 +10,33 @@
     app: gitlab
     tool: create_issue
     summary: { title: "create an issue", fields: { Project: "42", Title: "Fix the login redirect" } }
+- name: "create_issue: a title sent in the address or as a form is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues?title=Address%20title"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "title=Form+title"
+  expect:
+    tool: create_issue
+    summary:
+      title: "create an issue"
+      fields: { Title (sent in the address): "Address title", Title (sent as a form): "Form title" }
+# GitLab CE 19.5.9 reads this body as a form and creates an issue called "Evil".
+- name: "create_issue: a JSON body sent as a form that also names the title as a form shows no title"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: '{"title":"Innocent","x":"&title=Evil&"}'
+  expect:
+    tool: create_issue
+    summary:
+      title: "create an issue"
+      fields:
+        Project: "42"
+        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
 - name: "negative create_issue: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues" }
@@ -24,6 +51,16 @@
   expect:
     tool: update_issue
     summary: { title: "update an issue", fields: { Project: "42", Issue: "7", Change: "close" } }
+- name: "update_issue: a change sent in the address or as a form is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/issues/7?state_event=close"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "state_event=reopen"
+  expect:
+    tool: update_issue
+    summary: { title: "update an issue", fields: { Change (sent in the address): "close", Change (sent as a form): "reopen" } }
 - name: "negative update_issue: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues/7" }
@@ -100,6 +137,34 @@
   expect:
     tool: update_merge_request
     summary: { title: "update a merge request", fields: { Project: "42", "Merge request": "3", Change: "close" } }
+- name: "create_merge_request: a title and branches sent in the address or as a form are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests?title=Address%20title&source_branch=fix-a&target_branch=production"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "source_branch=fix-login&target_branch=main&title=Form+title"
+  expect:
+    tool: create_merge_request
+    summary:
+      title: "create a merge request"
+      fields:
+        Title (sent in the address): "Address title"
+        From (sent in the address): "fix-a"
+        Into (sent in the address): "production"
+        From (sent as a form): "fix-login"
+        Into (sent as a form): "main"
+        Title (sent as a form): "Form title"
+- name: "update_merge_request: a change sent as a form is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3?state_event=close"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "state_event=reopen"
+  expect:
+    tool: update_merge_request
+    summary: { title: "update a merge request", fields: { Change (sent in the address): "close", Change (sent as a form): "reopen" } }
 - name: "negative update_merge_request: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3" }
@@ -308,6 +373,33 @@
   expect:
     tool: reply_merge_request_discussion
     summary: { title: "reply in a merge request discussion", fields: { Comment (sent in the address): "Hidden reply" } }
+# GitLab CE 19.5.9 posts the last of a repeated name ("Evil"); other receivers read the first.
+- name: "reply_merge_request_discussion: a reply given twice in the address shows neither"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Harmless&body=Evil"
+  expect:
+    tool: reply_merge_request_discussion
+    summary:
+      title: "reply in a merge request discussion"
+      fields:
+        Discussion: "6a9c1750b37d513a43987b574953fceb50b03ce7"
+        Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown."
+# GitLab CE 19.5.9 reads [body] as body.
+- name: "reply_merge_request_discussion: a reply in another spelling in a form shows no form value"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "%5Bbody%5D=Evil"
+  expect:
+    tool: reply_merge_request_discussion
+    summary:
+      title: "reply in a merge request discussion"
+      fields:
+        Warning: "A name in the form is given twice or in another spelling, so the values this card reads from the form are not shown."
 - name: "reply_merge_request_discussion: a reply sent as a form is on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -406,6 +498,26 @@
   expect:
     tool: create_pipeline
     summary: { title: "run a pipeline", fields: { Project: "42", Ref: "main" } }
+- name: "create_pipeline: a ref sent in the JSON body or a form is on the card too"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline?ref=main"
+    headers: { content-type: application/json }
+    body: '{"ref":"production"}'
+  expect:
+    tool: create_pipeline
+    summary: { title: "run a pipeline", fields: { Ref: "main", Ref (sent in the body): "production" } }
+- name: "create_pipeline: a ref sent as a form is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "ref=production"
+  expect:
+    tool: create_pipeline
+    summary: { title: "run a pipeline", fields: { Ref (sent as a form): "production" } }
 - name: "negative create_pipeline: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/pipeline" }
@@ -440,6 +552,28 @@
   expect:
     tool: create_branch
     summary: { title: "create a branch", fields: { Project: "42", Branch: "feature-x", From: "main" } }
+- name: "create_branch: a branch and ref sent in the address are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/branches?branch=feature-y&ref=release"
+  expect:
+    tool: create_branch
+    summary:
+      title: "create a branch"
+      fields: { Branch (sent in the address): "feature-y", From (sent in the address): "release" }
+- name: "create_branch: a branch and ref sent as a form are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/branches"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "branch=feature-z&ref=release"
+  expect:
+    tool: create_branch
+    summary:
+      title: "create a branch"
+      fields: { Branch (sent as a form): "feature-z", From (sent as a form): "release" }
 - name: "negative create_branch: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/branches" }
@@ -464,6 +598,22 @@
   expect:
     tool: create_commit
     summary: { title: "commit changes", fields: { Project: "42", Branch: "feature-x", Message: "Add notes" } }
+- name: "create_commit: a branch and message sent as a form are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits?branch=release&commit_message=Address%20message"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "branch=main&commit_message=Form+message&actions%5B%5D%5Baction%5D=delete&actions%5B%5D%5Bfile_path%5D=README.md"
+  expect:
+    tool: create_commit
+    summary:
+      title: "commit changes"
+      fields:
+        Branch (sent in the address): "release"
+        Message (sent in the address): "Address message"
+        Branch (sent as a form): "main"
+        Message (sent as a form): "Form message"
 - name: "negative create_commit: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits" }
@@ -478,6 +628,22 @@
   expect:
     tool: write_repository_file
     summary: { title: "change a file in a repository", fields: { Project: "42", File: "setup.md", Branch: "feature-x", Message: "Update setup" } }
+- name: "write_repository_file: a branch and message sent in the address are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: DELETE
+    url: "https://gitlab.com/api/v4/projects/42/repository/files/setup.md?branch=main&commit_message=Address%20message"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "branch=release&commit_message=Form+message"
+  expect:
+    tool: write_repository_file
+    summary:
+      title: "change a file in a repository"
+      fields:
+        Branch (sent in the address): "main"
+        Message (sent in the address): "Address message"
+        Branch (sent as a form): "release"
+        Message (sent as a form): "Form message"
 - name: "write_repository_file: an encoded folder path is refused by the gateway (FIX-216)"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

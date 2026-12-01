@@ -71,21 +71,55 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
     let mut fields: Vec<SummaryField> = Vec::new();
     // The approver answers what the card says and the receiver gets the bytes: when anything
     // a field reads has two readings, no value from the body is shown and the card says why.
-    let doubt = !inp.truncated
-        && a.fields.iter().any(|f| {
-            matches!(&f.source, Source::Body { steps } if has_two_readings(steps, inp.body_prefix))
-        });
-    if doubt {
-        fields.push(crate::two_readings(
-            "a name appears twice, or also in another case",
+    let reads_body = a
+        .fields
+        .iter()
+        .any(|f| matches!(f.source, Source::Body { .. }));
+    let doubt = if inp.truncated || !reads_body {
+        None
+    } else if a.fields.iter().any(
+        |f| matches!(&f.source, Source::Body { steps } if has_two_readings(steps, inp.body_prefix)),
+    ) {
+        Some("a name appears twice, or also in another case")
+    } else if !inp.body_prefix.is_empty() && is_multipart(inp) {
+        // (SEC-186) The parts are read by the receiver, not by these decoders.
+        Some("it is sent as multipart parts")
+    } else if shadowed_by_form(a, inp) {
+        Some("it is not sent as JSON and also reads as a form naming a value shown here")
+    } else {
+        None
+    };
+    // (SEC-186) A name given twice in the address or a form is read first by some receivers
+    // and last by others (Rack), or folded from another spelling: none of those values shown.
+    let (query_doubt, form_doubt) = params_in_doubt(a, inp);
+    if query_doubt {
+        fields.push(crate::warning(
+            "A name in the address is given twice or in another spelling, so the values this \
+             card reads from the address are not shown."
+                .to_owned(),
         ));
+    }
+    if form_doubt && doubt.is_none() {
+        fields.push(crate::warning(
+            "A name in the form is given twice or in another spelling, so the values this card \
+             reads from the form are not shown."
+                .to_owned(),
+        ));
+    }
+    if let Some(why) = doubt {
+        fields.push(crate::two_readings(why));
     } else if let Some(why) = unreadable_body(a, inp) {
         fields.push(crate::warning(format!(
             "{why}, so the values this card reads from it are not shown."
         )));
     }
     for f in &a.fields {
-        if doubt && matches!(f.source, Source::Body { .. }) {
+        let hidden = match &f.source {
+            Source::Body { steps } => doubt.is_some() || (form_doubt && form_first(steps)),
+            Source::Query { .. } => query_doubt,
+            _ => false,
+        };
+        if hidden {
             continue;
         }
         if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
@@ -238,17 +272,170 @@ fn path_segment(path: &str, n: usize) -> Option<&str> {
     path.split('/').nth(n).filter(|s| !s.is_empty())
 }
 
+/// What an urlencoded document (a query, a form body) says of one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reading {
+    Missing,
+    One(String),
+    /// Receivers may read it differently: given twice (some read the first, Rack the last),
+    /// in another spelling a receiver folds into the name (`Body`, `[body]`, ` body`: Rack reads
+    /// the last two as `body`), or split differently by receivers that also split on `;`.
+    Doubt,
+}
+
+/// A name as receivers may fold it: without case, white space or brackets.
+fn folded(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn pairs_reading(raw: &str, name: &str, also_semicolon: bool) -> Reading {
+    let want = folded(name);
+    let mut found = None;
+    let mut times = 0_usize;
+    for pair in raw
+        .split(|c| c == '&' || (also_semicolon && c == ';'))
+        .filter(|p| !p.is_empty())
+    {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let k = form_decode(k);
+        if k == name {
+            times += 1;
+            found = Some(form_decode(v));
+        } else if folded(&k) == want {
+            return Reading::Doubt;
+        }
+    }
+    match (times, found) {
+        (0, _) => Reading::Missing,
+        (1, Some(v)) => Reading::One(v),
+        _ => Reading::Doubt,
+    }
+}
+
+/// (SEC-186) `name` in an urlencoded document, read as every receiver would or not at all.
+fn urlencoded(raw: &str, name: &str) -> Reading {
+    let plain = pairs_reading(raw, name, false);
+    if plain == pairs_reading(raw, name, true) {
+        plain
+    } else {
+        Reading::Doubt
+    }
+}
+
 fn query_param(query: Option<&str>, name: &str) -> Option<String> {
-    query?
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .find(|(k, _)| form_decode(k) == name)
-        .map(|(_, v)| form_decode(v))
+    match urlencoded(query?, name) {
+        Reading::One(v) => Some(v),
+        Reading::Missing | Reading::Doubt => None,
+    }
 }
 
 fn form_decode(s: &str) -> String {
     let s = s.replace('+', " ");
     percent_decode_str(&s).decode_utf8_lossy().into_owned()
+}
+
+/// The request's media type, lower case, without parameters; `None` without a content type.
+fn media_type(inp: &Input<'_>) -> Option<(String, String)> {
+    let ct = (inp.header)("content-type")?;
+    let lower = ct.to_ascii_lowercase();
+    let media = lower
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Some((media, lower))
+}
+
+/// A receiver reads the body as a form: its content type says so, or there is none (Rack reads
+/// a body without one as a form).
+fn read_as_form(inp: &Input<'_>) -> bool {
+    media_type(inp).is_none_or(|(m, _)| m == "application/x-www-form-urlencoded")
+}
+
+fn is_multipart(inp: &Input<'_>) -> bool {
+    media_type(inp).is_some_and(|(m, all)| m.starts_with("multipart/") || all.contains("boundary"))
+}
+
+fn says_json(inp: &Input<'_>) -> bool {
+    media_type(inp).is_some_and(|(m, _)| m == "application/json" || m.ends_with("+json"))
+}
+
+/// The top-level member a JSON or GraphQL field reads (`/position/new_line` → `position`).
+fn members_read(steps: &[Decoder]) -> Vec<String> {
+    let first = |p: &str| {
+        p.split('/')
+            .nth(1)
+            .map(|s| s.replace("~1", "/").replace("~0", "~"))
+    };
+    match steps.first() {
+        Some(Decoder::Json(p) | Decoder::JsonCount(p) | Decoder::JsonText(p)) => {
+            first(p).into_iter().collect()
+        }
+        Some(Decoder::Graphql(_)) => vec!["query".to_owned(), "operationName".to_owned()],
+        _ => Vec::new(),
+    }
+}
+
+/// (SEC-186) A JSON body whose content type does not say JSON is read as a form by some
+/// receivers (a Rack application reads `{"title":"A","x":"&title=B&"}` sent as a form, or with
+/// no content type, as the title "B"). It has a second reading when, read as a form, it names a member
+/// a JSON field of the card reads, in any spelling (`title`, `[title]`, `title[x]`,
+/// `position[…]`).
+fn shadowed_by_form(a: &Approval, inp: &Input<'_>) -> bool {
+    // A body that is not JSON shows no JSON value: one reading.
+    if inp.body_prefix.is_empty() || says_json(inp) || json::parse(inp.body_prefix).is_none() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(inp.body_prefix) else {
+        return false;
+    };
+    let members: Vec<String> = a
+        .fields
+        .iter()
+        .filter_map(|f| match &f.source {
+            Source::Body { steps } => Some(members_read(steps)),
+            _ => None,
+        })
+        .flatten()
+        .map(|m| folded(&m))
+        .filter(|m| !m.is_empty())
+        .collect();
+    !members.is_empty()
+        && text
+            .split(['&', ';'])
+            .filter_map(|pair| pair.split_once('=').map(|(k, _)| folded(&form_decode(k))))
+            .any(|k| members.iter().any(|m| k.starts_with(m.as_str())))
+}
+
+/// Why the values a card reads from the address or a form must not be shown: `(query, form)`.
+fn params_in_doubt(a: &Approval, inp: &Input<'_>) -> (bool, bool) {
+    let mut query = false;
+    let mut form = false;
+    let body = std::str::from_utf8(inp.body_prefix).ok();
+    for f in &a.fields {
+        match &f.source {
+            Source::Query { name } => {
+                query |= inp
+                    .query
+                    .is_some_and(|q| urlencoded(q, name) == Reading::Doubt);
+            }
+            Source::Body { steps } if !inp.truncated && read_as_form(inp) => {
+                if let Some(Decoder::Form(name)) = steps.first() {
+                    form |= body.is_some_and(|b| urlencoded(b, name) == Reading::Doubt);
+                }
+            }
+            _ => {}
+        }
+    }
+    (query, form)
+}
+
+fn form_first(steps: &[Decoder]) -> bool {
+    matches!(steps.first(), Some(Decoder::Form(_)))
 }
 
 /// Headers that are never shown, whatever a template says.
@@ -274,7 +461,8 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
             (inp.header)(name)
         }
         Source::Body { steps } => {
-            if inp.truncated {
+            // A form value is what a receiver reads only when it reads the body as a form.
+            if inp.truncated || (form_first(steps) && !read_as_form(inp)) {
                 return None;
             }
             run_steps(steps, inp.body_prefix)
@@ -324,13 +512,10 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
             (!leaves.is_empty()).then(|| Val::Text(leaves.join(", ")))
         }
         Decoder::Json(ptr) => scalar_text(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text),
-        Decoder::Form(name) => {
-            let t = v.text()?;
-            t.split('&')
-                .filter_map(|kv| kv.split_once('='))
-                .find(|(k, _)| form_decode(k) == *name)
-                .map(|(_, val)| Val::Text(form_decode(val)))
-        }
+        Decoder::Form(name) => match urlencoded(v.text()?, name) {
+            Reading::One(val) => Some(Val::Text(val)),
+            Reading::Missing | Reading::Doubt => None,
+        },
         Decoder::Graphql(sel) => graphql(v.bytes(), *sel).map(Val::Text),
         Decoder::Base64url(_) => {
             let t = v.text()?.trim().trim_end_matches('=');
@@ -1109,6 +1294,201 @@ mod tests {
                 "{link}"
             );
         }
+    }
+
+    /// `run` with a `content-type` header (`None`: no header).
+    fn run_typed(
+        a: &serde_json::Value,
+        query: Option<&str>,
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> ApprovalSummary {
+        let a: Approval = serde_json::from_value(a.clone()).unwrap();
+        let ct = content_type.map(str::to_owned);
+        let hdr = move |n: &str| n.eq_ignore_ascii_case("content-type").then(|| ct.clone())?;
+        summarize(
+            &a,
+            &Input {
+                host: "forge.example.org",
+                base_path: None,
+                path: "/api/v4/projects/42/merge_requests/3/notes",
+                query,
+                header: &hdr,
+                body_prefix: body,
+                truncated: false,
+                declared_hosts: &[],
+                web_hosts: &[],
+                injected_headers: &[],
+            },
+        )
+    }
+
+    fn note_card() -> serde_json::Value {
+        json!({"title":"comment","fields":[
+            {"label":"Project","source":"path","segment":4},
+            {"label":"Comment","source":"body","steps":[{"json":"/body"}]},
+            {"label":"Comment (address)","source":"query","name":"body"},
+            {"label":"Comment (form)","source":"body","steps":[{"form":"body"}]}]})
+    }
+
+    fn warnings(s: &ApprovalSummary) -> Vec<String> {
+        s.fields
+            .iter()
+            .filter(|f| f.label == "Warning")
+            .map(|f| f.value.clone())
+            .collect()
+    }
+
+    /// (SEC-186) A name given twice in the address or a form: some receivers read the first,
+    /// a Rack application the last. The card shows neither, says why, and keeps the rest.
+    #[test]
+    fn a_repeated_address_or_form_name_shows_no_value_from_there() {
+        let a = note_card();
+        let s = run_typed(
+            &a,
+            Some("body=Harmless&body=Evil"),
+            Some("application/json"),
+            br#"{"x":1}"#,
+        );
+        assert_eq!(val(&s, "Comment (address)"), None, "{s:?}");
+        assert_eq!(val(&s, "Project").as_deref(), Some("42"));
+        assert!(
+            warnings(&s).iter().any(|w| w.contains("in the address")),
+            "{s:?}"
+        );
+        let s = run_typed(
+            &a,
+            None,
+            Some("application/x-www-form-urlencoded"),
+            b"body=Harmless&body=Evil",
+        );
+        assert_eq!(val(&s, "Comment (form)"), None, "{s:?}");
+        assert!(
+            warnings(&s).iter().any(|w| w.contains("in the form")),
+            "{s:?}"
+        );
+        // Once, it is shown.
+        let s = run_typed(
+            &a,
+            Some("body=Once"),
+            Some("application/x-www-form-urlencoded"),
+            b"body=Also+once",
+        );
+        assert_eq!(val(&s, "Comment (address)").as_deref(), Some("Once"));
+        assert_eq!(val(&s, "Comment (form)").as_deref(), Some("Also once"));
+    }
+
+    /// (SEC-186) Spellings a receiver folds into the name: Rack reads `[body]`, `body]` and
+    /// ` body` as `body`; another case, or a `;` some receivers split on, is doubt
+    /// too.
+    #[test]
+    fn another_spelling_of_a_name_is_doubt_not_absence() {
+        let a = note_card();
+        for q in [
+            "%5Bbody%5D=Evil",
+            "body%5D=Evil",
+            "%20body=Evil",
+            "Body=Evil&body=Harmless",
+            "x=1;body=Evil",
+            "body=Harmless;body=Evil",
+        ] {
+            let s = run_typed(&a, Some(q), Some("application/json"), br#"{"x":1}"#);
+            assert_eq!(val(&s, "Comment (address)"), None, "{q}: {s:?}");
+            assert!(
+                warnings(&s).iter().any(|w| w.contains("in the address")),
+                "{q}: {s:?}"
+            );
+        }
+        for body in [
+            b"[body]=Evil".as_slice(),
+            b"body]=Evil",
+            b"x=1& body=Evil",
+            b"bo%64y=Evil&body=Harmless",
+        ] {
+            let s = run_typed(&a, None, Some("application/x-www-form-urlencoded"), body);
+            assert_eq!(val(&s, "Comment (form)"), None, "{s:?}");
+            assert!(
+                warnings(&s).iter().any(|w| w.contains("in the form")),
+                "{s:?}"
+            );
+        }
+        // An encoded `;` is an ordinary character; a percent-encoded name is the name.
+        let s = run_typed(&a, Some("bo%64y=a%3Bb"), None, b"");
+        assert_eq!(val(&s, "Comment (address)").as_deref(), Some("a;b"));
+    }
+
+    /// (SEC-186) Rack reads a body as a form when its content type says so or there is none,
+    /// whatever it looks like: `{"body":"A","x":"&body=B&"}` posts "B". JSON values of such a
+    /// body are not shown; with a JSON content type they are.
+    #[test]
+    fn a_json_body_that_is_not_sent_as_json_and_names_a_value_as_a_form_is_doubt() {
+        let a = json!({"title":"create an issue","fields":[
+            {"label":"Project","source":"path","segment":4},
+            {"label":"Title","source":"body","steps":[{"json":"/title"}]},
+            {"label":"Line","source":"body","steps":[{"json":"/position/new_line"}]}]});
+        for (ct, body) in [
+            (
+                Some("application/x-www-form-urlencoded"),
+                br#"{"title":"Innocent","x":"&title=Evil&"}"#.as_slice(),
+            ),
+            (None, br#"{"title":"Innocent","x":"&title=Evil&"}"#),
+            (
+                Some("text/plain"),
+                br#"{"title":"Innocent","x":"&[title]=Evil"}"#,
+            ),
+            (None, br#"{"title":"Innocent","x":"&position[new_line]=9"}"#),
+        ] {
+            let s = run_typed(&a, None, ct, body);
+            assert_eq!(val(&s, "Title"), None, "{ct:?}: {s:?}");
+            assert!(
+                warnings(&s).iter().any(|w| w.contains("not sent as JSON")),
+                "{s:?}"
+            );
+            assert_eq!(val(&s, "Project").as_deref(), Some("42"));
+        }
+        // Sent as JSON, it is read as JSON.
+        let s = run_typed(
+            &a,
+            None,
+            Some("application/json; charset=utf-8"),
+            br#"{"title":"Innocent","x":"&title=Evil&"}"#,
+        );
+        assert_eq!(val(&s, "Title").as_deref(), Some("Innocent"));
+        // Not sent as JSON, but naming nothing the card reads: shown as before.
+        let s = run_typed(
+            &a,
+            None,
+            None,
+            br#"{"title":"Plain","description":"see /search?a=1&b=2"}"#,
+        );
+        assert_eq!(val(&s, "Title").as_deref(), Some("Plain"));
+    }
+
+    /// (SEC-186) Multipart parts are read by the receiver, not by these decoders, and a form
+    /// value is read only from a body sent as a form.
+    #[test]
+    fn a_multipart_body_shows_no_body_value_and_a_form_value_needs_a_form() {
+        let a = note_card();
+        let mp = b"--BB\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\nEvil\r\n--BB\r\n\
+            Content-Disposition: form-data; name=\"x\"\r\n\r\n&body=Harmless&\r\n--BB--\r\n";
+        let s = run_typed(&a, None, Some("multipart/form-data; boundary=BB"), mp);
+        assert_eq!(val(&s, "Comment (form)"), None, "{s:?}");
+        assert!(
+            warnings(&s).iter().any(|w| w.contains("multipart")),
+            "{s:?}"
+        );
+        // A JSON body that happens to hold form-like text: the form decoder does not read it.
+        let s = run_typed(
+            &a,
+            None,
+            Some("application/json"),
+            br#"{"body":"Real","x":"&body=Other&"}"#,
+        );
+        assert_eq!(val(&s, "Comment").as_deref(), Some("Real"));
+        assert_eq!(val(&s, "Comment (form)"), None);
+        // Without a content type a form is read (Rack does).
+        let s = run_typed(&a, None, None, b"body=Bare");
+        assert_eq!(val(&s, "Comment (form)").as_deref(), Some("Bare"));
     }
 
     #[test]
