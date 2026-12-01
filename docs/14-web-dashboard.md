@@ -4162,7 +4162,16 @@ and this section's vocabulary: the agent's **account** on GitLab, the **token**,
      (a select of the candidates: label, account and scope). **Check** runs the presence probe and shows "This is
      @nightmanager (Night Manager)." and, for Jira, the project list.
   2. **Projects** (Jira only): "Which projects should <Agent> listen in for mentions? Assignments reach it from
-     anywhere." A searchable multi-select of the projects the token can browse, at most 50.
+     anywhere." A searchable multi-select of the projects the token can browse. (FIX-321) Two lines keep the two
+     numbers apart. Above the list, how many are offered: "Showing all <N> projects <Agent>'s account can browse"
+     ("Showing the 1 project …" for one), or, when the probe says `choices_truncated.projects`, "Showing the first
+     5 000; type to search the rest". Under the search, the cap on the chosen: "<Agent> can listen in up to 50
+     projects (<n> chosen)". A complete list is searched in the browser. A cut list is searched on the server
+     (`choices_query`, C-1185) once typing stops and at least two characters are typed: until the answer, the
+     matches among those already loaded show under "Searching all projects…"; then the server's matches, under "<n>
+     projects match" (or "Showing the first 5 000 matches; type more to narrow them"). A search that fails keeps the
+     loaded matches and says why. With the search empty, chosen projects that are not in the loaded list are listed
+     first, so they can be taken out (a saved one not met in a search shows its key).
   3. **What <Agent> may do with this account**: the usual access choice (`read` / `ask` / `act`, or **Only answer
      tags**, the default, which gives no app access): "Answering tags doesn't need app access. App access lets <Agent>
      also use GitLab itself: read other projects, comment on its own, push, merge." The choices and their permission

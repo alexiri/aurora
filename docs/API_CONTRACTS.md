@@ -3305,7 +3305,8 @@ body. No route here is ever an agent tool.
 type PresenceConnectionSpec = { app_id: string; app_name: string; method_id: string;
   /** existing connections the caller may give for this server: */ candidates: { id: Uuid; label: string; scope: "workspace" | "organization"; account: string | null }[] };
 interface PresenceProbe { account: { handle: string; display_name: string }; token_expires_at: Timestamp | null;
-  choices: { projects?: { value: string; label: string }[] }; warnings: string[] }
+  choices: { projects?: { value: string; label: string }[] }; warnings: string[];
+  choices_truncated?: Record<string, boolean> /* FIX-321 */ }
 // Presence (M6) gains: connection, setup, poll (C-1187). PresenceOption (C-39) gains: can_attach, connection (C-1182).
 // UserLink.method gains "sso_username" (C-1183). Connection gains: token, backs_presences (C-1187).
 ```
@@ -4301,6 +4302,26 @@ connection list (C-1216) and the instance rule routes (C-1224) already serve the
   see the workspace: `forbidden` for a member who is not an owner, `workspace_access_required` for an organization
   administrator without own access (D-477, D-538), `workspace_mismatch` for a key of another workspace; 404 for a
   caller who cannot see it, another organization's owner or organization key included.
+
+## FIX-321: a Jira agent chooses from every project its account browses
+
+Nothing is widened: the list is what the agent's own account browses, read with its own token, as before. No new
+route, number or migration. These amend C-710 and C-1185.
+
+- **C-710 amendment.** The `credentials.validate` op gains optional `choices_query: { "<field>": string }` (probe
+  mode): a text to search that field's choices for. The result gains optional `choices_truncated: { "<field>":
+  boolean }`: `true` when `choices.<field>` is not all of them (or, with a query, not all the matches). Both are
+  additive; a connector that does not search ignores the query and a dashboard treats an absent map as complete.
+  C-710's limit of 100 entries per field stays for the integration probe (C-711); the presence probe allows 5 000.
+- **C-1185 amendment.** `POST /v1/agents/{agent}/presences:probe` body gains optional `choices_query` (at most 8
+  entries, field names ≤ 64 characters, texts ≤ 200; else 400 `invalid_request`, `details.fields[0].path =
+  "/choices_query"`), passed to the connector unchanged. `PresenceProbe` gains optional `choices_truncated:
+  Record<string, boolean>`, left out when nothing was cut. The core keeps at most **5 000** entries per field (it kept
+  500 before, saying nothing) and sets `choices_truncated.<field>` when it cuts one itself. Rate class (`check`),
+  authorization (`can_own`) and "nothing stored, the token never echoed" are unchanged.
+- **Jira.** `choices.projects` is every project of `GET /rest/api/2/project` for the presence's token (it does not
+  page on 10.3.28), up to 5 000; names are cut at 100 characters. `choices_query.projects` matches key or name, any
+  case (`27 §The projects offered`). The number an agent listens in stays at most 50.
 
 ## Shared schemas
 

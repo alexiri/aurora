@@ -138,6 +138,30 @@ describe("the tracker row", () => {
     expect(calls.find((c) => c.key === "PATCH /v1/presences/p1")?.body).toEqual({ setup: { projects: ["OPS", "NET"] } });
   });
 
+  // (FIX-321) A cut list: a saved project beyond it still shows, and the rest is searched with the account's connection.
+  it("keeps a saved project beyond a cut list and searches the rest with the connected account", async () => {
+    const calls = setup(trackerPresence({ connector_id: "jira", tenant_label: "its.example.org/jira", setup: { projects: ["ZULU"] } }), {
+      "POST /v1/agents/a1/presences:probe": (_req, body) =>
+        (body as { choices_query?: unknown }).choices_query
+          ? json(200, probeResult({ choices: { projects: [{ value: "YANKEE", label: "Yankee" }] } }))
+          : json(200, probeResult({ choices: { projects: [{ value: "OPS", label: "Operations" }] }, choices_truncated: { projects: true } })),
+    });
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Projects…" }));
+    const step = await screen.findByTestId("tracker-attach-projects");
+    expect(await within(step).findByRole("checkbox", { name: "ZULU" })).toBeChecked();
+    fireEvent.change(within(step).getByLabelText("Search projects"), { target: { value: "yank" } });
+    fireEvent.click(await within(step).findByRole("checkbox", { name: "Yankee" }, { timeout: 4_000 }));
+    expect(calls.filter((c) => c.key === "POST /v1/agents/a1/presences:probe").at(-1)?.body).toEqual({
+      integration_id: "i1",
+      connection: { connection_id: "c1" },
+      choices_query: { projects: "yank" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save projects" }));
+    await waitFor(() => expect(calls.some((c) => c.key === "PATCH /v1/presences/p1")).toBe(true));
+    expect(calls.find((c) => c.key === "PATCH /v1/presences/p1")?.body).toEqual({ setup: { projects: ["ZULU", "YANKEE"] } });
+  });
+
   it("disconnects after a confirmation that says what stays", async () => {
     const calls = setup(trackerPresence(), { "DELETE /v1/presences/p1": () => json(204, null) });
     view(false);

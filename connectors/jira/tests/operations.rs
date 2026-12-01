@@ -963,6 +963,7 @@ fn validate_op(config: Value, token: Option<&str>, probe: bool) -> CredentialsVa
         config,
         credentials: token.map_or_else(|| json!({}), |t| json!({"token": t})),
         mode: probe.then(|| CredentialsValidateOp::PROBE.to_owned()),
+        choices_query: Default::default(),
     }
 }
 
@@ -1041,6 +1042,91 @@ async fn validation_names_the_account_and_offers_its_projects() {
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::Invalid);
+    t.finish().await;
+}
+
+/// The project keys a probe offers, and whether it says the list was cut.
+async fn offered(t: &T, search: Option<&str>) -> (Vec<String>, bool) {
+    let mut op = validate_op(json!({"server_url": SERVER}), Some(&t.token), true);
+    if let Some(text) = search {
+        op.choices_query.insert("projects".into(), text.into());
+    }
+    let r = t.connector.validate(op).await.unwrap();
+    let keys = r["choices"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["value"].as_str().unwrap().to_owned())
+        .collect();
+    (
+        keys,
+        r["choices_truncated"]["projects"]
+            .as_bool()
+            .unwrap_or(false),
+    )
+}
+
+/// `count` further projects `K0001`…, beside the two the fake starts with (`NET`, `OPS`).
+fn many(count: u64) -> impl FnOnce(&aurora_conformance_connector::jira_platform::FakeJira) {
+    move |j| {
+        for n in 1..=count {
+            j.add_project(20_000 + n, &format!("K{n:04}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_project_is_offered_up_to_the_ceiling() {
+    // 5 000 in all: complete, and nothing says otherwise.
+    let t = start(Options::default(), many(4_998)).await;
+    let (keys, truncated) = offered(&t, None).await;
+    assert_eq!(keys.len(), 5_000);
+    assert!(!truncated);
+    assert_eq!(keys.last().map(String::as_str), Some("OPS"));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn past_the_ceiling_the_list_says_it_was_cut_and_a_search_finds_the_rest() {
+    // 5 001 in all.
+    let t = start(Options::default(), many(4_999)).await;
+    let (keys, truncated) = offered(&t, None).await;
+    assert_eq!(keys.len(), 5_000);
+    assert!(truncated);
+    assert_eq!(keys[0], "K0001");
+    // The last by key is the one left out; a search over the whole list finds it, by key
+    // or by name, whatever the case.
+    assert!(!keys.contains(&"OPS".to_owned()));
+    for search in ["ops", "  Project OPS "] {
+        assert_eq!(
+            offered(&t, Some(search)).await,
+            (vec!["OPS".to_owned()], false),
+            "{search}"
+        );
+    }
+    assert_eq!(
+        offered(&t, Some("k001")).await.0,
+        (10..20).map(|n| format!("K{n:04}")).collect::<Vec<_>>()
+    );
+    assert_eq!(offered(&t, Some("nothing like it")).await, (vec![], false));
+    // A search that matches more than the ceiling says it was cut too.
+    let (keys, truncated) = offered(&t, Some("project")).await;
+    assert_eq!((keys.len(), truncated), (5_000, true));
+    // An empty search is none.
+    let (keys, truncated) = offered(&t, Some("  ")).await;
+    assert_eq!((keys.len(), truncated), (5_000, true));
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn keys_that_could_change_a_query_are_never_offered() {
+    let t = start(Options::default(), |j| {
+        j.add_project(30_001, "BAD\") OR project is not EMPTY");
+        j.add_project(30_002, "BAD-KEY");
+    })
+    .await;
+    assert_eq!(offered(&t, None).await.0, ["NET", "OPS"]);
+    assert_eq!(offered(&t, Some("bad")).await.0, Vec::<String>::new());
     t.finish().await;
 }
 

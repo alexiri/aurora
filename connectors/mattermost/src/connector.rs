@@ -349,6 +349,7 @@ impl MattermostConnector {
             shared_bot: None,
             capabilities: None,
             choices: BTreeMap::from([("team".to_owned(), choices)]),
+            choices_truncated: BTreeMap::new(),
             warnings,
             presence: None,
         };
@@ -508,6 +509,7 @@ impl MattermostConnector {
             }),
             capabilities: (!caps.is_empty()).then_some(caps),
             choices: BTreeMap::new(),
+            choices_truncated: BTreeMap::new(),
             warnings: Vec::new(),
             presence: None,
         };
@@ -841,6 +843,7 @@ mod tests {
             config,
             credentials,
             mode: Some(CredentialsValidateOp::PROBE.to_owned()),
+            choices_query: BTreeMap::new(),
         }
     }
 

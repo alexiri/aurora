@@ -535,7 +535,15 @@ pub async fn probe(
         connector: &connector,
         spec,
     };
-    backed::probe(s, c, &agent, &p, &req.connection).await
+    backed::probe(
+        s,
+        c,
+        &agent,
+        &p,
+        &req.connection,
+        &req.choices_query.unwrap_or_default(),
+    )
+    .await
 }
 
 /// `PATCH /v1/presences/{id}` (C-1185): the non-secret settings, under the attach rule.

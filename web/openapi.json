@@ -76468,6 +76468,16 @@
             "type": "object",
             "description": "Per setup field that declares `choices: \"from_validate\"` (e.g. `projects`)."
           },
+          "choices_truncated": {
+            "type": "object",
+            "description": "`true` for a field whose `choices` are not all of them; left out when every list is\ncomplete.",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "token_expires_at": {
             "type": [
               "string",
@@ -76969,6 +76979,19 @@
           "connection"
         ],
         "properties": {
+          "choices_query": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Per setup field a text to search that field's choices for (e.g. `projects`), for a\nlist that came back in `choices_truncated`.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "connection": {
             "$ref": "#/components/schemas/PresenceConnectionInput"
           },

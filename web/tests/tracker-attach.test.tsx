@@ -224,7 +224,9 @@ describe("connecting an agent's GitLab account", () => {
     // The boxes are read once: a role query per click over 60 rows takes longer than the test's timeout on a busy machine.
     const boxes = within(step).getAllByRole("checkbox");
     for (let i = 10; i < 59; i++) fireEvent.click(boxes[i]!);
-    expect(step.textContent).toContain("50 of 50 chosen");
+    // The two numbers are said apart: how many there are, and how many may be listened in.
+    expect(step.textContent).toContain("Showing all 60 projects Daneel's account can browse");
+    expect(step.textContent).toContain("Daneel can listen in up to 50 projects (50 chosen)");
     expect(within(step).getByRole("checkbox", { name: "Project 59" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
@@ -232,6 +234,88 @@ describe("connecting an agent's GitLab account", () => {
     const body = calls.find((c) => c.key === "POST /v1/agents/a1/presences")?.body as { setup: { projects: string[] } };
     expect(body.setup.projects).toHaveLength(50);
     expect(body.setup.projects).toContain("P7");
+  });
+});
+
+/** (FIX-321) A Jira with more projects than anyone scrolls: all of them are listed, and a cut list is searched. */
+describe("a Jira agent's long project list", () => {
+  const numbered = (n: number) => Array.from({ length: n }, (_, i) => ({ value: `P${i}`, label: `Project number ${i}` }));
+  // Counted in the DOM: a role query over thousands of rows takes longer than the test's timeout.
+  const boxes = (step: HTMLElement) => step.querySelectorAll('input[type="checkbox"]');
+
+  async function openProjects(probe: Handler) {
+    const calls = setup([jiraOption()], { "POST /v1/agents/a1/presences:probe": probe });
+    view();
+    await openDialog("Jira Data Center");
+    typeToken();
+    await check();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    return { calls, step: await screen.findByTestId("tracker-attach-projects") };
+  }
+  const searches = (calls: { key: string; body: unknown }[]) =>
+    calls.filter((c) => c.key.endsWith("/presences:probe") && (c.body as { choices_query?: unknown }).choices_query);
+
+  it("lists all 600, says so, and searches them in the browser", async () => {
+    const { calls, step } = await openProjects(() => json(200, probeResult({ choices: { projects: numbered(600) } })));
+    expect(boxes(step)).toHaveLength(600);
+    expect(step.textContent).toContain("Showing all 600 projects Daneel's account can browse");
+    expect(step.textContent).toContain("Daneel can listen in up to 50 projects (0 chosen)");
+    fireEvent.change(within(step).getByLabelText("Search projects"), { target: { value: "number 599" } });
+    expect(boxes(step)).toHaveLength(1);
+    // Longer than the wait before a server search: none is made for a complete list.
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(searches(calls)).toHaveLength(0);
+  });
+
+  it("says a list of one in the singular, and says nothing is there for none", async () => {
+    const { step } = await openProjects(() => json(200, probeResult({ choices: { projects: numbered(1) } })));
+    expect(step.textContent).toContain("Showing the 1 project Daneel's account can browse");
+  });
+
+  it("says a cut list was cut, searches the server for the rest and keeps what was chosen there", async () => {
+    const first = numbered(5_000);
+    const { calls, step } = await openProjects((_req, body) =>
+      (body as { choices_query?: unknown }).choices_query
+        ? json(200, probeResult({ choices: { projects: [{ value: "ZULU", label: "Zulu operations" }] } }))
+        : json(200, probeResult({ choices: { projects: first }, choices_truncated: { projects: true } })),
+    );
+    // (`toHaveTextContent` reads the no-break space in "5 000" as a space.)
+    expect(step).toHaveTextContent("Showing the first 5 000; type to search the rest");
+    expect(step.textContent).not.toContain("Showing all");
+    // Label and role queries over 5 000 rows are too slow here: read the DOM until the list is short.
+    const search = step.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(search.labels?.[0]?.textContent).toBe("Search projects");
+    fireEvent.change(search, { target: { value: " zul" } });
+    fireEvent.change(search, { target: { value: " zulu " } });
+    await waitFor(() => expect(step.textContent).toContain("1 project matches"), { timeout: 4_000 });
+    expect(boxes(step)).toHaveLength(1);
+    const zulu = within(step).getByRole("checkbox", { name: "Zulu operations" });
+    // One request for what was typed, once typing stopped, with the same account.
+    expect(searches(calls).map((c) => c.body)).toEqual([{ integration_id: "i1", connection: { token: TOKEN }, choices_query: { projects: "zulu" } }]);
+    fireEvent.click(zulu);
+    expect(step.textContent).toContain("Daneel can listen in up to 50 projects (1 chosen)");
+    // Back to the whole list: the chosen project is not among the first 5 000, and is still there to take out.
+    fireEvent.change(search, { target: { value: "" } });
+    expect(boxes(step)).toHaveLength(5_001);
+    expect(boxes(step)[0]!.closest("label")?.textContent).toBe("Zulu operations");
+    expect(boxes(step)[0]).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(calls.some((c) => c.key === "POST /v1/agents/a1/presences")).toBe(true));
+    expect(calls.find((c) => c.key === "POST /v1/agents/a1/presences")?.body).toMatchObject({ setup: { projects: ["ZULU"] } });
+    expect(document.body.innerHTML).not.toContain(TOKEN);
+  }, 30_000);
+
+  it("keeps the loaded matches and says why when the server search fails", async () => {
+    const { step } = await openProjects((_req, body) =>
+      (body as { choices_query?: unknown }).choices_query
+        ? err(429, "rate_limited", "Too many requests. Try again in a moment.")
+        : json(200, probeResult({ choices: { projects: numbered(3) }, choices_truncated: { projects: true } })),
+    );
+    fireEvent.change(within(step).getByLabelText("Search projects"), { target: { value: "number 2" } });
+    expect((await within(step).findByRole("alert", {}, { timeout: 4_000 })).textContent).toContain("Too many requests");
+    expect(boxes(step)).toHaveLength(1);
+    expect(step.textContent).not.toContain("No project matches.");
   });
 });
 

@@ -448,6 +448,10 @@ pub struct PatchPresenceRequest {
 pub struct ProbePresenceRequest {
     pub integration_id: Uuid,
     pub connection: PresenceConnectionInput,
+    /// Per setup field a text to search that field's choices for (e.g. `projects`), for a
+    /// list that came back in `choices_truncated`.
+    #[serde(default)]
+    pub choices_query: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -463,6 +467,10 @@ pub struct PresenceProbe {
     /// Per setup field that declares `choices: "from_validate"` (e.g. `projects`).
     #[schema(value_type = Object)]
     pub choices: BTreeMap<String, Vec<ProbeChoice>>,
+    /// `true` for a field whose `choices` are not all of them; left out when every list is
+    /// complete.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices_truncated: BTreeMap<String, bool>,
     pub warnings: Vec<String>,
 }
 

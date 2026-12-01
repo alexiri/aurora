@@ -16626,6 +16626,13 @@ export interface components {
             account: components["schemas"]["ProbedAccount"];
             /** @description Per setup field that declares `choices: "from_validate"` (e.g. `projects`). */
             choices: Record<string, never>;
+            /**
+             * @description `true` for a field whose `choices` are not all of them; left out when every list is
+             *     complete.
+             */
+            choices_truncated?: {
+                [key: string]: boolean;
+            };
             /** Format: date-time */
             token_expires_at?: string | null;
             warnings: string[];
@@ -16784,6 +16791,13 @@ export interface components {
         };
         /** @description `POST /v1/agents/{agent}/presences:probe`. */
         ProbePresenceRequest: {
+            /**
+             * @description Per setup field a text to search that field's choices for (e.g. `projects`), for a
+             *     list that came back in `choices_truncated`.
+             */
+            choices_query?: {
+                [key: string]: string;
+            } | null;
             connection: components["schemas"]["PresenceConnectionInput"];
             /** Format: uuid */
             integration_id: string;

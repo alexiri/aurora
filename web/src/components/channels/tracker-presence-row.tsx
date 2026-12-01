@@ -17,19 +17,19 @@ import { useOrg } from "@/lib/api/queries";
 import { attachErrorText, tagLine, trackerStateText } from "@/lib/channels";
 
 import { isPaused, PausedPresence } from "./presence-paused";
-import { ProjectPicker } from "./project-picker";
+import { ProjectPicker, projectsOf } from "./project-picker";
 import { channelError } from "./shared";
-import { asksProjects, projectsOf } from "./tracker-attach-dialog";
+import { asksProjects } from "./tracker-attach-dialog";
 
 /** The same picker as the connect dialog, filled by checking the account that is already connected. */
 function ProjectsDialog({ agentId, agentName, presence, onClose }: { agentId: string; agentName: string; presence: Presence; onClose: () => void }) {
   const saved = (presence.setup as { projects?: string[] } | null)?.projects ?? [];
   const [chosen, setChosen] = useState<string[]>(saved);
   const patch = usePatchPresence(agentId);
+  const account = { integration_id: presence.integration_id, connection: { connection_id: presence.connection!.id } };
   const probe = useQuery({
     queryKey: ["presence-projects", presence.id] as const,
-    queryFn: () =>
-      probePresence(agentId, { integration_id: presence.integration_id, connection: { connection_id: presence.connection!.id } }),
+    queryFn: () => probePresence(agentId, account),
     retry: false,
     gcTime: 0,
   });
@@ -51,7 +51,14 @@ function ProjectsDialog({ agentId, agentName, presence, onClose }: { agentId: st
       {probe.isPending ? (
         <Loading />
       ) : probe.data ? (
-        <ProjectPicker agentName={agentName} projects={projectsOf(probe.data.choices)} value={chosen} onChange={setChosen} />
+        <ProjectPicker
+          agentName={agentName}
+          list={projectsOf(probe.data)}
+          search={async (text) => projectsOf(await probePresence(agentId, { ...account, choices_query: { projects: text } }))}
+          formatError={channelError}
+          value={chosen}
+          onChange={setChosen}
+        />
       ) : null}
     </FormDialog>
   );
