@@ -696,6 +696,8 @@ const ROWS: &[Row] = &[
     r("GET", "/v1/admin/tool-problems/{id}/reports", G::Inst, true),
     r("GET", "/v1/orgs/{org}/tool-problems", G::Admin, false),
     r("GET", "/v1/orgs/{org}/tool-problems/{id}", G::Admin, false),
+    // (P6-XORG-1, C-1251) an organization's links across organizations: owners and admins.
+    r("GET", "/v1/orgs/{org}/agent-links", G::Admin, false),
     r(
         "GET",
         "/v1/orgs/{org}/tool-problems/{id}/reports",
