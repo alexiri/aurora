@@ -1,8 +1,10 @@
 //! Agent links across organizations (P6-XORG-1, D-543, D-549, SEC-190). **The one place** that
 //! decides whether two organizations may link agents or exchange a task:
 //! [`cross_org_allowed`] (both organizations switched it on, each lists the other or lists
-//! nobody) and, for one direction of flow, [`governance_ok`] (the receiving organization's
-//! governance gate). Nothing else reads `settings.agent_links_cross_org`.
+//! nobody) and, for a link and the flows it allows, [`pause_of`] (that predicate, then the
+//! receiving organization's governance gate of each flow, [`gate_passes`]): the one decision
+//! behind link creation, the task checks, the views and the settle. Nothing else reads
+//! `settings.agent_links_cross_org`.
 //!
 //! The setting lives in `organizations.settings.agent_links_cross_org`:
 //! `{ enabled: bool (default false), partners: uuid[] | null (default null = any organization
@@ -132,7 +134,7 @@ pub struct Pause {
     pub org: Uuid,
 }
 
-/// The pure form of [`governance_ok`]: may `from` hand `to` a task under `to`'s gate?
+/// The governance gate of one flow: may `from` hand `to` a task under `to`'s gate?
 pub fn gate_passes(from: &OrgFacts, to: &OrgFacts) -> bool {
     !to.cross.governance_gate || at_least_as_strict(from.reach.as_ref(), to.reach.as_ref())
 }
@@ -228,23 +230,6 @@ pub async fn cross_org_allowed(
     })
 }
 
-/// May `from` hand `to` a task: [`cross_org_allowed`] and the gate of `to` (see the module doc)?
-pub async fn flow_allowed(
-    conn: &mut PgConnection,
-    from_org: Uuid,
-    to_org: Uuid,
-    share: bool,
-) -> Result<bool, DbError> {
-    if from_org == to_org {
-        return Ok(false);
-    }
-    let facts = load(conn, &[from_org, to_org], share).await?;
-    Ok(match (facts.get(&from_org), facts.get(&to_org)) {
-        (Some(f), Some(t)) => allowed_between(f, t) && gate_passes(f, t),
-        _ => false,
-    })
-}
-
 /// Store an organization's reach (what [`at_least_as_strict`] compares); `true` when the stored
 /// value changed (a rerun with nothing new writes nothing).
 pub async fn store_reach<'e, E: PgExecutor<'e>>(
@@ -263,6 +248,47 @@ pub async fn store_reach<'e, E: PgExecutor<'e>>(
     .await?
     .rows_affected()
         == 1)
+}
+
+/// [`store_reach`] only while the governance document is still at `revision` (computed without a
+/// lock: a governance change that committed in between already stored its own reach, which this
+/// never overwrites); `true` when the stored value changed.
+pub async fn store_reach_at<'e, E: PgExecutor<'e>>(
+    exec: E,
+    org: Uuid,
+    revision: i64,
+    reach: &Reach,
+) -> Result<bool, DbError> {
+    let v: BTreeMap<&String, Vec<&String>> =
+        reach.iter().map(|(k, s)| (k, s.iter().collect())).collect();
+    Ok(sqlx::query(
+        "UPDATE organizations SET llm_reach = $3
+          WHERE id = $1 AND governance_revision = $2 AND llm_reach IS DISTINCT FROM $3",
+    )
+    .bind(org)
+    .bind(revision)
+    .bind(json!(v))
+    .execute(exec)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+/// The organizations with an agent on a side of a link across organizations.
+pub async fn orgs_with_cross_links<'e, E: PgExecutor<'e>>(exec: E) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT org_id FROM (
+            SELECT a.org_id FROM agent_links l
+              JOIN agents a ON a.id = l.agent_a_id JOIN agents b ON b.id = l.agent_b_id
+             WHERE a.org_id <> b.org_id
+            UNION
+            SELECT b.org_id FROM agent_links l
+              JOIN agents a ON a.id = l.agent_a_id JOIN agents b ON b.id = l.agent_b_id
+             WHERE a.org_id <> b.org_id
+         ) o ORDER BY org_id",
+    )
+    .fetch_all(exec)
+    .await?)
 }
 
 /// A cross-organization link as an organization's administrators read it.

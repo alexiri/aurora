@@ -632,6 +632,35 @@ pub fn spawn_emergency_expiry(state: crate::app::AppState) {
     crate::domains::emergency_access::service::spawn_emergency_expiry(state);
 }
 
+/// (P6-XORG-1 security review) The stored reach of the organizations with links across
+/// organizations, recomputed every minute under the instance ceiling in force (see
+/// `governance::service::refresh_cross_org_reaches`): the bound on how long the governance gate
+/// can compare a reach older than an instance change. Every API replica; idempotent (a reach
+/// that did not move writes nothing).
+pub const CROSS_ORG_REACH_EVERY: Duration = Duration::from_secs(60);
+
+pub fn spawn_cross_org_reach_refresh(state: crate::app::AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(CROSS_ORG_REACH_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            match crate::domains::governance::service::refresh_cross_org_reaches(&state).await {
+                Ok(c) if !c.is_empty() => {
+                    tracing::info!(
+                        organizations = c.len(),
+                        "cross-organization reach refreshed"
+                    );
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e.message(), "cross-organization reach refresh failed");
+                }
+            }
+        }
+    });
+}
+
 /// (P4-SSH-2, C-794) The stale-session sweep: every API replica, every 30 s, closes the open
 /// `ssh_sessions` rows whose lease passed (`SKIP LOCKED`, the guarded close-exactly-once
 /// transition, one `agent.ssh.close` row each). A no-op while `ssh.enabled` is off.

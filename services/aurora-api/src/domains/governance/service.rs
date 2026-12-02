@@ -152,6 +152,41 @@ pub async fn refresh_reach(
     Ok(())
 }
 
+/// (P6-XORG-1 security review) The bound on the stored reach's freshness: every minute, the
+/// reach of each organization with a link across organizations is recomputed from its stored
+/// document under the instance ceiling this replica holds now, and an organization whose reach
+/// moved has its links settled (paused, its live tasks ended). The instance-change
+/// re-evaluation does the same at once; this repeats it when that job failed or has not reached
+/// the organization yet, so a looser sender passes the gate for at most a minute after an
+/// instance change, never until the next change or restart. No lock is held: a document changed
+/// meanwhile stored its own reach, which this never overwrites (`store_reach_at`). Returns the
+/// organizations whose reach changed.
+pub async fn refresh_cross_org_reaches(state: &AppState) -> Result<Vec<Uuid>, ApiError> {
+    use aurora_db::repo::cross_org;
+    let inst = state.gov_instance();
+    let mut changed = Vec::new();
+    for org in cross_org::orgs_with_cross_links(&state.pool).await? {
+        let Some((raw, revision)) = repo::get(&state.pool, org).await? else {
+            continue;
+        };
+        let doc = match g::from_stored(&raw, &inst) {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::error!(%org, error = %e, "malformed organization governance document; reach not refreshed");
+                continue;
+            }
+        };
+        let eff = g::effective(&inst, &doc);
+        if cross_org::store_reach_at(&state.pool, org, revision, &reach_of(&eff)).await? {
+            changed.push(org);
+        }
+    }
+    if !changed.is_empty() {
+        crate::domains::agent_links::settle::settle_logged(&state.pool, Some(&changed)).await;
+    }
+    Ok(changed)
+}
+
 /// The `08 §11.2` re-evaluation of one organization's stored state against its effective
 /// governance, inside the caller's transaction (no provider calls): LLM secrets whose verified
 /// origin no longer complies become `mismatch`; agent model overrides that are no longer allowed

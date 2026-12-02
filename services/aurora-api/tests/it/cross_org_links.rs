@@ -742,11 +742,54 @@ async fn the_governance_gate_refuses_a_looser_sender_and_a_missing_reach_fails_c
         )
         .await;
     assert_eq!(s, 200);
-    // Gate on again: the link allows both ways, A is looser than B, so A's task is refused at the
-    // task (the link is paused), while B's task to A (B is the stricter sender) goes through.
+    // Gate on again: the link allows both ways and A is looser than B, so the link is paused, and
+    // a paused link carries no task in either direction (security review: the task checks use the
+    // views' and the settle's one decision, so no task opens that the next settle would end).
     x.enable(x.org_b, json!({"governance_gate": true})).await;
     let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
     assert!(err(&res).contains("model governance"), "{res:?}");
+    let (_, res) = x.message(x.b, x.u.id, "@daneel").await;
+    assert!(err(&res).contains("model governance"), "{res:?}");
+    aurora_api::domains::agent_links::settle::settle(x.h.pool(), None)
+        .await
+        .unwrap();
+    let link_id = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        x.one::<Option<String>>(&format!(
+            "SELECT paused_reason FROM agent_links WHERE id = '{link_id}'"
+        ))
+        .await
+        .as_deref(),
+        Some("governance_gate")
+    );
+    // Narrowed back to B handing A tasks only (narrowing needs one side): B's task goes through,
+    // and the link resumes at once (no wait for the sweep).
+    let (_, l) = x
+        .call(
+            &x.u,
+            Method::GET,
+            &format!("/v1/agents/{}/links", x.a),
+            None,
+        )
+        .await;
+    let (s, e) = x
+        .call(
+            &x.u,
+            Method::PUT,
+            &format!("/v1/agent-links/{}/direction", v["id"].as_str().unwrap()),
+            Some(json!({"agent_id": x.a, "direction": "from_peer",
+                "revision": l["items"][0]["revision"]})),
+        )
+        .await;
+    assert_eq!(s, 200, "{e}");
+    assert_eq!(e["paused"], Value::Null);
+    assert_eq!(
+        x.one::<Option<String>>(&format!(
+            "SELECT paused_reason FROM agent_links WHERE id = '{link_id}'"
+        ))
+        .await,
+        None
+    );
     let (_, res) = x.message(x.b, x.u.id, "@daneel").await;
     assert_eq!(ok(&res)["status"], "sent", "{res:?}");
     // An organization whose reach was never computed is not as strict as anyone: fails closed.
@@ -856,4 +899,389 @@ async fn deleting_the_link_audits_both_logs_and_an_unlinked_agent_stays_unreacha
     let (_, res) = x.message(x.a, x.u.id, "@daneel2").await;
     assert_eq!(ok(&res)["status"], "sent");
     let _ = a2;
+}
+
+// ---------------------------------------------------------------- security review (SEC-190)
+
+impl X {
+    async fn task_conv(&self, task: Uuid) -> Uuid {
+        self.one(&format!(
+            "SELECT task_conversation_id FROM peer_tasks WHERE id = '{task}'"
+        ))
+        .await
+    }
+
+    async fn status(&self, task: Uuid) -> String {
+        self.one(&format!(
+            "SELECT status FROM peer_tasks WHERE id = '{task}'"
+        ))
+        .await
+    }
+
+    /// Notices with `code` in `conv` (their payloads).
+    async fn notices(&self, conv: Uuid, code: &str) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM transcript_events
+              WHERE conversation_id = $1 AND type = 'notice' AND payload->>'code' = $2
+              ORDER BY seq",
+        )
+        .bind(conv)
+        .bind(code)
+        .fetch_all(self.h.pool())
+        .await
+        .unwrap()
+    }
+
+    /// A pending gateway approval raised by `agent` (of `org`, `ws`) in `conv`, written to the
+    /// transcripts as the bus listener does. Returns its id.
+    async fn raise_approval(&self, org: Uuid, ws: Uuid, agent: Uuid, conv: Uuid) -> Uuid {
+        let p = self.h.pool();
+        let gw = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO gateway_instances (id, hostname, version, started_at, last_seen_at)
+             VALUES ($1,'h','0',now(),now())",
+        )
+        .bind(gw)
+        .execute(p)
+        .await
+        .unwrap();
+        let turn: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM turns WHERE conversation_id = $1 AND role = 'turn'
+               AND status IN ('queued','dispatched','running') LIMIT 1",
+        )
+        .bind(conv)
+        .fetch_optional(p)
+        .await
+        .unwrap();
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id,
+                gateway_instance_id, method, host, path, summary, status, deadline)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'POST','api.example.com','/x',
+                '{\"title\":\"Push to GitLab\",\"source\":\"generic\"}','pending',
+                now() + interval '5 minutes')",
+        )
+        .bind(id)
+        .bind(org)
+        .bind(ws)
+        .bind(agent)
+        .bind(conv)
+        .bind(turn)
+        .bind(gw)
+        .execute(p)
+        .await
+        .unwrap();
+        aurora_api::domains::approvals::transcript::write_current(&self.h.state, id)
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn lose_ws_b(&self) {
+        sqlx::query("DELETE FROM workspace_access WHERE workspace_id = $1 AND user_id = $2")
+            .bind(self.ws_b)
+            .bind(self.u.id)
+            .execute(self.h.pool())
+            .await
+            .unwrap();
+    }
+}
+
+/// (Review, high) The report is what crosses, so `complete_task` meets the whole check at the
+/// moment it would cross: a requester who lost one side, or organizations that stopped allowing
+/// it before any settle ran, get the close line and never the report.
+#[tokio::test]
+async fn the_report_is_checked_when_it_would_cross() {
+    let x = x().await;
+    x.linked().await;
+    // The requester loses the receiving workspace; nothing wakes the task before the report.
+    let (origin, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let tconv = x.task_conv(task).await;
+    x.lose_ws_b().await;
+    let res = x
+        .tool(
+            x.b,
+            tconv,
+            None,
+            "complete_task",
+            json!({"report": "done: ledger balanced"}),
+        )
+        .await;
+    assert!(err(&res).contains("not sent"), "{res:?}");
+    assert_eq!(x.status(task).await, "cancelled");
+    assert!(x.notices(origin, "peer_task_report").await.is_empty());
+    assert_eq!(x.notices(origin, "peer_task_closed").await.len(), 1);
+    let everything: Vec<String> = sqlx::query_scalar(
+        "SELECT payload::text FROM transcript_events WHERE conversation_id = $1
+         UNION ALL SELECT text FROM turns WHERE conversation_id = $1",
+    )
+    .bind(origin)
+    .fetch_all(x.h.pool())
+    .await
+    .unwrap();
+    assert!(
+        everything.iter().all(|t| !t.contains("balanced")),
+        "the report stayed on the receiver's side: {everything:?}"
+    );
+    assert!(
+        x.one::<Option<String>>(&format!(
+            "SELECT report FROM peer_tasks WHERE id = '{task}'"
+        ))
+        .await
+        .is_none()
+    );
+    // The organizations stop allowing it and no settle has run yet: the report is refused too.
+    sqlx::query(
+        "INSERT INTO workspace_access (workspace_id, user_id, role) VALUES ($1,$2,'approver')",
+    )
+    .bind(x.ws_b)
+    .bind(x.u.id)
+    .execute(x.h.pool())
+    .await
+    .unwrap();
+    let (origin, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    x.enable(x.org_b, json!({"enabled": false})).await;
+    let res = x
+        .tool(
+            x.b,
+            x.task_conv(task).await,
+            None,
+            "complete_task",
+            json!({"report": "done: ledger balanced"}),
+        )
+        .await;
+    assert!(err(&res).contains("not sent"), "{res:?}");
+    assert!(x.notices(origin, "peer_task_report").await.is_empty());
+    // Same organization: the report goes as before.
+    x.enable(x.org_b, json!({})).await;
+    let a2 = x.h.hosted_agent(x.org_a, x.ws_a, "daneel2").await;
+    let (origin, res) = x.message(x.a, x.u.id, "@daneel2").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let res = x
+        .tool(
+            a2,
+            x.task_conv(task).await,
+            None,
+            "complete_task",
+            json!({"report": "done"}),
+        )
+        .await;
+    assert_eq!(ok(&res)["status"], "completed");
+    assert_eq!(x.notices(origin, "peer_task_report").await.len(), 1);
+}
+
+/// (Review, medium) An approval's card climbs the chain (FIX-288) only through tasks between two
+/// organizations that may carry something across now: not when the requester lost a side, not
+/// past a hop whose organizations stopped allowing it, never through such a task once closed.
+#[tokio::test]
+async fn approval_cards_never_climb_past_a_hop_that_may_not_cross() {
+    let x = x().await;
+    x.linked().await;
+    let (origin, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task1: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let tconv = x.task_conv(task1).await;
+    // The card of an approval of this task names the other organization while it may cross.
+    x.raise_approval(x.org_b, x.ws_b, x.b, tconv).await;
+    let waiting = x.notices(origin, "peer_waiting_for_approval").await;
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        waiting[0]["text"].as_str().unwrap().contains("Org Bravo"),
+        "{waiting:?}"
+    );
+    assert_eq!(waiting[0]["organization"], "Org Bravo");
+    // A chain: the person speaks in B's task conversation and B hands its colleague a task.
+    let b2 = x.h.hosted_agent(x.org_b, x.ws_b, "nightmanager2").await;
+    sqlx::query("UPDATE turns SET status = 'done', finished_at = now() WHERE conversation_id = $1")
+        .bind(tconv)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    let turn = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind,
+            speaker_user_id, speaker_label, text)
+         VALUES ($1,$2,$3,'turn','running','{\"kind\":\"web\"}','person',$4,'Speaker','go on')",
+    )
+    .bind(turn)
+    .bind(tconv)
+    .bind(x.b)
+    .bind(x.u.id)
+    .execute(x.h.pool())
+    .await
+    .unwrap();
+    let res = x
+        .tool(
+            x.b,
+            tconv,
+            Some(turn),
+            "message_agent",
+            json!({"agent": "@nightmanager2", "text": "check the ledger"}),
+        )
+        .await;
+    let task2: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let t2conv = x.task_conv(task2).await;
+    // Every hop may cross: the card of B2's approval stands at the top, in A's conversation.
+    let first = x.raise_approval(x.org_b, x.ws_b, b2, t2conv).await;
+    let at_top = |v: &Vec<Value>, id: Uuid| v.iter().any(|n| n["approval_id"] == json!(id));
+    assert!(at_top(
+        &x.notices(origin, "peer_waiting_for_approval").await,
+        first
+    ));
+    // B stops allowing it (no settle yet): the next card stops below the hop, in B's own task
+    // conversation, and A's conversation learns nothing of it.
+    x.enable(x.org_b, json!({"enabled": false})).await;
+    let second = x.raise_approval(x.org_b, x.ws_b, b2, t2conv).await;
+    assert!(!at_top(
+        &x.notices(origin, "peer_waiting_for_approval").await,
+        second
+    ));
+    assert!(at_top(
+        &x.notices(tconv, "peer_waiting_for_approval").await,
+        second
+    ));
+    // Allowed again, but the hop is closed: the walk itself never passes a closed task between
+    // two organizations (same-organization chains walk as before).
+    x.enable(x.org_b, json!({})).await;
+    let home = |t: Uuid| {
+        format!(
+            "SELECT peer_task_card_home('{t}', {})",
+            aurora_core::limits::PEER_CHAIN_DEPTH_MAX
+        )
+    };
+    assert_eq!(x.one::<Uuid>(&home(task2)).await, origin);
+    sqlx::query("UPDATE peer_tasks SET status = 'cancelled' WHERE id = $1")
+        .bind(task1)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    assert_eq!(x.one::<Uuid>(&home(task2)).await, tconv);
+    // The requester lost the receiving side: a card of the first hop is not posted at all.
+    let (origin3, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task3: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    x.lose_ws_b().await;
+    x.raise_approval(x.org_b, x.ws_b, x.b, x.task_conv(task3).await)
+        .await;
+    assert!(
+        x.notices(origin3, "peer_waiting_for_approval")
+            .await
+            .is_empty()
+    );
+}
+
+/// (Review, medium) An API key is confined to its organization: the picker lists no other
+/// organization's agent through it, and it cannot link one, whatever its owner may use.
+#[tokio::test]
+async fn an_api_key_never_reaches_another_organization() {
+    let x = x().await;
+    x.enable_both().await;
+    let (_, key) = x.h.api_key(x.u.id, x.org_a, None, false).await;
+    let auth = bearer(&key);
+    let (s, _, v) =
+        x.h.send(
+            Method::GET,
+            &format!("/v1/agents/{}/linkable", x.a),
+            &[("authorization", &auth)],
+            None,
+        )
+        .await;
+    assert_eq!(s.as_u16(), 200, "{v}");
+    assert!(
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["cross_org"] == false),
+        "{v}"
+    );
+    let (s, _, v) =
+        x.h.send(
+            Method::POST,
+            &format!("/v1/agents/{}/links", x.a),
+            &[("authorization", &auth)],
+            Some(json!({"peer_agent_id": x.b, "direction": "both"})),
+        )
+        .await;
+    assert_eq!(s.as_u16(), 404, "{v}");
+    // The same person in a session sees and links it.
+    assert_eq!(x.linkable(&x.u, x.a).await.len(), 1);
+}
+
+/// (Review) The stored reach is at most a minute old: the refresh recomputes it from the stored
+/// document under the instance ceiling in force and settles the links of an organization whose
+/// reach moved, so a stale (looser) reach stops passing the gate.
+#[tokio::test]
+async fn a_stale_reach_is_refreshed_and_the_link_settled() {
+    let x = x().await;
+    x.linked().await;
+    let gov = format!("/v1/orgs/{}/governance", x.org_b);
+    let (_, g) = x.call(&x.admin, Method::GET, &gov, None).await;
+    let (s, v) = x
+        .call(
+            &x.admin,
+            Method::PUT,
+            &gov,
+            Some(json!({"revision": g["revision"], "document":
+                {"llm": {"endpoints": {"anthropic": {"allowed": true, "key_scopes": ["organization"]}}}}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    // The governance change settled the link at once.
+    assert_eq!(
+        x.one::<Option<String>>("SELECT paused_reason FROM agent_links")
+            .await
+            .as_deref(),
+        Some("governance_gate")
+    );
+    // A stale reach, as after an instance change the re-evaluation has not reached yet.
+    sqlx::query(
+        "UPDATE organizations SET llm_reach = (SELECT llm_reach FROM organizations WHERE id = $2)
+          WHERE id = $1",
+    )
+    .bind(x.org_b)
+    .bind(x.org_a)
+    .execute(x.h.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE agent_links SET paused_reason = NULL")
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let changed = aurora_api::domains::governance::service::refresh_cross_org_reaches(&x.h.state)
+        .await
+        .unwrap();
+    assert_eq!(changed, vec![x.org_b]);
+    assert_eq!(x.status(task).await, "cancelled");
+    assert_eq!(
+        x.one::<Option<String>>("SELECT paused_reason FROM agent_links")
+            .await
+            .as_deref(),
+        Some("governance_gate")
+    );
+    // Idempotent, and never over a document changed meanwhile.
+    assert!(
+        aurora_api::domains::governance::service::refresh_cross_org_reaches(&x.h.state)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rev: i64 = x
+        .one(&format!(
+            "SELECT governance_revision FROM organizations WHERE id = '{}'",
+            x.org_b
+        ))
+        .await;
+    assert!(
+        !aurora_db::repo::cross_org::store_reach_at(
+            x.h.pool(),
+            x.org_b,
+            rev - 1,
+            &Default::default()
+        )
+        .await
+        .unwrap()
+    );
 }
