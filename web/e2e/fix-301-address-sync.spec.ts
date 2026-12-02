@@ -84,9 +84,15 @@ const grafana = (page: Page) => page.getByRole("article", { name: "Grafana servi
 const viewLink = (page: Page) => page.getByTestId("memory-card").first().getByRole("link", { name: "View" });
 const log = (page: Page) => page.getByRole("log", { name: "Conversation" });
 
-async function toChat(page: Page) {
+/**
+ * `settle`: also wait until the router has rendered the address the click wrote (see `rendered`). A step that follows a
+ * link to the very address the router held before that write needs it (the Memory "View" tests below); FIX-325: without
+ * it, the link raced the router's transition and, on a busy CI runner, was taken for no change.
+ */
+async function toChat(page: Page, settle = false) {
   await tab(page, "Chat").click();
   await expect(log(page)).toBeVisible();
+  if (settle) await rendered(page);
 }
 
 /**
@@ -153,10 +159,11 @@ test.describe("a link followed after the page wrote the same parameter", () => {
   });
 
   test("View, Chat, View again", async ({ page }) => {
-    await setUp(page, `?c=${MINE.id}`);
+    await setUp(page, `?c=${MINE.id}`, async () => void (await recordWrites(page)));
     await viewLink(page).click();
     await expect(grafana(page)).toBeVisible();
-    await toChat(page);
+    await expect(page).toHaveURL(/tab=memory&memory=grafana-service-account/);
+    await toChat(page, true);
     await viewLink(page).click();
     await expect(tab(page, "Memory")).toHaveAttribute("aria-selected", "true");
     await expect(grafana(page)).toBeVisible();
@@ -164,12 +171,15 @@ test.describe("a link followed after the page wrote the same parameter", () => {
   });
 
   test("View one memory, choose another on the Memory page, Chat, View shows the first again", async ({ page }) => {
-    await setUp(page, `?c=${MINE.id}`);
+    await setUp(page, `?c=${MINE.id}`, async () => void (await recordWrites(page)));
     await viewLink(page).click();
     await expect(grafana(page)).toBeVisible();
+    await expect(page).toHaveURL(/tab=memory&memory=grafana-service-account/);
     await page.getByRole("button", { name: /Jira project keys/ }).click();
     await expect(page.getByRole("article", { name: "Jira project keys" })).toBeVisible();
-    await toChat(page);
+    // The page wrote ?memory=jira-project-keys; the router must have rendered it before the next step goes away from it.
+    await rendered(page);
+    await toChat(page, true);
     await viewLink(page).click();
     await expect(grafana(page)).toBeVisible();
     await expect(page.getByRole("article", { name: "Jira project keys" })).toHaveCount(0);
