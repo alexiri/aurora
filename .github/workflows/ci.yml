@@ -498,7 +498,11 @@ jobs:
   # within a minute (scripts/ci/stop-builder-on-failed-check.sh); the other checks keep running.
   images-builder:
     if: "!startsWith(github.ref, 'refs/tags/cli-v')"
-    concurrency: { group: "images-builder-${{ github.ref }}", cancel-in-progress: false }
+    # FIX-325: no concurrency group. A group keeps one running and ONE pending job and cancels the older
+    # pending one when a newer push queues, so every second push in a burst showed `images-builder` as
+    # "cancelled" (runs aa09167a, d9de8617: builder cancelled after 3 and 11 min waiting, every check green).
+    # The builder pushes nothing and only writes cache scopes (`services-<sha>` is unique to the run; `services`
+    # is last-writer-wins), so two builders at once are harmless; the publishing jobs below keep their groups.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
