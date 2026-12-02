@@ -86,6 +86,7 @@ pub struct PolicyHandler {
 
 mod card_lookups;
 mod link;
+pub(crate) use card_lookups::read_tool_accepts;
 
 pub struct PolicyHandlerParts {
     pub resolver: Arc<Resolver>,
@@ -1688,11 +1689,15 @@ impl PolicyHandler {
             && !granted
             && self.holds.is_some()
         {
+            // (review) A header given more than once has more than one reading (receivers take
+            // the first, the last or both): no lookup variable reads it.
             let hdr0 = |n: &str| {
-                headers
-                    .get(n)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned)
+                let mut all = headers.get_all(n).iter();
+                let one = all.next()?;
+                all.next()
+                    .is_none()
+                    .then(|| one.to_str().ok().map(str::to_owned))
+                    .flatten()
             };
             let red_app_path0 = crate::reqlog::redact_path(&app_path);
             let planned = crate::hold::plan_card_lookups(
@@ -1731,6 +1736,8 @@ impl PolicyHandler {
                         path: &path,
                         app_path: &app_path,
                         serving: inst.filter(|_| m.instance),
+                        instances: &rv.instances,
+                        own_server,
                         approval_id: released.and_then(|r| r.approval_id),
                     })
                     .await

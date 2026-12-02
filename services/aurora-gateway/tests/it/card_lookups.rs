@@ -228,6 +228,10 @@ fn derived(name: &str, conn: Uuid, tool: &str, ask: bool) -> (Uuid, Value) {
 }
 
 async fn start(pool: sqlx::PgPool, lookup_required: bool, grant_cancel: bool) -> Env {
+    start_with(pool, snapshot(lookup_required), grant_cancel).await
+}
+
+async fn start_with(pool: sqlx::PgPool, snap: Value, grant_cancel: bool) -> Env {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
@@ -325,7 +329,7 @@ async fn start(pool: sqlx::PgPool, lookup_required: bool, grant_cancel: bool) ->
         });
     }
     let store = SnapshotStore::new();
-    store.install(parse("h1", snapshot(lookup_required)).unwrap());
+    store.install(parse("h1", snap).unwrap());
     let llm = Arc::new(
         aurora_llm::ProviderRegistry::from_config(&LlmSection {
             enabled_providers: vec![],
@@ -797,4 +801,130 @@ async fn the_read_is_logged_as_a_gateway_made_read_not_an_agent_request() {
         rows.iter()
             .any(|r| r.method == "POST" && r.tool_id.as_deref() == Some("cancel_booking"))
     );
+}
+
+// ---- Security review (SEC-188) ----
+
+/// Holds `path` with `extra` header lines; returns (approval id, card, the pending request).
+async fn hold_at(
+    env: &Arc<Env>,
+    path: &'static str,
+    extra: &'static str,
+) -> (Uuid, Vec<(String, String)>, tokio::task::JoinHandle<Reply>) {
+    let e2 = env.clone();
+    let t = tokio::spawn(async move { send(&e2, "POST", path, extra).await });
+    let id = pending(&env.pool, env.w.ws, &[]).await;
+    let c = card(&env.pool, id).await;
+    (id, c, t)
+}
+
+/// The app's host entry claims `/rooms` only, and the lookup reads `/other/...`, which a read
+/// tool of the app serves but no host entry of the app claims: a request to that path would
+/// carry no credential (or another app's), so the lookup sends nothing.
+#[tokio::test]
+async fn a_lookup_outside_the_host_entry_that_serves_the_request_sends_nothing() {
+    let db = TestDb::new().await;
+    let mut s = snapshot(false);
+    s["hosts"][0]["path_prefix"] = json!("/rooms");
+    s["apps"][0]["tools"]["read"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(
+            json!({"id": "get_other", "name": "Get other", "host": "127.0.0.1",
+                     "path": "/other/*", "methods": ["GET"]}),
+        );
+    s["apps"][0]["approvals"]["cancel_booking"]["lookups"]["booking"]["get"] = json!("/other/{id}");
+    let env = Arc::new(start_with(db.pool().clone(), s, true).await);
+    let (id, c, t) = hold(&env).await;
+    assert_eq!(
+        get(&c, "Room"),
+        Some("not verified: could not be read"),
+        "{c:?}"
+    );
+    assert!(env.lookups().is_empty(), "{:?}", env.lookups());
+    approve(&env.pool, id, env.w.ws).await;
+    assert_eq!(t.await.unwrap().status, 200);
+}
+
+/// An answer that carries the connection's secret, in any form, never reaches the card: the
+/// card is shown to approvers, not to the connection's own agent.
+#[tokio::test]
+async fn an_answer_that_echoes_the_credential_is_not_shown() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start(db.pool().clone(), false, true).await);
+    let b64 = base64::engine::general_purpose::STANDARD.encode("T0K-secret");
+    for echoed in ["T0K-secret".to_owned(), format!("Bearer {b64}")] {
+        env.answer(booking(&echoed));
+        let (id, c, t) = hold(&env).await;
+        assert_eq!(
+            get(&c, "Room"),
+            Some("not verified: could not be read"),
+            "{echoed}: {c:?}"
+        );
+        let stored: String = sqlx::query_scalar("SELECT summary::text FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+        assert!(
+            !stored.contains("T0K-secret") && !stored.contains(&b64),
+            "{stored}"
+        );
+        env.answer(booking("Room A"));
+        approve(&env.pool, id, env.w.ws).await;
+        // Unverified at the hold, verified at release: asked again, not executed.
+        let second = pending(&env.pool, env.w.ws, &[id]).await;
+        approve(&env.pool, second, env.w.ws).await;
+        assert_eq!(t.await.unwrap().status, 200);
+    }
+}
+
+fn header_var_snapshot() -> Value {
+    let mut s = snapshot(false);
+    s["apps"][0]["approvals"]["cancel_booking"]["lookups"]["booking"]["vars"] = json!({
+        "id": {"source": "header", "name": "x-booking", "pattern": "^[0-9]{1,12}$"}
+    });
+    s
+}
+
+/// A header given twice has two readings: no lookup variable reads it, nothing is sent.
+#[tokio::test]
+async fn a_header_given_twice_is_no_lookup_variable() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), header_var_snapshot(), true).await);
+    let (id, c, t) = hold_at(&env, CANCEL, "X-Booking: 42\r\nX-Booking: 43\r\n").await;
+    assert_eq!(
+        get(&c, "Room"),
+        Some("not verified: could not be read"),
+        "{c:?}"
+    );
+    assert!(env.lookups().is_empty(), "{:?}", env.lookups());
+    approve(&env.pool, id, env.w.ws).await;
+    assert_eq!(t.await.unwrap().status, 200);
+    // Given once, it is read.
+    let (id, c, t) = hold_at(&env, CANCEL, "X-Booking: 42\r\n").await;
+    assert_eq!(get(&c, "Room"), Some("Room 31/3-004"), "{c:?}");
+    assert_eq!(env.lookups().last().unwrap().path, "/rooms/api/bookings/42");
+    approve(&env.pool, id, env.w.ws).await;
+    assert_eq!(t.await.unwrap().status, 200);
+}
+
+/// A read tool that sends no query string refuses one from an agent; it refuses the lookup's too.
+#[tokio::test]
+async fn a_read_tool_that_refuses_a_query_refuses_the_lookups() {
+    let db = TestDb::new().await;
+    let mut s = snapshot(false);
+    s["apps"][0]["tools"]["read"]["items"][0]["refuse_query"] = json!(true);
+    s["apps"][0]["approvals"]["cancel_booking"]["lookups"]["booking"]["get"] =
+        json!("/rooms/api/bookings/{id}?expand=room");
+    let env = Arc::new(start_with(db.pool().clone(), s, true).await);
+    let (id, c, t) = hold(&env).await;
+    assert_eq!(
+        get(&c, "Room"),
+        Some("not verified: could not be read"),
+        "{c:?}"
+    );
+    assert!(env.lookups().is_empty(), "{:?}", env.lookups());
+    approve(&env.pool, id, env.w.ws).await;
+    assert_eq!(t.await.unwrap().status, 200);
 }

@@ -339,4 +339,17 @@ impl<'a> Exec<'a> {
     pub fn string_values(&self) -> impl Iterator<Item = &str> {
         self.creds.values().filter_map(|v| v.as_str())
     }
+
+    /// (P6-CARD-1 review) The values of the fields `app` declares secret and of the token fields
+    /// a token lifecycle stores (`access_token`, `refresh_token`, `id_token`): what must never
+    /// come back in an answer shown to someone else. Not the username or a token's type.
+    pub fn secret_values<'s>(&'s self, app: &'s AppEntry) -> impl Iterator<Item = &'s str> {
+        self.creds
+            .iter()
+            .filter(move |(k, _)| {
+                matches!(k.as_str(), "access_token" | "refresh_token" | "id_token")
+                    || app.credentials.iter().any(|c| c.name == **k && c.secret)
+            })
+            .filter_map(|(_, v)| v.as_str())
+    }
 }

@@ -41,6 +41,11 @@ pub(super) struct CardLookups<'a> {
     pub app_path: &'a str,
     /// The registration that serves the request, when it is served by one.
     pub serving: Option<&'a aurora_db::repo::gateway::InstanceHostRow>,
+    /// (P6-CARD-1 review) The registrations on the request's host, to identify the lookup's
+    /// own path exactly as a request's.
+    pub instances: &'a [aurora_db::repo::gateway::InstanceHostRow],
+    /// The request was matched to a person-pinned server (no claim or registration serves it).
+    pub own_server: bool,
     /// The approval, once there is one (the re-read at release).
     pub approval_id: Option<Uuid>,
 }
@@ -50,6 +55,53 @@ fn all(c: &CardLookups<'_>, why: NotVerified) -> LookupResults {
         .iter()
         .map(|p| (p.name.clone(), LookupResult::NotVerified(why)))
         .collect()
+}
+
+/// (P6-CARD-1 review) Whether the lookup's own address is served the way the held request is:
+/// identified as a request's (D-74, D-231, D-275; the one function requests use), it is the
+/// same host entry of the same app, under the same registration, with the lookup's path as its
+/// app path; or, for a person-pinned server, no claim or registration serves it either. Else a
+/// request to that address would carry another credential, or none, so the lookup sends nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn served_alike(
+    snap: &aurora_registry::index::Snapshot,
+    instances: &[repo::InstanceHostRow],
+    host: &str,
+    port: u16,
+    full_path: &str,
+    app_path: &str,
+    held: &apps::AppMatch<'_>,
+    serving: Option<&repo::InstanceHostRow>,
+    own_server: bool,
+) -> bool {
+    let reg_read: aurora_registry::identify::RegRead<repo::InstanceHostRow> =
+        |i| (i.app_id.as_str(), i.base_path.as_deref());
+    match aurora_registry::identify::identify_request(
+        snap, instances, reg_read, host, port, full_path,
+    ) {
+        None => own_server,
+        Some(r) => {
+            !own_server
+                && std::ptr::eq(r.matched.entry, held.entry)
+                && r.matched.instance == held.instance
+                && r.app_path == app_path
+                && r.instance.and_then(|ix| instances.get(ix)).map(|i| i.id)
+                    == serving.map(|i| i.id)
+        }
+    }
+}
+
+/// (P6-CARD-1 review) What the read tool would refuse from an agent before anything else is
+/// refused for the lookup too: a query string on a tool that sends none, a body its shape
+/// check does not accept (a lookup has none).
+pub(crate) fn read_tool_accepts(
+    t: &aurora_registry::manifest::ToolItem,
+    query: Option<&str>,
+) -> bool {
+    !(t.refuse_query && query.is_some_and(|q| !q.is_empty()))
+        && t.body_check
+            .as_ref()
+            .is_none_or(|bc| bc.violation(b"", false).is_none())
 }
 
 fn slug(why: NotVerified) -> &'static str {
@@ -117,6 +169,32 @@ impl PolicyHandler {
             Some((p, q)) => (p, Some(q)),
             None => (target, None),
         };
+        // The path the upstream gets: the registration's base path, then the app path.
+        let prefix = c.path.strip_suffix(c.app_path).unwrap_or_default();
+        let mut new_path = format!("{prefix}{path_part}");
+        // (review) Served by the very host entry and registration that serve the held request,
+        // so the credential goes nowhere a request with this path would not take it.
+        if !served_alike(
+            &c.registry.snapshot,
+            c.instances,
+            c.host,
+            c.port,
+            &new_path,
+            path_part,
+            m,
+            c.serving,
+            c.own_server,
+        ) {
+            return Err(fail(NotVerified::Unreadable));
+        }
+        // (review) A path the gateway answers itself (a token endpoint it intercepts) is never sent.
+        if m.entry
+            .intercept
+            .as_ref()
+            .is_some_and(|i| mechanisms::intercept::matches(i, &Method::GET, path_part))
+        {
+            return Err(fail(NotVerified::Unreadable));
+        }
         let allowed = apps::identify_tool(
             m,
             c.host,
@@ -130,14 +208,13 @@ impl PolicyHandler {
             conn0.connect_method.as_deref(),
         )
         .is_some_and(|t| {
-            !apps::tool_tags(m.app, t, Some(conn0)).write && !conn0.lacks_scopes_for(t)
+            !apps::tool_tags(m.app, t, Some(conn0)).write
+                && !conn0.lacks_scopes_for(t)
+                && read_tool_accepts(t, query)
         });
         if !allowed || conn0.reauth_required {
             return Err(fail(NotVerified::Unreadable));
         }
-        // The path the upstream gets: the registration's base path, then the app path.
-        let prefix = c.path.strip_suffix(c.app_path).unwrap_or_default();
-        let mut new_path = format!("{prefix}{path_part}");
         let mut query = query.map(str::to_owned);
         let on_instance = c.serving.map(|i| i.id).filter(|_| m.instance);
         if mechanisms::route::instance_guard(
@@ -237,12 +314,20 @@ impl PolicyHandler {
             &up_host,
             c.port,
         );
-        // (FIX-104) A credential placed in the address must not come back in the answer.
-        let needles = inject::url_needles(
+        // (FIX-104) A credential placed in the address must not come back in the answer; and
+        // (review) since the answer is shown to approvers, not to the connection's own agent,
+        // no secret value in any form (raw, percent-encoded, base64, `user:secret`) may either,
+        // as for a person-pinned server's answers (D-275).
+        let mut needles = inject::url_needles(
             exec.string_values().map(str::as_bytes),
             &new_path,
             query.as_deref(),
         );
+        for n in inject::secret_needles(exec.secret_values(m.app), exec.credential("username")) {
+            if !needles.contains(&n) {
+                needles.push(n);
+            }
+        }
         let prepared = PreparedRequest {
             scheme: c.scheme,
             host: up_host,

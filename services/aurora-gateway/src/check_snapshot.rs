@@ -784,6 +784,7 @@ fn fixture_lookups(
         .is_some_and(|t| {
             !aurora_registry::identify::tool_tags(m.app, t, None).write
                 && !aurora_registry::identify::scope_missing(&t.scopes, &c.connection.scopes)
+                && crate::decide::read_tool_accepts(t, query.as_deref())
         });
         if !read_tool {
             let r = LookupResult::NotVerified(NotVerified::Unreadable);
@@ -797,6 +798,30 @@ fn fixture_lookups(
         let prefix = s.full_path.strip_suffix(s.app_path).unwrap_or_default();
         let mut up_path = format!("{prefix}{path_part}");
         let mut up_query = query;
+        // (review) Served by the host entry that serves the case's request, as the gateway
+        // requires (`served_alike`): else a request to this path would take another credential.
+        let own_server = !m.instance
+            && l.snapshot
+                .own_server_entry(&m.app.app_id)
+                .is_some_and(|e| std::ptr::eq(e, m.entry));
+        let alike = if m.instance {
+            crate::apps::identify_instance_app(l, &m.app.app_id, path_part)
+                .is_some_and(|x| std::ptr::eq(x.entry, m.entry))
+        } else if own_server {
+            identify_app(l, s.host, s.port, &up_path).is_none()
+        } else {
+            identify_app(l, s.host, s.port, &up_path)
+                .is_some_and(|x| std::ptr::eq(x.entry, m.entry))
+        };
+        if !alike {
+            let r = LookupResult::NotVerified(NotVerified::Unreadable);
+            obs.insert(
+                p.name.clone(),
+                json!({ "sent": false, "answer": answer(&r), "note": "this path is served by another host entry than the request's" }),
+            );
+            results.insert(p.name.clone(), r);
+            continue;
+        }
         // Nothing of the agent's request is forwarded.
         let mut headers = HeaderMap::new();
         headers.insert(
