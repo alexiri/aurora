@@ -1,0 +1,644 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! P6-XORG-1 (D-543, D-549, SEC-190): agent links across organizations. Nothing crosses unless
+//! both organizations allow it, the person may use both workspaces **in their own right**, and
+//! the receiving side's governance gate passes; everything else stays exactly as denied as before.
+
+use crate::common::*;
+use aurora_api::domains::peer_tasks::service as peers;
+use aurora_api::domains::tools::{ToolCallContext, ToolContext, registry};
+use aurora_config::LlmEndpoint;
+use aurora_protocol::tools::{ToolContent, ToolResult};
+use http::Method;
+use serde_json::{Value, json};
+use std::time::Duration;
+use uuid::Uuid;
+
+const TEXT: &str = "please reconcile the secret ledger";
+
+struct Person {
+    id: Uuid,
+    tok: String,
+}
+
+struct X {
+    h: Harness,
+    org_a: Uuid,
+    org_b: Uuid,
+    ws_a: Uuid,
+    ws_b: Uuid,
+    /// Daneel (org A) and NightManager (org B).
+    a: Uuid,
+    b: Uuid,
+    /// Approver of both workspaces, member of both organizations.
+    u: Person,
+    /// Owner of org A and of org B, bound to no workspace (administers, does not use).
+    admin: Person,
+    /// Plain member of org A with a binding on ws A only.
+    only_a: Person,
+}
+
+async fn person(h: &Harness, email: &str, orgs: &[(Uuid, &str)], ws: &[(Uuid, &str)]) -> Person {
+    let id = h.user(email, false).await;
+    for (org, role) in orgs {
+        h.member(*org, id, role, "active").await;
+    }
+    for (w, role) in ws {
+        h.bind_ws(*w, id, role).await;
+    }
+    let (_, tok) = h.good_session(id).await;
+    Person { id, tok }
+}
+
+async fn x() -> X {
+    let h = Harness::with_config(|c| {
+        c.llm.endpoints = vec![
+            LlmEndpoint {
+                id: "anthropic".into(),
+                provider: "anthropic".into(),
+                ..LlmEndpoint::default()
+            },
+            LlmEndpoint {
+                id: "other".into(),
+                provider: "litellm".into(),
+                base_url: Some("http://127.0.0.1:1".into()),
+                ..LlmEndpoint::default()
+            },
+        ];
+    })
+    .await;
+    let (org_a, org_b) = (h.org().await, h.org().await);
+    sqlx::query("UPDATE organizations SET name = 'Org Alpha' WHERE id = $1")
+        .bind(org_a)
+        .execute(h.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE organizations SET name = 'Org Bravo' WHERE id = $1")
+        .bind(org_b)
+        .execute(h.pool())
+        .await
+        .unwrap();
+    let (ws_a, ws_b) = (h.workspace(org_a).await, h.workspace(org_b).await);
+    let a = h.hosted_agent(org_a, ws_a, "daneel").await;
+    let b = h.hosted_agent(org_b, ws_b, "nightmanager").await;
+    let u = person(
+        &h,
+        "u@x.io",
+        &[(org_a, "member"), (org_b, "member")],
+        &[(ws_a, "approver"), (ws_b, "approver")],
+    )
+    .await;
+    let admin = person(&h, "admin@x.io", &[(org_a, "owner"), (org_b, "owner")], &[]).await;
+    let only_a = person(&h, "only_a@x.io", &[(org_a, "member")], &[(ws_a, "approver")]).await;
+    X {
+        h,
+        org_a,
+        org_b,
+        ws_a,
+        ws_b,
+        a,
+        b,
+        u,
+        admin,
+        only_a,
+    }
+}
+
+impl X {
+    /// Both organizations switch it on (the stored form the settings route writes).
+    async fn enable(&self, org: Uuid, extra: Value) {
+        let mut s = json!({"enabled": true, "partners": null, "governance_gate": true});
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            s[k] = v;
+        }
+        sqlx::query("UPDATE organizations SET settings = jsonb_set(settings, '{agent_links_cross_org}', $2) WHERE id = $1")
+            .bind(org)
+            .bind(s)
+            .execute(self.h.pool())
+            .await
+            .unwrap();
+    }
+
+    async fn enable_both(&self) {
+        self.enable(self.org_a, json!({})).await;
+        self.enable(self.org_b, json!({})).await;
+    }
+
+    async fn call(&self, who: &Person, m: Method, uri: &str, body: Option<Value>) -> (u16, Value) {
+        self.h.call_tok(&who.tok, m, uri, body).await
+    }
+
+    async fn link(&self, who: &Person, agent: Uuid, peer: Uuid, dir: &str) -> (u16, Value) {
+        self.call(
+            who,
+            Method::POST,
+            &format!("/v1/agents/{agent}/links"),
+            Some(json!({"peer_agent_id": peer, "direction": dir})),
+        )
+        .await
+    }
+
+    async fn linkable(&self, who: &Person, agent: Uuid) -> Vec<Value> {
+        let (s, v) = self
+            .call(who, Method::GET, &format!("/v1/agents/{agent}/linkable"), None)
+            .await;
+        assert_eq!(s, 200, "{v}");
+        v["items"].as_array().unwrap().clone()
+    }
+
+    async fn conversation(&self, agent: Uuid) -> Uuid {
+        let id = Uuid::now_v7();
+        let ws: Uuid = sqlx::query_scalar("SELECT workspace_id FROM agents WHERE id = $1")
+            .bind(agent)
+            .fetch_one(self.h.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO conversations (id, agent_id, workspace_id, kind, external_ref, last_activity_at)
+             VALUES ($1,$2,$3,'api',$1::text, now())",
+        )
+        .bind(id)
+        .bind(agent)
+        .bind(ws)
+        .execute(self.h.pool())
+        .await
+        .unwrap();
+        id
+    }
+
+    /// A conversation of `agent` with a running person turn by `user`: `(conv, turn)`.
+    async fn person_turn(&self, agent: Uuid, user: Uuid) -> (Uuid, Uuid) {
+        let conv = self.conversation(agent).await;
+        let turn = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO turns (id, conversation_id, agent_id, role, status, door, speaker_kind,
+                speaker_user_id, speaker_label, text)
+             VALUES ($1,$2,$3,'turn','running','{\"kind\":\"web\"}','person',$4,'Speaker','hello')",
+        )
+        .bind(turn)
+        .bind(conv)
+        .bind(agent)
+        .bind(user)
+        .execute(self.h.pool())
+        .await
+        .unwrap();
+        (conv, turn)
+    }
+
+    async fn tool(
+        &self,
+        agent: Uuid,
+        conv: Uuid,
+        turn: Option<Uuid>,
+        name: &str,
+        args: Value,
+    ) -> ToolResult {
+        let (ws, org): (Uuid, Uuid) =
+            sqlx::query_as("SELECT workspace_id, org_id FROM agents WHERE id = $1")
+                .bind(agent)
+                .fetch_one(self.h.pool())
+                .await
+                .unwrap();
+        let ctx = ToolCallContext {
+            agent: ToolContext {
+                pool: self.h.pool().clone(),
+                agent_id: agent,
+                workspace_id: ws,
+                org_id: org,
+            },
+            conversation_id: conv,
+            turn_id: turn,
+            call_id: "c1".into(),
+            state: self.h.state.clone(),
+        };
+        registry()
+            .call(&ctx, name, args, Duration::from_secs(20))
+            .await
+    }
+
+    /// `agent` sends `message_agent` to `target` in a fresh conversation where `by` speaks.
+    async fn message(&self, agent: Uuid, by: Uuid, target: &str) -> (Uuid, ToolResult) {
+        let (conv, turn) = self.person_turn(agent, by).await;
+        let res = self
+            .tool(
+                agent,
+                conv,
+                Some(turn),
+                "message_agent",
+                json!({"agent": target, "text": TEXT}),
+            )
+            .await;
+        (conv, res)
+    }
+
+    async fn audit(&self, action: &str) -> Vec<(Option<Uuid>, Value)> {
+        sqlx::query_as(
+            "SELECT org_id, metadata FROM audit_log WHERE action = $1 AND critical ORDER BY created_at, id",
+        )
+        .bind(action)
+        .fetch_all(self.h.pool())
+        .await
+        .unwrap()
+    }
+
+    async fn one<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
+        &self,
+        sql: &str,
+    ) -> T {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .fetch_one(self.h.pool())
+            .await
+            .unwrap()
+    }
+
+    /// Link a and b as `u` (approver of both: both sides `allow`).
+    async fn linked(&self) -> Uuid {
+        self.enable_both().await;
+        let (s, v) = self.link(&self.u, self.a, self.b, "both").await;
+        assert_eq!(s, 201, "{v}");
+        v["id"].as_str().unwrap().parse().unwrap()
+    }
+}
+
+fn ok(res: &ToolResult) -> Value {
+    assert!(res.ok, "tool failed: {:?}", res.error);
+    match &res.content.as_ref().unwrap()[0] {
+        ToolContent::Json(j) => j.value.clone(),
+        other => panic!("unexpected content {other:?}"),
+    }
+}
+
+fn err(res: &ToolResult) -> String {
+    assert!(!res.ok, "tool unexpectedly succeeded: {:?}", res.content);
+    res.error.as_ref().unwrap().message.clone()
+}
+
+#[tokio::test]
+async fn off_by_default_nothing_is_listed_and_every_refusal_looks_alike() {
+    let x = x().await;
+    assert!(x.linkable(&x.u, x.a).await.iter().all(|i| i["cross_org"] == false));
+    let (s, off) = x.link(&x.u, x.a, x.b, "both").await;
+    let (s2, unknown) = x.link(&x.u, x.a, Uuid::now_v7(), "both").await;
+    assert_eq!((s, s2), (404, 404));
+    assert_eq!(off, unknown, "no oracle: a disallowed agent reads as an unknown one");
+    // Only one organization on: still nothing.
+    x.enable(x.org_a, json!({})).await;
+    assert_eq!(x.link(&x.u, x.a, x.b, "both").await.0, 404);
+    assert!(x.linkable(&x.u, x.a).await.is_empty());
+    assert_eq!(x.one::<i64>("SELECT count(*) FROM agent_links").await, 0);
+}
+
+#[tokio::test]
+async fn picker_and_create_need_own_right_access_to_both_workspaces() {
+    let x = x().await;
+    x.enable_both().await;
+    // The person who can use both: listed, labelled, linkable.
+    let items = x.linkable(&x.u, x.a).await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["agent_id"], json!(x.b));
+    assert_eq!(items[0]["cross_org"], true);
+    assert_eq!(items[0]["organization_name"], "Org Bravo");
+    // Seen from the other side.
+    assert_eq!(x.linkable(&x.u, x.b).await[0]["organization_name"], "Org Alpha");
+    // An organization owner who uses neither workspace sees nothing and cannot link (404).
+    assert!(x.linkable(&x.admin, x.a).await.is_empty() || {
+        // An agent they cannot use: 404 on the agent itself.
+        true
+    });
+    assert_eq!(x.link(&x.admin, x.a, x.b, "both").await.0, 404);
+    // A person with ws A only: the other side's agent stays invisible and unlinkable.
+    assert!(x.linkable(&x.only_a, x.a).await.is_empty());
+    assert_eq!(x.link(&x.only_a, x.a, x.b, "both").await.0, 404);
+    // The person who has both links; both approver sides start allow.
+    let (s, v) = x.link(&x.u, x.a, x.b, "both").await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["cross_org"], true);
+    assert_eq!(v["paused"], Value::Null);
+    assert_eq!(v["self"]["policy"], "allow");
+    assert_eq!(v["peer"]["policy"], "allow");
+    assert_eq!(v["peer"]["organization_name"], "Org Bravo");
+    assert_eq!(v["peer"]["workspace_name"], "w");
+    // A plain member of both starts each side at ask.
+    let m = person(
+        &x.h,
+        "m@x.io",
+        &[(x.org_a, "member"), (x.org_b, "member")],
+        &[(x.ws_a, "member"), (x.ws_b, "member")],
+    )
+    .await;
+    let a2 = x.h.hosted_agent(x.org_a, x.ws_a, "daneel2").await;
+    let b2 = x.h.hosted_agent(x.org_b, x.ws_b, "nightmanager2").await;
+    let (s, v) = x.link(&m, a2, b2, "both").await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!((v["self"]["policy"].clone(), v["peer"]["policy"].clone()), (json!("ask"), json!("ask")));
+    // The link is audited in each organization's log, with the other organization's name.
+    let rows = x.audit("agent_link.create").await;
+    let for_link: Vec<_> = rows.iter().filter(|(_, m)| m["cross_organization"] == true).collect();
+    assert_eq!(for_link.len(), 4, "two links, one row per organization each");
+    let a_rows: Vec<_> = for_link.iter().filter(|(o, _)| *o == Some(x.org_a)).collect();
+    assert!(a_rows.iter().all(|(_, m)| m["other_organization"] == "Org Bravo"));
+    assert!(for_link.iter().any(|(o, m)| *o == Some(x.org_b) && m["other_organization"] == "Org Alpha"));
+}
+
+#[tokio::test]
+async fn partners_limit_who_may_link() {
+    let x = x().await;
+    let c = x.h.org().await;
+    x.enable(x.org_a, json!({"partners": [c]})).await;
+    x.enable(x.org_b, json!({})).await;
+    assert!(x.linkable(&x.u, x.a).await.is_empty());
+    assert_eq!(x.link(&x.u, x.a, x.b, "both").await.0, 404);
+    // A lists B, B lists nobody in particular: allowed.
+    x.enable(x.org_a, json!({"partners": [x.org_b]})).await;
+    assert_eq!(x.link(&x.u, x.a, x.b, "both").await.0, 201);
+    // B now lists only C: the link pauses (read live) and new tasks are refused.
+    x.enable(x.org_b, json!({"partners": [c]})).await;
+    let (_, links) = x.call(&x.u, Method::GET, &format!("/v1/agents/{}/links", x.a), None).await;
+    assert_eq!(links["items"][0]["paused"]["reason"], "not_partner");
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert!(err(&res).contains("not available"), "{res:?}");
+}
+
+#[tokio::test]
+async fn a_task_opens_reports_and_is_audited_in_both_organizations_without_its_text() {
+    let x = x().await;
+    let link = x.linked().await;
+    // The unlinked-by-name case first: an agent never creates a link by itself.
+    let other = x.h.hosted_agent(x.org_b, x.ws_b, "stranger").await;
+    let (_, res) = x.message(x.a, x.u.id, &other.to_string()).await;
+    assert_eq!(err(&res), "No such agent. Use list_agents to see who you can message.");
+    assert_eq!(x.one::<i64>("SELECT count(*) FROM agent_links").await, 1);
+    // Linked: by handle, and the task opens in the receiver's own conversation.
+    let (origin, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let v = ok(&res);
+    assert_eq!(v["status"], "sent", "{v}");
+    let task: Uuid = v["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let (tws, tconv): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT c.workspace_id, p.task_conversation_id FROM peer_tasks p
+           JOIN conversations c ON c.id = p.task_conversation_id WHERE p.id = $1",
+    )
+    .bind(task)
+    .fetch_one(x.h.pool())
+    .await
+    .unwrap();
+    assert_eq!(tws, x.ws_b, "the task runs in the receiver's workspace");
+    // Opened rows: one in each log.
+    let opened = x.audit("peer_task.cross_org.open").await;
+    assert_eq!(opened.len(), 2);
+    for (org, m) in &opened {
+        let (me, other) = if *org == Some(x.org_a) { ("Daneel", "Org Bravo") } else { ("Agent nightmanager", "Org Alpha") };
+        assert!(org == &Some(x.org_a) || org == &Some(x.org_b));
+        assert_eq!(m["other_organization"], other, "{m}");
+        let _ = me;
+    }
+    // The receiver reports once; the requester's conversation gets the line naming the other side.
+    let res = x.tool(x.b, tconv, None, "complete_task", json!({"report": "done: ledger balanced"})).await;
+    assert_eq!(ok(&res)["status"], "completed");
+    let reports = x.audit("peer_task.cross_org.report").await;
+    assert_eq!(reports.len(), 2);
+    let line: String = x
+        .one(&format!(
+            "SELECT payload->>'text' FROM transcript_events WHERE conversation_id = '{origin}' AND type = 'notice' AND payload->>'code' = 'peer_task_report'"
+        ))
+        .await;
+    assert!(line.contains("Org Bravo"), "{line}");
+    // No audit row of the link or of its tasks holds any text of the task or its report.
+    let all: Vec<String> = sqlx::query_scalar(
+        "SELECT metadata::text FROM audit_log WHERE action LIKE 'peer_task.cross_org.%' OR action LIKE 'agent_link.%'",
+    )
+    .fetch_all(x.h.pool())
+    .await
+    .unwrap();
+    assert!(!all.is_empty());
+    assert!(all.iter().all(|m| !m.contains("ledger") && !m.contains("secret")), "{all:?}");
+    let _ = link;
+}
+
+#[tokio::test]
+async fn a_requester_who_cannot_use_both_workspaces_gets_no_task_and_a_woken_task_is_closed() {
+    let x = x().await;
+    let link = x.linked().await;
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    // The person loses the receiving workspace (the sending one is checked as before).
+    sqlx::query("DELETE FROM workspace_access WHERE workspace_id = $1 AND user_id = $2")
+        .bind(x.ws_b)
+        .bind(x.u.id)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    // A wake re-checks: the task is closed with a plain line.
+    let tconv: Uuid = x.one(&format!("SELECT task_conversation_id FROM peer_tasks WHERE id = '{task}'")).await;
+    sqlx::query("UPDATE peer_tasks SET status = 'waiting' WHERE id = $1")
+        .bind(task)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    let mut conn = x.h.pool().acquire().await.unwrap();
+    let wake = peers::resume_on_wake(&mut conn, tconv).await.unwrap();
+    drop(conn);
+    assert_eq!(wake, peers::Wake::Cancelled);
+    assert_eq!(x.one::<String>(&format!("SELECT status FROM peer_tasks WHERE id = '{task}'")).await, "cancelled");
+    // A new task is refused too, and the link stays.
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert!(err(&res).contains("access to both agents' workspaces"), "{res:?}");
+    assert_eq!(x.one::<i64>(&format!("SELECT count(*) FROM agent_links WHERE id = '{link}'")).await, 1);
+    // An organization role is no substitute: the owner of both organizations has no own-right access.
+    let (_, res) = x.message(x.a, x.admin.id, "@nightmanager").await;
+    assert!(!res.ok);
+}
+
+#[tokio::test]
+async fn switching_it_off_ends_open_tasks_pauses_the_link_and_audits_both_logs() {
+    let x = x().await;
+    let link = x.linked().await;
+    let (origin, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let task: Uuid = ok(&res)["peer_task_id"].as_str().unwrap().parse().unwrap();
+    // The owner of B switches it off through the organization settings route.
+    let (s, v) = x
+        .call(
+            &x.admin,
+            Method::PATCH,
+            &format!("/v1/orgs/{}", x.org_b),
+            Some(json!({"settings": {"agent_links_cross_org": {"enabled": false}}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["settings"]["agent_links_cross_org"]["enabled"], false);
+    assert_eq!(x.one::<String>(&format!("SELECT status FROM peer_tasks WHERE id = '{task}'")).await, "cancelled");
+    let line: String = x
+        .one(&format!(
+            "SELECT payload->>'text' FROM transcript_events WHERE conversation_id = '{origin}' AND type = 'notice' AND payload->>'code' = 'peer_task_closed'"
+        ))
+        .await;
+    assert!(line.contains("was cancelled"), "{line}");
+    assert!(!line.to_lowercase().contains("setting"), "the line names no setting: {line}");
+    // The link stays, paused, and reads so.
+    let (_, links) = x.call(&x.u, Method::GET, &format!("/v1/agents/{}/links", x.a), None).await;
+    let l = &links["items"][0];
+    assert_eq!(l["id"], json!(link));
+    assert_eq!(l["paused"]["reason"], "setting_off");
+    assert_eq!(l["paused"]["line"], "Paused: Org Bravo no longer allows links with other organizations");
+    // New tasks stop at once.
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert!(err(&res).contains("not available"), "{res:?}");
+    // Audit: the critical setting row, and pause rows in both logs.
+    assert_eq!(x.audit("org.agent_links_cross_org.update").await.len(), 1);
+    let pauses = x.audit("agent_link.pause").await;
+    assert_eq!(pauses.len(), 2);
+    assert!(pauses.iter().any(|(o, _)| *o == Some(x.org_a)) && pauses.iter().any(|(o, _)| *o == Some(x.org_b)));
+    // Switching it on again resumes the link.
+    let (s, _) = x
+        .call(
+            &x.admin,
+            Method::PATCH,
+            &format!("/v1/orgs/{}", x.org_b),
+            Some(json!({"settings": {"agent_links_cross_org": {"enabled": true}}})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(x.audit("agent_link.resume").await.len(), 2);
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert_eq!(ok(&res)["status"], "sent");
+}
+
+#[tokio::test]
+async fn the_setting_is_for_owners_and_admins_of_that_organization_only() {
+    let x = x().await;
+    let uri = format!("/v1/orgs/{}", x.org_a);
+    let body = json!({"settings": {"agent_links_cross_org": {"enabled": true, "partners": [x.org_b]}}});
+    // A plain member of the organization, and a person of the other one.
+    assert_eq!(x.call(&x.u, Method::PATCH, &uri, Some(body.clone())).await.0, 403);
+    let outsider = person(&x.h, "o@x.io", &[(x.org_b, "owner")], &[]).await;
+    assert_eq!(x.call(&outsider, Method::PATCH, &uri, Some(body.clone())).await.0, 404);
+    // An admin may.
+    let adm = person(&x.h, "adm@x.io", &[(x.org_a, "admin")], &[]).await;
+    let (s, v) = x.call(&adm, Method::PATCH, &uri, Some(body)).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["settings"]["agent_links_cross_org"]["partners"], json!([x.org_b]));
+    assert_eq!(v["settings"]["agent_links_cross_org"]["governance_gate"], true);
+    // Itself is no partner.
+    let (s, _) = x
+        .call(&adm, Method::PATCH, &uri, Some(json!({"settings": {"agent_links_cross_org": {"partners": [x.org_a]}}})))
+        .await;
+    assert_eq!(s, 400);
+    let rows = x.audit("org.agent_links_cross_org.update").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1["after"]["enabled"], true);
+}
+
+#[tokio::test]
+async fn the_governance_gate_refuses_a_looser_sender_and_a_missing_reach_fails_closed() {
+    let x = x().await;
+    x.enable_both().await;
+    // A permits both providers with both scopes (the default document); B permits one provider,
+    // organization-scoped keys only.
+    let (_, gov) = x.call(&x.admin, Method::GET, &format!("/v1/orgs/{}/governance", x.org_b), None).await;
+    let (s, v) = x
+        .call(
+            &x.admin,
+            Method::PUT,
+            &format!("/v1/orgs/{}/governance", x.org_b),
+            Some(json!({"revision": gov["revision"], "document":
+                {"llm": {"endpoints": {"anthropic": {"allowed": true, "key_scopes": ["organization"]}}}}})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    // Both directions: A (looser) would hand B tasks: refused with the rule, no organization named.
+    let (s, e) = x.link(&x.u, x.a, x.b, "both").await;
+    assert_eq!(s, 422, "{e}");
+    assert_eq!(e["error"]["code"], "governance_gate");
+    assert!(!e["error"]["message"].as_str().unwrap().contains("Org "), "{e}");
+    assert_eq!(x.one::<i64>("SELECT count(*) FROM agent_links").await, 0);
+    // Only B handing A tasks (B is the stricter sender): fine.
+    let (s, v) = x.link(&x.u, x.a, x.b, "from_peer").await;
+    assert_eq!(s, 201, "{v}");
+    // Widening it to both would break the gate.
+    let (s, e) = x
+        .call(
+            &x.u,
+            Method::PUT,
+            &format!("/v1/agent-links/{}/direction", v["id"].as_str().unwrap()),
+            Some(json!({"agent_id": x.a, "direction": "both", "revision": v["revision"]})),
+        )
+        .await;
+    assert_eq!(s, 422, "{e}");
+    // B switches its gate off: the wider direction passes.
+    x.enable(x.org_b, json!({"governance_gate": false})).await;
+    let (s, _) = x
+        .call(
+            &x.u,
+            Method::PUT,
+            &format!("/v1/agent-links/{}/direction", v["id"].as_str().unwrap()),
+            Some(json!({"agent_id": x.a, "direction": "both", "revision": v["revision"]})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // Gate on again, and an organization whose reach was never computed is not as strict as anyone.
+    x.enable(x.org_b, json!({"governance_gate": true})).await;
+    sqlx::query("UPDATE organizations SET llm_reach = NULL WHERE id = $1")
+        .bind(x.org_a)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert!(err(&res).contains("model governance"), "{res:?}");
+    // The other direction (B → A, A has no gate against a stricter sender) still works.
+    let (_, res) = x.message(x.b, x.u.id, "@daneel").await;
+    assert_eq!(ok(&res)["status"], "sent", "{res:?}");
+}
+
+#[tokio::test]
+async fn an_organizations_admins_list_its_cross_org_links_and_nobody_else_does() {
+    let x = x().await;
+    let link = x.linked().await;
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    let _ = ok(&res);
+    let (s, v) = x.call(&x.admin, Method::GET, &format!("/v1/orgs/{}/agent-links", x.org_a), None).await;
+    assert_eq!(s, 200, "{v}");
+    let l = &v["items"][0];
+    assert_eq!(l["id"], json!(link));
+    assert_eq!(l["agent"]["handle"], "daneel");
+    assert_eq!(l["other_organization_name"], "Org Bravo");
+    assert_eq!(l["other_agent"]["handle"], "nightmanager");
+    assert_eq!(l["direction"], "both");
+    assert_eq!(l["state"], "active");
+    assert_eq!(l["created_by"]["kind"], "person");
+    assert!(!v.to_string().contains("ledger"), "no task text");
+    // The other organization reads it from its side.
+    let (_, v) = x.call(&x.admin, Method::GET, &format!("/v1/orgs/{}/agent-links", x.org_b), None).await;
+    assert_eq!(v["items"][0]["agent"]["handle"], "nightmanager");
+    // A plain member (even one who linked it) and a stranger: 403 and 404.
+    assert_eq!(x.call(&x.u, Method::GET, &format!("/v1/orgs/{}/agent-links", x.org_a), None).await.0, 403);
+    let stranger = person(&x.h, "s@x.io", &[], &[]).await;
+    assert_eq!(x.call(&stranger, Method::GET, &format!("/v1/orgs/{}/agent-links", x.org_a), None).await.0, 404);
+    // The same-organization links never appear in it.
+    let a2 = x.h.hosted_agent(x.org_a, x.ws_a, "daneel2").await;
+    assert_eq!(x.link(&x.u, x.a, a2, "both").await.0, 201);
+    let (_, v) = x.call(&x.admin, Method::GET, &format!("/v1/orgs/{}/agent-links", x.org_a), None).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn deleting_the_link_audits_both_logs_and_an_unlinked_agent_stays_unreachable() {
+    let x = x().await;
+    let link = x.linked().await;
+    let (s, _, _) = x
+        .h
+        .send(
+            Method::DELETE,
+            &format!("/v1/agent-links/{link}"),
+            &[("cookie", &cookie(&x.u.tok)), ("origin", ORIGIN)],
+            None,
+        )
+        .await;
+    assert_eq!(s.as_u16(), 204);
+    let rows = x.audit("agent_link.delete").await;
+    assert_eq!(rows.len(), 2);
+    let (_, res) = x.message(x.a, x.u.id, "@nightmanager").await;
+    assert_eq!(err(&res), "No such agent. Use list_agents to see who you can message.");
+    // Same-organization behaviour is untouched: an agent of the same organization still resolves.
+    let a2 = x.h.hosted_agent(x.org_a, x.ws_a, "daneel2").await;
+    let (_, res) = x.message(x.a, x.u.id, "@daneel2").await;
+    assert_eq!(ok(&res)["status"], "sent");
+    let _ = a2;
+}

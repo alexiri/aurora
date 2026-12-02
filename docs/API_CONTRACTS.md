@@ -4454,6 +4454,29 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   cannot show it), and show the number(s), the count and the commit message. New summary decoder `suggestion` (`{
   suggestion: { text: <pointer>, line?: <pointer> } }`, `09 §3.4`); the two discussion posting cards gain
   "Suggestion in the comment". New skill `gitlab-suggestions`. `26 §Suggestions`.
+- C-1248 **A link across organizations (`AgentLink`).** (P6-XORG-1, D-543, D-549) `AgentLink` gains `cross_org`
+  (bool: the two agents are in different organizations) and `paused` (`null` or `{ reason: "setting_off" |
+  "not_partner" | "governance_gate", organization_name, line }`; `line` is "Paused: <Org> no longer allows links with
+  other organizations" or its two siblings; always `null` for a link inside one organization), and `peer` gains
+  `organization_id` and `organization_name`. A reader with no access to the peer's workspace reads `peer.workspace_name`
+  as `""`. `POST /v1/agents/{agent}/links` accepts a peer of another organization under `07 §Agent links across
+  organizations` (404 as an unknown agent otherwise; 422 `governance_gate` when a direction it would allow breaks the
+  receiving side's rule; `PUT …/direction` gives the same 422 when widening). Audit rows of link create, policy,
+  direction and delete are written once in each organization's log with `cross_organization`, `other_organization`,
+  `agent` and `other_agent`. Migration `20261201000309` (`agent_links.paused_reason`, `organizations.llm_reach`).
+- C-1249 **`LinkableAgent` across organizations.** (P6-XORG-1) `GET /v1/agents/{agent}/linkable` items gain
+  `organization_id`, `organization_name` and `cross_org`; other organizations' agents appear only for the workspaces
+  the caller uses in their own right, in organizations for which `cross_org_allowed` holds with the agent's.
+- C-1250 **`Org.settings.agent_links_cross_org`.** (P6-XORG-1) `{ enabled: bool, partners: uuid[] | null,
+  governance_gate: bool }` on `OrgSettings`, written by `PATCH /v1/orgs/{org}` `settings.agent_links_cross_org`
+  (`{ enabled?, partners?, governance_gate? }`, `deny_unknown_fields`; `partners` absent = unchanged, `null` = any
+  organization that also allows it; 400 when over 100 entries or naming the organization itself), owners and admins;
+  `org.agent_links_cross_org.update` (critical).
+- C-1251 **`GET /v1/orgs/{org}/agent-links`.** (P6-XORG-1) Owners and admins; `CrossOrgLinkList` (`{ items:
+  { id, agent, other_organization_id, other_organization_name, other_agent, direction, state, paused, created_by,
+  created_at }[] }`), at most 500. Cross-organization audit actions (all critical, written in the change's
+  transaction): `peer_task.cross_org.open`, `peer_task.cross_org.report`, `peer_task.cross_org.close`,
+  `agent_link.pause`, `agent_link.resume`.
 
 ## Shared schemas
 

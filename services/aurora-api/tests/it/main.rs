@@ -59,6 +59,7 @@ mod connectors_managed;
 mod connectors_readiness;
 mod conversation_lifecycle;
 mod conversations;
+mod cross_org_links;
 mod counters;
 mod direct_visibility;
 mod emergency_access;

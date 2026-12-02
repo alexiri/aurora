@@ -794,6 +794,12 @@ At every fire the access law is re-checked for that creator on the agent's
 workspace; if it fails the item is disabled with `disabled_reason =
 authorization` and the origin conversation receives a notice.
 
+(phase 6, P6-XORG-1, D-543, D-549, SEC-190) A peer task between agents of **two organizations** re-checks, at every fire
+(when it opens, when a queued one is promoted, at every wake), more than this: both organizations still allow links with each
+other (`cross_org_allowed`), the receiving side's governance gate still passes, and the requester (the creator) still has
+access **in their own right** to **both** workspaces; an organization role is never a substitute. A failure closes the task
+with the platform's close line (`07 §Agent links across organizations`).
+
 **Keeping automations alive across offboarding (phase 2, RFE-021, D-58).** Phase 0
 was correct as a default but destructive in practice: when an employee left, every
 schedule and webhook they had set up silently died, with a conversation notice as
@@ -1597,7 +1603,7 @@ strings are the ones the API already used and are listed in `SECURITY_CRITICAL_A
 | Grants | `grant.put`, `grant.delete` (connection and secret grants) |
 | Policy | `policy.publish`, `policy.rollback` (org and workspace) |
 | Plugins and registry | `plugin.approve\|reject\|disable\|enable\|uninstall`, `plugin.supersede` (FIX-123: connections of a superseded app moved to its successor, counts only), `trusted_key.add\|remove`, `host_claim.decide`, (phase 5, P5-ASRC, D-250, C-608; all security-critical) `addon_source.add\|update\|remove\|check`, `addon.ingest` |
-| Approval decisions | `approval.decide`, `approval.batch_decide`, `action_approval.decide`, `reach.decide`, `agent_link.decide` (whatever the door: dashboard, API, channel click); (phase 5, P5-REFINE-10, C-1085, SEC-142) `agent_link.create\|direction\|delete` (a person links two agents, changes who may hand tasks to whom, or removes the link; emitted as written) |
+| Approval decisions | `approval.decide`, `approval.batch_decide`, `action_approval.decide`, `reach.decide`, `agent_link.decide` (whatever the door: dashboard, API, channel click); (phase 5, P5-REFINE-10, C-1085, SEC-142) `agent_link.create\|direction\|delete` (a person links two agents, changes who may hand tasks to whom, or removes the link; emitted as written); (phase 6, P6-XORG-1, C-1248..C-1251, SEC-190; all critical) for a link across organizations the same rows are written **once in each organization's log** with `cross_organization`, `other_organization` (its name), `agent` and `other_agent`, and add `agent_link.pause\|resume` (system), `peer_task.cross_org.open\|report\|close` (actor kind `agent`, one row per organization, never the task text) and `org.agent_links_cross_org.update` (the organization's setting, before and after; `07 §Agent links across organizations`) |
 | Roles and membership | `org_member.add\|role_change\|suspend\|reactivate\|remove`, `org.transfer_ownership`, `invitation.create\|accept\|cancel`, `workspace_access.put\|delete`, (phase 5, P5-APIGAP-4) `workspace_access.suspend\|restore` (emitted as written), `user.instance_admin_grant\|revoke`, `user.disable\|enable`, `user.delete` |
 | Previews (phase 4, P4-PRV-1) | `preview.share.create\|update\|delete`, `org.previews.update` (emitted as written; `11 §Port previews`) |
 | Calendar invitations (phase 5, P5-CALINV, D-274, SEC-108) | `calendar.invitation.sent\|updated\|cancelled` (best-effort rows, actor kind `agent`; metadata is ids only: `agent_id`, `person_id`, `conversation_id`, `sequence`; no title, address, description or location; `10 §Calendar invitations`) |

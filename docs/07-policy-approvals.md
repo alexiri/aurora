@@ -1246,6 +1246,72 @@ requires it). Unknown key at decide time → 500 and a logged error (fail loud).
   notice until a person writes or an owner clicks "continue" (resets the
   streak). No timers: people meter loops by being present.
 
+### Agent links across organizations
+
+(phase 6, P6-XORG-1, D-543, D-549, C-1248..C-1251, SEC-190; screens: P6-XORG-2.) An organization is the unit of
+rules (its admins, LLM governance, egress, approvals, retention, audit, emergency read access, usage), so a task that
+crosses between two of them moves work and data between two rulebooks. It is allowed **only** when every condition
+below holds, at link creation and at **every** task step; whatever they do not allow is as denied as before.
+
+- **The setting.** `organizations.settings.agent_links_cross_org = { enabled (default false), partners (null = any
+  organization that also allows it, or a list of organization ids; an empty list allows none), governance_gate (default
+  true) }`. Owners **and admins** of that organization, and no one else, write it through `PATCH /v1/orgs/{org}`
+  (`settings.agent_links_cross_org`, C-1250); every change is the security-critical audit row
+  `org.agent_links_cross_org.update` with the values before and after. A value that is not that shape reads as off.
+- **The one predicate.** `cross_org_allowed(a, b)` (`aurora_db::repo::cross_org`, the only reader of the setting): the two
+  ids differ, **both** organizations have `enabled`, and each lists the other (or has `partners: null`). No other code reads
+  the setting. The governance gate (below) is its one companion; a task step asks for both (`flow_allowed`).
+- **Who bridges.** The caller needs access **in their own right** (an active direct or group binding on the workspace,
+  `own_access`) on **both** agents' workspaces, as for same-organization links. An organization role never counts, on either
+  side (D-473, D-477, D-478): an owner or admin of both organizations who uses neither workspace can neither see the other
+  agent nor link it. A personal workspace follows the same rules (its organization must allow it too).
+- **The picker and creating a link.** `GET /v1/agents/{agent}/linkable` also lists the agents of the caller's own-right
+  workspaces in every organization for which `cross_org_allowed(the agent's organization, that one)` holds
+  (`organization_id`, `organization_name`, `cross_org`). `POST /v1/agents/{agent}/links` to such an agent works under the
+  same two conditions and creates the link as for the same organization: each side starts `ask` unless the creator
+  `can_approve` there; widening the direction needs `can_approve` on both sides. Anything else (the organizations do not
+  allow it, the agent does not exist, the caller has no own-right access to a workspace) is the same 404 as an unknown agent.
+  The organizations' rows are locked `FOR SHARE` while the decision is made and the link written, so a switch-off cannot
+  slip between them.
+- **Tasks.** `message_agent` resolves an agent of another organization **only through an existing link** (by id or handle;
+  an agent of the sender's own organization with that handle wins); an unlinked one is "No such agent", and an agent never
+  creates a link by itself. Before any approval is created, at `open_task` (also for a message approved later), for a
+  queued task when it is promoted, at **every wake**, for the receiver's messages inside the task, and when an approver
+  approves a side, the **cross-organization check** holds (`peer_tasks/cross_org.rs`): (1) the link exists, neither side is
+  `blocked`, and its direction lets the sender hand tasks; (2) `cross_org_allowed`; (3) the receiving organization's
+  governance gate passes for this direction; (4) the requester, the person speaking in the sending turn, has own-right access
+  to **both** workspaces. A task that fails it is refused with a plain line, or, when it is already running, closed with the
+  platform's close line (its one report); the lines name no setting of the other organization and no internal id.
+- **The governance gate.** The receiving organization R's `governance_gate` (default on) requires the **sending**
+  organization S to be **at least as strict** as R: every LLM endpoint S's effective governance (instance ∩ organization,
+  `08 §11.1`) permits is also permitted by R's, and for each such endpoint every key scope S permits is also permitted by R's.
+  Posture, model lists and key origin are not compared. Compared on `organizations.llm_reach` (the effective permitted
+  endpoints with their key scopes), kept by the `08 §11.2` re-evaluation (governance change, instance change) and refreshed
+  when a link is created or its direction widens; a reach never computed is not as strict as anyone (fail closed). It is read
+  **per direction the link allows**: a link is refused at creation (422 `governance_gate`, a line naming the rule and no
+  organization) when a direction it would allow breaks it, and is paused when a change makes one break it.
+- **What crosses.** The receiver works under its own organization's governance, grants, egress and approvals. The sender
+  gets the task's report and the messages inside the task; nothing else of the other side (no conversations, files, tools,
+  credentials or memory). An approval raised in the receiver's task appears in the requester's origin conversation with the
+  FIX-252 redaction and **names the receiving organization**; Approve and Deny stay `can_approve` in that organization.
+  Chains: every hop must pass the check; the depth limit is unchanged.
+- **Switching it off, or any change that breaks a condition** (`agent_links/settle.rs`, run right after the change commits
+  and by the 60 s sweep): the link is **paused** (`agent_links.paused_reason`: `setting_off`, `not_partner`,
+  `governance_gate`), its queued, open and waiting tasks end with the close line, new tasks are refused at once (the checks
+  read the setting live), and the link stays and reads "Paused: <Org> no longer allows links with other organizations". When
+  the cause ends the link resumes by itself (an old link is no consent that outlives the setting: it works again only because
+  both organizations allow it again). A paused link is not listed among an agent's peers.
+- **Audit and visibility.** Both organizations' audit logs get a row (critical, same transaction) for link create, direction
+  change, policy change, delete, pause and resume, and every task (`peer_task.cross_org.open`, `.report`, `.close`) with the
+  other organization's **name** and the agents' names, never the task text. `GET /v1/orgs/{org}/agent-links` (C-1251, owners
+  and admins) lists the organization's cross-organization links: agent, other organization, other agent, direction, state,
+  who linked; it shows no conversation (an administrator sees neither side's conversations unless a member, D-538) and the
+  organization's emergency read access (D-478) stays per organization. A reader who cannot use the peer's workspace does not
+  read its name on a link.
+- **Deleting and leaving.** Deleting an organization cascades its agents' links. A person who loses access to either
+  workspace keeps the links (others may use them) but their tasks stop at the next check; removing a link needs `can_use` on
+  either side.
+
 ## App availability
 
 `organizations.app_posture = open` (default): every active app is available.
