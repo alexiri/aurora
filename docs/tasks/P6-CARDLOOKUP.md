@@ -1,7 +1,8 @@
 # P6-CARDLOOKUP: approval cards that show what a request points at — **proposal — phase 6**
 
 > **Status: proposal (2026-12-02), owner's go to write it up (D-546); owner's answers 2026-12-02 (D-547): every
-> recommendation accepted (see Answers below); briefs not yet written, nothing built.** Owner, on the apply-suggestion card that cannot show what will be committed: "Indico confirmaciones
+> recommendation accepted (see Answers below); briefs P6-CARD-1..3 written 2026-12-02, owner's go to build; P6-CARD-1
+> in progress.** Owner, on the apply-suggestion card that cannot show what will be committed: "Indico confirmaciones
 > for room bookings also show internal room IDs instead of the room name, and the user has to trust that the agent is
 > doing what it's supposed to. We'd need to make the core aware of every app and how to talk to all APIs, that doesn't
 > really scale or make sense. There's no other way, is there?" Then: "Yes, write that proposal and add it to phase 6."
