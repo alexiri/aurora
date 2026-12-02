@@ -107,10 +107,16 @@ async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
     let link = match repo::latest_thread_link(&mut *tx, conv).await? {
         Some(l) => Some(l),
         None => match peer.as_ref() {
-            Some(pt) => match peer_tasks::card_home(&mut *tx, pt.id).await? {
-                Some(home) => repo::latest_thread_link(&mut *tx, home).await?,
-                None => None,
-            },
+            // (P6-XORG-1 security review) Never past a task between two organizations that may
+            // not carry anything across now (inside one organization: `card_home` exactly).
+            Some(pt) => {
+                match crate::domains::peer_tasks::service::card_home_checked(&mut tx, pt, true)
+                    .await?
+                {
+                    Some(home) => repo::latest_thread_link(&mut *tx, home).await?,
+                    None => None,
+                }
+            }
             None => None,
         },
     };

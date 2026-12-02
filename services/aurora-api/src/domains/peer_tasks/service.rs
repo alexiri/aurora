@@ -543,6 +543,46 @@ async fn cross_stop(
     cross_org::check(conn, &link, from, &to, task.requester_user_id).await
 }
 
+/// (P6-XORG-1 security review, medium) Where the notices and cards of an approval raised in
+/// `task`'s conversation may stand: the chain's `card_home`, but never past a task between two
+/// organizations that may not carry anything across **now** (the whole [`cross_org::check`] on
+/// a live task; a closed one carries nothing up, the migration's `peer_task_card_home` already
+/// stops there). `None` when not even `task`'s own origin may be told (`check_first`; a close
+/// line of `task` itself is the platform's and always goes to its origin, so a close passes
+/// `false`). Inside one organization this is `card_home` exactly.
+pub async fn card_home_checked(
+    conn: &mut PgConnection,
+    task: &PeerTaskRow,
+    check_first: bool,
+) -> Result<Option<Uuid>, ApiError> {
+    let Some(home) = repo::card_home(&mut *conn, task.id).await? else {
+        return Ok(None);
+    };
+    let mut reached = None;
+    let mut hop = task.clone();
+    for depth in 0..=limits::PEER_CHAIN_DEPTH_MAX {
+        let from = agent(conn, hop.from_agent_id).await?;
+        let to = agent(conn, hop.to_agent_id).await?;
+        if cross_org::is_cross(&from, &to) {
+            let live = matches!(hop.status.as_str(), "queued" | "open" | "waiting");
+            if (depth > 0 && !live)
+                || ((depth > 0 || check_first) && cross_stop(conn, &hop, &from).await?.is_some())
+            {
+                return Ok(reached);
+            }
+        }
+        reached = Some(hop.origin_conversation_id);
+        if hop.origin_conversation_id == home {
+            break;
+        }
+        match repo::by_task_conversation(&mut *conn, hop.origin_conversation_id).await? {
+            Some(up) => hop = up,
+            None => break,
+        }
+    }
+    Ok(reached)
+}
+
 /// Create the receiver's turn for an `open` task. Fire-time authority (04): the requester is
 /// re-checked against the *sending* agent's workspace each time; on failure the task is
 /// cancelled with the platform's close line (which is its one report).
@@ -829,7 +869,7 @@ async fn close_inner(
     // (FIX-288) The abandoned approval's card may stand further up the chain than the report
     // goes: the close line settles it there too.
     if !abandoned.is_empty()
-        && let Some(home) = repo::card_home(&mut *conn, closed.id).await?
+        && let Some(home) = card_home_checked(conn, &closed, false).await?
         && home != closed.origin_conversation_id
     {
         post_notice(conn, home, &closed, "peer_task_closed", &line, None).await?;
@@ -1067,6 +1107,27 @@ pub async fn complete(
     if report.is_empty() {
         return Ok(Err("The report must not be empty.".into()));
     }
+    // (P6-XORG-1 security review, high) The report is what crosses: across organizations it
+    // meets the whole check at the moment it would cross, as every open and wake does. When the
+    // organizations no longer allow it, the link is paused, or the person who asked can no
+    // longer use both workspaces, the task ends with the platform's close line and the report
+    // stays in the receiver's conversation.
+    // The locks first (conversation with its task origins, chain links, task), as a reply inside
+    // the task takes them: the organizations' rows come after them.
+    let task = match lock_for_task_conversation(conn, &task).await? {
+        Some(t) => t,
+        None => return Ok(Err("The task is already closed.".into())),
+    };
+    if matches!(task.status.as_str(), "open" | "waiting") {
+        let requesting = agent(conn, task.from_agent_id).await?;
+        if let Some(stop) = cross_stop(conn, &task, &requesting).await? {
+            close_with_promotion(conn, &task, &Close::Cancelled(Some(stop.close_reason()))).await?;
+            return Ok(Err(format!(
+                "The task was closed and your report was not sent: {}.",
+                stop.close_reason()
+            )));
+        }
+    }
     match close_with_promotion(conn, &task, &Close::Completed(report)).await? {
         Some(t) => Ok(Ok(t)),
         None => Ok(Err("The task is already closed.".into())),
@@ -1132,6 +1193,18 @@ pub async fn ask_approvers(
     s: &crate::app::AppState,
     a: &aurora_db::repo::approvals::ApprovalRow,
 ) -> Result<usize, ApiError> {
+    // (P6-XORG-1 security review) Across organizations the ask is a crossing like any other: the
+    // whole check holds now (the requester still uses both workspaces, the organizations allow
+    // it, the link is not paused), else the approval is unknown to the asker, as for anyone else.
+    if let Some(conv) = a.conversation_id {
+        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+        if let Some(task) = repo::by_task_conversation(&mut *conn, conv).await? {
+            let from = agent(&mut conn, task.from_agent_id).await?;
+            if cross_stop(&mut conn, &task, &from).await?.is_some() {
+                return Err(ApiError::not_found("Approval not found."));
+            }
+        }
+    }
     let deciders = aurora_db::repo::approval_notify::deciders(
         &s.pool,
         a.org_id,
@@ -1275,7 +1348,13 @@ pub async fn approval_notice(
     let Some(task) = repo::by_task_conversation(&mut *conn, cid).await? else {
         return Ok(());
     };
-    let Some(home) = repo::card_home(&mut *conn, task.id).await? else {
+    // (P6-XORG-1 security review) Never past a task between two organizations that may not carry
+    // anything across now. When not even this task's origin may be told, nothing is posted; a
+    // decision still wakes a waiting task, whose own check then ends it with its close line.
+    let Some(home) = card_home_checked(conn, &task, true).await? else {
+        if row.status != "pending" && task.status == "waiting" {
+            wake_task(conn, task.task_conversation_id, &["waiting"], Cause::Own).await?;
+        }
         return Ok(());
     };
     let a = crate::domains::approvals::dto::Approval::from(row.clone());
