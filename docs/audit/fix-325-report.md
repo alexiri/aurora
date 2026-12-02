@@ -142,8 +142,17 @@ Mocked specs (shard 1 of 8, run locally with the new reporter; the CI summary wi
 the lane's last message; the slowest are `admin-settings.spec.ts:35` (11-21 s with 2 workers), `admin-settings.spec.ts:117`,
 `agent-config.spec.ts:41`, `add-people.spec.ts:53`, `access-requests.spec.ts:36`, `agent-content.spec.ts:182`
 (6 variants of 9 s). Nothing is slow enough alone to matter; the total is what mattered.
-Rust: each shard now lists its 20 slowest tests in its summary (nextest JUnit, `scripts/ci/slowest-tests.mjs`);
-the local figures for `aurora-api` are in section 7 if the run finished.
+Rust: each shard now lists its 20 slowest tests in its summary (nextest JUnit, `scripts/ci/slowest-tests.mjs`). The
+local figures for `aurora-api` (the whole crate, `--profile ci`, 4 test threads on the shared machine, 2997 tests,
+27.6 minutes wall, 110 minutes of test time; times are inflated by other lanes' load): `permission_matrix::
+permission_matrix_routes_by_principal` 133 s (by far the longest; one test, 5x the second), `agent_chats::
+presences_are_read_by_users_and_administrators_with_their_binding_count` 32 s, `channels_space_rules_traffic::
+a_turn_with_no_door_posts_nothing_into_a_space_closed_since` 25 s, `conversation_lifecycle::export_zip_…` 24 s,
+`connect::link_connect::the_servers_answer_decides_…` 23 s, `channels_mgmt::binding_patch_delete_need_can_own` 22 s,
+then fourteen between 13 and 20 s (mostly `channels_space_rules_traffic`, `channels_cards`, `channels_inbox`). The
+132 s test sits alone on one shard slot, which is what makes a shard longer than its test count suggests: a candidate
+for splitting, left for the owner. (37 `connect::` tests failed in this lane's worktree only because the fixture
+packages `plugins/fixtures/dist` are not built here; CI builds them in `rust-build`. Nothing else failed.)
 
 ## 5. images-builder
 
