@@ -5,7 +5,7 @@
 //! is omitted; partial values are never shown. The result is clamped/sanitized.
 
 use crate::{ApprovalSummary, SummaryField, SummarySource};
-use aurora_core::limits::SUMMARY_TEXT_MAX;
+use aurora_core::limits::{SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
 use aurora_policy::json::{self, Lookup, Node};
 use aurora_registry::manifest::{
     Approval, Decoder, GraphqlSelect, Inject, Source, SuggestionSource,
@@ -15,6 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use mail_parser::{HeaderValue, MessageParser};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use std::collections::BTreeMap;
 
 /// Everything but RFC 3986 unreserved characters.
 const LINK_VALUE: &AsciiSet = &NON_ALPHANUMERIC
@@ -24,6 +25,7 @@ const LINK_VALUE: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 /// Everything the template summarizer may look at.
+#[derive(Clone, Copy)]
 pub struct Input<'a> {
     pub host: &'a str,
     /// (D-231, D-467) The base path of the matched self-hosted registration (`/sub`), validated
@@ -44,6 +46,179 @@ pub struct Input<'a> {
     pub web_hosts: &'a [String],
     /// Header names set by the matched host's inject mechanisms (never shown).
     pub injected_headers: &'a [String],
+    /// (P6-CARD-1) The app path as received (not redacted), read only by lookup variables, which
+    /// must match a strict pattern and are never shown. Equals `path` when nothing is redacted.
+    pub raw_path: &'a str,
+    /// (P6-CARD-1) What the gateway read for the entry's lookups, by lookup name. The template
+    /// stays pure and synchronous: it never reads anything itself. A lookup missing from the
+    /// map shows as "not verified".
+    pub lookups: &'a LookupResults,
+}
+
+/// (P6-CARD-1) Why a looked-up value is not shown. A closed list, so a card never carries text
+/// an upstream chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotVerified {
+    /// Not sent or not answered: no connection, a value of the request out of its pattern, the
+    /// destination refused, the answer was not JSON, the limit of reads was reached.
+    Unreadable,
+    TimedOut,
+    /// The app answered with a status other than 200.
+    Error,
+    /// The answer has no value at the declared place.
+    Missing,
+    TooLarge,
+}
+
+impl NotVerified {
+    #[must_use]
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Unreadable => "could not be read",
+            Self::TimedOut => "timed out",
+            Self::Error => "the app answered with an error",
+            Self::Missing => "the answer did not contain the value",
+            Self::TooLarge => "the answer was too large",
+        }
+    }
+}
+
+/// (P6-CARD-1) What one lookup gave: the values of its `take`s (not yet clamped for the card),
+/// or why none are shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupResult {
+    Verified(BTreeMap<String, String>),
+    NotVerified(NotVerified),
+}
+
+pub type LookupResults = BTreeMap<String, LookupResult>;
+
+/// The map of an entry without lookups.
+#[must_use]
+pub fn no_lookups() -> &'static LookupResults {
+    static NONE: LookupResults = BTreeMap::new();
+    &NONE
+}
+
+/// The sources of every field and every lookup variable of the entry: all of them are read from
+/// the request, so all of them are subject to the same doubts about its readings.
+fn sources(a: &Approval) -> impl Iterator<Item = &Source> {
+    a.fields.iter().map(|f| &f.source).chain(
+        a.lookups
+            .values()
+            .flat_map(|l| l.vars.values().map(|v| &v.source)),
+    )
+}
+
+/// A source whose value must not be used because the request has two readings of it.
+fn source_hidden(s: &Source, doubt: bool, form_doubt: bool, query_doubt: bool) -> bool {
+    match s {
+        Source::Body { steps } => doubt || (form_doubt && form_first(steps)),
+        Source::Query { .. } => query_doubt,
+        _ => false,
+    }
+}
+
+/// The value a card field shows for `take` of `lookup`, clamped as every card value is.
+fn lookup_value(results: &LookupResults, lookup: &str, take: &str) -> Result<String, NotVerified> {
+    match results.get(lookup) {
+        Some(LookupResult::Verified(values)) => {
+            let v = values.get(take).ok_or(NotVerified::Missing)?;
+            let v = aurora_core::sanitize::one_line(v, SUMMARY_VALUE_MAX);
+            if v.is_empty() {
+                Err(NotVerified::Missing)
+            } else {
+                Ok(v)
+            }
+        }
+        Some(LookupResult::NotVerified(why)) => Err(*why),
+        None => Err(NotVerified::Unreadable),
+    }
+}
+
+/// One read the gateway is to make for a card: the lookup's name and the path (and query) of the
+/// held request's app that it reads, or why it cannot be asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedLookup {
+    pub name: String,
+    /// The app path with its query, `/…`; the caller puts the instance base path before it.
+    pub target: Result<String, NotVerified>,
+}
+
+/// The reads an entry's lookups call for, in declared order. A variable that the request does
+/// not carry, carries twice or in doubt, or whose value does not match its pattern, makes that
+/// lookup `Err(Unreadable)`: nothing is sent for it.
+#[must_use]
+pub fn plan_lookups(a: &Approval, inp: &Input<'_>) -> Vec<PlannedLookup> {
+    use aurora_registry::manifest::lookup::{VarPattern, parse_get, render_get};
+    if a.lookups.is_empty() {
+        return Vec::new();
+    }
+    let doubt = body_doubt(a, inp).is_some();
+    let (query_doubt, form_doubt) = params_in_doubt(a, inp);
+    // The raw path where the card's own `path` is the redacted one.
+    let raw = Input {
+        path: inp.raw_path,
+        ..*inp
+    };
+    a.lookups
+        .iter()
+        .map(|(name, l)| {
+            let target = (|| {
+                let names: Vec<&str> = l.vars.keys().map(String::as_str).collect();
+                let pieces = parse_get(&l.get, &names).map_err(|_| NotVerified::Unreadable)?;
+                let mut values = BTreeMap::new();
+                for (v, var) in &l.vars {
+                    if matches!(var.source, Source::Lookup { .. })
+                        || source_hidden(&var.source, doubt, form_doubt, query_doubt)
+                    {
+                        return Err(NotVerified::Unreadable);
+                    }
+                    let pat = VarPattern::parse(&var.pattern).ok_or(NotVerified::Unreadable)?;
+                    let value = source_value(&var.source, &raw).ok_or(NotVerified::Unreadable)?;
+                    if !pat.matches(&value) {
+                        return Err(NotVerified::Unreadable);
+                    }
+                    values.insert(v.clone(), value);
+                }
+                render_get(&pieces, &values).ok_or(NotVerified::Unreadable)
+            })();
+            PlannedLookup {
+                name: name.clone(),
+                target,
+            }
+        })
+        .collect()
+}
+
+/// What `lookup` takes from the answer `body` (a 200): each pointer must lead to one scalar with
+/// one reading, else the whole lookup is not verified (a card never shows some values of an
+/// answer it could not read as a whole). The values are as the answer has them; the card clamps.
+#[must_use]
+pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupResult {
+    let Some(doc) = json::parse(body) else {
+        return LookupResult::NotVerified(NotVerified::Unreadable);
+    };
+    let mut out = BTreeMap::new();
+    for (name, pointer) in &l.take {
+        match nodes_at(&doc, pointer, false) {
+            Err(TwoReadings) => return LookupResult::NotVerified(NotVerified::Unreadable),
+            Ok(nodes) => {
+                let value = nodes
+                    .first()
+                    .and_then(|n| n.value().ok())
+                    .and_then(|v| scalar_text(&v))
+                    .filter(|t| !t.trim().is_empty());
+                match value {
+                    Some(v) => {
+                        out.insert(name.clone(), v);
+                    }
+                    None => return LookupResult::NotVerified(NotVerified::Missing),
+                }
+            }
+        }
+    }
+    LookupResult::Verified(out)
 }
 
 /// Header names an `inject` list writes (lower-case), to be refused as sources.
@@ -73,24 +248,7 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
     let mut fields: Vec<SummaryField> = Vec::new();
     // The approver answers what the card says and the receiver gets the bytes: when anything
     // a field reads has two readings, no value from the body is shown and the card says why.
-    let reads_body = a
-        .fields
-        .iter()
-        .any(|f| matches!(f.source, Source::Body { .. }));
-    let doubt = if inp.truncated || !reads_body {
-        None
-    } else if a.fields.iter().any(
-        |f| matches!(&f.source, Source::Body { steps } if has_two_readings(steps, inp.body_prefix)),
-    ) {
-        Some("a name appears twice, or also in another case")
-    } else if !inp.body_prefix.is_empty() && is_multipart(inp) {
-        // (SEC-186) The parts are read by the receiver, not by these decoders.
-        Some("it is sent as multipart parts")
-    } else if shadowed_by_form(a, inp) {
-        Some("it is not sent as JSON and also reads as a form naming a value shown here")
-    } else {
-        None
-    };
+    let doubt = body_doubt(a, inp);
     // (SEC-186) A name given twice in the address or a form is read first by some receivers
     // and last by others (Rack), or folded from another spelling: none of those values shown.
     let (query_doubt, form_doubt) = params_in_doubt(a, inp);
@@ -115,13 +273,24 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             "{why}, so the values this card reads from it are not shown."
         )));
     }
+    // (P6-CARD-1) A field that takes a looked-up value says so when it could not be verified.
+    let mut unverified = false;
     for f in &a.fields {
-        let hidden = match &f.source {
-            Source::Body { steps } => doubt.is_some() || (form_doubt && form_first(steps)),
-            Source::Query { .. } => query_doubt,
-            _ => false,
-        };
-        if hidden {
+        if let Source::Lookup { lookup, take } = &f.source {
+            let value = match lookup_value(inp.lookups, lookup, take) {
+                Ok(v) => v,
+                Err(why) => {
+                    unverified = true;
+                    format!("not verified: {}", why.text())
+                }
+            };
+            fields.push(SummaryField {
+                label: f.label.clone(),
+                value,
+            });
+            continue;
+        }
+        if source_hidden(&f.source, doubt.is_some(), form_doubt, query_doubt) {
             continue;
         }
         if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
@@ -130,6 +299,18 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
                 value,
             });
         }
+    }
+    if unverified {
+        // First on the card, as the other warnings are: what is not verified is not to be
+        // missed, and a value is never replaced by the id the request carried.
+        fields.insert(
+            0,
+            crate::warning(
+                "Some values on this card could not be checked against the app. The ones marked \
+                 \"not verified\" are not confirmed: do not rely on what the agent says they are."
+                    .to_owned(),
+            ),
+        );
     }
     let link = a
         .link
@@ -144,6 +325,25 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
         source: SummarySource::Template,
     }
     .clamp()
+}
+
+/// Why no value from the body may be used: it has more than one reading.
+fn body_doubt(a: &Approval, inp: &Input<'_>) -> Option<&'static str> {
+    let reads_body = sources(a).any(|s| matches!(s, Source::Body { .. }));
+    if inp.truncated || !reads_body {
+        None
+    } else if sources(a)
+        .any(|s| matches!(s, Source::Body { steps } if has_two_readings(steps, inp.body_prefix)))
+    {
+        Some("a name appears twice, or also in another case")
+    } else if !inp.body_prefix.is_empty() && is_multipart(inp) {
+        // (SEC-186) The parts are read by the receiver, not by these decoders.
+        Some("it is sent as multipart parts")
+    } else if shadowed_by_form(a, inp) {
+        Some("it is not sent as JSON and also reads as a form naming a value shown here")
+    } else {
+        None
+    }
 }
 
 /// Something a JSON decoder reads has more than one reading.
@@ -207,8 +407,8 @@ fn unreadable_body(a: &Approval, inp: &Input<'_>) -> Option<&'static str> {
     if inp.body_prefix.is_empty() {
         return None;
     }
-    a.fields.iter().find_map(|f| {
-        let Source::Body { steps } = &f.source else {
+    sources(a).find_map(|s| {
+        let Source::Body { steps } = s else {
             return None;
         };
         let last = steps.iter().rposition(reads_document)?;
@@ -409,10 +609,8 @@ fn shadowed_by_form(a: &Approval, inp: &Input<'_>) -> bool {
     let Ok(text) = std::str::from_utf8(inp.body_prefix) else {
         return false;
     };
-    let members: Vec<String> = a
-        .fields
-        .iter()
-        .filter_map(|f| match &f.source {
+    let members: Vec<String> = sources(a)
+        .filter_map(|s| match s {
             Source::Body { steps } => Some(members_read(steps)),
             _ => None,
         })
@@ -432,8 +630,8 @@ fn params_in_doubt(a: &Approval, inp: &Input<'_>) -> (bool, bool) {
     let mut query = false;
     let mut form = false;
     let body = std::str::from_utf8(inp.body_prefix).ok();
-    for f in &a.fields {
-        match &f.source {
+    for s in sources(a) {
+        match s {
             Source::Query { name } => {
                 query |= inp
                     .query
@@ -483,6 +681,8 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
             }
             run_steps(steps, inp.body_prefix)
         }
+        // Read from the lookups' results by `summarize`; never a value of the request.
+        Source::Lookup { .. } => None,
     }
 }
 
@@ -910,6 +1110,8 @@ mod tests {
                 declared_hosts: &["api.example.com"],
                 web_hosts: &web,
                 injected_headers: &inj,
+                raw_path: path,
+                lookups: no_lookups(),
             },
         )
     }
@@ -1400,6 +1602,8 @@ mod tests {
                 declared_hosts: &[],
                 web_hosts: &[],
                 injected_headers: &[],
+                raw_path: "/x/KEY-7",
+                lookups: no_lookups(),
             },
         )
         .link
@@ -1490,6 +1694,8 @@ mod tests {
                 declared_hosts: &[],
                 web_hosts: &[],
                 injected_headers: &[],
+                raw_path: "/api/v4/projects/42/merge_requests/3/notes",
+                lookups: no_lookups(),
             },
         )
     }

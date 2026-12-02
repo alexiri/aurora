@@ -30,6 +30,8 @@ fn card(tool: &str, body: &Value) -> Vec<(String, String)> {
         declared_hosts: &[],
         web_hosts: &[],
         injected_headers: &[],
+        raw_path: "/api/v1/provisioning/alert-rules/rule-1",
+        lookups: aurora_summary::template::no_lookups(),
     };
     summarize(approval, &inp)
         .fields
