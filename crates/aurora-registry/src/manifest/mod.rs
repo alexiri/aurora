@@ -1,6 +1,7 @@
 //! Manifest model, strict parsing and sanitization (09 §3).
 mod body_check;
 mod client_path;
+pub mod lookup;
 mod model;
 mod sanitize;
 

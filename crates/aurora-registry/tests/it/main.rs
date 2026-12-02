@@ -12,6 +12,7 @@ mod identify;
 mod instances;
 mod ldap;
 mod library;
+mod lookups;
 mod manifests;
 mod own_server;
 mod package_text;

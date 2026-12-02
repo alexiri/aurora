@@ -485,6 +485,30 @@ pub const SUMMARY_TITLE_MAX: usize = 120;
 pub const SUMMARY_FIELDS_MAX: u32 = 33;
 pub const SUMMARY_VALUE_MAX: usize = 200;
 pub const SUMMARY_TEXT_MAX: usize = 1_000;
+/// (P6-CARD-1) Reads one approval entry may declare, and the gateway makes per card: two cover
+/// "the thing and what it sits in" and bound the work a held request can cause.
+pub const CARD_LOOKUPS_MAX: usize = 2;
+/// (P6-CARD-1) Variables of one lookup, `take`s of one lookup, characters of a `get` template.
+pub const CARD_LOOKUP_VARS_MAX: usize = 4;
+pub const CARD_LOOKUP_TAKES_MAX: usize = 8;
+pub const CARD_LOOKUP_GET_MAX: usize = 300;
+/// (P6-CARD-1) Longest value of a request a lookup variable may carry (identifiers, uuids, slugs).
+pub const CARD_LOOKUP_VAR_MAX: usize = 128;
+/// (P6-CARD-1) The answer of a lookup is read up to this many bytes; a longer one is "too large"
+/// (never cut and read: a cut document would show a value the whole may contradict).
+pub const CARD_LOOKUP_RESPONSE_MAX: usize = 64 * KIB;
+/// (P6-CARD-1) One lookup (connect, refresh, answer and body) may take this long; all of a
+/// card's lookups run together and share `CARD_LOOKUP_TOTAL_MS` as a hard stop: the hold is
+/// the slow path of a request that waits for a person, but a stuck upstream must not stretch it.
+pub const CARD_LOOKUP_WALL_MS: u64 = 3_000;
+pub const CARD_LOOKUP_TOTAL_MS: u64 = 4_000;
+/// (P6-CARD-1) Lookups in flight in one gateway at once (many holds at the same moment); one more
+/// waits for a place within its wall time, then is "not verified".
+pub const CARD_LOOKUP_CONCURRENCY: usize = 16;
+/// (P6-CARD-1) What the lookups of one connection may read, per minute and per day, counted
+/// like the connection's own requests (a gateway-made read is still a read with its credential).
+pub const CARD_LOOKUP_PER_MINUTE: u32 = 60;
+pub const CARD_LOOKUP_PER_DAY: u32 = 5_000;
 pub const PACKAGE_MAX: usize = 20 * MIB;
 /// (FIX-107) `plugin.yaml` of a package (the largest built-in is ~23 KiB).
 pub const PACKAGE_MANIFEST_MAX: usize = 256 * KIB;

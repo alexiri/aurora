@@ -1048,6 +1048,16 @@ pub struct Approval {
     pub link: Option<Template>,
     #[serde(default)]
     pub summarize: Option<SummarizeMode>,
+    /// (P6-CARD-1) Reads the gateway makes, with the held request's own connection, so a field
+    /// can say what the request points at (a room's name instead of its id). Absent = none, and
+    /// no change to the package's snapshot hash. A gateway that does not know this key refuses
+    /// the snapshot (`deny_unknown_fields`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lookups: BTreeMap<String, Lookup>,
+    /// (P6-CARD-1) A lookup of this entry that could not be verified refuses the request
+    /// instead of asking about it (at the hold and again at release).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lookup_required: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1056,7 +1066,31 @@ pub enum SummarizeMode {
     Hook,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// (P6-CARD-1) One declared read of an approval entry: a `GET` on the held request's own host
+/// (and instance base path), its path built from validated values of the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lookup {
+    /// What the `get` template may use: values of the held request, each validated.
+    #[serde(default)]
+    pub vars: BTreeMap<String, LookupVar>,
+    /// The app path of the read: starts with `/`, `{name}` for a variable, no host, no `..`.
+    pub get: String,
+    /// Name -> JSON pointer into the answer (the `json` decoder's rules); a card field names one.
+    pub take: BTreeMap<String, String>,
+}
+
+/// (P6-CARD-1) A value of the held request a lookup uses, and what it must look like.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookupVar {
+    #[serde(flatten)]
+    pub source: Source,
+    /// An anchored, bounded character class (`^[0-9]{1,12}$`), see
+    /// [`crate::manifest::lookup::VarPattern`]. A value that does not match is never used.
+    pub pattern: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummaryField {
     pub label: String,
     #[serde(flatten)]
@@ -1064,9 +1098,14 @@ pub struct SummaryField {
 }
 
 /// Summary value source (09 §3.4 `approvals`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum Source {
+    /// (P6-CARD-1) A value a declared lookup of the entry took from the answer it read.
+    Lookup {
+        lookup: String,
+        take: String,
+    },
     Path {
         segment: u32,
     },
@@ -1094,7 +1133,7 @@ pub enum GraphqlSelect {
 pub struct NoParams {}
 
 /// Core decoders (09 §5). Unknown → deserialization error.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decoder {
     Json(String),

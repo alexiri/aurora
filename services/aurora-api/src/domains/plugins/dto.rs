@@ -56,7 +56,7 @@ pub struct PluginHostClaim {
 
 #[derive(Serialize, ToSchema)]
 pub struct PluginWidening {
-    /// `hook` | `egress` | `context` | `host_claim` | `zone`.
+    /// `hook` | `egress` | `context` | `host_claim` | `zone` | `token_host` | `directory` | `library` | `lookup`.
     pub kind: String,
     pub detail: String,
 }
@@ -261,6 +261,12 @@ fn widening(w: &Widening) -> PluginWidening {
         } => (
             "directory",
             format!("{app} can read directory entries from {server} under {base_dn}"),
+        ),
+        Widening::Lookup {
+            app, tool, get, ..
+        } => (
+            "lookup",
+            format!("{app} reads {get} with the connection, to show what a request to {tool} points at on its approval card"),
         ),
         Widening::Library { app, host } => (
             "library",
