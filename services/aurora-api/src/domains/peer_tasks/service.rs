@@ -77,8 +77,8 @@
 //!   transaction, and take the next turn's conversations while they hold the links of the one
 //!   before.
 
-use crate::domains::action_approvals::service as approvals;
 use super::cross_org;
+use crate::domains::action_approvals::service as approvals;
 use crate::domains::conversations::service::{self as conv, NewMessage};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::action_approvals::ActionApprovalRow;
@@ -421,9 +421,7 @@ pub async fn open_task(
         ));
     }
     // (P6-XORG-1) Across organizations the whole check, on the link as locked just now.
-    if let Some(stop) =
-        cross_org::check(conn, &link, r.from, r.to, Some(r.requester)).await?
-    {
+    if let Some(stop) = cross_org::check(conn, &link, r.from, r.to, Some(r.requester)).await? {
         return Ok(refuse(stop.refusal()));
     }
     // (FIX-288) Also here: a message approved later opens its task through this path.

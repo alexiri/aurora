@@ -56,19 +56,17 @@ impl ActionHandler for MessageAgent {
         // organizations do not allow it: nothing changes, and the approver is told so.
         {
             let (a, b) = (
-                agents::get(&mut *tx, p.from_agent_id).await.map_err(internal)?,
-                agents::get(&mut *tx, p.to_agent_id).await.map_err(internal)?,
+                agents::get(&mut *tx, p.from_agent_id)
+                    .await
+                    .map_err(internal)?,
+                agents::get(&mut *tx, p.to_agent_id)
+                    .await
+                    .map_err(internal)?,
             );
             if let (Some(a), Some(b)) = (a, b)
-                && let Some(stop) = cross_org::check(
-                    tx,
-                    &link,
-                    &a,
-                    &b,
-                    Some(p.requester_user_id),
-                )
-                .await
-                .map_err(|e| internal(e.message()))?
+                && let Some(stop) = cross_org::check(tx, &link, &a, &b, Some(p.requester_user_id))
+                    .await
+                    .map_err(|e| internal(e.message()))?
             {
                 return Err(ActionError(stop.refusal().into()));
             }

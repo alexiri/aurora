@@ -432,7 +432,10 @@ mod tests {
         );
         // Not the shape: off, and a bad partner list names nobody.
         assert!(!CrossOrg::from_settings(&json!({"agent_links_cross_org": "yes"})).enabled);
-        assert!(!CrossOrg::from_settings(&json!({"agent_links_cross_org": {"enabled": "true"}})).enabled);
+        assert!(
+            !CrossOrg::from_settings(&json!({"agent_links_cross_org": {"enabled": "true"}}))
+                .enabled
+        );
         let bad = CrossOrg::from_settings(&json!({"agent_links_cross_org":
             {"enabled": true, "partners": "all"}}));
         assert_eq!(bad.partners, Some(vec![]));
@@ -441,7 +444,10 @@ mod tests {
     #[test]
     fn strictness_is_providers_and_scopes() {
         let strict = reach(&[("anthropic", &["organization"])]);
-        let loose = reach(&[("anthropic", &["organization", "workspace"]), ("openai", &["organization"])]);
+        let loose = reach(&[
+            ("anthropic", &["organization", "workspace"]),
+            ("openai", &["organization"]),
+        ]);
         assert!(at_least_as_strict(Some(&strict), Some(&loose)));
         assert!(at_least_as_strict(Some(&strict), Some(&strict)));
         assert!(!at_least_as_strict(Some(&loose), Some(&strict)));
@@ -467,7 +473,10 @@ mod tests {
         assert!(gate_passes(&fb, &fa));
         assert_eq!(
             pause_of(&fa, &fb, true, true),
-            Some(Pause { reason: "governance_gate", org: b })
+            Some(Pause {
+                reason: "governance_gate",
+                org: b
+            })
         );
         assert_eq!(pause_of(&fa, &fb, false, true), None);
         // Switched off by the receiver: the flow passes.
@@ -478,13 +487,19 @@ mod tests {
         fb.cross.enabled = false;
         assert_eq!(
             pause_of(&fa, &fb, true, true),
-            Some(Pause { reason: "setting_off", org: b })
+            Some(Pause {
+                reason: "setting_off",
+                org: b
+            })
         );
         fb.cross.enabled = true;
         fb.cross.partners = Some(vec![]);
         assert_eq!(
             pause_of(&fa, &fb, true, true),
-            Some(Pause { reason: "not_partner", org: b })
+            Some(Pause {
+                reason: "not_partner",
+                org: b
+            })
         );
     }
 }

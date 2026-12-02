@@ -461,16 +461,22 @@ async fn linkable_lists_only_agents_of_workspaces_the_caller_can_use() {
             keys,
             vec![
                 "agent_id",
+                "cross_org",
                 "frozen",
                 "handle",
                 "hosted",
                 "linked",
                 "name",
+                "organization_id",
+                "organization_name",
                 "workspace_id",
                 "workspace_name"
             ],
             "nothing else about another agent"
         );
+        // (P6-XORG-1) Same organization: not a cross-organization candidate.
+        assert_eq!(i["cross_org"], json!(false), "{i}");
+        assert_eq!(i["organization_id"], json!(r.org), "{i}");
         let id = Rig::id(&i["agent_id"]);
         assert_eq!(i["linked"], json!(id == b), "{i}");
         assert_eq!(i["hosted"], json!(id != byo), "{i}");

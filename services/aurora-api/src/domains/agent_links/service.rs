@@ -4,8 +4,6 @@ use super::dto::{
     SetPolicyBody,
 };
 use super::settle::pause_line;
-use aurora_db::repo::cross_org;
-use aurora_db::repo::orgs;
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::action_approvals::service as approvals;
@@ -18,6 +16,8 @@ use aurora_db::DbError;
 use aurora_db::authz::WorkspaceAuth;
 use aurora_db::repo::agent_links::{self as repo, AgentLinkRow, NewPersonLink};
 use aurora_db::repo::agents::{self, AgentRow};
+use aurora_db::repo::cross_org;
+use aurora_db::repo::orgs;
 use aurora_db::repo::peer_tasks;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -159,9 +159,25 @@ pub async fn org_links(s: &AppState, c: &Caller, org: Uuid) -> Result<Vec<CrossO
         let mine_is_a = r.a_org_id == org;
         let (me_id, me_name, me_handle, other_org, other_id, other_name, other_handle) =
             if mine_is_a {
-                (r.agent_a_id, r.a_name, r.a_handle, r.b_org_id, r.agent_b_id, r.b_name, r.b_handle)
+                (
+                    r.agent_a_id,
+                    r.a_name,
+                    r.a_handle,
+                    r.b_org_id,
+                    r.agent_b_id,
+                    r.b_name,
+                    r.b_handle,
+                )
             } else {
-                (r.agent_b_id, r.b_name, r.b_handle, r.a_org_id, r.agent_a_id, r.a_name, r.a_handle)
+                (
+                    r.agent_b_id,
+                    r.b_name,
+                    r.b_handle,
+                    r.a_org_id,
+                    r.agent_a_id,
+                    r.a_name,
+                    r.a_handle,
+                )
             };
         let direction = match (r.direction.as_str(), mine_is_a) {
             ("a_to_b", true) | ("b_to_a", false) => LinkDirection::Outgoing,
@@ -246,8 +262,12 @@ async fn link_events(
         return Ok(vec![event(mine, meta)]);
     }
     let names = [
-        orgs::name_of(&mut *conn, mine.org_id).await?.unwrap_or_default(),
-        orgs::name_of(&mut *conn, peer.org_id).await?.unwrap_or_default(),
+        orgs::name_of(&mut *conn, mine.org_id)
+            .await?
+            .unwrap_or_default(),
+        orgs::name_of(&mut *conn, peer.org_id)
+            .await?
+            .unwrap_or_default(),
     ];
     let with = |me: &AgentRow, other: &AgentRow, other_org: &str| {
         let mut m = meta.clone();

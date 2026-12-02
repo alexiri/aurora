@@ -166,26 +166,29 @@ pub async fn audit_both(
             "from_agent_id": from.id, "to_agent_id": to.id,
         });
         if target.0 == "peer_task" {
-            meta["side"] = serde_json::json!(if me.id == from.id { "sender" } else { "receiver" });
+            meta["side"] = serde_json::json!(if me.id == from.id {
+                "sender"
+            } else {
+                "receiver"
+            });
         }
         if let (Some(m), Some(e)) = (meta.as_object_mut(), extra.as_object()) {
             for (k, v) in e {
                 m.insert(k.clone(), v.clone());
             }
         }
-        let ev = crate::audit::AuditEvent::new(
-            actor.clone(),
-            action,
-            crate::audit::Outcome::Success,
-        )
-        .org(me.org_id)
-        .workspace(me.workspace_id)
-        .target(target.0, target.1)
-        .metadata(meta);
-        crate::audit::insert_tx(&mut *conn, &ev).await.map_err(|e| {
-            tracing::error!(error = %e, %action, "cross-organization audit write failed");
-            crate::audit::unavailable()
-        })?;
+        let ev =
+            crate::audit::AuditEvent::new(actor.clone(), action, crate::audit::Outcome::Success)
+                .org(me.org_id)
+                .workspace(me.workspace_id)
+                .target(target.0, target.1)
+                .metadata(meta);
+        crate::audit::insert_tx(&mut *conn, &ev)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, %action, "cross-organization audit write failed");
+                crate::audit::unavailable()
+            })?;
     }
     Ok(())
 }
