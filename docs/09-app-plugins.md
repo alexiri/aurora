@@ -811,6 +811,81 @@ host (FIX-224, D-467(e)). For a request to a registered instance with a base pat
 `https://{request.host}/browse/{path.5}` stays right under `/jira`; `{path.N}` counts from the app
 path (D-231(c)).
 
+**Lookups: a card that names what the request points at** (phase 6, P6-CARD-1, D-546, D-547,
+C-1242; additive in contract 1). A request that refers to a thing by id (a room, a booking, a
+suggestion) shows only the id; the person approving would have to trust the agent's account of
+what it means. An entry may declare **lookups**: reads the gateway makes, with the held request's
+own connection, to fill card fields. The core knows no app: it runs the declared read and takes
+the declared pointers.
+```yaml
+approvals:
+  cancel_booking:
+    title: Cancel a booking
+    lookups:
+      booking:                              # at most CARD_LOOKUPS_MAX (2) per entry
+        vars:                               # values of the HELD request; each needs an anchored pattern
+          id: { source: path, segment: 4, pattern: "^[0-9]{1,12}$" }
+        get: "/rooms/api/bookings/{id}"     # GET, the request's own host and instance base path
+        take:                               # name: JSON pointer into the 200 answer (no `*`)
+          room: /room/full_name
+          start: /start_dt
+    fields:
+      - { label: Room, source: lookup, lookup: booking, take: room }
+      - { label: Starts, source: lookup, lookup: booking, take: start }
+      - { label: Booking, source: path, segment: 4 }     # the id stays on its own row
+    lookup_required: false                  # true: refuse the request instead of asking
+```
+- **`vars`** read the request with the card's own sources (`path`, `query`, `header`, `body` with
+  steps) and the same doubt rules (a name given twice, a multipart body, a form read two ways:
+  no value, so no read). Each has a **mandatory `pattern`**, one anchored character class with a
+  length bound: `^[0-9]{1,12}$` (digits), `^[0-9a-f-]{36}$` (a uuid), `^[a-z0-9_-]{1,64}$` (a
+  slug). The grammar is `^[` classes `]{min,max}$` (or `{n}`) over `a-z`, `A-Z`, `0-9`, `_` and a
+  last `-`, at most 128 long; nothing else (no `.`, `/`, `%`, `?`, space, `+`, `*`, groups) is a
+  pattern, so a value that matches is one plain path segment or query value and cannot add a
+  segment, a `..`, a query or a host. A value that does not match is never used: that lookup is
+  "not verified" and nothing is sent.
+- **`get`** is a path starting with a single `/`, with `{name}` for a declared variable. The linter
+  refuses a scheme, a host, `//`, a `.` or `..` segment, `%`, `\`, `#`, a space or control or
+  non-ASCII character, `{` or `}` that is not a whole declared `{name}`, a declared variable `get`
+  does not use, and a second `?`; a `?query` written in the template itself is allowed. A lookup never
+  names a host: it is the held request's own, with the registration's base path in front
+  (D-467), and it is a `GET` always.
+- **`take`** names up to 8 values by JSON pointer (RFC 6901, one scalar, with the `json`
+  decoder's one-reading rule: a name given twice or in another case in the answer is "could not
+  be read"). Every `take` must be shown by a field and every field's `lookup`/`take` must exist
+  (`lookup_unknown`, `lookup_take_unknown`, `lookup_take_unused`).
+- **An entry with `summarize: hook`** cannot declare lookups (`lookup_with_hook`): the hook's card
+  replaces the template's. A card with lookups declares at most 30 fields.
+- **What the gateway reads is also a read tool.** At run time the read must be a `GET` that one of the
+  app's **read** tools serves for this connection (its scopes cover it, `tool_scope_missing`'s rule),
+  so a lookup never reads what the same connection could not read as a tool.
+- **On the card.** A verified value is shown like any card value (one line, control, bidirectional and
+  format characters out, 200 characters, no markup). A lookup that could not be verified shows
+  **`not verified: <reason>`** in the field, with a **Warning** row in front; the reason is one of a
+  closed list: `could not be read` (no connection, a value outside its pattern, refused, not JSON,
+  rate-limited), `timed out`, `the app answered with an error` (any status but 200, a redirect
+  included: redirects are never followed), `the answer did not contain the value`, `the answer was too
+  large` (> 64 KiB). The card **never** shows the id in place of a name that could not be read. The
+  approval can still be approved (the person has been told).
+- **`lookup_required: true`** refuses the request instead of asking when any lookup of the entry could
+  not be verified: 403 `card_lookup_unverified`, no approval is created. The same at release.
+- **At release** the lookups run again; if a looked-up field now says something else than the card the
+  person approved (or verified before and does not now), the request is **not executed**: it is asked
+  again with the new card, is not charged twice, and the request log says `approval_card_changed`.
+  Unverified before and unverified now is the same state (the person accepted it).
+- **A manifest that adds or changes a lookup widens** what the gateway reads for the package, so the
+  upgrade needs an instance admin's approval, listing the path (`Widening::Lookup`, kind `lookup`).
+  An older gateway rejects a snapshot that names `lookups` or `source: lookup` (unknown field), as for any
+  mechanism it does not know; packages that use it declare `min_core`.
+- **A tool whose card has lookups is held live**: it is never parked and no grant lets it through, because
+  those store no card to compare at release (`06 §Approval holds`).
+- **Fixtures** (`12`, `scripts/plugins/check-builtin.sh`): a case may record the answer of each lookup
+  (`lookups: { booking: { status: 200, body: '…' } }`, or `timeout: true`, `unreachable: true`) and expect
+  the request each lookup makes and its outcome (`expect.lookups: { booking: { url, headers,
+  headers_absent, answer: verified | "<reason>", not_sent } }`). Nothing is sent: the same plan, tool
+  match, injection and answer reading as the gateway's run on the recorded answer, so a package tests its
+  cards, a failing lookup and a hostile value offline.
+
 #### `agent` (what the agent is told / gets in its environment)
 ```yaml
 agent:

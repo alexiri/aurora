@@ -56,7 +56,7 @@ pub struct PluginHostClaim {
 
 #[derive(Serialize, ToSchema)]
 pub struct PluginWidening {
-    /// `hook` | `egress` | `context` | `host_claim` | `zone` | `token_host` | `directory` | `library` | `lookup`.
+    /// `hook` | `egress` | `context` | `host_claim` | `zone`.
     pub kind: String,
     pub detail: String,
 }

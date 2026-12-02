@@ -333,3 +333,25 @@ impl RuleCounters {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::RuleCounters;
+    use uuid::Uuid;
+
+    /// (P6-CARD-1) A connection's card lookups stop at the minute limit, and one connection's
+    /// reads never use up another's.
+    #[tokio::test]
+    async fn card_lookups_count_per_connection() {
+        let counters = RuleCounters::local();
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        assert!(counters.take_lookup(a, 2, 100).await);
+        assert!(counters.take_lookup(a, 2, 100).await);
+        assert!(!counters.take_lookup(a, 2, 100).await);
+        assert!(counters.take_lookup(b, 2, 100).await);
+        // A day limit counts too.
+        let c = Uuid::now_v7();
+        assert!(counters.take_lookup(c, 10, 1).await);
+        assert!(!counters.take_lookup(c, 10, 1).await);
+    }
+}

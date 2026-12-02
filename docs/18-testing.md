@@ -245,6 +245,17 @@ done when its tests exist, pass in CI, and the security invariants it touches
   egress; memory/time/output limits enforced (a hostile test module that loops,
   allocates and floods output).
 - Every fixture package's own `tests/*.yaml` via `aurora plugin test`.
+- (phase 6, P6-CARD-1, SEC-188) **Card lookups.** Linter: every refusal of `09 §3.4 approvals`
+  (`reg` `lookups::every_refusal`, pattern and template unit tests), the diff widening, an older
+  reader's refusal. Card engine (`aurora-summary` `lookup_cards`): verified, each not-verified reason,
+  clamp and hostile text, the read plan (a value outside its pattern, redacted vs raw path, a name given
+  twice). Gateway (`gw/it/card_lookups.rs`, a real database and a scripted app): the card names the room,
+  the read carries the connection's credential and none of the agent's headers, error status, redirect
+  (not followed), not JSON, missing value, oversize, compressed and too slow answers each give their
+  reason and still approve, `lookup_required` at hold and at release, a changed or newly unverified answer
+  at release asks again and executes nothing, a malformed variable and a denied request make no read, the
+  request-log row. Fixtures (`gw/it/card_fixtures.rs`): recorded answers and `expect.lookups`, including the
+  base path. A package's own lookups are tested by its `tests/*.yaml` the same way (P6-CARD-2, -3).
 
 ### Secrets
 - (phase 2, RFE-007) Signing-key / internal-secret rings (SEC-46): parse and

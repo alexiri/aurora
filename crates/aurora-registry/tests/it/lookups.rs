@@ -228,6 +228,22 @@ fn too_many_lookups() {
 }
 
 #[test]
+fn a_card_with_lookups_keeps_room_for_its_warnings() {
+    let mut fields = String::from("        fields:\n");
+    fields.push_str("          - { label: Room, source: lookup, lookup: booking, take: room }\n");
+    fields
+        .push_str("          - { label: Starts, source: lookup, lookup: booking, take: start }\n");
+    for n in 0..29 {
+        fields.push_str(&format!(
+            "          - {{ label: F{n}, source: path, segment: 4 }}\n"
+        ));
+    }
+    // 31 fields: more than the card can hold beside three warning rows.
+    let got = codes(&manifest(&format!("{LOOKUPS}\n{fields}")));
+    assert!(got.contains("summary_too_many_fields"), "{got:?}");
+}
+
+#[test]
 fn lookup_required_needs_a_lookup() {
     let y = manifest(
         "        fields:\n          - { label: Id, source: path, segment: 4 }\n        lookup_required: true",

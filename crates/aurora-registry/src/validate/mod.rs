@@ -1265,6 +1265,14 @@ fn lookup_rules(
         }
         return;
     }
+    // Room for the Warning rows a card puts first (the lookups', the body's, the address's).
+    if a.fields.len() > SUMMARY_FIELDS_MAX as usize - 3 {
+        cx.v(
+            "summary_too_many_fields",
+            &format!("{p}/fields"),
+            "a card with lookups declares at most 30 fields",
+        );
+    }
     if a.lookups.len() > CARD_LOOKUPS_MAX {
         cx.v(
             "lookup_too_many",

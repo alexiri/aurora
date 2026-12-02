@@ -4455,6 +4455,47 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   suggestion: { text: <pointer>, line?: <pointer> } }`, `09 §3.4`); the two discussion posting cards gain
   "Suggestion in the comment". New skill `gitlab-suggestions`. `26 §Suggestions`.
 
+## P6-CARD-1: approval cards that show what a request points at (D-546, D-547)
+
+Rule: `06 §Card lookups`, `09 §3.4 approvals`, `90 D-546/D-547`, SEC-188. No `/v1` route or schema change
+(the permission diff's `kind` is a string: a new value `lookup`); no migration.
+
+- C-1242 **Manifest** (additive in contract 1; an older gateway refuses a snapshot that names any of these):
+  `approvals.<tool>.lookups: { <name>: { vars: { <name>: { source: path|query|header|body, …, pattern } }, get,
+  take: { <name>: <json pointer> } } }`, `approvals.<tool>.lookup_required: bool`, and the field source
+  `{ source: lookup, lookup: <name>, take: <name> }`. A `pattern` is `^[class]{min,max}$` (or `{n}`) over `a-z`,
+  `A-Z`, `0-9`, `_`, and a last `-`, at most 128 long. `get` starts with one `/`, `{var}` only. Limits
+  (`aurora-core`): `CARD_LOOKUPS_MAX` 2, `CARD_LOOKUP_VARS_MAX` 4, `CARD_LOOKUP_TAKES_MAX` 8,
+  `CARD_LOOKUP_GET_MAX` 300, `CARD_LOOKUP_VAR_MAX` 128; a card with lookups declares at most 30 fields. Linter
+  codes: `lookup_name_invalid`, `lookup_too_many`, `lookup_too_many_vars`, `lookup_var_pattern_invalid`,
+  `lookup_var_source`, `lookup_var_unused`, `lookup_get_invalid`, `lookup_get_unknown_var`, `lookup_take_invalid`,
+  `lookup_take_unused`, `lookup_unknown`, `lookup_take_unknown`, `lookup_with_hook`,
+  `lookup_required_without_lookups`, `approval_header_forbidden` (a header variable), `summary_too_many_fields`.
+  **Permission diff:** `Widening::Lookup { app, tool, lookup, get }` for a lookup that is new or differs in
+  any part from the installed one (variables, pattern, `get`, `take`); `GET /v1/admin/plugins/{id}` `widenings[]`
+  carries `{ kind: "lookup", detail: "<app> reads <get> with the connection, to show what a request to <tool>
+  points at on its approval card" }`. A lookup that is removed, or identical, is not a widening.
+- C-1243 **Gateway** (`06 §Card lookups`): the reads of a card are made at the hold of a request already decided
+  `needs_approval`, with the connection the request would use, `GET` only, on the request's own host and base path,
+  through the guarded upstream, for a path a read tool of the app serves under the connection's scopes; at most
+  2 per card, 3 s each, 4 s for the card, 64 KiB each, 16 in flight per gateway, 60/min and 5 000/day per
+  connection (`gw:lk:<connection>`). A tool whose card has lookups is never parked and never let through on a grant.
+  **New refusal** `403 card_lookup_unverified` (`details`: `app_id`, `tool_id`, `stage`: `hold` | `release`) for
+  `lookup_required` when a lookup is not verified; no approval is created at the hold. **Request log:** each read
+  is a row (lane `mitm`, `GET`, the request's host, `tool_id = lookup:<name>`, `approval_id` at release,
+  `error_code` `lookup_unreadable` | `lookup_timed_out` | `lookup_error_status` | `lookup_value_missing` |
+  `lookup_too_large` on failure); a release that finds the card changed writes a row with `error_code`
+  `approval_card_changed` (decision `blocked`, 409) and asks again.
+- C-1244 **Card** (`aurora-summary`): `Input` gains `raw_path` (the unredacted app path, read by lookup variables
+  only) and `lookups` (name → verified values | a reason); `plan_lookups`, `read_takes`, `lookup_keys` are the
+  functions the gateway and the fixture runner share. A not-verified field's value is `not verified: <reason>`
+  with `<reason>` one of `could not be read`, `timed out`, `the app answered with an error`, `the answer did not
+  contain the value`, `the answer was too large`, and a `Warning` row first. `ApprovalSummary` and the approvals API
+  are unchanged.
+- C-1245 **Fixtures** (`aurora-gateway check-snapshot`, `09 §3.4`): a case may carry `lookups: { <name>: { status,
+  body, timeout, unreachable } }` and `expect.lookups: { <name>: { url, headers, headers_absent, answer, not_sent } }`;
+  `answer` is `verified` or the reason text; a lookup the card asks for with no recorded answer fails the case.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._
