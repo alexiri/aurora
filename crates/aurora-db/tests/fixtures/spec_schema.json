@@ -83,6 +83,7 @@
       "created_by_user_id",
       "direction",
       "id",
+      "paused_reason",
       "policy_a",
       "policy_b",
       "revision"
@@ -1026,6 +1027,7 @@
       "governance",
       "governance_revision",
       "id",
+      "llm_reach",
       "name",
       "settings",
       "slug"
@@ -2016,6 +2018,7 @@
       "created_by_user_id": "uuid null",
       "direction": "text not null",
       "id": "uuid not null",
+      "paused_reason": "text null",
       "policy_a": "text",
       "policy_b": "text",
       "revision": "bigint not null"
@@ -2959,6 +2962,7 @@
       "governance": "jsonb not null",
       "governance_revision": "bigint not null",
       "id": "uuid not null",
+      "llm_reach": "jsonb null",
       "name": "text not null",
       "settings": "jsonb not null",
       "slug": "text not null"

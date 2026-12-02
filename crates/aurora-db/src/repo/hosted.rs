@@ -1565,7 +1565,8 @@ pub async fn home_peers(conn: &mut PgConnection, agent: Uuid) -> Result<Vec<Home
                 CASE WHEN l.agent_a_id = $1 THEN l.policy_b ELSE l.policy_a END AS peer_policy
          FROM agent_links l
          JOIN agents o ON o.id = CASE WHEN l.agent_a_id = $1 THEN l.agent_b_id ELSE l.agent_a_id END
-         WHERE l.agent_a_id = $1 OR l.agent_b_id = $1
+         WHERE (l.agent_a_id = $1 OR l.agent_b_id = $1)
+           AND l.paused_reason IS NULL
          ORDER BY o.handle, o.id",
     )
     .bind(agent)

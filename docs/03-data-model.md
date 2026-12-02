@@ -92,6 +92,7 @@ External identities linked to a user (OIDC).
 | governance_revision | bigint not null default 0 | optimistic concurrency for governance edits |
 | external_id | text unique not null | 32 random hex chars at creation; immutable; exposed to plugins as context variable `org_external_id` (e.g. AWS external id) |
 | settings | jsonb not null default `{}` | `{ "max_agents"?: int, "max_members"?: int, "sandbox_overrides"?: ResourceProfile, "retention"?: { "conversations_days"?: int\|null, "attachments_days"?: int\|null, "attachment_quota_mib"?: int\|null } }`; `retention` (phase 2, RFE-010/015): per-org retention and attachment limits, null/absent = keep forever / unlimited; `channels` (phase 6, P6-CHL-1, C-1223) = `{ "max_members"?: int ≥ 2 }`, the organization's channel member limit; absent = inherit the instance's |
+| llm_reach | jsonb null | (phase 6, P6-XORG-1, C-1248) the organization's effective LLM governance reduced to what the cross-organization governance gate compares: `{ "<endpoint id>": ["organization","workspace"] }` for each endpoint it permits, with its effective key scopes; kept by the `08 §11.2` re-evaluation and refreshed when a link is created or its direction widens; `null` = never computed, and the gate then fails closed. `settings.agent_links_cross_org` = `{ "enabled"?: bool (default false), "partners"?: [org id] \| null (default null = any organization that also allows it), "governance_gate"?: bool (default true) }` (`07 §Agent links across organizations`) |
 | frozen_at | timestamptz null | (phase 2, RFE-006) set ⇒ frozen at this level (`04 §Freeze`); effective freeze of an agent = agent ∨ workspace ∨ org |
 | frozen_by_user_id | uuid null FK→users (set null) | (phase 2, RFE-006) |
 | frozen_reason | text null | (phase 2, RFE-006) 1..500 chars, sanitized; required when `frozen_at` is set |
@@ -849,6 +850,7 @@ Pruning: the API's `counters_prune` due-work arm (every 60 s, any replica, `FOR 
 | direction | text not null default `both` CHECK in (`both`,`a_to_b`,`b_to_a`) | who may hand tasks to whom (P5-REFINE-10, C-1085; a = the lower id); existing links `both` |
 | created_by_kind | text not null default `agent` CHECK in (`person`,`agent`) | `agent`: an agent's first `message_agent` created it (every row before migration `20261201000264`); `person`: `POST /v1/agents/{agent}/links` |
 | created_by_user_id | uuid null FK→users (set null) | the person who linked; null for `agent` or once the user is deleted |
+| paused_reason | text null CHECK in (`setting_off`,`not_partner`,`governance_gate`) | (phase 6, P6-XORG-1, C-1248) why a link across organizations is paused now; `null` = active, and always for a link inside one organization. Informational and for the audit rows: the task checks decide live (`07 §Agent links across organizations`); a change bumps both agents' home |
 | unique | (agent_a_id, agent_b_id) | |
 
 ### `peer_tasks`

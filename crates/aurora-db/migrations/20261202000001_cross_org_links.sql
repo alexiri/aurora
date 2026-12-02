@@ -17,3 +17,8 @@ ALTER TABLE organizations ADD COLUMN llm_reach jsonb;
 
 ALTER TABLE agent_links ADD COLUMN paused_reason text
     CHECK (paused_reason IN ('setting_off', 'not_partner', 'governance_gate'));
+
+-- A pause or a resume changes the peers an agent's home lists (a paused link is not offered).
+DROP TRIGGER agent_links_home_bump_upd ON agent_links;
+CREATE TRIGGER agent_links_home_bump_upd AFTER UPDATE OF policy_a, policy_b, paused_reason ON agent_links
+    FOR EACH ROW EXECUTE FUNCTION trg_agent_links_home_bump();

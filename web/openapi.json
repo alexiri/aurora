@@ -15657,7 +15657,7 @@
         "tags": [
           "agent-links"
         ],
-        "summary": "Agents a person may link this agent to (C-1085): same organization, workspaces the caller\ncan use; name, handle and workspace only.",
+        "summary": "Agents a person may link this agent to (C-1085): workspaces the caller can use in their own\nright, in the agent's organization and in the organizations that allow links with it\n(P6-XORG-1, C-1249); name, handle, workspace and organization only.",
         "operationId": "listLinkableAgents",
         "parameters": [
           {
@@ -31203,6 +31203,84 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/orgs/{org}/agent-links": {
+      "get": {
+        "tags": [
+          "agent-links"
+        ],
+        "summary": "The links between this organization's agents and agents of other organizations (P6-XORG-1,\nC-1251): agent, other organization, other agent, direction, state, who linked. Owners and\nadmins only; no conversation and no task text.",
+        "operationId": "listOrgAgentLinks",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrossOrgLinkList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -52351,7 +52429,8 @@
           "direction",
           "created_by",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "cross_org"
         ],
         "properties": {
           "created_at": {
@@ -52361,6 +52440,10 @@
           "created_by": {
             "$ref": "#/components/schemas/LinkCreator"
           },
+          "cross_org": {
+            "type": "boolean",
+            "description": "(P6-XORG-1, C-1248) The two agents are in different organizations."
+          },
           "direction": {
             "$ref": "#/components/schemas/LinkDirection",
             "description": "(C-1085) Who may hand tasks to whom, from this agent's side."
@@ -52368,6 +52451,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "paused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPaused",
+                "description": "(P6-XORG-1, C-1248) Set when a link across organizations is paused now; `null` otherwise\n(always for a link inside one organization)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "peer": {
             "$ref": "#/components/schemas/LinkPeer"
@@ -59793,6 +59887,160 @@
           "connection"
         ]
       },
+      "CrossOrgAgent": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "name",
+          "handle"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CrossOrgLink": {
+        "type": "object",
+        "description": "(P6-XORG-1, C-1251) One cross-organization link of an organization, for its owners and\nadmins: agents, organizations, direction, state and who linked. No conversation, no task text.",
+        "required": [
+          "id",
+          "agent",
+          "other_organization_id",
+          "other_organization_name",
+          "other_agent",
+          "direction",
+          "state",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/CrossOrgAgent",
+            "description": "This organization's agent."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/LinkCreator"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/LinkDirection",
+            "description": "Who may hand tasks to whom, read from this organization's agent: `both`, `outgoing`\n(this agent hands tasks) or `incoming`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "other_agent": {
+            "$ref": "#/components/schemas/CrossOrgAgent"
+          },
+          "other_organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The other organization's."
+          },
+          "other_organization_name": {
+            "type": "string"
+          },
+          "paused": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPaused"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`active` | `paused`."
+          }
+        }
+      },
+      "CrossOrgLinkList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrossOrgLink"
+            }
+          }
+        }
+      },
+      "CrossOrgPatch": {
+        "type": "object",
+        "description": "(P6-XORG-1, C-1250) A change to the cross-organization settings.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "governance_gate": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "partners": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Absent = unchanged, `null` = any organization that also allows it, a list = only these\n(at most 100; not this organization itself)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CrossOrgSettings": {
+        "type": "object",
+        "description": "(P6-XORG-1, C-1250) What an organization allows of agent links with other organizations.",
+        "required": [
+          "enabled",
+          "governance_gate"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Allow its agents to be linked with agents of other organizations and to exchange tasks\nwith them (default `false`)."
+          },
+          "governance_gate": {
+            "type": "boolean",
+            "description": "Refuse a link whose sending organization has looser LLM governance than this one's\n(default `true`)."
+          },
+          "partners": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "`null` = any organization that also allows it; a list = only these organizations (an\nempty list allows none)."
+          }
+        }
+      },
       "CurrentValue": {
         "type": "object",
         "description": "A key's current value, read-only (C-973).",
@@ -65429,6 +65677,29 @@
           "admin"
         ]
       },
+      "LinkPaused": {
+        "type": "object",
+        "description": "(P6-XORG-1, C-1248) Why a link across organizations is paused now: the organizations stopped\nallowing it or the receiving side's governance rule is not met. Tasks stop at once; the link\nstays and resumes when the cause ends.",
+        "required": [
+          "reason",
+          "organization_name",
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "string",
+            "description": "The line to show: \"Paused: <Org> no longer allows links with other organizations\"."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "The organization whose setting or rule it is."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`setting_off` | `not_partner` | `governance_gate`."
+          }
+        }
+      },
       "LinkPeer": {
         "type": "object",
         "required": [
@@ -65437,6 +65708,8 @@
           "name",
           "workspace_id",
           "workspace_name",
+          "organization_id",
+          "organization_name",
           "policy"
         ],
         "properties": {
@@ -65448,6 +65721,14 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "(P6-XORG-1, C-1248) The peer's organization."
+          },
+          "organization_name": {
             "type": "string"
           },
           "policy": {
@@ -65543,12 +65824,18 @@
           "workspace_name",
           "linked",
           "hosted",
-          "frozen"
+          "frozen",
+          "organization_id",
+          "organization_name",
+          "cross_org"
         ],
         "properties": {
           "agent_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "cross_org": {
+            "type": "boolean"
           },
           "frozen": {
             "type": "boolean",
@@ -65566,6 +65853,14 @@
             "description": "A link with this agent exists already."
           },
           "name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "(P6-XORG-1, C-1249) The agent's organization, and whether it is another one than the\nasked agent's (listed only when both organizations allow links with each other)."
+          },
+          "organization_name": {
             "type": "string"
           },
           "workspace_id": {
@@ -68196,9 +68491,14 @@
           "previews_enabled",
           "calendar_invitations_enabled",
           "outgoing_webhooks_enabled",
-          "share_tool_problems"
+          "share_tool_problems",
+          "agent_links_cross_org"
         ],
         "properties": {
+          "agent_links_cross_org": {
+            "$ref": "#/components/schemas/CrossOrgSettings",
+            "description": "(phase 6, P6-XORG-1, C-1250) Agent links with other organizations; stored as\n`settings.agent_links_cross_org`. Off by default."
+          },
           "calendar_invitations_enabled": {
             "type": "boolean",
             "description": "(phase 5, P5-CALINV, D-274, C-844) Calendar-invitation tools for the organization's agents\n(default `true`); stored as `settings.calendar_invitations.enabled`."
@@ -68260,6 +68560,17 @@
       "OrgSettingsPatch": {
         "type": "object",
         "properties": {
+          "agent_links_cross_org": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CrossOrgPatch",
+                "description": "(phase 6, P6-XORG-1, C-1250) Agent links with other organizations; org owner or admin;\naudited `org.agent_links_cross_org.update` (security-critical). Each field absent =\nunchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "calendar_invitations_enabled": {
             "type": [
               "boolean",

@@ -2666,8 +2666,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Agents a person may link this agent to (C-1085): same organization, workspaces the caller
-         *     can use; name, handle and workspace only.
+         * Agents a person may link this agent to (C-1085): workspaces the caller can use in their own
+         *     right, in the agent's organization and in the organizations that allow links with it
+         *     (P6-XORG-1, C-1249); name, handle, workspace and organization only.
          */
         get: operations["listLinkableAgents"];
         put?: never;
@@ -5355,6 +5356,27 @@ export interface paths {
          *     agents of every workspace that use it and its limit.
          */
         get: operations["listOrgAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/orgs/{org}/agent-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The links between this organization's agents and agents of other organizations (P6-XORG-1,
+         *     C-1251): agent, other organization, other agent, direction, state, who linked. Owners and
+         *     admins only; no conversation and no task text.
+         */
+        get: operations["listOrgAgentLinks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8849,10 +8871,13 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: components["schemas"]["LinkCreator"];
+            /** @description (P6-XORG-1, C-1248) The two agents are in different organizations. */
+            cross_org: boolean;
             /** @description (C-1085) Who may hand tasks to whom, from this agent's side. */
             direction: components["schemas"]["LinkDirection"];
             /** Format: uuid */
             id: string;
+            paused?: components["schemas"]["LinkPaused"] | null;
             peer: components["schemas"]["LinkPeer"];
             /** Format: int64 */
             revision: number;
@@ -11285,6 +11310,71 @@ export interface components {
         };
         /** @enum {string} */
         CredentialKind: "secret" | "connection";
+        CrossOrgAgent: {
+            /** Format: uuid */
+            agent_id: string;
+            handle: string;
+            name: string;
+        };
+        /**
+         * @description (P6-XORG-1, C-1251) One cross-organization link of an organization, for its owners and
+         *     admins: agents, organizations, direction, state and who linked. No conversation, no task text.
+         */
+        CrossOrgLink: {
+            /** @description This organization's agent. */
+            agent: components["schemas"]["CrossOrgAgent"];
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["LinkCreator"];
+            /**
+             * @description Who may hand tasks to whom, read from this organization's agent: `both`, `outgoing`
+             *     (this agent hands tasks) or `incoming`.
+             */
+            direction: components["schemas"]["LinkDirection"];
+            /** Format: uuid */
+            id: string;
+            other_agent: components["schemas"]["CrossOrgAgent"];
+            /**
+             * Format: uuid
+             * @description The other organization's.
+             */
+            other_organization_id: string;
+            other_organization_name: string;
+            paused?: components["schemas"]["LinkPaused"] | null;
+            /** @description `active` | `paused`. */
+            state: string;
+        };
+        CrossOrgLinkList: {
+            items: components["schemas"]["CrossOrgLink"][];
+        };
+        /** @description (P6-XORG-1, C-1250) A change to the cross-organization settings. */
+        CrossOrgPatch: {
+            enabled?: boolean | null;
+            governance_gate?: boolean | null;
+            /**
+             * @description Absent = unchanged, `null` = any organization that also allows it, a list = only these
+             *     (at most 100; not this organization itself).
+             */
+            partners?: string[] | null;
+        };
+        /** @description (P6-XORG-1, C-1250) What an organization allows of agent links with other organizations. */
+        CrossOrgSettings: {
+            /**
+             * @description Allow its agents to be linked with agents of other organizations and to exchange tasks
+             *     with them (default `false`).
+             */
+            enabled: boolean;
+            /**
+             * @description Refuse a link whose sending organization has looser LLM governance than this one's
+             *     (default `true`).
+             */
+            governance_gate: boolean;
+            /**
+             * @description `null` = any organization that also allows it; a list = only these organizations (an
+             *     empty list allows none).
+             */
+            partners?: string[] | null;
+        };
         /** @description A key's current value, read-only (C-973). */
         CurrentValue: {
             key: string;
@@ -13065,11 +13155,30 @@ export interface components {
         LinkDirectionRequest: "both" | "to_peer" | "from_peer";
         /** @enum {string} */
         LinkMethod: "verified_email" | "sign_in_link" | "admin";
+        /**
+         * @description (P6-XORG-1, C-1248) Why a link across organizations is paused now: the organizations stopped
+         *     allowing it or the receiving side's governance rule is not met. Tasks stop at once; the link
+         *     stays and resumes when the cause ends.
+         */
+        LinkPaused: {
+            /** @description The line to show: "Paused: <Org> no longer allows links with other organizations". */
+            line: string;
+            /** @description The organization whose setting or rule it is. */
+            organization_name: string;
+            /** @description `setting_off` | `not_partner` | `governance_gate`. */
+            reason: string;
+        };
         LinkPeer: {
             /** Format: uuid */
             agent_id: string;
             handle: string;
             name: string;
+            /**
+             * Format: uuid
+             * @description (P6-XORG-1, C-1248) The peer's organization.
+             */
+            organization_id: string;
+            organization_name: string;
             policy: components["schemas"]["LinkPolicy"];
             /** Format: uuid */
             workspace_id: string;
@@ -13102,6 +13211,7 @@ export interface components {
         LinkableAgent: {
             /** Format: uuid */
             agent_id: string;
+            cross_org: boolean;
             /** @description The agent is paused by an administrator (not linkable). */
             frozen: boolean;
             handle: string;
@@ -13110,6 +13220,13 @@ export interface components {
             /** @description A link with this agent exists already. */
             linked: boolean;
             name: string;
+            /**
+             * Format: uuid
+             * @description (P6-XORG-1, C-1249) The agent's organization, and whether it is another one than the
+             *     asked agent's (listed only when both organizations allow links with each other).
+             */
+            organization_id: string;
+            organization_name: string;
             /** Format: uuid */
             workspace_id: string;
             workspace_name: string;
@@ -14022,6 +14139,11 @@ export interface components {
         OrgRole: "owner" | "admin" | "member";
         OrgSettings: {
             /**
+             * @description (phase 6, P6-XORG-1, C-1250) Agent links with other organizations; stored as
+             *     `settings.agent_links_cross_org`. Off by default.
+             */
+            agent_links_cross_org: components["schemas"]["CrossOrgSettings"];
+            /**
              * @description (phase 5, P5-CALINV, D-274, C-844) Calendar-invitation tools for the organization's agents
              *     (default `true`); stored as `settings.calendar_invitations.enabled`.
              */
@@ -14060,6 +14182,7 @@ export interface components {
             share_tool_problems: boolean;
         };
         OrgSettingsPatch: {
+            agent_links_cross_org?: components["schemas"]["CrossOrgPatch"] | null;
             /** @description (phase 5, P5-CALINV, C-844) The calendar-invitation tools for the organization's agents. */
             calendar_invitations_enabled?: boolean | null;
             /**
@@ -43227,6 +43350,62 @@ export interface operations {
                 };
             };
             /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listOrgAgentLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CrossOrgLinkList"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
