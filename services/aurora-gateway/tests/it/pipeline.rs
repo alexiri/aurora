@@ -1655,9 +1655,12 @@ struct SwitchStore {
 
 impl SwitchStore {
     fn new() -> Arc<Self> {
+        // (FIX-325) A fixed clock: the quota is a minute window aligned to the wall clock, so with the real
+        // one a test whose requests straddled a minute boundary saw a fresh window and let one more through
+        // ("two gateways share one count": left 4, right 3, run 46291189939).
         Arc::new(Self {
             down: std::sync::atomic::AtomicBool::new(false),
-            inner: aurora_counters::MemoryStore::new(),
+            inner: aurora_counters::MemoryStore::with_clock(Arc::new(|| 1_700_000_000_000)),
         })
     }
     fn gate(&self) -> Result<(), aurora_counters::CounterError> {

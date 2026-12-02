@@ -268,17 +268,20 @@ test.describe("a link followed after the page wrote the same parameter", () => {
   });
 
   test("a message link in the status rail jumps again: in the open conversation and from another one", async ({ page }) => {
-    await setUp(page, `?c=${MINE.id}`);
+    await setUp(page, `?c=${MINE.id}`, async () => void (await recordWrites(page)));
     const answered = log(page).locator('[data-seq="4"]');
     const link = await railLink(page, /Daneel answered/);
     await link.click();
     await expect(answered).toHaveClass(/outline-accent/);
     await expect(page).not.toHaveURL(/[?&]m=/);
+    // The page dropped `m` by itself: the same link again is the very address the router held before that write.
+    await rendered(page);
     // The same link again, with the conversation still open.
     await expect(answered).not.toHaveClass(/outline-accent/);
     await link.click();
     await expect(answered).toHaveClass(/outline-accent/);
     await expect(page).not.toHaveURL(/[?&]m=/);
+    await rendered(page);
     // And after choosing another conversation: the link brings this one back.
     // (the expanded panel lies over the conversation list at this width)
     await page.getByRole("button", { name: "Collapse status panel" }).first().click();
