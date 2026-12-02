@@ -138,10 +138,14 @@ Now (`.github/workflows/ci.yml`):
 
 ## 4. Slowest specs and tests
 
-Mocked specs (shard 1 of 8, run locally with the new reporter; the CI summary will give all eight): see the table in
-the lane's last message; the slowest are `admin-settings.spec.ts:35` (11-21 s with 2 workers), `admin-settings.spec.ts:117`,
-`agent-config.spec.ts:41`, `add-people.spec.ts:53`, `access-requests.spec.ts:36`, `agent-content.spec.ts:182`
-(6 variants of 9 s). Nothing is slow enough alone to matter; the total is what mattered.
+Mocked specs (shard 1 of 8, 290 specs, run locally with the new reporter and 2 workers; the CI summary will give all
+eight). Seconds, slowest first; a spec that runs per theme or width appears once per variant:
+`admin-settings.spec.ts:35` (a locked setting read-only) 21.1, 14.5, 13.8, 11.9 · `admin-settings.spec.ts:117` (sign-in
+providers dialog) 11.0 · `agent-config.spec.ts:41` (old `?tab=` links) 10.5, 8.9 · `add-people.spec.ts:53` 10.3 ·
+`access-requests.spec.ts:36` 9.8 · `agent-content.spec.ts:182` (an app's skill, accessible) 9.8, 9.5, 9.1, 9.0, 8.9 ·
+`admin-settings.spec.ts:89` 9.6 · `access-requests.spec.ts:65` 9.6 · `access-requests.spec.ts:55` 9.5 ·
+`agent-fill-pane.spec.ts:90` 8.5, 8.5 · `admin-settings.spec.ts:186` 8.5. Nothing is slow enough alone to matter (the
+slowest is 21 s of a 90 s timeout); the total is what mattered: 25 minutes of spec time in this shard, ~4.4 s a spec.
 Rust: each shard now lists its 20 slowest tests in its summary (nextest JUnit, `scripts/ci/slowest-tests.mjs`). The
 local figures for `aurora-api` (the whole crate, `--profile ci`, 4 test threads on the shared machine, 2997 tests,
 27.6 minutes wall, 110 minutes of test time; times are inflated by other lanes' load): `permission_matrix::
