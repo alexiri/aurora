@@ -543,10 +543,12 @@ message's own in its `code`.
 **The agent's tools.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`) and
 `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`) in the built-in GitLab app 1.7.0. The request names
 **only server-wide suggestion numbers and the commit message**, and the approval gateway cannot read GitLab to
-resolve them, so **the card cannot show which merge request, file, lines or text is committed**. Therefore (FIX-324
-review, SEC-187): both tools carry `approval: ask` (`09 §3.4`, `07 §A package's default of Ask`): they are held
-for a person even at the Act level or under a broad allow, unless a rule names the tool, and Always allow is not
-offered on the hold; they set `refuse_query` and a `body_check` (only `commit_message`, a string, and for the batch
+resolve them, so **the card cannot show which merge request, file, lines or text is committed**. The review
+(SEC-187) first made both tools carry `approval: ask` (held even at the Act level); **the owner relaxed that
+(FIX-326, D-547, app 1.7.1): the two tools carry no default of Ask and follow each person's own ask settings like
+every other GitLab write tool.** An Ask level asks (the card cannot show the change); **an Act level or a broad
+allow lets an apply go through, with nobody seeing the file, lines or text first**; a rule naming the tool applies.
+What stays: they set `refuse_query` and a `body_check` (only `commit_message`, a string, and for the batch
 `ids` as a list of one to four numbers), so nothing in the address or another key can differ from the card and
 every number fits it; a JSON body sent as a form shows doubt (SEC-186). The cards' titles tell the person to check
 the change in GitLab; they show the number(s), the count and the message. The skill makes the agent take numbers

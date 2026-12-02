@@ -1,5 +1,12 @@
 # FIX-324 security review (Opus, 2026-12-01, lane fix-324)
 
+> **Note, 2026-12-02 (FIX-326, owner's decision D-547): the "always asks first" part of this verdict was relaxed by
+> the owner.** `apply_suggestion` and `apply_suggestions` no longer carry `approval: ask` (GitLab app 1.7.1): they
+> follow each person's own ask settings, so at the Act level, or under a broad allow, an apply goes through with
+> nobody seeing the merge request, file, lines or text first. `refuse_query`, the JSON-only `body_check`, the
+> four-number cap, the card titles and the skill's "say file, lines and text first" stay. Everything below describes
+> the review as written on 2026-12-01; where it says the tools always ask, read this note.
+
 Reviewed: `git diff master...HEAD` on `alexiri/fix-324` (brief 0adab34f, build ff7a594a..b9b72496), read in full,
 not from the builder's account. The FIX-322/323 review's rules (`docs/audit/fix-322-323-review.md`) were checked
 again on every new card. Probes on a throwaway GitLab CE 19.5.9 (`fix-324-review-gitlab-ce`, this lane's, removed
