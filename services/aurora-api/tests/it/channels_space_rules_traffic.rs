@@ -509,13 +509,20 @@ fn spaces_answer(op: &Value, spaces: &[(&str, &str, Option<u32>)]) -> Value {
 }
 
 /// Answers every correlated op with [`spaces_answer`] while `work` runs.
+///
+/// The server stops only between two rounds: a round is one claim and the answers to what it
+/// claimed. Dropping it in the middle (what `select!` did) could leave an op claimed, under a
+/// 60-second lease, that nobody answered: the post `work` had just queued was claimed by the
+/// round being dropped, and the next `delivered` found nothing to claim, so the message was never
+/// recorded delivered and an edit of it answered "has not been delivered yet".
 async fn with_platform<T>(
     w: &W,
     spaces: &[(&str, &str, Option<u32>)],
     work: impl std::future::Future<Output = T>,
 ) -> T {
+    let done = std::sync::atomic::AtomicBool::new(false);
     let serve = async {
-        loop {
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
             let (s, v) = w
                 .plane(
                     Method::POST,
@@ -534,10 +541,13 @@ async fn with_platform<T>(
             }
         }
     };
-    tokio::select! {
-        out = work => out,
-        () = serve => unreachable!(),
-    }
+    let work = async {
+        let out = work.await;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        out
+    };
+    let (out, ()) = tokio::join!(work, serve);
+    out
 }
 
 async fn api(w: &W, user: Uuid, method: Method, path: &str, body: Option<Value>) -> (u16, Value) {
