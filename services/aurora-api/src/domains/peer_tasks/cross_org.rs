@@ -10,7 +10,8 @@
 //! 1. the link exists, neither side blocks it, and its direction lets the sender hand tasks;
 //! 2. `cross_org_allowed(sender's organization, receiver's organization)`: both organizations
 //!    allow links with other organizations and each lists the other (or lists nobody);
-//! 3. the receiver's governance gate passes for this direction (`cross_org::gate_passes`);
+//! 3. the link is not paused (`cross_org::pause_of`: the governance gate of every flow the link
+//!    allows, so a link shown paused carries no task in either direction);
 //! 4. the requester (the person speaking in the sending turn) has access **in their own right**
 //!    to both workspaces. An organization role administers a workspace and never counts here.
 //!
@@ -108,7 +109,10 @@ pub async fn check(
     {
         return Ok(Some(Stop::Link));
     }
-    // 2. + 3. The organizations (row-locked against a concurrent setting change).
+    // 2. + 3. The organizations (row-locked against a concurrent setting change), decided by the
+    // one decision the link's views and the settle use (`pause_of`, over every flow the link
+    // allows): a link shown paused carries no task in either direction, so a task the settle
+    // would end at its next pass never opens (P6-XORG-1 security review).
     let facts = repo::load(conn, &[from.org_id, to.org_id], true).await?;
     let (Some(f), Some(t)) = (facts.get(&from.org_id), facts.get(&to.org_id)) else {
         return Ok(Some(Stop::Organizations));
@@ -116,8 +120,10 @@ pub async fn check(
     if !repo::allowed_between(f, t) {
         return Ok(Some(Stop::Organizations));
     }
-    if !repo::gate_passes(f, t) {
-        return Ok(Some(Stop::Governance));
+    match repo::pause_of(f, t, true, link.allows(to.id)) {
+        None => {}
+        Some(p) if p.reason == "governance_gate" => return Ok(Some(Stop::Governance)),
+        Some(_) => return Ok(Some(Stop::Organizations)),
     }
     // 4. The person, in their own right, on both workspaces.
     let Some(user) = requester else {

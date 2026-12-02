@@ -371,9 +371,16 @@ pub async fn linkable(
     };
     // (P6-XORG-1) Other organizations only where the one predicate holds with the agent's own;
     // the workspaces among them are the caller's own-right ones (the query joins them).
+    // (P6-XORG-1 security review) An API key is confined to its organization (an org key reads
+    // another organization's workspace as unknown, and could never create such a link): it
+    // lists no other organization's agents, whatever its owner may use elsewhere.
     let mut orgs = vec![me.org_id];
     let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
-    let mine = repo::user_orgs(&mut *conn, c.user_id).await?;
+    let mine = if matches!(c.principal, Principal::ApiKey { .. }) {
+        Vec::new()
+    } else {
+        repo::user_orgs(&mut *conn, c.user_id).await?
+    };
     let candidates: Vec<Uuid> = mine.into_iter().filter(|o| *o != me.org_id).collect();
     if !candidates.is_empty() {
         let mut ids = candidates.clone();
@@ -437,6 +444,10 @@ pub async fn create(
         // (P6-XORG-1) An agent of another organization is an unknown agent unless the one
         // predicate holds for the two organizations, and the caller has access to both
         // workspaces in their own right (an organization role never counts, on either side).
+        // An API key is confined to its organization: never a link out of it (review).
+        if matches!(c.principal, Principal::ApiKey { .. }) {
+            return Err(agent_404());
+        }
         let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
         if !cross_org::cross_org_allowed(&mut conn, me.org_id, peer.org_id, false).await? {
             return Err(agent_404());
@@ -597,7 +608,8 @@ pub async fn set_direction(
     if cur.direction == direction {
         let out = view(&mut tx, &cur, me.id).await?;
         tx.commit().await.map_err(DbError::from)?;
-        return Ok(out);
+        // (P6-XORG-1 review) The unchanged answer is redacted like every other.
+        return Ok(redact(s, c, out).await);
     }
     if repo::direction_widens(&cur.direction, direction) {
         // It gives an agent more reach: an approver of each side consents (SEC-142).
@@ -652,6 +664,11 @@ pub async fn set_direction(
     )
     .await?;
     audit::commit_critical_many(tx, &evs).await?;
+    // (P6-XORG-1 review) A narrower direction can end a pause (a flow the gate refused is gone):
+    // the stored state, the home peers and the audit rows follow at once, not at the next sweep.
+    if me.org_id != peer.org_id {
+        super::settle::settle_state(s, &[me.org_id]).await;
+    }
     Ok(redact(s, c, out).await)
 }
 

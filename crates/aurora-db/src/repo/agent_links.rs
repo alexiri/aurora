@@ -461,7 +461,7 @@ pub async fn find_addressable(
 /// (P6-XORG-1) Agents of **other organizations** that `sender` is linked to and that `key` (an
 /// id, `handle` or `@handle`) names. The only way a message resolves an agent outside the
 /// sender's organization: through a link that exists already (an agent never creates one). Where
-/// the pair may exchange tasks is decided by the caller (`cross_org::flow_allowed`).
+/// the pair may exchange tasks is decided by the caller (`peer_tasks::cross_org::check`).
 pub async fn find_linked_cross_org(
     conn: &mut PgConnection,
     sender: Uuid,
