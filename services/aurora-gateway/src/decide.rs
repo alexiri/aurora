@@ -79,8 +79,12 @@ pub struct PolicyHandler {
     /// (P5-WEBHOOK-2, C-912) The instance ceilings of the outgoing-webhook send limits (per
     /// minute, per day); replaced live when the `outgoing_webhooks` settings change.
     webhook_ceiling: Arc<arc_swap::ArcSwap<(u32, u32)>>,
+    /// (P6-CARD-1) Sends the reads behind approval cards; `None` (tests, a build without it)
+    /// leaves every lookup "not verified" and nothing is read.
+    card_runner: Option<Arc<crate::lookup::Runner>>,
 }
 
+mod card_lookups;
 mod link;
 
 pub struct PolicyHandlerParts {
@@ -582,6 +586,7 @@ impl PolicyHandler {
             llm_mint: None,
             link_cache: Arc::new(crate::seclink::LinkCache::default()),
             webhook_ceiling: Arc::new(arc_swap::ArcSwap::from_pointee((30, 500))),
+            card_runner: None,
         }
     }
 
@@ -792,6 +797,13 @@ impl PolicyHandler {
             bytes.max(APPROVAL_BODY_PEEK),
             std::sync::atomic::Ordering::Relaxed,
         );
+    }
+
+    /// (P6-CARD-1) Enable the reads behind approval cards (`lookups` of a package's approvals).
+    #[must_use]
+    pub fn with_card_lookups(mut self, r: Arc<crate::lookup::Runner>) -> Self {
+        self.card_runner = Some(r);
+        self
     }
 
     /// Enable the `approval.summarize` hook for held requests.
@@ -1103,9 +1115,12 @@ fn lane_projection_refusal() -> ApiError {
 
 /// (FIX-084) The state a released hold hands to the second pass of [`PolicyHandler::handle_with`].
 #[derive(Clone, Copy)]
-struct Released {
+struct Released<'a> {
     /// The request's arrival, so the log row's latency includes the hold.
     started: Instant,
+    /// (P6-CARD-1) What the looked-up fields of the card the approver saw showed (`None` for a
+    /// card without lookups): the second pass reads again and asks again if it differs.
+    card: Option<&'a [Option<String>]>,
     /// Whether the client's body was empty (the replay stream no longer says).
     bodyless: bool,
     /// The held request had a credential to inject. One that no longer has any is refused
@@ -1137,7 +1152,7 @@ impl PolicyHandler {
     /// released (docs/07 §Lifecycle), so the credential is resolved and the policy evaluated
     /// again; a request that would now be blocked is refused as on arrival, one that would still
     /// need approval is released (the approval stands, no second hold, no second charge).
-    async fn handle_with(&self, req: PipelineRequest, released: Option<Released>) -> Outcome {
+    async fn handle_with(&self, req: PipelineRequest, released: Option<Released<'_>>) -> Outcome {
         let PipelineRequest {
             identity,
             lane,
@@ -1599,8 +1614,16 @@ impl PolicyHandler {
         let mut whole_body: Option<Bytes> = None;
         let mut whole_tried = false;
         let mut granted = false;
+        // (P6-CARD-1) A tool whose card has lookups is held live, never parked and never let
+        // through on a grant: the grant stores no card, so what the approver saw could not be
+        // read again at release. (No package declares lookups before its card is built on this.)
+        let tool_approval = tool
+            .zip(app_match.as_ref())
+            .and_then(|(t, m)| m.app.approvals.get(&t.id))
+            .filter(|a| !a.lookups.is_empty());
         if d.verdict == Verdict::NeedsApproval
             && released.is_none()
+            && tool_approval.is_none()
             && let Some(holds) = &self.holds
             && let Some(conversation_id) = identity.conversation_id
             && let Some(rule_id) = rule_id
@@ -1655,8 +1678,104 @@ impl PolicyHandler {
                 Some(_) => {}
             }
         }
+        // 7b. (P6-CARD-1) The reads behind the card, for a request that policy has already
+        // decided to ask about (a denied request never gets here): at the hold they fill the
+        // card; at release the same reads are made again and compared with what was shown.
+        let mut card_results = aurora_summary::template::LookupResults::new();
+        let mut card_changed = false;
+        if let Some(a) = tool_approval
+            && d.verdict == Verdict::NeedsApproval
+            && !granted
+            && self.holds.is_some()
+        {
+            let hdr0 = |n: &str| {
+                headers
+                    .get(n)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let red_app_path0 = crate::reqlog::redact_path(&app_path);
+            let planned = crate::hold::plan_card_lookups(
+                registry.as_deref(),
+                app_match.as_ref(),
+                ctx.tool_id.as_deref(),
+                &crate::hold::SummaryRequest {
+                    method: &ctx.method,
+                    host: &host,
+                    base_path: inst
+                        .filter(|_| app_match.as_ref().is_some_and(|m| m.instance))
+                        .and_then(|i| i.base_path.as_deref()),
+                    path: &red_app_path0,
+                    query: query.as_deref(),
+                    content_type: content_type.as_deref(),
+                    header: &hdr0,
+                    body_prefix: &peek,
+                    truncated: peek_truncated,
+                    headers: &[],
+                    raw_path: &app_path,
+                    lookups: aurora_summary::template::no_lookups(),
+                },
+            );
+            card_results = match (&winner, &registry, &app_match) {
+                (Some(Cand::App(conn)), Some(l), Some(m)) => {
+                    self.card_lookups(&card_lookups::CardLookups {
+                        approval: a,
+                        planned,
+                        registry: l,
+                        app: m,
+                        conn,
+                        identity: &identity,
+                        scheme,
+                        host: &host,
+                        port,
+                        path: &path,
+                        app_path: &app_path,
+                        serving: inst.filter(|_| m.instance),
+                        approval_id: released.and_then(|r| r.approval_id),
+                    })
+                    .await
+                }
+                // No connection to read with: nothing is sent, and the card says so.
+                _ => planned
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.name.clone(),
+                            aurora_summary::template::LookupResult::NotVerified(
+                                aurora_summary::template::NotVerified::Unreadable,
+                            ),
+                        )
+                    })
+                    .collect(),
+            };
+            let unverified = aurora_summary::template::any_unverified(a, &card_results);
+            if a.lookup_required && unverified {
+                let err = ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "card_lookup_unverified",
+                    "This request needs the app to confirm what it points at, and the gateway could not get that confirmation right now, so the request was not sent and nobody was asked to approve it. Retry shortly; if it keeps failing, tell the user that the app could not be checked.",
+                )
+                .with_details(json!({
+                    "app_id": ctx.app_id,
+                    "tool_id": ctx.tool_id,
+                    "stage": if released.is_some() { "release" } else { "hold" },
+                }));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
+            }
+            if let Some(shown) = released.and_then(|r| r.card)
+                && shown != aurora_summary::template::lookup_keys(a, &card_results).as_slice()
+            {
+                // What the approver saw is no longer what the app says: not executed, asked
+                // again with the new card, not charged twice. The row says why.
+                card_changed = true;
+                ctx.decision = RequestDecision::Blocked;
+                self.log
+                    .record(ctx.row(409, None, Some("approval_card_changed")));
+                ctx.decision = RequestDecision::Allow;
+            }
+        }
         if d.verdict == Verdict::NeedsApproval
-            && released.is_none()
+            && (released.is_none() || card_changed)
             && !granted
             && let Some(holds) = &self.holds
         {
@@ -1694,6 +1813,8 @@ impl PolicyHandler {
                     body_prefix: &peek,
                     truncated: peek_truncated,
                     headers: &all_headers,
+                    raw_path: &app_path,
+                    lookups: &card_results,
                 },
             )
             .await;
@@ -1716,6 +1837,8 @@ impl PolicyHandler {
             // before (timeout clamped to `approvals.max_timeout_secs`).
             let park_cfg = holds.park_config();
             if park_cfg.enabled
+                && tool_approval.is_none()
+                && released.is_none()
                 && identity.kind == CredentialKind::Context
                 && identity.byo.is_none()
                 && identity.turn_id.is_some()
@@ -1788,7 +1911,11 @@ impl PolicyHandler {
                         upgrade,
                         body,
                     };
+                    // What the approver was shown, to read again at release (P6-CARD-1).
+                    let shown: Option<Vec<Option<String>>> = tool_approval
+                        .map(|a| aurora_summary::template::lookup_keys(a, &card_results));
                     let released = Released {
+                        card: shown.as_deref(),
                         started: ctx.started,
                         bodyless,
                         had_credential: winner.is_some(),

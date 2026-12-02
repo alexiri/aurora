@@ -262,11 +262,11 @@ fn widening(w: &Widening) -> PluginWidening {
             "directory",
             format!("{app} can read directory entries from {server} under {base_dn}"),
         ),
-        Widening::Lookup {
-            app, tool, get, ..
-        } => (
+        Widening::Lookup { app, tool, get, .. } => (
             "lookup",
-            format!("{app} reads {get} with the connection, to show what a request to {tool} points at on its approval card"),
+            format!(
+                "{app} reads {get} with the connection, to show what a request to {tool} points at on its approval card"
+            ),
         ),
         Widening::Library { app, host } => (
             "library",

@@ -40,6 +40,55 @@ pub struct SummaryRequest<'a> {
     pub truncated: bool,
     /// All request headers (the hook client filters sensitive ones). Empty skips none.
     pub headers: &'a [(String, String)],
+    /// (P6-CARD-1) The app path as received, for lookup variables only (never shown).
+    pub raw_path: &'a str,
+    /// (P6-CARD-1) What the reads behind the card gave, by lookup name (see `decide`).
+    pub lookups: &'a aurora_summary::template::LookupResults,
+}
+
+/// (P6-CARD-1) The reads the tool's card asks for, planned from the request: nothing is sent
+/// for a lookup whose values the request does not carry validly. Empty for a tool whose card
+/// declares none (every package that exists today).
+pub fn plan_card_lookups(
+    l: Option<&Loaded>,
+    app: Option<&AppMatch<'_>>,
+    tool_id: Option<&str>,
+    r: &SummaryRequest<'_>,
+) -> Vec<template::PlannedLookup> {
+    let (Some(l), Some(m)) = (l, app) else {
+        return Vec::new();
+    };
+    let Some(a) = tool_id.and_then(|t| m.app.approvals.get(t)) else {
+        return Vec::new();
+    };
+    if a.lookups.is_empty() {
+        return Vec::new();
+    }
+    let declared: Vec<&str> = l
+        .snapshot
+        .hosts
+        .iter()
+        .filter(|h| h.app_id == m.app.app_id)
+        .map(|h| h.host.as_str())
+        .collect();
+    let injected = template::injected_header_names(&m.entry.inject);
+    template::plan_lookups(
+        a,
+        &template::Input {
+            host: r.host,
+            base_path: r.base_path,
+            path: r.path,
+            query: r.query,
+            header: r.header,
+            body_prefix: r.body_prefix,
+            truncated: r.truncated,
+            declared_hosts: &declared,
+            web_hosts: &m.app.about.web_hosts,
+            injected_headers: &injected,
+            raw_path: r.raw_path,
+            lookups: r.lookups,
+        },
+    )
 }
 
 /// Hook-first variant of [`build_summary`] (live holds): when the tool's approval says
@@ -281,6 +330,8 @@ pub fn build_summary(
                 declared_hosts: &declared,
                 web_hosts: &m.app.about.web_hosts,
                 injected_headers: &injected,
+                raw_path: r.raw_path,
+                lookups: r.lookups,
             },
         );
     }

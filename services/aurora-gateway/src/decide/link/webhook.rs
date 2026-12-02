@@ -109,10 +109,10 @@ impl PolicyHandler {
         fi: RequestIdentity,
         method: &Method,
         headers: &HeaderMap,
-        released: Option<Released>,
+        released: Option<Released<'_>>,
         body: LinkBody,
         dry: bool,
-        release: &mut Option<(Released, bytes::Bytes, Ctx)>,
+        release: &mut Option<(Released<'static>, bytes::Bytes, Ctx)>,
     ) -> Outcome {
         let host = ctx.host.clone();
         let conn_id = dbc.conn.id;
@@ -363,6 +363,7 @@ impl PolicyHandler {
                 // the person approved are the ones already read.
                 HoldOutcome::Approved => {
                     let again = Released {
+                        card: None,
                         started: ctx.started,
                         bodyless: false,
                         had_credential: true,

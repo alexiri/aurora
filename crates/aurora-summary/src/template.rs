@@ -136,6 +136,26 @@ fn lookup_value(results: &LookupResults, lookup: &str, take: &str) -> Result<Str
     }
 }
 
+/// What the looked-up fields of the card show, in field order: the value, or `None` for "not
+/// verified" whatever the reason (an approver who accepted an unverified card accepted the
+/// state, not the cause). Equal keys mean the card would say the same about the same things.
+#[must_use]
+pub fn lookup_keys(a: &Approval, results: &LookupResults) -> Vec<Option<String>> {
+    a.fields
+        .iter()
+        .filter_map(|f| match &f.source {
+            Source::Lookup { lookup, take } => Some(lookup_value(results, lookup, take).ok()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any lookup field of the card is not verified.
+#[must_use]
+pub fn any_unverified(a: &Approval, results: &LookupResults) -> bool {
+    lookup_keys(a, results).iter().any(Option::is_none)
+}
+
 /// One read the gateway is to make for a card: the lookup's name and the path (and query) of the
 /// held request's app that it reads, or why it cannot be asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
