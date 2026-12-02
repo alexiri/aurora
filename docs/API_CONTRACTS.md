@@ -4471,10 +4471,11 @@ Rule: `06 §Card lookups`, `09 §3.4 approvals`, `90 D-546/D-547`, SEC-188. No `
   `lookup_var_source`, `lookup_var_unused`, `lookup_get_invalid`, `lookup_get_unknown_var`, `lookup_take_invalid`,
   `lookup_take_unused`, `lookup_unknown`, `lookup_take_unknown`, `lookup_with_hook`,
   `lookup_required_without_lookups`, `approval_header_forbidden` (a header variable), `summary_too_many_fields`.
-  **Permission diff:** `Widening::Lookup { app, tool, lookup, get }` for a lookup that is new or differs in
+  **Permission diff:** `Widening::Lookup { app, tool, lookup, get, take }` for a lookup that is new or differs in
   any part from the installed one (variables, pattern, `get`, `take`); `GET /v1/admin/plugins/{id}` `widenings[]`
-  carries `{ kind: "lookup", detail: "<app> reads <get> with the connection, to show what a request to <tool>
-  points at on its approval card" }`. A lookup that is removed, or identical, is not a widening.
+  carries `{ kind: "lookup", detail: "<app> reads <get> with the connection and shows <pointers> of the answer
+  on the approval card of <tool>" }` (the `take` pointers, comma-separated). A lookup that is removed, or
+  identical, is not a widening.
 - C-1243 **Gateway** (`06 §Card lookups`): the reads of a card are made at the hold of a request already decided
   `needs_approval`, with the connection the request would use, `GET` only, on the request's own host and base path,
   through the guarded upstream, for a path a read tool of the app serves under the connection's scopes; at most

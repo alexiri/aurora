@@ -857,8 +857,13 @@ approvals:
 - **An entry with `summarize: hook`** cannot declare lookups (`lookup_with_hook`): the hook's card
   replaces the template's. A card with lookups declares at most 30 fields.
 - **What the gateway reads is also a read tool.** At run time the read must be a `GET` that one of the
-  app's **read** tools serves for this connection (its scopes cover it, `tool_scope_missing`'s rule),
-  so a lookup never reads what the same connection could not read as a tool.
+  app's **read** tools serves for this connection (its scopes cover it, `tool_scope_missing`'s rule,
+  and its `refuse_query` and `body_check` accept it), so a lookup never reads what the same connection
+  could not read as a tool. The lookup's path must also fall under the **same host entry** (path
+  prefix) and registration as the request's: a `get` outside the entry that serves the tool is never
+  sent, because a request to it would not carry this credential. The fixture runner reports both
+  (`note`). A lookup variable never reads a header the request gives twice, and an answer that holds
+  any form of the connection's secret is "could not be read".
 - **On the card.** A verified value is shown like any card value (one line, control, bidirectional and
   format characters out, 200 characters, no markup). A lookup that could not be verified shows
   **`not verified: <reason>`** in the field, with a **Warning** row in front; the reason is one of a

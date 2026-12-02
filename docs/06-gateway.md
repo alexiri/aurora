@@ -1013,8 +1013,14 @@ card's lookups:**
    hold store exists: a denied request never gets here. Only for the tool whose package declared it,
    with the connection the request would use (`winner`, granted to the agent), never another.
 3. The read must be a `GET` that a **read** tool of the same app serves, covered by the connection's
-   scopes (`identify_tool`, `scope_missing`): a lookup reads nothing the connection could not read as a
-   tool.
+   scopes (`identify_tool`, `scope_missing`), and that the tool's `refuse_query` and `body_check` accept:
+   a lookup reads nothing the connection could not read as a tool. (SEC-188 review) **Its own path is
+   identified exactly as a request's** (`identify_request`: host entry by longest prefix, registration by
+   base path, person-pinned server) and must be served by the **same host entry under the same
+   registration** as the held request, with the lookup path as its app path (`served_alike`); otherwise a
+   request to that path would carry another credential or none, and nothing is sent. A path the gateway
+   intercepts (a token endpoint it answers itself) is never sent. A lookup variable never reads a header
+   given more than once.
 4. The connection's rate window (`gw:lk:<connection>`, 60/min, 5 000/day, the webhook counters) and a
    gateway-wide place (16 in flight) are taken; either missing is "not verified", never "go on".
 5. The same code as a request: the instance and tenant guards (`instance_guard`, `tenant_guard`),
@@ -1024,13 +1030,16 @@ card's lookups:**
    (D-467) in front of the lookup path. It starts from an **empty header map** with only `Accept` and
    `Accept-Encoding: identity`: nothing of the agent's request is forwarded.
 6. The plaintext lives for the length of the call. It is never put in a card, a log row, an error or a
-   span; a credential placed in the address (FIX-104) that comes back in the answer makes it "could not be
-   read". No redirect is followed (any 3xx is "the app answered with an error"). Not `200`, a compressed
+   span; a credential placed in the address (FIX-104), and (SEC-188 review) any secret value of the
+   connection in any form (raw, percent-encoded, base64, base64 of `user:secret`, as for a person-pinned
+   server's answers), that comes back in the answer's headers or body makes it "could not be read": the card
+   is shown to approvers, not to the connection's own agent. No redirect is followed (any 3xx is "the app answered with an error"). Not `200`, a compressed
    answer, a body over 64 KiB (never cut and read), invalid JSON, depth the parser refuses, a name given
    twice, a missing pointer or a non-scalar are each "not verified" with their reason.
 7. One request-log row per read: a `GET` on the request's host with `tool_id = lookup:<name>` (a package's
    tool ids hold no colon, so no agent request can carry it), the connection, the app, the approval at
-   release; `error_code` `lookup_*` when it did not verify. It is a read the gateway made, not an
+   release; `error_code` `lookup_*` when it did not verify; `injected` 1 only when the request may have
+   left with the credential (a lookup stopped before sending injected nothing). It is a read the gateway made, not an
    agent request, and it consumes the connection's lookup window, not a policy rule's quota.
 8. Time: 3 s for one lookup, 4 s for the card; the hold is the slow path of a request that waits for a
    person, a stuck app must not stretch it.
