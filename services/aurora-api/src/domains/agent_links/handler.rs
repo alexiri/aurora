@@ -4,6 +4,7 @@
 use crate::domains::action_approvals::handlers::{
     ActionContext, ActionError, ActionHandler, ActionOutcome,
 };
+use crate::domains::peer_tasks::cross_org;
 use crate::domains::peer_tasks::service::{self as peers, OpenRequest, SendOutcome};
 use aurora_db::repo::agent_links as links;
 use aurora_db::repo::{agents, conversations as convs};
@@ -51,6 +52,27 @@ impl ActionHandler for MessageAgent {
             .map_err(internal)?
             .ok_or_else(|| ActionError("The link no longer exists.".into()))?;
         let blocked = || ActionError("Messaging between these agents is blocked.".into());
+        // (P6-XORG-1) Approving a side of a link across organizations is no consent while the
+        // organizations do not allow it: nothing changes, and the approver is told so.
+        {
+            let (a, b) = (
+                agents::get(&mut *tx, p.from_agent_id).await.map_err(internal)?,
+                agents::get(&mut *tx, p.to_agent_id).await.map_err(internal)?,
+            );
+            if let (Some(a), Some(b)) = (a, b)
+                && let Some(stop) = cross_org::check(
+                    tx,
+                    &link,
+                    &a,
+                    &b,
+                    Some(p.requester_user_id),
+                )
+                .await
+                .map_err(|e| internal(e.message()))?
+            {
+                return Err(ActionError(stop.refusal().into()));
+            }
+        }
         match link.policy_of(p.side_agent_id) {
             None => {
                 return Err(ActionError(

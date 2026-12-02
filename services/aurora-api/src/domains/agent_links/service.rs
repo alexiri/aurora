@@ -1,7 +1,11 @@
 use super::dto::{
-    AgentLink, CreateLinkBody, LinkCreator, LinkCreatorKind, LinkDirection, LinkPeer, LinkPolicy,
-    LinkSelf, LinkableAgent, SetDirectionBody, SetPolicyBody,
+    AgentLink, CreateLinkBody, CrossOrgAgent, CrossOrgLink, LinkCreator, LinkCreatorKind,
+    LinkDirection, LinkPaused, LinkPeer, LinkPolicy, LinkSelf, LinkableAgent, SetDirectionBody,
+    SetPolicyBody,
 };
+use super::settle::pause_line;
+use aurora_db::repo::cross_org;
+use aurora_db::repo::orgs;
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::action_approvals::service as approvals;
@@ -42,8 +46,24 @@ pub async fn view(
 ) -> Result<AgentLink, ApiError> {
     let other = link.other(me).ok_or_else(link_404)?;
     let peer = agents::get(&mut *conn, other).await?.ok_or_else(link_404)?;
+    let mine = agents::get(&mut *conn, me).await?.ok_or_else(link_404)?;
     let (workspace_name, creator_name) =
         repo::view_context(&mut *conn, peer.workspace_id, link.created_by_user_id).await?;
+    // (P6-XORG-1) The organization of the peer, and whether the link is paused right now.
+    let cross_org = mine.org_id != peer.org_id;
+    let organization_name = orgs::name_of(&mut *conn, peer.org_id)
+        .await?
+        .unwrap_or_default();
+    let paused = if cross_org {
+        let (org_a, org_b) = if me == link.agent_a_id {
+            (mine.org_id, peer.org_id)
+        } else {
+            (peer.org_id, mine.org_id)
+        };
+        pause_view(conn, link, org_a, org_b).await?
+    } else {
+        None
+    };
     let created_by = if link.created_by_kind == "person" {
         LinkCreator {
             kind: LinkCreatorKind::Person,
@@ -68,13 +88,44 @@ pub async fn view(
             name: peer.name,
             workspace_id: peer.workspace_id,
             workspace_name,
+            organization_id: peer.org_id,
+            organization_name,
             policy: LinkPolicy::parse(link.policy_of(other).unwrap_or("ask")),
         },
         direction: LinkDirection::parse(link.direction_of(me)),
         created_by,
         created_at: link.created_at,
         updated_at: link.updated_at,
+        cross_org,
+        paused,
     })
+}
+
+/// (P6-XORG-1) Why a link between an agent of `org_a` (the lower id) and one of `org_b` is
+/// paused now, read live by the one decision (`cross_org::pause_of`).
+async fn pause_view(
+    conn: &mut PgConnection,
+    link: &AgentLinkRow,
+    org_a: Uuid,
+    org_b: Uuid,
+) -> Result<Option<LinkPaused>, ApiError> {
+    let facts = cross_org::load(conn, &[org_a, org_b], false).await?;
+    let (Some(fa), Some(fb)) = (facts.get(&org_a), facts.get(&org_b)) else {
+        return Ok(None);
+    };
+    let (ab, ba) = repo::flows(&link.direction);
+    Ok(cross_org::pause_of(fa, fb, ab, ba).map(|p| {
+        let (by, other) = if p.org == fa.id {
+            (&fa.name, &fb.name)
+        } else {
+            (&fb.name, &fa.name)
+        };
+        LinkPaused {
+            reason: p.reason.to_owned(),
+            organization_name: by.clone(),
+            line: pause_line(p.reason, by, other),
+        }
+    }))
 }
 
 pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<AgentLink>, ApiError> {
@@ -83,9 +134,143 @@ pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<AgentLink
     let rows = repo::list_for_agent(&mut *conn, agent).await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        out.push(view(&mut conn, r, agent).await?);
+        out.push(redact(s, c, view(&mut conn, r, agent).await?).await);
     }
     Ok(out)
+}
+
+/// Most links `GET /v1/orgs/{org}/agent-links` returns.
+const ORG_LINKS_MAX: i64 = 500;
+
+/// `GET /orgs/{org}/agent-links` (P6-XORG-1, C-1251): the links between this organization's agents
+/// and agents of other organizations, for the organization's owners and admins (only). Agents,
+/// the other organization, direction, state and who linked; no conversation and no task text
+/// (an administrator who is no workspace member reads neither side's conversations, D-538).
+pub async fn org_links(s: &AppState, c: &Caller, org: Uuid) -> Result<Vec<CrossOrgLink>, ApiError> {
+    c.org(s, org).await?.require_admin()?;
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let rows = cross_org::links_of_org(&mut *conn, org, ORG_LINKS_MAX).await?;
+    let mut ids: Vec<Uuid> = rows.iter().flat_map(|r| [r.a_org_id, r.b_org_id]).collect();
+    ids.sort();
+    ids.dedup();
+    let facts = cross_org::load(&mut conn, &ids, false).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let mine_is_a = r.a_org_id == org;
+        let (me_id, me_name, me_handle, other_org, other_id, other_name, other_handle) =
+            if mine_is_a {
+                (r.agent_a_id, r.a_name, r.a_handle, r.b_org_id, r.agent_b_id, r.b_name, r.b_handle)
+            } else {
+                (r.agent_b_id, r.b_name, r.b_handle, r.a_org_id, r.agent_a_id, r.a_name, r.a_handle)
+            };
+        let direction = match (r.direction.as_str(), mine_is_a) {
+            ("a_to_b", true) | ("b_to_a", false) => LinkDirection::Outgoing,
+            ("a_to_b", false) | ("b_to_a", true) => LinkDirection::Incoming,
+            _ => LinkDirection::Both,
+        };
+        let paused = match (facts.get(&r.a_org_id), facts.get(&r.b_org_id)) {
+            (Some(fa), Some(fb)) => {
+                let (ab, ba) = repo::flows(&r.direction);
+                cross_org::pause_of(fa, fb, ab, ba).map(|p| {
+                    let (by, other) = if p.org == fa.id {
+                        (&fa.name, &fb.name)
+                    } else {
+                        (&fb.name, &fa.name)
+                    };
+                    LinkPaused {
+                        reason: p.reason.to_owned(),
+                        organization_name: by.clone(),
+                        line: pause_line(p.reason, by, other),
+                    }
+                })
+            }
+            _ => None,
+        };
+        let created_by = if r.created_by_kind == "person" {
+            LinkCreator {
+                kind: LinkCreatorKind::Person,
+                display_name: r.created_by_name,
+            }
+        } else {
+            LinkCreator {
+                kind: LinkCreatorKind::Agent,
+                display_name: None,
+            }
+        };
+        out.push(CrossOrgLink {
+            id: r.link_id,
+            agent: CrossOrgAgent {
+                agent_id: me_id,
+                name: me_name,
+                handle: me_handle,
+            },
+            other_organization_id: other_org,
+            other_organization_name: facts
+                .get(&other_org)
+                .map(|f| f.name.clone())
+                .unwrap_or_default(),
+            other_agent: CrossOrgAgent {
+                agent_id: other_id,
+                name: other_name,
+                handle: other_handle,
+            },
+            direction,
+            state: if paused.is_some() { "paused" } else { "active" }.to_owned(),
+            paused,
+            created_by,
+            created_at: r.created_at,
+        });
+    }
+    Ok(out)
+}
+
+/// (P6-XORG-1) The audit event(s) of a change to a link: one row in the log of `mine`'s
+/// organization, and for a link across organizations one in **each** organization's log, with
+/// the other organization's name and both agents' names (never any task text).
+async fn link_events(
+    conn: &mut PgConnection,
+    c: &Caller,
+    action: &str,
+    link_id: Uuid,
+    (mine, peer): (&AgentRow, &AgentRow),
+    meta: serde_json::Value,
+) -> Result<Vec<AuditEvent>, ApiError> {
+    let event = |a: &AgentRow, m: serde_json::Value| {
+        AuditEvent::by(c, action)
+            .org(a.org_id)
+            .workspace(a.workspace_id)
+            .target("agent_link", link_id)
+            .metadata(m)
+    };
+    if mine.org_id == peer.org_id {
+        return Ok(vec![event(mine, meta)]);
+    }
+    let names = [
+        orgs::name_of(&mut *conn, mine.org_id).await?.unwrap_or_default(),
+        orgs::name_of(&mut *conn, peer.org_id).await?.unwrap_or_default(),
+    ];
+    let with = |me: &AgentRow, other: &AgentRow, other_org: &str| {
+        let mut m = meta.clone();
+        m["cross_organization"] = json!(true);
+        m["other_organization"] = json!(other_org);
+        m["agent"] = json!(peers::agent_label(me));
+        m["other_agent"] = json!(peers::agent_label(other));
+        event(me, m)
+    };
+    Ok(vec![
+        with(mine, peer, &names[1]),
+        with(peer, mine, &names[0]),
+    ])
+}
+
+/// (P6-XORG-1) A reader who cannot use the peer's workspace of a link across organizations does
+/// not read its name: the other organization's workspaces stay theirs (name, handle and
+/// organization of the peer agent are what the link shows).
+async fn redact(s: &AppState, c: &Caller, mut l: AgentLink) -> AgentLink {
+    if l.cross_org && access(s, c, l.peer.workspace_id).await.is_none() {
+        l.peer.workspace_name = String::new();
+    }
+    l
 }
 
 /// `PUT /agent-links/{id}/policy` (C-29): sets the named agent's side; the caller needs
@@ -124,19 +309,21 @@ pub async fn set_policy(
         .await?
         .ok_or_else(stale)?;
     let out = view(&mut tx, &row, b.agent_id).await?;
-    audit::commit_critical(
-        tx,
-        &AuditEvent::by(c, "agent_link.policy")
-            .org(agent.org_id)
-            .workspace(agent.workspace_id)
-            .target("agent_link", id)
-            .metadata(
-                json!({"agent_id": b.agent_id, "from": cur.policy_of(b.agent_id),
+    let peer = agents::get(&mut *tx, row.other(b.agent_id).ok_or_else(link_404)?)
+        .await?
+        .ok_or_else(link_404)?;
+    let evs = link_events(
+        &mut tx,
+        c,
+        "agent_link.policy",
+        id,
+        (&agent, &peer),
+        json!({"agent_id": b.agent_id, "from": cur.policy_of(b.agent_id),
             "to": b.policy.as_str()}),
-            ),
     )
     .await?;
-    Ok(out)
+    audit::commit_critical_many(tx, &evs).await?;
+    Ok(redact(s, c, out).await)
 }
 
 // ---------------------------------------------------------------- people link agents (C-1085)
@@ -162,7 +349,26 @@ pub async fn linkable(
         } => Some(*w),
         _ => None,
     };
-    let rows = repo::linkable(&s.pool, c.user_id, me.org_id, me.id, only_workspace).await?;
+    // (P6-XORG-1) Other organizations only where the one predicate holds with the agent's own;
+    // the workspaces among them are the caller's own-right ones (the query joins them).
+    let mut orgs = vec![me.org_id];
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let mine = repo::user_orgs(&mut *conn, c.user_id).await?;
+    let candidates: Vec<Uuid> = mine.into_iter().filter(|o| *o != me.org_id).collect();
+    if !candidates.is_empty() {
+        let mut ids = candidates.clone();
+        ids.push(me.org_id);
+        let facts = cross_org::load(&mut conn, &ids, false).await?;
+        if let Some(own) = facts.get(&me.org_id) {
+            orgs.extend(candidates.iter().filter(|o| {
+                facts
+                    .get(o)
+                    .is_some_and(|other| cross_org::allowed_between(own, other))
+            }));
+        }
+    }
+    drop(conn);
+    let rows = repo::linkable(&s.pool, c.user_id, &orgs, me.id, only_workspace).await?;
     Ok(rows
         .into_iter()
         .map(|r| LinkableAgent {
@@ -174,6 +380,9 @@ pub async fn linkable(
             linked: r.linked,
             hosted: r.hosted,
             frozen: r.frozen,
+            cross_org: r.org_id != me.org_id,
+            organization_id: r.org_id,
+            organization_name: r.org_name,
         })
         .collect())
 }
@@ -202,8 +411,25 @@ pub async fn create(
     let me_auth = c.workspace(s, me.workspace_id).await?;
     let peer = agents::get(&s.pool, b.peer_agent_id)
         .await?
-        .filter(|p| p.org_id == me.org_id)
         .ok_or_else(agent_404)?;
+    let cross = peer.org_id != me.org_id;
+    if cross {
+        // (P6-XORG-1) An agent of another organization is an unknown agent unless the one
+        // predicate holds for the two organizations, and the caller has access to both
+        // workspaces in their own right (an organization role never counts, on either side).
+        let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+        if !cross_org::cross_org_allowed(&mut conn, me.org_id, peer.org_id, false).await? {
+            return Err(agent_404());
+        }
+        for ws in [me.workspace_id, peer.workspace_id] {
+            if aurora_db::authz::own_access(&mut *conn, c.user_id, ws)
+                .await?
+                .is_none()
+            {
+                return Err(agent_404());
+            }
+        }
+    }
     let peer_auth = access(s, c, peer.workspace_id)
         .await
         .ok_or_else(agent_404)?;
@@ -217,6 +443,36 @@ pub async fn create(
     ensure_agent_active(&mut tx, me.id).await?;
     ensure_agent_active(&mut tx, peer.id).await?;
     let direction = repo::stored_direction(me.id, peer.id, b.direction.into());
+    if cross {
+        // (P6-XORG-1) The organizations' rows are locked while the decision is made and the
+        // link written, so a switch-off cannot slip between them; each organization's reach is
+        // brought up to date first, so the governance gate compares what holds now.
+        let mut ids = [me.org_id, peer.org_id];
+        ids.sort();
+        for org in ids {
+            crate::domains::governance::service::refresh_reach(s, &mut tx, org).await?;
+        }
+        let facts = cross_org::load(&mut tx, &ids, true).await?;
+        let (Some(fm), Some(fp)) = (facts.get(&me.org_id), facts.get(&peer.org_id)) else {
+            return Err(agent_404());
+        };
+        let (ab, ba) = repo::flows(direction);
+        // The gate is read for each flow the link would allow, receiver by receiver.
+        let (flow_me_to_peer, flow_peer_to_me) = if me.id < peer.id { (ab, ba) } else { (ba, ab) };
+        if !cross_org::allowed_between(fm, fp) {
+            return Err(agent_404());
+        }
+        if let Some(p) = cross_org::pause_of(fm, fp, flow_me_to_peer, flow_peer_to_me) {
+            // Only the governance gate is left once the predicate holds.
+            debug_assert_eq!(p.reason, "governance_gate");
+            return Err(ApiError::unprocessable(
+                "governance_gate",
+                "A rule for links between organizations requires an organization that hands \
+                 tasks to another to have model governance at least as strict as that \
+                 organization's. This link would break it.",
+            ));
+        }
+    }
     let (policy_me, policy_peer) = (starting_policy(&me_auth), starting_policy(&peer_auth));
     let Some(row) = repo::create_by_person(
         &mut tx,
@@ -246,19 +502,20 @@ pub async fn create(
         return Ok((false, out));
     };
     let out = view(&mut tx, &row, me.id).await?;
-    audit::commit_critical(
-        tx,
-        &AuditEvent::by(c, "agent_link.create")
-            .org(me.org_id)
-            .workspace(me.workspace_id)
-            .target("agent_link", row.id)
-            .metadata(json!({
-                "agent_a_id": row.agent_a_id, "agent_b_id": row.agent_b_id,
-                "direction": row.direction, "policy_a": row.policy_a, "policy_b": row.policy_b,
-                "via": "person",
-            })),
+    let evs = link_events(
+        &mut tx,
+        c,
+        "agent_link.create",
+        row.id,
+        (&me, &peer),
+        json!({
+            "agent_a_id": row.agent_a_id, "agent_b_id": row.agent_b_id,
+            "direction": row.direction, "policy_a": row.policy_a, "policy_b": row.policy_b,
+            "via": "person",
+        }),
     )
     .await?;
+    audit::commit_critical_many(tx, &evs).await?;
     Ok((true, out))
 }
 
@@ -333,24 +590,49 @@ pub async fn set_direction(
                 Some(peer.workspace_id),
             ));
         }
+        // (P6-XORG-1) A new flow across organizations must pass the receiving side's governance
+        // gate too, as at creation (the organizations' rows locked for the decision).
+        if me.org_id != peer.org_id {
+            let mut ids = [me.org_id, peer.org_id];
+            ids.sort();
+            for org in ids {
+                crate::domains::governance::service::refresh_reach(s, &mut tx, org).await?;
+            }
+            let facts = cross_org::load(&mut tx, &ids, true).await?;
+            if let (Some(fm), Some(fp)) = (facts.get(&me.org_id), facts.get(&peer.org_id)) {
+                let (ab, ba) = repo::flows(direction);
+                let (to_peer, from_peer) = if me.id < peer.id { (ab, ba) } else { (ba, ab) };
+                if cross_org::allowed_between(fm, fp)
+                    && cross_org::pause_of(fm, fp, to_peer, from_peer).is_some()
+                {
+                    return Err(ApiError::unprocessable(
+                        "governance_gate",
+                        "A rule for links between organizations requires an organization that \
+                         hands tasks to another to have model governance at least as strict as \
+                         that organization's. This direction would break it.",
+                    ));
+                }
+            }
+        }
     }
     let row = repo::set_direction(&mut tx, id, direction, b.revision)
         .await?
         .ok_or_else(stale)?;
     let out = view(&mut tx, &row, me.id).await?;
-    audit::commit_critical(
-        tx,
-        &AuditEvent::by(c, "agent_link.direction")
-            .org(me.org_id)
-            .workspace(me.workspace_id)
-            .target("agent_link", id)
-            .metadata(json!({
-                "agent_a_id": row.agent_a_id, "agent_b_id": row.agent_b_id,
-                "from": cur.direction, "to": row.direction,
-            })),
+    let evs = link_events(
+        &mut tx,
+        c,
+        "agent_link.direction",
+        id,
+        (me, peer),
+        json!({
+            "agent_a_id": row.agent_a_id, "agent_b_id": row.agent_b_id,
+            "from": cur.direction, "to": row.direction,
+        }),
     )
     .await?;
-    Ok(out)
+    audit::commit_critical_many(tx, &evs).await?;
+    Ok(redact(s, c, out).await)
 }
 
 /// `DELETE /agent-links/{id}` (C-1085): `can_use` on either side. Cancels the pair's queued,
@@ -387,17 +669,23 @@ pub async fn delete(s: &AppState, c: &Caller, id: Uuid) -> Result<(), ApiError> 
     if !repo::delete(&mut tx, id).await? {
         return Err(link_404());
     }
-    audit::commit_critical(
-        tx,
-        &AuditEvent::by(c, "agent_link.delete")
-            .org(audit_side.org_id)
-            .workspace(audit_side.workspace_id)
-            .target("agent_link", id)
-            .metadata(json!({
-                "agent_a_id": cur.agent_a_id, "agent_b_id": cur.agent_b_id,
-                "cancelled_tasks": cancelled, "expired_approvals": expired,
-            })),
+    let other_side = if std::ptr::eq(audit_side, &sd.a) {
+        &sd.b
+    } else {
+        &sd.a
+    };
+    let evs = link_events(
+        &mut tx,
+        c,
+        "agent_link.delete",
+        id,
+        (audit_side, other_side),
+        json!({
+            "agent_a_id": cur.agent_a_id, "agent_b_id": cur.agent_b_id,
+            "cancelled_tasks": cancelled, "expired_approvals": expired,
+        }),
     )
     .await?;
+    audit::commit_critical_many(tx, &evs).await?;
     Ok(())
 }

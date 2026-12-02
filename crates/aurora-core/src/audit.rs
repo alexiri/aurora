@@ -104,6 +104,14 @@ pub const SECURITY_CRITICAL_ACTIONS: &[&str] = &[
     "agent_link.create",
     "agent_link.delete",
     "agent_link.direction",
+    // (P6-XORG-1, D-543, SEC-190) links across organizations: the switch of an organization, a
+    // link pausing or resuming, and every task that crosses (one row in each organization's log)
+    "org.agent_links_cross_org.update",
+    "agent_link.pause",
+    "agent_link.resume",
+    "peer_task.cross_org.open",
+    "peer_task.cross_org.report",
+    "peer_task.cross_org.close",
     "approval.decide",
     "reach_grant.decide",
     // Roles and membership

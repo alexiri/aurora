@@ -1,5 +1,6 @@
 use super::dto::{
-    AgentLink, AgentLinkList, CreateLinkBody, LinkableAgentList, SetDirectionBody, SetPolicyBody,
+    AgentLink, AgentLinkList, CreateLinkBody, CrossOrgLinkList, LinkableAgentList,
+    SetDirectionBody, SetPolicyBody,
 };
 use super::service;
 use crate::app::AppState;
@@ -20,6 +21,26 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(linkable))
         .routes(routes!(set_direction))
         .routes(routes!(delete_link))
+        // (P6-XORG-1, C-1251) an organization's links across organizations
+        .routes(routes!(org_links))
+}
+
+/// The links between this organization's agents and agents of other organizations (P6-XORG-1,
+/// C-1251): agent, other organization, other agent, direction, state, who linked. Owners and
+/// admins only; no conversation and no task text.
+#[utoipa::path(get, path = "/orgs/{org}/agent-links", operation_id = "listOrgAgentLinks", tag = "agent-links",
+    params(("org" = Uuid, Path, description = "Organization id")),
+    responses((status = 200, body = CrossOrgLinkList), (status = 403, body = ErrorEnvelope),
+        (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn org_links(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(org): Path<Uuid>,
+) -> Result<Json<CrossOrgLinkList>, ApiError> {
+    Ok(Json(CrossOrgLinkList {
+        items: service::org_links(&s, &c, org).await?,
+    }))
 }
 
 /// Links of an agent, each seen from this agent's side.
@@ -53,8 +74,9 @@ async fn set_policy(
     Ok(Json(service::set_policy(&s, &c, id, b).await?))
 }
 
-/// Agents a person may link this agent to (C-1085): same organization, workspaces the caller
-/// can use; name, handle and workspace only.
+/// Agents a person may link this agent to (C-1085): workspaces the caller can use in their own
+/// right, in the agent's organization and in the organizations that allow links with it
+/// (P6-XORG-1, C-1249); name, handle, workspace and organization only.
 #[utoipa::path(get, path = "/agents/{agent}/linkable", operation_id = "listLinkableAgents", tag = "agent-links",
     params(("agent" = Uuid, Path, description = "Agent id")),
     responses((status = 200, body = LinkableAgentList), (status = 404, body = ErrorEnvelope)),

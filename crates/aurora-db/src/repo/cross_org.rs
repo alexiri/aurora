@@ -245,20 +245,24 @@ pub async fn flow_allowed(
     })
 }
 
-/// Store an organization's reach (what [`at_least_as_strict`] compares).
+/// Store an organization's reach (what [`at_least_as_strict`] compares); `true` when the stored
+/// value changed (a rerun with nothing new writes nothing).
 pub async fn store_reach<'e, E: PgExecutor<'e>>(
     exec: E,
     org: Uuid,
     reach: &Reach,
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
     let v: BTreeMap<&String, Vec<&String>> =
         reach.iter().map(|(k, s)| (k, s.iter().collect())).collect();
-    sqlx::query("UPDATE organizations SET llm_reach = $2 WHERE id = $1")
-        .bind(org)
-        .bind(json!(v))
-        .execute(exec)
-        .await?;
-    Ok(())
+    Ok(sqlx::query(
+        "UPDATE organizations SET llm_reach = $2 WHERE id = $1 AND llm_reach IS DISTINCT FROM $2",
+    )
+    .bind(org)
+    .bind(json!(v))
+    .execute(exec)
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 /// A cross-organization link as an organization's administrators read it.

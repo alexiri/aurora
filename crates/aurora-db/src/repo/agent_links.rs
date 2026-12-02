@@ -56,7 +56,7 @@ pub fn direction_allows(direction: &str, a: Uuid, from: Uuid) -> bool {
 }
 
 /// The (a→b, b→a) flows a stored direction allows.
-fn flows(direction: &str) -> (bool, bool) {
+pub fn flows(direction: &str) -> (bool, bool) {
     match direction {
         "a_to_b" => (true, false),
         "b_to_a" => (false, true),

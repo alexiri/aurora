@@ -127,6 +127,33 @@ pub struct OrgSettings {
     /// (phase 6, P6-CHL-1, C-1225) The organization's own channel member limit (`null` = the
     /// instance's), stored as `settings.channels.max_members`.
     pub channel_max_members: Option<i64>,
+    /// (phase 6, P6-XORG-1, C-1250) Agent links with other organizations; stored as
+    /// `settings.agent_links_cross_org`. Off by default.
+    pub agent_links_cross_org: CrossOrgSettings,
+}
+
+/// (P6-XORG-1, C-1250) What an organization allows of agent links with other organizations.
+#[derive(Serialize, ToSchema)]
+pub struct CrossOrgSettings {
+    /// Allow its agents to be linked with agents of other organizations and to exchange tasks
+    /// with them (default `false`).
+    pub enabled: bool,
+    /// `null` = any organization that also allows it; a list = only these organizations (an
+    /// empty list allows none).
+    pub partners: Option<Vec<Uuid>>,
+    /// Refuse a link whose sending organization has looser LLM governance than this one's
+    /// (default `true`).
+    pub governance_gate: bool,
+}
+
+impl From<aurora_db::repo::cross_org::CrossOrg> for CrossOrgSettings {
+    fn from(c: aurora_db::repo::cross_org::CrossOrg) -> Self {
+        Self {
+            enabled: c.enabled,
+            partners: c.partners,
+            governance_gate: c.governance_gate,
+        }
+    }
 }
 
 impl OrgSettings {
@@ -158,6 +185,7 @@ impl OrgSettings {
                 .and_then(serde_json::Value::as_i64),
             share_tool_problems: Self::share_tool_problems(v),
             channel_max_members: Self::channel_max_members(v),
+            agent_links_cross_org: aurora_db::repo::cross_org::CrossOrg::from_settings(v).into(),
         }
     }
 
@@ -498,6 +526,23 @@ pub struct OrgSettingsPatch {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<i64>)]
     pub channel_max_members: Option<Option<i64>>,
+    /// (phase 6, P6-XORG-1, C-1250) Agent links with other organizations; org owner or admin;
+    /// audited `org.agent_links_cross_org.update` (security-critical). Each field absent =
+    /// unchanged.
+    pub agent_links_cross_org: Option<CrossOrgPatch>,
+}
+
+/// (P6-XORG-1, C-1250) A change to the cross-organization settings.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CrossOrgPatch {
+    pub enabled: Option<bool>,
+    /// Absent = unchanged, `null` = any organization that also allows it, a list = only these
+    /// (at most 100; not this organization itself).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<Vec<Uuid>>)]
+    pub partners: Option<Option<Vec<Uuid>>>,
+    pub governance_gate: Option<bool>,
 }
 
 impl PatchOrgRequest {
@@ -520,11 +565,14 @@ impl PatchOrgRequest {
             outgoing_webhooks_per_day_max: None,
             share_tool_problems,
             channel_max_members,
+            agent_links_cross_org,
         }) = settings
         else {
             return false;
         };
-        (share_tool_problems.is_some() || channel_max_members.is_some())
+        (share_tool_problems.is_some()
+            || channel_max_members.is_some()
+            || agent_links_cross_org.is_some())
             && name.is_none()
             && slug.is_none()
     }

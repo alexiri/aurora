@@ -120,16 +120,51 @@ pub(crate) fn classify(eff: &Eff, s: &repo::LlmSecretRef) -> Option<&'static str
     }
 }
 
+/// (P6-XORG-1) What the cross-organization governance gate compares of an organization: each
+/// LLM endpoint its effective governance permits, with the key scopes it permits.
+pub fn reach_of(eff: &Eff) -> aurora_db::repo::cross_org::Reach {
+    eff.endpoints
+        .iter()
+        .filter(|(_, e)| e.permitted)
+        .map(|(id, e)| (id.clone(), e.key_scopes.iter().cloned().collect()))
+        .collect()
+}
+
+/// (P6-XORG-1) Compute the organization's reach now, from its stored document under the
+/// current instance ceiling, and keep it in `organizations.llm_reach`, in the caller's
+/// transaction. The organization's row is locked (as a governance change locks it), so what is
+/// stored is never older than a document committed before this returns. Used where a decision
+/// is about to compare reaches (creating a link, switching the setting on) so a reach never
+/// computed is not what the gate reads.
+pub async fn refresh_reach(
+    state: &AppState,
+    tx: &mut sqlx::PgConnection,
+    org: Uuid,
+) -> Result<(), ApiError> {
+    let (raw, _) = repo::lock(&mut *tx, org).await?.ok_or_else(not_found)?;
+    let inst = state.gov_instance();
+    let doc = g::from_stored(&raw, &inst).map_err(|e| {
+        tracing::error!(%org, error = %e, "malformed organization governance document");
+        ApiError::internal("Internal error.")
+    })?;
+    let eff = g::effective(&inst, &doc);
+    let _ = aurora_db::repo::cross_org::store_reach(&mut *tx, org, &reach_of(&eff)).await?;
+    Ok(())
+}
+
 /// The `08 §11.2` re-evaluation of one organization's stored state against its effective
 /// governance, inside the caller's transaction (no provider calls): LLM secrets whose verified
 /// origin no longer complies become `mismatch`; agent model overrides that are no longer allowed
 /// are cleared. Returns `(secrets marked, agents cleared)`; both empty = nothing to do, which is
-/// what makes a rerun a no-op (SET-2).
+/// what makes a rerun a no-op (SET-2). It also keeps `organizations.llm_reach` (what the
+/// cross-organization governance gate compares) current; callers settle the organization's
+/// cross-organization links after they commit (`agent_links::settle`).
 pub async fn reevaluate_stored(
     tx: &mut sqlx::PgConnection,
     org: Uuid,
     eff: &Eff,
 ) -> Result<(Vec<Uuid>, Vec<Uuid>), ApiError> {
+    let _ = aurora_db::repo::cross_org::store_reach(&mut *tx, org, &reach_of(eff)).await?;
     let secrets = repo::llm_secrets(&mut *tx, org).await?;
     let secrets_marked: Vec<Uuid> = secrets
         .iter()
@@ -355,6 +390,9 @@ pub async fn put(
                 "agent_tokens_retrofitted": agent_tokens_retrofitted,
             }));
     crate::audit::commit_critical(tx, &ev).await?;
+    // (P6-XORG-1) The organization's reach changed with its document: pause or resume its
+    // cross-organization links.
+    crate::domains::agent_links::settle::settle_logged(&state.pool, Some(&[org])).await;
     Ok(Applied {
         out: GovernanceDocument {
             document: stored,

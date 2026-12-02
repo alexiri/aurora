@@ -51,6 +51,10 @@ pub async fn reevaluate_org(
     let eff = g::effective(inst, &doc);
     let (marked, cleared) = reevaluate_stored(&mut tx, org, &eff).await?;
     if marked.is_empty() && cleared.is_empty() {
+        // (P6-XORG-1) The organization's reach for the cross-organization gate may have moved
+        // with the instance: keep it, and settle its links after the commit.
+        tx.commit().await.map_err(DbError::from)?;
+        crate::domains::agent_links::settle::settle_logged(pool, Some(&[org])).await;
         return Ok(None);
     }
     credentials::notify_gateway_invalidate(&mut *tx, "org", org).await?;
@@ -68,6 +72,7 @@ pub async fn reevaluate_org(
         "agent_overrides_cleared": cleared,
     }));
     crate::audit::commit_critical(tx, &ev).await?;
+    crate::domains::agent_links::settle::settle_logged(pool, Some(&[org])).await;
     Ok(Some((marked.len(), cleared.len())))
 }
 

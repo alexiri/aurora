@@ -300,6 +300,8 @@ pub async fn patch_org(
     let webhook_ceiling = ceilings.outgoing_webhooks;
     // (C-1225) The `channel_limits.update` row, completed with the values once they are read.
     let mut limit_row = None;
+    // (P6-XORG-1) The `org.agent_links_cross_org.update` row, with the settings before and after.
+    let mut cross_row: Option<crate::audit::AuditEvent> = None;
     let name = req
         .name
         .as_deref()
@@ -422,6 +424,49 @@ pub async fn patch_org(
                     after,
                 ));
             }
+            // (P6-XORG-1, C-1250) Agent links with other organizations: the switch, the partner
+            // list and the governance gate; owners and admins; its own critical audit row.
+            if let Some(cp) = p.agent_links_cross_org {
+                use aurora_db::repo::cross_org::CrossOrg;
+                let before = CrossOrg::from_settings(&current.settings);
+                let mut after = before.clone();
+                if let Some(b) = cp.enabled {
+                    after.enabled = b;
+                }
+                if let Some(v) = cp.partners {
+                    after.partners = match v {
+                        None => None,
+                        Some(mut list) => {
+                            list.sort();
+                            list.dedup();
+                            if list.len() > 100 {
+                                return Err(bad(
+                                    "/settings/agent_links_cross_org/partners",
+                                    "at most 100 organizations",
+                                ));
+                            }
+                            if list.contains(&org_id) {
+                                return Err(bad(
+                                    "/settings/agent_links_cross_org/partners",
+                                    "an organization is not its own partner",
+                                ));
+                            }
+                            Some(list)
+                        }
+                    };
+                }
+                if let Some(b) = cp.governance_gate {
+                    after.governance_gate = b;
+                }
+                obj.insert("agent_links_cross_org".into(), after.to_json());
+                cross_row = Some(crate::audit::AuditEvent {
+                    action: "org.agent_links_cross_org.update".into(),
+                    metadata: serde_json::json!({
+                        "before": before.to_json(), "after": after.to_json(),
+                    }),
+                    ..ev.clone()
+                });
+            }
             // (P6-FRIC-1A, C-1198) Who may read the organization's tool-problem report text.
             if let Some(b) = p.share_tool_problems {
                 obj.insert("tool_problems".into(), serde_json::json!({ "share": b }));
@@ -465,12 +510,18 @@ pub async fn patch_org(
     // change and the security-critical rows of its switches (docs/04 §Audit).
     let rows: Vec<crate::audit::AuditEvent> = std::iter::once(ev.clone())
         .chain(critical.iter().cloned())
+        .chain(cross_row.clone())
         .collect();
     // Not security-critical (a rule only narrows), but part of the same change.
     if let Some(row) = &limit_row {
         insert_limit_row(&mut tx, row).await?;
     }
     crate::audit::commit_critical_many(tx, &rows).await?;
+    if cross_row.is_some() {
+        // (P6-XORG-1) New tasks stop at once (every open and wake reads the setting live); the
+        // links it pauses end their open tasks now, with the platform's close line.
+        crate::domains::agent_links::settle::settle_logged(pool, Some(&[org_id])).await;
+    }
     Ok(out)
 }
 

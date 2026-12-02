@@ -4,5 +4,6 @@ pub mod dto;
 pub mod handler;
 mod routes;
 pub mod service;
+pub mod settle;
 
 pub use routes::router;

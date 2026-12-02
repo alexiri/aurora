@@ -42,7 +42,23 @@ pub struct LinkPeer {
     pub workspace_id: Uuid,
     /// (C-1085) The peer's workspace name.
     pub workspace_name: String,
+    /// (P6-XORG-1, C-1248) The peer's organization.
+    pub organization_id: Uuid,
+    pub organization_name: String,
     pub policy: LinkPolicy,
+}
+
+/// (P6-XORG-1, C-1248) Why a link across organizations is paused now: the organizations stopped
+/// allowing it or the receiving side's governance rule is not met. Tasks stop at once; the link
+/// stays and resumes when the cause ends.
+#[derive(Serialize, ToSchema)]
+pub struct LinkPaused {
+    /// `setting_off` | `not_partner` | `governance_gate`.
+    pub reason: String,
+    /// The organization whose setting or rule it is.
+    pub organization_name: String,
+    /// The line to show: "Paused: <Org> no longer allows links with other organizations".
+    pub line: String,
 }
 
 /// (C-1085) Who may hand tasks to whom, read from the asked agent's side.
@@ -114,6 +130,11 @@ pub struct AgentLink {
     pub created_by: LinkCreator,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// (P6-XORG-1, C-1248) The two agents are in different organizations.
+    pub cross_org: bool,
+    /// (P6-XORG-1, C-1248) Set when a link across organizations is paused now; `null` otherwise
+    /// (always for a link inside one organization).
+    pub paused: Option<LinkPaused>,
 }
 
 /// `POST /v1/agents/{agent}/links` (C-1085).
@@ -150,6 +171,44 @@ pub struct LinkableAgent {
     pub hosted: bool,
     /// The agent is paused by an administrator (not linkable).
     pub frozen: bool,
+    /// (P6-XORG-1, C-1249) The agent's organization, and whether it is another one than the
+    /// asked agent's (listed only when both organizations allow links with each other).
+    pub organization_id: Uuid,
+    pub organization_name: String,
+    pub cross_org: bool,
+}
+
+/// (P6-XORG-1, C-1251) One cross-organization link of an organization, for its owners and
+/// admins: agents, organizations, direction, state and who linked. No conversation, no task text.
+#[derive(Serialize, ToSchema)]
+pub struct CrossOrgLink {
+    pub id: Uuid,
+    /// This organization's agent.
+    pub agent: CrossOrgAgent,
+    /// The other organization's.
+    pub other_organization_id: Uuid,
+    pub other_organization_name: String,
+    pub other_agent: CrossOrgAgent,
+    /// Who may hand tasks to whom, read from this organization's agent: `both`, `outgoing`
+    /// (this agent hands tasks) or `incoming`.
+    pub direction: LinkDirection,
+    /// `active` | `paused`.
+    pub state: String,
+    pub paused: Option<LinkPaused>,
+    pub created_by: LinkCreator,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CrossOrgAgent {
+    pub agent_id: Uuid,
+    pub name: String,
+    pub handle: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CrossOrgLinkList {
+    pub items: Vec<CrossOrgLink>,
 }
 
 #[derive(Serialize, ToSchema)]

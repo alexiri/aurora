@@ -78,6 +78,7 @@
 //!   before.
 
 use crate::domains::action_approvals::service as approvals;
+use super::cross_org;
 use crate::domains::conversations::service::{self as conv, NewMessage};
 use aurora_core::{ApiError, limits, sanitize};
 use aurora_db::repo::action_approvals::ActionApprovalRow;
@@ -172,6 +173,14 @@ async fn requester_can_use(
     }
 }
 
+/// ` of <Organization>` for a text that names an agent of another organization.
+pub async fn org_suffix(conn: &mut PgConnection, org: Uuid) -> Result<String, ApiError> {
+    let name = aurora_db::repo::orgs::name_of(&mut *conn, org)
+        .await?
+        .unwrap_or_default();
+    Ok(format!(" of {}", sanitize::label(&name)))
+}
+
 async fn agent(conn: &mut PgConnection, id: Uuid) -> Result<AgentRow, ApiError> {
     agents::get(&mut *conn, id)
         .await?
@@ -204,8 +213,15 @@ pub async fn send_message(
             "The message is too long (limit {MESSAGE_MAX_CHARS} characters)."
         )));
     }
-    let ids = links::find_addressable(&mut *conn, r.sender.org_id, r.sender.workspace_id, r.target)
-        .await?;
+    let mut ids =
+        links::find_addressable(&mut *conn, r.sender.org_id, r.sender.workspace_id, r.target)
+            .await?;
+    // (P6-XORG-1) Another organization's agent resolves only through a link that exists already,
+    // and only when the own organization has no agent by that name. An agent never creates one.
+    if ids.is_empty() {
+        ids = links::find_linked_cross_org(&mut *conn, r.sender.id, r.sender.org_id, r.target)
+            .await?;
+    }
     let target = match ids.as_slice() {
         [] => {
             return Ok(refuse(
@@ -252,7 +268,20 @@ pub async fn send_message(
             convs::lock(&mut *conn, r.conversation.id).await?;
         }
     }
-    let (link, _) = links::get_or_create(&mut *conn, r.sender.id, target.id, initial).await?;
+    let cross = cross_org::is_cross(r.sender, &target);
+    let link = if cross {
+        // (P6-XORG-1) Never created here: only the link a person made carries a task across.
+        let Some(link) = links::get_pair(&mut *conn, r.sender.id, target.id).await? else {
+            return Ok(refuse(
+                "No such agent. Use list_agents to see who you can message.",
+            ));
+        };
+        link
+    } else {
+        links::get_or_create(&mut *conn, r.sender.id, target.id, initial)
+            .await?
+            .0
+    };
     // Per-pair serialization point.
     let link = links::get_for_update(&mut *conn, link.id)
         .await?
@@ -275,6 +304,10 @@ pub async fn send_message(
     // before any approval is created (no approval for a task that could never run).
     if !link.allows(r.sender.id) {
         return Ok(refuse(one_way_refusal(r.sender, &target)));
+    }
+    // (P6-XORG-1) Across organizations, every condition holds before any approval is created.
+    if let Some(stop) = cross_org::check(conn, &link, r.sender, &target, Some(requester)).await? {
+        return Ok(refuse(stop.refusal()));
     }
     if !requester_can_use(conn, Some(requester), r.sender.workspace_id).await? {
         return Ok(refuse(
@@ -320,9 +353,18 @@ pub async fn send_message(
         }
     }
     let mut created = Vec::new();
+    // (P6-XORG-1) A request across organizations names both, so nobody mistakes whose rule it is.
+    let (sender_where, target_where) = if cross {
+        (
+            org_suffix(conn, r.sender.org_id).await?,
+            org_suffix(conn, target.org_id).await?,
+        )
+    } else {
+        (String::new(), String::new())
+    };
     for side in asks {
         let summary = format!(
-            "{} wants to send a message to {}. Approving lets these two agents message each other.",
+            "{}{sender_where} wants to send a message to {}{target_where}. Approving lets these two agents message each other.",
             agent_label(r.sender),
             agent_label(&target)
         );
@@ -370,11 +412,19 @@ pub async fn open_task(
     conn: &mut PgConnection,
     r: &OpenRequest<'_>,
 ) -> Result<SendOutcome, ApiError> {
-    links::get_for_update(&mut *conn, r.link.id).await?;
+    let link = links::get_for_update(&mut *conn, r.link.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Link not found."))?;
     if !requester_can_use(conn, Some(r.requester), r.from.workspace_id).await? {
         return Ok(refuse(
             "The requesting person no longer has access to the sending agent's workspace.",
         ));
+    }
+    // (P6-XORG-1) Across organizations the whole check, on the link as locked just now.
+    if let Some(stop) =
+        cross_org::check(conn, &link, r.from, r.to, Some(r.requester)).await?
+    {
+        return Ok(refuse(stop.refusal()));
     }
     // (FIX-288) Also here: a message approved later opens its task through this path.
     if let Some(why) = too_deep(conn, r.origin.id).await? {
@@ -428,6 +478,16 @@ pub async fn open_task(
         },
     )
     .await?;
+    cross_org::audit_both(
+        conn,
+        "peer_task.cross_org.open",
+        cross_org::agent_actor(r.from),
+        ("peer_task", task.id),
+        (r.from, r.to),
+        json!({"peer_task_id": task.id, "link_id": link.id, "queued": queued,
+               "requester_user_id": r.requester}),
+    )
+    .await?;
     if queued {
         // The frozen request waits in the task conversation until the task is promoted. When the
         // slot is held by a waiting task, the notice says so (FIX-253 security review, high).
@@ -468,6 +528,23 @@ enum Started {
     Cancelled,
 }
 
+/// (P6-XORG-1) The cross-organization check of a live `task` (its link and both agents read
+/// now); `None` for a task inside one organization. A link that is gone stops the task.
+async fn cross_stop(
+    conn: &mut PgConnection,
+    task: &PeerTaskRow,
+    from: &AgentRow,
+) -> Result<Option<cross_org::Stop>, ApiError> {
+    let to = agent(conn, task.to_agent_id).await?;
+    if !cross_org::is_cross(from, &to) {
+        return Ok(None);
+    }
+    let Some(link) = links::get(&mut *conn, task.link_id).await? else {
+        return Ok(Some(cross_org::Stop::Link));
+    };
+    cross_org::check(conn, &link, from, &to, task.requester_user_id).await
+}
+
 /// Create the receiver's turn for an `open` task. Fire-time authority (04): the requester is
 /// re-checked against the *sending* agent's workspace each time; on failure the task is
 /// cancelled with the platform's close line (which is its one report).
@@ -485,6 +562,18 @@ async fn start_turn(
             &Close::Cancelled(Some(
                 "the requester no longer has access to the sending agent",
             )),
+            own_act,
+        )
+        .await?;
+        return Ok(Started::Cancelled);
+    }
+    // (P6-XORG-1) A cross-organization task is checked again each time its receiver starts work:
+    // a queued task promoted later meets the settings and the person's access of that moment.
+    if let Some(stop) = cross_stop(conn, task, from).await? {
+        close_inner(
+            conn,
+            task,
+            &Close::Cancelled(Some(stop.close_reason())),
             own_act,
         )
         .await?;
@@ -579,6 +668,15 @@ async fn message_in_task(
     };
     if task.status != "open" {
         return Ok(refuse("The task is already closed."));
+    }
+    // (P6-XORG-1) A reply across organizations meets the same conditions as the task did.
+    let requesting = agent(conn, task.from_agent_id).await?;
+    if let Some(stop) = cross_stop(conn, &task, &requesting).await? {
+        close_with_promotion(conn, &task, &Close::Cancelled(Some(stop.close_reason()))).await?;
+        return Ok(refuse(format!(
+            "The task was closed: {}.",
+            stop.close_reason()
+        )));
     }
     if task.messages_used >= task.message_budget {
         close_with_promotion(conn, &task, &Close::Budget(task.message_budget)).await?;
@@ -682,7 +780,27 @@ async fn close_inner(
         return Ok(None);
     };
     let to = agent(conn, closed.to_agent_id).await?;
-    let who = agent_label(&to);
+    let from = agent(conn, closed.from_agent_id).await?;
+    let mut who = agent_label(&to);
+    if cross_org::is_cross(&from, &to) {
+        // (P6-XORG-1) The close line says whose agent it was; the audit rows say it in both logs.
+        who.push_str(&org_suffix(conn, to.org_id).await?);
+        let (action, kind) = match how {
+            Close::Completed(_) => ("peer_task.cross_org.report", "completed"),
+            Close::Cancelled(_) => ("peer_task.cross_org.close", "cancelled"),
+            Close::Expired => ("peer_task.cross_org.close", "expired"),
+            Close::Budget(_) => ("peer_task.cross_org.close", "budget"),
+        };
+        cross_org::audit_both(
+            conn,
+            action,
+            cross_org::agent_actor(&from),
+            ("peer_task", closed.id),
+            (&from, &to),
+            json!({"peer_task_id": closed.id, "link_id": closed.link_id, "outcome": kind}),
+        )
+        .await?;
+    }
     let (code, line) = match how {
         Close::Completed(_) => ("peer_task_report", format!("Task to {who} is complete.")),
         Close::Cancelled(None) => ("peer_task_closed", format!("Task to {who} was cancelled.")),
@@ -1169,36 +1287,53 @@ pub async fn approval_notice(
     let mut extra = json!({"approval_id": row.id, "workspace_id": row.workspace_id});
     // The outcome line with the approver's name, for a conversation that may carry it.
     let mut named = None;
+    // (P6-XORG-1) An approval raised in another organization's task says whose it is on the card:
+    // Approve and Deny stay with that organization's approvers.
+    let asker = agent(conn, task.from_agent_id).await?;
+    let receiver = agent(conn, task.to_agent_id).await?;
+    let org_b = if cross_org::is_cross(&asker, &receiver) {
+        Some(org_suffix(conn, receiver.org_id).await?)
+    } else {
+        None
+    };
+    if let Some(of) = &org_b {
+        extra["organization"] = json!(of.trim_start_matches(" of "));
+    }
+    let in_org = org_b
+        .as_deref()
+        .map(|of| format!(" in {}", of.trim_start_matches(" of ")))
+        .unwrap_or_default();
     let (code, line) = match row.status.as_str() {
-        "pending" => {
-            let asker = agent(conn, task.from_agent_id).await?;
-            (
-                "peer_waiting_for_approval",
-                format!(
-                    "{} is waiting for your approval to {} (asked for by {})",
-                    a.sentence.agent.name,
-                    action,
-                    agent_label(&asker)
-                ),
-            )
-        }
+        "pending" => (
+            "peer_waiting_for_approval",
+            format!(
+                "{}{} is waiting for your approval to {} (asked for by {})",
+                a.sentence.agent.name,
+                org_b.as_deref().unwrap_or_default(),
+                action,
+                agent_label(&asker)
+            ),
+        ),
         "approved" | "denied" => {
             extra["outcome"] = json!(row.status);
             named = row.decided_by_name.as_deref().map(|n| {
                 let by = sanitize::one_line(n, 120);
-                let line = format!("The approval to {action} was {} by {by}.", row.status);
+                let line = format!(
+                    "The approval{in_org} to {action} was {} by {by}.",
+                    row.status
+                );
                 sanitize::one_line(&line, 240)
             });
             (
                 "peer_approval_decided",
-                format!("The approval to {action} was {}.", row.status),
+                format!("The approval{in_org} to {action} was {}.", row.status),
             )
         }
         _ => {
             extra["outcome"] = json!("expired");
             (
                 "peer_approval_decided",
-                format!("The approval to {action} expired without a decision."),
+                format!("The approval{in_org} to {action} expired without a decision."),
             )
         }
     };
@@ -1595,6 +1730,9 @@ async fn wake_task(
             "could not continue: the person who asked can no longer use {}",
             agent_label(&from)
         ))
+    } else if let Some(stop) = cross_stop(conn, &task, &from).await? {
+        // (P6-XORG-1) At every wake, across organizations: the whole check again.
+        Some(format!("could not continue: {}", stop.close_reason()))
     } else if aurora_db::repo::freeze::is_agent_frozen(&mut *conn, task.to_agent_id).await? {
         return Ok(Wake::Held);
     } else if convs::get(&mut *conn, task.task_conversation_id)
@@ -1853,6 +1991,9 @@ pub async fn sweep(pool: &PgPool) -> Result<usize, ApiError> {
         }
         tx.commit().await.map_err(DbError::from)?;
     }
+    // (P6-XORG-1) Links across organizations: a pause the settings or a governance change
+    // caused ends the link's open tasks; a lost earlier settle is repeated here.
+    closed += crate::domains::agent_links::settle::settle(pool, None).await?;
     // (FIX-253 audit 2) Decisions held while the receiver was frozen. `approval_notice` leaves
     // a still-frozen one untouched.
     for id in repo::held_decision_ids(pool, HELD_BATCH).await? {
