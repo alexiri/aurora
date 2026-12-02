@@ -1260,7 +1260,9 @@ below holds, at link creation and at **every** task step; whatever they do not a
   `org.agent_links_cross_org.update` with the values before and after. A value that is not that shape reads as off.
 - **The one predicate.** `cross_org_allowed(a, b)` (`aurora_db::repo::cross_org`, the only reader of the setting): the two
   ids differ, **both** organizations have `enabled`, and each lists the other (or has `partners: null`). No other code reads
-  the setting. The governance gate (below) is its one companion; a task step asks for both (`flow_allowed`).
+  the setting. With the governance gate (below) it makes the one decision `pause_of(link)`: the predicate, then the gate of
+  every flow the link allows. Link creation, every task check, the link views and the settle all use it (security review:
+  a task check that read only its own flow opened tasks on a link shown paused, which the next settle then ended).
 - **Who bridges.** The caller needs access **in their own right** (an active direct or group binding on the workspace,
   `own_access`) on **both** agents' workspaces, as for same-organization links. An organization role never counts, on either
   side (D-473, D-477, D-478): an owner or admin of both organizations who uses neither workspace can neither see the other
@@ -1272,29 +1274,40 @@ below holds, at link creation and at **every** task step; whatever they do not a
   `can_approve` there; widening the direction needs `can_approve` on both sides. Anything else (the organizations do not
   allow it, the agent does not exist, the caller has no own-right access to a workspace) is the same 404 as an unknown agent.
   The organizations' rows are locked `FOR SHARE` while the decision is made and the link written, so a switch-off cannot
-  slip between them.
+  slip between them. An API key (workspace or organization key) is confined to its organization: the picker lists no other
+  organization's agent through it and it cannot create such a link (404), whatever its owner may use elsewhere.
 - **Tasks.** `message_agent` resolves an agent of another organization **only through an existing link** (by id or handle;
   an agent of the sender's own organization with that handle wins); an unlinked one is "No such agent", and an agent never
   creates a link by itself. Before any approval is created, at `open_task` (also for a message approved later), for a
-  queued task when it is promoted, at **every wake**, for the receiver's messages inside the task, and when an approver
-  approves a side, the **cross-organization check** holds (`peer_tasks/cross_org.rs`): (1) the link exists, neither side is
-  `blocked`, and its direction lets the sender hand tasks; (2) `cross_org_allowed`; (3) the receiving organization's
-  governance gate passes for this direction; (4) the requester, the person speaking in the sending turn, has own-right access
-  to **both** workspaces. A task that fails it is refused with a plain line, or, when it is already running, closed with the
+  queued task when it is promoted, at **every wake**, for the receiver's messages inside the task, **when the receiver's
+  report would cross** (`complete_task`: a failing check ends the task with the close line and the report stays on the
+  receiver's side), when an approval's notice or card would cross, for **Ask an approver**, and when an approver approves a
+  side, the **cross-organization check** holds (`peer_tasks/cross_org.rs`): (1) the link exists, neither side is
+  `blocked`, and its direction lets the sender hand tasks; (2) `cross_org_allowed`; (3) the link is not paused
+  (`pause_of`: the receiving organization's gate of **every** flow the link allows, so a paused link carries no task in
+  either direction); (4) the requester, the person speaking in the sending turn, has own-right access to **both**
+  workspaces. A task that fails it is refused with a plain line, or, when it is already running, closed with the
   platform's close line (its one report); the lines name no setting of the other organization and no internal id.
 - **The governance gate.** The receiving organization R's `governance_gate` (default on) requires the **sending**
   organization S to be **at least as strict** as R: every LLM endpoint S's effective governance (instance ∩ organization,
   `08 §11.1`) permits is also permitted by R's, and for each such endpoint every key scope S permits is also permitted by R's.
   Posture, model lists and key origin are not compared. Compared on `organizations.llm_reach` (the effective permitted
   endpoints with their key scopes), kept by the `08 §11.2` re-evaluation (governance change, instance change) and refreshed
-  when a link is created or its direction widens; a reach never computed is not as strict as anyone (fail closed). It is read
-  **per direction the link allows**: a link is refused at creation (422 `governance_gate`, a line naming the rule and no
-  organization) when a direction it would allow breaks it, and is paused when a change makes one break it.
+  when a link is created or its direction widens, and recomputed **every minute** for every organization with a
+  cross-organization link (`governance::service::refresh_cross_org_reaches`, compare-and-set on the document revision, the
+  links of an organization whose reach moved are settled): after an instance change a stored reach is at most a minute
+  behind, also when the re-evaluation job failed. A reach never computed is not as strict as anyone (fail closed). It is
+  read for **every direction the link allows**: a link is refused at creation (422 `governance_gate`, a line naming the rule
+  and no organization) when a direction it would allow breaks it, and is paused (both directions) when a change makes one
+  break it; narrowing the direction to the flows that pass resumes it at once.
 - **What crosses.** The receiver works under its own organization's governance, grants, egress and approvals. The sender
   gets the task's report and the messages inside the task; nothing else of the other side (no conversations, files, tools,
   credentials or memory). An approval raised in the receiver's task appears in the requester's origin conversation with the
   FIX-252 redaction and **names the receiving organization**; Approve and Deny stay `can_approve` in that organization.
-  Chains: every hop must pass the check; the depth limit is unchanged.
+  Chains: every hop must pass the check; the depth limit is unchanged. An approval's notices and channel card climb the
+  chain (FIX-288 `card_home`) only through cross-organization tasks that are live and pass the check **now**
+  (`card_home_checked`; `peer_task_card_home` itself never walks through a closed one): they stop below the first hop that
+  may not carry anything, and are not posted at all when even the approval's own task may not cross.
 - **Switching it off, or any change that breaks a condition** (`agent_links/settle.rs`, run right after the change commits
   and by the 60 s sweep): the link is **paused** (`agent_links.paused_reason`: `setting_off`, `not_partner`,
   `governance_gate`), its queued, open and waiting tasks end with the close line, new tasks are refused at once (the checks
