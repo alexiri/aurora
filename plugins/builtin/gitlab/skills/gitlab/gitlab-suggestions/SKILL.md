@@ -134,9 +134,10 @@ to apply:
    their text to whichever branch it belongs to.
 2. Read the suggestion (above) and check it says **not applied yet, can be applied**.
 3. Tell the person in your message what you are about to commit: the merge request, the file, the lines and the
-   text, with the link to the discussion. Every apply waits for a person's approval, and its card shows only the
-   suggestion's number and the commit message, **not** where it is or what it commits: the person checks that in
-   GitLab before approving.
+   text, with the link to the discussion. Whether an apply waits for a person's approval depends on the settings of
+   the connection you use (it may go through at once), and when it does wait, its card shows only the suggestion's
+   number and the commit message, **not** where it is or what it commits. So say what you commit **before** you
+   apply, every time, whether or not anyone will be asked.
 4. Applying needs permission to push to the source branch. A protected branch or a read-only role is refused.
 
 The body is exactly the JSON object shown below (sent as JSON, which `aurora-agent call` does), with no other keys

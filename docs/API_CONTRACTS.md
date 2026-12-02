@@ -4447,8 +4447,8 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   connector sends none.
 - C-1241 **GitLab app tools and cards.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`, body
   `{ commit_message? }`) and `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`, body `{ ids: [integer],
-  commit_message? }`). (FIX-324 review) Both carry `approval: ask` (held even at the Act level unless a rule names
-  the tool), `refuse_query: true` and a `body_check` (`allow_keys`; `commit_message` a string; `ids` a list of 1 to 4
+  commit_message? }`). (FIX-324 review) Both first carried `approval: ask`; (FIX-326, D-547, app 1.7.1) **they carry
+  none**, so they follow each person's ask settings (an Act level goes through). Both carry `refuse_query: true` and a `body_check` (`allow_keys`; `commit_message` a string; `ids` a list of 1 to 4
   entries), so a query string, a form body, another key or a fifth number is refused (`tool_query_refused`,
   `tool_body_refused`) before any approval. Their cards say the person must check the change in GitLab (the card
   cannot show it), and show the number(s), the count and the commit message. New summary decoder `suggestion` (`{

@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.7.0
+  version: 1.7.1
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -149,16 +149,16 @@ apps:
           - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
           - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
           # Applying commits text someone else wrote, held by GitLab under a number the request
-          # names, and the card cannot show that text: these two always ask first unless a rule
-          # names them (the Act level and broad allows do not), take no query string, and send
-          # only the JSON body their card reads (at most four numbers at a time).
+          # names, and the card cannot show that text. These two follow the person's own ask
+          # settings like every other write tool (owner's decision: an Act level goes through
+          # without anyone seeing the file, lines or text), but they take no query string and
+          # send only the JSON body their card reads (at most four numbers at a time).
           - id: apply_suggestion
             description: "Applies one code suggestion: commits it to the source branch of its merge request."
             name: Apply a code suggestion
             host: "{instance}"
             path: "/api/v4/suggestions/*/apply"
             methods: [PUT]
-            approval: ask
             refuse_query: true
             body_check:
               allow_keys: [commit_message]
@@ -169,7 +169,6 @@ apps:
             host: "{instance}"
             path: "/api/v4/suggestions/batch_apply"
             methods: [PUT]
-            approval: ask
             refuse_query: true
             body_check:
               allow_keys: [ids, commit_message]
