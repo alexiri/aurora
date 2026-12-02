@@ -1,6 +1,6 @@
 # P6-XORG-2: agent links across organizations — the screens (phase 6; owner D-543)
 
-> **HELD** with P6-XORG-1 until the owner confirms the recommended answers. Starts after P6-XORG-1's API is merged
+> The owner accepted every recommended answer (2026-12-02, D-549). Starts after P6-XORG-1's API is merged
 > (the routes and DTOs are in the generated OpenAPI; do not invent shapes).
 
 Read `P6-XORGLINKS.md`, `P6-XORG-1.md`, and `docs/14-web-dashboard.md` §Visual design: tokens only, the shared UI primitives and

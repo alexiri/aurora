@@ -1,14 +1,12 @@
 # P6-XORG-1: agent links across organizations — data, the predicate, settings, authorization, audit, the API (phase 6; owner D-543)
 
-> **HELD: do not start until the owner confirms the six recommended answers (Q-P6-XORG-1..6 in `P6-XORGLINKS.md`).** This
-> feature loosens the organization boundary; the owner's rule (D-539) is that it is built only after the owner's explicit
-> confirmation of the design. Owner said "start work on P6-XORGLINKS too" (2026-12-02) without answering the questions; the
-> briefs below assume the recommended answers and nothing is built until they are confirmed.
+> **Owner confirmed (2026-12-02, D-549): "I accept all the recommendations of P6-XORGLINKS".** This feature loosens the
+> organization boundary on the owner's explicit word (D-539); the loosening is only what these briefs say and nothing wider.
 
 Read `docs/tasks/P6-XORGLINKS.md` in full (the goal, how links and peer tasks work today, and why the boundary exists) and
 `docs/07-*.md` §Agent links and peer tasks. Web is P6-XORG-2.
 
-## Answers assumed (the proposal's recommendations)
+## Answers (the proposal's recommendations, all accepted by the owner, D-549)
 Q1 owners and admins of each organization switch it on; Q2 optional partner list ("any organization that also allows it", or a named
 list); Q3 the governance gate is on by default for the receiving side and switchable off by its owners and admins; Q4 admins see the list
 and the audit rows, no task text; Q5 a personal workspace follows the same rules (its organization must allow it); Q6 switching off

@@ -1,8 +1,8 @@
 # P6-XORGLINKS: link agents across organizations — **proposal — phase 6**
 
 > **Status: proposal (2026-12-01), owner's go to write it up (D-543). 2026-12-02: the owner said "start work on
-> P6-XORGLINKS too" (D-548); briefs P6-XORG-1 and -2 are written on the recommended answers, but the questions below
-> are not yet answered and nothing is built until the owner confirms them (D-539: this loosens a boundary).** Owner: "I should be able to connect my personal agent to other agents in other workspaces that
+> P6-XORGLINKS too" (D-548), then "I accept all the recommendations of P6-XORGLINKS" (D-549): every recommended answer
+> below is the owner's answer. Briefs P6-XORG-1 and -2 are written; P6-XORG-1 is in progress.** Owner: "I should be able to connect my personal agent to other agents in other workspaces that
 > I have access to. I'd like to have my Daneel be able to send tasks to NightManager for my service, which is in a
 > separate workspace" (the two are in different organizations). After the boundary was explained: "Yes, I like that
 > proposal, write it up".
