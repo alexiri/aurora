@@ -34,6 +34,7 @@ pub mod connectors;
 pub mod contacts;
 pub mod conversations;
 pub mod credentials;
+pub mod cross_org;
 pub mod derived_rules;
 pub mod dm_defaults;
 pub mod emergency_access;

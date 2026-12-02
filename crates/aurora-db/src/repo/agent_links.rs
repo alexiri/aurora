@@ -21,6 +21,9 @@ pub struct AgentLinkRow {
     pub created_by_user_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// (P6-XORG-1) Why a cross-organization link is paused now (`None` = active); set by
+    /// `cross_org::set_paused`, informational: the task checks decide live.
+    pub paused_reason: Option<String>,
 }
 
 /// Who may hand tasks to whom, read from one agent's side (C-1085 request form).
@@ -114,7 +117,7 @@ pub fn ordered(x: Uuid, y: Uuid) -> (Uuid, Uuid) {
 }
 
 const COLS: &str = "id, agent_a_id, agent_b_id, policy_a, policy_b, revision, direction, \
-    created_by_kind, created_by_user_id, created_at, updated_at";
+    created_by_kind, created_by_user_id, created_at, updated_at, paused_reason";
 
 pub async fn get<'e, E: PgExecutor<'e>>(
     exec: E,
@@ -355,24 +358,41 @@ pub struct LinkableRow {
     pub linked: bool,
     pub hosted: bool,
     pub frozen: bool,
+    /// (P6-XORG-1) The agent's organization.
+    pub org_id: Uuid,
+    pub org_name: String,
 }
 
 /// Most candidates `linkable` returns.
 pub const LINKABLE_MAX: i64 = 200;
 
-/// Agents of `org` other than `agent` in the workspaces `user` can use (the access law's
-/// `effective_workspace_access`, so an org owner/admin sees every workspace); `only_workspace`
-/// confines the list to one workspace (a workspace API key). Sorted by workspace name, then
-/// agent name; at most [`LINKABLE_MAX`].
+/// The organizations of the workspaces `user` has access to **in their own right** (for the
+/// cross-organization picker: only these can offer a candidate).
+pub async fn user_orgs<'e, E: PgExecutor<'e>>(exec: E, user: Uuid) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT org_id FROM effective_workspace_access WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// Agents other than `agent` in the workspaces `user` can use (the access law's
+/// `effective_workspace_access`: access in the person's own right, an org role adds none) in
+/// the organizations `orgs`: `org`, the agent's own, and the organizations the caller's
+/// organization may link with (`cross_org::cross_org_allowed`, decided by the service);
+/// `only_workspace` confines the list to one workspace (a workspace API key). Sorted by
+/// workspace name, then agent name; at most [`LINKABLE_MAX`].
 pub async fn linkable<'e, E: PgExecutor<'e>>(
     exec: E,
     user: Uuid,
-    org: Uuid,
+    orgs: &[Uuid],
     agent: Uuid,
     only_workspace: Option<Uuid>,
 ) -> Result<Vec<LinkableRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.id AS agent_id, a.name, a.handle, a.workspace_id, w.name AS workspace_name,
+                a.org_id, o.name AS org_name,
                 EXISTS (SELECT 1 FROM agent_links l
                          WHERE l.agent_a_id = LEAST($3::uuid, a.id)
                            AND l.agent_b_id = GREATEST($3::uuid, a.id)) AS linked,
@@ -380,16 +400,17 @@ pub async fn linkable<'e, E: PgExecutor<'e>>(
                 {} AS frozen
            FROM agents a
            JOIN workspaces w ON w.id = a.workspace_id
+           JOIN organizations o ON o.id = a.org_id
            JOIN effective_workspace_access ea ON ea.workspace_id = a.workspace_id
                                              AND ea.user_id = $1
-          WHERE a.org_id = $2 AND w.org_id = $2 AND a.id <> $3
+          WHERE a.org_id = ANY($2) AND w.org_id = a.org_id AND a.id <> $3
             AND ($4::uuid IS NULL OR a.workspace_id = $4)
           ORDER BY w.name, a.name, a.id
           LIMIT $5",
         super::freeze::frozen_agent_sql("a.id")
     )))
     .bind(user)
-    .bind(org)
+    .bind(orgs)
     .bind(agent)
     .bind(only_workspace)
     .bind(LINKABLE_MAX)
@@ -437,6 +458,34 @@ pub async fn find_addressable(
     )
 }
 
+/// (P6-XORG-1) Agents of **other organizations** that `sender` is linked to and that `key` (an
+/// id, `handle` or `@handle`) names. The only way a message resolves an agent outside the
+/// sender's organization: through a link that exists already (an agent never creates one). Where
+/// the pair may exchange tasks is decided by the caller (`cross_org::flow_allowed`).
+pub async fn find_linked_cross_org(
+    conn: &mut PgConnection,
+    sender: Uuid,
+    sender_org: Uuid,
+    key: &str,
+) -> Result<Vec<Uuid>, DbError> {
+    let key = key.trim();
+    let id = Uuid::parse_str(key).ok();
+    let handle = key.strip_prefix('@').unwrap_or(key);
+    Ok(sqlx::query_scalar(
+        "SELECT p.id FROM agent_links l
+           JOIN agents p ON p.id = CASE WHEN l.agent_a_id = $1 THEN l.agent_b_id ELSE l.agent_a_id END
+          WHERE (l.agent_a_id = $1 OR l.agent_b_id = $1) AND p.org_id <> $2
+            AND (p.id = $3 OR p.handle = $4)
+          ORDER BY p.id LIMIT 2",
+    )
+    .bind(sender)
+    .bind(sender_org)
+    .bind(id)
+    .bind(handle)
+    .fetch_all(conn)
+    .await?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod direction_tests {
@@ -455,6 +504,7 @@ mod direction_tests {
             created_by_user_id: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            paused_reason: None,
         }
     }
 
