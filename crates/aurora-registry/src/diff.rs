@@ -36,6 +36,17 @@ pub enum Widening {
         server: String,
         base_dn: String,
     },
+    /// (P6-CARD-1) a new or changed approval lookup: "reads <get> on <app> with the connection to
+    /// fill the card of <tool>". The path is the lookup's `get` template as declared.
+    Lookup {
+        app: String,
+        tool: String,
+        lookup: String,
+        get: String,
+        /// (review) The pointers of the answer the card shows, in `take` name order: what an
+        /// admin approves the gateway to read and show, not only where.
+        take: Vec<String>,
+    },
 }
 
 /// Lowercase host of a static `https://` URL (no port, userinfo or path); `None` for templates
@@ -179,6 +190,29 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                 server: format!("{}:{}", l.server.to_ascii_lowercase(), l.port),
                 base_dn: l.base_dn.clone(),
             });
+        }
+    }
+    // (P6-CARD-1) A lookup is a read the gateway makes for the package with the person's own
+    // connection. Anything but an identical declaration of the same name on the same entry
+    // (the variables and what is taken included: they decide what is read and shown) is new.
+    for a in &new.apps {
+        let old_app = old.apps.iter().find(|o| o.about.id == a.about.id);
+        for (tool, ap) in &a.approvals {
+            for (name, l) in &ap.lookups {
+                let same = old_app
+                    .and_then(|o| o.approvals.get(tool))
+                    .and_then(|o| o.lookups.get(name))
+                    .is_some_and(|o| o == l);
+                if !same {
+                    out.push(Widening::Lookup {
+                        app: a.about.id.clone(),
+                        tool: tool.clone(),
+                        lookup: name.clone(),
+                        get: l.get.clone(),
+                        take: l.take.values().cloned().collect(),
+                    });
+                }
+            }
         }
     }
     out.sort();

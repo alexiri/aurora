@@ -407,6 +407,21 @@ async fn serve(
         )
         .with_health(health.clone()),
     );
+    // (P6-CARD-1) The reads behind approval cards: their own guarded upstream, with the same
+    // destination guard, egress proxy and extra CAs as agent requests, so that a slow app never
+    // shares a connection pool with an agent's request. Redirects are not followed anywhere.
+    let card_lookups = Arc::new(aurora_gateway::lookup::Runner::new(Arc::new(
+        aurora_gateway::upstream::Upstream::new(
+            guard.clone(),
+            cfg.gateway
+                .egress_proxy
+                .as_deref()
+                .map(aurora_gateway::upstream::EgressProxy::parse)
+                .transpose()?,
+            extra_ca_pem.as_deref(),
+            Duration::from_millis(aurora_core::limits::CARD_LOOKUP_WALL_MS),
+        )?,
+    )));
     let handler = Arc::new(
         PolicyHandler::new(PolicyHandlerParts {
             resolver: policy_resolver,
@@ -423,7 +438,8 @@ async fn serve(
         .with_summarizer(summarizer)
         .with_condition_body_limit(cfg.gateway.condition_body_bytes as usize)
         .with_insecure_loopback_injection(cfg.gateway.insecure_loopback_injection)
-        .with_llm_mint(llm_mint),
+        .with_llm_mint(llm_mint)
+        .with_card_lookups(card_lookups),
     );
     // (P5-ICS, D-273) A secret link's cached body never outlives its connection.
     hub.register(handler.link_cache());

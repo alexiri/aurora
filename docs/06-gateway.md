@@ -961,6 +961,10 @@ upstreams on random ports keep working.
    delimiter in what was read closes), and every reader reads the same boundary:
    one `;boundary=` parameter (no `boundary*=`, no space around `=`), a closed
    quote, RFC 2046's characters and no backslash.
+   (phase 6, P6-CARD-1, C-1242..C-1245; `09 §3.4 approvals`) **Lookups.** When the tool's template
+   declares `lookups`, the card's lookup fields are filled by reads the gateway makes first (below,
+   *Card lookups*). The template itself stays pure and synchronous: it is given the results, never the
+   network.
 2. `INSERT INTO approvals (…, status='pending', deadline=now()+<effective timeout>,
    gateway_instance_id)`; `NOTIFY aurora_approval created`. (phase 2, RFE-011a) The
    effective timeout comes from the matching rules (`07 §Approval deadlines`,
@@ -987,6 +991,77 @@ upstreams on random ports keep working.
    (`retry-after: 1`) and its approval marked `abandoned`.
 
 Decisions are written by the API (`07 §Approvals`); first decision wins.
+
+### Card lookups (phase 6, P6-CARD-1, D-546, D-547, C-1242..C-1245, SEC-188)
+
+**The problem.** The hold builds its card at step 8, before any credential is opened (step 11), and a
+read of the app needs the connection's credential. **The decision (for review): the credential is
+opened inside the lookup executor, and only there**, for a request that has already been decided
+`needs_approval`. The alternatives were (a) show the card without the lookups and read them only at
+release (the approver never sees a name: the feature is gone), (b) open the credential for every
+decision (every request would pay, and a denied request would touch a credential), (c) let the
+card builder hold a credential (the plaintext would then travel with the summary code). Chosen:
+a narrow door.
+
+**What the executor (`decide/card_lookups.rs`, `lookup.rs`) does, per lookup, together for all of a
+card's lookups:**
+1. Plan (`aurora_summary::template::plan_lookups`): each variable is read from the request with the
+   card's own doubt rules, matched against its pattern, and rendered into the `get` template; a
+   value that fails any of that sends nothing ("could not be read"). The app path is the unredacted
+   one (a uuid is not `[redacted]`), read only by variables and never shown.
+2. Only when `tool_approval` has lookups, the verdict is `needs_approval`, no grant was consumed and a
+   hold store exists: a denied request never gets here. Only for the tool whose package declared it,
+   with the connection the request would use (`winner`, granted to the agent), never another.
+3. The read must be a `GET` that a **read** tool of the same app serves, covered by the connection's
+   scopes (`identify_tool`, `scope_missing`), and that the tool's `refuse_query` and `body_check` accept:
+   a lookup reads nothing the connection could not read as a tool. (SEC-188 review) **Its own path is
+   identified exactly as a request's** (`identify_request`: host entry by longest prefix, registration by
+   base path, person-pinned server) and must be served by the **same host entry under the same
+   registration** as the held request, with the lookup path as its app path (`served_alike`); otherwise a
+   request to that path would carry another credential or none, and nothing is sent. A path the gateway
+   intercepts (a token endpoint it answers itself) is never sent. A lookup variable never reads a header
+   given more than once.
+4. The connection's rate window (`gw:lk:<connection>`, 60/min, 5 000/day, the webhook counters) and a
+   gateway-wide place (16 in flight) are taken; either missing is "not verified", never "go on".
+5. The same code as a request: the instance and tenant guards (`instance_guard`, `tenant_guard`),
+   `ensure_fresh` (a refresh that fails is "not verified"), `get_connection`, `Exec`, `inject_and_route`,
+   `finalize_request`, `self_hosted_allowance` (D-511), the guarded `Upstream` (SSRF and private-address
+   checks, the egress proxy and extra CAs) of a pool of its own. The path is the registration's base path
+   (D-467) in front of the lookup path. It starts from an **empty header map** with only `Accept` and
+   `Accept-Encoding: identity`: nothing of the agent's request is forwarded.
+6. The plaintext lives for the length of the call. It is never put in a card, a log row, an error or a
+   span; a credential placed in the address (FIX-104), and (SEC-188 review) any secret value of the
+   connection in any form (raw, percent-encoded, base64, base64 of `user:secret`, as for a person-pinned
+   server's answers), that comes back in the answer's headers or body makes it "could not be read": the card
+   is shown to approvers, not to the connection's own agent. No redirect is followed (any 3xx is "the app answered with an error"). Not `200`, a compressed
+   answer, a body over 64 KiB (never cut and read), invalid JSON, depth the parser refuses, a name given
+   twice, a missing pointer or a non-scalar are each "not verified" with their reason.
+7. One request-log row per read: a `GET` on the request's host with `tool_id = lookup:<name>` (a package's
+   tool ids hold no colon, so no agent request can carry it), the connection, the app, the approval at
+   release; `error_code` `lookup_*` when it did not verify; `injected` 1 only when the request may have
+   left with the credential (a lookup stopped before sending injected nothing). It is a read the gateway made, not an
+   agent request, and it consumes the connection's lookup window, not a policy rule's quota.
+8. Time: 3 s for one lookup, 4 s for the card; the hold is the slow path of a request that waits for a
+   person, a stuck app must not stretch it.
+
+**Release.** The second pass (`handle_with` with `released`) runs the same plan and reads once the
+policy is re-evaluated and still says `needs_approval`, before any injection of the request itself. What
+the approved card showed is carried in memory (`Released.card`: the value of each looked-up field, or none
+for "not verified"). If it differs, the request is **not executed**: the request log gets a row
+`approval_card_changed` (decision `blocked`, status 409, the approval it belonged to), and the request is
+held again with the new card (`NoCount`: no second charge). If `lookup_required` and a lookup does not
+verify, the request is refused `card_lookup_unverified` (`details.stage`: `hold` | `release`). A policy
+that now allows the request without asking does not need the card. A card without lookups behaves exactly
+as before.
+
+**Never parked, never granted.** A tool whose card has lookups is held live: parking and a consumed grant
+store no card, so nothing would be left to compare at release; the repeat of a parked request would pass
+unseen. (A package that adds lookups to a tool that earlier parked loses parking for it.)
+
+**Compatibility.** `lookups`, `lookup_required` and `source: lookup` are additive in contract 1, absent
+= unchanged snapshot hash. An older gateway refuses a snapshot that names them (`deny_unknown_fields`, as
+for an unknown mechanism: the previous snapshot is kept), so a package that uses lookups declares a
+`min_core` that has this. An older package behaves exactly as today on a newer gateway.
 
 ### Parking and grants (phase 5 (D-138, moved from phase 4), RFE-011b, D-133, SEC-74)
 

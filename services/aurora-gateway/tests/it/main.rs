@@ -4,6 +4,8 @@ mod approval_park;
 mod apps;
 mod ask_tool_hold;
 mod byo;
+mod card_fixtures;
+mod card_lookups;
 mod check_snapshot;
 mod common;
 mod connect_methods;

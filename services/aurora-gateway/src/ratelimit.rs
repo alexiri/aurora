@@ -141,37 +141,9 @@ impl RuleCounters {
         per_minute: u32,
         per_day: u32,
     ) -> Result<(), ApiError> {
-        use aurora_counters::CounterStore;
-        let units = [
-            WindowUnit {
-                key: format!("gw:wh:{connection}:minute"),
-                period: Period::Minute,
-                limit: u64::from(per_minute),
-                cost: 1,
-            },
-            WindowUnit {
-                key: format!("gw:wh:{connection}:day"),
-                period: Period::Day,
-                limit: u64::from(per_day),
-                cost: 1,
-            },
-        ];
-        let verdict = match &self.class {
-            Some(class) => match class.consume(&units).await {
-                Ok(v) => v,
-                Err(Fallback::Local) => self
-                    .webhook_local
-                    .fixed_window_consume(&units)
-                    .await
-                    .map_err(|_| unavailable())?,
-                Err(Fallback::Closed) => return Err(unavailable()),
-            },
-            None => self
-                .webhook_local
-                .fixed_window_consume(&units)
-                .await
-                .map_err(|_| unavailable())?,
-        };
+        let verdict = self
+            .take_windows("gw:wh", connection, per_minute, per_day)
+            .await?;
         match verdict {
             Verdict::Allowed => Ok(()),
             Verdict::Refused { retry_after, .. } => {
@@ -185,6 +157,59 @@ impl RuleCounters {
                 .with_retry_after(secs)
                 .with_details(json!({ "retry_after_secs": secs })))
             }
+        }
+    }
+
+    /// (P6-CARD-1) One all-or-nothing take of both windows of a connection's card lookups
+    /// (`gw:lk:<connection>:minute|day`), on the same counters as the webhook sends. `false` when
+    /// a window is full or the store cannot say (class policy `closed`): the lookup is then not
+    /// made and its card says "not verified". Never read as "under the limit" on a failure.
+    pub async fn take_lookup(&self, connection: Uuid, per_minute: u32, per_day: u32) -> bool {
+        matches!(
+            self.take_windows("gw:lk", connection, per_minute, per_day)
+                .await,
+            Ok(Verdict::Allowed)
+        )
+    }
+
+    /// Both fixed windows of one connection under `prefix`, consumed together.
+    async fn take_windows(
+        &self,
+        prefix: &str,
+        connection: Uuid,
+        per_minute: u32,
+        per_day: u32,
+    ) -> Result<Verdict, ApiError> {
+        use aurora_counters::CounterStore;
+        let units = [
+            WindowUnit {
+                key: format!("{prefix}:{connection}:minute"),
+                period: Period::Minute,
+                limit: u64::from(per_minute),
+                cost: 1,
+            },
+            WindowUnit {
+                key: format!("{prefix}:{connection}:day"),
+                period: Period::Day,
+                limit: u64::from(per_day),
+                cost: 1,
+            },
+        ];
+        match &self.class {
+            Some(class) => match class.consume(&units).await {
+                Ok(v) => Ok(v),
+                Err(Fallback::Local) => self
+                    .webhook_local
+                    .fixed_window_consume(&units)
+                    .await
+                    .map_err(|_| unavailable()),
+                Err(Fallback::Closed) => Err(unavailable()),
+            },
+            None => self
+                .webhook_local
+                .fixed_window_consume(&units)
+                .await
+                .map_err(|_| unavailable()),
         }
     }
 
@@ -306,5 +331,27 @@ impl RuleCounters {
             }
             Err(Fallback::Closed) => Settled::Refuse(unavailable(), RequestDecision::Error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RuleCounters;
+    use uuid::Uuid;
+
+    /// (P6-CARD-1) A connection's card lookups stop at the minute limit, and one connection's
+    /// reads never use up another's.
+    #[tokio::test]
+    async fn card_lookups_count_per_connection() {
+        let counters = RuleCounters::local();
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        assert!(counters.take_lookup(a, 2, 100).await);
+        assert!(counters.take_lookup(a, 2, 100).await);
+        assert!(!counters.take_lookup(a, 2, 100).await);
+        assert!(counters.take_lookup(b, 2, 100).await);
+        // A day limit counts too.
+        let c = Uuid::now_v7();
+        assert!(counters.take_lookup(c, 10, 1).await);
+        assert!(!counters.take_lookup(c, 10, 1).await);
     }
 }

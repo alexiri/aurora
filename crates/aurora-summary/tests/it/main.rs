@@ -2,3 +2,4 @@
 #![allow(clippy::unwrap_used)]
 
 mod grafana_cards;
+mod lookup_cards;

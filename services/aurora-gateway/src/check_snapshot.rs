@@ -12,6 +12,7 @@ use crate::mechanisms::template::Vars;
 use crate::pipeline::Scheme;
 use crate::snapshot::Loaded;
 use aurora_registry::index::Snapshot;
+use aurora_summary::template;
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +35,32 @@ struct Case {
     /// (P2-CAT-T, D-80) Token lifecycle replay against a recorded token endpoint.
     #[serde(default)]
     token: Option<TokenCase>,
+    /// (P6-CARD-1) The recorded answer of each lookup of the tool's approval card, by lookup
+    /// name. Nothing is sent: the lookup's request is built as the gateway builds it (the same
+    /// path template, variable checks, tool match, injection) and the answer is read as the
+    /// gateway reads one. A lookup the card asks for with no answer here fails the case.
+    #[serde(default)]
+    lookups: BTreeMap<String, MockAnswer>,
+}
+
+/// (P6-CARD-1) One recorded answer of a lookup.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MockAnswer {
+    #[serde(default = "ok_status")]
+    status: u16,
+    #[serde(default)]
+    body: String,
+    /// The app did not answer in time.
+    #[serde(default)]
+    timeout: bool,
+    /// The app could not be reached.
+    #[serde(default)]
+    unreachable: bool,
+}
+
+fn ok_status() -> u16 {
+    200
 }
 
 /// Recorded stale answer + token-endpoint cassette + expected outcome (docs/09 §12).
@@ -156,6 +183,27 @@ struct Expect {
     class: Option<String>,
     upstream: Option<ExpectUpstream>,
     summary: Option<ExpectSummary>,
+    /// (P6-CARD-1) The request each lookup of the card makes (`url`, `headers`,
+    /// `headers_absent`, as for `upstream`), by lookup name; a lookup named here that the card
+    /// did not ask for fails. `answer` is what the lookup gave: `verified` or the card's
+    /// "not verified: <reason>" text.
+    #[serde(default)]
+    lookups: BTreeMap<String, ExpectLookup>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectLookup {
+    url: Option<String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default)]
+    headers_absent: Vec<String>,
+    /// `verified`, or the reason text after "not verified: " (`timed out`, `could not be read`, …).
+    answer: Option<String>,
+    /// No request is made for this lookup (a value of the request failed its pattern).
+    #[serde(default)]
+    not_sent: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -589,6 +637,49 @@ fn execute(
             .find(|(k, _)| k.eq_ignore_ascii_case(n))
             .map(|(_, v)| v.clone())
     };
+    let content_type = c
+        .request
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.as_str());
+    // (D-467) `{request.host}` in a link carries the registration's base path; `{path.N}` counts
+    // from the app path (D-231).
+    let none = template::LookupResults::new();
+    let planned = crate::hold::plan_card_lookups(
+        Some(l),
+        Some(&m),
+        tool.map(|t| t.id.as_str()),
+        &SummaryRequest {
+            method: method.as_str(),
+            host: &host,
+            base_path: base.filter(|_| m.instance),
+            path: &app_path,
+            query: query.as_deref(),
+            content_type,
+            header: &hdr,
+            body_prefix: body,
+            truncated: false,
+            headers: &[],
+            raw_path: &app_path,
+            lookups: &none,
+        },
+    );
+    let (card_results, lookup_obs) = fixture_lookups(
+        l,
+        c,
+        &m,
+        tool.map(|t| t.id.as_str()),
+        &LookupSite {
+            planned,
+            vars: &vars,
+            scheme,
+            port,
+            host: &host,
+            base_path: base.filter(|_| m.instance).unwrap_or(""),
+        },
+        failures,
+    );
     let summary = build_summary(
         Some(l),
         Some(&m),
@@ -596,24 +687,22 @@ fn execute(
         &SummaryRequest {
             method: method.as_str(),
             host: &host,
-            // (D-467) `{request.host}` in a link carries the registration's base path.
             base_path: base.filter(|_| m.instance),
-            // `{path.N}` counts from the app path (D-231).
             path: &app_path,
             query: query.as_deref(),
-            content_type: c
-                .request
-                .headers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-                .map(|(_, v)| v.as_str()),
+            content_type,
             header: &hdr,
             body_prefix: body,
             truncated: false,
             headers: &[],
+            raw_path: &app_path,
+            lookups: &card_results,
         },
     );
     if let Some(o) = obs.as_object_mut() {
+        if !lookup_obs.is_empty() {
+            o.insert("lookups".into(), Value::Object(lookup_obs));
+        }
         o.insert("upstream".into(), json!({ "url": url, "headers": hdrs }));
         o.insert(
             "summary".into(),
@@ -621,6 +710,195 @@ fn execute(
         );
     }
     Ok(obs)
+}
+
+/// What the lookups of one card need from the case.
+struct LookupSite<'a> {
+    planned: Vec<template::PlannedLookup>,
+    vars: &'a Vars<'a>,
+    scheme: Scheme,
+    port: u16,
+    host: &'a str,
+    /// (D-467) The registration's base path, put before the lookup's path ("" without one).
+    base_path: &'a str,
+}
+
+/// (P6-CARD-1) The card's lookups of a case, as the gateway makes them (`decide/card_lookups.rs`):
+/// the same plan (`plan_card_lookups`), tool match, injection and answer reading, with the
+/// recorded answer of `case.lookups` in place of the network. Returns what the card is built
+/// from and what each lookup did, for `expect.lookups`.
+fn fixture_lookups(
+    l: &Loaded,
+    c: &Case,
+    m: &crate::apps::AppMatch<'_>,
+    tool: Option<&str>,
+    s: &LookupSite<'_>,
+    failures: &mut Vec<String>,
+) -> (template::LookupResults, serde_json::Map<String, Value>) {
+    use template::{LookupResult, NotVerified};
+    let mut results = template::LookupResults::new();
+    let mut obs = serde_json::Map::new();
+    let Some(approval) = tool.and_then(|t| m.app.approvals.get(t)) else {
+        return (results, obs);
+    };
+    let _ = l;
+    let answer = |r: &LookupResult| match r {
+        LookupResult::Verified(_) => "verified".to_owned(),
+        LookupResult::NotVerified(w) => w.text().to_owned(),
+    };
+    for p in &s.planned {
+        let Some(decl) = approval.lookups.get(&p.name) else {
+            continue;
+        };
+        let target = match &p.target {
+            Ok(t) => t,
+            Err(why) => {
+                let r = LookupResult::NotVerified(*why);
+                obs.insert(
+                    p.name.clone(),
+                    json!({ "sent": false, "answer": answer(&r) }),
+                );
+                results.insert(p.name.clone(), r);
+                continue;
+            }
+        };
+        let (path_part, query) = match target.split_once('?') {
+            Some((a, b)) => (a, Some(b.to_owned())),
+            None => (target.as_str(), None),
+        };
+        // It must be a read tool of the app that the connection's scopes cover.
+        let read_tool = crate::apps::identify_tool(
+            m,
+            s.host,
+            s.port,
+            path_part,
+            query.as_deref(),
+            "GET",
+            b"",
+            false,
+            &[],
+            c.connection.method.as_deref(),
+        )
+        .is_some_and(|t| {
+            !aurora_registry::identify::tool_tags(m.app, t, None).write
+                && !aurora_registry::identify::scope_missing(&t.scopes, &c.connection.scopes)
+                && crate::decide::read_tool_accepts(t, query.as_deref())
+        });
+        if !read_tool {
+            let r = LookupResult::NotVerified(NotVerified::Unreadable);
+            obs.insert(
+                p.name.clone(),
+                json!({ "sent": false, "answer": answer(&r), "note": "no read tool of the app serves this path" }),
+            );
+            results.insert(p.name.clone(), r);
+            continue;
+        }
+        let mut up_path = format!("{}{path_part}", s.base_path);
+        let mut up_query = query;
+        // (review) Served by the host entry that serves the case's request, as the gateway
+        // requires (`served_alike`): else a request to this path would take another credential.
+        let own_server = !m.instance
+            && l.snapshot
+                .own_server_entry(&m.app.app_id)
+                .is_some_and(|e| std::ptr::eq(e, m.entry));
+        let alike = if m.instance {
+            crate::apps::identify_instance_app(l, &m.app.app_id, path_part)
+                .is_some_and(|x| std::ptr::eq(x.entry, m.entry))
+        } else if own_server {
+            identify_app(l, s.host, s.port, &up_path).is_none()
+        } else {
+            identify_app(l, s.host, s.port, &up_path)
+                .is_some_and(|x| std::ptr::eq(x.entry, m.entry))
+        };
+        if !alike {
+            let r = LookupResult::NotVerified(NotVerified::Unreadable);
+            obs.insert(
+                p.name.clone(),
+                json!({ "sent": false, "answer": answer(&r), "note": "this path is served by another host entry than the request's" }),
+            );
+            results.insert(p.name.clone(), r);
+            continue;
+        }
+        // Nothing of the agent's request is forwarded.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::ACCEPT,
+            HeaderValue::from_static("application/json"),
+        );
+        headers.insert(
+            http::header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+        let rewritten =
+            match inject_and_route(m.entry, s.vars, &mut headers, &mut up_path, &mut up_query) {
+                Ok(h) => h,
+                Err(()) => {
+                    failures.push(format!("lookup `{}`: inject/route failed", p.name));
+                    continue;
+                }
+            };
+        let up_host = rewritten.unwrap_or_else(|| s.host.to_owned());
+        if finalize_request(
+            m.entry,
+            s.vars,
+            &Method::GET,
+            &up_host,
+            s.port,
+            s.scheme,
+            &up_path,
+            up_query.as_deref(),
+            &mut headers,
+        )
+        .is_err()
+        {
+            failures.push(format!("lookup `{}`: finalize failed", p.name));
+            continue;
+        }
+        let authority = if s.port == s.scheme.default_port() {
+            up_host
+        } else {
+            format!("{up_host}:{}", s.port)
+        };
+        let url = format!(
+            "{}://{authority}{up_path}{}",
+            s.scheme.as_str(),
+            up_query
+                .as_deref()
+                .map(|q| format!("?{q}"))
+                .unwrap_or_default()
+        );
+        let hdrs: BTreeMap<String, String> = headers
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.as_str().to_owned(),
+                    String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                )
+            })
+            .collect();
+        let r = match c.lookups.get(&p.name) {
+            None => {
+                failures.push(format!(
+                    "lookup `{}`: the case records no answer for it (`lookups.{}`)",
+                    p.name, p.name
+                ));
+                LookupResult::NotVerified(NotVerified::Unreadable)
+            }
+            Some(a) if a.timeout => LookupResult::NotVerified(NotVerified::TimedOut),
+            Some(a) if a.unreachable => LookupResult::NotVerified(NotVerified::Unreadable),
+            Some(a) if a.status != 200 => LookupResult::NotVerified(NotVerified::Error),
+            Some(a) if a.body.len() > aurora_core::limits::CARD_LOOKUP_RESPONSE_MAX => {
+                LookupResult::NotVerified(NotVerified::TooLarge)
+            }
+            Some(a) => template::read_takes(decl, a.body.as_bytes()),
+        };
+        obs.insert(
+            p.name.clone(),
+            json!({ "sent": true, "url": url, "headers": hdrs, "answer": answer(&r) }),
+        );
+        results.insert(p.name.clone(), r);
+    }
+    (results, obs)
 }
 
 /// (P2-DBL-2, docs/06 §Database lane) A request to `<connection id>.db.aurora.internal`. A path
@@ -799,6 +1077,8 @@ fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
             declared_hosts: &[],
             web_hosts: &app.about.web_hosts,
             injected_headers: &[],
+            raw_path: "/",
+            lookups: template::no_lookups(),
         },
     );
     if let Some(o) = obs.as_object_mut() {
@@ -1072,6 +1352,47 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
                     "upstream.headers_absent.{k}: the upstream request carried `{k}`"
                 ));
             }
+        }
+    }
+    for (name, want) in &e.lookups {
+        let have = &o["lookups"][name];
+        if have.is_null() {
+            f.push(format!("lookups.{name}: the card made no such lookup"));
+            continue;
+        }
+        if want.not_sent && have["sent"] != json!(false) {
+            f.push(format!("lookups.{name}: expected no request, one was made"));
+        }
+        if let Some(url) = &want.url
+            && have["url"].as_str() != Some(url)
+        {
+            f.push(format!(
+                "lookups.{name}.url: expected `{url}`, got {}",
+                have["url"]
+            ));
+        }
+        for (k, v) in &want.headers {
+            let h = have["headers"][k.to_ascii_lowercase()].as_str();
+            if h != Some(v) {
+                f.push(format!(
+                    "lookups.{name}.headers.{k}: expected `{v}`, got {h:?}"
+                ));
+            }
+        }
+        for k in &want.headers_absent {
+            if have["headers"][k.to_ascii_lowercase()].is_string() {
+                f.push(format!(
+                    "lookups.{name}.headers_absent.{k}: the lookup request carried `{k}`"
+                ));
+            }
+        }
+        if let Some(a) = &want.answer
+            && have["answer"].as_str() != Some(a)
+        {
+            f.push(format!(
+                "lookups.{name}.answer: expected `{a}`, got {}",
+                have["answer"]
+            ));
         }
     }
     if let Some(s) = &e.summary {

@@ -350,6 +350,11 @@ overridden by the named configuration key (`15`).
 | `HOOK_WALL` | 15 s (connect, mint) / 1 s (`approval.summarize`) | — | 09 |
 | `HOOK_FETCH_MAX` | 16 calls, 1 MiB response each, 10 s each | — | 09 |
 | `SUMMARY_LIMITS` | title 120, ≤33 fields, of which a template declares ≤32 (20 before FIX-293, D-514(f)), value 200, text 1 000 chars | — | 09 |
+| `CARD_LOOKUPS_MAX` / `CARD_LOOKUP_VARS_MAX` / `CARD_LOOKUP_TAKES_MAX` / `CARD_LOOKUP_GET_MAX` / `CARD_LOOKUP_VAR_MAX` | (phase 6, P6-CARD-1, C-1242) 2 lookups per approval entry (and so at most 2 reads per card) / 4 variables per lookup / 8 `take`s per lookup / a `get` template of ≤ 300 characters / a variable's value ≤ 128 characters | — | 09, 06 |
+| `CARD_LOOKUP_RESPONSE_MAX` | (P6-CARD-1) 64 KiB; a longer answer is "too large" (never cut and read) | — | 06 |
+| `CARD_LOOKUP_WALL_MS` / `CARD_LOOKUP_TOTAL_MS` | (P6-CARD-1) 3 s for one lookup (a place, the credential, the call and the answer), 4 s as the hard stop for all of a card's lookups, which run together | — | 06 |
+| `CARD_LOOKUP_CONCURRENCY` | (P6-CARD-1) 16 lookups in flight in one gateway; one more waits inside its own 3 s, then is "not verified" | — | 06 |
+| `CARD_LOOKUP_PER_MINUTE` / `CARD_LOOKUP_PER_DAY` | (P6-CARD-1) 60 / 5 000 reads per connection (shared counters like the webhook sends); over it a lookup is "not verified" | — | 06 |
 | `PACKAGE_MAX` | 20 MiB archive, decompressed ≤ 4 × `PACKAGE_MAX`, `plugin.yaml` ≤ 256 KiB (`PACKAGE_MANIFEST_MAX`, FIX-107), icon PNG ≤ 256 KiB, setup guide ≤ 64 KiB | — | 09 |
 | `AGENT_SNIPPET_MAX` | 2 000 chars per app | — | 09 |
 | `AGENT_SUMMARY_MAX` | (phase 5, P5-GUIDE-1) 160 chars, one line (`agent.summary`) | — | 24 |

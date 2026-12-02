@@ -372,6 +372,8 @@ async fn a_summary_hook_is_not_asked_about_a_body_with_two_readings() {
             body_prefix: body.as_bytes(),
             truncated: false,
             headers: &[],
+            raw_path: "/",
+            lookups: aurora_summary::template::no_lookups(),
         };
         build_summary_hooked(Some(&Hook), Some(&l), Some(&app), Some("send"), &request)
             .await
@@ -428,6 +430,8 @@ async fn a_summary_hook_is_not_asked_about_a_body_the_core_cannot_read() {
             body_prefix: body.as_bytes(),
             truncated,
             headers: &[],
+            raw_path: "/",
+            lookups: aurora_summary::template::no_lookups(),
         };
         build_summary_hooked(Some(&Hook), Some(&l), Some(&app), Some("send"), &request)
             .await
@@ -563,6 +567,8 @@ async fn sent_with_headers(
         body_prefix: body,
         truncated,
         headers: &all_headers,
+        raw_path: "/",
+        lookups: aurora_summary::template::no_lookups(),
     };
     let hook = Hook::default();
     build_summary_hooked(Some(&hook), Some(&l), Some(&app), Some("send"), &request).await;

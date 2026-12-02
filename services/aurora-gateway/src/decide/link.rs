@@ -73,7 +73,7 @@ impl PolicyHandler {
         conn_id: Option<Uuid>,
         method: &Method,
         headers: &HeaderMap,
-        released: Option<Released>,
+        released: Option<Released<'_>>,
         body: LinkBody,
         dry_run: bool,
     ) -> Outcome {
@@ -329,6 +329,7 @@ impl PolicyHandler {
                 // Re-read the grant and the policy before the link is read.
                 HoldOutcome::Approved => {
                     let again = Released {
+                        card: None,
                         started: ctx.started,
                         bodyless: true,
                         had_credential: true,

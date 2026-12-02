@@ -24,6 +24,7 @@ pub mod ldap;
 pub mod limiter;
 pub mod links;
 pub mod llm_mint;
+pub mod lookup;
 pub mod mechanisms;
 pub mod mint;
 pub mod park;

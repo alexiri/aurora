@@ -887,6 +887,7 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                 }
             }
         }
+        lookup_rules(a, &p, &injected, cx);
         if let Some(l) = &a.link {
             cx.tmpl(l, Place::Link, &format!("{p}/link"), &[]);
             let raw = l.as_str();
@@ -1214,6 +1215,200 @@ fn send_mode_rules(app: &App, s: &SecretLink, cx: &mut Ctx<'_>) {
                     "webhook_preset_invalid",
                     &format!("/secret_link/presets/{i}"),
                     "a preset is a unique file name like `first-preset.json` (lowercase letters, digits, `-`)",
+                );
+            }
+        }
+    }
+}
+
+/// (P6-CARD-1, `docs/09 §3.4 approvals`) The lookups of one approval entry and the fields that
+/// read them. A lookup is a read the gateway makes with the held request's own connection, so the
+/// linter keeps it to: one `GET` path of the same host built from values that match an anchored,
+/// bounded character class, at most [`CARD_LOOKUPS_MAX`] of them, each used by a field.
+fn lookup_rules(
+    a: &crate::manifest::Approval,
+    p: &str,
+    injected: &BTreeSet<String>,
+    cx: &mut Ctx<'_>,
+) {
+    use crate::manifest::lookup::{
+        GetError, VarPattern, parse_get, valid_name, valid_take_pointer,
+    };
+    use aurora_core::limits::{CARD_LOOKUP_TAKES_MAX, CARD_LOOKUP_VARS_MAX, CARD_LOOKUPS_MAX};
+    let mut used: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (j, f) in a.fields.iter().enumerate() {
+        let Source::Lookup { lookup, take } = &f.source else {
+            continue;
+        };
+        used.insert((lookup.as_str(), take.as_str()));
+        match a.lookups.get(lookup) {
+            None => cx.v(
+                "lookup_unknown",
+                &format!("{p}/fields/{j}/lookup"),
+                format!("`{lookup}` is not a lookup of this entry"),
+            ),
+            Some(l) if !l.take.contains_key(take) => cx.v(
+                "lookup_take_unknown",
+                &format!("{p}/fields/{j}/take"),
+                format!("lookup `{lookup}` takes no `{take}`"),
+            ),
+            Some(_) => {}
+        }
+    }
+    if a.lookups.is_empty() {
+        if a.lookup_required {
+            cx.v(
+                "lookup_required_without_lookups",
+                &format!("{p}/lookup_required"),
+                "`lookup_required` needs at least one lookup",
+            );
+        }
+        return;
+    }
+    // Room for the Warning rows a card puts first (the lookups', the body's, the address's).
+    if a.fields.len() > SUMMARY_FIELDS_MAX as usize - 3 {
+        cx.v(
+            "summary_too_many_fields",
+            &format!("{p}/fields"),
+            "a card with lookups declares at most 30 fields",
+        );
+    }
+    if a.lookups.len() > CARD_LOOKUPS_MAX {
+        cx.v(
+            "lookup_too_many",
+            &format!("{p}/lookups"),
+            format!("at most {CARD_LOOKUPS_MAX} lookups per entry"),
+        );
+    }
+    // The hook's card replaces the template's: lookups would be declared and never shown.
+    if a.summarize.is_some() {
+        cx.v(
+            "lookup_with_hook",
+            &format!("{p}/lookups"),
+            "an entry whose card is made by a hook cannot declare lookups",
+        );
+    }
+    for (name, l) in &a.lookups {
+        let lp = format!("{p}/lookups/{name}");
+        if !valid_name(name) {
+            cx.v(
+                "lookup_name_invalid",
+                &lp,
+                "a lookup name is `[a-z][a-z0-9_]{0,31}`",
+            );
+        }
+        if l.vars.len() > CARD_LOOKUP_VARS_MAX {
+            cx.v(
+                "lookup_too_many_vars",
+                &format!("{lp}/vars"),
+                format!("at most {CARD_LOOKUP_VARS_MAX} variables per lookup"),
+            );
+        }
+        for (v, var) in &l.vars {
+            let vp = format!("{lp}/vars/{v}");
+            if !valid_name(v) {
+                cx.v(
+                    "lookup_name_invalid",
+                    &vp,
+                    "a variable name is `[a-z][a-z0-9_]{0,31}`",
+                );
+            }
+            if VarPattern::parse(&var.pattern).is_none() {
+                cx.v(
+                    "lookup_var_pattern_invalid",
+                    &format!("{vp}/pattern"),
+                    "a pattern is `^[class]{min,max}$` over letters, digits, `_` and `-`, at most 128 long",
+                );
+            }
+            match &var.source {
+                Source::Lookup { .. } => cx.v(
+                    "lookup_var_source",
+                    &format!("{vp}/source"),
+                    "a variable reads the request, not another lookup",
+                ),
+                Source::Path { segment } if *segment == 0 => cx.v(
+                    "lookup_var_source",
+                    &format!("{vp}/segment"),
+                    "path segments count from 1",
+                ),
+                Source::Header { name } => {
+                    let n = name.to_ascii_lowercase();
+                    if FORBIDDEN_HEADERS.contains(&n.as_str())
+                        || n.starts_with("proxy-")
+                        || n.starts_with("x-aurora-")
+                        || injected.contains(&n)
+                    {
+                        cx.v(
+                            "approval_header_forbidden",
+                            &format!("{vp}/name"),
+                            format!("header `{name}` may not be read"),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        let vars: Vec<&str> = l.vars.keys().map(String::as_str).collect();
+        match parse_get(&l.get, &vars) {
+            Ok(pieces) => {
+                for v in &vars {
+                    let appears = pieces
+                        .iter()
+                        .any(|x| matches!(x, crate::manifest::lookup::Piece::Var(n) if n == v));
+                    if !appears {
+                        cx.v(
+                            "lookup_var_unused",
+                            &format!("{lp}/vars/{v}"),
+                            format!("variable `{v}` is not used by `get`"),
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                let (code, msg) = match e {
+                    GetError::UnknownVar(n) => (
+                        "lookup_get_unknown_var",
+                        format!(
+                            "`get` names `{{{n}}}`, which the lookup does not declare in `vars`"
+                        ),
+                    ),
+                    GetError::TooLong => ("lookup_get_invalid", "`get` is too long".to_owned()),
+                    GetError::NotAPath => (
+                        "lookup_get_invalid",
+                        "`get` is a path starting with a single `/`: never a host or a scheme"
+                            .to_owned(),
+                    ),
+                    GetError::Placeholder => (
+                        "lookup_get_invalid",
+                        "`{` and `}` only as a whole `{name}` of a declared variable".to_owned(),
+                    ),
+                    GetError::Forbidden(w) => {
+                        ("lookup_get_invalid", format!("`get` may not contain {w}"))
+                    }
+                };
+                cx.v(code, &format!("{lp}/get"), msg);
+            }
+        }
+        if l.take.is_empty() || l.take.len() > CARD_LOOKUP_TAKES_MAX {
+            cx.v(
+                "lookup_take_invalid",
+                &format!("{lp}/take"),
+                format!("a lookup takes between 1 and {CARD_LOOKUP_TAKES_MAX} values"),
+            );
+        }
+        for (t, ptr) in &l.take {
+            if !valid_name(t) || !valid_take_pointer(ptr) {
+                cx.v(
+                    "lookup_take_invalid",
+                    &format!("{lp}/take/{t}"),
+                    "a take is `name: /json/pointer` with no `*`",
+                );
+            }
+            if !used.contains(&(name.as_str(), t.as_str())) {
+                cx.v(
+                    "lookup_take_unused",
+                    &format!("{lp}/take/{t}"),
+                    format!("no field shows `{t}` of lookup `{name}`: a read nobody shows is not declared"),
                 );
             }
         }
