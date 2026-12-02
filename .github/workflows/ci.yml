@@ -186,6 +186,17 @@ jobs:
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap .
           --profile ci --partition count:${{ matrix.shard }}/${{ env.NEXTEST_SHARDS }}
+      # FIX-325: what a shard spent its time on, and which tests failed, in the job summary.
+      - name: The 20 slowest tests of this shard
+        if: always()
+        # (nextest writes the file under the target directory it runs in; with an archive that is not always ./target)
+        run: |
+          junit="$(find . "$RUNNER_TEMP" -path '*nextest/ci/junit.xml' -print -quit 2>/dev/null || true)"
+          if [ -n "$junit" ]; then
+            node scripts/ci/slowest-tests.mjs "$junit" 20 >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::no nextest junit.xml found; slowest tests not listed"
+          fi
 
   # Serial black-box suite (scripts/e2e/gateway.sh: builds api/gateway/hookhost, then
   # `cargo test -p aurora-e2e-gateway -- --test-threads=1`); binds 127.0.0.31-34, uses the service DB.

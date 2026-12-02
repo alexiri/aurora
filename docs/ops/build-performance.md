@@ -388,7 +388,9 @@ Layout of `.github/workflows/ci.yml`:
 | `rust-deny` | cargo-deny |
 | `rust-build` | compiles once: fixture packages, `cargo nextest archive`, doctests; uploads the archive |
 | `rust-test` (×4) | `cargo nextest run --archive-file … --partition count:i/4`, no compile |
-| `web` | pnpm lint/typecheck/test/build/API drift |
+| `web-checks` | pnpm lint/typecheck/test/build/API drift and the production-build Playwright project (FIX-325; ~6 min) |
+| `web-mocked` (×8) | the mocked Playwright project, `--shard=i/8`, 3 workers each, trace + screenshot kept on failure, the 20 slowest specs in the job summary (FIX-325; one job of ~44 min before) |
+| `web` | the one required name: green only when `web-checks` and every `web-mocked` shard are (FIX-325) |
 | `guards` | `scripts/guards/run-all.sh`, no compile |
 
 Changes and why:

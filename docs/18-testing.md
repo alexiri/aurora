@@ -1609,7 +1609,7 @@ runs) is what a push hands to CI.
 **Implementation (OPS-019, `.github/workflows/ci.yml`).** `rust-build` compiles once and publishes a
 `cargo nextest archive` (all workspace tests except the e2e crates, plus the fixture packages);
 `rust-test` runs it in 4 shards (`--partition count:i/4`, profile `ci` in `.config/nextest.toml`);
-doctests run in `rust-build` (nextest skips them). `rust-lint`, `rust-deny`, `web` and `guards` are
+doctests run in `rust-build` (nextest skips them). `rust-lint`, `rust-deny`, `web-checks`, `web-mocked` (8 shards, FIX-325; `web` aggregates them) and `guards` are
 separate jobs. Actions are SHA-pinned and on Node 24; runners are pinned to `ubuntu-24.04`.
 `e2e-gateway` (`scripts/e2e/gateway.sh`) and `e2e-hosted` (`AURORA_TEST_PODMAN=1 scripts/e2e/hosted.sh`, rootless podman, sandbox image cached with `actions/cache`) are separate jobs after `rust-build`, parallel to the shards; both compile in-job via their scripts. If `e2e-hosted` cannot run on GitHub runners (user-namespace limits), it becomes a local and nightly gate. See `docs/ops/build-performance.md`.
 
@@ -1626,9 +1626,21 @@ not pass by skipping (REVIEW-5 pattern 2).
 - The e2e scripts (`gateway.sh`, `hosted.sh`, `channels.sh`) run through `scripts/e2e/lib-skip.sh`: with `CI=true`
   a `SKIPPED:` line anywhere in the output fails the script, unless the job declares an exception in
   `AURORA_E2E_ALLOW_SKIPPED` (a regex, commented in the workflow). `scripts/guards/e2e-skip.sh` self-tests it.
-- Playwright: the **mocked** project runs on every push in the `web` job, the **production-build** project
-  (`AURORA_E2E_PROD=1 pnpm e2e:prod`, port 4110, the only place the real CSP applies) in the same job; the
-  real-stack specs share one stack and run in the nightly `first-run` job and the kind scripts.
+- Playwright: the **mocked** project runs on every push, in 8 shards (`web-mocked`, `--shard=i/8`, 3 workers on a
+  4-vCPU runner; FIX-325: one job of ~2300 specs took 44-67 minutes, and every rerun of a spec that raced the
+  runner's load cost that again). The **production-build** project (`AURORA_E2E_PROD=1 pnpm e2e:prod`, port 4110,
+  the only place the real CSP applies) runs in `web-checks` with lint, typecheck, vitest and the build; the job
+  named `web` only aggregates them (it is the name the publishing jobs and the builder watchdog wait for). Under CI
+  a failed spec keeps its trace and screenshot (`playwright-failure-mocked-<shard>` artifact) and the shard's 20
+  slowest specs are in its job summary. The real-stack specs share one stack and run in the nightly `first-run` job
+  and the kind scripts.
+- **Flaky tests** (FIX-325): retries stay off. Two shapes were found: a test helper that **drops a task in the
+  middle of a request** (a `select!` between the work and a connector-serving loop: an op claimed by the dropped
+  round stays leased and unanswered; stop between rounds instead), and a script that **clicks faster than the router
+  renders its own address write** (a link to the very address held before the write is taken for no change; wait
+  with `rendered(page)`, see `web/e2e/fix-301-address-sync.spec.ts`). To prove a fix, make the race happen on
+  purpose (an injected delay at the racy point, or `Emulation.setCPUThrottlingRate` through CDP) and compare counts
+  before and after; do not rely on a repeat count on an idle machine.
 - Schema guard (`crates/aurora-db/tests/it/schema_matches_spec.rs`): compares table and column **names**, and, for
   every column `docs/03` types, the declared **type and nullability** with the migrated catalog (`udt_name`,
   `is_nullable`). It does **not** compare constraints, indexes, defaults, checks, foreign keys or partitions; the

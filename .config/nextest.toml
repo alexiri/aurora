@@ -30,3 +30,8 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 failure-output = "immediate-final"
 status-level = "retry"
 final-status-level = "fail"
+
+# (FIX-325) A JUnit file per shard: `scripts/ci/slowest-tests.mjs` prints the 20 slowest tests of the shard into the
+# job summary. Written to target/nextest/ci/junit.xml. retries stay 0, so every result is the first and only try.
+[profile.ci.junit]
+path = "junit.xml"
