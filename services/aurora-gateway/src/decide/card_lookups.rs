@@ -35,10 +35,6 @@ pub(super) struct CardLookups<'a> {
     pub scheme: crate::pipeline::Scheme,
     pub host: &'a str,
     pub port: u16,
-    /// The path as received, with the instance base path.
-    pub path: &'a str,
-    /// The path below the base path.
-    pub app_path: &'a str,
     /// The registration that serves the request, when it is served by one.
     pub serving: Option<&'a aurora_db::repo::gateway::InstanceHostRow>,
     /// (P6-CARD-1 review) The registrations on the request's host, to identify the lookup's
@@ -48,6 +44,17 @@ pub(super) struct CardLookups<'a> {
     pub own_server: bool,
     /// The approval, once there is one (the re-read at release).
     pub approval_id: Option<Uuid>,
+}
+
+impl CardLookups<'_> {
+    /// (review, D-467) The registration's base path, put before every lookup path: read from the
+    /// registration itself, never derived from the held request's path (which may be the base
+    /// path alone).
+    fn base_path(&self) -> &str {
+        self.serving
+            .and_then(|i| i.base_path.as_deref())
+            .unwrap_or("")
+    }
 }
 
 fn all(c: &CardLookups<'_>, why: NotVerified) -> LookupResults {
@@ -128,7 +135,8 @@ impl PolicyHandler {
                         self.one_lookup(c, &p.name, decl, target),
                     )
                     .await
-                    .unwrap_or(Err((NotVerified::TimedOut, None)));
+                    // It may have been sent: the row says a credential may have gone out.
+                    .unwrap_or(Err((NotVerified::TimedOut, true)));
                     self.log_lookup(c, &p.name, target, started, &r);
                     match r {
                         Ok(v) => v,
@@ -149,15 +157,15 @@ impl PolicyHandler {
         }
     }
 
-    /// One read. `Err` carries the reason and the status the app answered, when it did.
+    /// One read. `Err` carries the reason and whether the request was sent (with the credential).
     async fn one_lookup(
         &self,
         c: &CardLookups<'_>,
         name: &str,
         decl: &Lookup,
         target: &str,
-    ) -> Result<LookupResult, (NotVerified, Option<u16>)> {
-        let fail = |why: NotVerified| (why, None);
+    ) -> Result<LookupResult, (NotVerified, bool)> {
+        let fail = |why: NotVerified| (why, false);
         let Some(runner) = &self.card_runner else {
             return Err(fail(NotVerified::Unreadable));
         };
@@ -170,8 +178,7 @@ impl PolicyHandler {
             None => (target, None),
         };
         // The path the upstream gets: the registration's base path, then the app path.
-        let prefix = c.path.strip_suffix(c.app_path).unwrap_or_default();
-        let mut new_path = format!("{prefix}{path_part}");
+        let mut new_path = format!("{}{path_part}", c.base_path());
         // (review) Served by the very host entry and registration that serve the held request,
         // so the credential goes nowhere a request with this path would not take it.
         if !served_alike(
@@ -345,13 +352,14 @@ impl PolicyHandler {
             link: None,
             app_host,
         };
-        let body = runner.fetch(prepared, &needles).await.map_err(fail)?;
+        let _ = name;
+        let body = runner
+            .fetch(prepared, &needles)
+            .await
+            .map_err(|why| (why, true))?;
         match aurora_summary::template::read_takes(decl, &body) {
             LookupResult::Verified(v) => Ok(LookupResult::Verified(v)),
-            LookupResult::NotVerified(why) => {
-                let _ = name;
-                Err(fail(why))
-            }
+            LookupResult::NotVerified(why) => Err((why, true)),
         }
     }
 
@@ -364,11 +372,13 @@ impl PolicyHandler {
         name: &str,
         target: &str,
         started: Instant,
-        r: &Result<LookupResult, (NotVerified, Option<u16>)>,
+        r: &Result<LookupResult, (NotVerified, bool)>,
     ) {
-        let (decision, status, code) = match r {
-            Ok(_) => (RequestDecision::Allow, 200, None),
-            Err((why, _)) => (RequestDecision::Error, 502, Some(slug(*why))),
+        // (review) `injected` says whether the credential left the gateway: a lookup stopped
+        // before sending (no read tool, another destination, a limit) injected nothing.
+        let (decision, status, code, sent) = match r {
+            Ok(_) => (RequestDecision::Allow, 200, None, true),
+            Err((why, sent)) => (RequestDecision::Error, 502, Some(slug(*why)), *sent),
         };
         let ctx = Ctx {
             identity: c.identity.clone(),
@@ -377,14 +387,14 @@ impl PolicyHandler {
             host: c.host.to_owned(),
             path: format!(
                 "{}{}",
-                c.path.strip_suffix(c.app_path).unwrap_or_default(),
+                c.base_path(),
                 target.split('?').next().unwrap_or_default()
             ),
             started,
             secret_id: None,
             decision,
             rule: None,
-            injected: 1,
+            injected: i16::from(sent),
             app_id: Some(c.app.entry.app_id.clone()),
             tool_id: Some(format!("lookup:{name}")),
             llm_model: None,

@@ -286,8 +286,9 @@ fn adding_or_changing_a_lookup_is_a_widening() {
     let with_lookup = Manifest::parse(&good(), "0.1.0").unwrap();
     let w = widens(&none, &with_lookup);
     assert!(
-        matches!(&w[..], [Widening::Lookup { tool, lookup, get, .. }]
-            if tool == "cancel_booking" && lookup == "booking" && get == "/rooms/api/bookings/{id}"),
+        matches!(&w[..], [Widening::Lookup { tool, lookup, get, take, .. }]
+            if tool == "cancel_booking" && lookup == "booking" && get == "/rooms/api/bookings/{id}"
+                && take.iter().any(|p| p == "/room/full_name")),
         "{w:?}"
     );
     // Identical: nothing. Removed: nothing.

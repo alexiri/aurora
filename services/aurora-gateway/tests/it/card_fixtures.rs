@@ -28,7 +28,18 @@ apps:
         items:
           - { id: cancel_booking, name: Cancel, host: "{instance}", path: "/rooms/api/bookings/*/cancel", methods: [POST] }
           - { id: other_write, name: Other, host: "{instance}", path: "/rooms/api/other/*", methods: [POST] }
+          - { id: root_write, name: Root, host: "{instance}", path: "/", methods: [POST] }
     approvals:
+      root_write:
+        title: Root
+        lookups:
+          booking:
+            vars:
+              id: { source: query, name: id, pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/bookings/{id}"
+            take: { room: /room/full_name }
+        fields:
+          - { label: Room, source: lookup, lookup: booking, take: room }
       cancel_booking:
         title: Cancel a booking
         lookups:
@@ -95,6 +106,17 @@ fn the_registrations_base_path_leads_the_lookup() {
     let y = "- name: base\n  connection: { credentials: { api_token: tok }, instance_host: rooms.example.org, instance_base_path: /rooms-app }\n  request: { method: POST, url: \"https://rooms.example.org/rooms-app/rooms/api/bookings/42/cancel\" }\n  lookups: ".to_owned()
         + OK
         + "\n  expect: { tool: cancel_booking, lookups: { booking: { url: \"https://rooms.example.org/rooms-app/rooms/api/bookings/42\", answer: verified } } }\n";
+    let r = run(&snapshot(), &files(&y)).unwrap();
+    assert!(r.ok, "{}", r.json);
+}
+
+/// (review) A request to the registration's base path itself (app path `/`) still puts the base
+/// path before the lookup's path: it is the registration's, not cut from the request's path.
+#[test]
+fn a_request_to_the_base_path_itself_keeps_the_base_path_on_the_lookup() {
+    let y = "- name: root\n  connection: { credentials: { api_token: tok }, instance_host: rooms.example.org, instance_base_path: /rooms-app }\n  request: { method: POST, url: \"https://rooms.example.org/rooms-app?id=42\" }\n  lookups: ".to_owned()
+        + OK
+        + "\n  expect: { tool: root_write, lookups: { booking: { url: \"https://rooms.example.org/rooms-app/rooms/api/bookings/42\", answer: verified } } }\n";
     let r = run(&snapshot(), &files(&y)).unwrap();
     assert!(r.ok, "{}", r.json);
 }

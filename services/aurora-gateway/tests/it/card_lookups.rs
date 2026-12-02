@@ -789,6 +789,7 @@ async fn the_read_is_logged_as_a_gateway_made_read_not_an_agent_request() {
         .collect();
     assert_eq!(reads.len(), 2, "one at the hold, one at release");
     for r in &reads {
+        assert_eq!(r.injected, 1, "sent with the credential");
         assert_eq!(r.method, "GET");
         assert_eq!(r.path, "/rooms/api/bookings/42");
         assert_eq!(r.app_id.as_deref(), Some("rooms"));
@@ -844,6 +845,19 @@ async fn a_lookup_outside_the_host_entry_that_serves_the_request_sends_nothing()
     assert!(env.lookups().is_empty(), "{:?}", env.lookups());
     approve(&env.pool, id, env.w.ws).await;
     assert_eq!(t.await.unwrap().status, 200);
+    // The rows say nothing was injected for a lookup that was not sent.
+    env.log.flush().await;
+    let rows = env.rows.0.lock().unwrap().clone();
+    let reads: Vec<_> = rows
+        .iter()
+        .filter(|r| r.tool_id.as_deref() == Some("lookup:booking"))
+        .collect();
+    assert_eq!(reads.len(), 2, "one at the hold, one at release");
+    assert!(
+        reads
+            .iter()
+            .all(|r| r.injected == 0 && r.error_code.as_deref() == Some("lookup_unreadable"))
+    );
 }
 
 /// An answer that carries the connection's secret, in any form, never reaches the card: the

@@ -262,10 +262,17 @@ fn widening(w: &Widening) -> PluginWidening {
             "directory",
             format!("{app} can read directory entries from {server} under {base_dn}"),
         ),
-        Widening::Lookup { app, tool, get, .. } => (
+        Widening::Lookup {
+            app,
+            tool,
+            get,
+            take,
+            ..
+        } => (
             "lookup",
             format!(
-                "{app} reads {get} with the connection, to show what a request to {tool} points at on its approval card"
+                "{app} reads {get} with the connection and shows {} of the answer on the approval card of {tool}",
+                take.join(", ")
             ),
         ),
         Widening::Library { app, host } => (
@@ -465,4 +472,27 @@ pub struct HostClaimDecisionRequest {
     pub winner_package_id: String,
     pub winner_app_id: String,
     pub fingerprint: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (P6-CARD-1 review) The admin approving a lookup sees what it reads and what it shows.
+    #[test]
+    fn a_lookup_widening_names_its_path_and_what_it_shows() {
+        let w = widening(&Widening::Lookup {
+            app: "rooms".into(),
+            tool: "cancel_booking".into(),
+            lookup: "booking".into(),
+            get: "/rooms/api/bookings/{id}".into(),
+            take: vec!["/room/full_name".into(), "/start_dt".into()],
+        });
+        assert_eq!(w.kind, "lookup");
+        assert_eq!(
+            w.detail,
+            "rooms reads /rooms/api/bookings/{id} with the connection and shows /room/full_name, \
+             /start_dt of the answer on the approval card of cancel_booking"
+        );
+    }
 }

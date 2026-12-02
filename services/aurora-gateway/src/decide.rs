@@ -1733,8 +1733,6 @@ impl PolicyHandler {
                         scheme,
                         host: &host,
                         port,
-                        path: &path,
-                        app_path: &app_path,
                         serving: inst.filter(|_| m.instance),
                         instances: &rv.instances,
                         own_server,

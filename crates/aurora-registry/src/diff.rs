@@ -43,6 +43,9 @@ pub enum Widening {
         tool: String,
         lookup: String,
         get: String,
+        /// (review) The pointers of the answer the card shows, in `take` name order: what an
+        /// admin approves the gateway to read and show, not only where.
+        take: Vec<String>,
     },
 }
 
@@ -206,6 +209,7 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                         tool: tool.clone(),
                         lookup: name.clone(),
                         get: l.get.clone(),
+                        take: l.take.values().cloned().collect(),
                     });
                 }
             }

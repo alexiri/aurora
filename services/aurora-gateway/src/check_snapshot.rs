@@ -676,8 +676,7 @@ fn execute(
             scheme,
             port,
             host: &host,
-            full_path: &path,
-            app_path: &app_path,
+            base_path: base.filter(|_| m.instance).unwrap_or(""),
         },
         failures,
     );
@@ -720,9 +719,8 @@ struct LookupSite<'a> {
     scheme: Scheme,
     port: u16,
     host: &'a str,
-    /// The path as normalized, with the instance base path.
-    full_path: &'a str,
-    app_path: &'a str,
+    /// (D-467) The registration's base path, put before the lookup's path ("" without one).
+    base_path: &'a str,
 }
 
 /// (P6-CARD-1) The card's lookups of a case, as the gateway makes them (`decide/card_lookups.rs`):
@@ -795,8 +793,7 @@ fn fixture_lookups(
             results.insert(p.name.clone(), r);
             continue;
         }
-        let prefix = s.full_path.strip_suffix(s.app_path).unwrap_or_default();
-        let mut up_path = format!("{prefix}{path_part}");
+        let mut up_path = format!("{}{path_part}", s.base_path);
         let mut up_query = query;
         // (review) Served by the host entry that serves the case's request, as the gateway
         // requires (`served_alike`): else a request to this path would take another credential.
