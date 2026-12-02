@@ -13,7 +13,7 @@ marker="${1:?usage: $0 <marker-file>}"
 interval="${WATCH_INTERVAL:-60}"
 # Job names of the check jobs in the publishing jobs' needs: (matrix legs add " (n)"). Not `vault`:
 # nothing waits for it, so its failure must not stop the builder.
-checks='^(rust-lint|rust-deny|rust-build|rust-test|e2e-gateway|gated-suites|e2e-hosted|web|guards)( \(.*\))?$'
+checks='^(rust-lint|rust-deny|rust-build|rust-test|e2e-gateway|gated-suites|e2e-hosted|web|web-checks|web-mocked|guards)( \(.*\))?$'
 jobs_url="repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100"
 
 while :; do

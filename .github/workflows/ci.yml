@@ -331,7 +331,14 @@ jobs:
           AURORA_E2E_ALLOW_SKIPPED: "AURORA_E2EH_FULL_IMAGE_TAG is not set"
         run: bash scripts/e2e/hosted.sh
 
-  web:
+  # FIX-325: the web checks are three jobs so no single one runs for an hour (the one job that ran every
+  # mocked spec took 44-67 min on a 4-core runner, and each rerun of a timing-sensitive spec cost that again):
+  #   web-checks  lint, typecheck, vitest, build, API drift, the production-build Playwright project (~6 min)
+  #   web-mocked  the mocked Playwright project in WEB_SHARDS shards, one runner each (~7 min each)
+  #   web         the one name the publishing jobs, the watchdog and branch protection wait for: green only
+  #               when both of the above are green (`needs` + `if: always()`, so a skipped or cancelled
+  #               shard cannot pass for success)
+  web-checks:
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: web } }
     steps:
@@ -347,12 +354,8 @@ jobs:
       - run: pnpm build
       - name: API client drift (openapi.json → schema.d.ts)
         run: pnpm gen:api && git diff --exit-code -- src/lib/api/schema.d.ts
-      # FIX-101 (docs/18: "Playwright flows … every PR"): the mocked project on every push; the real-stack
-      # specs (one shared stack) run nightly. `next dev` on 4100.
       - name: Browser for Playwright
         run: pnpm exec playwright install --with-deps chromium
-      - name: Playwright, mocked project (every spec that installs its own page.route() mocks)
-        run: pnpm exec playwright test --project mocked
       # FIX-098: the production-build project — `next build` + `next start` on port 4110 (never 4000), the
       # only place the real Content-Security-Policy applies (terminal.prod.spec.ts).
       - name: Playwright, production build (AURORA_E2E_PROD=1, port 4110)
@@ -361,11 +364,71 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-failure
+          name: playwright-failure-prod
           path: |
             web/test-results
             web/playwright-report
           if-no-files-found: ignore
+
+  # FIX-101 (docs/18: "Playwright flows … every PR"): the mocked project on every push; the real-stack
+  # specs (one shared stack) run nightly. `next dev` on 4100 (one per shard runner).
+  # Sharding: `--shard=i/N` splits the tests (the project is fullyParallel) into N slices of near-equal size
+  # by position, so every slice mixes the heavy and the light files. Each shard is its own runner with its
+  # own dev server and its own port space. Workers per shard: a hosted runner has 4 vCPUs and the dev server
+  # takes about one, so 3 workers (the local default is 4, tuned for a 16-core desktop); a worker that waits
+  # for CPU is the thing that makes a timing-sensitive spec miss its window.
+  # A failed spec keeps its trace and screenshot (web/playwright.config.ts: retain-on-failure under CI),
+  # uploaded per shard; no retry hides a flake. The 20 slowest specs of the shard go to the job summary.
+  web-mocked:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: web } }
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      WEB_SHARDS: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 10 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - name: Browser for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright, mocked project, shard ${{ matrix.shard }}/${{ env.WEB_SHARDS }} (every spec that installs its own page.route() mocks)
+        env:
+          AURORA_E2E_WORKERS: "3"
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report.json
+        run: >-
+          pnpm exec playwright test --project mocked
+          --shard=${{ matrix.shard }}/${{ env.WEB_SHARDS }}
+          --reporter=list,json
+      - name: The 20 slowest specs of this shard
+        if: always()
+        run: node ../scripts/ci/slowest-specs.mjs playwright-report.json 20 >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-failure-mocked-${{ matrix.shard }}
+          path: |
+            web/test-results
+            web/playwright-report.json
+          if-no-files-found: ignore
+
+  web:
+    needs: [web-checks, web-mocked]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every web job passed
+        env:
+          CHECKS: ${{ needs.web-checks.result }}
+          MOCKED: ${{ needs.web-mocked.result }}
+        run: |
+          echo "web-checks: $CHECKS; web-mocked (all shards): $MOCKED"
+          [ "$CHECKS" = success ] && [ "$MOCKED" = success ]
 
   # No compile here: the schema_matches_spec test now runs inside the rust-test shards.
   # P3-VLT-2 (docs/21 §Phase 3 — HashiCorp Vault): the Vault store, `aurora-api secrets migrate`

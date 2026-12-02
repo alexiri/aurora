@@ -87,7 +87,12 @@ export default defineConfig({
         // One worker, files and tests strictly in order: they share one stack.
         { name: "real-stack", testMatch: REAL_STACK, fullyParallel: false, workers: 1 },
       ],
-  use: { baseURL: external ?? webUrl },
+  // FIX-325: under CI a failed spec keeps its trace and screenshot (uploaded by the job), so a flake can be told
+  // from a regression without a second run. Not `on-first-retry`: retries stay off.
+  use: {
+    baseURL: external ?? webUrl,
+    ...(process.env.CI ? { trace: "retain-on-failure" as const, screenshot: "only-on-failure" as const } : {}),
+  },
   webServer: prodMode
     ? {
         command: `AURORA_NEXT_DIST_DIR=${prodDist} pnpm exec next build && AURORA_NEXT_DIST_DIR=${prodDist} pnpm exec next start -p ${prodPort}`,
