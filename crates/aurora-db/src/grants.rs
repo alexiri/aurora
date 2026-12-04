@@ -111,8 +111,13 @@ pub async fn apply_gateway_grants(pool: &PgPool, role: &str) -> Result<(), Grant
     // `get_approval_status` reads approvals.status; `expire_approval`, `abandon_approval` and
     // `abandon_approvals` filter on id, status and gateway_instance_id; the instance heartbeat and
     // stop statements filter gateway_instances on id.
+    // (P6-CARD-4 review, D-554) Parking and grants (`07 §Park and resume`): `ready_grants`,
+    // `consume_grant`, `parked_answers` and `insert_parked` read the columns below and nothing
+    // else (never `summary`, the request's own line or the decider).
     stmts.push(format!(
-        "GRANT SELECT (id, status, gateway_instance_id) ON {s}.approvals TO {r}"
+        "GRANT SELECT (id, status, gateway_instance_id, workspace_id, agent_id, conversation_id, \
+         parked, fp_salt, fingerprint, card_lookups, deadline, decided_at, created_at, \
+         resume_state, resume_expires_at) ON {s}.approvals TO {r}"
     ));
     stmts.push(format!("GRANT SELECT (id) ON {s}.gateway_instances TO {r}"));
     stmts.push(format!("GRANT INSERT ON {s}.request_log TO {r}"));

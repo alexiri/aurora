@@ -690,7 +690,7 @@ Rules compiled from grants and app blocklists; always live (not drafted).
 
 Indexes: `(agent_id, conversation_id) WHERE resume_state = 'ready'` (grant lookup); `(resume_expires_at) WHERE resume_state = 'ready'` (window expiry); `(agent_id, conversation_id) WHERE parked AND status = 'pending'` (pending-per-agent limit, de-duplication). CHECK `(parked = (fp_salt IS NOT NULL)) AND (parked = (fingerprint IS NOT NULL))`.
 
-The gateway database role's column-level `SELECT (id, status, gateway_instance_id)` on `approvals` gains `agent_id, conversation_id, parked, fp_salt, fingerprint, resume_state, resume_expires_at, method, host, path, rule_logical_id` and `UPDATE` stays as granted (it consumes with `resume_state`, `consumed_at`); it never writes `fingerprint`/`fp_salt` of a row it did not insert. Pending approval stays a closed `status` vocabulary: the resume lifecycle is `resume_state`, not a new status. `resume_state` moves to `revoked` by the API only (C-826). Migration `20261201000220_approval_park.sql` (P4-011B-1).
+The gateway database role's column-level `SELECT (id, status, gateway_instance_id)` on `approvals` gains exactly what the park and grant statements read (granted by P6-CARD-4's review, D-554; before it the role was refused with 42501): `workspace_id, agent_id, conversation_id, parked, fp_salt, fingerprint, card_lookups, deadline, decided_at, created_at, resume_state, resume_expires_at` (never `summary`, `method`, `host`, `path`, `rule_logical_id` or the decider: the fingerprint is compared in the gateway, not in SQL) and `UPDATE` stays as granted (it consumes with `resume_state`, `consumed_at`); it never writes `fingerprint`/`fp_salt` of a row it did not insert. Pending approval stays a closed `status` vocabulary: the resume lifecycle is `resume_state`, not a new status. `resume_state` moves to `revoked` by the API only (C-826). Migration `20261201000220_approval_park.sql` (P4-011B-1).
 
 ### `approval_watchers`
 (phase 2, RFE-011a) A live `approvals/stream` or `approvals/pending` connection; a *live delivery surface* (`07 §Approvals`).
@@ -2100,13 +2100,19 @@ view `gateway_users`)), `agents`, `gateway_credentials`, `secrets`,
 `policy_generations`, `policy_rules`, `registry_snapshots`, `plugin_packages`
 (status only via view), `host_claim_decisions`, `org_app_availability`;
 `INSERT, UPDATE` on `approvals`, `gateway_instances`, plus the column-level
-`SELECT (id, status, gateway_instance_id)` on `approvals` and `SELECT (id)` on
+`SELECT (id, status, gateway_instance_id, workspace_id, agent_id, conversation_id, parked,
+fp_salt, fingerprint, card_lookups, deadline, decided_at, created_at, resume_state,
+resume_expires_at)` on `approvals` and `SELECT (id)` on
 `gateway_instances` (an `UPDATE … WHERE` needs `SELECT` on the columns it filters on, and
-the gateway reads the hold's `status`; FIX-016); `INSERT` on
+the gateway reads the hold's `status`; FIX-016; the park, its de-duplication and deny
+cooldown, the grant lookup and its consume read the rest, D-554; never `summary`); `INSERT` on
 `request_log`; `UPDATE (credentials_ref, credentials_version,
 credentials_expires_at, status, status_reason, reauth_required_at,
-last_used_at, updated_at, credential_keys)` on `app_connections` (`updated_at` is set by credential
-rotation and `reauth_required`, FIX-016; `credential_keys` by every reseal, RFE-022); `UPDATE (last_used_at, origin)` on `secrets`; `UPDATE (last_used_at)` on
+last_used_at, updated_at, credential_keys, last_check_at, last_check_result, last_ok_at,
+last_error_at, last_error)` on `app_connections` (`updated_at` is set by credential
+rotation and `reauth_required`, FIX-016; `credential_keys` by every reseal, RFE-022; the health
+columns by real use, P5-UX-14, P5-POLISH-3); `UPDATE (last_used_at, origin, last_check_at,
+last_check_result, last_ok_at, last_error_at, last_error)` on `secrets`; `UPDATE (last_used_at)` on
 `gateway_credentials`; (phase 4, P4-CNT) `SELECT, INSERT, UPDATE` on `rate_limit_windows` (never `DELETE`, nothing on `rate_limit_buckets`); nothing on `api_keys` (no gateway query reads it; FIX-106 — `migrate` revokes the grant earlier releases made);
 `EXECUTE` on `pg_advisory_lock` family; `LISTEN` is implicit.
 

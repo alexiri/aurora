@@ -16,6 +16,169 @@ async fn code(conn: &mut PgConnection, sql: &str) -> Option<String> {
     }
 }
 
+/// (P6-CARD-4 review, D-554) The park and grant statements of `repo::gateway`, run as the role
+/// exactly as the gateway runs them: the grant lookup, the consume, the "already parked" check
+/// and the park itself, the deny cooldown and the live hold, on real rows. The card, the request
+/// line and the decider stay unread.
+#[tokio::test]
+async fn the_role_parks_and_consumes_grants_and_reads_no_card() {
+    use aurora_db::repo::gateway as repo;
+    use uuid::Uuid;
+    let (_db, pool) = TestDb::with_pool().await;
+    let role = format!("aurora_test_gw_{}", Uuid::now_v7().simple());
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE ROLE \"{role}\" LOGIN PASSWORD 'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    apply_gateway_grants(&pool, &role).await.unwrap();
+    let opts = (*pool.connect_options())
+        .clone()
+        .username(&role)
+        .password("pw");
+    let gw = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(opts.clone())
+        .await
+        .unwrap();
+    let (agent, conv, ws) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+
+    assert!(
+        repo::ready_grants(&gw, agent, conv)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!repo::consume_grant(&gw, Uuid::now_v7()).await.unwrap());
+    assert!(
+        repo::parked_answers(&gw, ws, agent, conv, 60.0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let row = repo::NewApproval {
+        id: Uuid::now_v7(),
+        org_id: Uuid::now_v7(),
+        workspace_id: ws,
+        agent_id: agent,
+        conversation_id: Some(conv),
+        turn_id: None,
+        gateway_instance_id: Uuid::now_v7(),
+        method: "PUT".into(),
+        host: "gitlab.example".into(),
+        path: "/api/v4/suggestions/1/apply".into(),
+        connection_id: None,
+        app_id: Some("gitlab".into()),
+        tool_id: Some("apply_suggestion".into()),
+        rule_logical_id: None,
+        rule_name: None,
+        summary: serde_json::json!({"title": "t", "fields": []}),
+        batch_id: None,
+        batch_label: None,
+        batch_total: None,
+        context_label: None,
+        timeout_secs: 60.0,
+    };
+    let limits = repo::ParkLimits {
+        max_pending_per_agent: 10,
+        per_agent_hour: 10,
+        deny_cooldown_secs: 60.0,
+    };
+    let park = || {
+        repo::insert_parked(
+            &gw,
+            &row,
+            b"salt",
+            b"fingerprint",
+            limits,
+            &|s, f| s == b"salt" && f == b"fingerprint",
+            Some(b"digest".as_slice()),
+        )
+    };
+    assert!(matches!(park().await.unwrap(), repo::ParkOutcome::Parked { id, .. } if id == row.id));
+    // The repeat is answered by the waiting row, before and inside the park.
+    let waiting = repo::parked_answers(&gw, ws, agent, conv, 60.0)
+        .await
+        .unwrap();
+    assert_eq!(
+        (waiting.len(), waiting[0].id, waiting[0].denied),
+        (1, row.id, false)
+    );
+    assert!(matches!(
+        park().await.unwrap(),
+        repo::ParkOutcome::Existing { id, .. } if id == row.id
+    ));
+    // Approved by the API (not the role): the grant is found once and consumed once.
+    sqlx::query(
+        "UPDATE approvals SET status = 'approved', decided_at = now(), resume_state = 'ready', \
+         resume_expires_at = now() + interval '1 hour' WHERE id = $1",
+    )
+    .bind(row.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let grants = repo::ready_grants(&gw, agent, conv).await.unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(
+        grants[0].card_lookups.as_deref(),
+        Some(b"digest".as_slice())
+    );
+    assert!(repo::consume_grant(&gw, row.id).await.unwrap());
+    assert!(!repo::consume_grant(&gw, row.id).await.unwrap());
+    // Denied a moment ago: the cooldown answers.
+    let denied = repo::NewApproval {
+        id: Uuid::now_v7(),
+        ..row.clone()
+    };
+    repo::insert_parked(&gw, &denied, b"salt2", b"fp2", limits, &|_, _| false, None)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE approvals SET status = 'denied', decided_at = now() WHERE id = $1")
+        .bind(denied.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let answers = repo::parked_answers(&gw, ws, agent, conv, 60.0)
+        .await
+        .unwrap();
+    assert!(answers.iter().any(|a| a.id == denied.id && a.denied));
+    // The live hold, as before.
+    let held = repo::NewApproval {
+        id: Uuid::now_v7(),
+        ..row.clone()
+    };
+    repo::insert_approval(&gw, &held).await.unwrap();
+    assert_eq!(
+        repo::get_approval_status(&gw, held.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("pending")
+    );
+    gw.close().await;
+
+    let mut c = PgConnection::connect_with(&opts).await.unwrap();
+    for sql in [
+        "SELECT summary FROM approvals WHERE false",
+        "SELECT method, host, path FROM approvals WHERE false",
+        "SELECT rule_logical_id FROM approvals WHERE false",
+        "SELECT decided_by_user_id FROM approvals WHERE false",
+        "SELECT * FROM approvals WHERE false",
+    ] {
+        assert_eq!(code(&mut c, sql).await.as_deref(), Some("42501"), "{sql}");
+    }
+    c.close().await.ok();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP OWNED BY \"{role}\"")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP ROLE \"{role}\"")))
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn missing_role_message_names_both_ways_out() {
     let (_db, pool) = TestDb::with_pool().await;
