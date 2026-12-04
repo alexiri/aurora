@@ -855,7 +855,8 @@ approvals:
   be read"). Every `take` must be shown by a field and every field's `lookup`/`take` must exist
   (`lookup_unknown`, `lookup_take_unknown`, `lookup_take_unused`).
 - **An entry with `summarize: hook`** cannot declare lookups (`lookup_with_hook`): the hook's card
-  replaces the template's. A card with lookups declares at most 30 fields.
+  replaces the template's. A card with lookups declares at most 28 fields (P6-CARD-3 review: room for
+  all five Warning rows a card may put first, so the card's cap of 33 never drops a row unsaid).
 - **What the gateway reads is also a read tool.** At run time the read must be a `GET` that one of the
   app's **read** tools serves for this connection (its scopes cover it, `tool_scope_missing`'s rule,
   and its `refuse_query` and `body_check` accept it), so a lookup never reads what the same connection
@@ -929,12 +930,15 @@ approvals:
   query parameters the `get` does not set, and a size of 1 to 100. A `take` of a `find` lookup goes
   through the same steps as `each` up to its last `*`, and has at least one.
 - **Rows.** The fields of a `find` lookup stand together where the first is declared and repeat for each
-  value looked for, labelled `<label> (<value>)`; a card with lookups has at most 30 rows, such a field
+  value looked for, labelled `<label> (<value>)`; a card with lookups has at most 28 rows, such a field
   counting four. Fixtures assert them by those labels.
 - **`quoted`** values stand between quotes with line breaks, tabs, quotes and backslashes escaped, each
   space of a run written `·`, invisible characters written `\u{…}` with `HAS HIDDEN CHARACTERS.` in
   front; a text that does not fit says first `CUT, read all of it in the app (<n> lines, <m>
-  characters).`. An empty one is `"" (empty)`. Other values keep the ordinary card rules.
+  characters).`. An empty one is `"" (empty)`. Other values keep the ordinary card rules. (P6-CARD-3
+  review) A card with a quoted value that is cut or has hidden characters puts a Warning row first
+  ("Some text below is cut short … Read it in full in the app before you approve."), so a chat card's
+  row limit cannot drop the notice.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
   refuses a snapshot with `hints`, `find`, `quoted` or `large_answer` (unknown field).

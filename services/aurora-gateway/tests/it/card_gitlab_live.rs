@@ -699,7 +699,9 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     assert!(shown.contains("HAS HIDDEN CHARACTERS."), "{shown}");
     assert!(!shown.contains('\u{202e}') && !shown.contains('\u{200b}'));
     assert!(shown.chars().count() <= 200);
-    assert_eq!(card_h.iter().filter(|(l, _)| l == "Warning").count(), 0);
+    // (review) Said first too, where a chat card's row limit cannot drop it.
+    assert_eq!(card_h.iter().filter(|(l, _)| l == "Warning").count(), 1);
+    assert_eq!(card_h[0].0, "Warning", "{card_h:?}");
     approve(&gw.pool, hid, gw.w.ws).await;
     let r = t.await.unwrap();
     assert_eq!(r.0, 200, "{}", r.1);

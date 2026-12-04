@@ -1327,12 +1327,14 @@ fn lookup_rules(
         }
         return;
     }
-    // Room for the Warning rows a card puts first (the lookups', the body's, the address's).
-    if rows > SUMMARY_FIELDS_MAX as usize - 3 {
+    // Room for every Warning row a card may put first, so the card's row cap never drops a
+    // row unsaid: (P6-CARD-3 review) the address's, the form's, the body's, the lookups' and
+    // the one for quoted text not shown whole.
+    if rows > SUMMARY_FIELDS_MAX as usize - 5 {
         cx.v(
             "summary_too_many_fields",
             &format!("{p}/fields"),
-            "a card with lookups has at most 30 rows (a field of a `find` lookup counts four times)",
+            "a card with lookups has at most 28 rows (a field of a `find` lookup counts four times)",
         );
     }
     if a.lookups.len() > CARD_LOOKUPS_MAX {

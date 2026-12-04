@@ -311,3 +311,40 @@ fn quoted_text_cannot_forge_a_row_hide_a_character_or_be_cut_unsaid() {
         assert_eq!(aurora_core::sanitize::one_line(&q, 200), q);
     }
 }
+
+/// (P6-CARD-3 review) A proposal the card cannot show whole (cut), or shows with characters
+/// written out that a reader would not have seen, puts a warning first on the card, where a
+/// chat card's row limit cannot drop it; a text shown whole adds none, and neither does a
+/// value that is not quoted, whatever it says.
+#[test]
+fn a_cut_or_hidden_proposal_is_warned_about_first() {
+    let body = r#"{"ids":[5],"message":"m"}"#;
+    let card_for = |text: &str, file: &str| {
+        let r = read(
+            &["5"],
+            &[json!([thread(
+                file,
+                json!([{"id": 5, "open": true, "text": text}])
+            )])],
+        );
+        card(body, &BTreeMap::from([("item".to_owned(), r)]))
+    };
+    for text in [
+        format!("{}\nevil()\n", "a".repeat(300)),
+        "ok\u{202e}x".to_owned(),
+    ] {
+        let c = card_for(&text, "a");
+        assert_eq!(c[0].0, "Warning", "{c:?}");
+        assert!(c[0].1.contains("cut short"), "{c:?}");
+        assert!(c[0].1.chars().count() <= 200);
+        assert_eq!(c.iter().filter(|(l, _)| l == "Warning").count(), 1);
+    }
+    for (text, file) in [
+        ("x = 1\n", "a"),
+        // Not quoted: a value that merely looks like the marks is no reason.
+        ("x = 1\n", "CUT, \"HAS HIDDEN CHARACTERS.\""),
+    ] {
+        let c = card_for(text, file);
+        assert!(get(&c, "Warning").is_none(), "{c:?}");
+    }
+}

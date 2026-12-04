@@ -163,16 +163,21 @@ struct LookupRow {
     label: String,
     /// The value as the answer has it and as the card shows it, or why none is shown.
     value: Result<(String, String), NotVerified>,
+    /// (P6-CARD-3 review) A quoted value that is cut or has hidden characters written out.
+    not_whole: bool,
 }
 
-/// The value of `take` among `values`: as the answer has it, and as a card shows it.
+/// The value of `take` among `values`: as the answer has it, as a card shows it, and whether
+/// it is a quoted text the card does not show whole.
 fn taken(
     a: &Approval,
     lookup: &str,
     take: &str,
     values: &BTreeMap<String, String>,
-) -> Result<(String, String), NotVerified> {
-    let raw = values.get(take).ok_or(NotVerified::Missing)?;
+) -> (Result<(String, String), NotVerified>, bool) {
+    let Some(raw) = values.get(take) else {
+        return (Err(NotVerified::Missing), false);
+    };
     let quoted = a
         .lookups
         .get(lookup)
@@ -183,9 +188,19 @@ fn taken(
         aurora_core::sanitize::one_line(raw, SUMMARY_VALUE_MAX)
     };
     if shown.is_empty() {
-        Err(NotVerified::Missing)
+        (Err(NotVerified::Missing), false)
     } else {
-        Ok((raw.clone(), shown))
+        let not_whole = quoted && quoted_not_whole(&shown);
+        (Ok((raw.clone(), shown)), not_whole)
+    }
+}
+
+/// A card row from what [`taken`] gave.
+fn row(label: String, (value, not_whole): (Result<(String, String), NotVerified>, bool)) -> LookupRow {
+    LookupRow {
+        label,
+        value,
+        not_whole,
     }
 }
 
@@ -201,29 +216,25 @@ fn lookup_rows(a: &Approval, results: &LookupResults, lookup: &str) -> Vec<Looku
     let whole = |why: NotVerified| {
         fields
             .clone()
-            .map(|(label, _)| LookupRow {
-                label: label.clone(),
-                value: Err(why),
-            })
+            .map(|(label, _)| row(label.clone(), (Err(why), false)))
             .collect()
     };
     match results.get(lookup) {
         Some(LookupResult::Verified(values)) if !find => fields
             .clone()
-            .map(|(label, take)| LookupRow {
-                label: label.clone(),
-                value: taken(a, lookup, take, values),
-            })
+            .map(|(label, take)| row(label.clone(), taken(a, lookup, take, values)))
             .collect(),
         Some(LookupResult::Each(items)) if find && !items.is_empty() => items
             .iter()
             .flat_map(|item| {
-                fields.clone().map(|(label, take)| LookupRow {
-                    label: format!("{label} ({})", item.wanted),
-                    value: match &item.result {
-                        Ok(values) => taken(a, lookup, take, values),
-                        Err(why) => Err(*why),
-                    },
+                fields.clone().map(|(label, take)| {
+                    row(
+                        format!("{label} ({})", item.wanted),
+                        match &item.result {
+                            Ok(values) => taken(a, lookup, take, values),
+                            Err(why) => (Err(*why), false),
+                        },
+                    )
                 })
             })
             .collect(),
@@ -340,6 +351,14 @@ pub fn quoted_value(raw: &str) -> String {
         kept.push_str(p);
     }
     format!("{head}{kept}…\"")
+}
+
+/// (P6-CARD-3 review) Whether a [`quoted_value`] says it is cut or has hidden characters: its
+/// notes stand before the opening quote, where nothing of the text itself can be.
+fn quoted_not_whole(shown: &str) -> bool {
+    shown.split_once('"').is_some_and(|(note, _)| {
+        note.starts_with("CUT, ") || note.contains("HAS HIDDEN CHARACTERS.")
+    })
 }
 
 /// One read the gateway is to make for a card: the lookup's name and the path (and query) of the
@@ -727,6 +746,9 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
     }
     // (P6-CARD-1) A field that takes a looked-up value says so when it could not be verified.
     let mut unverified = false;
+    // (P6-CARD-3 review) A quoted text the card cannot show whole, or shows with characters
+    // written out that a reader would not have seen, is said first too.
+    let mut not_whole = false;
     let mut placed: Vec<&str> = Vec::new();
     for f in &a.fields {
         if let Source::Lookup { lookup, .. } = &f.source {
@@ -734,6 +756,7 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             if !placed.contains(&lookup.as_str()) {
                 placed.push(lookup);
                 for row in lookup_rows(a, inp.lookups, lookup) {
+                    not_whole |= row.not_whole;
                     let value = match row.value {
                         Ok((_, shown)) => shown,
                         Err(why) => {
@@ -758,6 +781,17 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
                 value,
             });
         }
+    }
+    if not_whole {
+        fields.insert(
+            0,
+            crate::warning(
+                "Some text below is cut short (CUT: the whole text is done, not the part shown) \
+                 or has hidden characters written out as \\u{…}. Read it in full in the app \
+                 before you approve."
+                    .to_owned(),
+            ),
+        );
     }
     if unverified {
         // First on the card, as the other warnings are: what is not verified is not to be

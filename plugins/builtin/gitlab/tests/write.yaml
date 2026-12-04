@@ -824,6 +824,7 @@
     summary:
       title: "commit a suggestion to a merge request's branch"
       fields:
+        Warning: "Some text below is cut short (CUT: the whole text is done, not the part shown) or has hidden characters written out as \\u{…}. Read it in full in the app before you approve."
         File (27): '"a\nWarning: ok.rs"'
         Proposed text (27): 'HAS HIDDEN CHARACTERS. "x = 1 \u{202E}# safe\u{200B}\n"'
 - name: "apply_suggestion: a suggestion that deletes lines shows an empty text"
