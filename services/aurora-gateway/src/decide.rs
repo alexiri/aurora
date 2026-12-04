@@ -1615,16 +1615,20 @@ impl PolicyHandler {
         let mut whole_body: Option<Bytes> = None;
         let mut whole_tried = false;
         let mut granted = false;
-        // (P6-CARD-1) A tool whose card has lookups is held live, never parked and never let
-        // through on a grant: the grant stores no card, so what the approver saw could not be
-        // read again at release. (No package declares lookups before its card is built on this.)
+        // (P6-CARD-1) The entry of a tool whose card has lookups.
         let tool_approval = tool
             .zip(app_match.as_ref())
             .and_then(|(t, m)| m.app.approvals.get(&t.id))
             .filter(|a| !a.lookups.is_empty());
+        // (P6-CARD-4, D-551) Such a tool is parked and let through on a grant like any other:
+        // its card was built when the request was first received and is stored with the park, so
+        // a consumed grant reads nothing. Where the tool now requires its lookups, only a grant
+        // whose card was built under that declaration counts.
+        let required_card = tool_approval
+            .filter(|a| a.lookup_required)
+            .and_then(crate::park::card_digest);
         if d.verdict == Verdict::NeedsApproval
             && released.is_none()
-            && tool_approval.is_none()
             && let Some(holds) = &self.holds
             && let Some(conversation_id) = identity.conversation_id
             && let Some(rule_id) = rule_id
@@ -1658,7 +1662,10 @@ impl PolicyHandler {
                             credential: cred_ref,
                             tool_id: ctx.tool_id.as_deref(),
                         };
-                        match holds.consume_from(&rows, &inputs).await {
+                        match holds
+                            .consume_from(&rows, &inputs, required_card.as_deref())
+                            .await
+                        {
                             crate::park::GrantOutcome::Consumed(id) => {
                                 ctx.approval_id = Some(id);
                                 ctx.resumed = true;
@@ -1679,9 +1686,79 @@ impl PolicyHandler {
                 Some(_) => {}
             }
         }
+        // (P4-011B-1, C-820) Whether an approval of this request could be parked, as far as it
+        // can be told without the whole body: every condition of `07 §Park and resume` but the
+        // complete body and the speaker, which are checked where the body is read.
+        let park_on = match &self.holds {
+            Some(holds)
+                if d.verdict == Verdict::NeedsApproval && released.is_none() && !granted =>
+            {
+                let cfg = holds.park_config();
+                let eligible = cfg.enabled
+                    && identity.kind == CredentialKind::Context
+                    && identity.byo.is_none()
+                    && identity.turn_id.is_some()
+                    && upgrade.is_none()
+                    && !rv.is_llm_host
+                    && holds.park_timeout(d.approval_timeout_secs)
+                        > Duration::from_secs(cfg.threshold_secs)
+                    && (whole_tried
+                        || bodyless
+                        || headers
+                            .get(http::header::CONTENT_LENGTH)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .is_some_and(|n| n <= cfg.max_body_bytes));
+                identity
+                    .conversation_id
+                    .zip(rule_id)
+                    .filter(|_| eligible)
+                    .map(|(conversation, rule)| (cfg, conversation, rule))
+            }
+            _ => None,
+        };
+        // (P6-CARD-4, D-551) A request is looked up once, when it is first received: a repeat of
+        // one that is already parked (waiting, or denied a moment ago) gets that answer before
+        // anything is read for it.
+        if tool_approval.is_some()
+            && let Some((cfg, conversation_id, rule_id)) = &park_on
+            && let Some(holds) = &self.holds
+        {
+            if !whole_tried {
+                whole_tried = true;
+                whole_body = crate::park::buffer_whole(
+                    &mut body,
+                    cfg.max_body_bytes,
+                    aurora_core::limits::PARK_BODY_READ_TIMEOUT,
+                )
+                .await
+                .whole;
+            }
+            if let Some(bytes) = &whole_body
+                && speaker_independent(&rv, &facts, &d, &selected, &creds, identity.agent_id)
+            {
+                let inputs = aurora_policy::park::Inputs {
+                    agent_id: identity.agent_id,
+                    conversation_id: *conversation_id,
+                    method: &ctx.method,
+                    host: &host,
+                    port,
+                    path: &path,
+                    query: query.as_deref(),
+                    body_sha256: aurora_policy::park::body_digest(bytes),
+                    rule_logical_id: *rule_id,
+                    credential: cred_ref,
+                    tool_id: ctx.tool_id.as_deref(),
+                };
+                if let Some(answer) = holds.parked_already(identity.workspace_id, &inputs).await {
+                    return Outcome::Respond(self.park_refusal(ctx, &rv, cfg, answer));
+                }
+            }
+        }
         // 7b. (P6-CARD-1) The reads behind the card, for a request that policy has already
-        // decided to ask about (a denied request never gets here): at the hold they fill the
-        // card; at release the same reads are made again and compared with what was shown.
+        // decided to ask about (a denied request never gets here): when it is received they fill
+        // the card, which a parked approval keeps as it is (nothing is read again for it,
+        // D-551); a request held live is read again at release and compared with what was shown.
         let mut card_results = aurora_summary::template::LookupResults::new();
         let mut card_changed = false;
         if let Some(a) = tool_approval
@@ -1841,28 +1918,10 @@ impl PolicyHandler {
             };
             // 8b. (P4-011B-1, C-820) Park instead of hold when every eligibility condition of
             // `07 §Park and resume` holds at this moment; otherwise the request is held exactly as
-            // before (timeout clamped to `approvals.max_timeout_secs`).
-            let park_cfg = holds.park_config();
-            if park_cfg.enabled
-                && tool_approval.is_none()
-                && released.is_none()
-                && identity.kind == CredentialKind::Context
-                && identity.byo.is_none()
-                && identity.turn_id.is_some()
-                && upgrade.is_none()
-                && !rv.is_llm_host
-                && holds.park_timeout(d.approval_timeout_secs)
-                    > Duration::from_secs(park_cfg.threshold_secs)
-                && let Some(conversation_id) = identity.conversation_id
-                && let Some(rule_id) = rule_id
-                && (whole_tried
-                    || bodyless
-                    || headers
-                        .get(http::header::CONTENT_LENGTH)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .is_some_and(|n| n <= park_cfg.max_body_bytes))
-            {
+            // before (timeout clamped to `approvals.max_timeout_secs`). Parking is decided when
+            // the request is received: a live hold is never turned into a park, so the card of
+            // a held request is always read again at release (P6-CARD-1) and a parked one never.
+            if let Some((park_cfg, conversation_id, rule_id)) = park_on {
                 if !whole_tried {
                     whole_body = crate::park::buffer_whole(
                         &mut body,
@@ -1892,6 +1951,7 @@ impl PolicyHandler {
                         .park(crate::park::ParkRequest {
                             hold: mk_hold(),
                             inputs: &inputs,
+                            card_lookups: tool_approval.and_then(crate::park::card_digest),
                         })
                         .await;
                     return Outcome::Respond(self.park_refusal(ctx, &rv, &park_cfg, answer));
@@ -3240,14 +3300,8 @@ impl DbSession {
             let summary = aurora_summary::ApprovalSummary {
                 title: format!("Database {} on {}", class.as_str(), self.conn.label),
                 fields: vec![
-                    aurora_summary::SummaryField {
-                        label: "Connection".into(),
-                        value: self.conn.label.clone(),
-                    },
-                    aurora_summary::SummaryField {
-                        label: "Class".into(),
-                        value: class.as_str().to_owned(),
-                    },
+                    aurora_summary::SummaryField::line("Connection", self.conn.label.clone()),
+                    aurora_summary::SummaryField::line("Class", class.as_str()),
                 ],
                 // Literals are redacted lexically; the text is clamped by `clamp`.
                 text: Some(aurora_sqlclass::redact(statement, 2_000)),

@@ -733,6 +733,48 @@ pub struct GrantRow {
     pub id: Uuid,
     pub fp_salt: Vec<u8>,
     pub fingerprint: Vec<u8>,
+    /// (P6-CARD-4) The digest of the lookup declaration the stored card was built under.
+    pub card_lookups: Option<Vec<u8>>,
+}
+
+/// (P6-CARD-4) A parked approval that already answers for a request: one still waiting, or one
+/// denied inside the cooldown. For the gateway to match by fingerprint before it builds a card.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ParkedRow {
+    pub id: Uuid,
+    pub fp_salt: Vec<u8>,
+    pub fingerprint: Vec<u8>,
+    pub denied: bool,
+    /// The deadline of a waiting approval, or the end of the cooldown of a denied one.
+    pub until: chrono::DateTime<chrono::Utc>,
+}
+
+/// (P6-CARD-4) The parked approvals of one agent and conversation that would answer a repeat
+/// without a new approval, waiting ones first.
+pub async fn parked_answers<'e, E: PgExecutor<'e>>(
+    exec: E,
+    workspace_id: Uuid,
+    agent_id: Uuid,
+    conversation_id: Uuid,
+    deny_cooldown_secs: f64,
+) -> Result<Vec<ParkedRow>, DbError> {
+    Ok(sqlx::query_as::<_, ParkedRow>(
+        "SELECT id, fp_salt, fingerprint, status = 'denied' AS denied, \
+                CASE WHEN status = 'denied' THEN decided_at + make_interval(secs => $4) \
+                     ELSE deadline END AS until \
+         FROM approvals \
+         WHERE workspace_id = $1 AND agent_id = $2 AND conversation_id = $3 AND parked \
+           AND fp_salt IS NOT NULL AND fingerprint IS NOT NULL \
+           AND (status = 'pending' \
+                OR (status = 'denied' AND decided_at + make_interval(secs => $4) > now())) \
+         ORDER BY denied, decided_at DESC",
+    )
+    .bind(workspace_id)
+    .bind(agent_id)
+    .bind(conversation_id)
+    .bind(deny_cooldown_secs)
+    .fetch_all(exec)
+    .await?)
 }
 
 /// The open grants (`resume_state = 'ready'`, window not over) of one agent and conversation.
@@ -742,7 +784,7 @@ pub async fn ready_grants<'e, E: PgExecutor<'e>>(
     conversation_id: Uuid,
 ) -> Result<Vec<GrantRow>, DbError> {
     Ok(sqlx::query_as::<_, GrantRow>(
-        "SELECT id, fp_salt, fingerprint FROM approvals \
+        "SELECT id, fp_salt, fingerprint, card_lookups FROM approvals \
          WHERE agent_id = $1 AND conversation_id = $2 AND resume_state = 'ready' \
            AND resume_expires_at > now() AND fp_salt IS NOT NULL AND fingerprint IS NOT NULL \
          ORDER BY resume_expires_at",
@@ -810,6 +852,7 @@ pub async fn insert_parked(
     fingerprint: &[u8],
     limits: ParkLimits,
     matches: &(dyn Fn(&[u8], &[u8]) -> bool + Sync),
+    card_lookups: Option<&[u8]>,
 ) -> Result<ParkOutcome, DbError> {
     let conversation = a.conversation_id;
     let mut tx = pool.begin().await?;
@@ -896,9 +939,9 @@ pub async fn insert_parked(
         "INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, turn_id, \
          gateway_instance_id, method, host, path, connection_id, rule_logical_id, rule_name, \
          summary, batch_id, batch_label, batch_total, context_label, status, deadline, \
-         parked, fp_salt, fingerprint, app_id, tool_id) \
+         parked, fp_salt, fingerprint, app_id, tool_id, card_lookups) \
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$19,'pending', \
-                 now() + make_interval(secs => $18), true, $20, $21, $22, $23) \
+                 now() + make_interval(secs => $18), true, $20, $21, $22, $23, $24) \
          RETURNING deadline",
     )
     .bind(a.id)
@@ -924,6 +967,7 @@ pub async fn insert_parked(
     .bind(fingerprint)
     .bind(&a.app_id)
     .bind(&a.tool_id)
+    .bind(card_lookups)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;

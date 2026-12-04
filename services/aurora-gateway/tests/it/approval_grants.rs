@@ -281,6 +281,7 @@ async fn a_database_outage_parks_and_consumes_nothing() {
     );
     let answer = holds
         .park(aurora_gateway::park::ParkRequest {
+            card_lookups: None,
             hold: aurora_gateway::hold::HoldRequest {
                 identity: &aurora_gateway::auth::RequestIdentity {
                     credential_id: Uuid::nil(),

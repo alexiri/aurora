@@ -107,6 +107,27 @@ pub enum ParkAnswer {
 pub struct ParkRequest<'a> {
     pub hold: HoldRequest<'a>,
     pub inputs: &'a Inputs<'a>,
+    /// (P6-CARD-4) [`card_digest`] of the tool's approval entry when its card has lookups.
+    pub card_lookups: Option<Vec<u8>>,
+}
+
+/// (P6-CARD-4, D-551) A digest of what an entry's card reads from the app: the lookup
+/// declarations, the card fields that show them and whether they are required. Stored with a
+/// parked approval, whose card is not read again; `None` for a card without lookups.
+#[must_use]
+pub fn card_digest(a: &aurora_registry::manifest::Approval) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    if a.lookups.is_empty() {
+        return None;
+    }
+    let shown: Vec<_> = a
+        .fields
+        .iter()
+        .filter(|f| matches!(f.source, aurora_registry::manifest::Source::Lookup { .. }))
+        .collect();
+    // A declaration that cannot be written down matches no stored digest: asked again.
+    let bytes = serde_json::to_vec(&(&a.lookups, a.lookup_required, shown)).unwrap_or_default();
+    Some(Sha256::digest(&bytes).to_vec())
 }
 
 impl Holds {
@@ -157,12 +178,19 @@ impl Holds {
     }
 
     /// Consumes the grant of `rows` (from [`Holds::open_grants`]) whose fingerprint matches
-    /// `inputs`, with one compare-and-set.
-    pub async fn consume_from(&self, rows: &[GrantRow], inputs: &Inputs<'_>) -> GrantOutcome {
-        let Some(row) = rows
-            .iter()
-            .find(|r| park::matches(&r.fingerprint, &r.fp_salt, inputs))
-        else {
+    /// `inputs`, with one compare-and-set. `required` (P6-CARD-4) is the [`card_digest`] of a
+    /// tool that now says `lookup_required`: only an approval given on a card built under that
+    /// declaration (every value verified, else nothing was parked) lets the request through.
+    pub async fn consume_from(
+        &self,
+        rows: &[GrantRow],
+        inputs: &Inputs<'_>,
+        required: Option<&[u8]>,
+    ) -> GrantOutcome {
+        let Some(row) = rows.iter().find(|r| {
+            required.is_none_or(|d| r.card_lookups.as_deref() == Some(d))
+                && park::matches(&r.fingerprint, &r.fp_salt, inputs)
+        }) else {
             metrics::counter!("aurora_gateway_approval_grants_total", "result" => "no_match")
                 .increment(1);
             return GrantOutcome::None;
@@ -185,6 +213,48 @@ impl Holds {
                 GrantOutcome::StoreUnavailable
             }
         }
+    }
+
+    /// (P6-CARD-4) The answer a repeat of this request already has: it is waiting, or it was
+    /// denied inside the cooldown. Asked before a card with lookups is built, so a request is
+    /// looked up once, when it is first received. `None`: not parked yet (or the store cannot
+    /// say; [`Holds::park`] decides again under its lock).
+    pub async fn parked_already(
+        &self,
+        workspace_id: Uuid,
+        inputs: &Inputs<'_>,
+    ) -> Option<ParkAnswer> {
+        if self.db_down() {
+            return None;
+        }
+        let cooldown = self.park.load().deny_cooldown_secs as f64;
+        let rows = repo::parked_answers(
+            &self.pool,
+            workspace_id,
+            inputs.agent_id,
+            inputs.conversation_id,
+            cooldown,
+        )
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, "parked lookup failed");
+            self.report(e);
+        })
+        .ok()?;
+        let row = rows
+            .iter()
+            .find(|r| park::matches(&r.fingerprint, &r.fp_salt, inputs))?;
+        Some(if row.denied {
+            ParkAnswer::Cooldown {
+                id: row.id,
+                until: row.until,
+            }
+        } else {
+            ParkAnswer::Existing {
+                id: row.id,
+                expires_at: row.until,
+            }
+        })
     }
 
     /// Parks the request (C-820): de-duplication, the deny cooldown and the per-agent caps are
@@ -212,7 +282,8 @@ impl Holds {
         let Some(row) = self.approval_row(id, &r.hold, timeout) else {
             return ParkAnswer::StoreUnavailable;
         };
-        match repo::insert_parked(&self.pool, &row, &salt, &fp, limits, &matches).await {
+        let digest = r.card_lookups.as_deref();
+        match repo::insert_parked(&self.pool, &row, &salt, &fp, limits, &matches, digest).await {
             Ok(ParkOutcome::Parked {
                 id: pid,
                 expires_at,

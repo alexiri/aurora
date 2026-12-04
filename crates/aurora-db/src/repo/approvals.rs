@@ -483,6 +483,23 @@ pub async fn decide(
     get(&mut *tx, id).await
 }
 
+/// (P6-CARD-4) The stored summaries of the pending approvals of one agent's batch: a batch
+/// allowed from a chat card is allowed only when each of them could be read there.
+pub async fn pending_batch_summaries<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent_id: Uuid,
+    batch_id: &str,
+) -> Result<Vec<serde_json::Value>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT summary FROM approvals WHERE agent_id = $1 AND batch_id = $2 \
+         AND status = 'pending'",
+    )
+    .bind(agent_id)
+    .bind(batch_id)
+    .fetch_all(exec)
+    .await?)
+}
+
 /// The conversations of the pending approvals of one agent's batch: what a batch decision locks
 /// before it writes the rows.
 pub async fn pending_batch_conversations(
