@@ -353,8 +353,34 @@ async fn a_listener_on_a_non_loopback_address_is_not_reached() {
     if local.ip().is_loopback() {
         return;
     }
-    let l = TcpListener::bind((local.ip(), 0)).await.unwrap();
-    let port = l.local_addr().unwrap().port();
+    // The engine dials loopback on the same port. Another test may be listening there at the same
+    // moment (CI ran into it), which would answer the open: hold both loopback addresses of the
+    // port with a bound socket that never listens, so a dial there is always refused.
+    let mut held = None;
+    for _ in 0..20 {
+        let l = TcpListener::bind((local.ip(), 0)).await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let v4 = tokio::net::TcpSocket::new_v4().and_then(|s| {
+            s.bind((std::net::Ipv4Addr::LOCALHOST, port).into())
+                .map(|()| s)
+        });
+        let v6 = tokio::net::TcpSocket::new_v6().and_then(|s| {
+            s.bind((std::net::Ipv6Addr::LOCALHOST, port).into())
+                .map(|()| s)
+        });
+        // A host without IPv6 can't bind ::1, and nothing can listen there either.
+        let v6_ok = v6.is_ok()
+            || v6
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrNotAvailable);
+        if let (Ok(v4), true) = (v4, v6_ok) {
+            held = Some((l, port, v4, v6.ok()));
+            break;
+        }
+    }
+    let Some((l, port, _v4, _v6)) = held else {
+        panic!("no port free on both this host's address and loopback");
+    };
     let mut r = rig();
     r.share(&[port]).await;
     r.open(1, port);
