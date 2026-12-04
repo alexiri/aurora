@@ -26,6 +26,29 @@ fn aurora_source_url() -> Option<String> {
     public_url(url)
 }
 
+/// The commit this build was made from (`AURORA_BUILD_COMMIT` at compile time), when the build
+/// says it. The workspace's crate version is no release of Aurora and is never printed.
+fn build_commit() -> Option<&'static str> {
+    option_env!("AURORA_BUILD_COMMIT").filter(|c| !c.is_empty())
+}
+
+/// The `maintained by:` text of what Aurora itself maintains: a built-in package (`directory`
+/// and, when the instance has it, its installed `version`), else the build's `commit`.
+fn aurora_maintains(
+    aurora: String,
+    package: Option<(&str, Option<&str>)>,
+    commit: Option<&str>,
+) -> String {
+    match (package, commit) {
+        (Some((dir, version)), _) => {
+            let version = version.map_or_else(String::new, |v| format!(", version {v}"));
+            format!("{aurora}, directory plugins/builtin/{dir}{version}")
+        }
+        (None, Some(c)) => format!("{aurora}, commit {c}"),
+        (None, None) => aurora,
+    }
+}
+
 /// `what, <address>`, or `what` alone when there is no address to show.
 fn at(what: String, address: Option<String>) -> String {
     match address {
@@ -175,6 +198,8 @@ struct Target<'a> {
     target: &'a str,
     maintainer: &'a str,
     fact: Option<&'a TargetFact>,
+    /// What the instance has installed now.
+    snap: Option<&'a Snapshot>,
 }
 
 /// Who maintains it, and where its source is.
@@ -188,7 +213,6 @@ async fn maintained_by(
         .fact
         .and_then(|f| f.package_id.clone())
         .or_else(|| app.map(|a| a.package_id.clone()));
-    let release = env!("CARGO_PKG_VERSION");
     let (kind, rest) = t.maintainer.split_once(':').unwrap_or((t.maintainer, ""));
     let named = |what: &str| match &package {
         Some(p) => format!("{what} {p}"),
@@ -236,12 +260,14 @@ async fn maintained_by(
         _ => {
             let builtin = matches!(t.kind, "app" | "app_operation" | "app_skill");
             let aurora = at("Aurora".to_owned(), aurora_source_url());
-            match package.filter(|_| builtin) {
-                Some(p) => {
-                    format!("{aurora}, directory plugins/builtin/{p}, release {release}")
-                }
-                None => format!("{aurora}, release {release}"),
-            }
+            let package = package.as_deref().filter(|_| builtin).map(|p| {
+                let version = t
+                    .snap
+                    .and_then(|s| s.packages.iter().find(|e| e.package_id == p))
+                    .map(|e| e.version.as_str());
+                (p, version)
+            });
+            aurora_maintains(aurora, package, build_commit())
         }
     })
 }
@@ -297,6 +323,7 @@ async fn affected(
                     target,
                     maintainer,
                     fact,
+                    snap: snap.as_ref(),
                 },
             )
             .await?,
@@ -395,7 +422,26 @@ pub async fn load(state: &AppState, viewer: Viewer, id: Uuid) -> Result<Input, A
 
 #[cfg(test)]
 mod tests {
-    use super::{names, repository_of};
+    use super::{aurora_maintains, names, repository_of};
+
+    #[test]
+    fn aurora_names_a_packages_version_or_the_builds_commit_never_a_release() {
+        let aurora = || "Aurora".to_owned();
+        let dir = "Aurora, directory plugins/builtin/gitlab";
+        assert_eq!(
+            aurora_maintains(aurora(), Some(("gitlab", Some("1.8.0"))), Some("abc1234")),
+            format!("{dir}, version 1.8.0")
+        );
+        assert_eq!(
+            aurora_maintains(aurora(), Some(("gitlab", None)), Some("abc1234")),
+            dir
+        );
+        assert_eq!(
+            aurora_maintains(aurora(), None, Some("abc1234")),
+            "Aurora, commit abc1234"
+        );
+        assert_eq!(aurora_maintains(aurora(), None, None), "Aurora");
+    }
 
     #[test]
     fn the_repository_comes_from_the_manifests_address() {

@@ -9,7 +9,7 @@ fixed in: the next version
 
 == Affected ==
 target: sandbox
-maintained by: Aurora, {REPO}, release {RELEASE}
+maintained by: Aurora, {REPO}{COMMIT}
 versions reported: {RELEASE} (1 report)
 
 == Occurrences ==

@@ -14,7 +14,7 @@ maintained by: publisher acme, package fr
 versions reported: 1.2.3 (1 report)
 
 target: sandbox
-maintained by: Aurora, {REPO}, release {RELEASE}
+maintained by: Aurora, {REPO}{COMMIT}
 versions reported: {RELEASE} (2 reports)
 
 == Occurrences ==
