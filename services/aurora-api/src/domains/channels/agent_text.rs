@@ -34,8 +34,8 @@ pub fn pinged_line(handle: &str, server: &str, reasons: &[String]) -> Option<Str
         [init @ .., last] => format!("{} and {last}", init.join(", ")),
     };
     Some(format!(
-        "`@{}` on {}: people {did}. Your answer to such a message is posted there as a comment \
-         for you. Don't also post it yourself.",
+        "`@{}` on {}: people {did}. Everything you write while answering such a message is posted \
+         there as a comment for you, word for word. Don't also post it yourself.",
         field(handle.trim_start_matches('@'), 80),
         field(&host, 120)
     ))
@@ -60,8 +60,9 @@ mod tests {
         assert_eq!(
             pinged_line("nightmanager", "https://code.example.org", &all).unwrap(),
             "`@nightmanager` on code.example.org: people mention you, assign you issues and \
-             ask you to review merge requests. Your answer to such a message is posted there as \
-             a comment for you. Don't also post it yourself."
+             ask you to review merge requests. Everything you write while answering such a \
+             message is posted there as a comment for you, word for word. Don't also post it \
+             yourself."
         );
         assert_eq!(
             pinged_line(
@@ -71,8 +72,8 @@ mod tests {
             )
             .unwrap(),
             "`@nightmanager` on its.example.org: people mention you in comments and assign you \
-             issues. Your answer to such a message is posted there as a comment for you. Don't \
-             also post it yourself."
+             issues. Everything you write while answering such a message is posted there as a \
+             comment for you, word for word. Don't also post it yourself."
         );
         assert_eq!(pinged_line("x", "https://a.test", &[]), None);
     }
