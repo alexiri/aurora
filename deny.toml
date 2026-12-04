@@ -5,6 +5,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# FIX-327: report `unmaintained` advisories for every crate in the graph, transitive ones too. cargo-deny 0.22.0
+# changed the default to direct workspace dependencies only, which silently narrowed this check in CI and made
+# the unsafe-libyaml ignore below look stale there.
+unmaintained = "all"
 ignore = [
   # rsa (via openidconnect): Marvin timing attack affects private-key decryption/signing;
   # Aurora only verifies ID-token signatures with provider public keys.

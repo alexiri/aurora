@@ -6,6 +6,7 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+unmaintained = "all" # transitive crates too (FIX-327; cargo-deny 0.22 narrowed the default)
 ignore = []
 
 [licenses]
