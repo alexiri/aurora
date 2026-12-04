@@ -8,7 +8,7 @@
 //! [`location::lines`]; a follow-up steered into a running turn gets its own ([`followup_block`]).
 
 use super::turn_person::{self, Scope, TurnPerson};
-use crate::domains::channels::location;
+use crate::domains::channels::{location, mirror};
 use aurora_core::limits::TURN_TEXT_MAX;
 use aurora_core::sanitize;
 use aurora_db::DbError;
@@ -81,7 +81,7 @@ async fn link_of(
         return Ok(Some(l));
     }
     // (FIX-192) A schedule run's answer also goes to its origin conversation's thread.
-    crate::domains::channels::mirror::schedule_origin_link(conn, turn).await
+    mirror::schedule_origin_link(conn, turn).await
 }
 
 /// The turn's platform for the handle: the link's integration when the agent is present there,
@@ -245,6 +245,8 @@ pub async fn build(
     }
     let person = turn_person::of_turn(conn, turn, Scope::from(agent)).await?;
     let link = link_of(conn, turn).await?;
+    // (D-557) Where the mirror will post what this turn writes, if anywhere.
+    let posted = mirror::destination(conn, turn).await?.map(|d| d.link);
     let conversation_group = conversations::get(&mut *conn, turn.conversation_id)
         .await?
         .is_some_and(|c| c.kind == "group");
@@ -297,7 +299,9 @@ pub async fn build(
                 None => format!("{platform}."),
             }
         }
-        "schedule" => schedule_sentence(conn, turn, agent, person.as_ref(), link.as_ref()).await?,
+        "schedule" => {
+            schedule_sentence(conn, turn, agent, person.as_ref(), posted.as_ref()).await?
+        }
         "webhook" => {
             let name = match webhook_ref(turn) {
                 Some(id) => webhooks::get(&mut *conn, id)
@@ -319,11 +323,18 @@ pub async fn build(
             .to_owned(),
     };
     lines.push(format!("Arrived through: {through}"));
-    if kind == "thread" {
-        lines.push(format!(
-            "Everything you write in this turn is posted there as your reply, {ONLY_THE_REPLY} \
-             {FULL_LINKS}"
-        ));
+    // (D-557) A schedule's sentence says it itself; every other turn that is posted gets a line.
+    if let Some(l) = &posted
+        && kind != "schedule"
+    {
+        lines.push(if kind == "thread" {
+            format!(
+                "Everything you write in this turn is posted there as your reply, {ONLY_THE_REPLY} \
+                 {FULL_LINKS}"
+            )
+        } else {
+            posted_to(conn, l, "turn").await?
+        });
     }
     // (C-1235) Where on the platform the message was written; else (an older connector)
     // (P6-PINGS, C-1181) the item a tag came from.
@@ -429,14 +440,35 @@ async fn working_for(
     Ok(s)
 }
 
+/// (D-557) That everything a turn no message there started (`what`: `turn` or `run`) writes is
+/// posted to `link`.
+async fn posted_to(
+    conn: &mut PgConnection,
+    link: &ThreadLinkRow,
+    what: &str,
+) -> Result<String, DbError> {
+    let platform = platform_name(conn, link.integration_id)
+        .await?
+        .unwrap_or_else(|| "the chat platform".to_owned());
+    let space = if link.kind == "direct" {
+        "direct message".to_owned()
+    } else {
+        space_label(conn, link, None).await?
+    };
+    Ok(format!(
+        "Everything you write in this {what} is posted to {platform} {space}, {ONLY_THE_REPLY} \
+         {FULL_LINKS}"
+    ))
+}
+
 /// The schedule door's sentence: whose schedule, that nobody reads the run, and where what it
-/// writes goes (exactly where the doorless-turn mirror posts it).
+/// writes goes (`posted`: where the mirror posts it).
 async fn schedule_sentence(
     conn: &mut PgConnection,
     turn: &TurnRow,
     agent: &AgentRow,
     person: Option<&TurnPerson>,
-    link: Option<&ThreadLinkRow>,
+    posted: Option<&ThreadLinkRow>,
 ) -> Result<String, DbError> {
     let sched = match turn_person::schedule_ref(turn) {
         Some(id) => schedules::get(&mut *conn, id)
@@ -477,9 +509,16 @@ async fn schedule_sentence(
     match person {
         Some(p) if in_origin => {
             s.push_str(&format!(
-                ". {} set this one-time schedule in this conversation and reads it; your answer is shown here.",
+                ". {} set this one-time schedule in this conversation and reads it",
                 v(&p.display_name, VALUE_MAX)
             ));
+            match posted {
+                Some(l) => {
+                    s.push_str(". ");
+                    s.push_str(&posted_to(conn, l, "run").await?);
+                }
+                None => s.push_str("; your answer is shown here."),
+            }
             return Ok(s);
         }
         Some(p) => s.push_str(&format!(
@@ -488,21 +527,12 @@ async fn schedule_sentence(
         )),
         None => s.push_str(". Nobody reads this conversation."),
     }
-    let Some(l) = link else {
-        s.push_str(" Your final answer is shown only in the dashboard.");
-        return Ok(s);
-    };
-    let platform = platform_name(conn, l.integration_id)
-        .await?
-        .unwrap_or_else(|| "the chat platform".to_owned());
-    let space = if l.kind == "direct" {
-        "direct message".to_owned()
-    } else {
-        space_label(conn, l, None).await?
-    };
-    s.push_str(&format!(
-        " Everything you write in this run is posted to {platform} {space}, {ONLY_THE_REPLY} \
-         {FULL_LINKS}"
-    ));
+    match posted {
+        Some(l) => {
+            s.push(' ');
+            s.push_str(&posted_to(conn, l, "run").await?);
+        }
+        None => s.push_str(" Your final answer is shown only in the dashboard."),
+    }
     Ok(s)
 }

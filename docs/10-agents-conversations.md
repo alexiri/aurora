@@ -367,23 +367,28 @@ request, a pipeline, an issue in another tracker) as a full URL or a [text](URL)
   account linked)`.
 - **Arrived through**, one sentence per door: `web` the Aurora dashboard; `api` the Aurora API;
   `thread` the platform and either "direct message with <name>" or "<space label> (a group: other
-  people read your answers)", followed (FIX-335, D-557) by one more line: "Everything you write in
-  this turn is posted there as your reply, word for word. Write only the reply: no notes about your
-  work, no preamble, no closing summary. Short references such as !91, #12 or a commit hash are links
-  only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an
-  issue in another tracker) as a full URL or a [text](URL) link."; `schedule` its name and creator,
-  that nobody reads the run, that `to: "me"` reaches the creator, and where the output goes:
-  (FIX-335, D-557) "Everything you write in this run is posted to <Platform> <direct message|space
-  label>, word for word. Write only the reply: …" with the same two further sentences, exactly when
-  the doorless-turn mirror posts it (the run conversation has a thread link, `13 §5.2`), else "Your
-  final answer is shown only in the dashboard"; (phase 5, P5-SCHED-ONCE, C-1093) for a
-  one-time schedule also "a one-time schedule due at <local time> (<zone>); it will not run again",
-  "; running late: <agent> was paused at the time" when it fired more than 5 minutes after
-  `run_at`, and, for a run in its creator's own chat, "<creator> set this one-time schedule in this
-  conversation and reads it; your answer is shown here" instead of "nobody reads" and the
-  destination; `webhook` its name, that the payload is
-  untrusted external data and that no person is behind it; `watch`, `peer`, `system` one plain
-  sentence with no person.
+  people read your answers)"; `schedule` its name and creator, that nobody reads the run, that `to:
+  "me"` reaches the creator, and where the output goes (below), else "Your final answer is shown only
+  in the dashboard"; (phase 5, P5-SCHED-ONCE, C-1093) for a one-time schedule also "a one-time
+  schedule due at <local time> (<zone>); it will not run again", "; running late: <agent> was paused
+  at the time" when it fired more than 5 minutes after `run_at`, and, for a run in its creator's own
+  chat, "<creator> set this one-time schedule in this conversation and reads it" instead of "nobody
+  reads", ending "; your answer is shown here" when that chat is only in the dashboard; `webhook` its
+  name, that the payload is untrusted external data and that no person is behind it; `watch`, `peer`,
+  `system` one plain sentence with no person.
+- **What is posted** (FIX-335, D-557). A turn is told that its output is posted exactly when the
+  mirror will post it: the API decides both with one condition (`13 §5.2`: not a `web` or `api`
+  turn, a thread link for it, an active integration), whatever kind of door the turn has. It is
+  decided at dispatch; a space closed to the agent can still hold the post back (`13 §5.15`), and a
+  schedule run that does not finish `done` posts nothing into its origin thread. The sentences:
+  - a `thread` turn, one line after *Arrived through*: "Everything you write in this turn is posted
+    there as your reply, word for word. Write only the reply: no notes about your work, no preamble,
+    no closing summary. Short references such as !91, #12 or a commit hash are links only inside the
+    system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another
+    tracker) as a full URL or a [text](URL) link."
+  - a `watch`, `webhook`, `peer` or `system` turn, the same line, beginning "Everything you write in
+    this turn is posted to <Platform> <direct message|space label>, word for word.";
+  - a `schedule` turn, the same at the end of its *Arrived through* sentence, with "this run".
 - The values above are server data only (account, schedule, link, binding), one line each, `<`/`>`
   removed, clamped (60 characters, e-mail 100): that part stays around 600 characters and no value
   can close it or add a line. A group space is named by its active binding, else (FIX-322) by what

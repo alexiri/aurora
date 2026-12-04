@@ -56,7 +56,7 @@ pub async fn on_turn_finished(conn: &mut PgConnection, t: &TurnRow) -> Result<()
         return Ok(());
     }
     let door = t.door.get("kind").and_then(Value::as_str).unwrap_or("");
-    if matches!(door, "web" | "api") {
+    if !is_mirrored_door(door) {
         return Ok(());
     }
     let mut sp = conn.begin().await.map_err(aurora_db::DbError::from)?;
@@ -79,6 +79,49 @@ pub async fn on_turn_finished(conn: &mut PgConnection, t: &TurnRow) -> Result<()
     Ok(())
 }
 
+/// Dashboard and API turns are never mirrored; every other kind of door may be.
+fn is_mirrored_door(door: &str) -> bool {
+    !matches!(door, "web" | "api")
+}
+
+/// Where a turn's text is posted on a platform.
+pub(crate) struct Destination {
+    pub(crate) link: thread_links::ThreadLinkRow,
+    integration: integrations::IntegrationRow,
+    sender: Sender,
+}
+
+/// (D-557) Whether what turn `t` writes is posted on a platform, and where: the one condition
+/// the mirror posts by and the turn context tells the agent by, so no kind of turn can be
+/// posted without being told. A space closed to the agent can still hold the post back (13
+/// §5.15), and a schedule run that does not finish `done` posts nothing into its origin thread.
+pub(crate) async fn destination(
+    conn: &mut PgConnection,
+    t: &TurnRow,
+) -> Result<Option<Destination>, aurora_db::DbError> {
+    let door = t.door.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !is_mirrored_door(door) {
+        return Ok(None);
+    }
+    let Some(link) = link_of(conn, t, door != "thread").await? else {
+        return Ok(None);
+    };
+    let Some(integration) = integrations::get(&mut *conn, link.integration_id).await? else {
+        return Ok(None);
+    };
+    if integration.status != "active" {
+        return Ok(None);
+    }
+    let Ok(sender) = serde_json::from_value::<Sender>(link.sender.clone()) else {
+        return Ok(None);
+    };
+    Ok(Some(Destination {
+        link,
+        integration,
+        sender,
+    }))
+}
+
 async fn mirror(
     conn: &mut PgConnection,
     external_url: &str,
@@ -86,24 +129,19 @@ async fn mirror(
     door: &str,
 ) -> Result<(), ApiError> {
     let proactive = door != "thread";
-    let link = link_of(conn, t, proactive).await?;
-    let Some(link) = link else {
+    let Some(Destination {
+        link,
+        integration: integ,
+        sender,
+    }) = destination(conn, t).await?
+    else {
         return Ok(());
     };
-    let Some(integ) = integrations::get(&mut *conn, link.integration_id).await? else {
-        return Ok(());
-    };
-    if integ.status != "active" {
-        return Ok(());
-    }
     let manifest = connectors::get(&mut *conn, &integ.connector_id)
         .await?
         .and_then(|c| crate::domains::connectors::effective_manifest(&c));
     // Everything the mirror posts is the agent's turn speaking.
     let ctx = Ctx::new(integ, manifest).speaking_for(t.agent_id);
-    let Ok(sender) = serde_json::from_value::<Sender>(link.sender.clone()) else {
-        return Ok(());
-    };
     let Some(agent) = agents::get(&mut *conn, t.agent_id).await? else {
         return Ok(());
     };
@@ -437,7 +475,7 @@ pub async fn on_turn_started(conn: &mut PgConnection, t: &TurnRow) -> Result<(),
         return Ok(());
     }
     let door = t.door.get("kind").and_then(Value::as_str).unwrap_or("");
-    if matches!(door, "web" | "api") {
+    if !is_mirrored_door(door) {
         return Ok(());
     }
     let mut sp = conn.begin().await.map_err(aurora_db::DbError::from)?;
@@ -467,14 +505,14 @@ pub async fn link_of(
     conn: &mut PgConnection,
     t: &TurnRow,
     proactive: bool,
-) -> Result<Option<thread_links::ThreadLinkRow>, ApiError> {
+) -> Result<Option<thread_links::ThreadLinkRow>, aurora_db::DbError> {
     if proactive {
         if let Some(l) =
             thread_links::latest_for_conversation(&mut *conn, t.conversation_id).await?
         {
             return Ok(Some(l));
         }
-        return Ok(schedule_origin_link(conn, t).await?);
+        return schedule_origin_link(conn, t).await;
     }
     match t
         .door
