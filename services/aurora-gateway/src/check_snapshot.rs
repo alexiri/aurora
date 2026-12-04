@@ -933,7 +933,7 @@ fn fixture_lookups(
                     for n in 1..=aurora_core::limits::CARD_LOOKUP_PAGES_MAX {
                         pages_read = n;
                         let page = if a.pages.is_empty() {
-                            Some(a).filter(|_| n == 1)
+                            (n == 1).then_some(a)
                         } else {
                             a.pages.get(n as usize - 1)
                         };

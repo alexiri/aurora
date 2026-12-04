@@ -1,6 +1,7 @@
 //! (P6-CARD-3) Context hints and `find` lookups: what a request lets the gateway ask, how a paged
 //! list is read, what the card shows for each value the request names, and how quoted text
 //! looks, hostile text included.
+#![allow(clippy::unwrap_used, clippy::panic)]
 use aurora_registry::manifest::Approval;
 use aurora_summary::template::{
     FindRead, Found, Hints, Input, LookupResult, LookupResults, NotVerified, PlannedLookup,

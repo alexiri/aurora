@@ -204,13 +204,12 @@ fn a_find_field_counts_for_each_value_it_may_look_for() {
 #[test]
 fn a_new_or_changed_hint_pattern_or_find_widens_and_words_do_not() {
     let old = Manifest::parse(GOOD, "0.1.0").unwrap();
-    for (from, to) in [(
+    let words = with(
         "description: \"the box\"",
         "description: \"the box it is in\"",
-    )] {
-        let new = Manifest::parse(&with(from, to), "0.1.0").unwrap();
-        assert!(widens(&old, &new).is_empty(), "{from}");
-    }
+    );
+    let new = Manifest::parse(&words, "0.1.0").unwrap();
+    assert!(widens(&old, &new).is_empty());
     for (from, to) in [
         (
             "box: { pattern: \"^[0-9]{1,6}$\"",

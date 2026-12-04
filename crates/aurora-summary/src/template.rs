@@ -632,11 +632,13 @@ fn one_scalar(node: &Node, pointer: &str) -> Result<Option<serde_json::Value>, N
     }
 }
 
-/// The elements `each` names in one page, each with the indexes its `*` steps took, and how
-/// many entries the page's own list (the one at the first `*`) has. `None` when that is no
-/// list, or a name on the way has two readings.
-fn elements_of<'n>(doc: &'n Node, each: &str) -> Option<(usize, Vec<(&'n Node, Vec<usize>)>)> {
-    let mut at: Vec<(&Node, Vec<usize>)> = vec![(doc, Vec::new())];
+/// An element a `find` searches, with the indexes the `*` steps of `each` took to reach it.
+type Element<'n> = (&'n Node, Vec<usize>);
+
+/// The elements `each` names in one page, and how many entries the page's own list (the one at
+/// the first `*`) has. `None` when that is no list, or a name on the way has two readings.
+fn elements_of<'n>(doc: &'n Node, each: &str) -> Option<(usize, Vec<Element<'n>>)> {
+    let mut at: Vec<Element<'n>> = vec![(doc, Vec::new())];
     let mut listed = None;
     for step in each.split('/').skip(1) {
         let mut next = Vec::new();

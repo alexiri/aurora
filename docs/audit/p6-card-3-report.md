@@ -131,4 +131,21 @@ allowing policy applies without a hint. `live_ce` (FIX-324's) passed on the same
 
 ## 7. Checks
 
-See the table below, filled at the end of the lane.
+Tests through `scripts/dev/test.sh p6-card-3`, builds through `scripts/dev/heavy.sh p6-card-3`.
+
+| Check | Result |
+|---|---|
+| `rust --crates aurora-core,aurora-registry,aurora-summary` (final tree) | 112, 301, 50 passed |
+| `rust -p aurora-gateway card_ hygiene hold approval_ params_matching check_snapshot` (final tree) | 103 passed |
+| `rust -p aurora-gateway pipeline proxy open_lane webhook ldap link_lane byo` | 186 passed |
+| `rust -p aurora-supervisor agent_cli` | 64 passed |
+| `rust -p aurora-api channels_cards`, then the new test alone | 43 of 44 passed; the new one failed on its own sample values (a card escapes the `-`), values changed, 1 passed |
+| `card_gitlab_live` (ignored) on CE 19.5.9 | 1 passed (96 s), before the three clippy-only edits |
+| `-p aurora-connector-gitlab --test live_ce` (ignored) on the same server | 1 passed (143 s) |
+| `scripts/plugins/check-builtin.sh` (all packages, final tree) | all 16 ok |
+| `cargo clippy` on core, registry, summary, gateway, api, supervisor, `--all-targets -D warnings` | ok |
+| `cargo fmt --all --check`, `scripts/guards/run-all.sh`, `extract-schema.py --check` | ok |
+| Not run | the whole `aurora-gateway`, `aurora-api` and `aurora-supervisor` crates, the workspace, web tests (no web change), `scripts/e2e/*`, perf, GitHub CI |
+
+Commits: `a15ecb52` (format, engine, gateway, package), `9fffc97a` (tests, chat card notice), `6143f8d0` (live
+check, docs), `fb2e95e5` (chat card test, report, tracking), and the closing commit (clippy, this table).
