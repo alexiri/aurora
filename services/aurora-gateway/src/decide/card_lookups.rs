@@ -171,6 +171,22 @@ pub(crate) fn refusal(a: &Approval, results: &LookupResults) -> String {
     }
 }
 
+/// (FIX-331, D-555) The sentence of a request whose card cannot show a value in full.
+pub(crate) fn unshown_refusal(why: &aurora_summary::template::Unshown) -> String {
+    use aurora_summary::template::Unshown;
+    match why {
+        Unshown::TooLong(label) => format!(
+            "This request was not sent and nobody was asked to approve it: \"{label}\" is too long to show in full on an approval card (all long texts of one card together at most {} lines and {} KiB). Shorten it, or ask for less at once, then send it again.",
+            aurora_core::limits::CARD_BLOCK_LINES_MAX,
+            aurora_core::limits::CARD_BLOCK_BYTES_MAX / 1024,
+        ),
+        Unshown::Unread(label) => format!(
+            "This request was not sent and nobody was asked to approve it: \"{label}\" cannot be read for certain from the request, so an approval card could not show it. Send one JSON body with `Content-Type: application/json`, each name once, no longer than {} KiB.",
+            aurora_core::limits::APPROVAL_BODY_PEEK / 1024,
+        ),
+    }
+}
+
 /// The reason a result is logged under when a read was answered but does not back the card.
 fn shortfall(r: &LookupResult) -> Option<NotVerified> {
     match r {

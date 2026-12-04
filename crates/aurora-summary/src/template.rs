@@ -764,10 +764,38 @@ pub fn wants_hook(a: &Approval) -> bool {
 /// there is no template for the tool.
 #[must_use]
 pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
+    build(a, inp).0
+}
+
+/// (FIX-331, D-555) Why a value the entry declares `whole` cannot be shown on the card, so
+/// that nobody may be asked about the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unshown {
+    /// It does not fit the room a card has for blocks; the field's label.
+    TooLong(String),
+    /// (`lookup_required` entries) The request cannot be read where it is: too long a body,
+    /// or one with two readings; the field's label.
+    Unread(String),
+}
+
+/// (FIX-331) Whether the card [`summarize`] builds leaves a `whole` value of the entry
+/// unshown.
+#[must_use]
+pub fn unshown(a: &Approval, inp: &Input<'_>) -> Option<Unshown> {
+    if !a.fields.iter().any(|f| f.whole) {
+        return None;
+    }
+    build(a, inp).1
+}
+
+/// The card, and the first `whole` value it cannot show.
+fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     let mut fields: Vec<SummaryField> = Vec::new();
+    let mut unshown: Option<Unshown> = None;
     // The approver answers what the card says and the receiver gets the bytes: when anything
     // a field reads has two readings, no value from the body is shown and the card says why.
     let doubt = body_doubt(a, inp);
+    let unreadable = unreadable_body(a, inp).is_some();
     // (SEC-186) A name given twice in the address or a form is read first by some receivers
     // and last by others (Rack), or folded from another spelling: none of those values shown.
     let (query_doubt, form_doubt) = params_in_doubt(a, inp);
@@ -830,6 +858,23 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             }
             continue;
         }
+        // (FIX-331) Where the entry's request must be understood, a value it declares
+        // `whole` that cannot be read at all is not one that can be left off.
+        if f.whole && a.lookup_required {
+            let blind = match &f.source {
+                Source::Body { steps } => {
+                    inp.truncated
+                        || unreadable
+                        || doubt.is_some()
+                        || (form_doubt && form_first(steps))
+                }
+                Source::Query { .. } => query_doubt,
+                _ => false,
+            };
+            if blind {
+                unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
+            }
+        }
         if source_hidden(&f.source, doubt.is_some(), form_doubt, query_doubt) {
             continue;
         }
@@ -837,13 +882,17 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             // (P6-CARD-4) What a request proposes to write is shown whole, as a looked-up text
             // is.
             let long = block::has_lines(&value) || value.chars().count() > SUMMARY_VALUE_MAX;
-            fields.push(if proposes(&f.source) && long {
+            // (FIX-331, D-555) So is a value the entry declares `whole`.
+            fields.push(if (f.whole || proposes(&f.source)) && long {
                 let text = block::block_text(&value);
                 if room.take(&text.text) {
                     hidden |= text.hidden;
                     block_field(f.label.clone(), text, None)
                 } else {
                     too_long = true;
+                    if f.whole {
+                        unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
+                    }
                     SummaryField::line(f.label.clone(), TOO_LONG)
                 }
             } else {
@@ -883,7 +932,7 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
         .link
         .as_ref()
         .and_then(|t| render_link(t.parts(), inp, &fields));
-    ApprovalSummary {
+    let summary = ApprovalSummary {
         title: a.title.clone(),
         fields,
         text: None,
@@ -891,7 +940,8 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
         group: None,
         source: SummarySource::Template,
     }
-    .clamp()
+    .clamp();
+    (summary, unshown)
 }
 
 /// (P6-CARD-4) A row that shows a text whole over several lines.
@@ -2465,5 +2515,61 @@ mod tests {
         assert!(!s.title.contains('\n'));
         assert!(s.fields[0].value.chars().count() <= 200);
         assert!(!s.fields[0].label.contains('\u{202e}'));
+    }
+
+    /// (FIX-331, D-555) A `whole` value is a line when it fits one, a block when it has line
+    /// breaks or is longer, never cut; one that cannot be shown is reported, a body that cannot
+    /// be read only where the entry requires its card.
+    #[test]
+    fn a_whole_value_is_shown_whole_or_reported() {
+        let entry = |required: bool| -> Approval {
+            serde_json::from_value(json!({"title":"T","lookup_required":required,"fields":[
+                {"label":"Message","source":"body","steps":[{"json":"/m"}],"whole":true}]}))
+            .unwrap()
+        };
+        let look = |required: bool, body: &[u8], truncated: bool| {
+            let a = entry(required);
+            let hdr = |_: &str| None;
+            let inp = Input {
+                host: "api.example.com",
+                base_path: None,
+                path: "/x",
+                query: None,
+                header: &hdr,
+                body_prefix: body,
+                truncated,
+                declared_hosts: &[],
+                web_hosts: &[],
+                injected_headers: &[],
+                raw_path: "/x",
+                lookups: no_lookups(),
+                hints: no_hints(),
+            };
+            (summarize(&a, &inp), unshown(&a, &inp))
+        };
+        let body = |m: &str| json!({ "m": m }).to_string().into_bytes();
+        let (s, why) = look(true, &body("short"), false);
+        assert!(s.fields[0].block.is_none() && why.is_none(), "{s:?}");
+        for m in ["one\n\n  two", &"w".repeat(900)] {
+            let (s, why) = look(true, &body(m), false);
+            assert_eq!(s.fields[0].value, m);
+            assert!(s.fields[0].block.is_some() && why.is_none(), "{s:?}");
+        }
+        for required in [true, false] {
+            let (s, why) = look(required, &body(&"x\n".repeat(201)), false);
+            assert_eq!(val(&s, "Message").as_deref(), Some("not verified: too large"));
+            assert_eq!(why, Some(Unshown::TooLong("Message".into())));
+            for (b, truncated) in [
+                (body("cut off"), true),
+                (br#"{"m":"a","m":"b"}"#.to_vec(), false),
+                (b"not json".to_vec(), false),
+            ] {
+                let (s, why) = look(required, &b, truncated);
+                assert!(val(&s, "Message").is_none(), "{s:?}");
+                assert_eq!(why, required.then(|| Unshown::Unread("Message".into())));
+            }
+        }
+        // No message at all: nothing to show.
+        assert_eq!(look(true, b"{}", false).1, None);
     }
 }

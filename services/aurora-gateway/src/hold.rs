@@ -299,6 +299,51 @@ fn first_part_only(content_type: &str, body: &[u8], truncated: bool) -> Option<V
     })
 }
 
+/// What the template of app `m` reads of the held request `r`.
+fn with_input<T>(
+    l: &Loaded,
+    m: &AppMatch<'_>,
+    r: &SummaryRequest<'_>,
+    f: impl FnOnce(&template::Input<'_>) -> T,
+) -> T {
+    let declared: Vec<&str> = l
+        .snapshot
+        .hosts
+        .iter()
+        .filter(|h| h.app_id == m.app.app_id)
+        .map(|h| h.host.as_str())
+        .collect();
+    let injected = template::injected_header_names(&m.entry.inject);
+    f(&template::Input {
+        host: r.host,
+        base_path: r.base_path,
+        path: r.path,
+        query: r.query,
+        header: r.header,
+        body_prefix: r.body_prefix,
+        truncated: r.truncated,
+        declared_hosts: &declared,
+        web_hosts: &m.app.about.web_hosts,
+        injected_headers: &injected,
+        raw_path: r.raw_path,
+        lookups: r.lookups,
+        hints: r.hints,
+    })
+}
+
+/// (FIX-331, D-555) Why the request may not be asked about at all: its card cannot show a
+/// value the tool's entry declares `whole`.
+pub fn card_unshown(
+    l: Option<&Loaded>,
+    app: Option<&AppMatch<'_>>,
+    tool_id: Option<&str>,
+    r: &SummaryRequest<'_>,
+) -> Option<template::Unshown> {
+    let (l, m) = (l?, app?);
+    let a = tool_id.and_then(|t| m.app.approvals.get(t))?;
+    with_input(l, m, r, |inp| template::unshown(a, inp))
+}
+
 /// The one approval-summary entry point (live holds and `check-snapshot`): the tool's
 /// template when the app declares one, else the generic redacting summary.
 /// Hook seam (HOOK-004): when `template::wants_hook(approval)`, call the hook first and
@@ -312,32 +357,7 @@ pub fn build_summary(
     if let (Some(l), Some(m)) = (l, app)
         && let Some(a) = tool_id.and_then(|t| m.app.approvals.get(t))
     {
-        let declared: Vec<&str> = l
-            .snapshot
-            .hosts
-            .iter()
-            .filter(|h| h.app_id == m.app.app_id)
-            .map(|h| h.host.as_str())
-            .collect();
-        let injected = template::injected_header_names(&m.entry.inject);
-        return template::summarize(
-            a,
-            &template::Input {
-                host: r.host,
-                base_path: r.base_path,
-                path: r.path,
-                query: r.query,
-                header: r.header,
-                body_prefix: r.body_prefix,
-                truncated: r.truncated,
-                declared_hosts: &declared,
-                web_hosts: &m.app.about.web_hosts,
-                injected_headers: &injected,
-                raw_path: r.raw_path,
-                lookups: r.lookups,
-                hints: r.hints,
-            },
-        );
+        return with_input(l, m, r, |inp| template::summarize(a, inp));
     }
     aurora_summary::generic(
         r.method,

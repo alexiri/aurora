@@ -1321,6 +1321,14 @@ fn lookup_rules(
                 );
             }
         }
+        // (FIX-331) A looked-up text is shown whole through `quoted`, not through this.
+        if f.whole && matches!(f.source, Source::Lookup { .. }) {
+            cx.v(
+                "card_whole_invalid",
+                &format!("{p}/fields/{j}/whole"),
+                "`whole` belongs to a value of the request; a looked-up text is shown whole through the lookup's `quoted`",
+            );
+        }
         let Source::Lookup { lookup, take } = &f.source else {
             continue;
         };

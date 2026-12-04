@@ -1172,6 +1172,13 @@ pub struct SummaryField {
     /// (`{file}, lines {first_line} to {last_line}`). Absent: no heading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heading: Option<String>,
+    /// (FIX-331, D-555) For a value of the request that the person must read all of before
+    /// approving (a commit message): shown as a line or, when it has line breaks or is longer
+    /// than a card value, as a block, never cut. One that does not fit a card refuses the
+    /// request, and so, where the entry sets `lookup_required`, does a body whose value
+    /// cannot be read.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub whole: bool,
 }
 
 /// Summary value source (09 §3.4 `approvals`).

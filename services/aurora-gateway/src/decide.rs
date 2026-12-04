@@ -86,7 +86,7 @@ pub struct PolicyHandler {
 
 mod card_lookups;
 mod link;
-pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal};
+pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal, unshown_refusal};
 
 pub struct PolicyHandlerParts {
     pub resolver: Arc<Resolver>,
@@ -1855,6 +1855,50 @@ impl PolicyHandler {
                 self.log
                     .record(ctx.row(409, None, Some("approval_card_changed")));
                 ctx.decision = RequestDecision::Allow;
+            }
+        }
+        // 7c. (FIX-331, D-555) Nobody is asked about a request whose card cannot show a value
+        // the tool's entry declares whole (a commit message): refused instead.
+        if d.verdict == Verdict::NeedsApproval && !granted && self.holds.is_some() {
+            let hdr = |n: &str| {
+                headers
+                    .get(n)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let red_app_path = crate::reqlog::redact_path(&app_path);
+            if let Some(why) = crate::hold::card_unshown(
+                registry.as_deref(),
+                app_match.as_ref(),
+                ctx.tool_id.as_deref(),
+                &crate::hold::SummaryRequest {
+                    method: &ctx.method,
+                    host: &host,
+                    base_path: inst
+                        .filter(|_| app_match.as_ref().is_some_and(|m| m.instance))
+                        .and_then(|i| i.base_path.as_deref()),
+                    path: &red_app_path,
+                    query: query.as_deref(),
+                    content_type: content_type.as_deref(),
+                    header: &hdr,
+                    body_prefix: &peek,
+                    truncated: peek_truncated,
+                    headers: &[],
+                    raw_path: &app_path,
+                    lookups: &card_results,
+                    hints: &aurora_headers.context,
+                },
+            ) {
+                let err = ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "card_text_not_whole",
+                    card_lookups::unshown_refusal(&why),
+                )
+                .with_details(json!({
+                    "app_id": ctx.app_id,
+                    "tool_id": ctx.tool_id,
+                }));
+                return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::Error));
             }
         }
         if d.verdict == Verdict::NeedsApproval

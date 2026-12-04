@@ -120,10 +120,12 @@ pub fn card_digest(a: &aurora_registry::manifest::Approval) -> Option<Vec<u8>> {
     if a.lookups.is_empty() {
         return None;
     }
+    // (FIX-331) With the values the card must show whole: a park made on a card that cut one
+    // is asked again.
     let shown: Vec<_> = a
         .fields
         .iter()
-        .filter(|f| matches!(f.source, aurora_registry::manifest::Source::Lookup { .. }))
+        .filter(|f| f.whole || matches!(f.source, aurora_registry::manifest::Source::Lookup { .. }))
         .collect();
     // A declaration that cannot be written down matches no stored digest: asked again.
     let bytes = serde_json::to_vec(&(&a.lookups, a.lookup_required, shown)).unwrap_or_default();

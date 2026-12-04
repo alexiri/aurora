@@ -81,6 +81,19 @@
   expect:
     tool: write_contents
     summary: { title: "change a file in a repository", fields: { Owner: example, Repository: demo, File: "README.md", Branch: feature-x, Message: "Update readme", Content: hello } }
+- name: "write_contents: a long commit message is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/contents/README.md"
+    headers: { content-type: application/json }
+    body: '{"message":"Update readme\n\nThe readme now says why the run waits for the check before it takes the first item, what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n\nCloses #12","content":"aGVsbG8=","branch":"feature-x"}'
+  expect:
+    tool: write_contents
+    summary:
+      title: "change a file in a repository"
+      fields:
+        Message: "Update readme\n\nThe readme now says why the run waits for the check before it takes the first item, what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n\nCloses #12"
 - name: "write_contents: DELETE is the same write tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

@@ -614,6 +614,32 @@
         Message (sent in the address): "Address message"
         Branch (sent as a form): "main"
         Message (sent as a form): "Form message"
+- name: "create_commit: a long commit message is on the card whole, wherever it is sent"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"Add notes on the queue\n\nThe notes say why the run waits for the check before it takes the first item, what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change was made to the run.\n\nCloses #12","actions":[{"action":"create","file_path":"NOTES.md","content":"hi"}]}'
+  expect:
+    tool: create_commit
+    summary:
+      title: "commit changes"
+      fields:
+        Message: "Add notes on the queue\n\nThe notes say why the run waits for the check before it takes the first item, what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change was made to the run.\n\nCloses #12"
+- name: "write_repository_file: a one-line commit message longer than a card value is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/repository/files/setup.md"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"Update setup so that the run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change","content":"text"}'
+  expect:
+    tool: write_repository_file
+    summary:
+      title: "change a file in a repository"
+      fields:
+        Message: "Update setup so that the run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change"
 - name: "negative create_commit: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits" }
@@ -787,6 +813,20 @@
         Last line replaced (27): "14"
         Proposed text (27): "if ok {\n    run();\n}"
         Open to apply (27): "true"
+- name: "apply_suggestion: a long commit message of several lines is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"commit_message":"Guard the run behind the check\n\nThe run used to start before the check had finished, which left the queue half drained when the check failed and the next run picked the same items up again. Waiting for the check first keeps every item in one run.\n\n  - no change to the queue format\n  - the retry count stays as it is\n\nCloses #12 and the follow-up #13"}'
+  lookups: *found
+  expect:
+    tool: apply_suggestion
+    summary:
+      title: "commit a suggestion to a merge request's branch"
+      fields:
+        Commit message: "Guard the run behind the check\n\nThe run used to start before the check had finished, which left the queue half drained when the check failed and the next run picked the same items up again. Waiting for the check first keeps every item in one run.\n\n  - no change to the queue format\n  - the retry count stays as it is\n\nCloses #12 and the follow-up #13"
 - name: "apply_suggestion: an empty JSON object (GitLab's own message), the number found on the second page"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -1010,13 +1050,8 @@
   lookups:
     merge_request: { body: '{"references":{"full":"acme/widgets!45"},"title":"t","source_branch":"b","source_project_id":123}' }
     suggestion: { body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"y\n"}]}]}]' }
-  expect:
-    tool: apply_suggestion
-    summary:
-      title: "commit a suggestion to a merge request's branch"
-      fields:
-        Suggestion number: "27"
-        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
+  # (FIX-331) The commit message cannot be shown for certain, so nobody is asked.
+  expect: { app: gitlab, tool: apply_suggestion, refused: card_text_not_whole }
 - name: "negative apply_suggestion: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/27/apply" }

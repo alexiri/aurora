@@ -1,6 +1,6 @@
 package:
   id: github
-  version: 2.5.1
+  version: 2.6.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -283,7 +283,7 @@ apps:
           - { label: Repository, source: path, segment: 3 }
           - { label: File, source: path, segment: 5 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
-          - { label: Message, source: body, steps: [ { json: /message } ] }
+          - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }
       create_ref:
         title: create a branch or tag
@@ -531,7 +531,7 @@ apps:
           - { label: Repository, source: path, segment: 5 }
           - { label: File, source: path, segment: 7 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
-          - { label: Message, source: body, steps: [ { json: /message } ] }
+          - { label: Message, source: body, steps: [ { json: /message } ], whole: true }
           - { label: Content, source: body, steps: [ { json: /content }, { base64: {} } ] }
       create_ref:
         title: create a branch or tag

@@ -78,6 +78,17 @@ fn lookup_required_is_valid_with_a_lookup() {
     assert!(run(&manifest(&y)).is_empty());
 }
 
+/// (FIX-331) `whole` belongs to a value of the request, not to a looked-up one.
+#[test]
+fn whole_is_for_a_value_of_the_request() {
+    let message = "          - { label: Message, source: body, steps: [ { json: /m } ], whole: true }";
+    assert!(run(&manifest(&format!("{LOOKUPS}\n{FIELDS}\n{message}"))).is_empty());
+    assert_eq!(
+        codes(&with("take: room }", "take: room, whole: true }")),
+        BTreeSet::from(["card_whole_invalid"])
+    );
+}
+
 #[test]
 fn every_refusal() {
     let table: Vec<(String, &str)> = vec![

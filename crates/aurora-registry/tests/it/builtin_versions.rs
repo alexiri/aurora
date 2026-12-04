@@ -59,7 +59,7 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.5.1");
+    check("github", "2.0.0", "2.6.0");
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
@@ -68,7 +68,7 @@ fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
 /// members.
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
-    check("github", "2.1.0", "2.5.1");
+    check("github", "2.1.0", "2.6.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [

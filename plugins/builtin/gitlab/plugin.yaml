@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.9.0
+  version: 1.10.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -351,7 +351,7 @@ apps:
           - { label: Title, source: lookup, lookup: merge_request, take: title }
           - { label: Committed to branch, source: lookup, lookup: merge_request, take: branch }
           - { label: Project number of that branch, source: lookup, lookup: merge_request, take: branch_project }
-          - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
           - { label: File, source: lookup, lookup: suggestion, take: file }
           - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
           - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
@@ -391,7 +391,7 @@ apps:
           - { label: Title, source: lookup, lookup: merge_request, take: title }
           - { label: Committed to branch, source: lookup, lookup: merge_request, take: branch }
           - { label: Project number of that branch, source: lookup, lookup: merge_request, take: branch_project }
-          - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
           - { label: File, source: lookup, lookup: suggestion, take: file }
           - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
           - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
@@ -451,22 +451,22 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
-          - { label: Message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
           - { label: Branch (sent in the address), source: query, name: branch }
-          - { label: Message (sent in the address), source: query, name: commit_message }
+          - { label: Message (sent in the address), source: query, name: commit_message, whole: true }
           - { label: Branch (sent as a form), source: body, steps: [ { form: branch } ] }
-          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ] }
+          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ], whole: true }
       write_repository_file:
         title: change a file in a repository
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: File, source: path, segment: 7 }
           - { label: Branch, source: body, steps: [ { json: /branch } ] }
-          - { label: Message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
           - { label: Branch (sent in the address), source: query, name: branch }
-          - { label: Message (sent in the address), source: query, name: commit_message }
+          - { label: Message (sent in the address), source: query, name: commit_message, whole: true }
           - { label: Branch (sent as a form), source: body, steps: [ { form: branch } ] }
-          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ] }
+          - { label: Message (sent as a form), source: body, steps: [ { form: commit_message } ], whole: true }
       git_push:
         title: push code
         fields:

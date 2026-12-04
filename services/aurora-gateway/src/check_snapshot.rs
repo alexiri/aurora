@@ -703,6 +703,36 @@ fn execute(
         );
         return Ok(obs);
     }
+    // (FIX-331) Nor is a request asked about whose card cannot show a `whole` value.
+    if let Some(why) = crate::hold::card_unshown(
+        Some(l),
+        Some(&m),
+        tool.map(|t| t.id.as_str()),
+        &SummaryRequest {
+            method: method.as_str(),
+            host: &host,
+            base_path: base.filter(|_| m.instance),
+            path: &app_path,
+            query: query.as_deref(),
+            content_type,
+            header: &hdr,
+            body_prefix: &body[..body.len().min(aurora_core::limits::APPROVAL_BODY_PEEK)],
+            truncated: body.len() > aurora_core::limits::APPROVAL_BODY_PEEK,
+            headers: &[],
+            raw_path: &app_path,
+            lookups: &card_results,
+            hints: &hints,
+        },
+    ) && let Some(o) = obs.as_object_mut()
+    {
+        o.insert("lookups".into(), Value::Object(lookup_obs));
+        o.insert(
+            "refused".into(),
+            json!({ "code": "card_text_not_whole",
+                    "message": crate::decide::unshown_refusal(&why) }),
+        );
+        return Ok(obs);
+    }
     let summary = build_summary(
         Some(l),
         Some(&m),
@@ -1387,11 +1417,11 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
     {
         f.push(format!("class: expected `{want}`, got {:?}", got("class")));
     }
-    // A refusal for an unverified card comes after the match and the lookups, which the case
-    // may still check.
+    // A refusal for the card itself comes after the match and the lookups, which the case may
+    // still check.
     if e.refused
         .as_deref()
-        .is_some_and(|r| r != "card_lookup_unverified")
+        .is_some_and(|r| r != "card_lookup_unverified" && r != "card_text_not_whole")
     {
         return f;
     }

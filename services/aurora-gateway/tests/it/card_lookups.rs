@@ -1395,6 +1395,105 @@ async fn a_proposal_too_long_for_a_card_is_refused() {
     }
 }
 
+/// (FIX-331, D-555) A value the entry declares `whole` (a commit message) is stored on the
+/// parked card whole; one that does not fit a card, or whose request cannot be read for
+/// certain, is refused, so nobody is asked about a change whose message they cannot read. And a
+/// grant given on a card that did not declare it whole lets nothing through.
+#[tokio::test]
+async fn a_value_declared_whole_is_shown_whole_or_nobody_is_asked() {
+    let with_message = |whole: bool| {
+        let mut s = snapshot(true);
+        let mut field = json!({"label": "Message", "source": "body", "steps": [{"json": "/message"}]});
+        if whole {
+            field["whole"] = json!(true);
+        }
+        s["apps"][0]["approvals"]["cancel_booking"]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(field);
+        s
+    };
+    let long = format!("Why\n\n{}", "a line of the reason\n".repeat(30));
+    {
+        let db = TestDb::new().await;
+        let env = start_parking(db.pool().clone(), with_message(true)).await;
+        let r = send_json(&env, CANCEL, &json!({"message": long})).await;
+        let (code, id) = parked(&r);
+        assert_eq!(code, "approval_parked", "{}", r.body);
+        let v: Value = sqlx::query_scalar("SELECT summary FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+        let f = v["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == "Message")
+            .unwrap();
+        assert_eq!(f["value"], long.strip_suffix('\n').unwrap(), "{v}");
+        assert_eq!(f["block"]["lines"], 32, "{v}");
+    }
+    for body in [
+        // More lines than a card shows.
+        json!({"message": "x\n".repeat(201)}),
+        // Longer than the gateway reads for a card.
+        json!({"message": "y".repeat(aurora_core::limits::APPROVAL_BODY_PEEK)}),
+    ] {
+        let db = TestDb::new().await;
+        let env = start_parking(db.pool().clone(), with_message(true)).await;
+        let r = send_json(&env, CANCEL, &body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("card_text_not_whole"), "{}", r.body);
+        assert!(r.body.contains("Message"), "{}", r.body);
+        assert_eq!(approvals(&env).await, 0);
+        assert!(env.executed().is_empty());
+    }
+    // Parked on a card that could cut the message, then the package declares it whole.
+    let db = TestDb::new().await;
+    let env = start_parking(db.pool().clone(), with_message(false)).await;
+    let (_, id) = parked(&send_json(&env, CANCEL, &json!({"message": long})).await);
+    let old = aurora_gateway::park::card_digest(&card_entry(with_message(false)));
+    let new = aurora_gateway::park::card_digest(&card_entry(with_message(true)));
+    let stored: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT card_lookups FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, old);
+    assert_ne!(old, new);
+}
+
+/// The approval entry of the cancel tool of a snapshot.
+fn card_entry(s: Value) -> aurora_registry::manifest::Approval {
+    serde_json::from_value(s["apps"][0]["approvals"]["cancel_booking"].clone()).unwrap()
+}
+
+async fn send_json(env: &Env, path: &str, body: &Value) -> Reply {
+    let mut s = crate::common::connect(env.proxy).await;
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
+    let body = body.to_string();
+    let req = format!(
+        "POST http://{up}{path} HTTP/1.1\r\nHost: {up}\r\nProxy-Authorization: Basic {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len(),
+        up = env.up
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    Reply {
+        status: head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        body: body.to_owned(),
+    }
+}
+
 /// A read tool that sends no query string refuses one from an agent; it refuses the lookup's too.
 #[tokio::test]
 async fn a_read_tool_that_refuses_a_query_refuses_the_lookups() {
