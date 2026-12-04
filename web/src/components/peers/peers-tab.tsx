@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import { EmptyState, ErrorState, Loading } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChoiceCards } from "@/components/ui/choice-cards";
 import { ConfirmDialog, FormDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { PlugIcon } from "@/components/ui/icons";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
-import { ErrorNotice } from "@/components/ui/notice";
+import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { ItemList, ListRow, Section } from "@/components/ui/section";
 import { Select } from "@/components/ui/select";
 import { ApiError } from "@/lib/api/client";
@@ -34,14 +35,23 @@ import {
   type LinkPolicy,
   type LinkableAgent,
 } from "@/lib/api/peers";
+import { useMe } from "@/lib/api/queries";
 import { formatExact } from "@/lib/format-date";
 import { LINK_POLICY, PEER_TASK_STATUS, label } from "@/lib/labels";
 import { personName } from "@/lib/workspace-name";
 
-/** A failed link call in words (C-1085): the API's own message is for the log, not for the person. */
-function linkErrorMessage(error: unknown): string {
+/**
+ * A failed link call in words (C-1085): the API's own message is for the log, not for the person. A refusal across
+ * organizations names the rule, never the other side's settings (P6-XORG-2).
+ */
+function linkErrorMessage(error: unknown, crossOrg = false): string {
   if (error instanceof ApiError) {
+    if (crossOrg && error.code === "not_found") {
+      return "These agents can't be linked right now. Both organizations must allow links with each other, and you need access of your own to both workspaces.";
+    }
     switch (error.code) {
+      case "governance_gate":
+        return "A rule for links between organizations isn't met: the organization whose agent hands the task needs AI model rules at least as strict as those of the organization that takes it. A direction that doesn't break the rule is allowed.";
       case "stale_revision":
         return "Someone changed this link. The latest version is loaded; try again.";
       case "approver_required":
@@ -66,8 +76,19 @@ function linkErrorMessage(error: unknown): string {
 }
 
 /** The failure as the dialog shows it: an error value whose message is already in words. */
-function linkFailure(error: unknown): ApiError {
-  return new ApiError("link_error", linkErrorMessage(error));
+function linkFailure(error: unknown, crossOrg = false): ApiError {
+  return new ApiError("link_error", linkErrorMessage(error, crossOrg));
+}
+
+/** What the first task of a link across organizations waits for: an approver of each side that asks (SEC-142). */
+function firstTaskWaits(agentName: string, link: AgentLink): string | null {
+  const mine = link.self.policy === "ask";
+  const theirs = link.peer.policy === "ask";
+  const peer = `${link.peer.name} (${link.peer.organization_name})`;
+  if (mine && theirs) return `The first task waits for an approver on each side: of ${agentName} and of ${peer}.`;
+  if (mine) return `The first task waits for an approver of ${agentName}.`;
+  if (theirs) return `The first task waits for an approver of ${peer}.`;
+  return null;
 }
 
 /** Why a candidate of the picker cannot be chosen, or null when it can. */
@@ -113,11 +134,15 @@ function LinkDialog({ agentId, agentName, agentsHref, open, onOpenChange }: { ag
   const [direction, setDirection] = useState<LinkDirectionChoice>("both");
   const items = linkable.data?.items ?? [];
   const peer = items.find((a) => a.agent_id === peerId);
+  // (P6-XORG-2) Someone in several organizations who is offered none of the others' agents is told the rule.
+  const me = useMe();
+  const severalOrgs = new Set((me.data?.memberships ?? []).map((m) => m.org.id)).size > 1;
+  const noneAcross = linkable.data !== undefined && !items.some((a) => a.cross_org);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!peer) return;
     create.mutate(
-      { peerAgentId: peer.agent_id, direction },
+      { peerAgentId: peer.agent_id, direction, crossOrg: peer.cross_org },
       {
         onSuccess: () => {
           onOpenChange(false);
@@ -143,7 +168,7 @@ function LinkDialog({ agentId, agentName, agentsHref, open, onOpenChange }: { ag
       busy={create.isPending}
       submitDisabled={!peer}
       onSubmit={submit}
-      error={create.error ? linkFailure(create.error) : undefined}
+      error={create.error ? linkFailure(create.error, create.variables?.crossOrg) : undefined}
     >
       {linkable.isPending ? <Loading /> : null}
       {linkable.isError ? <ErrorNotice error={linkable.error} /> : null}
@@ -160,12 +185,24 @@ function LinkDialog({ agentId, agentName, agentsHref, open, onOpenChange }: { ag
               return (
                 <option key={a.agent_id} value={a.agent_id} disabled={why !== null}>
                   {a.name} · {a.workspace_name}
+                  {a.cross_org ? ` · ${a.organization_name}` : ""}
                   {why ? ` (${why})` : ""}
                 </option>
               );
             })}
           </Select>
         </Field>
+      ) : null}
+      {peer?.cross_org ? (
+        <Notice role="status">
+          {peer.name} belongs to {peer.organization_name}, another organization. A task&apos;s text, the messages inside it and its one report
+          go between the two; nothing else does. Each side asks first unless you can approve there.
+        </Notice>
+      ) : null}
+      {severalOrgs && noneAcross ? (
+        <p className="text-xs text-muted">
+          Agents of other organizations are listed only when both organizations allow links with each other, from workspaces you use yourself.
+        </p>
       ) : null}
       {linkable.data && items.length > 0 ? (
         <DirectionCards agentName={agentName} peerName={peer?.name ?? OTHER_AGENT} value={direction} onChange={setDirection} />
@@ -183,6 +220,11 @@ function LinkRow({ agentId, agentName, link, canApprove }: { agentId: string; ag
   const [choice, setChoice] = useState<LinkDirectionChoice>("both");
   const peer = link.peer.name;
   const error = setPolicy.error ?? setDirection.error ?? remove.error;
+  const cross = link.cross_org === true;
+  const paused = link.paused ?? null;
+  const waits = cross && !paused ? firstTaskWaits(agentName, link) : null;
+  // The peer's workspace name is empty for a reader who cannot use it (C-1248).
+  const place = [link.peer.workspace_name, cross ? `${link.peer.organization_name}, another organization` : ""].filter(Boolean).join(" · ");
   const current: LinkDirectionChoice = link.direction === "outgoing" ? "to_peer" : link.direction === "incoming" ? "from_peer" : "both";
   const peerPolicy: Record<LinkPolicy, string> = {
     ask: `${peer} asks you first`,
@@ -197,8 +239,11 @@ function LinkRow({ agentId, agentName, link, canApprove }: { agentId: string; ag
     <li className="space-y-2 p-3 sm:px-4">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <div className="min-w-0 flex-1">
-          <p className="text-sm">
-            <span className="font-medium text-ink">{peer}</span> <span className="text-muted">· {link.peer.workspace_name}</span>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <span className="min-w-0 break-words">
+              <span className="font-medium text-ink">{peer}</span> {place ? <span className="text-muted">· {place}</span> : null}
+            </span>
+            {paused ? <Badge>Paused</Badge> : null}
           </p>
           <p className="text-sm text-ink-2">{directionSentence(agentName, peer, link.direction)}</p>
           <p className="text-xs text-muted">
@@ -207,7 +252,7 @@ function LinkRow({ agentId, agentName, link, canApprove }: { agentId: string; ag
         </div>
         <Menu>
           <MenuTrigger asChild>
-            <Button variant="outline" size="sm" aria-label={`Actions for the link with ${peer}`}>
+            <Button variant="outline" size="sm" aria-label={`Manage the link with ${peer}`}>
               Manage
             </Button>
           </MenuTrigger>
@@ -247,16 +292,30 @@ function LinkRow({ agentId, agentName, link, canApprove }: { agentId: string; ag
           })}
         </Select>
       </div>
+      {paused ? (
+        <Notice tone="pending" role="status">
+          <p className="break-words">{paused.line}</p>
+          <p className="mt-1">
+            No task runs on this link meanwhile. The link is kept and works again once the rule is met
+            {paused.reason === "governance_gate" ? "; a direction that doesn't break the rule resumes it at once" : ""}.
+          </p>
+        </Notice>
+      ) : null}
+      {waits ? <p className="text-xs text-ink-2">{waits}</p> : null}
       {error ? (
         <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-          {linkErrorMessage(error)}
+          {linkErrorMessage(error, cross)}
         </p>
       ) : null}
       <FormDialog
         open={changing}
         onOpenChange={setChanging}
         title={`Change direction with ${peer}`}
-        description="Tasks already open or waiting are not affected."
+        description={
+          cross
+            ? "A task between two organizations that goes against the new direction ends at its next step."
+            : "Tasks already open or waiting are not affected."
+        }
         submitLabel="Save direction"
         busy={setDirection.isPending}
         submitDisabled={choice === current}
@@ -264,7 +323,7 @@ function LinkRow({ agentId, agentName, link, canApprove }: { agentId: string; ag
           e.preventDefault();
           setDirection.mutate({ link, direction: choice }, { onSuccess: () => setChanging(false) });
         }}
-        error={setDirection.error ? linkFailure(setDirection.error) : undefined}
+        error={setDirection.error ? linkFailure(setDirection.error, cross) : undefined}
       >
         <DirectionCards agentName={agentName} peerName={peer} value={choice} onChange={setChoice} legend="Who may hand tasks to whom?" />
       </FormDialog>
@@ -333,7 +392,7 @@ export function PeersTab({ agentId, agentName, agentsHref, wsId, frozen = false 
       </>
     );
   }
-  const peers = new Map(links.data.items.map((l) => [l.peer.agent_id, l.peer.name]));
+  const peers = new Map(links.data.items.map((l) => [l.peer.agent_id, l.cross_org ? `${l.peer.name} of ${l.peer.organization_name}` : l.peer.name]));
   return (
     <div className="space-y-8">
       <Section id="agent-links" title="Linked agents" description={`Agents ${agentName} may hand tasks to or accept tasks from.`} actions={linkButton}>

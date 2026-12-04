@@ -84,7 +84,8 @@ function useInvalidateLinks(agent: string) {
 export function useCreateLink(agent: string) {
   const invalidate = useInvalidateLinks(agent);
   return useMutation({
-    mutationFn: ({ peerAgentId, direction }: { peerAgentId: string; direction: LinkDirectionChoice }) =>
+    // `crossOrg` is not sent: the screen reads it from `variables` to word a failure.
+    mutationFn: ({ peerAgentId, direction }: { peerAgentId: string; direction: LinkDirectionChoice; crossOrg?: boolean }) =>
       unwrap(
         api.POST("/v1/agents/{agent}/links", {
           params: { path: { agent } },

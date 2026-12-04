@@ -35,7 +35,7 @@ export const TABS = {
   orgApps: ["accounts", "apps", "oauth-clients", "self-hosted"],
   orgPeople: ["members", "groups", "directory-sync"],
   orgData: ["retention", "storage", "audit", "usage"],
-  orgSettings: ["general", "api-keys", "danger"],
+  orgSettings: ["general", "api-keys", "agent-links", "danger"],
   wsActivity: ["requests", "usage"],
   wsApps: ["accounts", "apps"],
   wsSettings: ["general", "api-keys", "audit", "danger"],

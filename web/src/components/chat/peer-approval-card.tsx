@@ -75,6 +75,8 @@ export function PeerApprovalCard({ ev, events }: { ev: TranscriptEvent; events: 
   const ask = useAskApprovers();
   const cancel = useCancelPeerTask();
   const [asked, setAsked] = useState(false);
+  // (P6-XORG-2) Set only when the approval waits in another organization's task (P6-XORG-1).
+  const organization = s(p.organization);
 
   const outcome = peerApprovalOutcome(events, approvalId, peerTaskId, ev.seq ?? 0);
   // Settled: the card folds away; the conversation carries the outcome notice (or the close line).
@@ -92,6 +94,12 @@ export function PeerApprovalCard({ ev, events }: { ev: TranscriptEvent; events: 
         <Badge>Waiting</Badge>
         <p className="min-w-0 break-words">{s(p.text)}</p>
       </div>
+      {organization ? (
+        <p data-testid="peer-organization" className="break-words text-xs text-ink-2">
+          This approval belongs to <span className="font-semibold text-ink">{organization}</span>, another organization. Its rules apply,
+          and only people who can approve there can decide it.
+        </p>
+      ) : null}
       {canDecide ? (
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <Button

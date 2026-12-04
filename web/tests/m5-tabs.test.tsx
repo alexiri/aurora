@@ -152,7 +152,7 @@ describe("PeersTab", () => {
     });
     wrap(<PeersTab {...peersProps} />);
     const open = async (name: string) => {
-      fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for the link with Bob" }), { key: "Enter" });
+      fireEvent.keyDown(await screen.findByRole("button", { name: "Manage the link with Bob" }), { key: "Enter" });
       fireEvent.click(await screen.findByRole("menuitem", { name }));
     };
     await open("Change direction…");

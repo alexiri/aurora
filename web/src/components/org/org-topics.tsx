@@ -12,6 +12,7 @@ import { AccountsPanel } from "@/components/accounts/accounts-panel";
 import { OrgAiModels, OrgByo } from "@/components/governance/org-governance";
 import { GroupsView } from "@/components/groups/groups-view";
 import { OrgAuditView } from "@/components/org/audit-view";
+import { CrossOrgSettingsTab } from "@/components/org/cross-org-settings";
 import { OrgDirectoryView } from "@/components/org/directory-view";
 import { OrgKeysView } from "@/components/org/keys-view";
 import { OrgGate } from "@/components/org/org-gate";
@@ -311,7 +312,7 @@ export function OrgSettingsPage() {
           idBase="org-settings"
           title={`Settings in ${org.name}`}
           tabsName="Settings"
-          description="The organization's name and limits, its API keys, and deletion."
+          description="The organization's name and limits, its API keys, agent links with other organizations, and deletion."
           tabs={[
             {
               id: "general",
@@ -325,6 +326,8 @@ export function OrgSettingsPage() {
               ),
             },
             { id: "api-keys", label: "API keys", content: <OrgKeysView orgId={org.id} /> },
+            // (P6-XORG-2, D-543) Whether agents may link with other organizations, and the links there are.
+            { id: "agent-links", label: "Agent links", content: <CrossOrgSettingsTab org={org} /> },
             { id: "danger", label: "Danger zone", content: <div className="max-w-page-narrow"><OrgDangerSections org={org} /></div> },
           ]}
         />

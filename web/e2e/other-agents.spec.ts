@@ -57,7 +57,7 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await dialog.getByRole("button", { name: "Link agents" }).click();
         await expect(page.getByText("Daneel and Rex can each give the other tasks.")).toBeVisible();
         await expect(page.getByText(/Linked by Ada/)).toBeVisible();
-        await page.getByRole("button", { name: "Actions for the link with Rex" }).click();
+        await page.getByRole("button", { name: "Manage the link with Rex" }).click();
         await page.getByRole("menuitem", { name: "Remove link…" }).click();
         await page.getByRole("dialog").getByRole("button", { name: "Remove link" }).click();
         await expect(page.getByText("Daneel isn't linked to another agent")).toBeVisible();

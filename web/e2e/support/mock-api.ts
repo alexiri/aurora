@@ -23,6 +23,21 @@ export const agent = {
   model_roles: null, subagent_model: "inherit",
 };
 
+/** (P6-XORG-2) `GET /v1/orgs/{org}/agent-links`: a running link and one paused by the other organization's rule. */
+export const crossOrgLinks = [
+  {
+    id: id(701), agent: { agent_id: id(11), name: "Daneel", handle: "daneel" }, other_organization_id: id(702), other_organization_name: "Globex Research Collaboration",
+    other_agent: { agent_id: id(703), name: "NightManager", handle: "nightmanager" }, direction: "outgoing", state: "active", paused: null,
+    created_by: { kind: "person", display_name: "Ada Lovelace" }, created_at: now,
+  },
+  {
+    id: id(704), agent: { agent_id: id(11), name: "Daneel", handle: "daneel" }, other_organization_id: id(705), other_organization_name: "Initech",
+    other_agent: { agent_id: id(706), name: "Reviewer", handle: "reviewer" }, direction: "both", state: "paused",
+    paused: { reason: "setting_off", organization_name: "Initech", line: "Paused: Initech no longer allows links with other organizations" },
+    created_by: { kind: "person", display_name: null }, created_at: now,
+  },
+];
+
 /** Real built-in packages: id, display name (plugin.yaml `name:`). Every one ships icon.png and icon-dark.png. */
 export const PACKAGES: { id: string; name: string; description: string }[] = [
   { id: "atlassian", name: "Atlassian", description: "Jira and Confluence Cloud" },
@@ -672,6 +687,8 @@ export async function mockApi(
       });
     }
     if (p === "/v1/orgs") return json({ items: [org] });
+    // (P6-XORG-2, C-1251) The organization's links with other organizations: one running, one paused.
+    if (p === `/v1/orgs/${id(1)}/agent-links`) return json({ items: crossOrgLinks });
     if (p === "/v1/resolve") return json({ org, workspace: ws });
     if (p === "/v1/apps") return json({ items: apps });
     if (/^\/v1\/apps\/[^/]+$/.test(p)) {
@@ -1039,7 +1056,7 @@ const TOPIC_ROUTES: RouteEntry[] = [
   { name: "org-chat-platforms", path: "/o/acme/chat-platforms" },
   ...tab("/o/acme/data", ["retention", "storage", "audit", "usage"], "org-data"),
   ...tab("/o/acme/w/main/activity", ["requests", "usage"], "ws-activity"),
-  ...tab("/o/acme/settings", ["general", "api-keys", "danger"], "org-settings"),
+  ...tab("/o/acme/settings", ["general", "api-keys", "agent-links", "danger"], "org-settings"),
   ...tab("/o/acme/w/main/apps", ["accounts", "apps"], "ws-apps"),
   // (P5-UX-3) The connect journey: a given app (the Connect button, with the one agent preselected), the app step (empty
   // `connect`, from Accounts › Add) and the agent's Access tab.

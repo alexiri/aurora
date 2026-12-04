@@ -1552,7 +1552,7 @@ five tabs.
 | Data | `/admin/data?tab=retention\|storage\|audit\|usage` | `/o/<org>/data?tab=retention\|storage\|audit\|usage` | (Settings › Audit) |
 | Platform | `/admin/platform?tab=health\|runners\|computers\|secret-stores\|email\|limits` (**Health & runners**) | — | — |
 | Tool problems (phase 6, P6-FRIC-3, D-527(h)) | `/admin/tool-problems`, `/admin/tool-problems/<id>` | `/o/<org>/tool-problems`, `/o/<org>/tool-problems/<id>` | — |
-| Settings | `/admin/settings`: **All settings** (index, search, Export, Import) | `/o/<org>/settings?tab=general\|api-keys\|danger` | `…/settings?tab=general\|api-keys\|audit\|danger` |
+| Settings | `/admin/settings`: **All settings** (index, search, Export, Import) | `/o/<org>/settings?tab=general\|api-keys\|agent-links\|danger` | `…/settings?tab=general\|api-keys\|audit\|danger` |
 
 The workspace also has **Approvals** and **Activity** (daily pages, not settings); (phase 5, P5-USAGE-2,
 D-360, C-1004) Activity has two tabs, `?tab=requests|usage` (§Usage). (phase 5, P5-REFINE-16, D-415) The requests
@@ -2030,6 +2030,20 @@ structure for every level". Members don't see Manage, D-508(e).)
 - **API keys**, **Audit log** (phase 2, RFE-008: a "security-critical only" filter; critical rows are badged; FIX-171, D-373: each row opens a **Details** view — a settings change as before/after, the other recorded detail, source and ids — and the filters `action` and `critical=1` are in the URL, so a link opens the same view; the workspace Audit tab is the same shared panel), **Settings** (name, slug, members can create
   workspaces, limits), **Danger zone** (phase 2, RFE-006: **Pause organization**
   for owners, D-407).
+- **Agent links** (phase 6, P6-XORG-2, D-543, C-1248..C-1251; `07 §Agent links across organizations`; owners and
+  admins): a card with plain words on what crosses and what the other organization's admins see; the switch **Allow
+  agent links with other organizations** (off by default; turning it on states the consequence first, turning it off
+  says open tasks end and links pause); **Which organizations?** (any that also allows it, or named ones; saved with
+  the save bar, and a save that allows more while links are on is confirmed); the switch **Only take tasks from
+  organizations whose AI model rules are at least as strict as ours** (on by default; turning it off is confirmed).
+  The partner list offers the organizations the viewer can read (their own; every one for an instance admin); a named
+  organization they can't read shows by its id. Below, **Links of this organization's agents** (`ResponsiveTable`:
+  agent, other organization, other agent, direction, state with the pause line, linked by); no conversations, no
+  actions. On an agent's **Other agents** page the picker names the organization of an agent of another one and says
+  what crosses once it is chosen; a link shows "<workspace> · <organization>, another organization", what its first
+  task waits for while a side asks, and when paused a **Paused** badge with the API's line; a refused link
+  (`governance_gate`, or no longer allowed) is a plain line naming the rule. The approval card that travels back
+  (FIX-252) names the other organization.
 
 ### Workspace (`/o/<org>/w/<ws>/*`)
 - **Overview**: first-run checklist (store an LLM key → grant it to Daneel →
