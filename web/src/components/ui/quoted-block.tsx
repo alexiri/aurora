@@ -28,7 +28,8 @@ export function QuotedBlock({ label, heading, text, lines, note, compact = false
         tabIndex={0}
         className={cn(
           "min-w-0 max-w-full overflow-auto whitespace-pre rounded-control border border-line bg-surface px-3 py-2 font-mono text-xs leading-5 text-ink",
-          open ? "max-h-[60vh]" : compact ? "max-h-[4.875rem] sm:max-h-[6.125rem]" : "max-h-[11.125rem] sm:max-h-[16.125rem]",
+          // Closed: 3 or 8 lines on a phone, 4 or 12 from `sm` (a line is 1.25 rem). Opened: 60 % of the window.
+          open ? "max-h-[60vh]" : compact ? "max-h-20 sm:max-h-24" : "max-h-44 sm:max-h-64",
         )}
       >
         {text}

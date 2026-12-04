@@ -19106,8 +19106,22 @@ export interface components {
         /** @enum {string} */
         SubjectKind: "space" | "person";
         SummaryField: {
+            block?: components["schemas"]["SummaryTextBlock"] | null;
             label: string;
+            /**
+             * @description One line, or, with `block`, the whole proposed text with its line breaks. Untrusted
+             *     plain text.
+             */
             value: string;
+        };
+        /** @description (P6-CARD-4, C-1253) What a multi-line summary value says about itself. */
+        SummaryTextBlock: {
+            /** @description What the text is about, in one line (a file and its lines). */
+            heading?: string | null;
+            /** Format: int32 */
+            lines: number;
+            /** @description What was written out so that nothing of the text is out of sight. */
+            note?: string | null;
         };
         /** @description On-disk size of one big table (with indexes and TOAST). */
         TableSize: {

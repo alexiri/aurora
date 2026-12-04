@@ -9,7 +9,6 @@ import { ApprovalCard as ChatApprovalCard } from "@/components/chat/approval-car
 import { PEER_WAITING_CODE, PeerApprovalCard } from "@/components/chat/peer-approval-card";
 import type { Approval } from "@/lib/api/approvals";
 import type { TranscriptEvent } from "@/lib/api/conversations";
-import { buildRows } from "@/lib/chat/layout";
 import { applyEvents, emptyTranscript } from "@/lib/chat/transcript";
 import { json } from "./support/api";
 
@@ -93,9 +92,7 @@ describe("where the text isn't shown, nothing allows it", () => {
   it("the chat card before the question has loaded offers the page, and Block", () => {
     stub({ "/v1/workspaces/w1": { my_role: "owner" } });
     const pending = ev(1, "approval.pending", { approval_id: "ap1", summary: "Bot wants to commit a suggestion", read_whole: true });
-    const state = applyEvents(emptyTranscript, [pending]);
-    const row = buildRows(state.events).find((r) => r.kind === "message");
-    wrap(<ChatApprovalCard ev={row && "blocks" in row ? (row.blocks[0] as { ev: TranscriptEvent }).ev : pending} state={state} wsId="w1" />);
+    wrap(<ChatApprovalCard ev={pending} state={applyEvents(emptyTranscript, [pending])} wsId="w1" />);
     return screen.findByRole("link", { name: "Read it all to decide" }).then(() => {
       expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
       expect(screen.getByRole("button", { name: "Block" })).toBeInTheDocument();

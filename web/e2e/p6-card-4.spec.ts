@@ -9,7 +9,7 @@ import { overflow } from "./support/open";
 // mocked. `CARD4_SHOTS=<dir>` also writes screenshots.
 
 const future = new Date(Date.now() + 14 * 60_000).toISOString();
-const line = (i: number) => `    let value_${i} = compute_${i}(input, ${i});${i % 7 === 0 ? " // a comment long enough that this line has to scroll sideways inside its own box" : ""}`;
+const line = (i: number) => `    let value_${i} = compute_${i}(input, ${i});${i % 7 === 0 ? " // a comment long enough that this line has to scroll sideways inside its own box, however wide the page is, because a card is never wider than the page and this sentence goes on" : ""}`;
 const text = (n: number) => Array.from({ length: n }, (_, i) => line(i + 1)).join("\n");
 const block = (label: string, value: string, heading: string) => ({ label, value, block: { lines: value.split("\n").length, heading } });
 
