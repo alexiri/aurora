@@ -25,7 +25,9 @@ Two tiers. `$H` is the Indico address shown with the account in `app.md`; Aurora
 | Book a room | `POST /api/roomBooking/bookRoom.json` (form, scope `write:legacy_api`) |
 
 `bookRoom` form fields: `roomid`, `from`, `to` (same day, `YYYY-MM-DDTHH:MM`), `tz`, `reason`,
-`username` (the person's Indico login, not the e-mail). It cannot book rooms that need confirmation.
+`username` (the person's Indico login, not the e-mail; no readable answer contains it, so use
+`create_booking` below when you do not know it and have `full:everything`). It cannot book rooms
+that need confirmation.
 
 ## Extended tier (internal endpoints, scopes `read:everything` / `full:everything`)
 
