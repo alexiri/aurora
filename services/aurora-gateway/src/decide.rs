@@ -1455,7 +1455,16 @@ impl PolicyHandler {
         // nothing the approval card cannot show is ever held for a person's approval. Fail
         // closed: a body the gateway cannot check in full is refused too.
         if let Some(bc) = tool.and_then(|t| t.body_check.as_ref())
-            && let Some(msg) = bc.violation(&body_prefix, truncated)
+            && let Some(msg) = {
+                // (FIX-338) Every `Content-Type` the request carries; an unreadable one is
+                // no match for any.
+                let types: Vec<&str> = headers
+                    .get_all(http::header::CONTENT_TYPE)
+                    .iter()
+                    .map(|v| v.to_str().unwrap_or("\u{fffd}"))
+                    .collect();
+                bc.request_violation(&body_prefix, truncated, &types)
+            }
         {
             let err = ApiError::new(
                 StatusCode::FORBIDDEN,

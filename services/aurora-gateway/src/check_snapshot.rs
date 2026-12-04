@@ -481,8 +481,13 @@ fn execute(
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
     // A tool's declared body shape is enforced before any rule, approval or injection
     // (fail closed: a body the gateway cannot check in full is refused too).
+    let content_types: Vec<&str> = param_headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| *v)
+        .collect();
     if let Some(bc) = tool.and_then(|t| t.body_check.as_ref())
-        && let Some(msg) = bc.violation(body, c.request.body_truncated)
+        && let Some(msg) = bc.request_violation(body, c.request.body_truncated, &content_types)
     {
         if let Some(o) = obs.as_object_mut() {
             o.insert(

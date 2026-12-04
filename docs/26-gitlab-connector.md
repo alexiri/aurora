@@ -569,6 +569,23 @@ message does not fit the card (beside the proposed texts, for an apply), or whos
 certain (a commit body over 256 KiB, a message given twice, a JSON body that is not JSON), is refused
 `403 card_text_not_whole`; a larger change is split into several commits.
 
+**Write cards show everything the write sends (FIX-338, D-555; app 1.12.0).** `create_issue`,
+`update_issue`, `create_issue_note`, `create_merge_request`, `update_merge_request`, `merge_merge_request`,
+`create_merge_request_note`, `reply_merge_request_discussion`, `reply_issue_discussion`, `create_commit_comment`
+(`note`, `path`, `line` an integer, `line_type`; GitLab runs `/tag` in a commit comment) and `create_pipeline`
+take no query string and only a JSON body sent as
+`application/json` (`tool_query_refused`, `tool_body_refused`, on every send, asked about or not), holding only
+the members their typed operations declare; `target_project_id`, `auto_merge`, `merge_when_pipeline_succeeds`,
+`milestone_id`, `confidential`, `internal`, pipeline `inputs` and every other member are refused. `assignee_ids`
+and `reviewer_ids` are lists of integers. The merge may be sent with no body. The cards show every member
+whole: texts, comma-separated label strings, ids, switches, branches, `sha`; an emptied value says it is empty;
+each pipeline variable's key and whole value (secrets included: the approver decides on them). Nothing is
+cut: GitLab runs quick actions in descriptions, comments and replies, and the end of a text is where one
+would hide. `create_merge_request_discussion` still takes a form or the query, and shows its comment whole
+from each. The apply tools, which already refused a query and other members, also want the JSON body sent as
+`application/json`. A card that cannot show a member (over the card's room of 200 lines and 16 KiB, a variable of
+another shape) refuses the request when it has to be approved (`card_text_not_whole`).
+
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
 `merge_request`), two **lookups** and `lookup_required` (`06 §Context hints and lists`). The agent sends

@@ -177,7 +177,8 @@ aurora-agent call gitlab apply_suggestions 'X-Aurora-Context=project=<project id
 ```
 
 with `batch.json` = `{"ids": [24, 25, 26], "commit_message": "Apply review suggestions"}`. With `curl`, send the
-same header: `-H 'X-Aurora-Context: project=123; merge_request=45'`.
+same header and a JSON body: `-H 'X-Aurora-Context: project=123; merge_request=45' -H 'Content-Type: application/json'`
+(a form body is refused).
 
 **`403 card_lookup_unverified`** means the apply was not sent because Aurora could not show what it would commit.
 Check, in this order:

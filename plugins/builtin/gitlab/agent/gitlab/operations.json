@@ -697,7 +697,7 @@
         "content_type": "application/json",
         "fields": [
           { "name": "ref", "required": true, "type": "string", "description": "Branch or tag to run on" },
-          { "name": "variables", "type": "array", "description": "As JSON: variables:=[{\"key\":\"NAME\",\"value\":\"text\"}]" }
+          { "name": "variables", "type": "array", "description": "As JSON: variables:=[{\"key\":\"NAME\",\"value\":\"text\"}]; each entry may add \"variable_type\": \"env_var\" or \"file\", nothing else" }
         ]
       },
       "tool": "create_pipeline"

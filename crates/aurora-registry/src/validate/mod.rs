@@ -1905,13 +1905,17 @@ fn method_rules(cx: &mut Ctx<'_>) {
                 for (bp, bc, base) in shapes {
                     let empty = BodyCheck::default();
                     if bc.one_of.len() > BODY_CHECK_VARIANTS_MAX
-                        || (base.is_some() && (!bc.one_of.is_empty() || *bc == empty))
+                        || (base.is_some()
+                            && (!bc.one_of.is_empty()
+                                || bc.json_only
+                                || bc.empty_ok
+                                || *bc == empty))
                     {
                         cx.v(
                             "body_check_one_of",
                             &bp,
                             format!(
-                                "tool `{}`: `one_of` holds at most {BODY_CHECK_VARIANTS_MAX} variants, each checking something and none with a `one_of` of its own",
+                                "tool `{}`: `one_of` holds at most {BODY_CHECK_VARIANTS_MAX} variants, each checking something and none with a `one_of`, `json_only` or `empty_ok` of its own",
                                 it.id
                             ),
                         );
@@ -2182,11 +2186,11 @@ fn method_rules(cx: &mut Ctx<'_>) {
                             );
                         }
                     }
-                    if bc.kinds.len() > 8 {
+                    if bc.kinds.len() > 16 {
                         cx.v(
                             "body_check_kinds",
                             &format!("{bp}/kinds"),
-                            format!("tool `{}`: `kinds` covers at most 8 keys", it.id),
+                            format!("tool `{}`: `kinds` covers at most 16 keys", it.id),
                         );
                     }
                     for (k, kinds) in &bc.kinds {
