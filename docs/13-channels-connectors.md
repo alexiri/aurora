@@ -929,6 +929,9 @@ all once** while any member it would allow cannot be shown are refused with the 
 the waiting members of the batch of the same conversation whose cards were queued before it for the same
 space of the same integration and have reached the platform. A member raised after the card was sent,
 one whose card never arrived, and one of another conversation or space stay waiting with their own cards.
+(FIX-331 review) The clicked card is the token's card in the space and with the message the connector
+reports for the click (Mattermost reports both): from another space or another message, only the token's
+own request goes ahead.
 The card's context line says "Allow all once: this and the batch's earlier requests posted here; Block all:
 every waiting one". The rule is judged at click time, so it holds for cards already posted. **Block all**
 blocks every waiting member.

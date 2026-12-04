@@ -756,7 +756,9 @@ minted.
    `APPROVAL_BODY_PEEK`) of the request body *only if* some candidate rule has
    body conditions, a GraphQL- or git-tagged tool may match, a hold could
    occur, or a model allow-list applies to the host (`08 §11.5`); the rest
-   stays in the pipe. Record `truncated`.
+   stays in the pipe. Record `truncated`. (FIX-331 review) When a hold could occur and the
+   identified tool's card shows a body value `whole`, its card reads up to
+   `APPROVAL_WHOLE_BODY_PEEK` (rules keep their own prefix; `§Card lookups`).
 5. **App and tool identification.** (Phase 5, D-231) On a registered instance
    host, first select the registration whose base path covers the path (longest
    wins; none → no instance candidate) and use the app path from here on
@@ -1092,10 +1094,15 @@ carries no error). Nothing is ever cut.
 `whole: true` (`09 §3.4 approvals`; commit messages) is shown as a line, or as a block when it has line
 breaks or is longer than a card value, in what is left of the same budget after the looked-up texts. A
 request about to be asked about (held or parked) is **refused** instead, `403 card_text_not_whole`
-(`details: {app_id, tool_id}`; the message names the field), when such a value does not fit, and, for a
-`lookup_required` entry, also when it cannot be read for certain (a body longer than
-`APPROVAL_BODY_PEEK`, not readable, or with two readings). Where the person's settings let the request
-through without asking, or a grant does, nothing is checked. The park digest of a `lookup_required` tool
+(`details: {app_id, tool_id}`; the message names the field), when such a value does not fit or would be
+past the card's 33 rows, and when it cannot be read for certain: on every entry (FIX-331 review) a body
+read only in part or with two readings (or an address or form naming it twice), and a body that none of
+the entry's `whole` values' decoders reads (not JSON for a JSON value, not sent as a form for a form one;
+a body one of them reads and that has no such value has none); for a `lookup_required` entry also a body
+any of its values cannot be read from. A card with a `whole` body value reads `APPROVAL_WHOLE_BODY_PEEK`
+(256 KiB) of the body instead of `APPROVAL_BODY_PEEK` (16 KiB), so a commit message next to a file's
+content is shown; a longer body is refused (rules still read their own buffer). Where the person's
+settings let the request through without asking, or a grant does, nothing is checked. The park digest of a `lookup_required` tool
 covers its `whole` fields, so a park made on a card without them is asked again.
 
 #### Context hints and lists (phase 6, P6-CARD-3, D-546, D-547, C-1247, SEC-189)

@@ -552,9 +552,11 @@ commit or a file comment nothing. The tagging note's own proposals go in its `lo
 message's own in its `code`.
 
 **Commit messages (FIX-331, D-555; app 1.10.0).** The apply cards and the cards of `create_commit` and
-`write_repository_file` show the commit message whole (`09 §3.4 approvals`, `whole`). An apply whose message
-does not fit the card beside the proposed texts, or whose body cannot be read for certain, is refused
-`403 card_text_not_whole`.
+`write_repository_file` show the commit message whole (`09 §3.4 approvals`, `whole`), and so (FIX-331
+review) does the card of `merge_merge_request` with its merge and squash commit messages. A request whose
+message does not fit the card (beside the proposed texts, for an apply), or whose body cannot be read for
+certain (a commit body over 256 KiB, a message given twice, a JSON body that is not JSON), is refused
+`403 card_text_not_whole`; a larger change is split into several commits.
 
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
