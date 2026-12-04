@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+pub mod cron;
 mod hash;
 mod manifest;
 mod meta;
