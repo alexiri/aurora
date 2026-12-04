@@ -138,8 +138,11 @@ makes one read of your Indico with the connection's own token and shows the answ
 | `cancel_booking`, `cancel_booking_occurrence` | `GET /rooms/api/bookings/{id}` | the room's number, the booking's start and end, and who it is booked for |
 | `add_favorite_room`, `remove_favorite_room` | `GET /rooms/api/rooms/{id}` | the room's name |
 
-An administrator approves these reads with the upgrade (the upgrade lists each one with what it shows).
-No tool gains or loses anything and no scope changes: grants and connections stay as they are. A held
+The reads widen what the package does. The packages that come with an Aurora release take effect
+with the release itself (the audit log records it); a copy of this package installed from anywhere
+else is held until an instance administrator approves it, and the upgrade lists each read with what
+it shows. No tool gains or loses anything and no scope changes: grants and connections stay as they
+are. A held
 request of these five tools is now always waited for while the agent is running (it is not set aside to
 resume later, and an earlier "allow for a while" answer does not cover it), because the card is checked
 again against Indico when you approve; if Indico's answer changed, you are asked again.

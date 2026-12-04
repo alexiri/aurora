@@ -91,10 +91,12 @@
     url: "https://sentry.example.com/api/0/organizations/example-org/issues/1234/"
     headers: { content-type: application/json }
     body: '{"status":"resolved"}'
+  lookups: { issue: { status: 200, body: '{"title":"Boom","shortId":"WEB-4F"}' } }
   expect:
     app: sentry
     tool: update_issue
-    summary: { title: "update an issue", fields: { Organization: example-org, Issue: "1234", Status: resolved } }
+    lookups: { issue: { url: "https://sentry.example.com/api/0/organizations/example-org/issues/1234/", answer: verified } }
+    summary: { title: "update an issue", fields: { Issue title: "Boom", Organization: example-org, Issue: "1234", Status: resolved } }
     upstream: { headers: { authorization: "Bearer tok-fixture-1" } }
 - name: "negative update_issue: PATCH selects no tool"
   connection: { instance_host: sentry.example.com, credentials: { access_token: "tok-fixture-1" } }

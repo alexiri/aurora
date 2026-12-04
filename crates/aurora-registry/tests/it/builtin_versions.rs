@@ -3,7 +3,9 @@
 //! `github` 2.0.0 / `indico` 1.1.1 (verbatim copies in `tests/fixtures/previous/`). Each shipped
 //! version is higher than the previous, is a minor (not a major) upgrade, and widens nothing —
 //! so an instance that has the previous version active takes the new one through the built-in
-//! upgrade path automatically, without waiting for an administrator (09 §10, SEC-15).
+//! upgrade path automatically, without waiting for an administrator (09 §10, SEC-15). Where a
+//! version added card lookups (P6-CARD-2), the test says exactly which and that nothing else
+//! widens.
 use aurora_registry::Manifest;
 use aurora_registry::diff::widens;
 use aurora_registry::manifest::parse_semver;
@@ -40,6 +42,19 @@ fn check_upgrade(id: &str, previous: &str, shipped: &str) -> Vec<aurora_registry
     widens(&old, &new)
 }
 
+/// (P6-CARD-2) The tools whose card gained a lookup, which is the only thing allowed to widen.
+fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> {
+    let mut tools: Vec<String> = w
+        .iter()
+        .map(|x| match x {
+            aurora_registry::diff::Widening::Lookup { tool, .. } => tool.clone(),
+            other => panic!("{id} widens more than card lookups: {other:?}"),
+        })
+        .collect();
+    tools.sort();
+    tools
+}
+
 #[test]
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
@@ -47,13 +62,15 @@ fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     check("github", "2.0.0", "2.5.1");
 }
 
-/// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump
-/// that widens nothing, so they replace their previous version by themselves; every member of a
-/// family is in the package, and a family has the same name on all members.
+/// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
+/// `github` widens nothing, and `atlassian` only the card lookup of the Data Center page update
+/// (P6-CARD-2). Every member of a family is in the package, and a family has the same name on all
+/// members.
 #[test]
-fn github_2_2_0_and_atlassian_1_1_0_declare_families_without_widening() {
+fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
     check("github", "2.1.0", "2.5.1");
-    check("atlassian", "1.0.3", "1.6.2");
+    let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
+    assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [
         ("github", vec![("github", vec!["github", "github-ghes"])]),
         (
@@ -82,14 +99,15 @@ fn github_2_2_0_and_atlassian_1_1_0_declare_families_without_widening() {
 /// app with two preset instances. Dropping apps is a major version, but it widens nothing (the
 /// hosts were all claimed by 1.0.2 already), and the shipped version takes over every old app.
 #[test]
-fn sentry_2_0_0_replaces_1_0_2_without_widening_and_takes_over_the_old_apps() {
+fn sentry_2_0_0_replaces_1_0_2_widening_only_the_card_lookup_and_takes_over_the_old_apps() {
     let old = read("tests/fixtures/previous/sentry-1.0.2.yaml");
     let new = read("../../plugins/builtin/sentry/plugin.yaml");
     assert_eq!(old.package.version, "1.0.2");
-    assert_eq!(new.package.version, "2.4.0");
+    assert_eq!(new.package.version, "2.5.0");
     assert!(is_major_upgrade(&old.package.version, &new.package.version));
+    // (P6-CARD-2) Only the issue card's lookup widens.
     let w = widens(&old, &new);
-    assert!(w.is_empty(), "sentry 1.0.2 -> 2.0.0 widens: {w:?}");
+    assert_eq!(lookup_tools("sentry", &w), ["update_issue"]);
     let old_ids: Vec<&str> = old.apps.iter().map(|a| a.about.id.as_str()).collect();
     assert_eq!(
         old_ids,
@@ -128,18 +146,11 @@ fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_wideni
 #[test]
 fn indico_1_7_0_replaces_1_1_1_widening_only_its_card_lookups() {
     // (P6-CARD-2) The booking and room cards read the booking or the room by id: a manifest
-    // widening an administrator approves, and the only one. Nothing else of the package widens.
+    // widening (held for an administrator unless the release itself ships the package, D-381),
+    // and the only one. Nothing else of the package widens.
     let w = check_upgrade("indico", "1.1.1", "1.7.0");
-    let mut tools: Vec<String> = w
-        .iter()
-        .map(|x| match x {
-            aurora_registry::diff::Widening::Lookup { tool, .. } => tool.clone(),
-            other => panic!("indico 1.1.1 -> 1.7.0 widens more than lookups: {other:?}"),
-        })
-        .collect();
-    tools.sort();
     assert_eq!(
-        tools,
+        lookup_tools("indico", &w),
         [
             "add_favorite_room",
             "cancel_booking",

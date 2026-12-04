@@ -1,6 +1,6 @@
 package:
   id: grafana
-  version: 1.9.0
+  version: 1.10.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -524,7 +524,15 @@ apps:
           - { label: Evaluations to resolve, source: body, steps: [ { json: /missingSeriesEvalsToResolve } ] }
       delete_alert_rule:
         title: delete an alert rule
+        lookups:
+          rule:
+            vars:
+              uid: { source: path, segment: 5, pattern: "^[a-zA-Z0-9_-]{1,64}$" }
+            get: "/api/v1/provisioning/alert-rules/{uid}"
+            take: { title: /title, group: /ruleGroup }
         fields:
+          - { label: Rule title, source: lookup, lookup: rule, take: title }
+          - { label: Rule group, source: lookup, lookup: rule, take: group }
           - { label: Rule, source: path, segment: 5 }
       query_datasources:
         title: run a data source query

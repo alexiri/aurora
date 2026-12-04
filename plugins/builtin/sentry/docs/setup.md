@@ -67,8 +67,15 @@ documents that endpoint on `sentry.io` and self-hosted servers only, so on a reg
 served and the organization slug comes from the connection.
 
 Changing an issue (resolve, ignore, assign, bookmark: `PUT` on the issue) is a separate permission
-and is held for approval. The approval shows the organization, the issue, the new status and the
-assignee.
+and is held for approval. The approval shows the issue's title and short id, the organization, the
+issue number, the new status and the assignee. The title and short id are read from Sentry when the
+change is held (since 2.5.0): one `GET` of that issue with the connection's own token. The package
+that comes with an Aurora release takes effect with the release; a copy installed from elsewhere
+waits for an instance administrator, who sees the read. Grants and connections are unaffected. A token that cannot
+read the issue, a slow Sentry or a very large answer (over 64 KiB) shows "not verified" with a
+warning and never blocks you. Because the card is checked again when you approve, a held change is
+waited for while the agent runs (not set aside to resume later), and an earlier "allow for a while"
+answer does not cover it.
 
 ## Upgrading from the four Sentry apps
 

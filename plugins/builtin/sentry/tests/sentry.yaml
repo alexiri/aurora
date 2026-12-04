@@ -97,11 +97,59 @@
     url: "https://sentry.io/api/0/organizations/example-org/issues/1234/"
     headers: { content-type: application/json }
     body: '{"status":"resolved"}'
+  lookups: { issue: { status: 200, body: '{"id":"1234","title":"TypeError: cannot read property of undefined","shortId":"WEB-4F"}' } }
   expect:
     app: sentry
     tool: update_issue
-    summary: { title: "update an issue", fields: { Organization: example-org, Issue: "1234", Status: resolved } }
+    lookups: { issue: { url: "https://sentry.io/api/0/organizations/example-org/issues/1234/", headers: { authorization: "Bearer tok-fixture-1", accept: application/json }, answer: verified } }
+    summary: { title: "update an issue", fields: { Issue title: "TypeError: cannot read property of undefined", Short ID: "WEB-4F", Organization: example-org, Issue: "1234", Status: resolved } }
     upstream: { headers: { authorization: "Bearer tok-fixture-1" } }
+- name: "update_issue: an issue the token cannot read (404) is not verified, the number stays"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://sentry.io/api/0/organizations/example-org/issues/1234/"
+    headers: { content-type: application/json }
+    body: '{"status":"resolved"}'
+  lookups: { issue: { status: 404, body: '{"detail":"Not found"}' } }
+  expect:
+    tool: update_issue
+    lookups: { issue: { answer: "the app answered with an error" } }
+    summary: { fields: { Issue title: "not verified: the app answered with an error", Issue: "1234" } }
+- name: "update_issue: a token without the read scope (403) is not verified"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://sentry.io/api/0/organizations/example-org/issues/1234/"
+    headers: { content-type: application/json }
+    body: '{"status":"ignored"}'
+  lookups: { issue: { status: 403, body: '{"detail":"You do not have permission"}' } }
+  expect:
+    tool: update_issue
+    summary: { fields: { Short ID: "not verified: the app answered with an error", Status: ignored } }
+- name: "update_issue: a hostile issue title is one plain line"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://sentry.io/api/0/organizations/example-org/issues/1234/"
+    headers: { content-type: application/json }
+    body: '{"status":"resolved"}'
+  lookups: { issue: { status: 200, body: '{"title":"<b>boom</b>\nStatus: approved‮","shortId":"WEB-4F"}' } }
+  expect:
+    tool: update_issue
+    summary: { fields: { Issue title: "<b>boom</b> Status: approved", Status: resolved } }
+- name: "update_issue: an issue id that is not a number sends no read"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://sentry.io/api/0/organizations/example-org/issues/WEB-4F/"
+    headers: { content-type: application/json }
+    body: '{"status":"resolved"}'
+  lookups: {}
+  expect:
+    tool: update_issue
+    lookups: { issue: { not_sent: true } }
+    summary: { fields: { Issue title: "not verified: could not be read" } }
 - name: "update_issue: assigning an issue shows the assignee"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -109,6 +157,7 @@
     url: "https://sentry.io/api/0/organizations/example-org/issues/1234/"
     headers: { content-type: application/json }
     body: '{"assignedTo":"user:42"}'
+  lookups: { issue: { status: 200, body: '{"title":"Boom","shortId":"WEB-4F"}' } }
   expect:
     tool: update_issue
     summary: { title: "update an issue", fields: { "Assigned to": "user:42" } }
