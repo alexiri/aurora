@@ -59,10 +59,13 @@ pub enum Verb {
     Describe { target: String, name: String },
     /// Call an operation: `call <app> <operation> [name=value | name:=<json> …]`, or
     /// `call <app> --path /x [--method M]` for anything not listed. With --path, `name=value`
-    /// are query parameters and `name:=<json>` are JSON body fields.
+    /// are query parameters and `name:=<json>` are JSON body fields. `name=@file` sends a file's
+    /// text as the value and `name:=@file.json` its JSON; write `name=\@…` for text that starts
+    /// with @.
     Call {
         target: String,
-        /// The operation, then `name=value` / `name:=<json>` arguments.
+        /// The operation, then `name=value` / `name:=<json>` arguments (`name=@file` and
+        /// `name:=@file.json` read a file; `name=\@…` is a literal @).
         rest: Vec<String>,
         /// Account letter or connection id (apps with several accounts).
         #[arg(long)]

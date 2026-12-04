@@ -182,7 +182,8 @@ fn platform_tools_fragment(p: &PlatformToolsInfo) -> String {
     let mut o = String::from(
         "## Platform tools\n\nBesides the tools you see, Aurora gives you these, which you call from \
 your sandbox: `aurora-agent search <words>` finds one, `aurora-agent describe aurora <name>` shows \
-its arguments, `aurora-agent call aurora <name> key=value …` runs it and prints the result.\n\n",
+its arguments, `aurora-agent call aurora <name> key=value …` runs it and prints the result. \
+`key=@file` sends a file's text, `key=\\@…` a literal `@`.\n\n",
     );
     let local = ToolFamily {
         name: "processes".into(),
