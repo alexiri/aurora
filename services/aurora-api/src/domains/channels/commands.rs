@@ -535,6 +535,12 @@ impl Cmd<'_> {
                 "approval_ambiguous"
             }));
         };
+        // (P6-CARD-4) The typed command allows only what a card in this space could show whole.
+        let shared = self.c.space.kind.as_str() != "dm";
+        if approve && !super::cards::build::chat_rows(&a.summary, shared).whole() {
+            self.reply(super::cards::build::NOT_WHOLE).await?;
+            return Ok(outcome("not_whole"));
+        }
         let mut tx = audit::begin(self.state).await.retry()?;
         // The conversation and its task before the approval row, as every decision takes them.
         let conversations: Vec<Uuid> = a.conversation_id.into_iter().collect();

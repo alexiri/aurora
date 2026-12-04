@@ -78,6 +78,12 @@ pub struct Client {
 }
 
 impl Client {
+    /// The server this client talks to.
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base
+    }
+
     /// `bearer`: API key (`auk_…`/`auo_…`) or agent token.
     ///
     /// (FIX-118, PKG-6) The base URL must be `https://`, or `http://` to a loopback host: the

@@ -334,6 +334,13 @@ impl Click<'_> {
                     .ok_or_else(gone)?;
                 self.authorize_subject(c, a.workspace_id, a.conversation_id)
                     .await?;
+                // (P6-CARD-4) Such a card mints no Allow; nor does a click allow what chat
+                // cannot show.
+                if *decision == Decision::Approve
+                    && !cards::build::chat_rows(&a.summary, false).whole()
+                {
+                    return refuse("not_whole", cards::build::NOT_WHOLE);
+                }
                 self.consume(claims, exp).await?;
                 let d = gate(*decision);
                 crate::domains::approvals::service::decide(s, c, a.id, d, false).await?;
@@ -355,6 +362,16 @@ impl Click<'_> {
                 }
                 self.authorize_subject(c, a.workspace_id, a.conversation_id)
                     .await?;
+                // (P6-CARD-4) Allowing the batch allows every waiting request of it: not from
+                // chat while one of them cannot be read there.
+                if *decision == Decision::Approve
+                    && approvals::pending_batch_summaries(&s.pool, *agent_id, &batch)
+                        .await?
+                        .iter()
+                        .any(|x| !cards::build::chat_rows(x, false).whole())
+                {
+                    return refuse("not_whole", cards::build::NOT_WHOLE);
+                }
                 self.consume(claims, exp).await?;
                 crate::domains::approvals::service::decide_batch(
                     s,

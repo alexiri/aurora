@@ -5,6 +5,7 @@ use super::Minter;
 use crate::domains::channels::card_requests::AgentChoice;
 use aurora_channels::card::{Block, ButtonItem, ButtonStyle, Card, MAX_OPTIONS};
 use aurora_channels::{ActionKind, Decision};
+use aurora_core::limits::CARD_CHAT_BLOCK_MAX;
 use aurora_core::{ApiError, sanitize};
 use aurora_db::repo::action_approvals::ActionApprovalRow;
 use aurora_db::repo::approvals::ApprovalRow;
@@ -57,6 +58,143 @@ fn approval_buttons(
         ButtonStyle::Danger,
         m.mint(subject, mk(Decision::Deny))?,
     )])
+}
+
+/// (P6-CARD-4) What an Allow from chat answers when chat cannot show the whole request.
+pub const NOT_WHOLE: &str = "Not all of this request can be shown here, so it can't be allowed from chat. Read all of it on its approval page in Aurora and decide there.";
+
+/// What a chat card can show of an approval's rows.
+pub struct ChatRows {
+    fields: Vec<(String, String)>,
+    /// Rows past the card's limit.
+    left_out: usize,
+    /// (P6-CARD-4) A proposed text that is only excerpted (or, in a shared space, not shown).
+    excerpted: bool,
+    shared: bool,
+}
+
+impl ChatRows {
+    /// Whether everything a person must read before allowing the request is here.
+    pub fn whole(&self) -> bool {
+        self.left_out == 0 && !self.excerpted
+    }
+
+    /// What is missing and where to read it; `None` for a whole card.
+    fn notice(&self) -> Option<String> {
+        if self.whole() {
+            return None;
+        }
+        let mut missing = Vec::new();
+        if self.excerpted {
+            missing.push(if self.shared {
+                "the proposed text is not shown in a shared space".to_owned()
+            } else {
+                "the proposed text is longer than a chat message shows".to_owned()
+            });
+        }
+        if self.left_out > 0 {
+            missing.push(format!(
+                "{} more rows of this request are only on its approval page in Aurora",
+                self.left_out
+            ));
+        }
+        Some(format!(
+            "Not everything is shown here: {}. To allow it, read all of it on its approval page in Aurora and decide there.",
+            missing.join(", and ")
+        ))
+    }
+}
+
+/// Lines and characters of the excerpt of a text that a chat card cannot show whole.
+const EXCERPT_LINES: usize = 3;
+const EXCERPT_LINE_CHARS: usize = 60;
+const EXCERPT_HEADING_CHARS: usize = 120;
+
+/// What stands before every line of a proposed text, so that none can pose as the card's own.
+const QUOTE: &str = "│ ";
+
+/// (P6-CARD-4) A multi-line value as a chat card shows it: whole, when the card's own text
+/// handling would leave every character as it is (it collapses runs of spaces, indentation and
+/// empty lines, so a text with them is not whole here); else an excerpt that says how much is
+/// missing. `true`: excerpted.
+fn chat_block(heading: Option<&str>, text: &str) -> (String, bool) {
+    let quoted: Vec<String> = text.split('\n').map(|l| format!("{QUOTE}{l}")).collect();
+    let mut said = quoted.join("\n");
+    if let Some(h) = heading {
+        said = format!("{h}\n{said}");
+    }
+    // An empty line of the text is its bar alone: the space after it would be trimmed.
+    let said = said.replace(&format!("{QUOTE}\n"), "│\n");
+    let said = said
+        .strip_suffix(QUOTE)
+        .map_or(said.clone(), |s| format!("{s}│"));
+    if sanitize::block(&said, CARD_CHAT_BLOCK_MAX) == said {
+        return (said, false);
+    }
+    let mut out = String::new();
+    if let Some(h) = heading {
+        out.push_str(&sanitize::one_line(h, EXCERPT_HEADING_CHARS));
+        out.push('\n');
+    }
+    for line in quoted.iter().take(EXCERPT_LINES) {
+        out.push_str(&sanitize::one_line(line, EXCERPT_LINE_CHARS));
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "… only the start is shown here: {} lines, {} characters in all.",
+        quoted.len(),
+        text.chars().count()
+    ));
+    (out, true)
+}
+
+/// (P6-CARD-3, P6-CARD-4) The rows of a stored summary for a chat card. In a shared space
+/// (D-178) none is shown; there a proposed text is still said to be missing, so that nobody
+/// allows it unread.
+pub fn chat_rows(summary: &Value, shared: bool) -> ChatRows {
+    let all: &[Value] = summary
+        .get("fields")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    if shared {
+        return ChatRows {
+            fields: Vec::new(),
+            left_out: 0,
+            excerpted: all.iter().any(is_block),
+            shared,
+        };
+    }
+    let mut excerpted = false;
+    let mut fields: Vec<(String, String)> = all
+        .iter()
+        .filter_map(|f| {
+            let label = f.get("label")?.as_str()?.to_owned();
+            let value = f.get("value")?.as_str()?;
+            if !is_block(f) {
+                return Some((label, value.to_owned()));
+            }
+            let heading = f.pointer("/block/heading").and_then(Value::as_str);
+            let (shown, cut) = chat_block(heading, value);
+            excerpted |= cut;
+            Some((label, shown))
+        })
+        .collect();
+    // A chat card holds a limited number of rows: it never shows fewer than the approval has
+    // without saying so.
+    let left_out = fields
+        .len()
+        .saturating_sub(aurora_channels::card::MAX_FIELDS);
+    fields.truncate(aurora_channels::card::MAX_FIELDS);
+    ChatRows {
+        fields,
+        left_out,
+        excerpted,
+        shared,
+    }
+}
+
+fn is_block(f: &Value) -> bool {
+    f.get("block").is_some_and(Value::is_object)
 }
 
 /// The parked sentence of `13 §5.6`; the window is rounded up to whole minutes.
@@ -113,40 +251,18 @@ pub fn approval(
         None => format!("{} wants to {}", sentence.agent.name, sentence.action),
     };
     let mut blocks = vec![Block::header("Approval needed"), Block::data(&title)];
-    let mut fields: Vec<(String, String)> = row
-        .summary
-        .get("fields")
-        .and_then(Value::as_array)
-        .filter(|_| !shared)
-        .map(|a| {
-            a.iter()
-                .filter_map(|f| {
-                    Some((
-                        f.get("label")?.as_str()?.to_owned(),
-                        f.get("value")?.as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    // (P6-CARD-3) A chat card holds a limited number of rows: it never shows fewer than the
-    // approval has without saying so.
-    let left_out = fields
-        .len()
-        .saturating_sub(aurora_channels::card::MAX_FIELDS);
-    fields.truncate(aurora_channels::card::MAX_FIELDS);
-    if !fields.is_empty() {
+    let rows = chat_rows(&row.summary, shared);
+    if !rows.fields.is_empty() {
         blocks.push(blk(Block::fields(
-            fields.iter().map(|(l, v)| (l.as_str(), v.as_str())),
+            rows.fields.iter().map(|(l, v)| (l.as_str(), v.as_str())),
         ))?);
     }
-    // (P6-CARD-3 review) Nobody approves what they could not read: a card that leaves rows out
-    // offers only the refusal here; allowing is done on the approval page, which shows them all.
-    let whole = left_out == 0;
-    if !whole {
-        blocks.push(Block::text(&format!(
-            "Not everything is shown here: {left_out} more rows of this request are only on its approval page in Aurora. To allow it, read all of them and decide there."
-        )));
+    // (P6-CARD-3 review, P6-CARD-4) Nobody approves what they could not read: a card that
+    // leaves rows out or cannot show a proposed text whole offers only the refusal here;
+    // allowing is done on the approval page, which shows all of it.
+    let whole = rows.whole();
+    if let Some(notice) = rows.notice() {
+        blocks.push(Block::text(&notice));
     }
     let mut ctx = format!("Agent: {}", row.agent_name.as_deref().unwrap_or("unknown"));
     if let Some(rule) = &row.rule_name {

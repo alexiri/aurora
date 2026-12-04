@@ -1362,6 +1362,11 @@ pub async fn approval_notice(
     // The target workspace, so the web card asks the API whether its reader may decide there
     // (never inferred client-side) and can name it.
     let mut extra = json!({"approval_id": row.id, "workspace_id": row.workspace_id});
+    // (P6-CARD-4) The origin card shows no request field: where a proposed text must be read
+    // first, it offers no Approve and sends the person to the approval page.
+    if a.has_block() {
+        extra["read_whole"] = json!(true);
+    }
     // The outcome line with the approver's name, for a conversation that may carry it.
     let mut named = None;
     // (P6-XORG-1) An approval raised in another organization's task says whose it is on the card:

@@ -204,6 +204,19 @@ pub struct ApprovalAgent {
 pub struct SummaryField {
     pub label: String,
     pub value: String,
+    /// (P6-CARD-4) The value is a proposed text over several lines. Absent: one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<TextBlock>,
+}
+
+/// (P6-CARD-4) What a multi-line value says about itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TextBlock {
+    pub lines: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

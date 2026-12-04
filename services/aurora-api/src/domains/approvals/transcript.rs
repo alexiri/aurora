@@ -99,6 +99,11 @@ pub async fn write(
         Kind::Pending => {
             payload["expires_at"] = json!(row.deadline);
             payload["parked"] = json!(row.parked);
+            // (P6-CARD-4) A proposed text must be read before it is allowed: no answer is
+            // offered where only this event is shown.
+            if a.has_block() {
+                payload["read_whole"] = json!(true);
+            }
         }
         Kind::Decided => {
             payload["decision"] = json!(if row.status == "approved" {

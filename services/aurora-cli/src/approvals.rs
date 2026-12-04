@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use aurora_client::types::{Approval, Decision};
 use aurora_client::{Client, Error};
+use aurora_core::limits::{CARD_TERMINAL_BLOCK_CHARS, CARD_TERMINAL_BLOCK_LINES};
 
 pub struct WatchOpts {
     pub json: bool,
@@ -16,6 +17,55 @@ pub struct WatchOpts {
     pub max_rounds: Option<usize>,
     pub wait_secs: u64,
     pub retry_delay: Duration,
+}
+
+/// Lines of an excerpt, and characters of each.
+const EXCERPT_LINES: usize = 3;
+const EXCERPT_LINE_CHARS: usize = 100;
+
+/// (P6-CARD-4) One line of a proposed text as the terminal prints it: tabs as four spaces (so
+/// indentation stays), no other control character.
+fn text_line(line: &str) -> String {
+    aurora_client::clean(&line.replace('\t', "    "))
+}
+
+/// Whether the terminal prints a proposed text whole.
+fn printed_whole(text: &str) -> bool {
+    text.split('\n').count() <= CARD_TERMINAL_BLOCK_LINES
+        && text.chars().count() <= CARD_TERMINAL_BLOCK_CHARS
+}
+
+/// Whether everything a person must read before approving is printed (D-551).
+fn readable(a: &Approval) -> bool {
+    a.summary
+        .fields
+        .iter()
+        .all(|f| f.block.is_none() || printed_whole(&f.value))
+}
+
+/// A multi-line value: each of its lines behind a bar, so none can pose as another row; a text
+/// too long to print here as an excerpt that says how much is missing.
+fn format_block(s: &mut String, label: &str, heading: Option<&str>, text: &str) {
+    s.push_str(&format!("  {label}:"));
+    if let Some(h) = heading {
+        s.push_str(&format!(" {}", aurora_client::clean(h)));
+    }
+    s.push('\n');
+    if printed_whole(text) {
+        for line in text.split('\n') {
+            s.push_str(&format!("    | {}\n", text_line(line)));
+        }
+        return;
+    }
+    for line in text.split('\n').take(EXCERPT_LINES) {
+        let line: String = text_line(line).chars().take(EXCERPT_LINE_CHARS).collect();
+        s.push_str(&format!("    | {line}\n"));
+    }
+    s.push_str(&format!(
+        "    … only the start is shown here: {} lines, {} characters in all.\n",
+        text.split('\n').count(),
+        text.chars().count()
+    ));
 }
 
 /// Every server-supplied string is printed without control characters (FIX-118, PKG-7): an
@@ -35,7 +85,10 @@ pub fn format_approval(a: &Approval) -> String {
         c(&a.path)
     ));
     for f in &a.summary.fields {
-        s.push_str(&format!("  {}: {}\n", c(&f.label), c(&f.value)));
+        match &f.block {
+            None => s.push_str(&format!("  {}: {}\n", c(&f.label), c(&f.value))),
+            Some(b) => format_block(&mut s, &c(&f.label), b.heading.as_deref(), &f.value),
+        }
     }
     if let Some(t) = &a.summary.text {
         s.push_str(&format!("  {}\n", c(t)));
@@ -87,15 +140,29 @@ pub async fn watch(
                 continue;
             }
             write!(out, "{}", format_approval(&a))?;
+            // (P6-CARD-4) Nobody approves what was not shown to them.
+            let whole = readable(&a);
+            if !whole {
+                writeln!(
+                    out,
+                    "  Not all of it can be shown here, so it can't be approved from the terminal: read it on the Approvals page of the dashboard ({}).",
+                    client.base_url()
+                )?;
+            }
+            let choices = if whole {
+                "[a]pprove / [d]eny / [s]kip"
+            } else {
+                "[d]eny / [s]kip"
+            };
             loop {
-                write!(out, "  [a]pprove / [d]eny / [s]kip > ")?;
+                write!(out, "  {choices} > ")?;
                 out.flush()?;
                 let mut line = String::new();
                 if input.read_line(&mut line)? == 0 {
                     return Ok(()); // EOF
                 }
                 let decision = match line.trim().to_ascii_lowercase().as_str() {
-                    "a" | "approve" => Decision::Approve,
+                    "a" | "approve" if whole => Decision::Approve,
                     "d" | "deny" => Decision::Deny,
                     "s" | "skip" | "" => {
                         writeln!(out, "  skipped")?;
@@ -153,6 +220,62 @@ mod tests {
         // A newline inside a value cannot start a fake line either.
         assert_eq!(s.lines().filter(|l| l.contains("Bcc: x")).count(), 1);
         assert!(s.contains("To: a@b]0;pwnedBcc: x"), "{s}");
+    }
+
+    fn proposing(id: &str, text: &str) -> serde_json::Value {
+        let mut v = ap(id, "w1");
+        v["summary"]["fields"] = json!([{"label": "Proposed text", "value": text,
+            "block": {"lines": text.split('\n').count(), "heading": "src/a.rs, lines 1 to 2"}}]);
+        v
+    }
+
+    /// (P6-CARD-4) A short proposed text is printed whole, line by line behind a bar.
+    #[test]
+    fn a_short_proposal_is_printed_whole() {
+        let a: Approval =
+            serde_json::from_value(proposing("p", "fn a() {\n\tb();\u{1b}[2J\n}\nrule: none"))
+                .unwrap();
+        let s = format_approval(&a);
+        assert!(
+            s.contains(
+                "  Proposed text: src/a.rs, lines 1 to 2\n    | fn a() {\n    |     b();[2J\n    | }\n    | rule: none\n"
+            ),
+            "{s}"
+        );
+        assert!(readable(&a));
+    }
+
+    /// (P6-CARD-4) A long one is excerpted, says how much is missing, and the terminal offers
+    /// no approval for it: `a` does nothing.
+    #[tokio::test]
+    async fn a_long_proposal_cannot_be_approved_from_the_terminal() {
+        let text = "x\n".repeat(40) + "last";
+        let s = MockServer::start().await;
+        Mock::given(path("/v1/approvals/pending"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"items": [proposing("p1", &text)]})),
+            )
+            .mount(&s)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&s)
+            .await;
+        let c = Client::new(&s.uri(), Some("auk_k".into())).unwrap();
+        let mut out = Vec::new();
+        let mut input: &[u8] = b"a\napprove\ns\n";
+        watch(&c, &opts(false, None), &mut input, &mut out)
+            .await
+            .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(said.contains("41 lines, 84 characters in all"), "{said}");
+        assert!(!said.contains("last"), "{said}");
+        assert!(!said.contains("[a]pprove"), "{said}");
+        assert!(said.contains("[d]eny / [s]kip"), "{said}");
+        assert!(said.contains("Approvals page of the dashboard"), "{said}");
+        assert!(said.contains("skipped"), "{said}");
     }
 
     async fn server() -> MockServer {

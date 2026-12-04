@@ -7,7 +7,24 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SummaryField {
     pub label: String,
+    /// One line, or, with `block`, the whole proposed text with its line breaks. Untrusted
+    /// plain text.
     pub value: String,
+    /// (P6-CARD-4, C-1253) Present on a value of several lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<SummaryTextBlock>,
+}
+
+/// (P6-CARD-4, C-1253) What a multi-line summary value says about itself.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SummaryTextBlock {
+    pub lines: u32,
+    /// What the text is about, in one line (a file and its lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// What was written out so that nothing of the text is out of sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -19,6 +36,13 @@ pub struct ApprovalSummary {
     pub group: Option<String>,
     /// `template` | `hook` | `generic`
     pub source: String,
+}
+
+impl Approval {
+    /// (P6-CARD-4) Whether the card shows a text over several lines.
+    pub fn has_block(&self) -> bool {
+        self.summary.fields.iter().any(|f| f.block.is_some())
+    }
 }
 
 #[derive(Serialize, ToSchema)]
