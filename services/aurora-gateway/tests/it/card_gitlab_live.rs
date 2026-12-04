@@ -611,7 +611,7 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     );
     assert_eq!(
         get(&card_a, &format!("Proposed text ({a})")),
-        Some("(· = space) \"fixed three\\n····indented\\n\"")
+        Some("fixed three\n    indented")
     );
     approve(&gw.pool, id, gw.w.ws).await;
     let r = t.await.unwrap();
@@ -689,16 +689,14 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     );
     tokio::time::sleep(Duration::from_secs(10)).await;
 
-    // Hostile text: one clamped line that says it is cut and holds hidden characters.
+    // Hostile text: all of it on the card, its hidden characters written out.
     let (hid, card_h, t) = held(&gw, one(h), at(mr.iid), json!({}), &[id]).await;
     let shown = get(&card_h, &format!("Proposed text ({h})")).unwrap();
     assert!(
-        shown.starts_with("CUT, read all of it in the app ("),
+        shown.contains("evil()") && shown.contains("\\u{202E}"),
         "{shown}"
     );
-    assert!(shown.contains("HAS HIDDEN CHARACTERS."), "{shown}");
     assert!(!shown.contains('\u{202e}') && !shown.contains('\u{200b}'));
-    assert!(shown.chars().count() <= 200);
     // (review) Said first too, where a chat card's row limit cannot drop it.
     assert_eq!(card_h.iter().filter(|(l, _)| l == "Warning").count(), 1);
     assert_eq!(card_h[0].0, "Warning", "{card_h:?}");

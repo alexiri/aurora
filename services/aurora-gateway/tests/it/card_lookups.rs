@@ -12,6 +12,7 @@ use aurora_gateway::ca;
 use aurora_gateway::decide::{PolicyHandler, PolicyHandlerParts};
 use aurora_gateway::hold::Holds;
 use aurora_gateway::invalidation::Hub;
+use aurora_gateway::park::ParkConfig;
 use aurora_gateway::plaintext::PlaintextCache;
 use aurora_gateway::reqlog::RequestLog;
 use aurora_gateway::resolve::{PolicySource, Resolver};
@@ -253,6 +254,38 @@ async fn start(pool: sqlx::PgPool, lookup_required: bool, grant_cancel: bool) ->
 }
 
 async fn start_with(pool: sqlx::PgPool, snap: Value, grant_cancel: bool) -> Env {
+    start_as(pool, snap, grant_cancel, false).await
+}
+
+/// A hosted agent's turn in a conversation, with parking on: a long approval is parked.
+async fn start_parking(pool: sqlx::PgPool, snap: Value) -> Env {
+    start_as(pool, snap, true, true).await
+}
+
+/// The credential of a turn of a hosted agent: parkable.
+struct Hosted {
+    w: World,
+    conversation: Uuid,
+}
+
+#[async_trait]
+impl CredentialResolver for Hosted {
+    async fn resolve(&self, token: &str) -> Result<Option<RequestIdentity>, ResolveError> {
+        Ok((token == TOKEN).then(|| {
+            let mut i = crate::common::identity(
+                CredentialKind::Context,
+                self.w.agent,
+                self.w.ws,
+                self.w.org,
+            );
+            i.conversation_id = Some(self.conversation);
+            i.turn_id = Some(Uuid::now_v7());
+            i
+        }))
+    }
+}
+
+async fn start_as(pool: sqlx::PgPool, snap: Value, grant_cancel: bool, parking: bool) -> Env {
     let w = World {
         org: Uuid::now_v7(),
         ws: Uuid::now_v7(),
@@ -370,13 +403,20 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, grant_cancel: bool) -> Env 
     while !hub.is_connected() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let holds = Arc::new(Holds::new(
-        pool.clone(),
-        hub,
-        Uuid::now_v7(),
-        Duration::from_secs(60),
-        Some(rx),
-    ));
+    let holds = Arc::new(
+        Holds::new(
+            pool.clone(),
+            hub,
+            Uuid::now_v7(),
+            Duration::from_secs(60),
+            Some(rx),
+        )
+        .with_park(ParkConfig {
+            enabled: parking,
+            threshold_secs: 30,
+            ..ParkConfig::default()
+        }),
+    );
     let rows = Arc::new(crate::common::Capture::default());
     let log = RequestLog::new(rows.clone());
     let guard = Arc::new(
@@ -398,7 +438,15 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, grant_cancel: bool) -> Env 
         .with_card_lookups(runner),
     );
     let gw = ca::generate("gw").unwrap();
-    let (proxy, _) = crate::common::spawn_proxy(&gw, Arc::new(Static(w)), handler, None).await;
+    let resolver: Arc<dyn CredentialResolver> = if parking {
+        Arc::new(Hosted {
+            w,
+            conversation: Uuid::now_v7(),
+        })
+    } else {
+        Arc::new(Static(w))
+    };
+    let (proxy, _) = crate::common::spawn_proxy(&gw, resolver, handler, None).await;
     Env {
         w,
         proxy,
@@ -1045,19 +1093,15 @@ async fn a_change_beyond_what_the_card_shows_asks_again_and_a_vanished_element_r
     let long = "x".repeat(400);
     env.answer(two_pages(&format!("{long}a")));
     let (first, c, t) = hold_at(&env, CANCEL, WHERE).await;
-    let shown = get(&c, "Note (42)").unwrap().to_owned();
-    assert!(
-        shown.starts_with("CUT, read all of it in the app (1 lines, 401 characters). \""),
-        "{shown}"
-    );
-    assert!(shown.chars().count() <= 200);
-    // Only the part the card cut off differs.
+    // (P6-CARD-4) A long text is on the card whole.
+    assert_eq!(get(&c, "Note (42)"), Some(&*format!("{long}a")), "{c:?}");
+    // Only its last character differs.
     env.answer(two_pages(&format!("{long}b")));
     approve(&env.pool, first, env.w.ws).await;
     let second = pending(&env.pool, env.w.ws, &[first]).await;
     assert_eq!(
         get(&card(&env.pool, second).await, "Note (42)"),
-        Some(&*shown)
+        Some(&*format!("{long}b"))
     );
     assert!(env.executed().is_empty());
     // Gone at the next release: refused.
@@ -1186,6 +1230,169 @@ async fn a_header_given_twice_is_no_lookup_variable() {
     assert_eq!(env.lookups().last().unwrap().path, "/rooms/api/bookings/42");
     approve(&env.pool, id, env.w.ws).await;
     assert_eq!(t.await.unwrap().status, 200);
+}
+
+// ---- Parking and grants (P6-CARD-4, D-551, SEC-192) ----
+
+/// A parked repeat: the answer's code and the approval id it names.
+fn parked(r: &Reply) -> (String, Uuid) {
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    (
+        v["error"]["code"].as_str().unwrap_or_default().to_owned(),
+        v["error"]["details"]["approval_id"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default(),
+    )
+}
+
+async fn digest(env: &Env, id: Uuid) -> Option<Vec<u8>> {
+    sqlx::query_scalar("SELECT card_lookups FROM approvals WHERE id=$1")
+        .bind(id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+async fn deny(env: &Env, id: Uuid) {
+    sqlx::query(
+        "UPDATE approvals SET status='denied', decided_at=now(), resolved_at=now() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_parked_request_is_looked_up_once_and_released_without_a_read() {
+    let db = TestDb::new().await;
+    let env = start_parking(db.pool().clone(), snapshot(true)).await;
+    env.answer(booking("Room A"));
+    let r = send(&env, "POST", CANCEL, "").await;
+    let (code, id) = parked(&r);
+    assert_eq!(code, "approval_parked", "{}", r.body);
+    assert_eq!(env.lookups().len(), 1, "read when received");
+    // The approver reads the card stored with the park.
+    assert_eq!(get(&card(&env.pool, id).await, "Room"), Some("Room A"));
+    assert!(digest(&env, id).await.is_some());
+    // An identical repeat while it waits: the same answer, nothing read again, even though the
+    // app could no longer confirm the card.
+    env.answer(Script {
+        status: 500,
+        ..booking("x")
+    });
+    let again = send(&env, "POST", CANCEL, "").await;
+    assert_eq!(parked(&again), ("approval_parked".to_owned(), id));
+    assert_eq!(env.lookups().len(), 1);
+    crate::approval_park::approve_ready(&env.pool, id, 600).await;
+    // Another request is not the approved one: it is looked up as new, and refused.
+    let other = send(&env, "POST", "/rooms/api/bookings/43/cancel", "").await;
+    assert!(
+        other.body.contains("card_lookup_unverified"),
+        "{}",
+        other.body
+    );
+    assert_eq!(env.lookups().len(), 2);
+    assert!(env.executed().is_empty());
+    // The identical request goes through once: no read, no comparison.
+    let r = send(&env, "POST", CANCEL, "").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(env.lookups().len(), 2, "nothing is read after parking");
+    assert_eq!(env.executed().len(), 1);
+    env.log.flush().await;
+    assert!(
+        env.rows
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.resumed && r.approval_id == Some(id) && r.injected == 1)
+    );
+    // The grant is single use: the next one is new, and lookup_required refuses it unread.
+    let r = send(&env, "POST", CANCEL, "").await;
+    assert!(r.body.contains("card_lookup_unverified"), "{}", r.body);
+    assert_eq!(env.executed().len(), 1);
+}
+
+#[tokio::test]
+async fn a_required_lookup_that_fails_at_receipt_parks_nothing() {
+    let db = TestDb::new().await;
+    let env = start_parking(db.pool().clone(), snapshot(true)).await;
+    env.answer(Script {
+        status: 500,
+        ..booking("x")
+    });
+    let r = send(&env, "POST", CANCEL, "").await;
+    assert!(r.body.contains("card_lookup_unverified"), "{}", r.body);
+    assert_eq!(approvals(&env).await, 0);
+}
+
+#[tokio::test]
+async fn a_denied_parked_repeat_is_answered_without_a_read() {
+    let db = TestDb::new().await;
+    let env = start_parking(db.pool().clone(), snapshot(false)).await;
+    let (_, id) = parked(&send(&env, "POST", CANCEL, "").await);
+    deny(&env, id).await;
+    let r = send(&env, "POST", CANCEL, "").await;
+    assert_eq!(
+        parked(&r),
+        ("manual_approval_denied".to_owned(), id),
+        "{}",
+        r.body
+    );
+    assert_eq!(env.lookups().len(), 1);
+    assert_eq!(approvals(&env).await, 1);
+}
+
+/// A grant whose card was not built under the declaration that is now required (parked before a
+/// package update made the lookup required) lets nothing through; without `lookup_required` a
+/// grant counts whatever its card was built under, as the person accepted that card.
+#[tokio::test]
+async fn a_required_lookup_is_not_bypassed_by_a_grant_given_on_an_older_card() {
+    for required in [true, false] {
+        let db = TestDb::new().await;
+        let env = start_parking(db.pool().clone(), snapshot(required)).await;
+        let (_, id) = parked(&send(&env, "POST", CANCEL, "").await);
+        sqlx::query("UPDATE approvals SET card_lookups = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&env.pool)
+            .await
+            .unwrap();
+        crate::approval_park::approve_ready(&env.pool, id, 600).await;
+        let r = send(&env, "POST", CANCEL, "").await;
+        if required {
+            let (code, new) = parked(&r);
+            assert_eq!(code, "approval_parked", "{}", r.body);
+            assert_ne!(new, id);
+            assert_eq!(env.lookups().len(), 2, "looked up for the new card");
+            assert!(env.executed().is_empty());
+        } else {
+            assert_eq!(r.status, 200, "{}", r.body);
+            assert_eq!(env.lookups().len(), 1);
+        }
+    }
+}
+
+/// A text too long for a card is not approvable where the lookup is required: refused when the
+/// request is received, with what to do, and nothing parked or held.
+#[tokio::test]
+async fn a_proposal_too_long_for_a_card_is_refused() {
+    for parking in [true, false] {
+        let db = TestDb::new().await;
+        let env = start_as(db.pool().clone(), find_snapshot(), true, parking).await;
+        env.answer(two_pages(&"x\n".repeat(201)));
+        let r = send(&env, "POST", CANCEL, WHERE).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("card_lookup_unverified"), "{}", r.body);
+        assert!(
+            r.body.contains("too long to show") && r.body.contains("apply fewer at once"),
+            "{}",
+            r.body
+        );
+        assert_eq!(approvals(&env).await, 0);
+        assert!(env.executed().is_empty());
+    }
 }
 
 /// A read tool that sends no query string refuses one from an agent; it refuses the lookup's too.
