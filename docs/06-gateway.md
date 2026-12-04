@@ -1088,6 +1088,16 @@ a `lookup_required` tool is then refused (`card_lookup_unverified`, with a sente
 post smaller suggestions or apply fewer at once; the read itself verified, so its request-log row
 carries no error). Nothing is ever cut.
 
+**A value the request itself must show whole (phase 6, FIX-331, D-555, C-1256).** A card field with
+`whole: true` (`09 §3.4 approvals`; commit messages) is shown as a line, or as a block when it has line
+breaks or is longer than a card value, in what is left of the same budget after the looked-up texts. A
+request about to be asked about (held or parked) is **refused** instead, `403 card_text_not_whole`
+(`details: {app_id, tool_id}`; the message names the field), when such a value does not fit, and, for a
+`lookup_required` entry, also when it cannot be read for certain (a body longer than
+`APPROVAL_BODY_PEEK`, not readable, or with two readings). Where the person's settings let the request
+through without asking, or a grant does, nothing is checked. The park digest of a `lookup_required` tool
+covers its `whole` fields, so a park made on a card without them is asked again.
+
 #### Context hints and lists (phase 6, P6-CARD-3, D-546, D-547, C-1247, SEC-189)
 
 Some requests name a thing no read can fetch by itself (a code suggestion known only by a number the

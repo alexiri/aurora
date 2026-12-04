@@ -181,15 +181,8 @@ async fn decide_batch(
     Path(batch_id): Path<String>,
     Json(b): Json<BatchDecisionBody>,
 ) -> Result<Json<BatchDecided>, ApiError> {
-    let (decided, not_decided) = service::decide_batch(
-        &s,
-        &c,
-        &batch_id,
-        b.agent_id,
-        b.decision,
-        b.ids.as_deref(),
-    )
-    .await?;
+    let (decided, not_decided) =
+        service::decide_batch(&s, &c, &batch_id, b.agent_id, b.decision, b.ids.as_deref()).await?;
     Ok(Json(BatchDecided {
         decided,
         not_decided,

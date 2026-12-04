@@ -81,7 +81,8 @@ fn lookup_required_is_valid_with_a_lookup() {
 /// (FIX-331) `whole` belongs to a value of the request, not to a looked-up one.
 #[test]
 fn whole_is_for_a_value_of_the_request() {
-    let message = "          - { label: Message, source: body, steps: [ { json: /m } ], whole: true }";
+    let message =
+        "          - { label: Message, source: body, steps: [ { json: /m } ], whole: true }";
     assert!(run(&manifest(&format!("{LOOKUPS}\n{FIELDS}\n{message}"))).is_empty());
     assert_eq!(
         codes(&with("take: room }", "take: room, whole: true }")),

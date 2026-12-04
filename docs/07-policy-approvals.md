@@ -749,9 +749,17 @@ durable events `approval.pending` (at creation) and `approval.decided`
 (`{approval_id, decision, decided_by_label, via}`) or `approval.expired`.
 
 **Batching**: requests carrying `x-aurora-batch-id` (+ label, total) are grouped
-in UIs and cards ("Approve all 14 / Deny all"); a batch decision applies to all
+in UIs and cards ("Approve all 14 / Deny all"); a batch decision applies to
 *pending* approvals of that batch id within the same agent that the caller may
-decide.
+decide. (phase 6, FIX-331, D-555, SEC-193) **Allowing several decides only what the person saw.** The
+decision names the approvals (the dashboard: the ones listed on the page, which the button counts; a member
+that arrives while the page is open is listed and counted before it can be allowed; members behind "more
+exist than are shown" are never named). A request to allow a batch that names none is refused
+(`batch_ids_required`: an older page is told to reload) and a named id that is not a waiting member the
+caller may decide changes nothing and is reported. **Block all** without names denies every waiting member:
+it lets nothing through. Chat's rule is `13 §5.6`. **Always allow** likewise approves, of the other waiting
+requests of the same kind, only those the person saw (the Approvals page names the ones it lists; a card
+in a conversation names none); the others stay waiting.
 
 - **Web Push when the user has no live tab (phase 5 (D-138, moved from phase 4), RFE-011b, D-134).** Besides the
   e-mail above, a decider who registered a browser for Web Push (`§Web Push`) receives a

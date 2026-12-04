@@ -1403,7 +1403,8 @@ async fn a_proposal_too_long_for_a_card_is_refused() {
 async fn a_value_declared_whole_is_shown_whole_or_nobody_is_asked() {
     let with_message = |whole: bool| {
         let mut s = snapshot(true);
-        let mut field = json!({"label": "Message", "source": "body", "steps": [{"json": "/message"}]});
+        let mut field =
+            json!({"label": "Message", "source": "body", "steps": [{"json": "/message"}]});
         if whole {
             field["whole"] = json!(true);
         }

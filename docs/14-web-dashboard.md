@@ -637,7 +637,11 @@ shadow. No gradient fills, no left-border accent cards, no emoji.
   - the rule name
   - Deny (outline) and Approve (approve) buttons
   
-  A batch group header carries "Approve all N" / "Deny all". The "already
+  A batch group header carries "Allow all N once" / "Block all". (FIX-331, D-555) N is the number of
+  the group's requests listed under it, and allowing names exactly those: one that arrives while the page
+  is open is listed and counted first, and requests behind "more … exist than are shown" are never
+  included. Block all blocks every waiting one. When the answer says some named requests were not
+  decided, a status notice says how many were no longer waiting. The "already
   decided" conflict renders inline as a `pending` notice and disables both
   buttons.
 - **Agent page** (phases 2–4): header with a 44 px avatar, then name, `@handle`,
@@ -3767,7 +3771,8 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
   - **Allow once**: this request goes ahead.
   - **Always allow**: this request goes ahead, and Daneel stops asking before this kind of change in this
     account. The answer says so ("Daneel will no longer ask before creating issues in Linear. Change
-    this on Daneel's Access tab.") and other waiting requests of the same kind go ahead too. It is
+    this on Daneel's Access tab.") and (FIX-331, D-555) other waiting requests of the same kind that
+    the Approvals page lists go ahead too; answered in a conversation, only that request does. It is
     offered only when the question came from the agent's access (§2) and only to people who may change
     that access. It never goes above the limit of an organization's account. The agent's access stays
     Ask before changes, with the change listed under "Always allowed" on the account's row (§2).

@@ -2557,7 +2557,10 @@ mod tests {
         }
         for required in [true, false] {
             let (s, why) = look(required, &body(&"x\n".repeat(201)), false);
-            assert_eq!(val(&s, "Message").as_deref(), Some("not verified: too large"));
+            assert_eq!(
+                val(&s, "Message").as_deref(),
+                Some("not verified: too large")
+            );
             assert_eq!(why, Some(Unshown::TooLong("Message".into())));
             for (b, truncated) in [
                 (body("cut off"), true),

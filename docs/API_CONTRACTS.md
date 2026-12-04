@@ -4578,6 +4578,23 @@ Rules: `06 §Card lookups`, `07 §Park and resume`, `09 §3.4 approvals`, `13 §
   waiting member cannot be shown are refused (`not_whole`) and decide nothing. `aurora approvals watch` prints a
   block of up to 12 lines and 1 000 characters, else an excerpt, and then offers deny or skip only.
 
+## FIX-331: "Allow all" decides only what was seen; commit messages whole (D-555)
+
+Rules: `05`, `06 §Card lookups`, `07 §Batching`, `09 §3.4 approvals`, `13 §5.6`, `14`.
+
+- C-1256 **`POST /v1/approvals/batches/{batch_id}/decision`**: body gains `ids?: uuid[]` (at most 1 000; 400
+  above). `approve` without `ids` → `409 batch_ids_required` (after authorization: 404/403 as before), nothing
+  decided. With `ids`, only waiting members of that batch and agent the caller may decide, among them, are
+  decided; `deny` without `ids` decides every one. Response `{ decided, not_decided: uuid[] }` (additive): the
+  named ids not decided, each once. **`POST /v1/approvals/{id}/decision`** gains `also_ids?: uuid[]` (same cap):
+  with `always`, only the other waiting requests of the same kind named there are approved (before: all of them).
+  **Chat** "Allow all once": the clicked card's request and the earlier members of its conversation whose cards
+  reached the same space; no token or card format change. **Manifest:** `approvals.<tool>.fields[].whole?: bool`
+  on a request source; violation `card_whole_invalid`. **Gateway:** `403 card_text_not_whole`
+  (`details: {app_id, tool_id}`), also a `check-snapshot` fixture's `expect.refused`. GitLab app 1.10.0, GitHub
+  app 2.6.0. No migration, no database role change. A new API refuses an old dashboard's batch allow; an old API
+  replica ignores `ids` during a rolling upgrade, so upgrade the API before relying on it.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

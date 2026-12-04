@@ -551,6 +551,11 @@ text, other fenced blocks skipped whole; nothing else), marked `from_text` with 
 commit or a file comment nothing. The tagging note's own proposals go in its `location.code`, every history
 message's own in its `code`.
 
+**Commit messages (FIX-331, D-555; app 1.10.0).** The apply cards and the cards of `create_commit` and
+`write_repository_file` show the commit message whole (`09 §3.4 approvals`, `whole`). An apply whose message
+does not fit the card beside the proposed texts, or whose body cannot be read for certain, is refused
+`403 card_text_not_whole`.
+
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
 `merge_request`), two **lookups** and `lookup_required` (`06 §Context hints and lists`). The agent sends

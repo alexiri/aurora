@@ -949,6 +949,14 @@ approvals:
   ignores it.
 - **A proposed text in a request.** What a `suggestion` decoder gives is shown the same way: a block when it has
   several lines or is long, `not verified: too large` when it does not fit.
+- **`whole: true`** (phase 6, FIX-331, D-555; a field whose source is the request: `body`, `query`, `path`,
+  `header`, never `lookup`: `card_whole_invalid`) is for a value the person must read all of, such as a commit
+  message: a line, or a block when it has line breaks or is longer than a card value, never cut. One that does
+  not fit refuses the request (`card_text_not_whole`, `06 §Card lookups`); with `lookup_required`, so does a
+  body it cannot be read from for certain. An entry without `lookup_required` whose whole body cannot be read
+  shows the card's usual warning and none of the body's values. A gateway that does not know `whole` ignores it.
+  GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
+  `write_repository_file` (each way it can be sent); GitHub (2.6.0) on that of `write_contents`.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
   refuses a snapshot with `hints`, `find`, `quoted` or `large_answer` (unknown field).

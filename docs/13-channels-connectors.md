@@ -922,8 +922,16 @@ missing, and it offers **no Allow** (Block and Block all only) with the link to 
 A shared-space card of such an approval shows none of it (D-192) and says so, with no Allow
 either. The rule holds at decision time too, not only when the card is made: a click that
 approves, `approve <code>` (also for an approval whose rows do not all fit a card), and **Allow
-all once** while any waiting member of the batch cannot be shown are refused with the sentence
+all once** while any member it would allow cannot be shown are refused with the sentence
 "Not all of this request can be shown here, …" and decide nothing.
+
+(phase 6, FIX-331, D-555, C-1256) **What "Allow all once" allows.** The clicked card's own request and
+the waiting members of the batch of the same conversation whose cards were queued before it for the same
+space of the same integration and have reached the platform. A member raised after the card was sent,
+one whose card never arrived, and one of another conversation or space stay waiting with their own cards.
+The card's context line says "Allow all once: this and the batch's earlier requests posted here; Block all:
+every waiting one". The rule is judged at click time, so it holds for cards already posted. **Block all**
+blocks every waiting member.
 
 ### 5.7 Presence lifecycle
 
