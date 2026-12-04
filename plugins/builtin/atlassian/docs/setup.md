@@ -86,6 +86,15 @@ Changing things is a separate permission and is held for approval:
   approval shows the project, type and summary, or the issue key and the comment or transition.
 - **Confluence**: create a page, update a page, comment on a page. The approval shows the space,
   title and version, or the page and the comment.
+  On **Confluence Data Center** the card of a page update also shows the page's **current title**,
+  read from the server when the change is held (since 1.7.0): one `GET` of that page with the
+  connection's own token. The package that comes with an Aurora release takes effect with the
+  release; a copy installed from elsewhere waits for an instance administrator, who sees the read.
+  Grants and connections are unaffected. A page the account may not read, a slow server or a very large answer shows "not
+  verified" with a warning and never blocks you. Because the card is checked again when you approve,
+  a held page update is waited for while the agent runs (not set aside to resume later), and an
+  earlier "allow for a while" answer does not cover it. Confluence Cloud and Jira cards show the
+  ids as before.
 
 Deleting issues, pages or comments, administration, attachments, webhooks and Jira Service
 Management / Jira Software (boards, sprints) endpoints are not offered. The Jira JQL search via

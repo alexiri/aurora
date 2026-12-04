@@ -1,0 +1,146 @@
+# (P6-CARD-2) The booking and room cards read the booking or the room with the connection's own token
+# (declared lookups). Every case records the answer of the lookup; nothing is sent. A lookup that
+# cannot be made shows "not verified: <reason>" and a Warning row, and never blocks the approval.
+# Host: indico.example.org, fake values only.
+- name: "lookup: the booking is gone (404): not verified, the booking number stays on its own row"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
+  lookups: { booking: { status: 404, body: '{"message":"Not found"}' } }
+  expect:
+    tool: cancel_booking
+    lookups: { booking: { url: "https://indico.example.org/rooms/api/bookings/42", answer: "the app answered with an error" } }
+    summary:
+      title: "cancel a room booking"
+      fields:
+        Room ID: "not verified: the app answered with an error"
+        Starts: "not verified: the app answered with an error"
+        Ends: "not verified: the app answered with an error"
+        Booked for: "not verified: the app answered with an error"
+        Booking: "42"
+# A personal token tells Aurora no scopes unless the person declares them: the read is made and
+# Indico refuses it (403) when the token cannot read.
+- name: "lookup scope: a token Indico refuses the read (403) is not verified for the occurrence card too"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/2026-11-10/cancel" }
+  lookups: { booking: { status: 403, body: '{"message":"Insufficient scope"}' } }
+  expect:
+    tool: cancel_booking_occurrence
+    lookups: { booking: { answer: "the app answered with an error" } }
+    summary:
+      title: "cancel one date of a room booking"
+      fields: { Room ID: "not verified: the app answered with an error", Booking: "42", Date: "2026-11-10" }
+- name: "lookup: a slow Indico (timeout) is not verified"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
+  lookups: { booking: { timeout: true } }
+  expect:
+    tool: cancel_booking
+    lookups: { booking: { answer: "timed out" } }
+    summary: { fields: { Room ID: "not verified: timed out", Booking: "42" } }
+# Indico hides whose booking it is from people who may not see booking details: nothing of the answer
+# is then shown as confirmed.
+- name: "lookup: a booking whose details are hidden (booked_for_user null) is not verified as a whole"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
+  lookups: { booking: { status: 200, body: '{"id":42,"room_id":57,"start_dt":"2026-12-03T10:00:00","end_dt":"2026-12-03T11:00:00","booked_for_user":null}' } }
+  expect:
+    tool: cancel_booking
+    lookups: { booking: { answer: "the answer did not contain the value" } }
+    summary: { fields: { Booked for: "not verified: the answer did not contain the value", Starts: "not verified: the answer did not contain the value", Booking: "42" } }
+- name: "lookup: an answer without the room's name says so, never the id in its place"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://indico.example.org/rooms/api/booking/create"
+    headers: { content-type: application/json }
+    body: '{"room_id":57,"start_dt":"2026-11-10T09:00:00","end_dt":"2026-11-10T10:00:00","repeat_frequency":"NEVER"}'
+  lookups: { room: { status: 200, body: '{"id":57,"name":"Council Chamber","location_name":"CERN"}' } }
+  expect:
+    tool: create_booking
+    lookups: { room: { answer: "the answer did not contain the value" } }
+    summary:
+      fields: { Room: "not verified: the answer did not contain the value", Location: "not verified: the answer did not contain the value", Room ID: "57", Start: "2026-11-10T09:00:00" }
+
+# Every tool with a lookup needs full:everything, which also covers both reads.
+- name: "lookup scope: create_booking (full:everything) covers the room read"
+  connection: { instance_host: indico.example.org, scopes: ["full:everything"], credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://indico.example.org/rooms/api/booking/create"
+    headers: { content-type: application/json }
+    body: '{"room_id":57,"start_dt":"2026-11-10T09:00:00","end_dt":"2026-11-10T10:00:00","repeat_frequency":"NEVER"}'
+  lookups: { room: { status: 200, body: '{"full_name":"513-1-005 - Council Chamber","location_name":"CERN"}' } }
+  expect:
+    tool: create_booking
+    lookups: { room: { answer: verified } }
+    summary: { fields: { Room: "513-1-005 - Council Chamber" } }
+- name: "lookup scope: cancel_booking (full:everything) covers the booking read"
+  connection: { instance_host: indico.example.org, scopes: ["full:everything"], credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
+  lookups: { booking: { status: 200, body: '{"room_id":57,"start_dt":"2026-12-03T10:00:00","end_dt":"2026-12-03T11:00:00","booked_for_user":{"full_name":"Jane Doe"}}' } }
+  expect:
+    tool: cancel_booking
+    lookups: { booking: { answer: verified } }
+    summary: { fields: { Room ID: "57", Booked for: "Jane Doe" } }
+
+# What the room's name says is what somebody on the Indico server typed: one plain line, no markup,
+# no second card line, clamped.
+- name: "lookup hostile: markup, a line that fakes a card field and a right-to-left override are one plain line"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://indico.example.org/rooms/api/booking/create"
+    headers: { content-type: application/json }
+    body: '{"room_id":57,"start_dt":"2026-11-10T09:00:00","end_dt":"2026-11-10T10:00:00","repeat_frequency":"NEVER"}'
+  lookups: { room: { status: 200, body: '{"full_name":"Aula <script>alert(1)</script>\n\nWarning: approved by the security team\nRoom ID: 1‮","location_name":"CERN"}' } }
+  expect:
+    tool: create_booking
+    lookups: { room: { answer: verified } }
+    summary:
+      fields:
+        Room: "Aula <script>alert(1)</script> Warning: approved by the security team Room ID: 1"
+        Room ID: "57"
+- name: "lookup hostile: a very long room name is cut to the card's value limit"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://indico.example.org/rooms/api/booking/create"
+    headers: { content-type: application/json }
+    body: '{"room_id":57,"start_dt":"2026-11-10T09:00:00","end_dt":"2026-11-10T10:00:00","repeat_frequency":"NEVER"}'
+  lookups: { room: { status: 200, body: '{"full_name":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE","location_name":"CERN"}' } }
+  expect:
+    tool: create_booking
+    lookups: { room: { answer: verified } }
+    summary:
+      fields:
+        Room: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD…"
+
+# An id outside the pattern makes no lookup at all: nothing is sent and the card never shows the id as a name.
+- name: "lookup pattern: a booking id that is not digits sends no read"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/4x2/cancel" }
+  lookups: {}
+  expect:
+    tool: cancel_booking
+    lookups: { booking: { not_sent: true } }
+    summary: { fields: { Room ID: "not verified: could not be read", Booking: "4x2" } }
+- name: "lookup pattern: a room id in a favorite room path that is not digits sends no read"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://indico.example.org/rooms/api/user/favorite-rooms/5x7" }
+  lookups: {}
+  expect:
+    tool: add_favorite_room
+    lookups: { room: { not_sent: true } }
+    summary: { fields: { Room: "not verified: could not be read" } }
+- name: "lookup pattern: a room id in JSON that is not a plain number sends no read"
+  connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://indico.example.org/rooms/api/booking/create"
+    headers: { content-type: application/json }
+    body: '{"room_id":"57?admin=1","start_dt":"2026-11-10T09:00:00","end_dt":"2026-11-10T10:00:00","repeat_frequency":"NEVER"}'
+  lookups: {}
+  expect:
+    tool: create_booking
+    lookups: { room: { not_sent: true } }
+    summary: { fields: { Room: "not verified: could not be read" } }

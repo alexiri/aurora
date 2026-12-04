@@ -1,6 +1,6 @@
 package:
   id: sentry
-  version: 2.4.0
+  version: 2.5.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -95,7 +95,16 @@ apps:
     approvals:
       update_issue:
         title: update an issue
+        lookups:
+          issue:
+            vars:
+              org: { source: path, segment: 4, pattern: "^[a-zA-Z0-9_-]{1,64}$" }
+              id: { source: path, segment: 6, pattern: "^[0-9]{1,20}$" }
+            get: "/api/0/organizations/{org}/issues/{id}/"
+            take: { title: /title, short: /shortId }
         fields:
+          - { label: Issue title, source: lookup, lookup: issue, take: title }
+          - { label: Short ID, source: lookup, lookup: issue, take: short }
           - { label: Organization, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
           - { label: Status, source: body, steps: [ { json: /status } ] }

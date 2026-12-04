@@ -88,6 +88,14 @@ These are separate permissions and are held for approval:
   `DELETE …/alert-rules/<uid>`): the approval shows the rule the script builds — title, folder,
   group, the data source and query, how far back the query looks, the comparison and threshold, the `for` duration, the states,
   the labels and annotations each under its name, and the receiver. See *Alert rules* below.
+  A **delete** card shows the rule's title and group, read from Grafana when the deletion is held
+  (since 1.10.0): one `GET` of that rule with the connection's own token. The package that comes with
+  an Aurora release takes effect with the release; a copy installed from elsewhere waits for an
+  instance administrator, who sees the read. Grants and connections are unaffected. A token that may not read the
+  rule, a slow Grafana or a very large answer shows "not verified" with a warning and never blocks
+  you. Because the card is checked again when you approve, a held deletion is waited for while the
+  agent runs (not set aside to resume later), and an earlier "allow for a while" answer does not
+  cover it.
 
 ## Alert rules
 

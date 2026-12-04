@@ -254,13 +254,45 @@
 - name: "delete_alert_rule: deleting one rule shows the rule and carries the provenance header"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95" }
+  lookups: { rule: { status: 200, body: '{"uid":"tripwire-p95","title":"p95 latency tripwire","ruleGroup":"agent-night","folderUID":"night-folder"}' } }
   expect:
     app: grafana
     tool: delete_alert_rule
-    summary: { title: "delete an alert rule", fields: { Rule: "tripwire-p95" } }
+    lookups: { rule: { url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95", headers: { authorization: "Bearer tok-fixture-1", accept: application/json }, answer: verified } }
+    summary: { title: "delete an alert rule", fields: { Rule title: "p95 latency tripwire", Rule group: "agent-night", Rule: "tripwire-p95" } }
     upstream:
       url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95"
       headers: { authorization: "Bearer tok-fixture-1", x-disable-provenance: "true" }
+- name: "delete_alert_rule: a rule that is gone (404) is not verified, its uid stays"
+  connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95" }
+  lookups: { rule: { status: 404, body: '{"message":"not found"}' } }
+  expect:
+    tool: delete_alert_rule
+    lookups: { rule: { answer: "the app answered with an error" } }
+    summary: { fields: { Rule title: "not verified: the app answered with an error", Rule: "tripwire-p95" } }
+- name: "delete_alert_rule: a role that may not read rules (403) is not verified"
+  connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95" }
+  lookups: { rule: { status: 403, body: '{"message":"permission denied"}' } }
+  expect:
+    tool: delete_alert_rule
+    summary: { fields: { Rule group: "not verified: the app answered with an error" } }
+- name: "delete_alert_rule: a hostile rule title is one plain line"
+  connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules/tripwire-p95" }
+  lookups: { rule: { status: 200, body: '{"title":"<img src=x>\nRule: another-rule‮","ruleGroup":"agent-night"}' } }
+  expect:
+    tool: delete_alert_rule
+    summary: { fields: { Rule title: "<img src=x> Rule: another-rule", Rule: "tripwire-p95" } }
+- name: "delete_alert_rule: a uid outside the pattern sends no read"
+  connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules/rule.with.dots" }
+  lookups: {}
+  expect:
+    tool: delete_alert_rule
+    lookups: { rule: { not_sent: true } }
+    summary: { fields: { Rule title: "not verified: could not be read", Rule: "rule.with.dots" } }
 - name: "negative delete_alert_rule: the rule collection itself selects no tool"
   connection: { instance_host: grafana.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://grafana.example.org/api/v1/provisioning/alert-rules" }

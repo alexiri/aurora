@@ -1,6 +1,6 @@
 package:
   id: atlassian
-  version: 1.6.2
+  version: 1.7.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -419,7 +419,14 @@ apps:
           - { label: Content, source: body, steps: [ { json: /body/storage/value } ] }
       update_content:
         title: update a Confluence page
+        lookups:
+          page:
+            vars:
+              id: { source: path, segment: 4, pattern: "^[0-9]{1,20}$" }
+            get: "/rest/api/content/{id}"
+            take: { title: /title }
         fields:
+          - { label: Current title, source: lookup, lookup: page, take: title }
           - { label: Page, source: path, segment: 4 }
           - { label: Title, source: body, steps: [ { json: /title } ] }
           - { label: Version, source: body, steps: [ { json: /version/number } ] }

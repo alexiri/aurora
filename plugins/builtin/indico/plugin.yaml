@@ -1,6 +1,6 @@
 package:
   id: indico
-  version: 1.6.2
+  version: 1.7.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -173,6 +173,9 @@ apps:
     approvals:
       book_room:
         title: book a room
+        # No lookup here (P6-CARD-2): this tool is served by the /api/ host entry and the room read
+        # by /rooms/api/, and the gateway makes a lookup only on the entry that serves the held
+        # request, so the room's name cannot be read for this card.
         fields:
           - { label: Room ID, source: body, steps: [ { form: roomid } ] }
           - { label: From, source: body, steps: [ { form: from } ] }
@@ -185,7 +188,15 @@ apps:
         link: "https://{request.host}/rooms/"
       create_booking:
         title: book a room
+        lookups:
+          room:
+            vars:
+              id: { source: body, steps: [ { json: /room_id } ], pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/rooms/{id}"
+            take: { name: /full_name, location: /location_name }
         fields:
+          - { label: Room, source: lookup, lookup: room, take: name }
+          - { label: Location, source: lookup, lookup: room, take: location }
           - { label: Room ID, source: body, steps: [ { json: /room_id } ] }
           - { label: Start, source: body, steps: [ { json: /start_dt } ] }
           - { label: End, source: body, steps: [ { json: /end_dt } ] }
@@ -200,12 +211,34 @@ apps:
         link: "https://{request.host}/rooms/"
       cancel_booking:
         title: cancel a room booking
+        # Indico's booking answer carries the room's number only (no room object), and a lookup takes
+        # its values from the held request alone, so the room's name cannot be read from here.
+        lookups:
+          booking:
+            vars:
+              id: { source: path, segment: 4, pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/bookings/{id}"
+            take: { room: /room_id, start: /start_dt, end: /end_dt, owner: /booked_for_user/full_name }
         fields:
+          - { label: Room ID, source: lookup, lookup: booking, take: room }
+          - { label: Starts, source: lookup, lookup: booking, take: start }
+          - { label: Ends, source: lookup, lookup: booking, take: end }
+          - { label: Booked for, source: lookup, lookup: booking, take: owner }
           - { label: Booking, source: path, segment: 4 }
         link: "https://{request.host}/rooms/"
       cancel_booking_occurrence:
         title: cancel one date of a room booking
+        lookups:
+          booking:
+            vars:
+              id: { source: path, segment: 4, pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/bookings/{id}"
+            take: { room: /room_id, start: /start_dt, end: /end_dt, owner: /booked_for_user/full_name }
         fields:
+          - { label: Room ID, source: lookup, lookup: booking, take: room }
+          - { label: Booking starts, source: lookup, lookup: booking, take: start }
+          - { label: Booking ends, source: lookup, lookup: booking, take: end }
+          - { label: Booked for, source: lookup, lookup: booking, take: owner }
           - { label: Booking, source: path, segment: 4 }
           - { label: Date, source: path, segment: 5 }
         link: "https://{request.host}/rooms/"
@@ -241,13 +274,27 @@ apps:
         link: "https://{request.host}/user/favorites/"
       add_favorite_room:
         title: add a favorite room
+        lookups:
+          room:
+            vars:
+              id: { source: path, segment: 5, pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/rooms/{id}"
+            take: { name: /full_name }
         fields:
-          - { label: Room, source: path, segment: 5 }
+          - { label: Room, source: lookup, lookup: room, take: name }
+          - { label: Room ID, source: path, segment: 5 }
         link: "https://{request.host}/rooms/"
       remove_favorite_room:
         title: remove a favorite room
+        lookups:
+          room:
+            vars:
+              id: { source: path, segment: 5, pattern: "^[0-9]{1,12}$" }
+            get: "/rooms/api/rooms/{id}"
+            take: { name: /full_name }
         fields:
-          - { label: Room, source: path, segment: 5 }
+          - { label: Room, source: lookup, lookup: room, take: name }
+          - { label: Room ID, source: path, segment: 5 }
         link: "https://{request.host}/rooms/"
       prepare_event:
         title: prepare to create an event

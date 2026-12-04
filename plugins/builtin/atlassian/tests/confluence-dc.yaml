@@ -90,10 +90,58 @@
     url: "https://wiki.example.com/rest/api/content/98765"
     headers: { content-type: application/json }
     body: '{"id":"98765","type":"page","title":"Release runbook v2","version":{"number":3},"body":{"storage":{"value":"<p>New</p>","representation":"storage"}}}'
+  lookups: { page: { status: 200, body: '{"id":"98765","type":"page","title":"Release runbook"}' } }
   expect:
     app: confluence-dc
     tool: update_content
-    summary: { title: "update a Confluence page", fields: { Page: "98765", Title: "Release runbook v2", Version: "3", Content: "<p>New</p>" } }
+    lookups: { page: { url: "https://wiki.example.com/rest/api/content/98765", headers: { authorization: "Bearer pat-fixture-1", accept: application/json }, answer: verified } }
+    summary: { title: "update a Confluence page", fields: { Current title: "Release runbook", Page: "98765", Title: "Release runbook v2", Version: "3", Content: "<p>New</p>" } }
+- name: "dc update_content: a page the account may not see (404) is not verified, the number stays"
+  connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://wiki.example.com/rest/api/content/98765"
+    headers: { content-type: application/json }
+    body: '{"id":"98765","type":"page","title":"X","version":{"number":3}}'
+  lookups: { page: { status: 404, body: '{"message":"No content found"}' } }
+  expect:
+    tool: update_content
+    lookups: { page: { answer: "the app answered with an error" } }
+    summary: { fields: { Current title: "not verified: the app answered with an error", Page: "98765" } }
+- name: "dc update_content: a token refused the read (403) is not verified"
+  connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://wiki.example.com/rest/api/content/98765"
+    headers: { content-type: application/json }
+    body: '{"id":"98765","type":"page","title":"X","version":{"number":3}}'
+  lookups: { page: { status: 403, body: '{"message":"Forbidden"}' } }
+  expect:
+    tool: update_content
+    summary: { fields: { Current title: "not verified: the app answered with an error" } }
+- name: "dc update_content: a hostile current title is one plain line"
+  connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://wiki.example.com/rest/api/content/98765"
+    headers: { content-type: application/json }
+    body: '{"id":"98765","type":"page","title":"X","version":{"number":3}}'
+  lookups: { page: { status: 200, body: '{"title":"<script>x</script>\nPage: 1‮"}' } }
+  expect:
+    tool: update_content
+    summary: { fields: { Current title: "<script>x</script> Page: 1", Page: "98765" } }
+- name: "dc update_content: a page id that is not a number sends no read"
+  connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://wiki.example.com/rest/api/content/att98765"
+    headers: { content-type: application/json }
+    body: '{"type":"page","title":"X","version":{"number":3}}'
+  lookups: {}
+  expect:
+    tool: update_content
+    lookups: { page: { not_sent: true } }
+    summary: { fields: { Current title: "not verified: could not be read" } }
 - name: "negative update_content: PATCH selects no tool on the registered host"
   connection: { instance_host: wiki.example.com, instance_app: confluence-dc, credentials: { access_token: "pat-fixture-1" } }
   request: { method: PATCH, url: "https://wiki.example.com/rest/api/content/98765" }

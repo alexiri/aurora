@@ -469,14 +469,15 @@ async fn approval_needs_an_instance_admin() {
 }
 
 /// The real manifests of a built-in package (FIX-133/FIX-136 version bumps): `indico` 1.1.1 is
-/// active, the shipped 1.4.0 arrives and — no permission widened, no connection broken — becomes
-/// the active version by itself, the old one superseded. (The project signing key is not
-/// available to tests, so both versions go through the directory source under publisher `acme`;
-/// the activation rules for a package that already has an approved version are the same.)
-/// `github` 2.0.0 -> 2.1.0 has hooks and is covered at the manifest level in
+/// active, the shipped version arrives and — breaking no connection, but (P6-CARD-2) declaring the
+/// card lookups, the only thing it widens — is held for an administrator, who sees each read and
+/// what it shows; once approved it is the active version and the old one superseded. (The project
+/// signing key is not available to tests, so both versions go through the directory source under
+/// publisher `acme`; the activation rules for a package that already has an approved version are
+/// the same.) `github` 2.0.0 -> 2.1.0 has hooks and is covered at the manifest level in
 /// `aurora-registry` (`builtin_versions`).
 #[tokio::test]
-async fn the_shipped_indico_version_replaces_the_previous_one_automatically() {
+async fn the_shipped_indico_version_is_held_only_for_its_card_lookups_then_replaces_the_previous() {
     let root = env!("CARGO_MANIFEST_DIR");
     let load = |p: &str| {
         std::fs::read_to_string(format!("{root}/{p}"))
@@ -516,7 +517,23 @@ async fn the_shipped_indico_version_replaces_the_previous_one_automatically() {
         .collect();
     let v2 = a.upload_with(&shipped, &refs).await;
     assert_eq!(v2["package_id"], "indico", "{v2}");
-    assert_eq!(v2["version"], "1.6.2", "{v2}");
-    assert_eq!(v2["status"], "active", "activated without approval: {v2}");
+    assert_eq!(v2["version"], "1.7.0", "{v2}");
+    assert_eq!(v2["status"], "pending_approval", "{v2}");
+    let widened = a.status(&v2["id"]).await["widenings"].clone();
+    let widened = widened.as_array().unwrap();
+    assert_eq!(widened.len(), 5, "{widened:?}");
+    for w in widened {
+        assert_eq!(w["kind"], "lookup", "{w}");
+        assert!(
+            w["detail"]
+                .as_str()
+                .unwrap()
+                .contains("with the connection and shows"),
+            "{w}"
+        );
+    }
+    let (s, b) = a.act(&v2["id"], "approve").await;
+    assert_eq!(s, 200, "{b}");
+    assert_eq!(a.status(&v2["id"]).await["status"], "active");
     assert_eq!(a.status(&v1["id"]).await["status"], "superseded");
 }
