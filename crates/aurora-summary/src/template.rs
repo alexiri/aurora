@@ -196,7 +196,10 @@ fn taken(
 }
 
 /// A card row from what [`taken`] gave.
-fn row(label: String, (value, not_whole): (Result<(String, String), NotVerified>, bool)) -> LookupRow {
+fn row(
+    label: String,
+    (value, not_whole): (Result<(String, String), NotVerified>, bool),
+) -> LookupRow {
     LookupRow {
         label,
         value,

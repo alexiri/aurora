@@ -497,11 +497,11 @@ async fn a_batch_card_that_leaves_rows_out_offers_no_allow() {
         .map(|i| json!({"label": format!("Row {i}"), "value": format!("cell{i}z")}))
         .collect();
     sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1")
-    .bind(id)
-    .bind(Value::Array(fields))
-    .execute(w.pool())
-    .await
-    .unwrap();
+        .bind(id)
+        .bind(Value::Array(fields))
+        .execute(w.pool())
+        .await
+        .unwrap();
     w.fanout().await;
     let op = w.ops("message.post").await.pop().unwrap().1;
     let labels: Vec<_> = W::tokens(&op).into_iter().map(|t| t.0).collect();

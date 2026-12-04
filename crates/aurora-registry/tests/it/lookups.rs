@@ -249,7 +249,8 @@ fn a_card_with_lookups_keeps_room_for_its_warnings() {
 fn a_card_with_lookups_keeps_room_for_all_five_warnings() {
     let with = |n: usize| {
         let mut fields = String::from("        fields:\n");
-        fields.push_str("          - { label: Room, source: lookup, lookup: booking, take: room }\n");
+        fields
+            .push_str("          - { label: Room, source: lookup, lookup: booking, take: room }\n");
         fields.push_str(
             "          - { label: Starts, source: lookup, lookup: booking, take: start }\n",
         );
@@ -260,8 +261,16 @@ fn a_card_with_lookups_keeps_room_for_all_five_warnings() {
         }
         codes(&manifest(&format!("{LOOKUPS}\n{fields}")))
     };
-    assert!(!with(28).contains("summary_too_many_fields"), "{:?}", with(28));
-    assert!(with(29).contains("summary_too_many_fields"), "{:?}", with(29));
+    assert!(
+        !with(28).contains("summary_too_many_fields"),
+        "{:?}",
+        with(28)
+    );
+    assert!(
+        with(29).contains("summary_too_many_fields"),
+        "{:?}",
+        with(29)
+    );
 }
 
 #[test]
