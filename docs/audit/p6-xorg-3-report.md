@@ -60,6 +60,10 @@ Through `scripts/dev/test.sh p6-xorg-3` or `scripts/dev/heavy.sh p6-xorg-3`.
   compile (podman still listed it as up). `test.sh` recreated it on the next run.
 - Not run: the rest of the Rust and Playwright suites, the production Playwright project, any real-cluster journey.
 
+## Commits
+
+372280f9 (brief, D-552, code, tests, docs, tracking, this report) and the commit that adds this line.
+
 ## Tracking
 
 PROGRESS: the P6-XORG-3 row (built, not merged), phase 6 "In progress" 1, and the **All** row recomputed as the column
