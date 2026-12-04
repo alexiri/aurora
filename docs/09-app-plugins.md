@@ -340,8 +340,8 @@ step is one of two `one_of` shapes, one Prometheus query, or one OpenSearch Luce
 exactly one metric and one date histogram, every value of which the card shows in full or the
 gateway pins). (D-514(f): when no line matches at all, an `avg`, `max` or `min` log rule fires
 with no value on Grafana 11.0 and stays normal on 13.3, whatever its no-data state.) `gitlab`
-(1.12.0: opening or changing an issue or a merge request, merging, commenting or replying on either
-and running a pipeline are `refuse_query`, `json_only` and an allow list of the members their cards show; the
+(1.12.0: the apply tools are `json_only` too; opening or changing an issue or a merge request,
+merging, commenting or replying on either, commenting on a commit and running a pipeline are `refuse_query`, `json_only` and an allow list of the members their cards show; the
 merge is also `empty_ok`; a `target_project_id` is refused with every other unlisted member).
 
 **No query parameters (`refuse_query: true`).** A read tool that serves only a fixed path may
@@ -973,8 +973,8 @@ approvals:
   request. `null` counts as absent. A gateway that does not know `whole` ignores it.
   GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
   `write_repository_file` (each way it can be sent) and on the merge and squash commit messages of
-  `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply and pipeline
-  writes and on the comment of `create_merge_request_discussion`, wherever it is sent;
+  `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply, commit comment
+  and pipeline writes and on the comment of `create_merge_request_discussion`, wherever it is sent;
   GitHub (2.6.0) on the message of `write_contents` and the commit title and message of `merge_pull`.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway

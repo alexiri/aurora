@@ -75,6 +75,20 @@ fn a_long_variable_value_is_whole_or_refused_never_cut() {
     assert_eq!(value(&s, "Variables"), "not verified: too large");
 }
 
+/// `/tag` is a quick action of a commit comment.
+#[test]
+fn a_quick_action_after_a_long_start_is_on_a_commit_comments_card() {
+    let note = format!("{}\n/tag v9", "x".repeat(200));
+    let (s, why) = card("create_commit_comment", &json!({ "note": note }));
+    assert_eq!(why, None);
+    assert_eq!(value(&s, "Comment"), note);
+    let (_, why) = card(
+        "create_commit_comment",
+        &json!({ "note": "x\n".repeat(201) }),
+    );
+    assert_eq!(why, Some(Unshown::TooLong("Comment".into())));
+}
+
 /// GitLab runs a quick action on a line of its own in a comment, a reply included: what
 /// follows a long harmless start is on the card too, or nobody is asked.
 #[test]

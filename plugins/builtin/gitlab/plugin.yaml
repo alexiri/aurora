@@ -261,6 +261,7 @@ apps:
             methods: [PUT]
             refuse_query: true
             body_check:
+              json_only: true
               allow_keys: [commit_message]
               kinds: { commit_message: [string] }
           - id: apply_suggestions
@@ -271,6 +272,7 @@ apps:
             methods: [PUT]
             refuse_query: true
             body_check:
+              json_only: true
               allow_keys: [ids, commit_message]
               kinds: { commit_message: [string] }
               one_of:
@@ -278,7 +280,17 @@ apps:
                 - { exact_len: { ids: 2 } }
                 - { exact_len: { ids: 3 } }
                 - { exact_len: { ids: 4 } }
-          - { id: create_commit_comment, description: "Comments on a commit, optionally on a line of its diff.", name: Comment on a commit, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/comments", methods: [POST] }
+          - id: create_commit_comment
+            description: "Comments on a commit, optionally on a line of its diff."
+            name: Comment on a commit
+            host: "{instance}"
+            path: "/api/v4/projects/*/repository/commits/*/comments"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [note, path, line, line_type]
+              kinds: { note: [string], path: [string], line: [integer], line_type: [string] }
           - id: create_pipeline
             description: "Starts a pipeline."
             name: Run a pipeline
@@ -301,7 +313,7 @@ apps:
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
       # sent without a content type). The writes of issues, merge requests, their comments and
-      # replies, and pipelines refuse both (`tools` above), so their cards read the JSON body, every member
+      # replies, commit comments and pipelines refuse both (`tools` above), so their cards read the JSON body, every member
       # of it, whole (a text that does not fit a card refuses the request). The other cards
       # show what is sent in the address or as a form beside the JSON body's values.
       create_issue:
@@ -524,18 +536,10 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Commit, source: path, segment: 7 }
-          - { label: Comment, source: body, steps: [ { json: /note } ] }
-          - { label: File, source: body, steps: [ { json: /path } ] }
-          - { label: Line, source: body, steps: [ { json: /line } ] }
-          - { label: Side of the line, source: body, steps: [ { json: /line_type } ] }
-          - { label: Comment (sent in the address), source: query, name: note }
-          - { label: File (sent in the address), source: query, name: path }
-          - { label: Line (sent in the address), source: query, name: line }
-          - { label: Side of the line (sent in the address), source: query, name: line_type }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: note } ] }
-          - { label: File (sent as a form), source: body, steps: [ { form: path } ] }
-          - { label: Line (sent as a form), source: body, steps: [ { form: line } ] }
-          - { label: Side of the line (sent as a form), source: body, steps: [ { form: line_type } ] }
+          - { label: Comment, source: body, steps: [ { json: /note } ], whole: true }
+          - { label: File, source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Line, source: body, steps: [ { json: /line } ], whole: true }
+          - { label: Side of the line, source: body, steps: [ { json: /line_type } ], whole: true }
       create_pipeline:
         title: run a pipeline
         fields:
@@ -601,8 +605,8 @@ apps:
         another host. Address a project by its numeric id: a path with an encoded slash (%2F) is
         refused as ambiguous_path. Send request bodies as JSON with the header Content-Type: application/json,
         and each value once, so approvals can show what a change does. Opening or changing an issue or
-        a merge request, merging, commenting or replying on either and running a pipeline take no query
-        string and no form: only a JSON body with the fields their operations declare (no target_project_id, so a
+        a merge request, merging, commenting or replying on either, commenting on a commit, applying a
+        suggestion and running a pipeline take no query string and no form: only a JSON body with the fields their operations declare (no target_project_id, so a
         merge request stays inside its project). A text too long to show on an approval is refused when
         the write has to be approved: send a shorter one.
       operations: operations.json

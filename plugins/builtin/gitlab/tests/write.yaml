@@ -640,16 +640,35 @@
       title: "start a discussion on a merge request"
       fields:
         Comment (sent as a form): "Form comment that runs on for longer than one value of a card holds, with words that say very little at all, and then some more of them, so that the end of it would be cut off the card here.\n/merge"
-- name: "create_commit_comment: the comment and the line sent in the address are on the card"
+- name: "create_commit_comment: a note sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
-    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments?note=Address%20note&path=a.rs&line=3&line_type=old"
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments?note=Address%20note"
+    headers: { content-type: application/json }
+    body: '{"note":"Harmless"}'
+  expect: { tool: create_commit_comment, refused: tool_query_refused }
+- name: "create_commit_comment: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
+    headers: { content-type: application/json }
+    body: '{"note":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/tag v9"}'
   expect:
     tool: create_commit_comment
     summary:
       title: "comment on a commit"
-      fields: { Comment (sent in the address): "Address note", File (sent in the address): "a.rs", Line (sent in the address): "3", Side of the line (sent in the address): "old" }
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/tag v9"
+- name: "create_commit_comment: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
+    headers: { content-type: application/json }
+    body: '{"note":"x","author":"other"}'
+  expect: { tool: create_commit_comment, refused: tool_body_refused }
 - name: "negative reply_merge_request_discussion: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes" }
@@ -690,18 +709,14 @@
     summary:
       title: "comment on a commit"
       fields: { Project: "42", Commit: "95332f77d9444d751261dfd4adbfc8995d729552", Comment: "Off by one?", File: "src/lib.rs", Line: "14", Side of the line: "new" }
-- name: "create_commit_comment: the note and file sent in a form are on the card"
+- name: "create_commit_comment: a form body is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "note=Form+note&path=a.rs&line=3&line_type=old"
-  expect:
-    tool: create_commit_comment
-    summary:
-      title: "comment on a commit"
-      fields: { Comment (sent as a form): "Form note", File (sent as a form): "a.rs", Line (sent as a form): "3", Side of the line (sent as a form): "old" }
+  expect: { tool: create_commit_comment, refused: tool_body_refused }
 - name: "negative create_commit_comment: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments" }
@@ -1417,18 +1432,22 @@
     headers: { content-type: application/json }
     body: '{"commit_message":{"a":"b"}}'
   expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
-- name: "apply_suggestion: a JSON body not sent as JSON that reads as a form naming the message shows doubt"
+- name: "refused apply_suggestion: a JSON body not sent as JSON, which GitLab would read as a form"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/27/apply"
     headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"commit_message":"Harmless&commit_message=Evil&"}'
-  lookups:
-    merge_request: { body: '{"references":{"full":"acme/widgets!45"},"title":"t","source_branch":"b","source_project_id":123}' }
-    suggestion: { body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"y\n"}]}]}]' }
-  # (FIX-331) The commit message cannot be shown for certain, so nobody is asked.
-  expect: { app: gitlab, tool: apply_suggestion, refused: card_text_not_whole }
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestions: a JSON body sent as a form"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/x-www-form-urlencoded, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"ids":[24]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
 - name: "negative apply_suggestion: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/27/apply" }
@@ -1576,15 +1595,14 @@
     headers: { content-type: application/json }
     body: '{"ids":[1],"IDS":[99]}'
   expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
-- name: "refused apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers has no one reading to look for"
+- name: "refused apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers is not sent as JSON"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { content-type: application/x-www-form-urlencoded, x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
-  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
+  expect: { tool: apply_suggestions, refused: tool_body_refused }
 - name: "refused apply_suggestions: the same body with no content type"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -1592,8 +1610,7 @@
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
-  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
+  expect: { tool: apply_suggestions, refused: tool_body_refused }
 - name: "negative apply_suggestions: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/batch_apply" }
