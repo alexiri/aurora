@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.7.1
+  version: 1.8.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -132,6 +132,7 @@ apps:
           - { id: list_repository_tree, description: "Lists the files and folders of a repository.", name: List repository files, host: "{instance}", path: "/api/v4/projects/*/repository/tree", methods: [GET] }
           - { id: get_repository_file, description: "Reads a repository file with its details.", name: Get a repository file, host: "{instance}", path: "/api/v4/projects/*/repository/files/*", methods: [GET] }
           - { id: get_repository_file_raw, description: "Downloads the raw content of a repository file.", name: Get a repository file (raw), host: "{instance}", path: "/api/v4/projects/*/repository/files/*/raw", methods: [GET] }
+          - { id: get_repository_blob_raw, description: "Reads the raw content of a repository file by its blob id (from the file list).", name: Get a repository file by blob id (raw), host: "{instance}", path: "/api/v4/projects/*/repository/blobs/*/raw", methods: [GET] }
           - { id: list_branches, description: "Lists the branches of a repository.", name: List branches, host: "{instance}", path: "/api/v4/projects/*/repository/branches", methods: [GET] }
           - { id: list_commits, description: "Lists the commits of a repository.", name: List commits, host: "{instance}", path: "/api/v4/projects/*/repository/commits", methods: [GET] }
           - { id: search_projects, description: "Searches for projects by name.", name: Search a project, host: "{instance}", path: "/api/v4/projects/*/search", methods: [GET] }

@@ -40,10 +40,35 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 | Merge requests | `GET /api/v4/projects/$P/merge_requests?state=opened` |
 | One merge request's diffs | `GET /api/v4/projects/$P/merge_requests/<iid>/diffs` |
 | Issues | `GET /api/v4/projects/$P/issues?state=opened&labels=<l>` |
-| A file at the repository root | `GET /api/v4/projects/$P/repository/files/<name>/raw?ref=<branch>` |
-| Pipelines and jobs | see `pipeline-failed.md` |
+| A file at the repository root, by name | `GET /api/v4/projects/$P/repository/files/<name>/raw?ref=<branch>` |
+| A file in a folder, by its blob id | `GET /api/v4/projects/$P/repository/blobs/<id>/raw` (see below) |
+| Pipelines and jobs | see the `gitlab-pipeline-failed` skill |
 
-`iid` is the number shown in the web UI (per project); `id` is the global id. A file in a
-folder would need its path encoded (`src%2Fmain.rs`), which the gateway refuses: read it with git
-over HTTPS instead. `tools.md` lists the operations the catalogue covers and what you
-are allowed to do with each; a request that matches none is refused.
+`iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
+the catalogue covers and what you are allowed to do with each; a request that matches none is refused.
+
+## Read a file
+
+A file at the repository root is read by its name:
+
+```sh
+aurora-agent call gitlab get_repository_file_raw project=$P file=README.md ref=<sha or branch> --out /tmp/aurora-agent/README.md
+```
+
+### A file in a folder
+
+By name it would need its path encoded (`src%2Fmain.rs`), which the gateway refuses. Read it by its blob id
+instead, in two calls: list its folder at the ref you want, then read the blob with the `id` of the file's entry
+(the one with that `name` and `"type": "blob"`). For `src/main.rs`:
+
+```sh
+aurora-agent call gitlab list_repository_tree project=$P path=src ref=<sha or branch> per_page=100 --all --raw | jq -r '.[] | select(.name == "main.rs" and .type == "blob") | .id'
+aurora-agent call gitlab get_repository_blob_raw project=$P sha=<that id> --out /tmp/aurora-agent/main.rs
+```
+
+For a merge request, the ref is its head commit: `head_sha` when the message that woke you gives it, else the
+`head_commit_sha` of the first (newest) entry of `list_merge_request_versions`.
+
+`--out <file>` writes the bytes as GitLab sent them; use it for a large or binary file, and read the part you
+need from the file. One call saves at most 64 MiB of an answer and says when it cut it. For work on the whole
+tree (searching many files, building, changing code) use git over HTTPS.

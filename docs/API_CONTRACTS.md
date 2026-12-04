@@ -3566,8 +3566,11 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
      skill files and agent files (`24 §3.2`) whose text contains the operation id; `maintained by:` an addon → `addon
      <package id>, <repository>` (the source's `homepage`, else the repository derived from its manifest URL; no
      directory: the addon manifest has none, D-527(g)), a library skill → `library <url>, directory <path>/<skill>,
-     commit <sha>`, a built-in package → `Aurora, <Aurora repository URL>, directory plugins/builtin/<dir>, release
-     <version>`, a platform tool, `aurora-agent` or the sandbox → `Aurora, <Aurora repository URL>, release <version>`,
+     commit <sha>`, a built-in package → `Aurora, <Aurora repository URL>, directory plugins/builtin/<dir>, version
+     <package version installed on this instance now>` (the version part left out when unknown), a platform tool,
+     `aurora-agent` or the sandbox → `Aurora, <Aurora repository URL>, commit <sha>` (the build's
+     `AURORA_BUILD_COMMIT`; the commit part left out when unset or empty; (FIX-329, D-550) no `release`: the
+     workspace's crate version is not a release of Aurora),
      an uploaded package → `publisher <publisher>, package <id>` (no repository known); `versions reported: <v> (<n>
      reports), …`. URLs lose user info, query and fragment. The Aurora repository URL is the build's
      `AURORA_SOURCE_URL` (default the workspace `Cargo.toml` `repository` field).
