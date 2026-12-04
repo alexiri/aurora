@@ -88,6 +88,15 @@ pub struct BodyCheck {
     /// variant carries no `one_of` of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub one_of: Vec<BodyCheck>,
+    /// (FIX-338) A body must be sent with exactly one `Content-Type`, `application/json`
+    /// (parameters allowed): a receiver reads a body sent otherwise, or without one, as a
+    /// form, whose names the card never read. Read by [`BodyCheck::request_violation`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub json_only: bool,
+    /// (FIX-338) A request without a body passes (a merge with no options); a body that is
+    /// there is held to every other part.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty_ok: bool,
 }
 
 /// An entry rule of [`BodyCheck::entry_len`].
@@ -129,6 +138,9 @@ pub enum JsonKind {
     Number,
     Integer,
     Boolean,
+    /// (FIX-338) A list whose every entry is an integer (ids): an entry of another kind
+    /// would drop out of the card's list.
+    Integers,
 }
 
 impl JsonKind {
@@ -140,6 +152,9 @@ impl JsonKind {
             Self::Number => v.is_number(),
             Self::Integer => v.is_i64() || v.is_u64(),
             Self::Boolean => v.is_boolean(),
+            Self::Integers => v
+                .as_array()
+                .is_some_and(|a| a.iter().all(|e| Self::Integer.matches(e))),
         }
     }
 
@@ -150,6 +165,7 @@ impl JsonKind {
             Self::Number => "a number",
             Self::Integer => "an integer",
             Self::Boolean => "a boolean",
+            Self::Integers => "a list of integers",
         }
     }
 }
@@ -235,9 +251,36 @@ pub struct EntryValue {
 }
 
 impl BodyCheck {
+    /// Why the request violates the shape: its `Content-Type` values (every one it carries)
+    /// where the check is `json_only` and there is a body, then [`BodyCheck::violation`].
+    #[must_use]
+    pub fn request_violation(
+        &self,
+        body: &[u8],
+        truncated: bool,
+        content_types: &[&str],
+    ) -> Option<String> {
+        if self.json_only && (truncated || !body.is_empty()) {
+            let json = matches!(content_types, [one] if one
+                .split(';')
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")));
+            if !json {
+                return Some(
+                    "the body is not sent with the one header `Content-Type: application/json`"
+                        .into(),
+                );
+            }
+        }
+        self.violation(body, truncated)
+    }
+
     /// Why the body violates the shape, in words shown to the agent (`None` = it may pass).
     #[must_use]
     pub fn violation(&self, body: &[u8], truncated: bool) -> Option<String> {
+        if self.empty_ok && !truncated && body.is_empty() {
+            return None;
+        }
         if truncated {
             return Some("the body is longer than the gateway can check in full".into());
         }
@@ -1787,6 +1830,64 @@ mod tests {
         let mut m = log_model();
         m["metrics"][0].as_object_mut().unwrap().remove("type");
         assert!(why(&c, &model(m)).is_some());
+    }
+
+    /// (FIX-338) A write whose card reads one JSON body: sent as `application/json`, once, so
+    /// no receiver reads it as a form; `empty_ok` lets a request without a body through; and
+    /// `integers` is a list of whole numbers, each of which the card shows.
+    #[test]
+    fn a_json_only_check_wants_one_json_content_type_and_integer_lists() {
+        let c: BodyCheck = serde_json::from_value(json!({
+            "json_only": true, "empty_ok": true,
+            "allow_keys": ["ids"], "kinds": { "ids": ["integers"] }
+        }))
+        .unwrap();
+        let body = br#"{"ids":[1,2]}"#;
+        let say = |body: &[u8], types: &[&str]| c.request_violation(body, false, types);
+        for types in [
+            &["application/json"][..],
+            &["Application/JSON; charset=utf-8"][..],
+        ] {
+            assert_eq!(say(body, types), None, "{types:?}");
+        }
+        for types in [
+            &[][..],
+            &["application/x-www-form-urlencoded"][..],
+            &["text/plain"][..],
+            &["multipart/form-data; boundary=x"][..],
+            &["application/json", "application/x-www-form-urlencoded"][..],
+            &["application/x-www-form-urlencoded; application/json"][..],
+        ] {
+            let why = say(body, types).unwrap_or_default();
+            assert!(why.contains("application/json"), "{types:?}: {why}");
+        }
+        // No body at all: nothing is read, whatever the headers say.
+        assert_eq!(say(b"", &[]), None);
+        assert!(c.violation(b"", true).is_some(), "a cut body is not empty");
+        let strict: BodyCheck = serde_json::from_value(json!({ "json_only": true })).unwrap();
+        assert!(strict.request_violation(b"", false, &[]).is_some());
+        // Integers: every entry a whole number; an empty list is a list.
+        assert_eq!(c.violation(br#"{"ids":[]}"#, false), None);
+        for bad in [
+            r#"{"ids":"1,2"}"#,
+            r#"{"ids":1}"#,
+            r#"{"ids":[1,"2"]}"#,
+            r#"{"ids":[1,[2]]}"#,
+            r#"{"ids":[1.5]}"#,
+            r#"{"ids":null}"#,
+        ] {
+            let why = c.violation(bad.as_bytes(), false).unwrap_or_default();
+            assert!(why.contains("`ids`"), "{bad}: {why}");
+        }
+        // A check that uses neither part reads no content type.
+        let plain: BodyCheck = serde_json::from_value(json!({ "allow_keys": ["a"] })).unwrap();
+        assert_eq!(plain.request_violation(br#"{"a":1}"#, false, &[]), None);
+        assert!(plain.request_violation(b"", false, &[]).is_some());
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(
+            !text.contains("json_only") && !text.contains("empty_ok"),
+            "{text}"
+        );
     }
 
     #[test]

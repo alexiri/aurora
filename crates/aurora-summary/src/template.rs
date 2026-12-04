@@ -6,7 +6,9 @@
 
 use crate::block::{self, BlockText, Budget, unseen};
 use crate::{ApprovalSummary, SummaryField, SummarySource, TOO_LONG, TextBlock};
-use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
+use aurora_core::limits::{
+    CARD_FIND_VALUES_MAX, CARD_VARIABLE_VALUE_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX,
+};
 use aurora_policy::json::{self, Lookup, Node};
 use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
@@ -910,26 +912,47 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
         if source_hidden(&f.source, doubt.is_some(), form_doubt, query_doubt) {
             continue;
         }
-        if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
+        let mut value = source_value(&f.source, inp).filter(|v| !v.is_empty());
+        // (FIX-338) A `whole` JSON member that is there is shown, an empty one as empty (it
+        // may clear what it names), or nobody is asked: nothing of it drops off the card.
+        if f.whole {
+            match member_shown(&f.source, inp) {
+                Member::AsRead => {}
+                Member::Empty(say) => value = Some(say.to_owned()),
+                Member::Unread => {
+                    unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
+                    continue;
+                }
+            }
+        }
+        if let Some(value) = value {
             // (P6-CARD-4) What a request proposes to write is shown whole, as a looked-up text
             // is.
             let long = block::has_lines(&value) || value.chars().count() > SUMMARY_VALUE_MAX;
+            // (FIX-338) So is a `whole` value that a line's cleaning would change (a run of
+            // spaces, a character nobody sees): the card says what is sent.
+            let changed = f.whole && {
+                let line = value.strip_suffix('\n').unwrap_or(&value);
+                aurora_core::sanitize::one_line(line, usize::MAX) != line
+            };
             // (FIX-331, D-555) So is a value the entry declares `whole`.
-            fields.push(if (f.whole || proposes(&f.source)) && long {
-                let text = block::block_text(&value);
-                if room.take(&text.text) {
-                    hidden |= text.hidden;
-                    block_field(f.label.clone(), text, None)
-                } else {
-                    too_long = true;
-                    if f.whole {
-                        unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
+            fields.push(
+                if (f.whole && (long || changed)) || (proposes(&f.source) && long) {
+                    let text = block::block_text(&value);
+                    if room.take(&text.text) {
+                        hidden |= text.hidden;
+                        block_field(f.label.clone(), text, None)
+                    } else {
+                        too_long = true;
+                        if f.whole {
+                            unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
+                        }
+                        SummaryField::line(f.label.clone(), TOO_LONG)
                     }
-                    SummaryField::line(f.label.clone(), TOO_LONG)
-                }
-            } else {
-                SummaryField::line(f.label.clone(), value)
-            });
+                } else {
+                    SummaryField::line(f.label.clone(), value)
+                },
+            );
         }
     }
     // (FIX-331 review) A body that none of the entry's `whole` body values can be read from
@@ -996,6 +1019,125 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     }
     .clamp();
     (summary, unshown)
+}
+
+/// (FIX-338) What a card does with the JSON member a `whole` field reads.
+enum Member {
+    /// The decoded value (or nothing, when the body does not carry the member) is right.
+    AsRead,
+    /// It is there and empty: the card says so.
+    Empty(&'static str),
+    /// It is there and the card cannot show all of it.
+    Unread,
+}
+
+/// For a field that reads one JSON pointer (a final `*` lists an array) or a variable list: a
+/// member of the body that the decoded value does not stand for in full. `null` counts as
+/// absent, as before; a body that does not parse is judged elsewhere.
+fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
+    let Source::Body { steps } = source else {
+        return Member::AsRead;
+    };
+    let (pointer, list, variables) = match steps.as_slice() {
+        [Decoder::Json(p)] => match p.strip_suffix("/*") {
+            Some(base) => (base, true, false),
+            None => (p.as_str(), false, false),
+        },
+        [Decoder::Variables(p)] => (p.as_str(), true, true),
+        _ => return Member::AsRead,
+    };
+    if inp.truncated || pointer.contains('*') {
+        return Member::AsRead;
+    }
+    let Some(doc) = json::parse(inp.body_prefix) else {
+        return Member::AsRead;
+    };
+    let node = match doc.lookup(pointer) {
+        Lookup::Found(Node::Scalar(serde_json::Value::Null)) | Lookup::Missing => {
+            return Member::AsRead;
+        }
+        Lookup::Found(n) => n,
+        Lookup::Ambiguous => return Member::Unread,
+    };
+    match node {
+        Node::Array(items) if list => {
+            if items.is_empty() {
+                Member::Empty("(empty list)")
+            } else if variables {
+                match source_value(source, inp) {
+                    Some(_) => Member::AsRead,
+                    None => Member::Unread,
+                }
+            } else if !items
+                .iter()
+                .all(|n| matches!(n, Node::Scalar(v) if scalar_text(v).is_some()))
+            {
+                Member::Unread
+            } else if source_value(source, inp).is_none_or(|v| v.is_empty()) {
+                Member::Empty("\"\" (empty)")
+            } else {
+                Member::AsRead
+            }
+        }
+        Node::Scalar(serde_json::Value::String(s)) if !list && s.is_empty() => {
+            Member::Empty("\"\" (empty)")
+        }
+        Node::Scalar(_) if !list => Member::AsRead,
+        _ => Member::Unread,
+    }
+}
+
+/// (FIX-338) The lines of a variable list; `None` unless every entry is an object of a
+/// string `key` and a string `value`, with at most a `variable_type` of `env_var` or `file`.
+fn variable_lines(list: &serde_json::Value) -> Option<String> {
+    let quote = |s: &str| {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    };
+    let lines: Vec<String> = list
+        .as_array()?
+        .iter()
+        .map(|entry| {
+            let o = entry.as_object()?;
+            if o.keys()
+                .any(|k| !matches!(k.as_str(), "key" | "value" | "variable_type"))
+            {
+                return None;
+            }
+            let key = o.get("key")?.as_str()?;
+            let value = o.get("value")?.as_str()?;
+            let kind = match o.get("variable_type") {
+                None => "",
+                Some(v) => match v.as_str()? {
+                    "env_var" => "",
+                    "file" => " (file)",
+                    _ => return None,
+                },
+            };
+            let length = value.chars().count();
+            let (shown, more) = if length > CARD_VARIABLE_VALUE_MAX {
+                (
+                    value.chars().take(CARD_VARIABLE_VALUE_MAX).collect(),
+                    format!(" … value continues ({length} characters in all)"),
+                )
+            } else {
+                (value.to_owned(), String::new())
+            };
+            Some(format!("{} = {}{more}{kind}", quote(key), quote(&shown)))
+        })
+        .collect::<Option<_>>()?;
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// (P6-CARD-4) A row that shows a text whole over several lines.
@@ -1118,6 +1260,7 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::JsonText(_)
             | Decoder::Graphql(_)
             | Decoder::Suggestion(_)
+            | Decoder::Variables(_)
     )
 }
 
@@ -1153,7 +1296,9 @@ fn unreadable_by(steps: &[Decoder], body: &[u8]) -> Option<&'static str> {
 fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
     let (pointers, wildcard): (Vec<&str>, bool) = match steps.first() {
         Some(Decoder::Json(p)) => (vec![p], true),
-        Some(Decoder::JsonCount(p) | Decoder::JsonText(p)) => (vec![p], false),
+        Some(Decoder::JsonCount(p) | Decoder::JsonText(p) | Decoder::Variables(p)) => {
+            (vec![p], false)
+        }
         Some(Decoder::Graphql(_)) => (vec!["/query", "/operationName"], false),
         Some(Decoder::Suggestion(s)) => (
             std::iter::once(s.text.as_str())
@@ -1275,9 +1420,9 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
             .map(|s| s.replace("~1", "/").replace("~0", "~"))
     };
     match steps.first() {
-        Some(Decoder::Json(p) | Decoder::JsonCount(p) | Decoder::JsonText(p)) => {
-            first(p).into_iter().collect()
-        }
+        Some(
+            Decoder::Json(p) | Decoder::JsonCount(p) | Decoder::JsonText(p) | Decoder::Variables(p),
+        ) => first(p).into_iter().collect(),
         Some(Decoder::Graphql(_)) => vec!["query".to_owned(), "operationName".to_owned()],
         Some(Decoder::Suggestion(s)) => std::iter::once(s.text.as_str())
             .chain(s.line.as_deref())
@@ -1485,6 +1630,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
             (!out.is_empty()).then(|| Val::Text(out.join(" ")))
         }
         Decoder::Suggestion(src) => suggestion_words(v.bytes(), src).map(Val::Text),
+        Decoder::Variables(ptr) => {
+            variable_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
         Decoder::MimeText(_) => {
             let msg = MessageParser::default().parse(v.bytes())?;
             let part = msg

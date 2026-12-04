@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.11.0
+  version: 1.12.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -139,13 +139,89 @@ apps:
           - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/**", methods: [GET, POST], git: fetch }
       write:
         items:
-          - { id: create_issue, description: "Opens a new issue.", name: Create an issue, host: "{instance}", path: "/api/v4/projects/*/issues", methods: [POST] }
-          - { id: update_issue, description: "Edits or closes an issue.", name: Update or close an issue, host: "{instance}", path: "/api/v4/projects/*/issues/*", methods: [PUT] }
-          - { id: create_issue_note, description: "Adds a comment to an issue.", name: Comment on an issue, host: "{instance}", path: "/api/v4/projects/*/issues/*/notes", methods: [POST] }
-          - { id: create_merge_request, description: "Opens a merge request.", name: Create a merge request, host: "{instance}", path: "/api/v4/projects/*/merge_requests", methods: [POST] }
-          - { id: update_merge_request, description: "Edits or closes a merge request.", name: Update or close a merge request, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*", methods: [PUT] }
-          - { id: merge_merge_request, description: "Merges a merge request.", name: Merge a merge request, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/merge", methods: [PUT] }
-          - { id: create_merge_request_note, description: "Adds a comment to a merge request.", name: Comment on a merge request, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/notes", methods: [POST] }
+          # The writes of issues, merge requests, their comments and pipelines send one JSON
+          # body and nothing else (`refuse_query`, `body_check`), holding only the members
+          # their card shows (`approvals` below), so a card never shows less than is sent. A
+          # `target_project_id` (a merge request into another project) is refused with the
+          # rest.
+          - id: create_issue
+            description: "Opens a new issue."
+            name: Create an issue
+            host: "{instance}"
+            path: "/api/v4/projects/*/issues"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [title, description, labels]
+              kinds: { title: [string], description: [string], labels: [string] }
+          - id: update_issue
+            description: "Edits or closes an issue."
+            name: Update or close an issue
+            host: "{instance}"
+            path: "/api/v4/projects/*/issues/*"
+            methods: [PUT]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [title, description, state_event, labels, add_labels, remove_labels, assignee_ids, due_date]
+              kinds: { title: [string], description: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], due_date: [string] }
+          - id: create_issue_note
+            description: "Adds a comment to an issue."
+            name: Comment on an issue
+            host: "{instance}"
+            path: "/api/v4/projects/*/issues/*/notes"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [body]
+              kinds: { body: [string] }
+          - id: create_merge_request
+            description: "Opens a merge request."
+            name: Create a merge request
+            host: "{instance}"
+            path: "/api/v4/projects/*/merge_requests"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [source_branch, target_branch, title, description, labels, assignee_ids, reviewer_ids, remove_source_branch, squash]
+              kinds: { source_branch: [string], target_branch: [string], title: [string], description: [string], labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean] }
+          - id: update_merge_request
+            description: "Edits or closes a merge request."
+            name: Update or close a merge request
+            host: "{instance}"
+            path: "/api/v4/projects/*/merge_requests/*"
+            methods: [PUT]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [title, description, target_branch, state_event, labels, add_labels, remove_labels, assignee_ids, reviewer_ids, remove_source_branch, squash, discussion_locked]
+              kinds: { title: [string], description: [string], target_branch: [string], state_event: [string], labels: [string], add_labels: [string], remove_labels: [string], assignee_ids: [integers], reviewer_ids: [integers], remove_source_branch: [boolean], squash: [boolean], discussion_locked: [boolean] }
+          - id: merge_merge_request
+            description: "Merges a merge request."
+            name: Merge a merge request
+            host: "{instance}"
+            path: "/api/v4/projects/*/merge_requests/*/merge"
+            methods: [PUT]
+            refuse_query: true
+            body_check:
+              json_only: true
+              empty_ok: true
+              allow_keys: [merge_commit_message, squash_commit_message, squash, should_remove_source_branch, sha]
+              kinds: { merge_commit_message: [string], squash_commit_message: [string], squash: [boolean], should_remove_source_branch: [boolean], sha: [string] }
+          - id: create_merge_request_note
+            description: "Adds a comment to a merge request."
+            name: Comment on a merge request
+            host: "{instance}"
+            path: "/api/v4/projects/*/merge_requests/*/notes"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [body]
+              kinds: { body: [string] }
           - { id: create_merge_request_discussion, description: "Starts a discussion on a merge request: on a line or lines of the diff, on a file, or general.", name: Start a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions", methods: [POST] }
           - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
           - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
@@ -182,7 +258,18 @@ apps:
                 - { exact_len: { ids: 3 } }
                 - { exact_len: { ids: 4 } }
           - { id: create_commit_comment, description: "Comments on a commit, optionally on a line of its diff.", name: Comment on a commit, host: "{instance}", path: "/api/v4/projects/*/repository/commits/*/comments", methods: [POST] }
-          - { id: create_pipeline, description: "Starts a pipeline.", name: Run a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipeline", methods: [POST] }
+          - id: create_pipeline
+            description: "Starts a pipeline."
+            name: Run a pipeline
+            host: "{instance}"
+            path: "/api/v4/projects/*/pipeline"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [ref, variables]
+              kinds: { ref: [string] }
+              entry_keys: { variables: [key, value, variable_type] }
           - { id: retry_pipeline, description: "Runs the failed jobs of a pipeline again.", name: Retry a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/retry", methods: [POST] }
           - { id: cancel_pipeline, description: "Stops a running pipeline.", name: Cancel a pipeline, host: "{instance}", path: "/api/v4/projects/*/pipelines/*/cancel", methods: [POST] }
           - { id: create_branch, description: "Creates a branch.", name: Create a branch, host: "{instance}", path: "/api/v4/projects/*/repository/branches", methods: [POST] }
@@ -192,72 +279,84 @@ apps:
           - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", methods: [GET, POST], git: push }
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
-      # sent without a content type), so each card shows those beside the JSON body's.
+      # sent without a content type). The writes of issues, merge requests, their comments and
+      # pipelines refuse both (`tools` above), so their cards read the JSON body, every member
+      # of it, whole (a text that does not fit a card refuses the request). The other cards
+      # show what is sent in the address or as a form beside the JSON body's values.
       create_issue:
         title: create an issue
         fields:
           - { label: Project, source: path, segment: 4 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: Title (sent in the address), source: query, name: title }
-          - { label: Title (sent as a form), source: body, steps: [ { form: title } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Labels, source: body, steps: [ { json: /labels } ], whole: true }
         link: "https://{request.host}/dashboard/issues"
       update_issue:
         title: update an issue
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
-          - { label: Change, source: body, steps: [ { json: /state_event } ] }
-          - { label: Change (sent in the address), source: query, name: state_event }
-          - { label: Change (sent as a form), source: body, steps: [ { form: state_event } ] }
+          - { label: Change, source: body, steps: [ { json: /state_event } ], whole: true }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Labels (replacing all), source: body, steps: [ { json: /labels } ], whole: true }
+          - { label: Labels added, source: body, steps: [ { json: /add_labels } ], whole: true }
+          - { label: Labels removed, source: body, steps: [ { json: /remove_labels } ], whole: true }
+          - { label: Assignee ids, source: body, steps: [ { json: "/assignee_ids/*" } ], whole: true }
+          - { label: Due date, source: body, steps: [ { json: /due_date } ], whole: true }
       create_issue_note:
         title: comment on an issue
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
-          - { label: Comment (sent in the address), source: query, name: body }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
       create_merge_request:
         title: create a merge request
         fields:
           - { label: Project, source: path, segment: 4 }
-          - { label: Title, source: body, steps: [ { json: /title } ] }
-          - { label: From, source: body, steps: [ { json: /source_branch } ] }
-          - { label: Into, source: body, steps: [ { json: /target_branch } ] }
-          - { label: Title (sent in the address), source: query, name: title }
-          - { label: From (sent in the address), source: query, name: source_branch }
-          - { label: Into (sent in the address), source: query, name: target_branch }
-          - { label: Title (sent as a form), source: body, steps: [ { form: title } ] }
-          - { label: From (sent as a form), source: body, steps: [ { form: source_branch } ] }
-          - { label: Into (sent as a form), source: body, steps: [ { form: target_branch } ] }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: From, source: body, steps: [ { json: /source_branch } ], whole: true }
+          - { label: Into, source: body, steps: [ { json: /target_branch } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Labels, source: body, steps: [ { json: /labels } ], whole: true }
+          - { label: Assignee ids, source: body, steps: [ { json: "/assignee_ids/*" } ], whole: true }
+          - { label: Reviewer ids, source: body, steps: [ { json: "/reviewer_ids/*" } ], whole: true }
+          - { label: Remove source branch, source: body, steps: [ { json: /remove_source_branch } ], whole: true }
+          - { label: Squash, source: body, steps: [ { json: /squash } ], whole: true }
         link: "https://{request.host}/dashboard/merge_requests"
       update_merge_request:
         title: update a merge request
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
-          - { label: Change, source: body, steps: [ { json: /state_event } ] }
-          - { label: Change (sent in the address), source: query, name: state_event }
-          - { label: Change (sent as a form), source: body, steps: [ { form: state_event } ] }
+          - { label: Change, source: body, steps: [ { json: /state_event } ], whole: true }
+          - { label: Into, source: body, steps: [ { json: /target_branch } ], whole: true }
+          - { label: Title, source: body, steps: [ { json: /title } ], whole: true }
+          - { label: Description, source: body, steps: [ { json: /description } ], whole: true }
+          - { label: Labels (replacing all), source: body, steps: [ { json: /labels } ], whole: true }
+          - { label: Labels added, source: body, steps: [ { json: /add_labels } ], whole: true }
+          - { label: Labels removed, source: body, steps: [ { json: /remove_labels } ], whole: true }
+          - { label: Assignee ids, source: body, steps: [ { json: "/assignee_ids/*" } ], whole: true }
+          - { label: Reviewer ids, source: body, steps: [ { json: "/reviewer_ids/*" } ], whole: true }
+          - { label: Remove source branch, source: body, steps: [ { json: /remove_source_branch } ], whole: true }
+          - { label: Squash, source: body, steps: [ { json: /squash } ], whole: true }
+          - { label: Discussion locked, source: body, steps: [ { json: /discussion_locked } ], whole: true }
       merge_merge_request:
         title: merge a merge request
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
+          - { label: Only if the branch is at (sha), source: body, steps: [ { json: /sha } ], whole: true }
+          - { label: Squash, source: body, steps: [ { json: /squash } ], whole: true }
+          - { label: Remove source branch, source: body, steps: [ { json: /should_remove_source_branch } ], whole: true }
           - { label: Merge commit message, source: body, steps: [ { json: /merge_commit_message } ], whole: true }
           - { label: Squash commit message, source: body, steps: [ { json: /squash_commit_message } ], whole: true }
-          - { label: Merge commit message (sent in the address), source: query, name: merge_commit_message, whole: true }
-          - { label: Squash commit message (sent in the address), source: query, name: squash_commit_message, whole: true }
-          - { label: Merge commit message (sent as a form), source: body, steps: [ { form: merge_commit_message } ], whole: true }
-          - { label: Squash commit message (sent as a form), source: body, steps: [ { form: squash_commit_message } ], whole: true }
       create_merge_request_note:
         title: comment on a merge request
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
-          - { label: Comment (sent in the address), source: query, name: body }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
       # A line comment's file, lines and commits are in the JSON body's position object. GitLab
       # also reads body and position[...] from the URL query or a urlencoded form, so the card
       # shows those too whenever they are there: it never shows less than what is sent.
@@ -424,9 +523,8 @@ apps:
         title: run a pipeline
         fields:
           - { label: Project, source: path, segment: 4 }
-          - { label: Ref, source: query, name: ref }
-          - { label: Ref (sent in the body), source: body, steps: [ { json: /ref } ] }
-          - { label: Ref (sent as a form), source: body, steps: [ { form: ref } ] }
+          - { label: Ref, source: body, steps: [ { json: /ref } ], whole: true }
+          - { label: Variables, source: body, steps: [ { variables: /variables } ], whole: true }
       retry_pipeline:
         title: retry a pipeline
         fields:
@@ -485,5 +583,9 @@ apps:
         never ask for or write a token, and never send a request for one GitLab connection to
         another host. Address a project by its numeric id: a path with an encoded slash (%2F) is
         refused as ambiguous_path. Send request bodies as JSON with the header Content-Type: application/json,
-        and each value once, so approvals can show what a change does.
+        and each value once, so approvals can show what a change does. Opening or changing an issue or
+        a merge request, merging, commenting on either and running a pipeline take no query string and
+        no form: only a JSON body with the fields their operations declare (no target_project_id, so a
+        merge request stays inside its project). A text too long to show on an approval is refused when
+        the write has to be approved: send a shorter one.
       operations: operations.json
