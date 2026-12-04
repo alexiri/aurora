@@ -121,6 +121,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     for p in skipped {
         tracing::info!(path = %p.display(), "boot file kept (exists without sentinel)");
     }
+    // (FIX-337, D-559) The default git identity, before anything of the agent's starts.
+    boot::write_git_identity(
+        Path::new(boot::GIT_CONFIG_PATH),
+        std::env::var(boot::GIT_NAME_ENV).ok().as_deref(),
+        std::env::var(boot::GIT_EMAIL_ENV).ok().as_deref(),
+    )?;
 
     // (D-517) Before anything of the agent's starts: a one-off tool cache that grew over its
     // budget is set aside now (an instant rename) and deleted while the sandbox runs.

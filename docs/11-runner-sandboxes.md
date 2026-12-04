@@ -286,13 +286,26 @@ certificate; on podman it is the advertised URL. The supervisor still verifies t
 `ca_pem` and `server_name`.
 
 Non-secret environment set on the container by the runner: `TZ`, `HOME=/workspace`,
-`LANG=C.UTF-8`, `AURORA_SANDBOX_ID`, `AURORA_AGENT_HANDLE`,
+`LANG=C.UTF-8`, `AURORA_SANDBOX_ID`, `AURORA_AGENT_HANDLE`, `AURORA_GIT_NAME`, `AURORA_GIT_EMAIL`,
 `HTTPS_PROXY=HTTP_PROXY=http://127.0.0.1:3128` (+ lowercase),
 `NO_PROXY=localhost,127.0.0.1`, CA variables pointing at
 `/run/aurora/ca.pem` (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`), and app `env` entries
 from the snapshot. The proxy URL carries **no credentials**: the supervisor's
 loopback forwarder adds them (`12 §Loopback proxies`).
+
+(FIX-337, D-559) **Default git identity.** Commits made in a sandbox are authored as the agent unless it
+sets another identity. `AURORA_GIT_NAME` is the agent's display name, cleaned for git (control and
+invisible formatting characters, `<` and `>` removed, trimmed, at most 100 characters; the handle when
+nothing git would accept is left). `AURORA_GIT_EMAIL` is `agent-<agent id>@noreply.<public host>`, the
+public host being `ssh.public_host` (default: the host of `server.external_url`), lower-case and without a
+port, or `noreply.invalid` as the whole domain when it is empty or an IP address. Both are in the boot
+hash, so a rename flags `restart_to_update`. At boot the supervisor writes them to
+`/run/aurora/gitconfig` (`[user]` only, mode 0644; no file when either is absent), which the image's
+`/etc/gitconfig` includes. As system-level configuration it is the lowest-priority identity: `git config
+--global`, a repository's configuration, `git -c` and `GIT_AUTHOR_*` the agent sets all win. No
+`GIT_CONFIG_*`, `GIT_AUTHOR_*` or `GIT_COMMITTER_*` variable is set for it. Bring-your-own agents get
+nothing.
 
 (FIX-014) An app contributes env and stub files only through an **`active`** connection the agent's
 allow rules select: a `disabled` (or `reauth_required`) connection contributes nothing, and disabling or

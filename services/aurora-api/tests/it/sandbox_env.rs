@@ -286,6 +286,49 @@ async fn granted_app_env_and_stubs_reach_the_boot_and_restart_to_update_follows_
     assert_eq!(w.sandbox(agent).await["restart_to_update"], true);
 }
 
+/// (FIX-337, D-559) Every boot carries the agent's default git identity: the display name and an
+/// address of its own. It is part of the boot hash, so a rename asks for a restart.
+#[tokio::test]
+async fn a_boot_carries_the_agents_git_identity_and_a_rename_flags_restart_to_update() {
+    let w = world().await;
+    let agent = w.agent("daneel").await;
+    // A row the name validator never saw: what reaches git is cleaned at the boot.
+    sqlx::query("UPDATE agents SET name = $2 WHERE id = $1")
+        .bind(agent)
+        .bind("Daneel \"R\" <x>\n\\ Olivaw")
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+
+    let (start, _) = w.start(agent).await;
+    assert_eq!(
+        env_of(&start, "AURORA_GIT_NAME"),
+        Some("Daneel \"R\" x\\ Olivaw")
+    );
+    // the public host of the harness is `localhost` (from `server.external_url`, port dropped)
+    let email = format!("agent-{agent}@noreply.localhost");
+    assert_eq!(env_of(&start, "AURORA_GIT_EMAIL"), Some(email.as_str()));
+    // never a git variable that would outrank what the agent or a repository sets
+    for p in start["spec"]["env"].as_array().unwrap() {
+        let name = p[0].as_str().unwrap();
+        assert!(
+            !name.starts_with("GIT_AUTHOR") && !name.starts_with("GIT_COMMITTER"),
+            "{name}"
+        );
+    }
+
+    assert_eq!(w.sandbox(agent).await["restart_to_update"], false);
+    let (s, v) = w
+        .call(
+            Method::PATCH,
+            &format!("/v1/agents/{agent}"),
+            Some(json!({"name": "Dors Venabili"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(w.sandbox(agent).await["restart_to_update"], true);
+}
+
 impl W {
     /// Re-register the runner (same token) advertising `image`.
     async fn reregister(&mut self, image: &str) {
