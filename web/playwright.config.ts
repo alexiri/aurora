@@ -74,6 +74,9 @@ const tracingUrl = `http://localhost:${tracingPort}`;
 export default defineConfig({
   testDir: "./e2e",
   timeout: 90_000,
+  // FIX-327: every page is requested once from the fresh `next dev` before the first spec, so that no spec waits for a
+  // route to compile (e2e/support/warm-up.ts). Not for a production build or a stack that is already running.
+  globalSetup: prodMode || external ? undefined : "./e2e/support/warm-up.ts",
   // Per-project parallelism below.
   fullyParallel: true,
   // Locally no retries (a retry hides a flake); CI keeps its own explicit value via AURORA_E2E_RETRIES.

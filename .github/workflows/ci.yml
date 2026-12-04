@@ -390,6 +390,8 @@ jobs:
   # for CPU is the thing that makes a timing-sensitive spec miss its window.
   # A failed spec keeps its trace and screenshot (web/playwright.config.ts: retain-on-failure under CI),
   # uploaded per shard; no retry hides a flake. The 20 slowest specs of the shard go to the job summary.
+  # FIX-327: before the first spec every page is requested once (web/e2e/support/warm-up.ts), so no spec waits for
+  # `next dev` to compile a route; its time and the slowest routes are the "warm-up:" line of the step's log.
   web-mocked:
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: web } }
