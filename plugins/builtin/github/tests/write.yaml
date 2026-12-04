@@ -67,6 +67,30 @@
   expect:
     tool: merge_pull
     summary: { title: "merge a pull request", fields: { Owner: example, Repository: demo, "Pull request": "12", Method: squash } }
+- name: "merge_pull: the commit title and message are on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/pulls/12/merge"
+    headers: { content-type: application/json }
+    body: '{"merge_method":"squash","commit_title":"Add the queue check (#12)","commit_message":"The run waits for the check.\n\nCo-authored-by: someone"}'
+  # (FIX-331 review, D-555) A merge's commit message is shown whole, or nobody is asked.
+  expect:
+    tool: merge_pull
+    summary:
+      title: "merge a pull request"
+      fields:
+        Method: squash
+        Commit title: "Add the queue check (#12)"
+        Commit message: "The run waits for the check.\n\nCo-authored-by: someone"
+- name: "merge_pull: a commit message given twice is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/pulls/12/merge"
+    headers: { content-type: application/json }
+    body: '{"commit_message":"Fine","commit_message":"Something else"}'
+  expect: { tool: merge_pull, refused: card_text_not_whole }
 - name: "negative merge_pull: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://api.github.com/repos/example/demo/pulls/12/merge" }

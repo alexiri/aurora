@@ -778,6 +778,23 @@ pub enum Unshown {
     Unread(String),
 }
 
+/// (FIX-331 review) Whether one of the entry's `whole` body values is read the way the receiver
+/// reads this body: a JSON value from a body that parses as JSON, a form value from a body sent
+/// as a form.
+fn whole_body_understood(a: &Approval, inp: &Input<'_>) -> bool {
+    a.fields
+        .iter()
+        .filter(|f| f.whole)
+        .any(|f| match &f.source {
+            Source::Body { steps } if form_first(steps) => read_as_form(inp),
+            Source::Body { steps } => steps
+                .iter()
+                .rposition(reads_document)
+                .is_none_or(|last| unreadable_by(&steps[..=last], inp.body_prefix).is_none()),
+            _ => false,
+        })
+}
+
 /// (FIX-331 review) Whether the entry shows a value of the body whole: the gateway then reads
 /// [`aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK`] of the body for its card, not the usual
 /// prefix.
@@ -841,8 +858,6 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     // (P6-CARD-3 review) A text shown with characters written out that a reader would not have
     // seen is said first too.
     let mut hidden = false;
-    // (FIX-331 review) Whether a `whole` value of the body is on the card.
-    let mut whole_from_body = false;
     for f in &a.fields {
         if let Source::Lookup { lookup, .. } = &f.source {
             // All rows of a lookup stand together, where its first field is declared.
@@ -875,8 +890,8 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
         // refuses the request on every entry (FIX-331 review: not only where the card's
         // lookups are required; a long file next to the message is read by a longer prefix,
         // `APPROVAL_WHOLE_BODY_PEEK`). A body a value's decoder cannot read refuses it where
-        // the request must be understood; elsewhere when no `whole` value of the body is on
-        // the card at all (below): a form body is not JSON, and its form value says it.
+        // the request must be understood; elsewhere when none of the `whole` values' decoders
+        // reads the body (below): a form body is not JSON, and its form value says it.
         if f.whole {
             let blind = match &f.source {
                 Source::Body { steps } => {
@@ -896,9 +911,6 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             continue;
         }
         if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
-            if f.whole && matches!(f.source, Source::Body { .. }) {
-                whole_from_body = true;
-            }
             // (P6-CARD-4) What a request proposes to write is shown whole, as a looked-up text
             // is.
             let long = block::has_lines(&value) || value.chars().count() > SUMMARY_VALUE_MAX;
@@ -920,11 +932,12 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             });
         }
     }
-    // (FIX-331 review) A body that none of the entry's `whole` body values could be read from
-    // (not JSON for a JSON value, not a form for a form one) may still carry one the receiver
-    // reads: nobody is asked about it.
-    if unreadable
-        && !whole_from_body
+    // (FIX-331 review) A body that none of the entry's `whole` body values can be read from
+    // (not JSON for a JSON value, not sent as a form for a form one) may still carry one the
+    // receiver reads: nobody is asked about it. A body one of them reads and that has no such
+    // value has none.
+    if !inp.body_prefix.is_empty()
+        && !whole_body_understood(a, inp)
         && let Some(f) = a
             .fields
             .iter()
@@ -2659,6 +2672,9 @@ mod tests {
         assert_eq!(why, Some(Unshown::Unread("Message".into())));
         let (_, why) = look(form, b"m=a&m=b");
         assert!(matches!(why, Some(Unshown::Unread(_))), "{why:?}");
+        // A form that has no message has none: nothing is left unshown.
+        assert_eq!(look(form, b"other=1").1, None);
+        assert_eq!(look("application/json", br#"{"other":1}"#).1, None);
     }
 
     /// (FIX-331 review) A `whole` row past the rows a card keeps is reported, not dropped.

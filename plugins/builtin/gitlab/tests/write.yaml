@@ -665,6 +665,57 @@
     headers: { content-type: application/json }
     body: "branch=main&commit_message=Update+setup&content=text"
   expect: { tool: write_repository_file, refused: card_text_not_whole }
+- name: "merge_merge_request: the merge and squash commit messages are on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge?merge_commit_message=Merge%20notes&squash_commit_message=Squash%20notes"
+    headers: { content-type: application/json }
+    body: '{"squash":true,"merge_commit_message":"Merge the notes","squash_commit_message":"Add notes\n\nThe run waits for the check."}'
+  # (FIX-331 review, D-555) A merge's commit messages are shown whole, or nobody is asked.
+  expect:
+    tool: merge_merge_request
+    summary:
+      title: "merge a merge request"
+      fields:
+        Project: "42"
+        Merge request: "3"
+        Merge commit message: "Merge the notes"
+        Squash commit message: "Add notes\n\nThe run waits for the check."
+        Merge commit message (sent in the address): "Merge notes"
+        Squash commit message (sent in the address): "Squash notes"
+- name: "merge_merge_request: the commit messages sent as a form are on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "merge_commit_message=Merge+notes&squash_commit_message=Squash+notes"
+  expect:
+    tool: merge_merge_request
+    summary:
+      title: "merge a merge request"
+      fields:
+        Merge commit message (sent as a form): "Merge notes"
+        Squash commit message (sent as a form): "Squash notes"
+- name: "merge_merge_request: a merge with no message sent as a form may be asked about"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "should_remove_source_branch=true"
+  expect:
+    tool: merge_merge_request
+    summary: { title: "merge a merge request", fields: { Project: "42", Merge request: "3" } }
+- name: "merge_merge_request: a body that is not JSON is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/json }
+    body: "squash_commit_message=Something+else"
+  expect: { tool: merge_merge_request, refused: card_text_not_whole }
 - name: "negative create_commit: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits" }

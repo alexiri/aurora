@@ -275,6 +275,8 @@ apps:
           - { label: Repository, source: path, segment: 3 }
           - { label: Pull request, source: path, segment: 5 }
           - { label: Method, source: body, steps: [ { json: /merge_method } ] }
+          - { label: Commit title, source: body, steps: [ { json: /commit_title } ], whole: true }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pull/{path.5}"
       write_contents:
         title: change a file in a repository
@@ -523,6 +525,8 @@ apps:
           - { label: Repository, source: path, segment: 5 }
           - { label: Pull request, source: path, segment: 7 }
           - { label: Method, source: body, steps: [ { json: /merge_method } ] }
+          - { label: Commit title, source: body, steps: [ { json: /commit_title } ], whole: true }
+          - { label: Commit message, source: body, steps: [ { json: /commit_message } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pull/{path.7}"
       write_contents:
         title: change a file in a repository
