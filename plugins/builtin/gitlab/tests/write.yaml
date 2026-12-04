@@ -716,6 +716,55 @@
     headers: { content-type: application/json }
     body: "squash_commit_message=Something+else"
   expect: { tool: merge_merge_request, refused: card_text_not_whole }
+# (FIX-336) The requests the typed operations build: each card shows what was sent.
+- name: "create_merge_request: the typed operation's request is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: application/json }
+    body: '{"assignee_ids":[5],"description":"Why and how","labels":"bug,auth","remove_source_branch":true,"reviewer_ids":[6,7],"source_branch":"fix-login","squash":false,"target_branch":"main","title":"Fix login"}'
+  expect:
+    tool: create_merge_request
+    summary:
+      title: "create a merge request"
+      fields: { Project: "42", Title: "Fix login", From: "fix-login", Into: "main" }
+- name: "update_merge_request: the typed operation's request is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3"
+    headers: { content-type: application/json }
+    body: '{"add_labels":"b","description":"d","state_event":"close","target_branch":"stable","title":"Better title"}'
+  expect:
+    tool: update_merge_request
+    summary: { title: "update a merge request", fields: { Project: "42", "Merge request": "3", Change: "close" } }
+- name: "merge_merge_request: the typed operation's request is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/json }
+    body: '{"merge_commit_message":"Merge fix-login","sha":"abc123","should_remove_source_branch":true,"squash":true,"squash_commit_message":"Fix login"}'
+  expect:
+    tool: merge_merge_request
+    summary:
+      title: "merge a merge request"
+      fields: { Project: "42", Merge request: "3", Merge commit message: "Merge fix-login", Squash commit message: "Fix login" }
+- name: "create_pipeline: the typed operation's ref and variables in the body"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/json }
+    body: '{"ref":"main","variables":[{"key":"DEPLOY","value":"no"}]}'
+  expect:
+    tool: create_pipeline
+    summary: { title: "run a pipeline", fields: { Project: "42", Ref (sent in the body): "main" } }
+- name: "delete_branch: a branch name with an encoded slash is refused by the gateway"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/branches/feature%2Fx" }
+  expect: { refused: ambiguous_path }
 - name: "negative create_commit: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits" }

@@ -8,6 +8,13 @@ use super::text::{bound, oneline};
 
 const SUMMARY_MAX: usize = 100;
 
+/// (FIX-336) Ends the summary of a catalogue entry in `list` and `search`.
+const PATTERN_MARK: &str = " · pattern: call with --path";
+
+fn pattern_mark(op: &Operation) -> &'static str {
+    if op.is_catalogue() { PATTERN_MARK } else { "" }
+}
+
 fn access_cell(doc: &ApiDoc, op: &Operation) -> String {
     if op.access.is_empty() {
         return String::new();
@@ -80,11 +87,12 @@ pub fn list_app(doc: &ApiDoc) -> String {
     }
     for op in &doc.operations {
         o.push_str(&format!(
-            "{} {} {} — {}{}\n",
+            "{} {} {} — {}{}{}\n",
             oneline(&op.id, 64),
             oneline(&op.method, 8),
             oneline(&op.path, 80),
             oneline(&op.summary, SUMMARY_MAX),
+            pattern_mark(op),
             access_cell(doc, op)
         ));
     }
@@ -206,12 +214,13 @@ pub fn search_with(
                     d.app.id.clone(),
                     op.id.clone(),
                     format!(
-                        "{} {} {} {} — {}{}",
+                        "{} {} {} {} — {}{}{}",
                         oneline(&d.app.id, 48),
                         oneline(&op.id, 64),
                         oneline(&op.method, 8),
                         oneline(&op.path, 80),
                         oneline(&op.summary, SUMMARY_MAX),
+                        pattern_mark(op),
                         access_cell(d, op)
                     ),
                 ));
@@ -295,16 +304,30 @@ fn writes(method: &str) -> bool {
     )
 }
 
-/// (FIX-239) The command that calls a catalogue entry: it has no name `call` accepts, so the
-/// example gives its method and path (`*` shown as `<id>`), and `--body @<file>` for a write.
+/// (FIX-239, FIX-336) The command that calls a catalogue entry: its name with an explicit
+/// `--path` (`*` shown as `<id>`), and a JSON body for a write. The method is the entry's; only an
+/// entry with several methods (or none) names it.
 pub(crate) fn catalogue_example(app: &str, op: &Operation) -> String {
-    let mut o = format!(
-        "aurora-agent call {app} --method {} --path {}",
-        oneline(&op.method, 8).to_ascii_uppercase(),
+    let method = oneline(&op.method, 8).to_ascii_uppercase();
+    let mut o = format!("aurora-agent call {app} {}", oneline(&op.id, 64));
+    if op.methods.len() > 1 || method == "ANY" {
+        o.push_str(&format!(" --method {method}"));
+    }
+    o.push_str(&format!(
+        " --path {}",
         oneline(&op.path, 160).replace('*', "<id>")
-    );
-    if writes(&op.method) {
-        o.push_str(" --body @<file.json>");
+    ));
+    if writes(&method) || op.methods.iter().any(|m| writes(m)) {
+        o.push_str(" field:=<json> … or --body @<file.json>");
+    }
+    let others: Vec<String> = op
+        .methods
+        .iter()
+        .skip(1)
+        .map(|m| oneline(m, 8).to_ascii_uppercase())
+        .collect();
+    if !others.is_empty() {
+        o.push_str(&format!(" (--method may also be {})", others.join(" or ")));
     }
     o
 }
@@ -561,13 +584,10 @@ mod tests {
         insta::assert_snapshot!("describe_book_room", describe(d, "book_room").unwrap());
         let ev = describe(d, "list_events").unwrap();
         assert!(ev.contains("explicit --path"), "{ev}");
-        // (FIX-239) A catalogue entry's example is a command `call` accepts, not its bare name.
+        // (FIX-239) A catalogue entry's example is a command `call` accepts: its name with an
+        // explicit --path; the method comes from the entry.
         assert!(
-            ev.contains("example: aurora-agent call ") && ev.contains(" --path "),
-            "{ev}"
-        );
-        assert!(
-            !ev.contains("example: aurora-agent call indico list_events"),
+            ev.contains("example: aurora-agent call indico list_events --path /events/<id>\n"),
             "{ev}"
         );
         assert!(
@@ -579,6 +599,67 @@ mod tests {
             describe(d, "book")
                 .unwrap_err()
                 .contains("did you mean book_room")
+        );
+    }
+
+    /// (FIX-336) An agent sees which entries are URI patterns before it calls one, and the
+    /// example is the shortest command `call` accepts.
+    #[test]
+    fn a_pattern_entry_is_marked_and_its_example_is_the_named_command() {
+        let json = serde_json::json!({
+            "format": "aurora.app-api/1", "app": {"id": "demo", "name": "Demo", "version": "1"},
+            "accounts": [{"letter": "A", "connection_id": "c_1", "label": "Demo", "grant": "full"}],
+            "operations": [
+              {"id": "make_note", "method": "POST", "path": "/v1/things/*/notes",
+               "summary": "Comment on a thing", "access": {"A": "approval"}, "source": "catalogue"},
+              {"id": "write_file", "method": "POST", "methods": ["POST", "PUT", "DELETE"],
+               "path": "/v1/files/*", "summary": "Write a file", "access": {"A": "approval"},
+               "source": "catalogue"},
+              {"id": "read_things", "method": "GET", "path": "/v1/things",
+               "summary": "Things", "access": {"A": "allowed"}, "source": "package"}
+            ]
+        });
+        let d = ApiDoc::parse(json.to_string().as_bytes()).unwrap();
+        let l = list_app(&d);
+        assert!(
+            l.contains(
+                "make_note POST /v1/things/*/notes — Comment on a thing · pattern: call with --path [approval]\n"
+            ),
+            "{l}"
+        );
+        assert!(
+            l.contains("read_things GET /v1/things — Things [allowed]\n"),
+            "{l}"
+        );
+        let folders = vec![AppFolder {
+            id: "demo".into(),
+            api: Ok(d.clone()),
+        }];
+        let s = search(&folders, &["comment".into()], None, 15);
+        assert_eq!(
+            s,
+            "demo make_note POST /v1/things/*/notes — Comment on a thing · pattern: call with --path [approval]\n"
+        );
+        let s = search(&folders, &["things".into()], None, 15);
+        assert!(
+            s.lines()
+                .any(|l| l == "demo read_things GET /v1/things — Things [allowed]"),
+            "{s}"
+        );
+        let e = describe(&d, "make_note").unwrap();
+        assert!(
+            e.contains(
+                "example: aurora-agent call demo make_note --path /v1/things/<id>/notes field:=<json> … or --body @<file.json>\n"
+            ),
+            "{e}"
+        );
+        // An entry with several methods keeps --method and says which others it takes.
+        let e = describe(&d, "write_file").unwrap();
+        assert!(
+            e.contains(
+                "example: aurora-agent call demo write_file --method POST --path /v1/files/<id> field:=<json> … or --body @<file.json> (--method may also be PUT or DELETE)\n"
+            ),
+            "{e}"
         );
     }
 

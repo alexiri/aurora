@@ -427,6 +427,332 @@
         { "name": "sha", "in": "path", "required": true, "type": "string", "description": "Blob id: the id of the file's entry in list_repository_tree" }
       ],
       "tool": "get_repository_blob_raw"
+    },
+    {
+      "id": "create_merge_request",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests",
+      "summary": "Open a merge request in a project (a write)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "source_branch", "required": true, "type": "string", "description": "The branch with the changes" },
+          { "name": "target_branch", "required": true, "type": "string", "description": "The branch to merge into" },
+          { "name": "title", "required": true, "type": "string" },
+          { "name": "description", "type": "string", "description": "In Markdown; a long one from a file: description=@file" },
+          { "name": "labels", "type": "string", "description": "Comma-separated label names" },
+          { "name": "assignee_ids", "type": "array", "description": "User ids, as a JSON list: assignee_ids:=[1,2]" },
+          { "name": "reviewer_ids", "type": "array", "description": "User ids, as a JSON list: reviewer_ids:=[1,2]" },
+          { "name": "remove_source_branch", "type": "boolean", "description": "Delete the source branch when it is merged" },
+          { "name": "squash", "type": "boolean", "description": "Squash the commits when it is merged" }
+        ]
+      },
+      "tool": "create_merge_request"
+    },
+    {
+      "id": "update_merge_request",
+      "method": "PUT",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}",
+      "summary": "Edit, close or reopen a merge request (a write); give at least one field",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "title", "type": "string" },
+          { "name": "description", "type": "string", "description": "In Markdown; a long one from a file: description=@file" },
+          { "name": "target_branch", "type": "string" },
+          { "name": "state_event", "type": "string", "enum": ["close", "reopen"], "description": "Close or reopen it" },
+          { "name": "labels", "type": "string", "description": "Comma-separated label names; replaces all (empty removes all)" },
+          { "name": "add_labels", "type": "string", "description": "Comma-separated label names to add" },
+          { "name": "remove_labels", "type": "string", "description": "Comma-separated label names to remove" },
+          { "name": "assignee_ids", "type": "array", "description": "User ids, as a JSON list: assignee_ids:=[1,2]; [0] unassigns all" },
+          { "name": "reviewer_ids", "type": "array", "description": "User ids, as a JSON list: reviewer_ids:=[1,2]; [0] removes all" },
+          { "name": "remove_source_branch", "type": "boolean", "description": "Delete the source branch when it is merged" },
+          { "name": "squash", "type": "boolean", "description": "Squash the commits when it is merged" },
+          { "name": "discussion_locked", "type": "boolean", "description": "Only project members can comment" }
+        ]
+      },
+      "tool": "update_merge_request"
+    },
+    {
+      "id": "merge_merge_request",
+      "method": "PUT",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/merge",
+      "summary": "Merge a merge request (a write)",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "merge_commit_message", "type": "string", "description": "Message of the merge commit" },
+          { "name": "squash_commit_message", "type": "string", "description": "Message of the squash commit" },
+          { "name": "squash", "type": "boolean", "description": "Squash the commits into one" },
+          { "name": "should_remove_source_branch", "type": "boolean", "description": "Delete the source branch" },
+          { "name": "sha", "type": "string", "description": "Head commit you reviewed; the merge fails if the source branch has moved" }
+        ]
+      },
+      "tool": "merge_merge_request"
+    },
+    {
+      "id": "list_merge_request_notes",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/notes",
+      "summary": "Comments on a merge request",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"], "description": "Order of the comments (desc when left out)" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["created_at", "updated_at"] },
+        { "name": "activity_filter", "in": "query", "type": "string", "enum": ["all_notes", "only_comments", "only_activity"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_merge_request_notes"
+    },
+    {
+      "id": "create_merge_request_note",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/merge_requests/{iid}/notes",
+      "summary": "Comment on a merge request (a write); for a line of code use create_merge_request_discussion",
+      "tags": ["merge_requests"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Merge request number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "body", "required": true, "type": "string", "description": "The comment, in Markdown" }
+        ]
+      },
+      "tool": "create_merge_request_note"
+    },
+    {
+      "id": "list_issue_notes",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/issues/{iid}/notes",
+      "summary": "Comments on an issue",
+      "tags": ["issues"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Issue number inside the project" },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"], "description": "Order of the comments (desc when left out)" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["created_at", "updated_at"] },
+        { "name": "activity_filter", "in": "query", "type": "string", "enum": ["all_notes", "only_comments", "only_activity"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_issue_notes"
+    },
+    {
+      "id": "create_issue_note",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/issues/{iid}/notes",
+      "summary": "Comment on an issue (a write)",
+      "tags": ["issues"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Issue number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "body", "required": true, "type": "string", "description": "The comment, in Markdown" }
+        ]
+      },
+      "tool": "create_issue_note"
+    },
+    {
+      "id": "update_issue",
+      "method": "PUT",
+      "path": "/api/v4/projects/{project}/issues/{iid}",
+      "summary": "Edit, close or reopen an issue (a write); give at least one field",
+      "tags": ["issues"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "iid", "in": "path", "required": true, "type": "integer", "description": "Issue number inside the project" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "title", "type": "string" },
+          { "name": "description", "type": "string", "description": "In Markdown; a long one from a file: description=@file" },
+          { "name": "state_event", "type": "string", "enum": ["close", "reopen"], "description": "Close or reopen it" },
+          { "name": "labels", "type": "string", "description": "Comma-separated label names; replaces all (empty removes all)" },
+          { "name": "add_labels", "type": "string", "description": "Comma-separated label names to add" },
+          { "name": "remove_labels", "type": "string", "description": "Comma-separated label names to remove" },
+          { "name": "assignee_ids", "type": "array", "description": "User ids, as a JSON list: assignee_ids:=[1,2]; [0] unassigns all" },
+          { "name": "due_date", "type": "string", "description": "YYYY-MM-DD" }
+        ]
+      },
+      "tool": "update_issue"
+    },
+    {
+      "id": "list_branches",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/branches",
+      "summary": "Branches of a repository",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "search", "in": "query", "type": "string", "description": "Part of the branch name; ^term for a start, term$ for an end" },
+        { "name": "regex", "in": "query", "type": "string", "description": "An RE2 pattern for the name; not together with search" },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_branches"
+    },
+    {
+      "id": "create_branch",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/repository/branches",
+      "summary": "Create a branch (a write)",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "branch", "required": true, "type": "string", "description": "Name of the new branch" },
+          { "name": "ref", "required": true, "type": "string", "description": "Branch name or commit sha to start from" }
+        ]
+      },
+      "tool": "create_branch"
+    },
+    {
+      "id": "delete_branch",
+      "method": "DELETE",
+      "path": "/api/v4/projects/{project}/repository/branches/{branch}",
+      "summary": "Delete a branch (a write); a name with / is refused here, delete such a branch over git",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "branch", "in": "path", "required": true, "type": "string", "description": "Branch name with no / (it would be sent as %2F, which the gateway refuses)" }
+      ],
+      "tool": "delete_branch"
+    },
+    {
+      "id": "list_commits",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/commits",
+      "summary": "Commits of a repository, newest first",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "ref_name", "in": "query", "type": "string", "description": "Branch, tag or revision range (the default branch when left out)" },
+        { "name": "since", "in": "query", "type": "string", "description": "Commits on or after this time, YYYY-MM-DDTHH:MM:SSZ" },
+        { "name": "until", "in": "query", "type": "string", "description": "Commits on or before this time, YYYY-MM-DDTHH:MM:SSZ" },
+        { "name": "path", "in": "query", "type": "string", "description": "Only commits touching this file path" },
+        { "name": "author", "in": "query", "type": "string", "description": "Only commits of this author" },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_commits"
+    },
+    {
+      "id": "create_commit",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/repository/commits",
+      "summary": "Commit changes to files (a write): --body @file with JSON branch, commit_message, actions",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" }
+      ],
+      "body": {
+        "content_type": "application/json"
+      },
+      "tool": "create_commit"
+    },
+    {
+      "id": "create_pipeline",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/pipeline",
+      "summary": "Start a pipeline on a branch or tag (a write)",
+      "tags": ["pipelines"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" }
+      ],
+      "body": {
+        "content_type": "application/json",
+        "fields": [
+          { "name": "ref", "required": true, "type": "string", "description": "Branch or tag to run on" },
+          { "name": "variables", "type": "array", "description": "As JSON: variables:=[{\"key\":\"NAME\",\"value\":\"text\"}]" }
+        ]
+      },
+      "tool": "create_pipeline"
+    },
+    {
+      "id": "cancel_pipeline",
+      "method": "POST",
+      "path": "/api/v4/projects/{project}/pipelines/{pipeline}/cancel",
+      "summary": "Cancel the jobs of a pipeline (a write)",
+      "tags": ["pipelines"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "pipeline", "in": "path", "required": true, "type": "integer", "description": "Pipeline id" }
+      ],
+      "tool": "cancel_pipeline"
+    },
+    {
+      "id": "list_groups",
+      "method": "GET",
+      "path": "/api/v4/groups",
+      "summary": "Groups you can see",
+      "tags": ["projects"],
+      "params": [
+        { "name": "search", "in": "query", "type": "string", "description": "Words in the group name or path" },
+        { "name": "owned", "in": "query", "type": "boolean", "description": "Only groups you own" },
+        { "name": "top_level_only", "in": "query", "type": "boolean", "description": "No subgroups" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["name", "path", "id", "similarity"] },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "list_groups"
+    },
+    {
+      "id": "search_projects",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/search",
+      "summary": "Search inside one project (code, commits, issues, merge requests)",
+      "tags": ["projects"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "scope", "in": "query", "required": true, "type": "string", "enum": ["blobs", "commits", "issues", "merge_requests", "milestones", "notes", "users", "wiki_blobs", "work_items"], "description": "What to search" },
+        { "name": "search", "in": "query", "required": true, "type": "string", "description": "The search term" },
+        { "name": "ref", "in": "query", "type": "string", "description": "Branch or tag to search (blobs and commits)" },
+        { "name": "state", "in": "query", "type": "string", "description": "State of issues, work items and merge requests" },
+        { "name": "order_by", "in": "query", "type": "string", "enum": ["created_at", "title"] },
+        { "name": "sort", "in": "query", "type": "string", "enum": ["asc", "desc"] },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" },
+        { "name": "page", "in": "query", "type": "integer", "description": "Page number, from 1" }
+      ],
+      "pagination": { "style": "link_header" },
+      "items": "$",
+      "tool": "search_projects"
     }
   ]
 }
