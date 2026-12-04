@@ -59,6 +59,12 @@ the owner meant a timed allow, that is a new feature.
 | E-mail, push, browser notification | title only, as before; no actions | none |
 | History, activity, audit | no summary rows | — |
 
+Dashboard screenshots from the browser spec (not committed; `CARD4_SHOTS=<dir>` writes them again), in
+`/tmp/claude-1000/-home-alex-orca-workspaces-aurora-p6-card-4/46c356de-6084-4904-af46-e345382fd12f/scratchpad/shots/`:
+`one-closed-light-1280.png` (the box at 12 lines, **Show all 120 lines**, Allow once and Block under it),
+`one-open-dark-390.png` (opened at phone width, scrolled to line 120, the answers still just below),
+`four-light-390.png` (a batch of four, each closed to three lines under its file and line range).
+
 A 1:1 chat card of an 81-line proposal, as the test saw it:
 
 ```
@@ -106,7 +112,14 @@ Tests through `scripts/dev/test.sh p6-card-4`, builds through `heavy.sh p6-card-
   `SELECT id, fp_salt, fingerprint, …` (SQLSTATE 42501, checked with a temporary statement in
   `gateway_grants`). `docs/03 §approvals` says the role gains those columns. By the code, such a gateway answers
   `503 approval_store_unavailable` to ask-level requests of hosted conversations (not run end to end). This
-  branch makes tools with lookups do the grant lookup too.
+  branch makes tools with lookups do the grant lookup too, so under such a role the GitLab apply tools, held
+  and working before, would be refused like every other asked tool. It fails closed.
+  **Not fixed here (the lane's choice):** the question went to the coordinator, which had stopped; adding the
+  grants widens a database role, which D-551 does not cover. **Recommended before this branch ships to such a
+  deployment: a small FIX** adding to `grants.rs` the columns `docs/03` lists plus those the park statements
+  read (`id`, `fp_salt`, `fingerprint`, `card_lookups`, `status`, `parked`, `deadline`, `decided_at`,
+  `created_at`, `workspace_id`, `agent_id`, `conversation_id`, `resume_state`, `resume_expires_at`; never
+  `summary`), with `gateway_grants` running the real statements.
 
 - `card_gitlab_live` and `live_ce` against a real GitLab: not run (expectations of the ignored `card_gitlab_live`
   were updated by hand and have **not** been executed).
