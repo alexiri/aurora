@@ -12,7 +12,8 @@ use aurora_core::token;
 use futures::{SinkExt, StreamExt};
 use http::Method;
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status,
+    StatusCode, Version,
 };
 use russh_sftp::server::{Handler, StatusReply};
 use serde_json::{Value, json};
@@ -31,7 +32,7 @@ use uuid::Uuid;
 struct Fs {
     root: PathBuf,
     reqs: Arc<AtomicUsize>,
-    handles: HashMap<String, H>,
+    handles: HashMap<SftpHandle, H>,
     next: u32,
 }
 
@@ -90,7 +91,11 @@ impl Fs {
     }
     fn handle(&mut self, h: H) -> Handle {
         self.next += 1;
-        let k = format!("h{}", self.next);
+        // A handle is opaque bytes to the client (OpenSSH's is a binary integer): not UTF-8 here,
+        // so every transfer test also proves it comes back byte for byte.
+        let mut raw = vec![0x00, 0xff, 0xfe];
+        raw.extend_from_slice(&self.next.to_be_bytes());
+        let k = SftpHandle::from(raw);
         self.handles.insert(k.clone(), h);
         Handle { id: 0, handle: k }
     }
@@ -134,7 +139,7 @@ impl Handler for Fs {
         Ok(h)
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, StatusReply> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusReply> {
         self.count();
         self.handles.remove(&handle);
         Ok(ok(id))
@@ -143,7 +148,7 @@ impl Handler for Fs {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusReply> {
@@ -163,7 +168,7 @@ impl Handler for Fs {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusReply> {
@@ -193,7 +198,7 @@ impl Handler for Fs {
         })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, StatusReply> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, StatusReply> {
         self.count();
         let Some(H::File(f)) = self.handles.get(&handle) else {
             return Err(e(StatusCode::Failure));
@@ -208,7 +213,7 @@ impl Handler for Fs {
     async fn fsetstat(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         attrs: FileAttributes,
     ) -> Result<Status, StatusReply> {
         self.count();
@@ -242,7 +247,7 @@ impl Handler for Fs {
         Ok(h)
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusReply> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusReply> {
         self.count();
         let Some(H::Dir(v)) = self.handles.get_mut(&handle) else {
             return Err(e(StatusCode::Failure));

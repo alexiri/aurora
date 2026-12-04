@@ -5,7 +5,6 @@ use aurora_core::ApiError;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use croner::Cron;
-use croner::parser::CronParser;
 
 /// Minimum interval between occurrences.
 pub const MIN_INTERVAL: Duration = Duration::minutes(5);
@@ -26,12 +25,7 @@ fn parse(expr: &str) -> Result<Cron, ApiError> {
             "must have exactly 5 fields: minute hour day-of-month month day-of-week",
         ));
     }
-    // croner 4 rejects the step shorthand `5/5` (= `5-59/5`) that 3.x accepted; schedules saved
-    // with it must keep evaluating, so the 3.x acceptance is kept.
-    CronParser::builder()
-        .sloppy_ranges(true)
-        .build()
-        .parse(expr)
+    aurora_template::cron::parse(expr)
         .map_err(|e| bad("/cron", &format!("invalid cron expression: {e}")))
 }
 

@@ -104,10 +104,60 @@ pub struct BootInput<'a> {
 /// Total stub content cap: the boot document (64 KiB, also an env var) must stay small.
 const STUB_BYTES_MAX: usize = 32 * 1024;
 
+/// Longest `AURORA_GIT_NAME`, in characters.
+const GIT_NAME_MAX: usize = 100;
+
+/// (FIX-337, D-559) The sandbox's default git identity: the agent, never a person. The supervisor
+/// writes it as system-level git configuration, so any other identity wins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitIdentity {
+    pub name: String,
+    pub email: String,
+}
+
+impl GitIdentity {
+    /// The display name cleaned for git (the handle when git would accept nothing of it) and
+    /// `agent-<id>@noreply.<public host>`; the id, unlike the name, never changes.
+    pub fn of(agent_id: Uuid, name: &str, handle: &str, public_host: &str) -> Self {
+        let kept: String = name
+            .chars()
+            .filter(|c| !aurora_core::names::is_forbidden(*c) && !matches!(c, '<' | '>'))
+            .collect();
+        let cut: String = kept.trim().chars().take(GIT_NAME_MAX).collect();
+        // git refuses to commit under a name made only of the punctuation it strips from one.
+        let usable = cut.chars().any(|c| c > ' ' && !",.:;\"\\'".contains(c));
+        Self {
+            name: if usable {
+                cut.trim_end().to_owned()
+            } else {
+                handle.to_owned()
+            },
+            email: format!("agent-{agent_id}@{}", noreply_domain(public_host)),
+        }
+    }
+}
+
+/// `noreply.<host>` (lower-case, no port); `noreply.invalid` without a host name (empty or an IP
+/// address).
+fn noreply_domain(public_host: &str) -> String {
+    let host = public_host.trim().to_ascii_lowercase();
+    let host = match host.split_once(':') {
+        Some((h, port)) if !port.contains(':') => h,
+        _ => &host,
+    };
+    let host = host.trim_end_matches('.');
+    if host.is_empty() || host.contains([':', '[']) || host.parse::<std::net::IpAddr>().is_ok() {
+        "noreply.invalid".to_owned()
+    } else {
+        format!("noreply.{host}")
+    }
+}
+
 /// Env and files that the agent's granted apps contribute to a boot (09 §`agent`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppBoot {
-    /// `[name, value]` pairs: `AURORA_AGENT_HANDLE` then the app entries, sorted by name.
+    /// `[name, value]` pairs: `AURORA_AGENT_HANDLE`, `AURORA_GIT_NAME`, `AURORA_GIT_EMAIL` and the
+    /// app entries, sorted by name.
     pub env: Pairs,
     /// Boot-document `files` entries.
     pub files: Vec<Value>,
@@ -118,7 +168,7 @@ pub struct AppBoot {
 /// Pure assembly from the granted apps' manifests. Invalid or reserved env names and unsafe stub
 /// paths or modes are dropped (the validator already refuses them; this is the defensive re-check).
 /// On a duplicate, the later app (apps are in id order) wins, with a warning.
-pub fn app_boot(handle: &str, apps: &[&AppEntry]) -> AppBoot {
+pub fn app_boot(handle: &str, git: &GitIdentity, apps: &[&AppEntry]) -> AppBoot {
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     let mut stubs: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut bytes = 0usize;
@@ -158,8 +208,10 @@ pub fn app_boot(handle: &str, apps: &[&AppEntry]) -> AppBoot {
             }
         }
     }
-    // Request env cannot be overridden by apps: the handle is set last.
+    // Request env cannot be overridden by apps: the platform's own entries are set last.
     env.insert("AURORA_AGENT_HANDLE".into(), handle.to_owned());
+    env.insert("AURORA_GIT_NAME".into(), git.name.clone());
+    env.insert("AURORA_GIT_EMAIL".into(), git.email.clone());
     let files: Vec<Value> = stubs
         .into_iter()
         .map(|(path, (mode, content))| {
@@ -207,7 +259,13 @@ pub async fn app_boot_for(state: &AppState, agent: &AgentRow) -> Result<AppBoot,
                 .collect()
         })
         .unwrap_or_default();
-    Ok(app_boot(&agent.handle, &apps))
+    let git = GitIdentity::of(
+        agent.id,
+        &agent.name,
+        &agent.handle,
+        &state.config.ssh.public_host,
+    );
+    Ok(app_boot(&agent.handle, &git, &apps))
 }
 
 /// (phase 1, RFE-003) The boot capabilities of an agent's sandbox: what the sandbox image
@@ -467,11 +525,13 @@ mod tests {
             json!([{"name": "A_BASE", "value": "2"}, {"name": "B_ONE", "value": "b"}]),
             json!([]),
         );
-        let out = app_boot("daneel", &[&a, &b]);
+        let git = GitIdentity::of(Uuid::nil(), "Daneel", "daneel", "aurora.example.org");
+        let out = app_boot("daneel", &git, &[&a, &b]);
         assert_eq!(get(&out, "AURORA_AGENT_HANDLE"), Some("daneel"));
+        assert_eq!(get(&out, "AURORA_GIT_NAME"), Some("Daneel"));
         assert_eq!(get(&out, "A_BASE"), Some("2"), "last app wins");
         assert_eq!(get(&out, "B_ONE"), Some("b"));
-        assert_eq!(out.env.len(), 3, "{:?}", out.env);
+        assert_eq!(out.env.len(), 5, "{:?}", out.env);
         let names: Vec<_> = out.env.iter().map(|(n, _)| n.clone()).collect();
         let mut sorted = names.clone();
         sorted.sort();
@@ -481,11 +541,64 @@ mod tests {
         assert_eq!(out.files[0]["mode"], "0600");
         assert_eq!(out.files[0]["only_if_absent_or_sentinel"], true);
         assert_eq!(out.files[0]["content_b64"], "aGk=");
-        assert_eq!(out, app_boot("daneel", &[&a, &b]), "deterministic");
-        assert_ne!(out.hash, app_boot("daneel", &[&a]).hash);
-        assert_eq!(
-            app_boot("x", &[]).env,
-            [("AURORA_AGENT_HANDLE".into(), "x".into())]
+        assert_eq!(out, app_boot("daneel", &git, &[&a, &b]), "deterministic");
+        assert_ne!(out.hash, app_boot("daneel", &git, &[&a]).hash);
+        let renamed = GitIdentity::of(Uuid::nil(), "Dors", "daneel", "aurora.example.org");
+        assert_ne!(
+            out.hash,
+            app_boot("daneel", &renamed, &[&a, &b]).hash,
+            "a rename"
         );
+        assert_eq!(
+            app_boot("x", &git, &[]).env,
+            [
+                ("AURORA_AGENT_HANDLE".into(), "x".into()),
+                (
+                    "AURORA_GIT_EMAIL".into(),
+                    "agent-00000000-0000-0000-0000-000000000000@noreply.aurora.example.org".into()
+                ),
+                ("AURORA_GIT_NAME".into(), "Daneel".into()),
+            ]
+        );
+    }
+
+    // FIX-337 (D-559): the display name is a person's text and goes into git configuration.
+    #[test]
+    fn the_git_name_is_cleaned_and_falls_back_to_the_handle() {
+        let name = |n: &str| GitIdentity::of(Uuid::nil(), n, "daneel", "h").name;
+        assert_eq!(
+            name(" Dan \"the\" \\ <x>\n[core]\r\tbot\u{202E} "),
+            "Dan \"the\" \\ x[core]bot"
+        );
+        assert_eq!(name(&"é".repeat(120)), "é".repeat(100));
+        assert_eq!(name(&format!("{} tail", "a".repeat(99))), "a".repeat(99));
+        for nothing in ["", "   ", "<>\n", "\"'\\", "...", " ; , : "] {
+            assert_eq!(name(nothing), "daneel", "{nothing:?}");
+        }
+    }
+
+    #[test]
+    fn the_git_address_is_the_agent_id_at_a_noreply_domain_of_the_public_host() {
+        let id = Uuid::from_u128(7);
+        let email = |h: &str| GitIdentity::of(id, "n", "daneel", h).email;
+        assert_eq!(
+            email("Aurora.Example.ORG"),
+            "agent-00000000-0000-0000-0000-000000000007@noreply.aurora.example.org"
+        );
+        for h in ["aurora.example.org:2222", "aurora.example.org."] {
+            assert!(email(h).ends_with("@noreply.aurora.example.org"), "{h}");
+        }
+        assert!(email("localhost").ends_with("@noreply.localhost"));
+        for h in [
+            "",
+            "10.0.0.1",
+            "10.0.0.1:22",
+            "::1",
+            "[::1]",
+            "[2001:db8::1]:22",
+            "fe80::1%eth0",
+        ] {
+            assert!(email(h).ends_with("@noreply.invalid"), "{h:?}");
+        }
     }
 }

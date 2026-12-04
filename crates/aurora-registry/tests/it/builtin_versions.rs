@@ -136,6 +136,13 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
 }
 
+/// (FIX-336) GitLab's typed operations are agent files, not permissions: 1.11.0 replaces 1.10.0
+/// without widening anything.
+#[test]
+fn gitlab_1_11_0_types_operations_and_replaces_1_10_0_without_widening() {
+    check("gitlab", "1.10.0", "1.11.0");
+}
+
 /// (FIX-275) The event cards gained a preview of the invitation's body: more to read on a card
 /// widens nothing, so 1.9.0 replaces 1.8.0 by itself.
 #[test]

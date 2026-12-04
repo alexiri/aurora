@@ -484,6 +484,17 @@ on the whole tree. The skill `gitlab-review-merge-request` says what a reviewer 
 finding goes (a suggestion when there is a concrete fix, a line comment when not, the answer for the
 rest), and `gitlab-suggestions` says when to post one.
 
+**Typed operations (the app 1.11.0, FIX-336, D-558).** The merge request workflow is called by name with
+`aurora-agent call gitlab <operation> name=value …`: `create_merge_request` (no `target_project_id`: the card
+names the project of the path), `update_merge_request`, `merge_merge_request`, `create_merge_request_note`,
+`create_issue_note`, `update_issue`, `create_branch`, `delete_branch` (a name with `/` would need `%2F`, which
+the gateway refuses: delete such a branch over git), `create_pipeline` (`variables:=<JSON list>`),
+`cancel_pipeline`, `create_commit` (the whole body with `--body @file`: its actions are a list of objects), and
+the lists `list_branches`, `list_commits`, `list_issue_notes`, `list_merge_request_notes`, `list_groups` and
+`search_projects` (a search inside one project). Each keeps the tool, and so the grant, approval and card, of the
+URI-pattern entry it replaced. `get_repository_file`, `write_repository_file` (the file path is one
+`%2F`-encoded segment) and `git_fetch`, `git_push` (the git protocol) stay patterns.
+
 ## Suggestions (FIX-324, D-545, C-1240, C-1241, SEC-187)
 
 A suggestion is a note whose text holds a fence <code>```suggestion:-N+M</code> (N lines above and M below

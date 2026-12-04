@@ -467,7 +467,9 @@ the platform. Format `aurora.app-api/1`:
     with every `{param}` replaced by a placeholder segment; `null` when none matches.
   - `source: "catalogue"`: one entry per catalogue tool that no package operation maps to, with
     the tool's id, methods (first method), path pattern (with `*`), name as `summary`, no
-    `params`. `aurora-agent` calls these only with an explicit `--path` (§10a).
+    `params`. (FIX-336) A tool with several methods also lists them all as `methods`, right after
+    `method`; no other entry has that key. `aurora-agent` calls these only with an explicit
+    `--path` (§10a).
 - **`access`**: per account, the vocabulary and the grant-row rule of §5.2 applied to `tool`;
   an operation without a tool takes the `untooled` state. Advisory exactly as `tools.md` is
   (SEC-91).
@@ -720,7 +722,9 @@ aurora-agent call <app> --path <path> [--method M] [--account …] [name=value �
   (its own bound, because it is the agent's index of the tools). No name is dropped silently: if
   the summaries do not fit they are left out; if even the names do not, and in a cut `list <app>`,
   the last line counts the lines shown and gives the `search` and `describe` commands for the
-  rest.
+  rest. (FIX-336, D-558) In `list <app>` and `search`, a catalogue entry's line ends its summary
+  with ` · pattern: call with --path` (before the access cell), so the agent sees before it calls
+  that the entry is a URI pattern.
 - **`search`**: ranks, across every target (or the one given with `--in`), app operation ids,
   summaries, tags and paths, app skill names (weight 5) and descriptions (weight 3), and platform tool names, families and descriptions
   against the words (case-insensitive term match, names and titles weighted above summaries; no
@@ -733,10 +737,13 @@ aurora-agent call <app> --path <path> [--method M] [--account …] [name=value �
   catalogue tool it maps to; for a platform tool, its description and its input schema as a
   parameter table. Both end with one example `aurora-agent call` line built from the required
   parameters, and stay under `AGENT_CLI_PREVIEW_MAX`, truncating descriptions first. (FIX-239,
-  D-483) The example is always a command `call` accepts: a **catalogue entry** (no name `call`
-  takes) shows `aurora-agent call <app> --method <M> --path <path>` with each `*` as `<id>`, and
-  a write whose body no field describes adds `--body @<file.json>`. Calling a catalogue entry by
-  name is refused (exit 2) with that same command.
+  D-483) The example is always a command `call` accepts: a package operation whose body no field
+  describes adds `--body @<file.json>`. (FIX-336, D-558) A **catalogue entry** is a URI pattern,
+  not callable by name alone: it shows `aurora-agent call <app> <name> --path <path>` with each
+  `*` as `<id>` (the method is the entry's, so no `--method`), and a write adds
+  ` field:=<json> … or --body @<file.json>`. An entry with several methods (its `methods`, §5.4)
+  keeps `--method <M>` and ends `(--method may also be …)`. Calling a catalogue entry by name
+  without `--path` is refused (exit 2) with that same command.
 - **Options that do not apply** to the target (`--account`, `--all`, `--max-pages`, `--path`,
   `--method` with `aurora`) are refused with exit 2 before anything is sent.
 - **Exit codes** (both kinds): 0 success; 1 upstream HTTP error or a tool's error result; 2 usage,

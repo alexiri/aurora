@@ -64,6 +64,9 @@ struct SkillOut {
 struct OpOut {
     id: String,
     method: String,
+    /// (FIX-336) Every method of a catalogue entry that has more than one; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    methods: Option<Vec<String>>,
     path: String,
     host: Option<String>,
     summary: String,
@@ -414,6 +417,7 @@ fn webhook_operations(
         out.push(OpOut {
             id,
             method: inline(&w.method, 16),
+            methods: None,
             path: "/".to_owned(),
             host: Some(webhook_host(&a.id)),
             summary,
@@ -494,6 +498,7 @@ pub(super) fn render(
         ops.push(OpOut {
             id: inline(&op.id, 64),
             method: inline(&op.method, 16),
+            methods: None,
             path: inline(&op.path, 400),
             host: op
                 .host
@@ -535,6 +540,8 @@ pub(super) fn render(
                 .methods
                 .first()
                 .map_or_else(|| "ANY".to_owned(), |m| inline(m, 16)),
+            methods: (t.methods.len() > 1)
+                .then(|| t.methods.iter().map(|m| inline(m, 16)).collect()),
             path: inline(&t.path, 400),
             host: Some(t.host.as_str())
                 .filter(|h| *h != INSTANCE_HOST && !h.contains('*'))

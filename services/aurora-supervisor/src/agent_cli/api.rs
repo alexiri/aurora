@@ -66,6 +66,9 @@ pub struct Skill {
 pub struct Operation {
     pub id: String,
     pub method: String,
+    /// (FIX-336) Every method of a catalogue entry that has more than one; empty otherwise.
+    #[serde(default)]
+    pub methods: Vec<String>,
     pub path: String,
     #[serde(default)]
     pub host: Option<String>,

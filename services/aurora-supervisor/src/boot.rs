@@ -16,6 +16,11 @@ pub const BOOT_ENV: &str = "AURORA_BOOT";
 pub const MAX_BOOT_BYTES: usize = 64 * 1024;
 pub const SENTINEL: &str = "aurora-managed";
 pub const DEFAULT_CA_PATH: &str = "/run/aurora/ca.pem";
+/// (FIX-337) The default git identity file, included by the image's `/etc/gitconfig`.
+pub const GIT_CONFIG_PATH: &str = "/run/aurora/gitconfig";
+/// (FIX-337) The container variables the API sets for it.
+pub const GIT_NAME_ENV: &str = "AURORA_GIT_NAME";
+pub const GIT_EMAIL_ENV: &str = "AURORA_GIT_EMAIL";
 /// Boot `files` are confined to the sandbox home.
 pub const HOME_DIR: &str = "/workspace";
 
@@ -308,6 +313,36 @@ pub fn write_boot_files_in(
         write_file(&base, &rel, &content, mode)?;
     }
     Ok(skipped)
+}
+
+/// (FIX-337, D-559) Writes the sandbox's default git identity to `path` ([`GIT_CONFIG_PATH`], which
+/// the image's `/etc/gitconfig` includes), so it is system-level configuration: anything the agent
+/// or a repository sets wins. The name is a person's choice, so it is written as one quoted value
+/// with control characters dropped: it can add no line, section or key. Without both values (an
+/// older API) there is no file, and git ignores the missing include.
+pub fn write_git_identity(
+    path: &Path,
+    name: Option<&str>,
+    email: Option<&str>,
+) -> Result<(), BootError> {
+    let quoted = |v: Option<&str>| {
+        let mut out = String::new();
+        for c in v?.chars().filter(|c| !c.is_control()) {
+            if matches!(c, '\\' | '"') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        (!out.is_empty()).then_some(out)
+    };
+    let (Some(name), Some(email)) = (quoted(name), quoted(email)) else {
+        return Ok(());
+    };
+    let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+        return Err(BootError::Invalid("bad git config path"));
+    };
+    let text = format!("[user]\n\tname = \"{name}\"\n\temail = \"{email}\"\n");
+    write_file(dir, Path::new(file), text.as_bytes(), 0o644)
 }
 
 /// Largest file read to look for the sentinel.
