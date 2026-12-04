@@ -37,6 +37,10 @@ bash scripts/guards/limits-readers.sh
 echo "== blob-references (FIX-223: every *blob_key column is a reference the orphan-blob sweep honours)"
 bash scripts/guards/blob-references.sh
 
+echo "== test-only-rows (FIX-334: no table that tests insert into and no production code or migration does)"
+bash scripts/guards/test-only-rows.sh --self-test
+bash scripts/guards/test-only-rows.sh
+
 echo "== live-settings-readers (FIX-168: no boot-config read of a live-settings key; use state.ops())"
 bash scripts/guards/live-settings-readers.sh
 

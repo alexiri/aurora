@@ -447,6 +447,7 @@ async fn dispatch(
         ),
         M::ToolCall(call) => plane::spawn_tool_call(shared, session, call),
         M::MemoryWrite(w) => plane::spawn_memory_write(shared, session, w),
+        M::WatchArm(a) => plane::spawn_watch_arm(shared, session, a),
         M::FilePart(p) => plane::file_part(session, &p),
         M::FileCommit(c) => plane::spawn_file_commit(shared, session, c),
         _ => {

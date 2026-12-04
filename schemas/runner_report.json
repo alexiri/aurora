@@ -153,6 +153,13 @@
             "null"
           ]
         },
+        "name": {
+          "description": "(FIX-334) The name the agent gave the process; absent from an older supervisor.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "process_id": {
           "type": "string"
         },

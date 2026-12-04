@@ -316,6 +316,13 @@
             "null"
           ]
         },
+        "name": {
+          "description": "(FIX-334) The name the agent gave the process; absent from an older supervisor.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "process_id": {
           "type": "string"
         },
@@ -846,6 +853,57 @@
       "maxLength": 64,
       "type": "string"
     },
+    "WatchArm": {
+      "description": "(FIX-334, C-1257) `watch.arm`: a `process_watch` the platform must record before the agent is\ntold it is set.",
+      "properties": {
+        "conversation_id": {
+          "description": "The calling turn and its conversation, where the wake will land.",
+          "format": "uuid",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/WatchArmKind"
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "process": {
+          "$ref": "#/$defs/ProcessState",
+          "description": "The watched process as it is now: its `process.state` may not have been sent yet."
+        },
+        "silence_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "turn_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "watch_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "watch_id",
+        "process",
+        "kind",
+        "conversation_id",
+        "turn_id"
+      ],
+      "type": "object"
+    },
+    "WatchArmKind": {
+      "maxLength": 64,
+      "type": "string"
+    },
     "WatchFired": {
       "properties": {
         "detail": {
@@ -1053,6 +1111,20 @@
         },
         "kind": {
           "const": "process.state"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/WatchArm"
+        },
+        "kind": {
+          "const": "watch.arm"
         }
       },
       "required": [

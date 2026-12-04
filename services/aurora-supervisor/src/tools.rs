@@ -511,6 +511,24 @@ impl ToolHub {
                 Err(m) => fail(&call_id, "invalid_request", m),
             };
         }
+        // (FIX-334) A watch is set only once the platform recorded it, for the running turn.
+        if tool == "process_watch" {
+            let Some(turn_id) = self.st().turns.get(&conversation_id).copied() else {
+                return fail(
+                    &call_id,
+                    "no_active_turn",
+                    "a watch can only be set while a turn is running",
+                );
+            };
+            let armed = self
+                .procs
+                .watch_armed(conversation_id, turn_id, &args, self.cfg.call_timeout)
+                .await;
+            return match armed {
+                Ok(v) => text_ok(&call_id, v.to_string()),
+                Err(m) => fail(&call_id, "invalid_request", m),
+            };
+        }
         if ProcessManager::is_local_tool(tool) {
             return match self.procs.call(tool, &args) {
                 Ok(v) => text_ok(&call_id, v.to_string()),

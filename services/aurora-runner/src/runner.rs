@@ -362,7 +362,7 @@ pub fn translate(sink: &ReportSink, ev: HubEvent) {
             "turn.events".to_owned()
         }
         // Not W5 reports: tool/memory/file frames are plane calls handled by the hub (RUN-002).
-        "tool.call" | "memory.write" | "file.part" | "file.commit" | "ack" => return,
+        "tool.call" | "memory.write" | "watch.arm" | "file.part" | "file.commit" | "ack" => return,
         other => other.to_owned(),
     };
     body.insert("kind".into(), serde_json::Value::String(kind.clone()));

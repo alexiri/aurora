@@ -218,6 +218,8 @@ async fn compute(
     dispatch::arms(s, &mut tx, runner.id, replica, &mut items, &mut after).await?;
     // Arm 9 (schedules): claim due schedules and create their turns.
     crate::domains::schedules::fire::arm9(s, &mut tx).await?;
+    // (FIX-334) Arm 10 (watches): end the armed watches past their expiry.
+    crate::domains::hosted::watches::expire(&mut tx).await?;
     // Arm 10 (evals, P4-EVAL-2): eval schedule fires, then the eval run engine.
     crate::domains::evals::schedules::arm(s, &mut tx).await?;
     let judge_jobs = crate::domains::evals::engine::arm(s, &mut tx).await?;

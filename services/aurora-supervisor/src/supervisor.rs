@@ -885,6 +885,7 @@ impl Supervisor {
                     ));
                 }
             }
+            RunnerToSupervisor::WatchArmResult(r) => self.procs.on_arm_result(r),
             RunnerToSupervisor::ToolResult(r) => self.hub.on_result(r),
             RunnerToSupervisor::FileIn(f) => self.inbox.accept(f).await,
             RunnerToSupervisor::FileResult(r) => self.hub.on_file_result(r),

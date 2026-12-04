@@ -7,25 +7,32 @@
 //! debounced (2 s). Watches (`pattern` substring, `silence`, `exit`) are evaluated in memory and
 //! fire at most once, sending `watch.fired`.
 //!
+//! (FIX-334) A watch is only real once the platform has recorded it: [`ProcessManager::watch_armed`]
+//! sends `watch.arm` and answers after `watch.arm.result`. What matches meanwhile is held. A
+//! process that exits before a pattern or silence watch matched fires that watch saying so;
+//! processes ended because the sandbox is shutting down fire nothing (the platform cancels
+//! their watches itself).
+//!
 //! Known gap: "busy" is output within the busy window (60 s); the CPU > 5 % clause is not measured.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aurora_core::limits;
 use aurora_protocol::runner::{
     Code, GateOutcome, GateResult, MAX_GATE_OUTPUT, MAX_WATCH_DETAIL, ProcessState, ProcessStates,
-    ProcessStatus, WatchFired,
+    ProcessStatus, WatchArm, WatchArmKind, WatchFired,
 };
-use aurora_protocol::supervisor::SupervisorToRunner;
+use aurora_protocol::supervisor::{SupervisorToRunner, WatchArmResult};
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -39,6 +46,9 @@ pub const MAX_EXITED_RECORDS: usize = 64;
 const MAX_COMMAND: usize = 4096;
 const MAX_PATTERN: usize = aurora_core::limits::WATCH_PATTERN_MAX;
 const MAX_WATCHES: usize = 8;
+/// Longest wait for the platform's answer to `watch.arm`: beyond the runner's own API call
+/// timeout (30 s), so that the platform answers before the supervisor gives up.
+const ARM_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone)]
 pub struct ProcessConfig {
@@ -82,8 +92,30 @@ enum WatchKind {
 }
 
 struct Watch {
-    id: String,
+    id: Uuid,
     kind: WatchKind,
+    /// The platform has recorded it; until then a match is only held.
+    confirmed: bool,
+    held: Option<WatchFired>,
+}
+
+impl Watch {
+    /// The watch matched: a recorded one fires and is done (`false`), one still waiting for the
+    /// platform keeps the first match.
+    fn matched(
+        &mut self,
+        fire: impl FnOnce(Uuid) -> WatchFired,
+        out: &mut Vec<WatchFired>,
+    ) -> bool {
+        if self.confirmed {
+            out.push(fire(self.id));
+            return false;
+        }
+        if self.held.is_none() {
+            self.held = Some(fire(self.id));
+        }
+        true
+    }
 }
 
 struct Proc {
@@ -109,6 +141,10 @@ pub struct ProcessManager {
     out: ChannelSender,
     inner: Mutex<Inner>,
     dirty: Notify,
+    /// `watch.arm` frames waiting for the platform's answer.
+    arming: Mutex<HashMap<Uuid, oneshot::Sender<WatchArmResult>>>,
+    /// The sandbox is shutting down: nothing that ends from here on is a wake.
+    closing: AtomicBool,
 }
 
 /// (FIX-114) Drop the oldest exited records beyond `MAX_EXITED_RECORDS`, keeping any the API has
@@ -116,7 +152,9 @@ pub struct ProcessManager {
 fn prune_exited(procs: &mut BTreeMap<String, Proc>, dirty: &BTreeSet<String>) {
     let exited: Vec<String> = procs
         .iter()
-        .filter(|(id, p)| p.state != ProcessStatus::Running && !dirty.contains(*id))
+        .filter(|(id, p)| {
+            p.state != ProcessStatus::Running && !dirty.contains(*id) && p.watches.is_empty()
+        })
         .map(|(id, _)| id.clone())
         .collect();
     let excess = (exited.len() + 1).saturating_sub(MAX_EXITED_RECORDS);
@@ -265,6 +303,8 @@ impl ProcessManager {
             out,
             inner: Mutex::new(Inner::default()),
             dirty: Notify::new(),
+            arming: Mutex::default(),
+            closing: AtomicBool::new(false),
         })
     }
 
@@ -297,14 +337,7 @@ impl ProcessManager {
             let ids = std::mem::take(&mut g.dirty);
             ids.iter()
                 .filter_map(|id| g.procs.get(id).map(|p| (id, p)))
-                .map(|(id, p)| ProcessState {
-                    process_id: id.clone(),
-                    state: p.state.clone(),
-                    command: Some(truncate_bytes(&p.command, 512)),
-                    busy: Some(p.busy),
-                    exit_code: p.exit_code,
-                    tail: Some(tail_string(&p.ring, self.cfg.tail)),
-                })
+                .map(|(id, p)| self.state_of(id, p))
                 .collect()
         };
         if !processes.is_empty() {
@@ -314,6 +347,35 @@ impl ProcessManager {
                     processes,
                 }))
                 .await;
+        }
+    }
+
+    fn state_of(&self, id: &str, p: &Proc) -> ProcessState {
+        ProcessState {
+            process_id: id.to_owned(),
+            state: p.state.clone(),
+            name: Some(p.name.clone()),
+            command: Some(truncate_bytes(&p.command, 512)),
+            busy: Some(p.busy),
+            exit_code: p.exit_code,
+            tail: Some(tail_string(&p.ring, self.cfg.tail)),
+        }
+    }
+
+    async fn send_fires(&self, fires: Vec<WatchFired>) {
+        for f in fires {
+            if self.closing.load(Ordering::SeqCst) {
+                return;
+            }
+            let watch = f.watch_id.clone();
+            if self
+                .out
+                .send(SupervisorToRunner::WatchFired(f))
+                .await
+                .is_err()
+            {
+                tracing::warn!(%watch, "channel closed; a fired watch was not sent");
+            }
         }
     }
 
@@ -335,22 +397,25 @@ impl ProcessManager {
                 }
                 let tail = tail_string(&p.ring, self.cfg.tail);
                 let name = p.name.clone();
-                p.watches.retain(|w| match w.kind {
-                    WatchKind::Silence(d) if quiet >= d => {
-                        fires.push(watch_fired(
-                            &w.id,
-                            &format!("process `{name}` produced no output for {}s", d.as_secs()),
-                            &tail,
-                        ));
-                        false
-                    }
+                p.watches.retain_mut(|w| match w.kind {
+                    WatchKind::Silence(d) if quiet >= d => w.matched(
+                        |id| {
+                            watch_fired(
+                                id,
+                                &format!(
+                                    "process `{name}` produced no output for {}s",
+                                    d.as_secs()
+                                ),
+                                &tail,
+                            )
+                        },
+                        &mut fires,
+                    ),
                     _ => true,
                 });
             }
         }
-        for f in fires {
-            let _ = self.out.send(SupervisorToRunner::WatchFired(f)).await;
-        }
+        self.send_fires(fires).await;
     }
 
     fn append(&self, id: &str, chunk: &[u8]) -> Vec<WatchFired> {
@@ -373,22 +438,17 @@ impl ProcessManager {
         let name = p.name.clone();
         let tail = tail_string(&p.ring, self.cfg.tail);
         let ring = &p.ring;
-        p.watches.retain(|w| {
+        p.watches.retain_mut(|w| {
             let WatchKind::Pattern(pat) = &w.kind else {
                 return true;
             };
             let take = (chunk.len() + pat.len()).min(ring.len());
             let window: Vec<u8> = ring.iter().skip(ring.len() - take).copied().collect();
-            if String::from_utf8_lossy(&window).contains(pat.as_str()) {
-                fires.push(watch_fired(
-                    &w.id,
-                    &format!("process `{name}` output matched `{pat}`"),
-                    &tail,
-                ));
-                false
-            } else {
-                true
+            if !String::from_utf8_lossy(&window).contains(pat.as_str()) {
+                return true;
             }
+            let what = format!("process `{name}` output matched `{pat}`");
+            w.matched(|id| watch_fired(id, &what, &tail), &mut fires)
         });
         fires
     }
@@ -400,9 +460,8 @@ impl ProcessManager {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            for f in self.append(&id, &buf[..n]) {
-                let _ = self.out.send(SupervisorToRunner::WatchFired(f)).await;
-            }
+            let fires = self.append(&id, &buf[..n]);
+            self.send_fires(fires).await;
         }
     }
 
@@ -527,31 +586,34 @@ impl ProcessManager {
                 p.busy = false;
                 let tail = tail_string(&p.ring, self.cfg.tail);
                 let name = p.name.clone();
-                p.watches.retain(|w| {
-                    if matches!(w.kind, WatchKind::Exit) {
-                        fires.push(watch_fired(
-                            &w.id,
-                            &format!("process `{name}` exited with code {code:?}"),
-                            &tail,
-                        ));
-                        false
+                // Every watch ends with the process: the exit watch because it asked for this,
+                // the others saying that what they waited for never came.
+                let unmatched = match code {
+                    Some(c) => format!("process `{name}` exited with code {c}"),
+                    None => format!("process `{name}` was ended by a signal"),
+                };
+                p.watches.retain_mut(|w| {
+                    let what = if matches!(w.kind, WatchKind::Exit) {
+                        format!("process `{name}` exited with code {code:?}")
                     } else {
-                        true
-                    }
+                        format!("{unmatched} before the watch matched")
+                    };
+                    w.matched(|id| watch_fired(id, &what, &tail), &mut fires)
                 });
-                p.watches.clear();
+                if self.closing.load(Ordering::SeqCst) {
+                    p.watches.clear();
+                }
                 dirty.insert(id.to_owned());
             }
         }
         self.dirty.notify_one();
-        for f in fires {
-            let _ = self.out.send(SupervisorToRunner::WatchFired(f)).await;
-        }
+        self.send_fires(fires).await;
     }
 
     /// (FIX-114) SIGTERM to the process group of every running process (shutdown, `docs/12`
     /// §Process model); returns how many groups were signalled.
     pub fn terminate_all(&self) -> usize {
+        self.closing.store(true, Ordering::SeqCst);
         let pids: Vec<i32> = self
             .lock()
             .procs
@@ -592,13 +654,106 @@ impl ProcessManager {
         Ok(())
     }
 
-    pub fn watch(
+    /// `process_watch {id, kind, pattern?, silence_secs?}` called by `turn_id` of
+    /// `conversation_id`: registers the watch, has the platform record it (`watch.arm`) and only
+    /// then answers `{ watch_id }`. A refusal, or no answer within `wait` (at most
+    /// [`ARM_TIMEOUT`]), removes the watch; `Err` is shown to the model.
+    pub async fn watch_armed(
+        &self,
+        conversation_id: Uuid,
+        turn_id: Uuid,
+        args: &Value,
+        wait: Duration,
+    ) -> Result<Value, String> {
+        let id = str_arg(args, "id").ok_or("id required")?;
+        let kind = str_arg(args, "kind").ok_or("kind required")?;
+        let pattern = str_arg(args, "pattern");
+        let silence_secs = args.get("silence_secs").and_then(Value::as_u64);
+        let (watch_id, process, kind) = self.register_watch(id, kind, pattern, silence_secs)?;
+        let (tx, rx) = oneshot::channel();
+        self.arming().insert(watch_id, tx);
+        let pattern = pattern
+            .filter(|_| kind == WatchArmKind::Pattern)
+            .map(str::to_owned);
+        let silence_secs = silence_secs.filter(|_| kind == WatchArmKind::Silence);
+        let frame = SupervisorToRunner::WatchArm(WatchArm {
+            watch_id,
+            process,
+            kind,
+            pattern,
+            silence_secs,
+            conversation_id,
+            turn_id,
+        });
+        let answer = if self.out.send(frame).await.is_err() {
+            Err("the platform connection is closed".to_owned())
+        } else {
+            match timeout(wait.min(ARM_TIMEOUT), rx).await {
+                Ok(Ok(r)) if r.ok => Ok(()),
+                Ok(Ok(r)) => Err(r
+                    .error
+                    .map_or_else(|| "the platform refused it".to_owned(), |e| e.message)),
+                _ => Err("the platform did not answer".to_owned()),
+            }
+        };
+        self.arming().remove(&watch_id);
+        match answer {
+            Ok(()) => {
+                let held = self.confirm_watch(id, watch_id);
+                self.send_fires(held.into_iter().collect()).await;
+                Ok(json!({ "watch_id": watch_id }))
+            }
+            Err(why) => {
+                if let Some(p) = self.lock().procs.get_mut(id) {
+                    p.watches.retain(|w| w.id != watch_id);
+                }
+                Err(format!(
+                    "the watch could not be set: {why}. Nothing will wake you for it; set a \
+one-time schedule (schedule_create with run_at) to look again later."
+                ))
+            }
+        }
+    }
+
+    /// The runner's `watch.arm.result`.
+    pub fn on_arm_result(&self, r: WatchArmResult) {
+        if let Some(tx) = self.arming().remove(&r.watch_id) {
+            let _ = tx.send(r);
+        }
+    }
+
+    fn arming(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, oneshot::Sender<WatchArmResult>>> {
+        self.arming.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The platform recorded the watch: it fires from now on. Returns what it matched while
+    /// waiting, which removes it.
+    fn confirm_watch(&self, process: &str, watch_id: Uuid) -> Option<WatchFired> {
+        let mut g = self.lock();
+        let p = g.procs.get_mut(process)?;
+        let at = p.watches.iter().position(|w| w.id == watch_id)?;
+        if p.watches[at].held.is_some() {
+            return p.watches.remove(at).held;
+        }
+        p.watches[at].confirmed = true;
+        None
+    }
+
+    /// Registers a watch that is not yet recorded by the platform; returns its id, the state of
+    /// the watched process and the kind.
+    fn register_watch(
         &self,
         id: &str,
         kind: &str,
         pattern: Option<&str>,
         silence_secs: Option<u64>,
-    ) -> Result<String, String> {
+    ) -> Result<(Uuid, ProcessState, WatchArmKind), String> {
+        let wire = match kind {
+            "pattern" => WatchArmKind::Pattern,
+            "silence" => WatchArmKind::Silence,
+            "exit" => WatchArmKind::Exit,
+            _ => return Err("kind must be pattern, silence or exit".into()),
+        };
         let kind = match kind {
             "pattern" => {
                 let pat = pattern
@@ -613,13 +768,12 @@ impl ProcessManager {
                 Some(s @ 1..=86_400) => WatchKind::Silence(Duration::from_secs(s)),
                 _ => return Err("silence_secs must be 1..=86400".into()),
             },
-            "exit" => WatchKind::Exit,
-            _ => return Err("kind must be pattern, silence or exit".into()),
+            _ => WatchKind::Exit,
         };
         let mut g = self.lock();
         // (P4-PRV-2) Supervisor-assigned UUID (`03 §watches`): the API parses `watch_id` as a
         // UUID when a `watch.fired` report lands — a `w{n}` string would invalidate the report.
-        let wid = Uuid::now_v7().to_string();
+        let wid = Uuid::now_v7();
         let p = g.procs.get_mut(id).ok_or("unknown process id")?;
         if p.state != ProcessStatus::Running {
             return Err("process is not running".into());
@@ -631,10 +785,13 @@ impl ProcessManager {
             p.last_output = Instant::now();
         }
         p.watches.push(Watch {
-            id: wid.clone(),
+            id: wid,
             kind,
+            confirmed: false,
+            held: None,
         });
-        Ok(wid)
+        let state = self.state_of(id, p);
+        Ok((wid, state, wire))
     }
 
     pub fn status(&self, id: Option<&str>) -> Result<Value, String> {
@@ -661,7 +818,8 @@ impl ProcessManager {
         }
     }
 
-    /// Executes a local `process_*` tool; `Err` is shown to the model.
+    /// Executes a local `process_*` tool that answers at once (`process_watch` waits for the
+    /// platform: [`ProcessManager::watch_armed`]); `Err` is shown to the model.
     pub fn call(self: &Arc<Self>, tool: &str, args: &Value) -> Result<Value, String> {
         let id = || str_arg(args, "id").ok_or_else(|| "id required".to_owned());
         match tool {
@@ -675,15 +833,6 @@ impl ProcessManager {
             "process_stop" => {
                 self.stop(id()?)?;
                 Ok(json!({ "stopping": true }))
-            }
-            "process_watch" => {
-                let w = self.watch(
-                    id()?,
-                    str_arg(args, "kind").ok_or("kind required")?,
-                    str_arg(args, "pattern"),
-                    args.get("silence_secs").and_then(Value::as_u64),
-                )?;
-                Ok(json!({ "watch_id": w }))
             }
             _ => Err("unknown process tool".into()),
         }
@@ -723,7 +872,9 @@ impl ProcessManager {
             d(
                 "process_watch",
                 "Wake the agent when a process prints a pattern, is silent for a while, or exits. \
-The wake starts a turn for you, so you can react and report. Fires once.",
+The wake starts a turn for you, so you can react and report. Fires once. A pattern or silence \
+watch also fires, saying it did not match, when the process exits first. An error means no watch \
+was set and nothing will wake you.",
                 json!({"type":"object","additionalProperties":false,"required":["id","kind"],"properties":{
                     "id":{"type":"string"},
                     "kind":{"type":"string","enum":["pattern","silence","exit"]},
@@ -805,9 +956,9 @@ The wake starts a turn for you, so you can react and report. Fires once.",
     }
 }
 
-fn watch_fired(watch_id: &str, what: &str, tail: &str) -> WatchFired {
+fn watch_fired(watch_id: Uuid, what: &str, tail: &str) -> WatchFired {
     WatchFired {
-        watch_id: watch_id.to_owned(),
+        watch_id: watch_id.to_string(),
         detail: truncate_bytes(&format!("{what}\n{tail}"), MAX_WATCH_DETAIL),
     }
 }

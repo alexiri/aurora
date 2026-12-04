@@ -3626,3 +3626,126 @@ async fn s43_aurora_agent_calls_are_decided_by_the_gateway_like_raw_requests() {
     assert_eq!(rc, 2, "{out}");
     st.finish().await;
 }
+
+/// One real turn starts a process (`sleep 3; echo done`) and sets `watch` (the arguments of
+/// `process_watch` without the id) on it through the tools socket, from the harness's own child;
+/// the turn ends, the process exits, and exactly one `watch` turn appears in that conversation.
+/// Returns that turn's text. Real supervisor, runner and API; nothing is seeded.
+async fn watch_from_a_turn_wakes(watch: &str) -> String {
+    let (st, api) = fx(Opts::default()).await;
+    let conv = api.direct().await;
+    run_turn(&st, &api, &conv, "[[say: warm]]").await;
+    let cs = containers();
+    assert_eq!(cs.len(), 1, "{cs:?}");
+    let c = cs[0].clone();
+    // A directive cannot carry `]]`, so the client is a file in the sandbox.
+    let script = r#"import json, socket, sys
+conv = sys.argv[1]
+
+def call(n, tool, args):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(60)
+    s.connect("/run/aurora/tools.sock")
+    req = {"id": n, "session": conv, "method": "call", "tool": tool, "arguments": args}
+    s.sendall((json.dumps(req) + "\n").encode())
+    line = s.makefile().readline()
+    print(line, flush=True)
+    return json.loads(line)["result"]
+
+started = call(1, "process_start", {"name": "ci", "command": "sleep 3; echo done"})
+text = started["content"][0]["text"]
+args = json.loads(sys.argv[2])
+args["id"] = json.loads(text)["id"]
+call(2, "process_watch", args)
+"#;
+    let (rc, out) = exec_in(
+        &c,
+        &format!("cat > /tmp/watch.py <<'PY'\n{script}PY\necho ok"),
+    );
+    assert_eq!(rc, 0, "{out}");
+    run_turn(
+        &st,
+        &api,
+        &conv,
+        &format!("[[shell: python3 /tmp/watch.py {conv} '{watch}' > /tmp/watch.out 2>&1]]"),
+    )
+    .await;
+    let calls = exec_in(&c, "cat /tmp/watch.out").1;
+    assert!(
+        calls.contains("watch_id"),
+        "process_watch did not answer with a watch: {calls}\n{}",
+        st.log_tails()
+    );
+    // The turn is over; the process exits about three seconds after it started.
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    let wake: String = loop {
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM turns WHERE conversation_id = $1::uuid AND door->>'kind' = 'watch'",
+        )
+        .bind(&conv)
+        .fetch_optional(st.pool())
+        .await
+        .unwrap();
+        if let Some(t) = found {
+            break t;
+        }
+        if std::time::Instant::now() > end {
+            let watches: Vec<(String, String)> = sqlx::query_as("SELECT kind, status FROM watches")
+                .fetch_all(st.pool())
+                .await
+                .unwrap();
+            panic!(
+                "no watch turn within 60 s of the process exiting: the watch never woke the agent \
+                 (watches recorded: {watches:?}; tool calls: {calls})\n{}",
+                st.log_tails()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let (status, err) = st
+        .wait_turn(&wake, &["done", "failed", "aborted"], 90)
+        .await;
+    assert_eq!((status.as_str(), err), ("done", None), "{}", st.log_tails());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (text, watched, wakes, armed): (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT t.text,
+            (SELECT count(*) FROM watches w WHERE w.fired_turn_id = t.id AND w.status = 'fired'),
+            (SELECT count(*) FROM turns WHERE door->>'kind' = 'watch'),
+            (SELECT count(*) FROM watches WHERE status = 'armed')
+         FROM turns t WHERE t.id = $1::uuid",
+    )
+    .bind(&wake)
+    .fetch_one(st.pool())
+    .await
+    .unwrap();
+    assert_eq!((watched, wakes, armed), (1, 1, 0), "{text}");
+    st.finish().await;
+    text
+}
+
+/// (FIX-334, D-556) A watch set in a real turn wakes the agent when the process exits.
+#[tokio::test]
+async fn s44_a_process_watch_set_in_a_turn_wakes_the_agent_when_the_process_exits() {
+    if !enabled() {
+        return;
+    }
+    let text = watch_from_a_turn_wakes(r#"{"kind": "exit"}"#).await;
+    assert!(
+        text.contains("exited with code") && text.contains("done"),
+        "{text}"
+    );
+}
+
+/// (FIX-334) A pattern watch whose process exits without ever printing the pattern still wakes
+/// the agent, once, saying it did not match; no armed watch is left.
+#[tokio::test]
+async fn s45_a_pattern_watch_on_a_process_that_exits_unmatched_wakes_the_agent_once() {
+    if !enabled() {
+        return;
+    }
+    let text = watch_from_a_turn_wakes(r#"{"kind": "pattern", "pattern": "NEVER-PRINTED"}"#).await;
+    assert!(
+        text.contains("exited with code 0 before the watch matched") && text.contains("done"),
+        "{text}"
+    );
+}

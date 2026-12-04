@@ -1836,30 +1836,15 @@ async fn eviction_stops_the_longest_idle_when_a_start_is_waiting() {
 /// `lost` (container died) and their armed watches convert likewise with a notice.
 #[tokio::test]
 async fn boot_end_parks_or_loses_processes_and_converts_watches() {
-    let r = rig().await;
-    let rep = r.register("runner-a", 4).await;
+    use crate::watches::{armed, done, running};
+    // A whole hosted boot: the watch is armed from a running turn, through the runner route.
+    let r = crate::hosted::rig().await;
     for (kind, state, expect) in [("park", "stopped", "parked"), ("die", "failed", "lost")] {
-        let agent = r.agent_with_turn(kind).await;
-        let (sb, boot) = r.boot_running(rep).await;
-        let conv: Uuid =
-            sqlx::query_scalar("SELECT conversation_id FROM turns WHERE agent_id = $1")
-                .bind(agent)
-                .fetch_one(r.h.pool())
-                .await
-                .unwrap();
-        let p = r.process(agent, &sb, &boot, false).await;
-        let w = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO watches (id, process_id, agent_id, conversation_id, kind, status, expires_at)
-             VALUES ($1,$2,$3,$4,'exit','armed', now() + interval '1 hour')",
-        )
-        .bind(w)
-        .bind(p)
-        .bind(agent)
-        .bind(conv)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+        let (lv, turn) = running(&r, kind).await;
+        let (conv, sb) = (lv.conv, lv.sb.clone());
+        let p = Uuid::now_v7();
+        let w = armed(&r, &lv, turn, p).await;
+        done(&r, &lv, turn).await;
         if state == "stopped" {
             sqlx::query(
                 "UPDATE sandboxes SET state = 'stopping', stop_reason = 'idle' WHERE id = $1::uuid",
@@ -1869,8 +1854,8 @@ async fn boot_end_parks_or_loses_processes_and_converts_watches() {
             .await
             .unwrap();
         }
-        let v = r.report(rep, Uuid::now_v7(), &sb, &boot, state).await;
-        assert_eq!(v["results"][0]["status"], "applied", "{v}");
+        let stop = json!({"kind": "sandbox.status", "state": state, "container_ref": "c"});
+        assert_eq!(r.report(&lv, stop.clone()).await, "applied");
         let ps: String = sqlx::query_scalar("SELECT status FROM processes WHERE id = $1")
             .bind(p)
             .fetch_one(r.h.pool())
@@ -1882,19 +1867,21 @@ async fn boot_end_parks_or_loses_processes_and_converts_watches() {
             .await
             .unwrap();
         assert_eq!((ps.as_str(), ws.as_str()), (expect, expect));
-        let notice: serde_json::Value = sqlx::query_scalar(
-            "SELECT payload FROM transcript_events WHERE conversation_id = $1 AND type = 'notice'",
-        )
+        let watch_notices = "FROM transcript_events WHERE conversation_id = $1 AND type = 'notice'
+             AND payload->>'code' LIKE 'watch_%'";
+        let notice: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT payload {watch_notices}"
+        )))
         .bind(conv)
         .fetch_one(r.h.pool())
         .await
         .unwrap();
         assert_eq!(notice["code"], format!("watch_{expect}"));
         // A duplicate stop report does not notify twice.
-        r.report(rep, Uuid::now_v7(), &sb, &boot, state).await;
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM transcript_events WHERE conversation_id = $1 AND type = 'notice'",
-        )
+        r.report(&lv, stop).await;
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) {watch_notices}"
+        )))
         .bind(conv)
         .fetch_one(r.h.pool())
         .await

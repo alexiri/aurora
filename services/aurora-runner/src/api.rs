@@ -11,7 +11,8 @@ use aurora_protocol::runner::{
     HDR_TURN, MemoryWriteRequest, MemoryWriteResponse, PreviewStreamClosedRequest,
     PreviewStreamOpenRequest, PreviewStreamOpenResponse, RegisterRequest, RegisterResponse,
     ReportResult, ReportsRequest, ReportsResponse, SandboxAssignment, SandboxesCheckRequest,
-    SandboxesCheckResponse, SandboxesResponse, StraysRequest, WorkRequest, WorkResponse,
+    SandboxesCheckResponse, SandboxesResponse, StraysRequest, WatchArmRequest, WatchArmResponse,
+    WorkRequest, WorkResponse,
 };
 use aurora_protocol::tools::{ToolCall, ToolResult};
 use reqwest::Method;
@@ -335,6 +336,19 @@ impl ApiClient {
             .once(
                 Method::POST,
                 "/memory-writes",
+                Some(req),
+                Some(Duration::from_secs(30)),
+            )
+            .await?;
+        Ok(r)
+    }
+
+    /// (FIX-334) Single attempt: the agent is told when a watch could not be recorded.
+    pub async fn watch_arm(&self, req: &WatchArmRequest) -> Result<WatchArmResponse, ApiError> {
+        let (r, _) = self
+            .once(
+                Method::POST,
+                "/watch-arms",
                 Some(req),
                 Some(Duration::from_secs(30)),
             )

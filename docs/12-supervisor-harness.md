@@ -1343,7 +1343,12 @@ file is logged and does not fail the sync. The sandbox image ships the `psql` cl
   folder, set last so an image value does not win); stdout/stderr interleaved into a ring buffer
   (`PROCESS_TAIL`); busy = output within 60 s or CPU > 5 % over 30 s.
 - `process.state` frames on change (debounced 2 s).
-- Watches are evaluated in memory; a fired watch sends `watch.fired`.
+- Watches are evaluated in memory; a fired watch sends `watch.fired`. (FIX-334, D-556,
+  C-1257) `process_watch` sends `watch.arm` with the process' state and the running turn of
+  the calling conversation, and answers with the watch id only after a successful
+  `watch.arm.result`; a match while it waits is held and sent after that. A refusal, no
+  answer within 45 s (or the tool call timeout, if shorter) or a call outside a running turn
+  is a tool error, and the watch is removed. A `watch.fired` that cannot be queued is logged.
 - **Gates** for schedules run with the same posture and `GATE_TIMEOUT` (well
   below `STALE_DISPATCH`, since a gated turn stays `dispatched` while its gate
   runs); stdout is captured (≤ 16 KiB).

@@ -1,0 +1,6 @@
+# Tables that exist only as test fixtures (scripts/guards/test-only-rows.sh).
+canary_t
+claim_t
+dbl_t
+e2e_t # created by the gateway's database e2e test in its target server
+testkit_probe

@@ -20,7 +20,7 @@ use crate::runner::{
     PtyOpened, PtyRefused, PtyResize, SandboxStatus, SendNowResult, SessionPurge, SessionPurged,
     SessionRelease, SessionReleased, SessionReport, SteerResult, StreamClose, StreamCredit,
     StreamOpen, StreamOpened, StreamRefused, SupervisorReady, TurnDeliver, TurnEvent, TurnEvents,
-    TurnMessage, TurnNotice, TurnRef, TurnResult, WatchFired,
+    TurnMessage, TurnNotice, TurnRef, TurnResult, WatchArm, WatchFired,
 };
 use crate::tools::{ToolCallBody, ToolError, ToolResult};
 
@@ -125,6 +125,15 @@ pub struct MemoryWriteResult {
     pub error: Option<ToolError>,
 }
 
+/// (FIX-334, C-1257) The platform's answer to `watch.arm`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WatchArmResult {
+    pub watch_id: Uuid,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ToolError>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileResult {
     pub upload_id: String,
@@ -182,6 +191,7 @@ tagged_open! {
         HomeSync(HomeSync) = "home.sync",
         ToolResult(ToolResult) = "tool.result",
         MemoryWriteResult(MemoryWriteResult) = "memory.write.result",
+        WatchArmResult(WatchArmResult) = "watch.arm.result",
         FileResult(FileResult) = "file.result",
         FileIn(FileIn) = "file.in",
         // (phase 4, P4-PRV-1, D-145) forwarded `preview.start`: only the port; the supervisor
@@ -228,6 +238,7 @@ tagged_open! {
         // "harness_unsupported", message }`; the runner forwards it as the sandbox's status.
         SandboxStatus(SandboxStatus) = "sandbox.status",
         ProcessState(ProcessStates) = "process.state",
+        WatchArm(WatchArm) = "watch.arm",
         WatchFired(WatchFired) = "watch.fired",
         GateResult(GateResult) = "gate.result",
         PortsState(PortsState) = "ports.state",
@@ -374,6 +385,7 @@ impl Validate for SupervisorToRunner {
             }),
             Self::ToolCall(v) => v.validate(),
             Self::MemoryWrite(v) => v.validate(),
+            Self::WatchArm(v) => v.validate(),
             Self::FilePart(v) => v.validate(),
             Self::FileCommit(v) => v.validate(),
             Self::WatchFired(v) => {

@@ -10,5 +10,6 @@ pub mod model;
 pub mod readiness;
 pub mod reports;
 mod routes;
+pub mod watches;
 
 pub use routes::router;

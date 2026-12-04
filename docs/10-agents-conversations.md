@@ -1538,6 +1538,17 @@ tail ≤ `PROCESS_TAIL`, last output). The API mirrors it in `processes`.
 `WATCH_PATTERN_MAX`, never regex) or `silence` (seconds); detection is in the
 supervisor; the API owns outcomes: a fired watch creates a turn in the
 agent's `watch` conversation (origin = the arming conversation).
+- (FIX-334, D-556, C-1257) Arming is synchronous and API-owned: `process_watch`
+  answers with a watch id only after the API recorded the watch `armed`
+  (`watch.arm` → `POST /v1/runner/watch-arms` → `watch.arm.result`, `16 §W5`). The
+  API takes the conversation from the live turn of this boot, creates the `processes`
+  row from the carried state when it is not yet reported, refuses a frozen agent, more
+  than 8 armed watches per process or 64 per agent, and a new process once 512
+  processes of the boot have been watched (D-560), and sets `expires_at` to the arm
+  time plus `BACKGROUND_CAP`. The wake turn shows what the sandbox reported fenced, as
+  untrusted data. On a refusal, a timeout or a lost channel the supervisor removes
+  its watch and the tool returns an error. An armed watch past `expires_at` becomes
+  `expired` with a notice in the arming conversation (never for a frozen agent).
 - On boot end, running processes become `parked` (platform stopped the box:
 `stop_reason` idle/cap/evict/restart) or `lost` (container died); their armed
 watches convert likewise and post a notice ("the process was lost") to the

@@ -25,6 +25,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .route("/runner/channel/release", post(release))
         .route("/runner/tool-calls", post(tool_calls))
         .route("/runner/memory-writes", post(memory_writes))
+        .route("/runner/watch-arms", post(watch_arms))
         .route("/runner/attachments", post(attachment_upload))
         .route("/runner/attachments/{id}", get(attachment_download))
         .route("/runner/sandboxes", get(sandboxes))
@@ -104,6 +105,16 @@ async fn memory_writes(
 ) -> Result<Json<MemoryWriteResponse>, ApiError> {
     Ok(Json(
         crate::domains::memory::memory_write(&s, &c.runner, req).await?,
+    ))
+}
+
+async fn watch_arms(
+    c: RunnerCtx,
+    State(s): State<AppState>,
+    Json(req): Json<WatchArmRequest>,
+) -> Result<Json<WatchArmResponse>, ApiError> {
+    Ok(Json(
+        crate::domains::hosted::watches::arm(&s, &c.runner, req).await?,
     ))
 }
 

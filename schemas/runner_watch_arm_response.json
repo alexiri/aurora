@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "watch_id": {
+      "format": "uuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "watch_id"
+  ],
+  "title": "WatchArmResponse",
+  "type": "object"
+}

@@ -4595,6 +4595,30 @@ Rules: `05`, `06 §Card lookups`, `07 §Batching`, `09 §3.4 approvals`, `13 §5
   app 2.6.0. No migration, no database role change. A new API refuses an old dashboard's batch allow; an old API
   replica ignores `ids` during a rolling upgrade, so upgrade the API before relying on it.
 
+## FIX-334: arming a watch is synchronous and API-owned (D-556)
+
+Rules: `16 §W5`, `16 §W6`, `10 §Processes and watches`, `12 §Process manager`.
+
+- C-1257 **`POST /v1/runner/watch-arms`** (runner token; the machine plane, not the dashboard
+  API): `{ sandbox_id, boot_id, watch_id: uuid, process: ProcessState, kind: "exit"|"pattern"|
+  "silence", pattern?, silence_secs?, conversation_id, turn_id }` → `{ watch_id }`. Frames
+  `watch.arm` (supervisor → runner, the same body without sandbox and boot, which the runner
+  adds from the authenticated channel) and `watch.arm.result` `{ watch_id, ok, error?: { code,
+  message } }`. `ProcessState` gains `name?` (additive). Errors: `404 not_found` (not this
+  runner's sandbox), `409 fenced` (not the current boot), `409 turn_not_active` (the turn is not
+  running on this boot for this agent, or is of another conversation: the watch's conversation is
+  the turn's), `409 agent_frozen`, `409 watch_limit` (8 armed per process, 64 per agent, D-560),
+  `409 watched_processes_limit` (D-560: arming would add a `processes` row to a boot with 512
+  watched processes), `409 unknown_process` (the id belongs to another sandbox, boot or agent),
+  `409 watch_exists` (the id is another watch), `409 arm_timeout` (the arm's transaction has
+  `lock_timeout` and `statement_timeout` of 20 s and commits nothing after 20 s),
+  `400 invalid_request`. Idempotent for the same watch. The row is `armed` with
+  `expires_at` = now + `hosted.background_cap_secs`; the `processes` row is inserted from the
+  carried state only when absent. **Reports:** `watch.fired` answers `duplicate` only for a
+  fired watch, else `invalid` `unknown_watch` / `watch_not_armed`. No migration, no database
+  role change. An older runner drops `watch.arm`, so the tool reports it could not set the
+  watch; upgrade the API and runner before the sandbox image.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

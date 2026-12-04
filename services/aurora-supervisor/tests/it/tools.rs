@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::common::TempDir;
 use aurora_protocol::runner::{GateOutcome, HomeSync};
-use aurora_protocol::supervisor::SupervisorToRunner;
+use aurora_protocol::supervisor::{SupervisorToRunner, WatchArmResult};
 use aurora_protocol::tools::{TextContent, ToolContent, ToolResult};
 use aurora_supervisor::channel::ChannelSender;
 use aurora_supervisor::home::{HomeConfig, HomeProjector, PartOutcome};
@@ -430,6 +430,28 @@ async fn socket_speaks_s09() {
     assert_eq!(v["result"]["ok"], true);
 }
 
+/// `process_watch` with the platform saying yes; the watch id.
+async fn watch(pm: &Arc<ProcessManager>, rx: &mut Out, args: Value) -> String {
+    let caller = pm.clone();
+    let call = tokio::spawn(async move {
+        caller
+            .watch_armed(Uuid::now_v7(), Uuid::now_v7(), &args, T)
+            .await
+    });
+    let SupervisorToRunner::WatchArm(a) =
+        next_matching(rx, |m| matches!(m, SupervisorToRunner::WatchArm(_))).await
+    else {
+        panic!()
+    };
+    pm.on_arm_result(WatchArmResult {
+        watch_id: a.watch_id,
+        ok: true,
+        error: None,
+    });
+    let answer = call.await.unwrap().unwrap();
+    answer["watch_id"].as_str().unwrap().to_owned()
+}
+
 #[tokio::test]
 async fn process_pattern_watch_fires_and_state_is_reported() {
     let d = TempDir::new();
@@ -443,11 +465,12 @@ async fn process_pattern_watch_fires_and_state_is_reported() {
         .as_str()
         .unwrap()
         .to_owned();
-    pm.call(
-        "process_watch",
-        &json!({"id": id, "kind":"pattern","pattern":"READY"}),
+    watch(
+        &pm,
+        &mut rx,
+        json!({"id": id, "kind":"pattern","pattern":"READY"}),
     )
-    .unwrap();
+    .await;
     let SupervisorToRunner::WatchFired(w) =
         next_matching(&mut rx, |m| matches!(m, SupervisorToRunner::WatchFired(_))).await
     else {
@@ -482,15 +505,12 @@ async fn process_silence_and_exit_watches_fire() {
         .as_str()
         .unwrap()
         .to_owned();
-    let w = pm
-        .call(
-            "process_watch",
-            &json!({"id": a, "kind":"silence","silence_secs":1}),
-        )
-        .unwrap()["watch_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let w = watch(
+        &pm,
+        &mut rx,
+        json!({"id": a, "kind":"silence","silence_secs":1}),
+    )
+    .await;
     let SupervisorToRunner::WatchFired(f) =
         next_matching(&mut rx, |m| matches!(m, SupervisorToRunner::WatchFired(_))).await
     else {
@@ -508,12 +528,7 @@ async fn process_silence_and_exit_watches_fire() {
         .as_str()
         .unwrap()
         .to_owned();
-    let w = pm
-        .call("process_watch", &json!({"id": b, "kind":"exit"}))
-        .unwrap()["watch_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let w = watch(&pm, &mut rx, json!({"id": b, "kind":"exit"})).await;
     let SupervisorToRunner::WatchFired(f) = next_matching(
         &mut rx,
         |m| matches!(m, SupervisorToRunner::WatchFired(f) if f.watch_id == w),
@@ -541,8 +556,14 @@ async fn process_arguments_are_enforced() {
             .is_err()
     );
     assert!(
-        pm.call("process_watch", &json!({"id":"p9","kind":"exit"}))
-            .is_err()
+        pm.watch_armed(
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            &json!({"id":"p9","kind":"exit"}),
+            T
+        )
+        .await
+        .is_err()
     );
     assert!(pm.call("process_stop", &json!({"id":"p9"})).is_err());
 }
