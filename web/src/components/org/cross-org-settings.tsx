@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { EmptyState, ErrorState, Loading } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import { ChoiceCards } from "@/components/ui/choice-cards";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Form } from "@/components/ui/form";
 import { PlugIcon } from "@/components/ui/icons";
+import { LoadMore } from "@/components/ui/load-more";
 import { MoreNotShown } from "@/components/ui/more-not-shown";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
 import { ResponsiveTable } from "@/components/ui/responsive-table";
@@ -21,16 +22,17 @@ import {
   PARTNERS_MAX,
   crossOrgSettings,
   useOrgAgentLinks,
-  useOrgChoices,
+  usePartnerOrganizations,
   type CrossOrgLink,
   type CrossOrgPatch,
   type CrossOrgSettings,
-  type OrgChoice,
 } from "@/lib/api/cross-org";
 import { errorMessage } from "@/lib/api/errors";
 import { usePatchOrg } from "@/lib/api/org";
 import type { Org } from "@/lib/api/queries";
 import { personName } from "@/lib/workspace-name";
+
+const SEARCH_AFTER_MS = 300;
 
 export const ALLOW_LABEL = "Allow agent links with other organizations";
 export const GATE_LABEL = "Only take tasks from organizations whose AI model rules are at least as strict as ours";
@@ -43,23 +45,84 @@ function scopeWords(partners: string[] | null | undefined): string {
   return partners.length === 1 ? "the organization you named" : `the ${partners.length} organizations you named`;
 }
 
-/** Names the partner ids: from the organizations the viewer can read, then from the links that exist. */
-function partnerOptions(ids: string[], choices: OrgChoice[], links: CrossOrgLink[], self: string) {
-  const names = new Map<string, string>();
-  for (const l of links) names.set(l.other_organization_id, l.other_organization_name);
-  for (const c of choices) names.set(c.id, c.name);
-  const all = new Set([...choices.map((c) => c.id), ...links.map((l) => l.other_organization_id), ...ids]);
-  all.delete(self);
-  return [...all]
-    .map((id) => ({ value: id, label: names.get(id) || `An organization you aren't in (${id})` }))
+function useDebounced(value: string, ms: number): string {
+  const [out, setOut] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setOut(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return out;
+}
+
+/**
+ * The rows of the partner list. An id with no name in `names` belongs to an organization that no longer exists (the API
+ * names every stored partner that does). Names aren't unique, so organizations of one name also show their id.
+ */
+function partnerOptions(ids: string[], names: Map<string, string>) {
+  const times = new Map<string, number>();
+  for (const id of ids) {
+    const n = names.get(id);
+    if (n !== undefined) times.set(n, (times.get(n) ?? 0) + 1);
+  }
+  return ids
+    .map((id) => {
+      const n = names.get(id);
+      if (n === undefined) return { value: id, label: `A removed organization (${id})` };
+      return { value: id, label: (times.get(n) ?? 0) > 1 ? `${n} (${id})` : n };
+    })
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * (C-1255, D-552) The partner list: every other organization, searched by name on the server. The chosen ones head the
+ * unsearched list, whichever page their names are on.
+ */
+function PartnerPicker({ orgId, stored, chosen, onChange }: { orgId: string; stored: string[]; chosen: string[]; onChange: (ids: string[]) => void }) {
+  const [query, setQuery] = useState("");
+  const typed = query.trim();
+  const term = useDebounced(typed, SEARCH_AFTER_MS);
+  const all = usePartnerOrganizations(orgId, "");
+  const searched = usePartnerOrganizations(orgId, term, term !== "");
+  // The names of organizations chosen here, so one found by a search keeps its name when the search is cleared.
+  const [picked, setPicked] = useState<Record<string, string>>({});
+
+  if (all.isPending) return <Loading />;
+  if (!all.data) return <ErrorState error={all.error} onRetry={() => void all.refetch()} />;
+
+  const list = term ? searched : all;
+  const found = list.data?.pages.flatMap((p) => p.items ?? []) ?? [];
+  const names = new Map<string, string>(Object.entries(picked));
+  for (const o of [...found, ...all.data.pages.flatMap((p) => [...(p.items ?? []), ...(p.partners ?? [])])]) names.set(o.id, o.name);
+  const ids = term ? found.map((o) => o.id) : [...new Set([...stored, ...chosen, ...found.map((o) => o.id)])];
+  const options = partnerOptions(ids, names);
+  const answered = typed === term && !list.isPlaceholderData && list.isSuccess;
+
+  return (
+    <div className="min-w-0 space-y-3">
+      <CheckList
+        id="xorg-partners"
+        searchLabel="Search organizations"
+        search={{ query, onChange: setQuery }}
+        options={options}
+        value={chosen}
+        max={PARTNERS_MAX}
+        onChange={(v) => {
+          setPicked((known) => ({ ...known, ...Object.fromEntries(v.flatMap((id) => (names.has(id) ? [[id, names.get(id)!]] : []))) }));
+          onChange(v);
+        }}
+        status={`${chosen.length} of ${PARTNERS_MAX} chosen`}
+        emptyText="There is no other organization."
+        noMatchText={answered ? "No organization matches." : ""}
+      />
+      <ErrorNotice error={list.error} />
+      <LoadMore query={list} label="Load more organizations" />
+    </div>
+  );
 }
 
 /** Which organizations: any that also allows it, or named ones. Saved with the bar. */
 function PartnersForm({ org, settings }: { org: Org; settings: CrossOrgSettings }) {
   const patch = usePatchOrg(org.id);
-  const choices = useOrgChoices();
-  const links = useOrgAgentLinks(org.id);
   const bar = useSaveBar();
   const saved = settings.partners ?? null;
   const [named, setNamed] = useState(saved !== null);
@@ -108,25 +171,15 @@ function PartnersForm({ org, settings }: { org: Org; settings: CrossOrgSettings 
         />
         {named ? (
           <>
-            {choices.isError ? <ErrorNotice error={choices.error} /> : null}
-            {choices.isPending ? (
-              <Loading />
-            ) : (
-              <CheckList
-                id="xorg-partners"
-                searchLabel="Search organizations"
-                options={partnerOptions(base ?? [], choices.data ?? [], links.data?.items ?? [], org.id)}
-                value={chosen}
-                max={PARTNERS_MAX}
-                onChange={(v) => {
-                  bar.clear();
-                  setChosen(v);
-                }}
-                status={`${chosen.length} of ${PARTNERS_MAX} chosen. The list offers the organizations you can see.`}
-                emptyText="There is no other organization you can see."
-                noMatchText="No organization matches."
-              />
-            )}
+            <PartnerPicker
+              orgId={org.id}
+              stored={base ?? []}
+              chosen={chosen}
+              onChange={(v) => {
+                bar.clear();
+                setChosen(v);
+              }}
+            />
             {chosen.length === 0 ? (
               <Notice role="status">No organization is named, so no link with another organization can be made.</Notice>
             ) : null}

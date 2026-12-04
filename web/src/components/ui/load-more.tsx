@@ -11,7 +11,8 @@ export interface PagedQuery {
 export function LoadMore({ query, label = "Load more", size }: { query: PagedQuery; label?: string; size?: "sm" }) {
   if (!query.hasNextPage) return null;
   return (
-    <Button variant="outline" size={size} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+    // A list inside a form must not send it.
+    <Button type="button" variant="outline" size={size} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
       {label}
     </Button>
   );

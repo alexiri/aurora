@@ -168,6 +168,13 @@ async fn merged() -> Merged {
     }
 }
 
+/// What the build adds to what Aurora maintains outside a built-in package.
+fn commit_part() -> String {
+    option_env!("AURORA_BUILD_COMMIT")
+        .filter(|c| !c.is_empty())
+        .map_or_else(String::new, |c| format!(", commit {c}"))
+}
+
 fn golden(name: &str) -> String {
     let path = format!(
         "{}/tests/fixtures/tool_problems/{name}",
@@ -177,6 +184,7 @@ fn golden(name: &str) -> String {
     text.replace("{DATE}", &chrono::Utc::now().format("%Y-%m-%d").to_string())
         .replace("{RELEASE}", env!("CARGO_PKG_VERSION"))
         .replace("{REPO}", env!("CARGO_PKG_REPOSITORY"))
+        .replace("{COMMIT}", &commit_part())
 }
 
 /// No id, link, or name of anyone: what no copy may hold.
@@ -323,7 +331,7 @@ async fn a_target_with_two_maintainers_has_two_blocks_with_their_own_versions() 
         "{t}"
     );
     assert!(
-        blocks[1].contains("directory plugins/builtin/fr")
+        blocks[1].contains("directory plugins/builtin/fr, version 1.2.4\n")
             && blocks[1].contains("versions reported: 1.2.4 (1 report)"),
         "{t}"
     );
@@ -548,9 +556,9 @@ async fn a_known_issue_target_is_described_by_where_it_is_maintained() {
     let (_, t) = export(r, &admin, ADMIN, &id).await;
     assert!(
         t.contains(&format!(
-            "target: platform tool aurora/memory_save\nmaintained by: Aurora, {}, release {}\n",
+            "target: platform tool aurora/memory_save\nmaintained by: Aurora, {}{}\n",
             env!("CARGO_PKG_REPOSITORY"),
-            env!("CARGO_PKG_VERSION")
+            commit_part()
         )),
         "{t}"
     );
@@ -565,9 +573,8 @@ async fn a_known_issue_target_is_described_by_where_it_is_maintained() {
     let (_, t) = export(r, &admin, ADMIN, &id).await;
     assert!(
         t.contains(&format!(
-            "target: app fr-app\nmaintained by: Aurora, {}, directory plugins/builtin/fr, release {}\n",
-            env!("CARGO_PKG_REPOSITORY"),
-            env!("CARGO_PKG_VERSION")
+            "target: app fr-app\nmaintained by: Aurora, {}, directory plugins/builtin/fr, version 1.2.3\n",
+            env!("CARGO_PKG_REPOSITORY")
         )),
         "{t}"
     );

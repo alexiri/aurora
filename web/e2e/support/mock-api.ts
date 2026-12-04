@@ -38,6 +38,12 @@ export const crossOrgLinks = [
   },
 ];
 
+/** (P6-XORG-3) `GET /v1/orgs/{org}/partner-organizations`: the other organizations, by name. */
+export const otherOrgs = [
+  { id: id(702), name: "Globex Research Collaboration" },
+  { id: id(705), name: "Initech" },
+];
+
 /** Real built-in packages: id, display name (plugin.yaml `name:`). Every one ships icon.png and icon-dark.png. */
 export const PACKAGES: { id: string; name: string; description: string }[] = [
   { id: "atlassian", name: "Atlassian", description: "Jira and Confluence Cloud" },
@@ -689,6 +695,8 @@ export async function mockApi(
     if (p === "/v1/orgs") return json({ items: [org] });
     // (P6-XORG-2, C-1251) The organization's links with other organizations: one running, one paused.
     if (p === `/v1/orgs/${id(1)}/agent-links`) return json({ items: crossOrgLinks });
+    // (P6-XORG-3, C-1255) The other organizations a partner list can name.
+    if (p === `/v1/orgs/${id(1)}/partner-organizations`) return json({ items: otherOrgs, next_cursor: null, partners: [] });
     if (p === "/v1/resolve") return json({ org, workspace: ws });
     if (p === "/v1/apps") return json({ items: apps });
     if (/^\/v1\/apps\/[^/]+$/.test(p)) {

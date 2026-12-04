@@ -1,7 +1,7 @@
 use super::dto::{
     AgentLink, CreateLinkBody, CrossOrgAgent, CrossOrgLink, LinkCreator, LinkCreatorKind,
-    LinkDirection, LinkPaused, LinkPeer, LinkPolicy, LinkSelf, LinkableAgent, SetDirectionBody,
-    SetPolicyBody,
+    LinkDirection, LinkPaused, LinkPeer, LinkPolicy, LinkSelf, LinkableAgent, PartnerOrganization,
+    PartnerOrganizationList, PartnerOrganizationsQuery, SetDirectionBody, SetPolicyBody,
 };
 use super::settle::pause_line;
 use crate::app::AppState;
@@ -11,6 +11,7 @@ use crate::domains::conversations::service::load_agent;
 use crate::domains::freeze::service::ensure_agent_active;
 use crate::domains::peer_tasks::service::{self as peers, Close};
 use crate::http::auth::{Caller, Principal, approver_required};
+use crate::http::pagination::Pagination;
 use aurora_core::ApiError;
 use aurora_db::DbError;
 use aurora_db::authz::WorkspaceAuth;
@@ -19,6 +20,8 @@ use aurora_db::repo::agents::{self, AgentRow};
 use aurora_db::repo::cross_org;
 use aurora_db::repo::orgs;
 use aurora_db::repo::peer_tasks;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -137,6 +140,87 @@ pub async fn list(s: &AppState, c: &Caller, agent: Uuid) -> Result<Vec<AgentLink
         out.push(redact(s, c, view(&mut conn, r, agent).await?).await);
     }
     Ok(out)
+}
+
+/// Longest `q` of the partner search: no name is longer.
+const PARTNER_QUERY_MAX: usize = 80;
+
+/// Where a page of the partner search ended. It holds only what the page itself showed (the
+/// list is in name order for that reason: a creation time would say more than the answer does).
+#[derive(Serialize, Deserialize)]
+struct NameCursor {
+    n: String,
+    id: Uuid,
+}
+
+impl NameCursor {
+    fn encode(&self) -> String {
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
+    }
+    fn decode(s: &str) -> Option<Self> {
+        let c: Self = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(s).ok()?).ok()?;
+        (!c.n.contains('\0')).then_some(c)
+    }
+}
+
+/// `GET /orgs/{org}/partner-organizations` (P6-XORG-3, D-552, C-1255): for the owners and admins
+/// of `org` (only), every other organization's id and name, searchable, to choose partners for
+/// agent links, and the names of those already chosen. Nothing else about another organization:
+/// not even whether it allows links. This discloses names; it allows no link and no task.
+pub async fn partner_organizations(
+    s: &AppState,
+    c: &Caller,
+    org: Uuid,
+    query: PartnerOrganizationsQuery,
+) -> Result<PartnerOrganizationList, ApiError> {
+    c.org(s, org).await?.require_admin()?;
+    let p = Pagination::new(query.limit, None)?;
+    let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    if q.is_some_and(|q| q.chars().count() > PARTNER_QUERY_MAX || q.contains('\0')) {
+        return Err(ApiError::invalid_field(
+            "Invalid search.",
+            "/q",
+            "at most 80 characters",
+        ));
+    }
+    let after = match query.cursor.as_deref() {
+        None => None,
+        Some(raw) => Some(NameCursor::decode(raw).ok_or_else(|| {
+            ApiError::invalid_field("Invalid cursor.", "/cursor", "malformed cursor")
+        })?),
+    };
+    let mut conn = s.pool.acquire().await.map_err(DbError::from)?;
+    let mut rows = cross_org::other_org_names(
+        &mut *conn,
+        org,
+        q,
+        after.as_ref().map(|a| (a.n.as_str(), a.id)),
+        p.fetch(),
+    )
+    .await?;
+    let limit = p.limit as usize;
+    let next_cursor = if rows.len() > limit {
+        rows.truncate(limit);
+        rows.last().map(|r| {
+            NameCursor {
+                n: r.name.clone(),
+                id: r.id,
+            }
+            .encode()
+        })
+    } else {
+        None
+    };
+    let partners = cross_org::partner_names(&mut conn, org).await?;
+    let shown = |r: cross_org::OrgName| PartnerOrganization {
+        id: r.id,
+        name: r.name,
+    };
+    Ok(PartnerOrganizationList {
+        items: rows.into_iter().map(shown).collect(),
+        next_cursor,
+        partners: partners.into_iter().map(shown).collect(),
+    })
 }
 
 /// Most links `GET /v1/orgs/{org}/agent-links` returns.

@@ -473,6 +473,17 @@ address and a form each say, and where a receiver could read a value another way
 repeated or folded name, a JSON body not sent as JSON that also names a value as a form, a multipart
 body) they show no value from there and say so (`09 §3.4`, FIX-323 review).
 
+**Reading files, and reviewing (the app 1.8.0, FIX-329, D-550).** The gateway refuses an encoded slash
+(`%2F`) in any path (`ambiguous_path`), so `repository/files/<path>` reaches only a file at the
+repository root (`get_repository_file`, `get_repository_file_raw`; the latter is now an `aurora-agent`
+operation). A file anywhere is read in two calls with no encoded slash: `list_repository_tree`
+(`path=<folder>`, `ref=<branch, tag or commit>`) gives each entry's blob `id`, and the new read tool
+`get_repository_blob_raw` (`GET /api/v4/projects/:id/repository/blobs/:sha/raw`) returns its content;
+`aurora-agent call` saves the bytes as received, at most `AGENT_CLI_SAVE_MAX`. Git over HTTPS is for work
+on the whole tree. The skill `gitlab-review-merge-request` says what a reviewer reads and where each
+finding goes (a suggestion when there is a concrete fix, a line comment when not, the answer for the
+rest), and `gitlab-suggestions` says when to post one.
+
 ## Suggestions (FIX-324, D-545, C-1240, C-1241, SEC-187)
 
 A suggestion is a note whose text holds a fence <code>```suggestion:-N+M</code> (N lines above and M below

@@ -3566,8 +3566,11 @@ issue), `FRICTION_EXPORT_MAX_REPORTS` 50, `FRICTION_EXPORT_MAX_CHARS` 60 000, `F
      skill files and agent files (`24 §3.2`) whose text contains the operation id; `maintained by:` an addon → `addon
      <package id>, <repository>` (the source's `homepage`, else the repository derived from its manifest URL; no
      directory: the addon manifest has none, D-527(g)), a library skill → `library <url>, directory <path>/<skill>,
-     commit <sha>`, a built-in package → `Aurora, <Aurora repository URL>, directory plugins/builtin/<dir>, release
-     <version>`, a platform tool, `aurora-agent` or the sandbox → `Aurora, <Aurora repository URL>, release <version>`,
+     commit <sha>`, a built-in package → `Aurora, <Aurora repository URL>, directory plugins/builtin/<dir>, version
+     <package version installed on this instance now>` (the version part left out when unknown), a platform tool,
+     `aurora-agent` or the sandbox → `Aurora, <Aurora repository URL>, commit <sha>` (the build's
+     `AURORA_BUILD_COMMIT`; the commit part left out when unset or empty; (FIX-329, D-550) no `release`: the
+     workspace's crate version is not a release of Aurora),
      an uploaded package → `publisher <publisher>, package <id>` (no repository known); `versions reported: <v> (<n>
      reports), …`. URLs lose user info, query and fragment. The Aurora repository URL is the build's
      `AURORA_SOURCE_URL` (default the workspace `Cargo.toml` `repository` field).
@@ -4477,6 +4480,12 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   created_at }[] }`), at most 500. Cross-organization audit actions (all critical, written in the change's
   transaction): `peer_task.cross_org.open`, `peer_task.cross_org.report`, `peer_task.cross_org.close`,
   `agent_link.pause`, `agent_link.resume`.
+- C-1255 **`GET /v1/orgs/{org}/partner-organizations`.** (P6-XORG-3, D-552, SEC-191) Owners and admins of `{org}`
+  (session or that organization's API key; a member or workspace key 403, others 404). Query `q?` (name substring, at
+  most 80 characters), `limit?` (1..=200, default 50), `cursor?`. `PartnerOrganizationList` = `{ items:
+  PartnerOrganization[], next_cursor: string | null, partners: PartnerOrganization[] }`, `PartnerOrganization` =
+  `{ id: uuid, name: string }` and nothing more. `items`: other organizations in name order; `partners`: the listed
+  partner ids that still exist. 400 `/q`, `/limit`, `/cursor`. No migration.
 
 ## P6-CARD-1: approval cards that show what a request points at (D-546, D-547)
 

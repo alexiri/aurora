@@ -1285,3 +1285,201 @@ async fn a_stale_reach_is_refreshed_and_the_link_settled() {
         .unwrap()
     );
 }
+
+// ---- (P6-XORG-3, D-552) choosing partners by name ----
+
+impl X {
+    async fn named_org(&self, name: &str) -> Uuid {
+        let id = self.h.org().await;
+        sqlx::query("UPDATE organizations SET name = $2 WHERE id = $1")
+            .bind(id)
+            .bind(name)
+            .execute(self.h.pool())
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn partners(&self, who: &Person, org: Uuid, query: &str) -> (u16, Value) {
+        self.call(
+            who,
+            Method::GET,
+            &format!("/v1/orgs/{org}/partner-organizations{query}"),
+            None,
+        )
+        .await
+    }
+}
+
+fn names(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_admin_finds_every_other_organization_by_name_and_learns_only_ids_and_names() {
+    let x = x().await;
+    // Neither switched anything on, and the reader belongs to neither of these two.
+    let zulu = x.named_org("zulu 100% Lab").await;
+    let charlie = x.named_org("Charlie_Works").await;
+    let boss = person(&x.h, "boss@x.io", &[(x.org_a, "admin")], &[]).await;
+    let (s, v) = x.partners(&boss, x.org_a, "").await;
+    assert_eq!(s, 200, "{v}");
+    // Name order, without the organization itself.
+    assert_eq!(
+        names(&v["items"]),
+        ["Charlie_Works", "Org Bravo", "zulu 100% Lab"]
+    );
+    assert_eq!(v["partners"], json!([]));
+    assert_eq!(v["next_cursor"], Value::Null);
+    let mut top: Vec<&String> = v.as_object().unwrap().keys().collect();
+    top.sort();
+    assert_eq!(top, ["items", "next_cursor", "partners"]);
+    for i in v["items"].as_array().unwrap() {
+        let mut keys: Vec<&String> = i.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["id", "name"], "id and name, nothing else");
+    }
+    // Part of a name, whatever the case; `%` and `_` are only themselves.
+    for (q, want) in [
+        ("brAVO", vec!["Org Bravo"]),
+        ("%20%20lab%20", vec!["zulu 100% Lab"]),
+        ("%25", vec!["zulu 100% Lab"]),
+        ("_", vec!["Charlie_Works"]),
+        ("Alpha", vec![]),
+        ("nothing", vec![]),
+    ] {
+        let (s, v) = x.partners(&boss, x.org_a, &format!("?q={q}")).await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(names(&v["items"]), want, "q={q}");
+    }
+    // The slug is no search key.
+    let slug: String = x
+        .one(&format!(
+            "SELECT slug FROM organizations WHERE id = '{charlie}'"
+        ))
+        .await;
+    let (_, v) = x.partners(&boss, x.org_a, &format!("?q={slug}")).await;
+    assert_eq!(v["items"], json!([]));
+    // The listed partners are named whatever is searched.
+    x.enable(x.org_a, json!({"partners": [zulu, x.org_b]}))
+        .await;
+    let (_, v) = x.partners(&boss, x.org_a, "?q=charlie").await;
+    assert_eq!(names(&v["items"]), ["Charlie_Works"]);
+    assert_eq!(names(&v["partners"]), ["Org Bravo", "zulu 100% Lab"]);
+    // A deleted organization is gone from both: its stored id has no name any more.
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(zulu)
+        .execute(x.h.pool())
+        .await
+        .unwrap();
+    let (_, v) = x.partners(&boss, x.org_a, "").await;
+    assert_eq!(names(&v["items"]), ["Charlie_Works", "Org Bravo"]);
+    assert_eq!(v["partners"], json!([{"id": x.org_b, "name": "Org Bravo"}]));
+}
+
+#[tokio::test]
+async fn the_partner_search_pages_by_name_and_refuses_bad_input() {
+    let x = x().await;
+    // Two of one name, and names that differ only in case.
+    for name in ["delta", "Delta", "Echo", "Echo"] {
+        x.named_org(name).await;
+    }
+    let (mut seen, mut cursor) = (Vec::new(), None::<String>);
+    loop {
+        let q = cursor.map(|c| format!("&cursor={c}")).unwrap_or_default();
+        let (s, v) = x.partners(&x.admin, x.org_a, &format!("?limit=2{q}")).await;
+        assert_eq!(s, 200, "{v}");
+        let items = v["items"].as_array().unwrap();
+        assert!(items.len() <= 2);
+        seen.extend(items.iter().map(|i| i["id"].as_str().unwrap().to_owned()));
+        let Some(next) = v["next_cursor"].as_str() else {
+            break;
+        };
+        // The cursor says no more of an organization than the page did.
+        let raw = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, next)
+            .unwrap();
+        let raw: Value = serde_json::from_slice(&raw).unwrap();
+        let last = items.last().unwrap();
+        assert_eq!(raw, json!({"n": last["name"], "id": last["id"]}));
+        cursor = Some(next.to_owned());
+    }
+    assert_eq!(seen.len(), 5);
+    let mut unique = seen.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 5, "every organization once");
+    let long = "x".repeat(81);
+    for bad in [
+        "?limit=0".to_owned(),
+        "?limit=201".to_owned(),
+        "?cursor=nonsense".to_owned(),
+        "?q=a%00b".to_owned(),
+        format!("?q={long}"),
+    ] {
+        let (s, v) = x.partners(&x.admin, x.org_a, &bad).await;
+        assert_eq!(s, 400, "{bad}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_organizations_owners_and_admins_may_search_organization_names() {
+    let x = x().await;
+    let uri = format!("/v1/orgs/{}/partner-organizations", x.org_a);
+    let get = async |auth: Option<&str>| {
+        let headers: Vec<(&str, &str)> = auth.map(|a| ("authorization", a)).into_iter().collect();
+        x.h.send(Method::GET, &uri, &headers, None).await.0.as_u16()
+    };
+    // The owner and an admin may; a member is 403 whatever they use.
+    assert_eq!(x.partners(&x.admin, x.org_a, "").await.0, 200);
+    let boss = person(&x.h, "boss@x.io", &[(x.org_a, "admin")], &[]).await;
+    assert_eq!(x.partners(&boss, x.org_a, "").await.0, 200);
+    for who in [&x.u, &x.only_a] {
+        let (s, v) = x.partners(who, x.org_a, "").await;
+        assert_eq!(s, 403, "{v}");
+        assert!(!v.to_string().contains("Org Bravo"), "{v}");
+    }
+    // An owner of another organization, a suspended admin, an instance administrator who is no
+    // member, and nobody at all.
+    let other = person(&x.h, "other@x.io", &[(x.org_b, "owner")], &[]).await;
+    assert_eq!(x.partners(&other, x.org_a, "").await.0, 404);
+    let gone = person(&x.h, "gone@x.io", &[], &[]).await;
+    x.h.member(x.org_a, gone.id, "admin", "suspended").await;
+    assert_eq!(x.partners(&gone, x.org_a, "").await.0, 404);
+    let root = x.h.user("root@x.io", true).await;
+    let (_, tok) = x.h.good_session(root).await;
+    assert_eq!(
+        x.call(&Person { id: root, tok }, Method::GET, &uri, None)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(get(None).await, 401);
+    // Keys: the organization's own, of an admin, as for its other settings; never a workspace
+    // key, a member's key or another organization's.
+    let (_, key) = x.h.api_key(boss.id, x.org_a, None, false).await;
+    assert_eq!(get(Some(&bearer(&key))).await, 200);
+    let (_, key) = x.h.api_key(boss.id, x.org_a, Some(x.ws_a), false).await;
+    assert_eq!(get(Some(&bearer(&key))).await, 403);
+    let (_, key) = x.h.api_key(x.u.id, x.org_a, None, false).await;
+    assert_eq!(get(Some(&bearer(&key))).await, 403);
+    let (_, key) = x.h.api_key(x.admin.id, x.org_b, None, false).await;
+    assert_eq!(get(Some(&bearer(&key))).await, 404);
+    // Knowing the names changes nothing else: nothing is allowed yet, so nothing is linkable.
+    assert!(
+        x.linkable(&x.u, x.a)
+            .await
+            .iter()
+            .all(|i| i["cross_org"] == false)
+    );
+    assert_eq!(x.link(&x.u, x.a, x.b, "both").await.0, 404);
+    assert_eq!(
+        x.call(&boss, Method::GET, &format!("/v1/orgs/{}", x.org_b), None)
+            .await
+            .0,
+        404
+    );
+}

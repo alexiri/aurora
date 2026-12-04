@@ -5924,6 +5924,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/orgs/{org}/partner-organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every other organization's id and name, searchable by name, for choosing partners of agent
+         *     links across organizations (P6-XORG-3, D-552, C-1255), and the names of the partners already
+         *     listed. Owners and admins of `{org}` only; nothing else about another organization.
+         */
+        get: operations["listPartnerOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/orgs/{org}/policy": {
         parameters: {
             query?: never;
@@ -15933,6 +15954,25 @@ export interface components {
              *     nothing is applied to the part until every hunk is resolved.
              */
             state: string;
+        };
+        /**
+         * @description (P6-XORG-3, D-552, C-1255) Another organization, as far as picking it as a partner goes: its
+         *     id and name, and nothing else.
+         */
+        PartnerOrganization: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        PartnerOrganizationList: {
+            /** @description Other organizations whose name matches `q`, in name order. */
+            items: components["schemas"]["PartnerOrganization"][];
+            next_cursor?: string | null;
+            /**
+             * @description The organizations this organization's partner list names, whatever `q` and the page are.
+             *     A listed id with no entry here belongs to an organization that no longer exists.
+             */
+            partners: components["schemas"]["PartnerOrganization"][];
         };
         /** @description (phase 5, P5-APIGAP-4, C-1051) `PATCH /workspaces/{ws}/access/{user}`: suspend or restore. */
         PatchAccessRequest: {
@@ -46012,6 +46052,77 @@ export interface operations {
             };
             /** @description conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests: the per-principal rate limit */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listPartnerOrganizations: {
+        parameters: {
+            query?: {
+                /** @description Only organizations whose name contains this text, ignoring case (at most 80 characters). */
+                q?: string;
+                /** @description Page size, 1..=200 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor from a previous response's `next_cursor`. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization id */
+                org: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerOrganizationList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated: no credential, or an invalid or expired one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

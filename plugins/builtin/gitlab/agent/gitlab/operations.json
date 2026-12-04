@@ -390,17 +390,43 @@
       "id": "list_repository_tree",
       "method": "GET",
       "path": "/api/v4/projects/{project}/repository/tree",
-      "summary": "Files and folders of a repository",
+      "summary": "Files and folders of a repository; each entry has an id, for a file the blob id that get_repository_blob_raw reads",
       "tags": ["repository"],
       "params": [
         { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
         { "name": "path", "in": "query", "type": "string", "description": "Folder inside the repository" },
         { "name": "ref", "in": "query", "type": "string", "description": "Branch, tag or commit" },
-        { "name": "recursive", "in": "query", "type": "boolean" }
+        { "name": "recursive", "in": "query", "type": "boolean" },
+        { "name": "per_page", "in": "query", "type": "integer", "description": "Page size, at most 100" }
       ],
       "pagination": { "style": "link_header" },
       "items": "$",
       "tool": "list_repository_tree"
+    },
+    {
+      "id": "get_repository_file_raw",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/files/{file}/raw",
+      "summary": "The raw content of a file at the repository root, by name (for a file in a folder use get_repository_blob_raw)",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "file", "in": "path", "required": true, "type": "string", "description": "Name of a file at the repository root, with no folder (an encoded slash is refused by the gateway)" },
+        { "name": "ref", "in": "query", "type": "string", "description": "Branch, tag or commit (the default branch when left out)" }
+      ],
+      "tool": "get_repository_file_raw"
+    },
+    {
+      "id": "get_repository_blob_raw",
+      "method": "GET",
+      "path": "/api/v4/projects/{project}/repository/blobs/{sha}/raw",
+      "summary": "The raw content of a file anywhere in the repository, by its blob id; the answer is saved to a file (--out chooses it)",
+      "tags": ["repository"],
+      "params": [
+        { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" },
+        { "name": "sha", "in": "path", "required": true, "type": "string", "description": "Blob id: the id of the file's entry in list_repository_tree" }
+      ],
+      "tool": "get_repository_blob_raw"
     }
   ]
 }

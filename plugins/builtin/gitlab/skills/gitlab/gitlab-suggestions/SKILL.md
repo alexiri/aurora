@@ -1,6 +1,6 @@
 ---
 name: gitlab-suggestions
-description: "Read, write and apply GitLab code suggestions (the change a comment proposes to its lines): what a suggestion tells you, the exact request to post one on one or several lines, and how to apply one or several safely, with the header that says which merge request"
+description: "Use when reviewing a merge request and a finding has a concrete fix (post it as a suggestion with an Apply button), or when a comment proposes a change: read, post and apply GitLab code suggestions, the exact request for one or several lines, applying safely with the header that says which merge request"
 ---
 
 # Code suggestions: read them, post them, apply them
@@ -46,6 +46,14 @@ aurora-agent call gitlab list_merge_request_discussions project=$P iid=<iid> per
 `"suggestions": []` has a fence in its text that GitLab does not treat as a suggestion (it is on a removed line); a
 note with no `suggestions` at all (a general comment, an issue, a commit comment) has none. A reply in a
 discussion can hold one too.
+
+## When to post one
+
+When you review a merge request and a finding has a concrete fix, post the fix as a suggestion on its lines
+instead of only describing it: the author applies it with one click. One suggestion per finding, on the smallest
+range of lines that carries it, with one sentence saying why. Keep plain comments for findings with no obvious
+patch, and questions. You propose; the author applies. Apply one yourself only as described under "Apply a
+suggestion".
 
 ## Post a suggestion
 

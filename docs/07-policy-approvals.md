@@ -1282,6 +1282,11 @@ below holds, at link creation and at **every** task step; whatever they do not a
   same two conditions and creates the link as for the same organization: each side starts `ask` unless the creator
   `can_approve` there; widening the direction needs `can_approve` on both sides. Anything else (the organizations do not
   allow it, the agent does not exist, the caller has no own-right access to a workspace) is the same 404 as an unknown agent.
+- **Naming partners** (phase 6, P6-XORG-3, D-552, C-1255, SEC-191). Organization names are not secret from the people who
+  write partner lists: `GET /v1/orgs/{org}/partner-organizations` gives the owners and admins of `{org}` every other
+  organization's **id and name**, searchable by name, and the names of the ids already listed (a deleted organization has
+  neither). It says nothing else about another organization, not even whether it allows links, and it changes no other rule
+  here: knowing a name or an id allows no link and no task, and the picker and the 404 above stay.
   The organizations' rows are locked `FOR SHARE` while the decision is made and the link written, so a switch-off cannot
   slip between them. An API key (workspace or organization key) is confined to its organization: the picker lists no other
   organization's agent through it and it cannot create such a link (404), whatever its owner may use elsewhere.
