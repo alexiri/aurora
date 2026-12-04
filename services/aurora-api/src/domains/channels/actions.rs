@@ -309,6 +309,33 @@ impl Click<'_> {
         self.require_approver(c, ws).await
     }
 
+    /// (P6-CARD-4 review) The kind of space this click on a card of approval `a` came from: the
+    /// approval's cards go to one thread link (`fanout::card_link`); a click from that link's
+    /// space is judged by its kind, anything else (no link, another space, none said) by what
+    /// both kinds would show.
+    async fn click_space(
+        &self,
+        a: &aurora_db::repo::approvals::ApprovalRow,
+    ) -> Result<cards::build::ClickSpace, Stop> {
+        use cards::build::ClickSpace;
+        let Some(conv) = a.conversation_id else {
+            return Ok(ClickSpace::Unknown);
+        };
+        let mut conn = self.state.pool.acquire().await.map_err(DbError::from)?;
+        let peer = peer_tasks::by_task_conversation(&mut *conn, conv).await?;
+        let link = cards::fanout::card_link(&mut conn, conv, peer.as_ref()).await?;
+        Ok(match link {
+            Some(l) if self.ev.space_ref.as_deref() == Some(l.space_ref.as_str()) => {
+                if l.kind == "direct" {
+                    ClickSpace::Direct
+                } else {
+                    ClickSpace::Shared
+                }
+            }
+            _ => ClickSpace::Unknown,
+        })
+    }
+
     /// `can_approve` of the clicker on `ws`, else an ephemeral "Only approvers can decide this".
     async fn require_approver(&self, c: &Caller, ws: Uuid) -> Result<(), Stop> {
         let auth = c.workspace(self.state, ws).await?;
@@ -334,10 +361,10 @@ impl Click<'_> {
                     .ok_or_else(gone)?;
                 self.authorize_subject(c, a.workspace_id, a.conversation_id)
                     .await?;
-                // (P6-CARD-4) Such a card mints no Allow; nor does a click allow what chat
-                // cannot show.
+                // (P6-CARD-4) Such a card mints no Allow; nor does a click allow what a card
+                // in the space it came from cannot show.
                 if *decision == Decision::Approve
-                    && !cards::build::chat_rows(&a.summary, false).whole()
+                    && !cards::build::allowable_from(&a.summary, self.click_space(&a).await?)
                 {
                     return refuse("not_whole", cards::build::NOT_WHOLE);
                 }
@@ -363,14 +390,17 @@ impl Click<'_> {
                 self.authorize_subject(c, a.workspace_id, a.conversation_id)
                     .await?;
                 // (P6-CARD-4) Allowing the batch allows every waiting request of it: not from
-                // chat while one of them cannot be read there.
-                if *decision == Decision::Approve
-                    && approvals::pending_batch_summaries(&s.pool, *agent_id, &batch)
+                // chat while one of them cannot be read in the space the click came from (a
+                // shared space shows no proposed text, review).
+                if *decision == Decision::Approve {
+                    let space = self.click_space(&a).await?;
+                    if approvals::pending_batch_summaries(&s.pool, *agent_id, &batch)
                         .await?
                         .iter()
-                        .any(|x| !cards::build::chat_rows(x, false).whole())
-                {
-                    return refuse("not_whole", cards::build::NOT_WHOLE);
+                        .any(|x| !cards::build::allowable_from(x, space))
+                    {
+                        return refuse("not_whole", cards::build::NOT_WHOLE);
+                    }
                 }
                 self.consume(claims, exp).await?;
                 crate::domains::approvals::service::decide_batch(

@@ -89,6 +89,29 @@ fn sender_of(v: &serde_json::Value) -> Sender {
     serde_json::from_value(v.clone()).unwrap_or_else(|_| Sender::shared())
 }
 
+/// The thread link an approval card of conversation `conv` is posted to: the conversation's
+/// own, or (FIX-252, FIX-288) for a peer task's conversation that of its card home.
+pub(crate) async fn card_link(
+    conn: &mut sqlx::PgConnection,
+    conv: Uuid,
+    peer: Option<&aurora_db::repo::peer_tasks::PeerTaskRow>,
+) -> Result<Option<aurora_db::repo::thread_links::ThreadLinkRow>, ApiError> {
+    if let Some(l) = repo::latest_thread_link(&mut *conn, conv).await? {
+        return Ok(Some(l));
+    }
+    match peer {
+        // (P6-XORG-1 security review) Never past a task between two organizations that may
+        // not carry anything across now (inside one organization: `card_home` exactly).
+        Some(pt) => {
+            match crate::domains::peer_tasks::service::card_home_checked(conn, pt, true).await? {
+                Some(home) => Ok(repo::latest_thread_link(&mut *conn, home).await?),
+                None => Ok(None),
+            }
+        }
+        None => Ok(None),
+    }
+}
+
 async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
     let Some(row) = approvals::get(&state.pool, id).await? else {
         return Ok(false);
@@ -104,23 +127,7 @@ async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
     // conversation's link kind. Deciding stays `can_approve` at the approval's workspace (the
     // action handler re-checks at click time); the card's buttons change nothing about that.
     let peer = peer_tasks::by_task_conversation(&mut *tx, conv).await?;
-    let link = match repo::latest_thread_link(&mut *tx, conv).await? {
-        Some(l) => Some(l),
-        None => match peer.as_ref() {
-            // (P6-XORG-1 security review) Never past a task between two organizations that may
-            // not carry anything across now (inside one organization: `card_home` exactly).
-            Some(pt) => {
-                match crate::domains::peer_tasks::service::card_home_checked(&mut tx, pt, true)
-                    .await?
-                {
-                    Some(home) => repo::latest_thread_link(&mut *tx, home).await?,
-                    None => None,
-                }
-            }
-            None => None,
-        },
-    };
-    let Some(link) = link else {
+    let Some(link) = card_link(&mut tx, conv, peer.as_ref()).await? else {
         return Ok(false);
     };
     if !integration_active(&mut tx, link.integration_id).await? {

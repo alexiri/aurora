@@ -592,6 +592,62 @@ async fn a_batch_is_not_allowed_from_chat_past_a_member_it_cannot_show() {
     }
 }
 
+/// (P6-CARD-4 review) A shared space shows no proposed text: "Allow all once" clicked there
+/// does not allow a member whose text a 1:1 card would show whole, nor does an Allow token of
+/// that member, clicked there or from no known space. From the 1:1 space the cards go to, the
+/// same batch is allowed.
+#[tokio::test]
+async fn a_shared_space_allows_no_proposed_text_by_batch_or_token() {
+    for shared in [true, false] {
+        let w = W::new(&FULL).await;
+        if !shared {
+            direct(&w).await;
+        }
+        let plain = w.approval(Some(("b1", 2))).await;
+        w.fanout().await;
+        let op = w.ops("message.post").await.pop().unwrap().1;
+        let all = W::token(&op, "Allow all once");
+        let text = w.approval(Some(("b1", 2))).await;
+        proposes(&w, text, "first\nsecond").await;
+        let out = w
+            .click_in(w.integ, &all, "U_MEMBER", None, Some("C1"))
+            .await;
+        if !shared {
+            assert_eq!(out["result"], "done", "{out}");
+            for id in [plain, text] {
+                assert_eq!(w.status("approvals", id).await, "approved");
+            }
+            continue;
+        }
+        let refused = |out: &Value| {
+            assert_eq!(
+                (out["result"].as_str(), out["reason"].as_str()),
+                (Some("refused"), Some("not_whole")),
+                "{out}"
+            );
+        };
+        refused(&out);
+        let token = w
+            .minter(w.integ)
+            .mint(
+                text,
+                ActionKind::ApprovalDecide {
+                    decision: Decision::Approve,
+                },
+            )
+            .unwrap();
+        refused(
+            &w.click_in(w.integ, &token, "U_MEMBER", None, Some("C1"))
+                .await,
+        );
+        refused(&w.click(w.integ, &token, "U_MEMBER", None).await);
+        for id in [plain, text] {
+            assert_eq!(w.status("approvals", id).await, "pending");
+        }
+        assert_eq!(w.token_uses().await, 0);
+    }
+}
+
 /// (P6-CARD-3 review) A batch card that leaves rows out offers neither Allow once nor Allow
 /// all once: allowing the batch would allow this request too.
 #[tokio::test]

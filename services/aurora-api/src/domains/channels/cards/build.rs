@@ -193,6 +193,30 @@ pub fn chat_rows(summary: &Value, shared: bool) -> ChatRows {
     }
 }
 
+/// (P6-CARD-4 review) Where a chat click was made, as far as what its card showed goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickSpace {
+    /// The 1:1 space the approval's cards go to: they show its rows.
+    Direct,
+    /// The shared space they go to (D-178): no row is shown, nor a proposed text.
+    Shared,
+    /// Neither can be told: what both would show.
+    Unknown,
+}
+
+/// (P6-CARD-4 review) Whether an Allow clicked in `space` allows only what a card there
+/// showed whole. A batch's other members are judged by the space of the click, never by a 1:1
+/// card the clicker may not have seen.
+pub fn allowable_from(summary: &Value, space: ClickSpace) -> bool {
+    match space {
+        ClickSpace::Direct => chat_rows(summary, false).whole(),
+        ClickSpace::Shared => chat_rows(summary, true).whole(),
+        ClickSpace::Unknown => {
+            chat_rows(summary, false).whole() && chat_rows(summary, true).whole()
+        }
+    }
+}
+
 fn is_block(f: &Value) -> bool {
     f.get("block").is_some_and(Value::is_object)
 }
