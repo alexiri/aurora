@@ -1299,6 +1299,28 @@ fn lookup_rules(
     let rows = a.fields.len() + repeated * (CARD_FIND_VALUES_MAX - 1);
     let mut used: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (j, f) in a.fields.iter().enumerate() {
+        if let Some(h) = &f.heading {
+            // (P6-CARD-4) A heading stands above a looked-up text, over takes of its lookup.
+            let known = match &f.source {
+                Source::Lookup { lookup, .. } => a.lookups.get(lookup),
+                _ => None,
+            };
+            let takes_known = known.is_some_and(|l| {
+                crate::manifest::lookup::parse_heading(h).is_some_and(|parts| {
+                    parts.iter().all(|p| match p {
+                        crate::manifest::lookup::HeadingPart::Take(t) => l.take.contains_key(t),
+                        crate::manifest::lookup::HeadingPart::Words(_) => true,
+                    })
+                })
+            });
+            if !takes_known {
+                cx.v(
+                    "lookup_heading_invalid",
+                    &format!("{p}/fields/{j}/heading"),
+                    "`heading` belongs to a looked-up field: one line of at most 120 characters in which `{name}` names a take of that lookup",
+                );
+            }
+        }
         let Source::Lookup { lookup, take } = &f.source else {
             continue;
         };

@@ -1167,6 +1167,11 @@ pub struct SummaryField {
     pub label: String,
     #[serde(flatten)]
     pub source: Source,
+    /// (P6-CARD-4) For a looked-up text that the card shows as a block: what stands above it,
+    /// in the package's words with `{take}` placeholders of the same lookup
+    /// (`{file}, lines {first_line} to {last_line}`). Absent: no heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
 }
 
 /// Summary value source (09 §3.4 `approvals`).

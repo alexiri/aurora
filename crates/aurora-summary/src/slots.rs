@@ -24,23 +24,14 @@ pub fn summary<'a>(
     slots: impl IntoIterator<Item = (&'a str, &'a Value)>,
 ) -> ApprovalSummary {
     let mut fields = vec![
-        SummaryField {
-            label: "Host".into(),
-            value: one_line(host, VALUE_MAX),
-        },
-        SummaryField {
-            label: "Method".into(),
-            value: one_line(method, 16),
-        },
+        SummaryField::line("Host", one_line(host, VALUE_MAX)),
+        SummaryField::line("Method", one_line(method, 16)),
     ];
     let mut overflow = String::new();
     for (slot, v) in slots {
         let shown = shown(v);
         if fields.len() < SUMMARY_FIELDS_MAX as usize {
-            fields.push(SummaryField {
-                label: one_line(slot, LABEL_MAX),
-                value: shown,
-            });
+            fields.push(SummaryField::line(one_line(slot, LABEL_MAX), shown));
         } else {
             overflow.push_str(&format!("{}: {shown}\n", one_line(slot, LABEL_MAX)));
         }

@@ -3,6 +3,7 @@
 //! call (`summarize: hook`) is made by the caller before [`template::summarize`].
 #![forbid(unsafe_code)]
 
+pub mod block;
 pub mod slots;
 pub mod template;
 
@@ -28,8 +29,41 @@ pub enum SummarySource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummaryField {
     pub label: String,
+    /// One line, or, for a row with `block`, the whole text with its line breaks.
     pub value: String,
+    /// (P6-CARD-4) The value is a proposed text shown whole over several lines. Absent: one
+    /// line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<TextBlock>,
 }
+
+/// (P6-CARD-4) What a multi-line value says about itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextBlock {
+    pub lines: u32,
+    /// What the text is about (the package's words over the looked-up values: a file and its
+    /// lines). One line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// What was written out so that nothing of the text is out of sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl SummaryField {
+    /// A one-line row.
+    #[must_use]
+    pub fn line(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            block: None,
+        }
+    }
+}
+
+/// The row of a text that does not fit a card: it is not shown, and the card says so.
+pub(crate) const TOO_LONG: &str = "not verified: too large";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalSummary {
@@ -49,15 +83,36 @@ impl ApprovalSummary {
             .link
             .map(|l| one_line(&l, LINK_MAX))
             .filter(|l| l.starts_with("https://") || l.starts_with("http://"));
+        // (P6-CARD-4) The blocks of a card share one budget; one that does not fit is not
+        // shown at all.
+        let mut room = block::Budget::default();
         Self {
             title: one_line(&self.title, SUMMARY_TITLE_MAX),
             fields: self
                 .fields
                 .into_iter()
                 .take(SUMMARY_FIELDS_MAX as usize)
-                .map(|f| SummaryField {
-                    label: one_line(&f.label, LABEL_MAX),
-                    value: one_line(&f.value, SUMMARY_VALUE_MAX),
+                .map(|f| {
+                    let label = one_line(&f.label, LABEL_MAX);
+                    let Some(b) = f.block else {
+                        return SummaryField::line(label, one_line(&f.value, SUMMARY_VALUE_MAX));
+                    };
+                    let text = block::block_text(&f.value);
+                    if !room.take(&text.text) {
+                        return SummaryField::line(label, TOO_LONG);
+                    }
+                    SummaryField {
+                        label,
+                        block: Some(TextBlock {
+                            lines: text.lines,
+                            heading: b.heading.map(|h| one_line(&h, SUMMARY_VALUE_MAX)),
+                            note: b
+                                .note
+                                .or(text.note)
+                                .map(|n| one_line(&n, SUMMARY_VALUE_MAX)),
+                        }),
+                        value: text.text,
+                    }
                 })
                 .collect(),
             text: self.text.map(|t| block(&t, SUMMARY_TEXT_MAX)),
@@ -70,10 +125,7 @@ impl ApprovalSummary {
 
 /// A card's warning about what it does not show.
 pub(crate) fn warning(value: String) -> SummaryField {
-    SummaryField {
-        label: "Warning".to_owned(),
-        value,
-    }
+    SummaryField::line("Warning", value)
 }
 
 /// The card's warning for a body that does not have one reading.
@@ -110,10 +162,7 @@ fn describe(v: &serde_json::Value) -> String {
 }
 
 fn field(label: &str, value: impl Into<String>) -> SummaryField {
-    SummaryField {
-        label: label.to_owned(),
-        value: value.into(),
-    }
+    SummaryField::line(label, value)
 }
 
 fn is_json(content_type: Option<&str>) -> bool {
@@ -338,10 +387,7 @@ mod tests {
         let s = ApprovalSummary {
             title: format!("a\nb\u{202e}{}", "x".repeat(500)),
             fields: (0..40)
-                .map(|i| SummaryField {
-                    label: format!("l{i}"),
-                    value: "v\n".repeat(400),
-                })
+                .map(|i| SummaryField::line(format!("l{i}"), "v\n".repeat(400)))
                 .collect(),
             text: Some("t".repeat(5000)),
             link: Some("javascript:alert(1)".into()),

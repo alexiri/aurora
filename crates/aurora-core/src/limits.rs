@@ -485,6 +485,25 @@ pub const SUMMARY_TITLE_MAX: usize = 120;
 pub const SUMMARY_FIELDS_MAX: u32 = 33;
 pub const SUMMARY_VALUE_MAX: usize = 200;
 pub const SUMMARY_TEXT_MAX: usize = 1_000;
+/// (P6-CARD-4, D-551) A text a request proposes is shown on its card whole, as a block with its
+/// line breaks and indentation: all the blocks of one card together hold at most this many lines
+/// and bytes (of the text as shown). A text that does not fit is not shown at all ("not
+/// verified: too large"; refused where the tool requires the value), never cut. 200 lines is
+/// about what a person can still read through before deciding (the largest batch is four
+/// suggestions of 50 lines); 16 KiB is that at 80 characters a line, and bounds the stored row
+/// and every page that lists it.
+pub const CARD_BLOCK_LINES_MAX: usize = 200;
+pub const CARD_BLOCK_BYTES_MAX: usize = 16 * KIB;
+/// (P6-CARD-4) The most a chat card (one field value) and a terminal show of a block before they
+/// excerpt it and offer no approval there.
+pub const CARD_CHAT_BLOCK_MAX: usize = 500;
+pub const CARD_TERMINAL_BLOCK_LINES: usize = 12;
+pub const CARD_TERMINAL_BLOCK_CHARS: usize = 1_000;
+/// (P6-CARD-4) Blank space inside or after a line of a block that is wider than this (a tab
+/// counts as 8) is written out, so padding cannot push text out of sight; indentation up to
+/// `CARD_BLOCK_INDENT_MAX` columns stays as it is.
+pub const CARD_BLOCK_GAP_MAX: usize = 8;
+pub const CARD_BLOCK_INDENT_MAX: usize = 80;
 /// (P6-CARD-1) Reads one approval entry may declare, and the gateway makes per card: two cover
 /// "the thing and what it sits in" and bound the work a held request can cause.
 pub const CARD_LOOKUPS_MAX: usize = 2;

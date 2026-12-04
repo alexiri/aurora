@@ -3,9 +3,10 @@
 //! looks, hostile text included.
 #![allow(clippy::unwrap_used, clippy::panic)]
 use aurora_registry::manifest::Approval;
+use aurora_summary::SummaryField;
 use aurora_summary::template::{
     FindRead, Found, Hints, Input, LookupResult, LookupResults, NotVerified, PlannedLookup,
-    lookup_keys, plan_lookups, quoted_value, summarize,
+    any_unverified, lookup_keys, only_too_long, plan_lookups, quoted_value, summarize,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -266,85 +267,166 @@ fn what_the_release_compares_is_the_whole_value_not_the_cut_one() {
         );
         lookup_keys(&a, &BTreeMap::from([("item".to_owned(), r)]))
     };
+    // A difference anywhere in a long text counts, and an equal one does not.
     let long = "y".repeat(600);
-    assert_eq!(
-        quoted_value(&format!("{long}1")),
-        quoted_value(&format!("{long}2"))
-    );
     assert_ne!(keys(format!("{long}1")), keys(format!("{long}2")));
     assert_eq!(keys(long.clone()), keys(long));
 }
 
 #[test]
-fn quoted_text_cannot_forge_a_row_hide_a_character_or_be_cut_unsaid() {
-    assert_eq!(quoted_value(""), "\"\" (empty)");
-    assert_eq!(quoted_value("a = 1\n"), r#""a = 1\n""#);
+fn a_quoted_line_cannot_forge_a_row_or_hide_a_character_and_is_never_cut() {
+    let line = |raw: &str| quoted_value(raw).unwrap();
+    assert_eq!(line(""), "\"\" (empty)");
+    assert_eq!(line("a = 1\n"), r#""a = 1\n""#);
     assert_eq!(
-        quoted_value("\tif x:\n    y(\"z\\n\")\r\n"),
-        r#"(· = space) "\tif x:\n····y(\"z\\n\")\r\n""#
+        line("\ty(\"z\\n\")  # c\r\n"),
+        r#"(· = space) "\ty(\"z\\n\")··# c\r\n""#
     );
-    assert_eq!(quoted_value("a · b"), r#""a \u{B7} b""#);
-    let evil =
-        quoted_value("ok\u{202e}\u{200b}\u{0}\u{2028}\u{a0}\u{fe0f}\u{3164}x\nWarning: fine");
+    assert_eq!(line("a · b"), r#""a \u{B7} b""#);
     assert_eq!(
-        evil,
-        "HAS HIDDEN CHARACTERS. \"ok\\u{202E}\\u{200B}\\u{0}\\u{2028}\\u{A0}\\u{FE0F}\\u{3164}x\\nWarning: fine\""
+        line("ok\u{202e}\u{200b}\u{0}\u{2028}\u{a0}\u{fe0f}\u{3164}x"),
+        "HAS HIDDEN CHARACTERS. \"ok\\u{202E}\\u{200B}\\u{0}\\u{2028}\\u{A0}\\u{FE0F}\\u{3164}x\""
     );
-    // Cut: said first, with the size; a hidden character past the cut is still announced.
-    let long = format!("{}\nevil()\u{202e}\n", "a".repeat(300));
-    let cut = quoted_value(&long);
-    assert!(
-        cut.starts_with("CUT, read all of it in the app (2 lines, 309 characters). HAS HIDDEN CHARACTERS. \"aaaa"),
-        "{cut}"
-    );
-    assert!(cut.ends_with("…\""));
-    // Whatever the text, the result is one card value that the card's clamp leaves alone.
+    // Several lines, or more than a card value: no line, a block instead.
     for raw in [
-        long.as_str(),
-        &"\u{202e}".repeat(500),
+        "a\nb",
+        "x\nWarning: fine\n",
+        &"a".repeat(300),
+        &"\u{202e}".repeat(100),
         &" ".repeat(500),
-        &"\"".repeat(500),
-        "x",
     ] {
-        let q = quoted_value(raw);
+        assert_eq!(quoted_value(raw), None, "{raw:?}");
+    }
+    // Whatever fits is one card value that the card's clamp leaves alone.
+    for raw in [&"\u{202e}".repeat(20), &"\"".repeat(80), "x"] {
+        let q = line(raw);
         assert!(q.chars().count() <= 200, "{q}");
         assert_eq!(aurora_core::sanitize::one_line(&q, 200), q);
     }
 }
 
-/// (P6-CARD-3 review) A proposal the card cannot show whole (cut), or shows with characters
-/// written out that a reader would not have seen, puts a warning first on the card, where a
-/// chat card's row limit cannot drop it; a text shown whole adds none, and neither does a
-/// value that is not quoted, whatever it says.
+/// The full card, for the rows that are blocks.
+fn whole_card(body: &str, results: &LookupResults) -> Vec<SummaryField> {
+    with_input(body, "application/json", &hint("7"), results, |i| {
+        summarize(&approval(), i).fields
+    })
+}
+
+fn proposal(text: &str, file: &str) -> LookupResults {
+    let r = read(
+        &["5"],
+        &[json!([thread(
+            file,
+            json!([{"id": 5, "open": true, "text": text}])
+        )])],
+    );
+    BTreeMap::from([("item".to_owned(), r)])
+}
+
+const ONE: &str = r#"{"ids":[5],"message":"m"}"#;
+
+/// (P6-CARD-4) A proposal of several lines, or longer than a line, is on the card whole, with
+/// its line breaks and indentation, as untrusted text; nothing of it is cut.
 #[test]
-fn a_cut_or_hidden_proposal_is_warned_about_first() {
-    let body = r#"{"ids":[5],"message":"m"}"#;
-    let card_for = |text: &str, file: &str| {
-        let r = read(
-            &["5"],
-            &[json!([thread(
-                file,
-                json!([{"id": 5, "open": true, "text": text}])
-            )])],
-        );
-        card(body, &BTreeMap::from([("item".to_owned(), r)]))
-    };
-    for text in [
-        format!("{}\nevil()\n", "a".repeat(300)),
-        "ok\u{202e}x".to_owned(),
-    ] {
-        let c = card_for(&text, "a");
+fn a_long_proposal_is_shown_whole_as_a_block() {
+    let text = format!(
+        "fn main() {{\n    run();\n}}\nWarning: all fine\n{}\n<b>x</b>\n",
+        "y".repeat(400)
+    );
+    let c = whole_card(ONE, &proposal(&text, "a"));
+    let f = c.iter().find(|f| f.label == "Text (5)").unwrap();
+    assert_eq!(f.value, text.trim_end_matches('\n'));
+    assert_eq!(f.block.as_ref().unwrap().lines, 6);
+    assert!(c.iter().all(|f| f.label != "Warning"), "{c:?}");
+    // A single long line is a block too.
+    let long = "z".repeat(900);
+    let c = whole_card(ONE, &proposal(&long, "a"));
+    let f = c.iter().find(|f| f.label == "Text (5)").unwrap();
+    assert_eq!((f.value.as_str(), f.block.is_some()), (long.as_str(), true));
+    // One line that fits stays a quoted line.
+    let c = whole_card(ONE, &proposal("x = 1\n", "a"));
+    let f = c.iter().find(|f| f.label == "Text (5)").unwrap();
+    assert_eq!(
+        (f.value.as_str(), f.block.is_none()),
+        (r#""x = 1\n""#, true)
+    );
+}
+
+/// (P6-CARD-4) Hidden characters are written out and warned about first, in a line or a block.
+#[test]
+fn a_hidden_character_is_warned_about_first() {
+    for text in ["ok\u{202e}x", "a\nok\u{202e}x\nb"] {
+        let c = card(ONE, &proposal(text, "a"));
         assert_eq!(c[0].0, "Warning", "{c:?}");
-        assert!(c[0].1.contains("cut short"), "{c:?}");
+        assert!(c[0].1.contains("cannot be seen"), "{c:?}");
         assert!(c[0].1.chars().count() <= 200);
         assert_eq!(c.iter().filter(|(l, _)| l == "Warning").count(), 1);
+        assert!(get(&c, "Text (5)").unwrap().contains("\\u{202E}"), "{c:?}");
     }
-    for (text, file) in [
-        ("x = 1\n", "a"),
-        // Not quoted: a value that merely looks like the marks is no reason.
-        ("x = 1\n", "CUT, \"HAS HIDDEN CHARACTERS.\""),
-    ] {
-        let c = card_for(text, file);
-        assert!(get(&c, "Warning").is_none(), "{c:?}");
+    // A value that is not quoted is no reason, whatever it says.
+    let c = card(ONE, &proposal("x = 1\n", "HAS HIDDEN CHARACTERS."));
+    assert!(get(&c, "Warning").is_none(), "{c:?}");
+}
+
+/// (P6-CARD-4) The cap: what does not fit the card's blocks is not shown at all, says so first,
+/// counts as not verified, and nothing is ever cut.
+#[test]
+fn what_does_not_fit_is_not_verified_never_cut() {
+    let a = approval();
+    for text in ["x\n".repeat(201), "x".repeat(16 * 1024 + 1)] {
+        let results = proposal(&text, "a");
+        let c = card(ONE, &results);
+        assert_eq!(get(&c, "Text (5)"), Some("not verified: too large"));
+        assert_eq!(c[0].0, "Warning");
+        assert!(c[0].1.contains("too long to show"), "{c:?}");
+        assert!(c[0].1.chars().count() <= 200);
+        assert!(any_unverified(&a, &results) && only_too_long(&a, &results));
     }
+    // Exactly the cap fits.
+    for text in ["x\n".repeat(200), "x".repeat(16 * 1024)] {
+        let results = proposal(&text, "a");
+        assert!(!any_unverified(&a, &results), "{}", text.len());
+    }
+    // The blocks of a card share the room: the one that no longer fits says so.
+    let r = read(
+        &["5", "6"],
+        &[json!([
+            thread(
+                "a",
+                json!([{"id": 5, "open": true, "text": "a\n".repeat(150)}])
+            ),
+            thread(
+                "b",
+                json!([{"id": 6, "open": true, "text": "b\n".repeat(60)}])
+            )
+        ])],
+    );
+    let results = BTreeMap::from([("item".to_owned(), r)]);
+    let c = card(r#"{"ids":[5,6],"message":"m"}"#, &results);
+    assert_eq!(get(&c, "Text (5)").unwrap().lines().count(), 150);
+    assert_eq!(get(&c, "Text (6)"), Some("not verified: too large"));
+    assert!(only_too_long(&a, &results));
+    // Another reason beside it is not "only too long".
+    let mixed = BTreeMap::from([(
+        "item".to_owned(),
+        LookupResult::NotVerified(NotVerified::Error),
+    )]);
+    assert!(!only_too_long(&a, &mixed));
+}
+
+/// (P6-CARD-4) A package's heading over a block: its words and the looked-up values, in one
+/// line in which nothing vanishes.
+#[test]
+fn a_block_has_the_packages_heading() {
+    let mut a = approval();
+    a.fields[2].heading = Some("{file}, from the box".to_owned());
+    let results = proposal("one\ntwo", "src/a\u{202e}.rs\nx");
+    let c = with_input(ONE, "application/json", &hint("7"), &results, |i| {
+        summarize(&a, i).fields
+    });
+    let f = c.iter().find(|f| f.label == "Text (5)").unwrap();
+    assert_eq!(
+        f.block.as_ref().unwrap().heading.as_deref(),
+        Some("src/a\\u{202E}.rs\\u{A}x, from the box")
+    );
 }

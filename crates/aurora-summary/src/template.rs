@@ -4,12 +4,14 @@
 //! value cannot be produced (missing, decode failure, truncated body, forbidden header)
 //! is omitted; partial values are never shown. The result is clamped/sanitized.
 
-use crate::{ApprovalSummary, SummaryField, SummarySource};
+use crate::block::{self, BlockText, Budget, unseen};
+use crate::{ApprovalSummary, SummaryField, SummarySource, TOO_LONG, TextBlock};
 use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
 use aurora_policy::json::{self, Lookup, Node};
-use aurora_registry::manifest::lookup::{HINT_PREFIX, Piece};
+use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
     Approval, Decoder, Find, GraphqlSelect, Inject, LookupVar, Source, SuggestionSource,
+    SummaryField as CardField,
 };
 use aurora_registry::template::{Ns, Part};
 use base64::Engine;
@@ -91,6 +93,8 @@ pub enum NotVerified {
     NotOpen,
     /// (P6-CARD-3) The list is longer than the pages a card reads.
     TooMany,
+    /// (P6-CARD-4) The text was read and is longer than a card shows whole.
+    TooLong,
 }
 
 impl NotVerified {
@@ -106,6 +110,7 @@ impl NotVerified {
             Self::NotFound => "it was not found there",
             Self::NotOpen => "the app says it is no longer open",
             Self::TooMany => "the list was too long to search",
+            Self::TooLong => "too large",
         }
     }
 }
@@ -158,53 +163,81 @@ fn source_hidden(s: &Source, doubt: bool, form_doubt: bool, query_doubt: bool) -
     }
 }
 
+/// How a card shows one value.
+enum Shown {
+    /// One line.
+    Line {
+        text: String,
+        /// Characters that cannot be seen are written out in it.
+        hidden: bool,
+    },
+    /// (P6-CARD-4) A quoted text over several lines, or too long for one: shown whole.
+    Block {
+        text: BlockText,
+        heading: Option<String>,
+    },
+}
+
 /// One row a lookup field puts on the card.
 struct LookupRow {
     label: String,
     /// The value as the answer has it and as the card shows it, or why none is shown.
-    value: Result<(String, String), NotVerified>,
-    /// (P6-CARD-3 review) A quoted value that is cut or has hidden characters written out.
-    not_whole: bool,
+    value: Result<(String, Shown), NotVerified>,
 }
 
-/// The value of `take` among `values`: as the answer has it, as a card shows it, and whether
-/// it is a quoted text the card does not show whole.
+/// The value of `take` among `values`: as the answer has it and as a card shows it.
 fn taken(
     a: &Approval,
     lookup: &str,
+    f: &CardField,
     take: &str,
     values: &BTreeMap<String, String>,
-) -> (Result<(String, String), NotVerified>, bool) {
-    let Some(raw) = values.get(take) else {
-        return (Err(NotVerified::Missing), false);
-    };
+) -> Result<(String, Shown), NotVerified> {
+    let raw = values.get(take).ok_or(NotVerified::Missing)?;
     let quoted = a
         .lookups
         .get(lookup)
         .is_some_and(|l| l.quoted.contains(take));
     let shown = if quoted {
-        quoted_value(raw)
+        match quoted_line(raw) {
+            Some((text, hidden)) => Shown::Line { text, hidden },
+            None => Shown::Block {
+                text: block::block_text(raw),
+                heading: f.heading.as_deref().and_then(|h| heading(h, values)),
+            },
+        }
     } else {
-        aurora_core::sanitize::one_line(raw, SUMMARY_VALUE_MAX)
+        let text = aurora_core::sanitize::one_line(raw, SUMMARY_VALUE_MAX);
+        if text.is_empty() {
+            return Err(NotVerified::Missing);
+        }
+        Shown::Line {
+            text,
+            hidden: false,
+        }
     };
-    if shown.is_empty() {
-        (Err(NotVerified::Missing), false)
-    } else {
-        let not_whole = quoted && quoted_not_whole(&shown);
-        (Ok((raw.clone(), shown)), not_whole)
-    }
+    Ok((raw.clone(), shown))
 }
 
-/// A card row from what [`taken`] gave.
-fn row(
-    label: String,
-    (value, not_whole): (Result<(String, String), NotVerified>, bool),
-) -> LookupRow {
-    LookupRow {
-        label,
-        value,
-        not_whole,
+/// (P6-CARD-4) A field's `heading` over the values of its lookup: one line in which nothing
+/// that cannot be seen is dropped. `None` when a value it names is missing.
+fn heading(spec: &str, values: &BTreeMap<String, String>) -> Option<String> {
+    let mut out = String::new();
+    for part in parse_heading(spec)? {
+        match part {
+            HeadingPart::Words(w) => out.push_str(&w),
+            HeadingPart::Take(t) => {
+                for c in values.get(&t)?.chars() {
+                    if c == '\n' || c == '\r' || c == '\t' || unseen(c) {
+                        out.push_str(&format!("\\u{{{:X}}}", u32::from(c)));
+                    } else {
+                        out.push(c);
+                    }
+                }
+            }
+        }
     }
+    Some(aurora_core::sanitize::one_line(&out, SUMMARY_VALUE_MAX))
 }
 
 /// Every row the looked-up fields put on the card, in card order. The fields of a `find`
@@ -212,32 +245,36 @@ fn row(
 /// request names, which their labels then say.
 fn lookup_rows(a: &Approval, results: &LookupResults, lookup: &str) -> Vec<LookupRow> {
     let fields = a.fields.iter().filter_map(|f| match &f.source {
-        Source::Lookup { lookup: l, take } if l == lookup => Some((&f.label, take)),
+        Source::Lookup { lookup: l, take } if l == lookup => Some((f, take)),
         _ => None,
     });
     let find = a.lookups.get(lookup).is_some_and(|l| l.find.is_some());
     let whole = |why: NotVerified| {
         fields
             .clone()
-            .map(|(label, _)| row(label.clone(), (Err(why), false)))
+            .map(|(f, _)| LookupRow {
+                label: f.label.clone(),
+                value: Err(why),
+            })
             .collect()
     };
     match results.get(lookup) {
         Some(LookupResult::Verified(values)) if !find => fields
             .clone()
-            .map(|(label, take)| row(label.clone(), taken(a, lookup, take, values)))
+            .map(|(f, take)| LookupRow {
+                label: f.label.clone(),
+                value: taken(a, lookup, f, take, values),
+            })
             .collect(),
         Some(LookupResult::Each(items)) if find && !items.is_empty() => items
             .iter()
             .flat_map(|item| {
-                fields.clone().map(|(label, take)| {
-                    row(
-                        format!("{label} ({})", item.wanted),
-                        match &item.result {
-                            Ok(values) => taken(a, lookup, take, values),
-                            Err(why) => (Err(*why), false),
-                        },
-                    )
+                fields.clone().map(|(f, take)| LookupRow {
+                    label: format!("{} ({})", f.label, item.wanted),
+                    value: match &item.result {
+                        Ok(values) => taken(a, lookup, f, take, values),
+                        Err(why) => Err(*why),
+                    },
                 })
             })
             .collect(),
@@ -245,6 +282,30 @@ fn lookup_rows(a: &Approval, results: &LookupResults, lookup: &str) -> Vec<Looku
         // No result, or one of the wrong shape for the declaration.
         _ => whole(NotVerified::Unreadable),
     }
+}
+
+/// The rows of every lookup the card shows, by lookup in card order, with the blocks that do
+/// not fit the card's `room` turned into "not verified: too large". Looked-up texts take their
+/// room first.
+fn card_rows<'a>(
+    a: &'a Approval,
+    results: &LookupResults,
+    room: &mut Budget,
+) -> Vec<(&'a str, Vec<LookupRow>)> {
+    shown_lookups(a)
+        .into_iter()
+        .map(|l| {
+            let mut rows = lookup_rows(a, results, l);
+            for r in &mut rows {
+                if let Ok((_, Shown::Block { text, .. })) = &r.value
+                    && !room.take(&text.text)
+                {
+                    r.value = Err(NotVerified::TooLong);
+                }
+            }
+            (l, rows)
+        })
+        .collect()
 }
 
 /// The lookups the card's fields name, in the order their first field is declared.
@@ -266,9 +327,9 @@ fn shown_lookups(a: &Approval) -> Vec<&str> {
 /// the card would say the same about the same things.
 #[must_use]
 pub fn lookup_keys(a: &Approval, results: &LookupResults) -> Vec<Option<String>> {
-    shown_lookups(a)
+    card_rows(a, results, &mut Budget::default())
         .into_iter()
-        .flat_map(|l| lookup_rows(a, results, l))
+        .flat_map(|(_, rows)| rows)
         .map(|r| r.value.ok().map(|(raw, _)| raw))
         .collect()
 }
@@ -279,26 +340,37 @@ pub fn any_unverified(a: &Approval, results: &LookupResults) -> bool {
     lookup_keys(a, results).iter().any(Option::is_none)
 }
 
-/// A character a reader of the card would not see, or could not tell from a plain space.
-fn unseen(c: char) -> bool {
-    aurora_core::sanitize::is_stripped(c)
-        || (c.is_whitespace() && !matches!(c, ' ' | '\n' | '\t' | '\r'))
-        // Characters that draw nothing though Unicode does not call them format characters.
-        || matches!(u32::from(c),
-            0x034F | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x3164
-            | 0xFE00..=0xFE0F | 0xFFA0 | 0xE0100..=0xE01EF)
+/// (P6-CARD-4) Whether every row of the card that is not verified is so only because its text
+/// does not fit a card (and at least one is).
+#[must_use]
+pub fn only_too_long(a: &Approval, results: &LookupResults) -> bool {
+    let whys: Vec<NotVerified> = card_rows(a, results, &mut Budget::default())
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .filter_map(|r| r.value.err())
+        .collect();
+    !whys.is_empty() && whys.iter().all(|w| *w == NotVerified::TooLong)
 }
 
-/// (P6-CARD-3) A quoted looked-up value: text somebody on the platform typed and the request
-/// acts on, so nothing of it may change or vanish on the card unsaid. It stands between quotes
-/// with line breaks, tabs, quotes and backslashes escaped, each space of a run written `·` (the
-/// card collapses runs of spaces) and every invisible character written `\u{…}`. A text that
-/// does not fit one card value says first that it is cut, and how long it is. Never more than
-/// `SUMMARY_VALUE_MAX` characters, and nothing in it that the card's clamp would change.
+/// (P6-CARD-3) A quoted looked-up value of one line: text somebody on the platform typed and
+/// the request acts on, so nothing of it may change or vanish on the card unsaid. It stands
+/// between quotes with line breaks, tabs, quotes and backslashes escaped, each space of a run
+/// written `·` (the card collapses runs of spaces) and every invisible character written
+/// `\u{…}`. `None` for a text of several lines or one that does not fit one card value: it is
+/// shown as a block instead (P6-CARD-4), never cut. Never more than `SUMMARY_VALUE_MAX`
+/// characters, and nothing in it that the card's clamp would change.
 #[must_use]
-pub fn quoted_value(raw: &str) -> String {
+pub fn quoted_value(raw: &str) -> Option<String> {
+    quoted_line(raw).map(|(text, _)| text)
+}
+
+/// [`quoted_value`], and whether it writes invisible characters out.
+fn quoted_line(raw: &str) -> Option<(String, bool)> {
     if raw.is_empty() {
-        return "\"\" (empty)".to_owned();
+        return Some(("\"\" (empty)".to_owned(), false));
+    }
+    if block::has_lines(raw) {
+        return None;
     }
     let chars: Vec<char> = raw.chars().collect();
     let mut pieces: Vec<String> = Vec::with_capacity(chars.len());
@@ -334,34 +406,7 @@ pub fn quoted_value(raw: &str) -> String {
     }
     let body: String = pieces.concat();
     let whole = format!("{note}\"{body}\"");
-    if whole.chars().count() <= SUMMARY_VALUE_MAX {
-        return whole;
-    }
-    let lines = raw.strip_suffix('\n').unwrap_or(raw).split('\n').count();
-    let head = format!(
-        "CUT, read all of it in the app ({lines} lines, {} characters). {note}\"",
-        chars.len()
-    );
-    // Room for the mark and the closing quote; no escape is ever cut in half.
-    let mut room = SUMMARY_VALUE_MAX.saturating_sub(head.chars().count() + 2);
-    let mut kept = String::new();
-    for p in &pieces {
-        let n = p.chars().count();
-        if n > room {
-            break;
-        }
-        room -= n;
-        kept.push_str(p);
-    }
-    format!("{head}{kept}…\"")
-}
-
-/// (P6-CARD-3 review) Whether a [`quoted_value`] says it is cut or has hidden characters: its
-/// notes stand before the opening quote, where nothing of the text itself can be.
-fn quoted_not_whole(shown: &str) -> bool {
-    shown.split_once('"').is_some_and(|(note, _)| {
-        note.starts_with("CUT, ") || note.contains("HAS HIDDEN CHARACTERS.")
-    })
+    (whole.chars().count() <= SUMMARY_VALUE_MAX).then_some((whole, hidden))
 }
 
 /// One read the gateway is to make for a card: the lookup's name and the path (and query) of the
@@ -747,31 +792,41 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             "{why}, so the values this card reads from it are not shown."
         )));
     }
+    // (P6-CARD-4) The texts the card shows whole share one budget; what the app was asked for
+    // takes its room first.
+    let mut room = Budget::default();
+    let mut looked = card_rows(a, inp.lookups, &mut room);
     // (P6-CARD-1) A field that takes a looked-up value says so when it could not be verified.
     let mut unverified = false;
-    // (P6-CARD-3 review) A quoted text the card cannot show whole, or shows with characters
-    // written out that a reader would not have seen, is said first too.
-    let mut not_whole = false;
-    let mut placed: Vec<&str> = Vec::new();
+    // (P6-CARD-4) A text that does not fit the card is not shown at all, and the card says so.
+    let mut too_long = false;
+    // (P6-CARD-3 review) A text shown with characters written out that a reader would not have
+    // seen is said first too.
+    let mut hidden = false;
     for f in &a.fields {
         if let Source::Lookup { lookup, .. } = &f.source {
             // All rows of a lookup stand together, where its first field is declared.
-            if !placed.contains(&lookup.as_str()) {
-                placed.push(lookup);
-                for row in lookup_rows(a, inp.lookups, lookup) {
-                    not_whole |= row.not_whole;
-                    let value = match row.value {
-                        Ok((_, shown)) => shown,
-                        Err(why) => {
-                            unverified = true;
-                            format!("not verified: {}", why.text())
-                        }
-                    };
-                    fields.push(SummaryField {
-                        label: row.label,
-                        value,
-                    });
-                }
+            let rows = looked
+                .iter_mut()
+                .find(|(l, _)| l == lookup)
+                .map(|(_, rows)| std::mem::take(rows))
+                .unwrap_or_default();
+            for row in rows {
+                fields.push(match row.value {
+                    Ok((_, Shown::Line { text, hidden: h })) => {
+                        hidden |= h;
+                        SummaryField::line(row.label, text)
+                    }
+                    Ok((_, Shown::Block { text, heading })) => {
+                        hidden |= text.hidden;
+                        block_field(row.label, text, heading)
+                    }
+                    Err(why) => {
+                        too_long |= why == NotVerified::TooLong;
+                        unverified |= why != NotVerified::TooLong;
+                        SummaryField::line(row.label, format!("not verified: {}", why.text()))
+                    }
+                });
             }
             continue;
         }
@@ -779,34 +834,50 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
             continue;
         }
         if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
-            fields.push(SummaryField {
-                label: f.label.clone(),
-                value,
+            // (P6-CARD-4) What a request proposes to write is shown whole, as a looked-up text
+            // is.
+            let long = block::has_lines(&value) || value.chars().count() > SUMMARY_VALUE_MAX;
+            fields.push(if proposes(&f.source) && long {
+                let text = block::block_text(&value);
+                if room.take(&text.text) {
+                    hidden |= text.hidden;
+                    block_field(f.label.clone(), text, None)
+                } else {
+                    too_long = true;
+                    SummaryField::line(f.label.clone(), TOO_LONG)
+                }
+            } else {
+                SummaryField::line(f.label.clone(), value)
             });
         }
     }
-    if not_whole {
+    if hidden {
         fields.insert(
             0,
             crate::warning(
-                "Some text below is cut short (CUT: the whole text is done, not the part shown) \
-                 or has hidden characters written out as \\u{…}. Read it in full in the app \
-                 before you approve."
+                "Some text below has characters that cannot be seen, written out as \\u{…}. Read \
+                 it carefully before you approve."
                     .to_owned(),
             ),
         );
     }
+    // First on the card, as the other warnings are: what is not verified is not to be missed,
+    // and a value is never replaced by the id the request carried.
+    const TOO_LARGE: &str = "A text is too long to show on this card, so none of it is shown \
+                             (\"not verified: too large\"): read it in the app before you approve.";
     if unverified {
-        // First on the card, as the other warnings are: what is not verified is not to be
-        // missed, and a value is never replaced by the id the request carried.
-        fields.insert(
-            0,
-            crate::warning(
-                "Some values on this card could not be checked against the app. The ones marked \
-                 \"not verified\" are not confirmed: do not rely on what the agent says they are."
-                    .to_owned(),
-            ),
-        );
+        let mut say = "Some values on this card could not be checked against the app. The ones \
+                       marked \"not verified\" are not confirmed: do not rely on what the agent \
+                       says they are."
+            .to_owned();
+        if too_long {
+            say = "Some values on this card are not verified: they could not be checked against \
+                   the app, or are too long to show. Do not rely on what the agent says they are."
+                .to_owned();
+        }
+        fields.insert(0, crate::warning(say));
+    } else if too_long {
+        fields.insert(0, crate::warning(TOO_LARGE.to_owned()));
     }
     let link = a
         .link
@@ -821,6 +892,26 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
         source: SummarySource::Template,
     }
     .clamp()
+}
+
+/// (P6-CARD-4) A row that shows a text whole over several lines.
+fn block_field(label: String, text: BlockText, heading: Option<String>) -> SummaryField {
+    SummaryField {
+        label,
+        block: Some(TextBlock {
+            lines: text.lines,
+            heading,
+            note: text.note,
+        }),
+        value: text.text,
+    }
+}
+
+/// (P6-CARD-4) A source that gives the text a request proposes to write (a code suggestion in
+/// a comment).
+fn proposes(s: &Source) -> bool {
+    matches!(s, Source::Body { steps }
+        if steps.iter().any(|d| matches!(d, Decoder::Suggestion(_))))
 }
 
 /// Why no value from the body may be used: it has more than one reading.
@@ -1320,8 +1411,7 @@ fn suggestion_words(body: &[u8], src: &SuggestionSource) -> Option<String> {
     if blocks.is_empty() && !unread {
         return None;
     }
-    // The notice and the count come first: a card value is cut to one short line, and what is
-    // cut must be the proposed text, never the warning or how many there are.
+    // The notice and the count come first, so they are read before the proposed texts.
     let mut out: Vec<String> = Vec::new();
     if unread {
         out.push(
@@ -1351,12 +1441,11 @@ fn suggestion_words(body: &[u8], src: &SuggestionSource) -> Option<String> {
                 (a, d) => format!("the commented line, {a} above it and {d} below it"),
             },
         };
-        let with = if b.text.is_empty() {
-            "nothing (the lines are deleted)".to_owned()
+        if b.text.is_empty() {
+            format!("Suggests replacing {lines} with: nothing (the lines are deleted)")
         } else {
-            format!("\n{}", b.text)
-        };
-        format!("Suggests replacing {lines} with: {with}")
+            format!("Suggests replacing {lines} with:\n{}", b.text)
+        }
     }));
     Some(out.join("\n"))
 }
@@ -1868,7 +1957,7 @@ mod tests {
         );
         assert_eq!(
             one.as_deref(),
-            Some("Suggests replacing lines 13-15 with: \nfoo()\n  bar()")
+            Some("Suggests replacing lines 13-15 with:\nfoo()\n  bar()")
         );
         // A single line, a deletion, and several fences in order.
         let many = run(
@@ -1877,14 +1966,14 @@ mod tests {
         assert_eq!(
             many.as_deref(),
             Some(
-                "2 suggestions.\nSuggests replacing line 3 with: \na\nSuggests replacing line 3 with: nothing (the lines are deleted)"
+                "2 suggestions.\nSuggests replacing line 3 with:\na\nSuggests replacing line 3 with: nothing (the lines are deleted)"
             )
         );
         // Without a line (a reply, a removed line) the words are relative.
         let reply = st(json!([{"suggestion": {"text": "/body"}}]));
         assert_eq!(
             run_steps(&reply, br#"{"body":"```suggestion:-2+1\nx\n```"}"#).as_deref(),
-            Some("Suggests replacing the commented line, 2 above it and 1 below it with: \nx")
+            Some("Suggests replacing the commented line, 2 above it and 1 below it with:\nx")
         );
         // Text with no fence gives no value; a fence this reader cannot read is said to be one.
         assert_eq!(
@@ -1902,10 +1991,10 @@ mod tests {
         );
     }
 
-    /// (FIX-324 review) The notice and the count lead: the card cuts a value to one short line,
-    /// so a long first proposal must not push the warning about another one off the card.
+    /// (FIX-324 review) The notice and the count lead, so a long first proposal does not push
+    /// the warning about another one out of what is read first.
     #[test]
-    fn suggestion_notice_and_count_survive_the_value_clamp() {
+    fn suggestion_notice_and_count_lead() {
         let st = |v: serde_json::Value| -> Vec<Decoder> { serde_json::from_value(v).unwrap() };
         let chain = st(json!([{"suggestion": {"text": "/body", "line": "/position/new_line"}}]));
         let long = "x".repeat(400);
@@ -1921,10 +2010,7 @@ mod tests {
         .unwrap();
         let shown = crate::ApprovalSummary {
             title: "t".into(),
-            fields: vec![SummaryField {
-                label: "Suggestion in the comment".into(),
-                value: v,
-            }],
+            fields: vec![SummaryField::line("Suggestion in the comment", v)],
             text: None,
             link: None,
             group: None,

@@ -180,10 +180,8 @@ impl Summarizer for HttpSummarizer {
             fields: out
                 .fields
                 .into_iter()
-                .map(|f| SummaryField {
-                    label: f.key,
-                    value: f.value,
-                })
+                // A hook's rows are single lines: it cannot make a block.
+                .map(|f| SummaryField::line(f.key, f.value))
                 .collect(),
             text: out.text,
             link: out.link,

@@ -177,10 +177,7 @@ pub fn validate(ctx: &Ctx<'_>, o: Outcome) -> Result<Outcome, CallError> {
                 fields: s
                     .fields
                     .iter()
-                    .map(|f| SummaryField {
-                        label: f.key.clone(),
-                        value: f.value.clone(),
-                    })
+                    .map(|f| SummaryField::line(f.key.clone(), f.value.clone()))
                     .collect(),
                 text: s.text.clone(),
                 link: s.link.clone(),

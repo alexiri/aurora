@@ -20,6 +20,43 @@ pub const HINT_PREFIX: &str = "hint.";
 /// like every `x-aurora-*` header, never forwards it.
 pub const CONTEXT_HEADER: &str = "x-aurora-context";
 
+/// (P6-CARD-4) The longest `heading` of a card field.
+pub const HEADING_MAX: usize = 120;
+
+/// (P6-CARD-4) One part of a field's `heading`: words of the package, or the value of a `take`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadingPart {
+    Words(String),
+    Take(String),
+}
+
+/// (P6-CARD-4) A `heading`: one line of at most [`HEADING_MAX`] characters in which `{` and `}`
+/// stand only around a take's name. `None` for anything else.
+#[must_use]
+pub fn parse_heading(h: &str) -> Option<Vec<HeadingPart>> {
+    if h.is_empty() || h.chars().count() > HEADING_MAX || h.chars().any(char::is_control) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut rest = h;
+    while let Some(at) = rest.find(['{', '}']) {
+        let (words, tail) = rest.split_at(at);
+        let (name, after) = tail.strip_prefix('{')?.split_once('}')?;
+        if !valid_name(name) {
+            return None;
+        }
+        if !words.is_empty() {
+            out.push(HeadingPart::Words(words.to_owned()));
+        }
+        out.push(HeadingPart::Take(name.to_owned()));
+        rest = after;
+    }
+    if !rest.is_empty() {
+        out.push(HeadingPart::Words(rest.to_owned()));
+    }
+    Some(out)
+}
+
 /// `[a-z][a-z0-9_]{0,31}`: a lookup, variable or `take` name.
 #[must_use]
 pub fn valid_name(s: &str) -> bool {

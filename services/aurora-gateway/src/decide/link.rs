@@ -293,14 +293,8 @@ impl PolicyHandler {
             let summary = aurora_summary::ApprovalSummary {
                 title: format!("Read calendar link {}", dbc.conn.label),
                 fields: vec![
-                    aurora_summary::SummaryField {
-                        label: "Connection".into(),
-                        value: dbc.conn.label.clone(),
-                    },
-                    aurora_summary::SummaryField {
-                        label: "Host".into(),
-                        value: real_host,
-                    },
+                    aurora_summary::SummaryField::line("Connection", dbc.conn.label.clone()),
+                    aurora_summary::SummaryField::line("Host", real_host),
                 ],
                 text: None,
                 link: None,

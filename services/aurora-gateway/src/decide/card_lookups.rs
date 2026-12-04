@@ -124,6 +124,7 @@ fn slug(why: NotVerified) -> &'static str {
         NotVerified::NotFound => "lookup_not_found",
         NotVerified::NotOpen => "lookup_not_open",
         NotVerified::TooMany => "lookup_list_too_long",
+        NotVerified::TooLong => "lookup_text_too_long",
     }
 }
 
@@ -132,6 +133,15 @@ fn slug(why: NotVerified) -> &'static str {
 /// hints stated or not): what the app answered stays in the request log, so a refusal is no
 /// way to ask the gateway about the app.
 pub(crate) fn refusal(a: &Approval, results: &LookupResults) -> String {
+    // (P6-CARD-4, D-551) Read, but longer than a card shows whole: said as it is, so the agent
+    // can ask for less at once.
+    if aurora_summary::template::only_too_long(a, results) {
+        return format!(
+            "This request was not sent and nobody was asked to approve it: the text it would apply is too long to show in full on an approval card (all of it together at most {} lines and {} KiB). Post smaller suggestions, or apply fewer at once.",
+            aurora_core::limits::CARD_BLOCK_LINES_MAX,
+            aurora_core::limits::CARD_BLOCK_BYTES_MAX / 1024,
+        );
+    }
     if a.hints.is_empty() {
         return "This request needs the app to confirm what it points at, and the gateway could not get that confirmation right now, so the request was not sent and nobody was asked to approve it. Retry shortly; if it keeps failing, tell the user that the app could not be checked.".to_owned();
     }
