@@ -536,7 +536,7 @@ async fn a_chat_card_allows_only_a_proposed_text_it_shows_whole() {
             said.contains("Not everything is shown here") && said.contains("approval page"),
             "{said}"
         );
-        assert!(said.contains("/approvals"), "{said}");
+        assert!(said.contains(&format!("/approvals?focus={id}")), "{said}");
         assert!(!said.contains("tail"), "{said}");
         if shared {
             assert!(

@@ -240,6 +240,8 @@ pub fn approval(
     shared: bool,
     resume_window_secs: u64,
     peer: Option<&PeerOrigin>,
+    // (P6-CARD-4) The approval on its dashboard page, linked from a card that cannot show it all.
+    page: &str,
 ) -> Result<Card, ApiError> {
     // (P5-UX-16, C-983) The same sentence as the dashboard's card: "<Agent> wants to <action>".
     let sentence = crate::domains::approvals::dto::Approval::from(row.clone()).sentence;
@@ -263,6 +265,7 @@ pub fn approval(
     let whole = rows.whole();
     if let Some(notice) = rows.notice() {
         blocks.push(Block::text(&notice));
+        blocks.push(blk(Block::link("Open the approval", page))?);
     }
     let mut ctx = format!("Agent: {}", row.agent_name.as_deref().unwrap_or("unknown"));
     if let Some(rule) = &row.rule_name {

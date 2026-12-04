@@ -84018,11 +84018,51 @@
           "value"
         ],
         "properties": {
+          "block": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SummaryTextBlock",
+                "description": "(P6-CARD-4, C-1253) Present on a value of several lines."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "label": {
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "One line, or, with `block`, the whole proposed text with its line breaks. Untrusted\nplain text."
+          }
+        }
+      },
+      "SummaryTextBlock": {
+        "type": "object",
+        "description": "(P6-CARD-4, C-1253) What a multi-line summary value says about itself.",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the text is about, in one line (a file and its lines)."
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was written out so that nothing of the text is out of sight."
           }
         }
       },

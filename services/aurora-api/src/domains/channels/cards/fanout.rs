@@ -157,15 +157,16 @@ async fn post_approval(state: &AppState, id: Uuid) -> Result<bool, ApiError> {
         }
         None => None,
     };
+    let approvals_url =
+        super::workspace_page_url(&mut tx, state, row.workspace_id, "approvals").await?;
     let card = build::approval(
         &m,
         &row,
         link.kind != "direct",
         state.ops().approvals.park.resume_window_secs,
         peer_card.as_ref(),
+        &format!("{approvals_url}?focus={}", row.id),
     )?;
-    let approvals_url =
-        super::workspace_page_url(&mut tx, state, row.workspace_id, "approvals").await?;
     let asks_first = asks_first(&mut tx, &link, row.turn_id, row.agent_id).await?;
     let posted = post_card(
         &mut tx,

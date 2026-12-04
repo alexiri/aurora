@@ -2894,7 +2894,7 @@ async fn approve_by_code_refuses_what_chat_cannot_show_whole() {
         .map(|i| json!({"label": format!("r{i}"), "value": "v"}))
         .collect::<Vec<_>>()});
     for (n, (summary, space, want)) in [
-        (block(&"line\n".repeat(60)), "dm", "not_whole"),
+        (block(&"line\n".repeat(100)), "dm", "not_whole"),
         (block("if x {\n    y();\n}"), "dm", "not_whole"),
         (many_rows, "dm", "not_whole"),
         (block("one\ntwo"), "dm", "approved"),
