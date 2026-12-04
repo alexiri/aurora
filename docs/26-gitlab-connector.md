@@ -540,6 +540,27 @@ text, other fenced blocks skipped whole; nothing else), marked `from_text` with 
 commit or a file comment nothing. The tagging note's own proposals go in its `location.code`, every history
 message's own in its `code`.
 
+**The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; app 1.8.0).** What the paragraph below says of
+a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,
+`merge_request`), two **lookups** and `lookup_required` (`06 §Context hints and lists`). The agent sends
+`X-Aurora-Context: project=<id>; merge_request=<iid>` (the gateway strips it; GitLab never gets it). When the
+apply is asked about, the gateway reads `GET …/merge_requests/:iid` (full reference `group/project!iid`, title,
+source branch and its project; up to 2 MiB, since the answer carries the description) and
+`GET …/merge_requests/:iid/discussions?per_page=100&page=n` (up to 10 pages) and shows, per number the request
+sends, the file (`position.new_path`), `from_line`, `to_line`, `to_content` (quoted; a long one says it is cut
+and how long) and that it is open (`appliable`). A number that is not there, is applied or outdated
+(`appliable: false`), a missing or unusable header, or a failed read **refuses the apply**
+(`403 card_lookup_unverified`), a batch included; at release the reads run again, so an edited comment (a new
+number) refuses. **Where the person's settings let an apply through without asking, nothing is read and nothing
+is refused** (D-547). The tools are no longer parked for later approval: a tool with lookups is held live.
+Upgrading to 1.8.0 widens what the gateway reads for the package (four lookups), so an instance admin approves
+it. Checked on CE 19.5.9 through the real gateway
+(`services/aurora-gateway/tests/it/card_gitlab_live.rs`, ignored): suggestions found on the second page behind
+101 other threads; no header, a wrong or unknown merge request, another merge request's number, an applied one,
+an outdated one and a batch holding one of those refused with nothing committed; a single apply and a batch of
+two shown, approved and committed; a hostile 400-character proposal with a bidirectional override shown cut and
+marked; a comment edited between card and approval refused at release.
+
 **The agent's tools.** New write tools `apply_suggestion` (`PUT /api/v4/suggestions/*/apply`) and
 `apply_suggestions` (`PUT /api/v4/suggestions/batch_apply`) in the built-in GitLab app 1.7.0. The request names
 **only server-wide suggestion numbers and the commit message**, and the approval gateway cannot read GitLab to

@@ -891,6 +891,60 @@ approvals:
   match, injection and answer reading as the gateway's run on the recorded answer, so a package tests its
   cards, a failing lookup and a hostile value offline.
 
+**Context hints and list lookups** (phase 6, P6-CARD-3, D-546, D-547, C-1247; additive in contract 1;
+behaviour in `06 §Context hints and lists`). For a request that names a thing no read can fetch by
+itself:
+```yaml
+approvals:
+  apply:
+    title: Apply a change
+    hints:                                  # at most CARD_HINTS_MAX (4)
+      box: { pattern: "^[0-9]{1,12}$", description: "the number of the box it is in" }
+    lookups:
+      item:
+        get: "/api/boxes/{hint.box}/threads"     # {hint.<name>}: a declared hint's value
+        find:
+          each: "/*/notes/*/items/*"             # the elements searched; ends in *
+          by: /id                                # compared inside an element
+          wanted: { source: body, steps: [ { json: "/ids/*" } ], pattern: "^[0-9]{1,12}$" }
+          require_true: [/open]                  # else "no longer open"
+          pages: { param: page, size_param: per_page, size: 100 }
+        take:
+          file: "/*/notes/*/path"                # its * are bound by the element found
+          text: "/*/notes/*/items/*/text"
+        quoted: [text]                           # shown quoted, cut and hidden characters said
+        large_answer: false                      # true: one answer read up to 2 MiB, not 64 KiB
+    lookup_required: true
+    fields:
+      - { label: File, source: lookup, lookup: item, take: file }
+      - { label: Text, source: lookup, lookup: item, take: text }
+```
+- **`hints`**: what a caller may state in `X-Aurora-Context` (`box=7`). Each has a `pattern` (the same
+  closed grammar as a variable's) and a one-line `description` of at most 120 characters, which the
+  refusal of a request without it repeats. Every hint is used by a `get` (`lookup_hint_unused`,
+  `lookup_hint_invalid`).
+- **`find`**: at most one lookup of an entry (`lookup_find_invalid`). `each` ends in `*`; `by` and
+  `require_true` (at most 4) are pointers inside an element; `wanted` is one value of the request or,
+  as a `body` source with one `json` step ending in `/*`, every element of one list; `pages` names two
+  query parameters the `get` does not set, and a size of 1 to 100. A `take` of a `find` lookup goes
+  through the same steps as `each` up to its last `*`, and has at least one.
+- **Rows.** The fields of a `find` lookup stand together where the first is declared and repeat for each
+  value looked for, labelled `<label> (<value>)`; a card with lookups has at most 30 rows, such a field
+  counting four. Fixtures assert them by those labels.
+- **`quoted`** values stand between quotes with line breaks, tabs, quotes and backslashes escaped, each
+  space of a run written `·`, invisible characters written `\u{…}` with `HAS HIDDEN CHARACTERS.` in
+  front; a text that does not fit says first `CUT, read all of it in the app (<n> lines, <m>
+  characters).`. An empty one is `"" (empty)`. Other values keep the ordinary card rules.
+- **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
+  pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
+  refuses a snapshot with `hints`, `find`, `quoted` or `large_answer` (unknown field).
+- **Operations files** (`24 §3.5`) may declare the header parameter `X-Aurora-Context` on an operation
+  whose `tool` has an approval with hints, and no other `x-aurora-*` header.
+- **Fixtures**: the case's `request.headers` carry the context header; a `find` lookup's mock is
+  `{ body: … }` (page 1, later pages empty) or `{ pages: [ { body: … }, … ] }`; a case whose
+  `lookup_required` card cannot be verified is refused (`expect.refused: card_lookup_unverified`,
+  `expect.lookups` still checked).
+
 #### `agent` (what the agent is told / gets in its environment)
 ```yaml
 agent:

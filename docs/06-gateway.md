@@ -661,7 +661,9 @@ minted.
 
 1. **Header hygiene.** Strip and remember Aurora request headers:
    `x-aurora-connection-id`, `x-aurora-batch-id`, `x-aurora-batch-label`,
-   `x-aurora-batch-total` (each ≤ `BATCH_HEADER_MAX`; invalid → ignored).
+   `x-aurora-batch-total` (each ≤ `BATCH_HEADER_MAX`; invalid → ignored), and
+   (P6-CARD-3) `x-aurora-context` (`§Context hints and lists`: only when given once and
+   reading one way). **Every** `x-aurora-*` header is removed, also spelled with `_`.
    Drop hop-by-hop headers and `Proxy-*`.
 2. **Destination guard.** IP-literal hosts are judged immediately; names are
    resolved through the guarded resolver at dial time. Refuse (403
@@ -1057,6 +1059,44 @@ as before.
 **Never parked, never granted.** A tool whose card has lookups is held live: parking and a consumed grant
 store no card, so nothing would be left to compare at release; the repeat of a parked request would pass
 unseen. (A package that adds lookups to a tool that earlier parked loses parking for it.)
+
+#### Context hints and lists (phase 6, P6-CARD-3, D-546, D-547, C-1247, SEC-189)
+
+Some requests name a thing no read can fetch by itself (a code suggestion known only by a number the
+app has no read for). Two additions, both declared by the package (`09 §3.4 approvals`):
+
+**The context header.** `X-Aurora-Context: project=123; merge_request=45`. It is read at step 1 and, like
+every `x-aurora-*` header, **removed there, before anything else sees the request**: in any case, every
+value of a repeated one, and also spelled with `_` (a receiver that reads `_` as `-` would fold the two).
+It is read only when the header is given **exactly once** under its own spelling and reads one way:
+at most 512 bytes; `name=value` pairs separated by `;` (blanks and one trailing `;` allowed); at most
+4 pairs; a name is a lookup name, case included, given once; a value is 1 to 128 letters, digits, `_`
+or `-`. Anything else, a comma-joined list included, is no hint at all. A value reaches nothing but the
+`{hint.<name>}` placeholder of the matched tool's lookups, and only when it matches that hint's declared
+pattern; it is never shown on a card, never forwarded and never trusted: it says where to look.
+
+**A list lookup (`find`).** The gateway reads the `get` page by page (`<size_param>=<size>&<param>=<n>`,
+from 1), every page as one read of its own (the connection's rate window, one request-log row, the same
+credential path and checks as above), until every value the request names is found, a page is empty, or
+`CARD_LOOKUP_PAGES_MAX` (10). The card then has the lookup's rows once for **each value the request
+names**, in the request's order, found or not. A value is `not verified` as "it was not found there"
+(the list ended), "the app says it is no longer open" (a `require_true` is not `true`), "the list was too
+long to search" (the cap), "the answer did not contain the value", or, when two different elements answer
+to it, "could not be read"; a page that fails (status, size, not a list, two readings, time) makes the
+whole lookup not verified. The values looked for come from the held request with the card's own doubt
+rules: between 1 and 4, each matching the declared pattern, or nothing is read. A page is read up to
+2 MiB, each within 3 s, all pages within 10 s, and a card with a list stops at 11 s.
+
+**Refusal.** With `lookup_required`, the 403 `card_lookup_unverified` of an entry with hints says what to
+send, in the package's words. It tells a missing or unusable hint (nothing was read) apart from
+"could not be confirmed there"; **what the app answered is not said** (the request log has it), so the
+refusal is no way to question the app.
+
+**Release** compares every looked-up value **as the app gave it**, not as the card cut it: a change
+past the cut asks again.
+
+**Where no one is asked** (a policy that allows the request) there is no card and so no lookup: the hint
+is stripped and the request goes on as the person's settings say.
 
 **Compatibility.** `lookups`, `lookup_required` and `source: lookup` are additive in contract 1, absent
 = unchanged snapshot hash. An older gateway refuses a snapshot that names them (`deny_unknown_fields`, as

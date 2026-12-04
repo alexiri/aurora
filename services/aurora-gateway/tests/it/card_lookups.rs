@@ -35,16 +35,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-const TOKEN: &str = "aug_good";
+pub(crate) const TOKEN: &str = "aug_good";
 
 #[derive(Clone, Copy)]
-struct World {
-    org: Uuid,
-    ws: Uuid,
-    agent: Uuid,
+pub(crate) struct World {
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
+    pub(crate) agent: Uuid,
 }
 
-struct Static(World);
+pub(crate) struct Static(pub(crate) World);
 
 #[async_trait]
 impl CredentialResolver for Static {
@@ -62,9 +62,9 @@ impl CredentialResolver for Static {
     }
 }
 
-struct Src {
-    ws: Mutex<ScopePolicyRows>,
-    conns: Vec<AppConnectionRow>,
+pub(crate) struct Src {
+    pub(crate) ws: Mutex<ScopePolicyRows>,
+    pub(crate) conns: Vec<AppConnectionRow>,
 }
 
 #[async_trait]
@@ -239,7 +239,7 @@ impl Env {
     }
 }
 
-fn derived(name: &str, conn: Uuid, tool: &str, ask: bool) -> (Uuid, Value) {
+pub(crate) fn derived(name: &str, conn: Uuid, tool: &str, ask: bool) -> (Uuid, Value) {
     let mut r = json!({"name": name, "enabled": true, "identities": [], "action": "allow",
                        "targets": [{"type": "connection", "id": conn, "tools": [tool]}]});
     if ask {
@@ -440,7 +440,7 @@ async fn send(env: &Env, method: &str, path: &str, extra: &str) -> Reply {
 }
 
 /// The id of a pending approval of `ws`, polled with a deadline; `not` is skipped.
-async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
+pub(crate) async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
     for _ in 0..300 {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM approvals WHERE workspace_id=$1 AND status='pending'",
@@ -457,7 +457,7 @@ async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
     panic!("no pending approval");
 }
 
-async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
+pub(crate) async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
     sqlx::query(
         "UPDATE approvals SET status='approved', decided_at=now() WHERE id=$1 AND status='pending'",
     )
@@ -472,7 +472,7 @@ async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
         .unwrap();
 }
 
-async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
+pub(crate) async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
     let v: Value = sqlx::query_scalar("SELECT summary FROM approvals WHERE id=$1")
         .bind(id)
         .fetch_one(pool)
@@ -491,7 +491,7 @@ async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
         .collect()
 }
 
-fn get<'a>(c: &'a [(String, String)], l: &str) -> Option<&'a str> {
+pub(crate) fn get<'a>(c: &'a [(String, String)], l: &str) -> Option<&'a str> {
     c.iter().find(|(k, _)| k == l).map(|(_, v)| v.as_str())
 }
 
