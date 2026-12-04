@@ -142,7 +142,8 @@
       "tags": ["bookings"],
       "params": [
         { "name": "start_date", "in": "query", "required": true, "type": "string", "description": "YYYY-MM-DD" },
-        { "name": "end_date", "in": "query", "required": true, "type": "string", "description": "YYYY-MM-DD; about 2 MB per month, use one day" }
+        { "name": "end_date", "in": "query", "required": true, "type": "string", "description": "YYYY-MM-DD; about 2 MB per month, use one day" },
+        { "name": "my_bookings", "in": "query", "type": "boolean", "description": "true: only bookings made by or for the connected person" }
       ],
       "tool": "get_booking_calendar"
     },

@@ -82,8 +82,10 @@ Indico (or Indico discards an old one), requests fail with an upstream 401 until
 | Read events and timetables | `read:legacy_api` |
 
 Finding a free room needs `read:everything`: Indico's official API cannot search by capacity, building
-or free time. Booking through `write:legacy_api` needs your Indico **login** (the agent asks for it; it
-is not your email address) and cannot book a room that needs confirmation.
+or free time. Booking through `write:legacy_api` needs your Indico **login** (it is not your email
+address, and no answer the connection can read contains it, so the agent asks for it unless it
+already knows it) and cannot book a room that needs confirmation. With `full:everything` the agent
+can book for you without it.
 
 ### Which tools need which scope, and what you will see
 
@@ -126,6 +128,13 @@ no narrower write scope for its extended endpoints, so `full:everything` stays a
 > not one of the tools listed below is blocked, whatever the grant or rules say. Agents get
 > Indico through a **custom** grant (reads allowed, changes asked). Do not connect with an
 > administrator account for agent use.
+
+## What changed in 1.7.1
+
+The room booking skills now say how to book when your Indico login is not known (with
+`full:everything` the agent books for you without it, otherwise it asks), and how to check that a
+booking was made: your next five bookings, or one day of the calendar limited to your own bookings.
+The booking calendar operation accepts `my_bookings` for that. No tool, scope or approval changes.
 
 ## What changed in 1.7.0
 

@@ -1,0 +1,8 @@
+[
+  {"start_dt": "2026-11-27T09:00:00", "end_dt": "2026-11-27T10:00:00", "is_valid": true, "rejection_reason": null, "state": "valid", "link_id": null,
+   "reservation": {"id": 5001, "booking_reason": "Earlier slot", "booked_for_name": "Pat Example", "room_id": 137, "is_accepted": true, "start_dt": "2026-11-27T09:00:00", "end_dt": "2026-11-27T10:00:00", "is_repeating": false, "repeat_frequency": "NEVER", "repeat_interval": 0, "recurrence_weekdays": null}},
+  {"start_dt": "2026-11-27T10:00:00", "end_dt": "2026-11-27T11:00:00", "is_valid": true, "rejection_reason": null, "state": "valid", "link_id": null,
+   "reservation": {"id": 5002, "booking_reason": "Team meeting", "booked_for_name": "Pat Example", "room_id": 137, "is_accepted": true, "start_dt": "2026-11-27T10:00:00", "end_dt": "2026-11-27T11:00:00", "is_repeating": false, "repeat_frequency": "NEVER", "repeat_interval": 0, "recurrence_weekdays": null}},
+  {"start_dt": "2026-11-27T10:00:00", "end_dt": "2026-11-27T11:00:00", "is_valid": true, "rejection_reason": null, "state": "valid", "link_id": null,
+   "reservation": {"id": 5003, "booking_reason": "Another room", "booked_for_name": null, "room_id": 12, "is_accepted": false, "start_dt": "2026-11-27T10:00:00", "end_dt": "2026-11-27T11:00:00", "is_repeating": false, "repeat_frequency": "NEVER", "repeat_interval": 0, "recurrence_weekdays": null}}
+]
