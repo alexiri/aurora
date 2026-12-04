@@ -269,7 +269,8 @@
       "summary": "Apply one code suggestion: commits its change to the source branch of the merge request, as you (a write; only when asked; see the gitlab-suggestions skill)",
       "tags": ["merge_requests"],
       "params": [
-        { "name": "id", "in": "path", "required": true, "type": "integer", "description": "The suggestion's number (suggestion_id in where you were pinged, or id in a note's suggestions)" }
+        { "name": "id", "in": "path", "required": true, "type": "integer", "description": "The suggestion's number (suggestion_id in where you were pinged, or id in a note's suggestions)" },
+        { "name": "X-Aurora-Context", "in": "header", "required": true, "type": "string", "description": "The merge request it is in: project=<numeric project id>; merge_request=<its iid>" }
       ],
       "body": {
         "content_type": "application/json",
@@ -285,7 +286,9 @@
       "path": "/api/v4/suggestions/batch_apply",
       "summary": "Apply up to four code suggestions of one merge request in one commit to its source branch, as you (a write; only when asked; see the gitlab-suggestions skill)",
       "tags": ["merge_requests"],
-      "params": [],
+      "params": [
+        { "name": "X-Aurora-Context", "in": "header", "required": true, "type": "string", "description": "The merge request they are in: project=<numeric project id>; merge_request=<its iid>" }
+      ],
       "body": {
         "content_type": "application/json",
         "fields": [

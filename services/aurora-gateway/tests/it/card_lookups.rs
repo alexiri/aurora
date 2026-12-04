@@ -35,16 +35,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-const TOKEN: &str = "aug_good";
+pub(crate) const TOKEN: &str = "aug_good";
 
 #[derive(Clone, Copy)]
-struct World {
-    org: Uuid,
-    ws: Uuid,
-    agent: Uuid,
+pub(crate) struct World {
+    pub(crate) org: Uuid,
+    pub(crate) ws: Uuid,
+    pub(crate) agent: Uuid,
 }
 
-struct Static(World);
+pub(crate) struct Static(pub(crate) World);
 
 #[async_trait]
 impl CredentialResolver for Static {
@@ -62,9 +62,9 @@ impl CredentialResolver for Static {
     }
 }
 
-struct Src {
-    ws: Mutex<ScopePolicyRows>,
-    conns: Vec<AppConnectionRow>,
+pub(crate) struct Src {
+    pub(crate) ws: Mutex<ScopePolicyRows>,
+    pub(crate) conns: Vec<AppConnectionRow>,
 }
 
 #[async_trait]
@@ -108,6 +108,26 @@ struct Script {
     delay: Duration,
     location: Option<String>,
     content_encoding: Option<String>,
+    /// (P6-CARD-3) The answer to `page=N`; a page past the last is an empty list. Empty: every
+    /// request gets `body`.
+    pages: Vec<String>,
+}
+
+impl Script {
+    fn body_for(&self, uri: &http::Uri) -> String {
+        if self.pages.is_empty() {
+            return self.body.clone();
+        }
+        let n: usize = uri
+            .query()
+            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("page=")))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        self.pages
+            .get(n - 1)
+            .cloned()
+            .unwrap_or_else(|| "[]".to_owned())
+    }
 }
 
 fn booking(room: &str) -> Script {
@@ -117,6 +137,7 @@ fn booking(room: &str) -> Script {
         delay: Duration::ZERO,
         location: None,
         content_encoding: None,
+        pages: Vec::new(),
     }
 }
 
@@ -218,7 +239,7 @@ impl Env {
     }
 }
 
-fn derived(name: &str, conn: Uuid, tool: &str, ask: bool) -> (Uuid, Value) {
+pub(crate) fn derived(name: &str, conn: Uuid, tool: &str, ask: bool) -> (Uuid, Value) {
     let mut r = json!({"name": name, "enabled": true, "identities": [], "action": "allow",
                        "targets": [{"type": "connection", "id": conn, "tools": [tool]}]});
     if ask {
@@ -309,7 +330,8 @@ async fn start_with(pool: sqlx::PgPool, snap: Value, grant_cancel: bool) -> Env 
                             }
                             let sc = script.lock().unwrap().clone();
                             tokio::time::sleep(sc.delay).await;
-                            let mut r = Response::new(Full::new(Bytes::from(sc.body.clone())));
+                            let mut r =
+                                Response::new(Full::new(Bytes::from(sc.body_for(&parts.uri))));
                             *r.status_mut() = http::StatusCode::from_u16(sc.status).unwrap();
                             if let Some(loc) = &sc.location {
                                 r.headers_mut().insert("location", loc.parse().unwrap());
@@ -418,7 +440,7 @@ async fn send(env: &Env, method: &str, path: &str, extra: &str) -> Reply {
 }
 
 /// The id of a pending approval of `ws`, polled with a deadline; `not` is skipped.
-async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
+pub(crate) async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
     for _ in 0..300 {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM approvals WHERE workspace_id=$1 AND status='pending'",
@@ -435,7 +457,7 @@ async fn pending(pool: &sqlx::PgPool, ws: Uuid, not: &[Uuid]) -> Uuid {
     panic!("no pending approval");
 }
 
-async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
+pub(crate) async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
     sqlx::query(
         "UPDATE approvals SET status='approved', decided_at=now() WHERE id=$1 AND status='pending'",
     )
@@ -450,7 +472,7 @@ async fn approve(pool: &sqlx::PgPool, id: Uuid, ws: Uuid) {
         .unwrap();
 }
 
-async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
+pub(crate) async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
     let v: Value = sqlx::query_scalar("SELECT summary FROM approvals WHERE id=$1")
         .bind(id)
         .fetch_one(pool)
@@ -469,7 +491,7 @@ async fn card(pool: &sqlx::PgPool, id: Uuid) -> Vec<(String, String)> {
         .collect()
 }
 
-fn get<'a>(c: &'a [(String, String)], l: &str) -> Option<&'a str> {
+pub(crate) fn get<'a>(c: &'a [(String, String)], l: &str) -> Option<&'a str> {
     c.iter().find(|(k, _)| k == l).map(|(_, v)| v.as_str())
 }
 
@@ -802,6 +824,249 @@ async fn the_read_is_logged_as_a_gateway_made_read_not_an_agent_request() {
         rows.iter()
             .any(|r| r.method == "POST" && r.tool_id.as_deref() == Some("cancel_booking"))
     );
+}
+
+// ---- Context hints and `find` over a paged list (P6-CARD-3) ----
+
+/// Cancelling booking 42 is shown by finding item 42 in the list the caller names in its
+/// context header, two items to a page; the card is required.
+fn find_snapshot() -> Value {
+    let mut s = snapshot(false);
+    s["apps"][0]["approvals"]["cancel_booking"] = json!({
+        "title": "Cancel a booking",
+        "hints": {"list": {"pattern": "^[0-9]{1,12}$", "description": "the number of the list it is in"}},
+        "lookups": {"item": {
+            "get": "/rooms/api/bookings/{hint.list}",
+            "find": {
+                "each": "/*", "by": "/id",
+                "wanted": {"source": "path", "segment": 4, "pattern": "^[0-9]{1,12}$"},
+                "require_true": ["/open"],
+                "pages": {"param": "page", "size_param": "per_page", "size": 2}
+            },
+            "take": {"note": "/*/note"},
+            "quoted": ["note"]
+        }},
+        "lookup_required": true,
+        "fields": [
+            {"label": "Booking", "source": "path", "segment": 4},
+            {"label": "Note", "source": "lookup", "lookup": "item", "take": "note"}
+        ]
+    });
+    s
+}
+
+fn listed(pages: &[Value]) -> Script {
+    Script {
+        pages: pages.iter().map(Value::to_string).collect(),
+        ..booking("x")
+    }
+}
+
+fn two_pages(note: &str) -> Script {
+    listed(&[
+        json!([{"id": 1, "open": true, "note": "a"}, {"id": 2, "open": true, "note": "b"}]),
+        json!([{"id": 42, "open": true, "note": note}]),
+    ])
+}
+
+const WHERE: &str = "X-Aurora-Context: list=7\r\n";
+
+async fn approvals(env: &Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM approvals WHERE workspace_id=$1")
+        .bind(env.w.ws)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+async fn read_errors(env: &Env) -> Vec<Option<String>> {
+    env.log.flush().await;
+    env.rows
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.tool_id.as_deref() == Some("lookup:item"))
+        .map(|r| r.error_code.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_hint_finds_the_element_on_a_later_page_and_no_spelling_of_it_is_forwarded() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), find_snapshot(), true).await);
+    env.answer(two_pages("move  it\n"));
+    let (id, c, t) = hold_at(
+        &env,
+        CANCEL,
+        "x-AURORA-context: list=7\r\nx_aurora_context: list=9\r\nX-Aurora_Context: list=9\r\n",
+    )
+    .await;
+    assert_eq!(
+        get(&c, "Note (42)"),
+        Some("(· = space) \"move··it\\n\""),
+        "{c:?}"
+    );
+    assert_eq!(get(&c, "Booking"), Some("42"));
+    let paths: Vec<String> = env.lookups().iter().map(|s| s.path.clone()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/rooms/api/bookings/7?per_page=2&page=1",
+            "/rooms/api/bookings/7?per_page=2&page=2"
+        ]
+    );
+    approve(&env.pool, id, env.w.ws).await;
+    let r = t.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(env.lookups().len(), 4, "both pages again at release");
+    assert_eq!(env.executed().len(), 1);
+    assert_eq!(approvals(&env).await, 1);
+    for s in env.seen.lock().unwrap().iter() {
+        assert!(
+            !s.headers
+                .iter()
+                .any(|(k, _)| k.replace('_', "-").starts_with("x-aurora")),
+            "an Aurora header reached the app: {:?}",
+            s.headers
+        );
+    }
+    // Every page is a logged read with the credential.
+    assert_eq!(read_errors(&env).await, [None, None, None, None]);
+    assert!(
+        env.rows
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.tool_id.as_deref() == Some("lookup:item"))
+            .all(|r| r.injected == 1 && r.path == "/rooms/api/bookings/7")
+    );
+}
+
+#[tokio::test]
+async fn without_a_usable_hint_the_request_is_refused_and_nothing_is_read() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), find_snapshot(), true).await);
+    env.answer(two_pages("n"));
+    for extra in [
+        "",
+        "X-Aurora-Context: list=7\r\nX-Aurora-Context: list=7\r\n",
+        "X-Aurora-Context: list=7\r\nx-aurora-context: list=8\r\n",
+        "x_aurora_context: list=7\r\n",
+        "X-Aurora-Context: other=7\r\n",
+        "X-Aurora-Context: list=7/../8\r\n",
+        "X-Aurora-Context: list=7%2F8\r\n",
+        "X-Aurora-Context: list=abc\r\n",
+        "X-Aurora-Context: list=7, list=8\r\n",
+    ] {
+        let r = send(&env, "POST", CANCEL, extra).await;
+        assert_eq!(r.status, 403, "{extra:?}: {}", r.body);
+        assert!(r.body.contains("card_lookup_unverified"), "{}", r.body);
+        assert!(
+            r.body.contains("X-Aurora-Context: list=<list>")
+                && r.body.contains("the number of the list it is in")
+                && r.body.contains("it does not say"),
+            "{}",
+            r.body
+        );
+    }
+    assert!(env.lookups().is_empty(), "{:?}", env.lookups());
+    assert!(env.executed().is_empty());
+    assert_eq!(approvals(&env).await, 0);
+}
+
+#[tokio::test]
+async fn what_the_list_named_does_not_show_open_is_refused() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), find_snapshot(), true).await);
+    let endless: Vec<Value> = (0..12).map(|i| json!([{"id": 1000 + i}])).collect();
+    // (the list, the reads it takes, what the request log says of the last)
+    let cases = [
+        (
+            listed(&[json!([{"id": 41, "open": true, "note": "suggestion 42"}])]),
+            2,
+            "lookup_not_found",
+        ),
+        (
+            listed(&[json!([{"id": 42, "open": false, "note": "n"}])]),
+            1,
+            "lookup_not_open",
+        ),
+        (
+            listed(&[json!([{"id": 42, "open": true}])]),
+            1,
+            "lookup_value_missing",
+        ),
+        (
+            listed(&[json!([
+                {"id": 42, "open": true, "note": "one"},
+                {"id": 42, "open": true, "note": "two"}
+            ])]),
+            1,
+            "lookup_unreadable",
+        ),
+        (listed(&endless), 10, "lookup_list_too_long"),
+        (
+            listed(&[json!({"id": 42, "open": true, "note": "n"})]),
+            1,
+            "lookup_unreadable",
+        ),
+        (
+            Script {
+                status: 404,
+                ..two_pages("n")
+            },
+            1,
+            "lookup_error_status",
+        ),
+    ];
+    let mut seen_reads = 0;
+    for (script, reads, code) in cases {
+        env.answer(script);
+        let r = send(&env, "POST", CANCEL, WHERE).await;
+        assert_eq!(r.status, 403, "{code}: {}", r.body);
+        assert!(r.body.contains("could not be confirmed"), "{}", r.body);
+        // The refusal does not say what the app answered.
+        assert!(!r.body.contains("suggestion 42"), "{}", r.body);
+        assert_eq!(env.lookups().len() - seen_reads, reads, "{code}");
+        seen_reads += reads;
+        let errors = read_errors(&env).await;
+        assert_eq!(errors.last().unwrap().as_deref(), Some(code), "{errors:?}");
+    }
+    assert!(env.executed().is_empty());
+    assert_eq!(approvals(&env).await, 0);
+}
+
+#[tokio::test]
+async fn a_change_beyond_what_the_card_shows_asks_again_and_a_vanished_element_refuses() {
+    let db = TestDb::new().await;
+    let env = Arc::new(start_with(db.pool().clone(), find_snapshot(), true).await);
+    let long = "x".repeat(400);
+    env.answer(two_pages(&format!("{long}a")));
+    let (first, c, t) = hold_at(&env, CANCEL, WHERE).await;
+    let shown = get(&c, "Note (42)").unwrap().to_owned();
+    assert!(
+        shown.starts_with("CUT, read all of it in the app (1 lines, 401 characters). \""),
+        "{shown}"
+    );
+    assert!(shown.chars().count() <= 200);
+    // Only the part the card cut off differs.
+    env.answer(two_pages(&format!("{long}b")));
+    approve(&env.pool, first, env.w.ws).await;
+    let second = pending(&env.pool, env.w.ws, &[first]).await;
+    assert_eq!(
+        get(&card(&env.pool, second).await, "Note (42)"),
+        Some(&*shown)
+    );
+    assert!(env.executed().is_empty());
+    // Gone at the next release: refused.
+    env.answer(listed(&[]));
+    approve(&env.pool, second, env.w.ws).await;
+    let r = t.await.unwrap();
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("card_lookup_unverified"), "{}", r.body);
+    assert!(env.executed().is_empty());
 }
 
 // ---- Security review (SEC-188) ----

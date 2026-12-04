@@ -243,6 +243,36 @@ fn a_card_with_lookups_keeps_room_for_its_warnings() {
     assert!(got.contains("summary_too_many_fields"), "{got:?}");
 }
 
+/// (P6-CARD-3 review) A card may put five warning rows first (address, form, body, not
+/// verified, quoted text not shown whole): 28 rows fit beside them, 29 do not.
+#[test]
+fn a_card_with_lookups_keeps_room_for_all_five_warnings() {
+    let with = |n: usize| {
+        let mut fields = String::from("        fields:\n");
+        fields
+            .push_str("          - { label: Room, source: lookup, lookup: booking, take: room }\n");
+        fields.push_str(
+            "          - { label: Starts, source: lookup, lookup: booking, take: start }\n",
+        );
+        for i in 0..n - 2 {
+            fields.push_str(&format!(
+                "          - {{ label: F{i}, source: path, segment: 4 }}\n"
+            ));
+        }
+        codes(&manifest(&format!("{LOOKUPS}\n{fields}")))
+    };
+    assert!(
+        !with(28).contains("summary_too_many_fields"),
+        "{:?}",
+        with(28)
+    );
+    assert!(
+        with(29).contains("summary_too_many_fields"),
+        "{:?}",
+        with(29)
+    );
+}
+
 #[test]
 fn lookup_required_needs_a_lookup() {
     let y = manifest(

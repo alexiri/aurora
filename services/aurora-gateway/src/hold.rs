@@ -44,6 +44,8 @@ pub struct SummaryRequest<'a> {
     pub raw_path: &'a str,
     /// (P6-CARD-1) What the reads behind the card gave, by lookup name (see `decide`).
     pub lookups: &'a aurora_summary::template::LookupResults,
+    /// (P6-CARD-3) The values of the request's context header (`hygiene`), for lookups only.
+    pub hints: &'a aurora_summary::template::Hints,
 }
 
 /// (P6-CARD-1) The reads the tool's card asks for, planned from the request: nothing is sent
@@ -87,6 +89,7 @@ pub fn plan_card_lookups(
             injected_headers: &injected,
             raw_path: r.raw_path,
             lookups: r.lookups,
+            hints: r.hints,
         },
     )
 }
@@ -332,6 +335,7 @@ pub fn build_summary(
                 injected_headers: &injected,
                 raw_path: r.raw_path,
                 lookups: r.lookups,
+                hints: r.hints,
             },
         );
     }

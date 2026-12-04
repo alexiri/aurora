@@ -5,6 +5,7 @@ mod apps;
 mod ask_tool_hold;
 mod byo;
 mod card_fixtures;
+mod card_gitlab_live;
 mod card_lookups;
 mod check_snapshot;
 mod common;

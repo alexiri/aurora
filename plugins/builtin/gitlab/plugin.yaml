@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.7.1
+  version: 1.8.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -149,10 +149,12 @@ apps:
           - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
           - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
           # Applying commits text someone else wrote, held by GitLab under a number the request
-          # names, and the card cannot show that text. These two follow the person's own ask
-          # settings like every other write tool (owner's decision: an Act level goes through
-          # without anyone seeing the file, lines or text), but they take no query string and
-          # send only the JSON body their card reads (at most four numbers at a time).
+          # names. These two follow the person's own ask settings like every other write tool
+          # (owner's decision: an Act level goes through without anyone seeing the file, lines
+          # or text). When an apply is asked about, its card shows them, read from the merge
+          # request the context header names, or the apply is refused (`approvals` below). They
+          # take no query string and send only the JSON body their card reads (at most four
+          # numbers at a time).
           - id: apply_suggestion
             description: "Applies one code suggestion: commits it to the source branch of its merge request."
             name: Apply a code suggestion
@@ -307,22 +309,93 @@ apps:
           - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
       # Applying commits the change GitLab holds for the suggestion to the source branch of its
       # merge request, as this account. The request names only the suggestion's number (global
-      # to the server) and the commit message, so the card cannot show which merge request,
-      # file, lines or text will be committed: its title says so, and the person checks them in
-      # the merge request (the agent's message says them, but it is not the card). The tools
+      # to the server) and the commit message, and GitLab has no read of a suggestion by its
+      # number. So the caller says which merge request (the context header: a question, never a
+      # fact), and the card shows only what a read of that merge request's discussions finds
+      # under the very number the request sends: ids are the server's, so a found number is the
+      # suggestion GitLab will apply, and an edited comment gets a new number. A number that is
+      # not found there, or is no longer open, refuses the request (`lookup_required`). The tools
       # refuse a query string and any body but this JSON (`body_check`), so the card reads all
       # that is sent.
       apply_suggestion:
-        title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
+        title: "commit a suggestion to a merge request's branch"
+        hints:
+          project: { pattern: "^[0-9]{1,12}$", description: "the numeric id of the project the merge request is in" }
+          merge_request: { pattern: "^[0-9]{1,12}$", description: "the merge request's number in that project (its iid)" }
+        lookups:
+          merge_request:
+            get: "/api/v4/projects/{hint.project}/merge_requests/{hint.merge_request}"
+            large_answer: true
+            take: { reference: /references/full, title: /title, branch: /source_branch, branch_project: /source_project_id }
+            quoted: [title, branch]
+          suggestion:
+            get: "/api/v4/projects/{hint.project}/merge_requests/{hint.merge_request}/discussions"
+            find:
+              each: "/*/notes/*/suggestions/*"
+              by: /id
+              wanted: { source: path, segment: 4, pattern: "^[0-9]{1,12}$" }
+              require_true: [/appliable]
+              pages: { param: page, size_param: per_page, size: 100 }
+            take:
+              file: "/*/notes/*/position/new_path"
+              first_line: "/*/notes/*/suggestions/*/from_line"
+              last_line: "/*/notes/*/suggestions/*/to_line"
+              open: "/*/notes/*/suggestions/*/appliable"
+              text: "/*/notes/*/suggestions/*/to_content"
+            quoted: [file, text]
+        lookup_required: true
         fields:
           - { label: Suggestion number, source: path, segment: 4 }
+          - { label: Merge request, source: lookup, lookup: merge_request, take: reference }
+          - { label: Title, source: lookup, lookup: merge_request, take: title }
+          - { label: Committed to branch, source: lookup, lookup: merge_request, take: branch }
+          - { label: Project number of that branch, source: lookup, lookup: merge_request, take: branch_project }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: File, source: lookup, lookup: suggestion, take: file }
+          - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
+          - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
+          - { label: Proposed text, source: lookup, lookup: suggestion, take: text }
+          - { label: Open to apply, source: lookup, lookup: suggestion, take: open }
       apply_suggestions:
-        title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
+        title: "commit suggestions to a merge request's branch"
+        hints:
+          project: { pattern: "^[0-9]{1,12}$", description: "the numeric id of the project the merge request is in" }
+          merge_request: { pattern: "^[0-9]{1,12}$", description: "the merge request's number in that project (its iid)" }
+        lookups:
+          merge_request:
+            get: "/api/v4/projects/{hint.project}/merge_requests/{hint.merge_request}"
+            large_answer: true
+            take: { reference: /references/full, title: /title, branch: /source_branch, branch_project: /source_project_id }
+            quoted: [title, branch]
+          suggestion:
+            get: "/api/v4/projects/{hint.project}/merge_requests/{hint.merge_request}/discussions"
+            find:
+              each: "/*/notes/*/suggestions/*"
+              by: /id
+              wanted: { source: body, steps: [ { json: "/ids/*" } ], pattern: "^[0-9]{1,12}$" }
+              require_true: [/appliable]
+              pages: { param: page, size_param: per_page, size: 100 }
+            take:
+              file: "/*/notes/*/position/new_path"
+              first_line: "/*/notes/*/suggestions/*/from_line"
+              last_line: "/*/notes/*/suggestions/*/to_line"
+              open: "/*/notes/*/suggestions/*/appliable"
+              text: "/*/notes/*/suggestions/*/to_content"
+            quoted: [file, text]
+        lookup_required: true
         fields:
           - { label: Number of suggestions, source: body, steps: [ { json_count: /ids } ] }
           - { label: Suggestion numbers, source: body, steps: [ { json: /ids/* } ] }
+          - { label: Merge request, source: lookup, lookup: merge_request, take: reference }
+          - { label: Title, source: lookup, lookup: merge_request, take: title }
+          - { label: Committed to branch, source: lookup, lookup: merge_request, take: branch }
+          - { label: Project number of that branch, source: lookup, lookup: merge_request, take: branch_project }
           - { label: Commit message, source: body, steps: [ { json: /commit_message } ] }
+          - { label: File, source: lookup, lookup: suggestion, take: file }
+          - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
+          - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
+          - { label: Proposed text, source: lookup, lookup: suggestion, take: text }
+          - { label: Open to apply, source: lookup, lookup: suggestion, take: open }
       create_commit_comment:
         title: comment on a commit
         fields:

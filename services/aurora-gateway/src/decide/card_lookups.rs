@@ -17,10 +17,12 @@
 
 use super::*;
 use aurora_core::limits::{
-    CARD_LOOKUP_PER_DAY, CARD_LOOKUP_PER_MINUTE, CARD_LOOKUP_TOTAL_MS, CARD_LOOKUP_WALL_MS,
+    CARD_FIND_TOTAL_MS, CARD_FIND_WALL_MS, CARD_LOOKUP_PAGES_MAX, CARD_LOOKUP_PER_DAY,
+    CARD_LOOKUP_PER_MINUTE, CARD_LOOKUP_TOTAL_MS, CARD_LOOKUP_WALL_MS,
 };
+use aurora_registry::manifest::lookup::page_target;
 use aurora_registry::manifest::{Approval, Lookup};
-use aurora_summary::template::{LookupResult, LookupResults, NotVerified, PlannedLookup};
+use aurora_summary::template::{FindRead, LookupResult, LookupResults, NotVerified, PlannedLookup};
 use http::{HeaderValue, Method};
 
 /// What the reads of one card need to know about the held request.
@@ -118,6 +120,53 @@ fn slug(why: NotVerified) -> &'static str {
         NotVerified::Error => "lookup_error_status",
         NotVerified::Missing => "lookup_value_missing",
         NotVerified::TooLarge => "lookup_too_large",
+        NotVerified::NoContext => "lookup_no_context",
+        NotVerified::NotFound => "lookup_not_found",
+        NotVerified::NotOpen => "lookup_not_open",
+        NotVerified::TooMany => "lookup_list_too_long",
+    }
+}
+
+/// The sentence of a `lookup_required` refusal. For an entry with context hints it says what to
+/// send, in the package's own words. It tells apart only what the request itself shows (the
+/// hints stated or not): what the app answered stays in the request log, so a refusal is no
+/// way to ask the gateway about the app.
+pub(crate) fn refusal(a: &Approval, results: &LookupResults) -> String {
+    if a.hints.is_empty() {
+        return "This request needs the app to confirm what it points at, and the gateway could not get that confirmation right now, so the request was not sent and nobody was asked to approve it. Retry shortly; if it keeps failing, tell the user that the app could not be checked.".to_owned();
+    }
+    let header = a
+        .hints
+        .keys()
+        .map(|n| format!("{n}=<{n}>"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let where_ = a
+        .hints
+        .iter()
+        .map(|(n, h)| format!("{n} is {}", h.description.trim_end_matches('.')))
+        .collect::<Vec<_>>()
+        .join(", and ");
+    let unstated = results
+        .values()
+        .any(|r| matches!(r, LookupResult::NotVerified(NotVerified::NoContext)));
+    if unstated {
+        format!(
+            "This request was not sent: it does not say, in a form that can be used, where to find what it points at, so what it would do cannot be shown. Send it again with exactly one header `X-Aurora-Context: {header}`, where {where_}."
+        )
+    } else {
+        format!(
+            "This request was not sent: what it points at could not be confirmed where its header `X-Aurora-Context: {header}` says to look ({where_}). Check that the header names the right place and that everything the request names is listed there and still open, then send it again. If it is right and this keeps happening, tell the user that it could not be checked."
+        )
+    }
+}
+
+/// The reason a result is logged under when a read was answered but does not back the card.
+fn shortfall(r: &LookupResult) -> Option<NotVerified> {
+    match r {
+        LookupResult::Verified(_) => None,
+        LookupResult::NotVerified(w) => Some(*w),
+        LookupResult::Each(items) => items.iter().find_map(|i| i.result.as_ref().err().copied()),
     }
 }
 
@@ -130,14 +179,23 @@ impl PolicyHandler {
                 (Ok(_), None) => LookupResult::NotVerified(NotVerified::Unreadable),
                 (Ok(target), Some(decl)) => {
                     let started = Instant::now();
+                    let wall = if decl.find.is_some() {
+                        CARD_FIND_WALL_MS
+                    } else {
+                        CARD_LOOKUP_WALL_MS
+                    };
                     let r = tokio::time::timeout(
-                        Duration::from_millis(CARD_LOOKUP_WALL_MS),
-                        self.one_lookup(c, &p.name, decl, target),
+                        Duration::from_millis(wall),
+                        self.one_lookup(c, &p.name, decl, target, &p.wanted),
                     )
                     .await
                     // It may have been sent: the row says a credential may have gone out.
                     .unwrap_or(Err((NotVerified::TimedOut, true)));
-                    self.log_lookup(c, &p.name, target, started, &r);
+                    let logged = match &r {
+                        Ok(v) => shortfall(v).map_or(Ok(()), |why| Err((why, true))),
+                        Err(e) => Err(*e),
+                    };
+                    self.log_lookup(c, &p.name, target, started, logged);
                     match r {
                         Ok(v) => v,
                         Err((why, _)) => LookupResult::NotVerified(why),
@@ -146,8 +204,13 @@ impl PolicyHandler {
             };
             (p.name.clone(), r)
         });
+        let total = if c.approval.lookups.values().any(|l| l.find.is_some()) {
+            CARD_FIND_TOTAL_MS
+        } else {
+            CARD_LOOKUP_TOTAL_MS
+        };
         match tokio::time::timeout(
-            Duration::from_millis(CARD_LOOKUP_TOTAL_MS),
+            Duration::from_millis(total),
             futures::future::join_all(work),
         )
         .await
@@ -157,13 +220,15 @@ impl PolicyHandler {
         }
     }
 
-    /// One read. `Err` carries the reason and whether the request was sent (with the credential).
+    /// One lookup: one read, or for a `find` lookup the pages of its list. `Err` carries the
+    /// reason and whether a request was sent (with the credential).
     async fn one_lookup(
         &self,
         c: &CardLookups<'_>,
         name: &str,
         decl: &Lookup,
         target: &str,
+        wanted: &[String],
     ) -> Result<LookupResult, (NotVerified, bool)> {
         let fail = |why: NotVerified| (why, false);
         let Some(runner) = &self.card_runner else {
@@ -171,14 +236,27 @@ impl PolicyHandler {
         };
         let m = c.app;
         let conn0 = c.conn;
+        // (P6-CARD-3) A `find` lookup reads its list page by page; each page is this request
+        // with its own paging parameters.
+        let mut find = match &decl.find {
+            None => None,
+            Some(_) => {
+                Some(FindRead::new(decl, wanted).ok_or_else(|| fail(NotVerified::Unreadable))?)
+            }
+        };
+        let page_of = |n: u32| match &decl.find {
+            Some(f) => page_target(target, &f.pages, n),
+            None => target.to_owned(),
+        };
+        let first = page_of(1);
         // Only for the tool whose package declared it: the read must itself be a read tool of
         // this app that the connection's scopes cover (what an agent could read with it).
-        let (path_part, query) = match target.split_once('?') {
+        let (path_part, query) = match first.split_once('?') {
             Some((p, q)) => (p, Some(q)),
-            None => (target, None),
+            None => (first.as_str(), None),
         };
         // The path the upstream gets: the registration's base path, then the app path.
-        let mut new_path = format!("{}{path_part}", c.base_path());
+        let new_path = format!("{}{path_part}", c.base_path());
         // (review) Served by the very host entry and registration that serve the held request,
         // so the credential goes nowhere a request with this path would not take it.
         if !served_alike(
@@ -222,7 +300,6 @@ impl PolicyHandler {
         if !allowed || conn0.reauth_required {
             return Err(fail(NotVerified::Unreadable));
         }
-        let mut query = query.map(str::to_owned);
         let on_instance = c.serving.map(|i| i.id).filter(|_| m.instance);
         if mechanisms::route::instance_guard(
             conn0.instance_id,
@@ -283,84 +360,118 @@ impl PolicyHandler {
         let exec = Exec::new(m.app, pkg_ctx, conn, raw.expose(), cmap)
             .ok_or_else(|| fail(NotVerified::Unreadable))?;
         let vars = exec.vars();
-        // Nothing of the agent's request is forwarded.
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            http::header::ACCEPT,
-            HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            http::header::ACCEPT_ENCODING,
-            HeaderValue::from_static("identity"),
-        );
-        let mut up_host = c.host.to_owned();
-        match inject_and_route(m.entry, &vars, &mut headers, &mut new_path, &mut query) {
-            Ok(Some(h)) => up_host = h,
-            Ok(None) => {}
-            Err(()) => return Err(fail(NotVerified::Unreadable)),
-        }
-        if finalize_request(
-            m.entry,
-            &vars,
-            &Method::GET,
-            &up_host,
-            c.port,
-            c.scheme,
-            &new_path,
-            query.as_deref(),
-            &mut headers,
-        )
-        .is_err()
-        {
-            return Err(fail(NotVerified::Unreadable));
-        }
-        let app_host = mechanisms::route::self_hosted_allowance(
-            c.serving.filter(|_| m.instance),
-            conn.instance_id,
-            c.scheme,
-            &up_host,
-            c.port,
-        );
-        // (FIX-104) A credential placed in the address must not come back in the answer; and
-        // (review) since the answer is shown to approvers, not to the connection's own agent,
-        // no secret value in any form (raw, percent-encoded, base64, `user:secret`) may either,
-        // as for a person-pinned server's answers (D-275).
-        let mut needles = inject::url_needles(
-            exec.string_values().map(str::as_bytes),
-            &new_path,
-            query.as_deref(),
-        );
-        for n in inject::secret_needles(exec.secret_values(m.app), exec.credential("username")) {
-            if !needles.contains(&n) {
-                needles.push(n);
-            }
-        }
-        let prepared = PreparedRequest {
-            scheme: c.scheme,
-            host: up_host,
-            port: c.port,
-            method: Method::GET,
-            path: new_path,
-            query,
-            headers,
-            upgrade: None,
-            body: crate::empty_body(),
-            hook: None,
-            response_headers: HeaderMap::new(),
-            retry: None,
-            ldap: None,
-            link: None,
-            app_host,
+        let pages = if decl.find.is_some() {
+            CARD_LOOKUP_PAGES_MAX
+        } else {
+            1
         };
-        let _ = name;
-        let body = runner
-            .fetch(prepared, &needles)
+        let max = decl.response_max();
+        for n in 1..=pages {
+            let sent_before = n > 1;
+            // Every page is a read of its own with the credential: counted and logged as one.
+            if sent_before
+                && !self
+                    .rate
+                    .take_lookup(conn0.id, CARD_LOOKUP_PER_MINUTE, CARD_LOOKUP_PER_DAY)
+                    .await
+            {
+                return Err((NotVerified::Unreadable, false));
+            }
+            let started = Instant::now();
+            let target = page_of(n);
+            let mut new_path = new_path.clone();
+            let mut query = target.split_once('?').map(|(_, q)| q.to_owned());
+            // Nothing of the agent's request is forwarded.
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                http::header::ACCEPT,
+                HeaderValue::from_static("application/json"),
+            );
+            headers.insert(
+                http::header::ACCEPT_ENCODING,
+                HeaderValue::from_static("identity"),
+            );
+            let mut up_host = c.host.to_owned();
+            match inject_and_route(m.entry, &vars, &mut headers, &mut new_path, &mut query) {
+                Ok(Some(h)) => up_host = h,
+                Ok(None) => {}
+                Err(()) => return Err((NotVerified::Unreadable, false)),
+            }
+            if finalize_request(
+                m.entry,
+                &vars,
+                &Method::GET,
+                &up_host,
+                c.port,
+                c.scheme,
+                &new_path,
+                query.as_deref(),
+                &mut headers,
+            )
+            .is_err()
+            {
+                return Err((NotVerified::Unreadable, false));
+            }
+            let app_host = mechanisms::route::self_hosted_allowance(
+                c.serving.filter(|_| m.instance),
+                conn.instance_id,
+                c.scheme,
+                &up_host,
+                c.port,
+            );
+            // (FIX-104) A credential placed in the address must not come back in the answer;
+            // and (review) since the answer is shown to approvers, not to the connection's own
+            // agent, no secret value in any form (raw, percent-encoded, base64, `user:secret`)
+            // may either, as for a person-pinned server's answers (D-275).
+            let mut needles = inject::url_needles(
+                exec.string_values().map(str::as_bytes),
+                &new_path,
+                query.as_deref(),
+            );
+            for s in inject::secret_needles(exec.secret_values(m.app), exec.credential("username"))
+            {
+                if !needles.contains(&s) {
+                    needles.push(s);
+                }
+            }
+            let prepared = PreparedRequest {
+                scheme: c.scheme,
+                host: up_host,
+                port: c.port,
+                method: Method::GET,
+                path: new_path,
+                query,
+                headers,
+                upgrade: None,
+                body: crate::empty_body(),
+                hook: None,
+                response_headers: HeaderMap::new(),
+                retry: None,
+                ldap: None,
+                link: None,
+                app_host,
+            };
+            let body = tokio::time::timeout(
+                Duration::from_millis(CARD_LOOKUP_WALL_MS),
+                runner.fetch(prepared, &needles, max),
+            )
             .await
+            .unwrap_or(Err(NotVerified::TimedOut))
             .map_err(|why| (why, true))?;
-        match aurora_summary::template::read_takes(decl, &body) {
-            LookupResult::Verified(v) => Ok(LookupResult::Verified(v)),
-            LookupResult::NotVerified(why) => Err((why, true)),
+            let Some(read) = find.as_mut() else {
+                return match aurora_summary::template::read_takes(decl, &body) {
+                    LookupResult::NotVerified(why) => Err((why, true)),
+                    verified => Ok(verified),
+                };
+            };
+            if read.page(&body).map_err(|why| (why, true))? || n == pages {
+                break;
+            }
+            // The row of this page; the last page's is written with the lookup's result.
+            self.log_lookup(c, name, &target, started, Ok(()));
         }
+        find.map(FindRead::finish)
+            .ok_or((NotVerified::Unreadable, false))
     }
 
     /// The request-log row of one read: a gateway-made `GET` (lane `mitm`, tool `lookup:<name>`,
@@ -372,13 +483,13 @@ impl PolicyHandler {
         name: &str,
         target: &str,
         started: Instant,
-        r: &Result<LookupResult, (NotVerified, bool)>,
+        r: Result<(), (NotVerified, bool)>,
     ) {
         // (review) `injected` says whether the credential left the gateway: a lookup stopped
         // before sending (no read tool, another destination, a limit) injected nothing.
         let (decision, status, code, sent) = match r {
-            Ok(_) => (RequestDecision::Allow, 200, None, true),
-            Err((why, sent)) => (RequestDecision::Error, 502, Some(slug(*why)), *sent),
+            Ok(()) => (RequestDecision::Allow, 200, None, true),
+            Err((why, sent)) => (RequestDecision::Error, 502, Some(slug(why)), sent),
         };
         let ctx = Ctx {
             identity: c.identity.clone(),

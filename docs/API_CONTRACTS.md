@@ -4519,6 +4519,22 @@ Rule: `06 §Card lookups`, `09 §3.4 approvals`, `90 D-546/D-547`, SEC-188. No `
 - C-1245 **Fixtures** (`aurora-gateway check-snapshot`, `09 §3.4`): a case may carry `lookups: { <name>: { status,
   body, timeout, unreachable } }` and `expect.lookups: { <name>: { url, headers, headers_absent, answer, not_sent } }`;
   `answer` is `verified` or the reason text; a lookup the card asks for with no recorded answer fails the case.
+- C-1247 **Context hints and list lookups** (P6-CARD-3, D-546, D-547; `09 §3.4 approvals`, `06 §Context hints and
+  lists`; additive in contract 1). **Request header** `X-Aurora-Context: <name>=<value>; …`, read by the gateway
+  only when given once and reading one way, removed with every `x-aurora-*` header (also spelled with `_`) and
+  never forwarded. **Manifest:** `approvals.<tool>.hints.<name> { pattern, description }`; a lookup's `get` may
+  name `{hint.<name>}`; `lookups.<name>.find { each, by, wanted { source…, pattern }, require_true?, pages
+  { param, size_param, size } }`, `quoted?: [take]`, `large_answer?`. New violation codes `lookup_hint_invalid`,
+  `lookup_hint_unused`, `lookup_find_invalid`. **Card:** a `find` lookup's fields repeat per value looked for,
+  labelled `<label> (<value>)`; further not-verified reasons `the request did not say where to look`, `it was
+  not found there`, `the app says it is no longer open`, `the list was too long to search`. **Request log:** one
+  row per page; new `error_code`s `lookup_no_context`, `lookup_not_found`, `lookup_not_open`,
+  `lookup_list_too_long`. **Refusal:** `403 card_lookup_unverified` keeps its code and `details`; for an entry
+  with hints its message says which header to send. **Operations files:** the header parameter
+  `X-Aurora-Context` is allowed on an operation of a tool whose approval has hints. **Fixtures:** a lookup's mock
+  may give `pages: [answer, …]`. A 1:1 chat approval card with more rows than it holds says how many are on the
+  approval page only. GitLab app 1.8.0: `apply_suggestion` and `apply_suggestions` declare these with
+  `lookup_required`; the new lookups are a widening an instance admin approves.
 
 ## Shared schemas
 

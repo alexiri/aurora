@@ -424,6 +424,90 @@ async fn direct_conversation_approval_card_keeps_the_request_fields() {
     assert!(text.contains("a@b.c"), "{text}");
 }
 
+/// (P6-CARD-3) A chat card holds twelve rows: when the approval has more, the card says how
+/// many are missing, and one with twelve or fewer says nothing.
+#[tokio::test]
+async fn a_chat_card_with_more_rows_than_it_holds_says_so() {
+    let w = W::new(&FULL).await;
+    sqlx::query("UPDATE conversations SET kind='direct', direct_user_id=$1")
+        .bind(w.member)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE thread_links SET kind='direct'")
+        .execute(w.pool())
+        .await
+        .unwrap();
+    for (rows, said) in [(12, None), (27, Some("15 more rows"))] {
+        let id = w.approval(None).await;
+        let fields: Vec<Value> = (0..rows)
+            // Letters and digits only: a card escapes anything that could be markup.
+            .map(|i| json!({"label": format!("Row {i}"), "value": format!("cell{i}z")}))
+            .collect();
+        sqlx::query(
+            "UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1",
+        )
+        .bind(id)
+        .bind(Value::Array(fields))
+        .execute(w.pool())
+        .await
+        .unwrap();
+        w.fanout().await;
+        let op = w.ops("message.post").await.pop().unwrap().1;
+        let text = card_text(&op);
+        assert!(text.contains("cell11z"), "{text}");
+        assert!(!text.contains("cell12z"), "{text}");
+        // (P6-CARD-3 review) Allowing needs every row read: a card that leaves rows out offers
+        // only the refusal, and says where to allow it.
+        let labels: Vec<_> = W::tokens(&op).into_iter().map(|t| t.0).collect();
+        match said {
+            Some(s) => {
+                assert!(
+                    text.contains("Not everything is shown here")
+                        && text.contains(s)
+                        && text.contains("decide there"),
+                    "{text}"
+                );
+                assert_eq!(labels, ["Block"]);
+            }
+            None => {
+                assert!(!text.contains("Not everything"), "{text}");
+                assert_eq!(labels, ["Allow once", "Block"]);
+            }
+        }
+    }
+}
+
+/// (P6-CARD-3 review) A batch card that leaves rows out offers neither Allow once nor Allow
+/// all once: allowing the batch would allow this request too.
+#[tokio::test]
+async fn a_batch_card_that_leaves_rows_out_offers_no_allow() {
+    let w = W::new(&FULL).await;
+    sqlx::query("UPDATE conversations SET kind='direct', direct_user_id=$1")
+        .bind(w.member)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE thread_links SET kind='direct'")
+        .execute(w.pool())
+        .await
+        .unwrap();
+    let id = w.approval(Some(("b1", 2))).await;
+    let fields: Vec<Value> = (0..13)
+        .map(|i| json!({"label": format!("Row {i}"), "value": format!("cell{i}z")}))
+        .collect();
+    sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1")
+        .bind(id)
+        .bind(Value::Array(fields))
+        .execute(w.pool())
+        .await
+        .unwrap();
+    w.fanout().await;
+    let op = w.ops("message.post").await.pop().unwrap().1;
+    let labels: Vec<_> = W::tokens(&op).into_iter().map(|t| t.0).collect();
+    assert_eq!(labels, ["Block", "Block all"]);
+}
+
 #[tokio::test]
 async fn dashboard_decision_and_expiry_settle_the_card() {
     let w = W::new(&FULL).await;

@@ -77,7 +77,10 @@ fn header_forbidden(name: &str) -> bool {
             | "content-length"
             | "transfer-encoding"
             | "connection"
-    ) || (n.starts_with("x-aurora-") && n != "x-aurora-dry-run")
+    ) || (n.starts_with("x-aurora-")
+        // Neither is a credential: a dry run sends nothing, and the context header only says
+        // where to look for what the request names (the gateway checks it and never forwards it).
+        && !matches!(n.as_str(), "x-aurora-dry-run" | "x-aurora-context"))
         || n.starts_with("proxy-")
 }
 
@@ -532,6 +535,30 @@ mod tests {
         let e = build_operation(&o, &args(&["Authorization=Bearer abc"]), None).unwrap_err();
         assert!(e.contains("cannot be set"), "{e}");
         for h in ["Cookie", "X-Aurora-Connection-Id", "Proxy-Foo", "Host"] {
+            assert!(header_forbidden(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn the_context_header_is_the_one_other_aurora_header_an_operation_may_set() {
+        let o = op(r#"{"id":"x","method":"PUT","path":"/x","summary":"s",
+            "params":[{"name":"X-Aurora-Context","in":"header","required":true,"type":"string"}]}"#);
+        let b = build_operation(
+            &o,
+            &args(&["X-Aurora-Context=project=1; merge_request=2"]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            b.headers,
+            [(
+                "X-Aurora-Context".to_owned(),
+                "project=1; merge_request=2".to_owned()
+            )]
+        );
+        let e = build_operation(&o, &args(&[]), None).unwrap_err();
+        assert!(e.contains("missing required X-Aurora-Context"), "{e}");
+        for h in ["X-Aurora-Context-Id", "X-Aurora-Batch-Id"] {
             assert!(header_forbidden(h), "{h}");
         }
     }

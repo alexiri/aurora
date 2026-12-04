@@ -40,6 +40,25 @@ fn decide_buttons(
     ])
 }
 
+/// (P6-CARD-3 review) The decide buttons of an approval card: both when the card shows every
+/// row of the request, else only the refusal (no allow token is minted).
+fn approval_buttons(
+    m: &Minter<'_>,
+    subject: Uuid,
+    mk: impl Fn(Decision) -> ActionKind,
+    labels: (&str, &str),
+    whole: bool,
+) -> Result<Vec<ButtonItem>, ApiError> {
+    if whole {
+        return decide_buttons(m, subject, mk, labels);
+    }
+    Ok(vec![ButtonItem::new(
+        labels.1,
+        ButtonStyle::Danger,
+        m.mint(subject, mk(Decision::Deny))?,
+    )])
+}
+
 /// The parked sentence of `13 §5.6`; the window is rounded up to whole minutes.
 pub fn parked_sentence(resume_window_secs: u64) -> String {
     format!(
@@ -94,7 +113,7 @@ pub fn approval(
         None => format!("{} wants to {}", sentence.agent.name, sentence.action),
     };
     let mut blocks = vec![Block::header("Approval needed"), Block::data(&title)];
-    let fields: Vec<(String, String)> = row
+    let mut fields: Vec<(String, String)> = row
         .summary
         .get("fields")
         .and_then(Value::as_array)
@@ -107,14 +126,27 @@ pub fn approval(
                         f.get("value")?.as_str()?.to_owned(),
                     ))
                 })
-                .take(aurora_channels::card::MAX_FIELDS)
                 .collect()
         })
         .unwrap_or_default();
+    // (P6-CARD-3) A chat card holds a limited number of rows: it never shows fewer than the
+    // approval has without saying so.
+    let left_out = fields
+        .len()
+        .saturating_sub(aurora_channels::card::MAX_FIELDS);
+    fields.truncate(aurora_channels::card::MAX_FIELDS);
     if !fields.is_empty() {
         blocks.push(blk(Block::fields(
             fields.iter().map(|(l, v)| (l.as_str(), v.as_str())),
         ))?);
+    }
+    // (P6-CARD-3 review) Nobody approves what they could not read: a card that leaves rows out
+    // offers only the refusal here; allowing is done on the approval page, which shows them all.
+    let whole = left_out == 0;
+    if !whole {
+        blocks.push(Block::text(&format!(
+            "Not everything is shown here: {left_out} more rows of this request are only on its approval page in Aurora. To allow it, read all of them and decide there."
+        )));
     }
     let mut ctx = format!("Agent: {}", row.agent_name.as_deref().unwrap_or("unknown"));
     if let Some(rule) = &row.rule_name {
@@ -130,11 +162,12 @@ pub fn approval(
         // re-checks `can_approve` at the approval's workspace at click time.
         Some(p) if p.requester_may_decide => {
             ctx.push_str(" · Needs an approver");
-            items = decide_buttons(
+            items = approval_buttons(
                 m,
                 row.id,
                 |decision| ActionKind::ApprovalDecide { decision },
                 ("Approve", "Deny"),
+                whole,
             )?;
         }
         // (FIX-252) The requester may not decide: the card says who can, links the approvals
@@ -157,11 +190,12 @@ pub fn approval(
         }
         None => {
             ctx.push_str(" · Needs an approver");
-            items = decide_buttons(
+            items = approval_buttons(
                 m,
                 row.id,
                 |decision| ActionKind::ApprovalDecide { decision },
                 ("Allow once", "Block"),
+                whole,
             )?;
         }
     }
@@ -172,7 +206,8 @@ pub fn approval(
     if let Some(batch) = &row.batch_id
         && row.batch_total.is_some_and(|total| total > 1)
     {
-        items.extend(decide_buttons(
+        // Allowing the batch allows this one too: not from a card that leaves rows out.
+        items.extend(approval_buttons(
             m,
             row.id,
             |decision| ActionKind::ApprovalBatchDecide {
@@ -181,6 +216,7 @@ pub fn approval(
                 decision,
             },
             ("Allow all once", "Block all"),
+            whole,
         )?);
     }
     blocks.push(blk(Block::buttons(items))?);

@@ -1,8 +1,10 @@
 //! Pipeline steps 1 and 3: header hygiene, method-override and path hygiene.
 
 use aurora_core::limits::BATCH_HEADER_MAX;
+use aurora_registry::manifest::lookup::{CONTEXT_HEADER, parse_context};
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 use percent_encoding::percent_decode_str;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuroraHeaders {
@@ -13,6 +15,32 @@ pub struct AuroraHeaders {
     /// (P5-WEBHOOK-2, C-910) `X-Aurora-Dry-Run: 1`: an outgoing webhook is checked and rendered, not
     /// sent. Like every `x-aurora-*` header it is never forwarded upstream.
     pub dry_run: bool,
+    /// (P6-CARD-3) The values of `X-Aurora-Context`, read only from one header that has one
+    /// reading (`parse_context`), empty otherwise. What the caller says about its own request:
+    /// only a lookup of the matched tool's card may use it, each value against the hint's
+    /// declared pattern. Never forwarded upstream.
+    pub context: BTreeMap<String, String>,
+}
+
+/// (P6-CARD-3) The one context header, when it is given exactly once and reads one way.
+fn context_hints(headers: &HeaderMap) -> BTreeMap<String, String> {
+    let mut all = headers.get_all(CONTEXT_HEADER).iter();
+    let Some(one) = all.next() else {
+        return BTreeMap::new();
+    };
+    if all.next().is_some() {
+        return BTreeMap::new();
+    }
+    one.to_str()
+        .ok()
+        .and_then(parse_context)
+        .unwrap_or_default()
+}
+
+/// An Aurora header, also in the spelling a receiver that reads `_` as `-` (CGI, Rack) would
+/// fold into one.
+fn is_aurora_header(name: &HeaderName) -> bool {
+    name.as_str().replace('_', "-").starts_with("x-aurora-")
 }
 
 fn valid_value(h: &HeaderValue) -> Option<String> {
@@ -95,8 +123,9 @@ pub fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// Step 1. Removes every `x-aurora-*` header (SEC-05), remembering the known
-/// ones, then removes hop-by-hop and `Proxy-*` headers.
+/// Step 1. Removes every `x-aurora-*` header (SEC-05), in any case, every value of a repeated
+/// one and also spelled with `_`, remembering the known ones, then removes hop-by-hop and
+/// `Proxy-*` headers.
 pub fn strip_request_headers(headers: &mut HeaderMap) -> AuroraHeaders {
     let get = |h: &HeaderMap, n: &str| h.get(n).and_then(valid_value);
     let out = AuroraHeaders {
@@ -105,10 +134,11 @@ pub fn strip_request_headers(headers: &mut HeaderMap) -> AuroraHeaders {
         batch_label: get(headers, "x-aurora-batch-label"),
         batch_total: get(headers, "x-aurora-batch-total").and_then(|s| s.parse().ok()),
         dry_run: get(headers, "x-aurora-dry-run").as_deref() == Some("1"),
+        context: context_hints(headers),
     };
     let aurora: Vec<HeaderName> = headers
         .keys()
-        .filter(|k| k.as_str().starts_with("x-aurora-"))
+        .filter(|k| is_aurora_header(k))
         .cloned()
         .collect();
     for k in aurora {
@@ -267,6 +297,56 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert("upgrade", "websocket".parse().unwrap());
         assert_eq!(requested_upgrade(&h), None);
+    }
+
+    /// (P6-CARD-3) The context header is read from one header with one reading, and no
+    /// spelling of it stays on the request.
+    #[test]
+    fn the_context_header_is_read_once_and_always_stripped() {
+        let read = |pairs: &[(&str, &str)]| {
+            let mut h = HeaderMap::new();
+            for (n, v) in pairs {
+                h.append(
+                    HeaderName::from_bytes(n.as_bytes()).unwrap(),
+                    v.parse().unwrap(),
+                );
+            }
+            h.insert("accept", "*/*".parse().unwrap());
+            let a = strip_request_headers(&mut h);
+            let left: Vec<String> = h.keys().map(|k| k.as_str().to_owned()).collect();
+            assert_eq!(left, ["accept"], "{pairs:?}");
+            a.context
+        };
+        let good = read(&[("X-Aurora-Context", "project=1; merge_request=2")]);
+        assert_eq!(good.len(), 2);
+        assert_eq!(good["merge_request"], "2");
+        assert_eq!(read(&[("x-AURORA-context", "project=1")])["project"], "1");
+        // Twice, in the same or another case, equal or not: no reading.
+        assert!(read(&[("x-aurora-context", "project=1"); 2]).is_empty());
+        assert!(
+            read(&[
+                ("x-aurora-context", "project=1"),
+                ("X-Aurora-Context", "merge_request=2")
+            ])
+            .is_empty()
+        );
+        // A `_` spelling is never read, and is stripped too; beside the real one it changes
+        // nothing.
+        for folded in ["x_aurora_context", "x-aurora_context", "X_Aurora-Context"] {
+            assert!(read(&[(folded, "project=9")]).is_empty(), "{folded}");
+            let both = read(&[("x-aurora-context", "project=1"), (folded, "project=9")]);
+            assert_eq!(both["project"], "1", "{folded}");
+        }
+        assert!(read(&[("x_aurora_connection_id", "c")]).is_empty());
+        for bad in ["", "project=1,project=2", "project", "project=../x"] {
+            assert!(read(&[("x-aurora-context", bad)]).is_empty(), "{bad:?}");
+        }
+        let mut h = HeaderMap::new();
+        h.insert(
+            "x-aurora-context",
+            HeaderValue::from_bytes(b"project=\xff1").unwrap(),
+        );
+        assert!(strip_request_headers(&mut h).context.is_empty() && h.is_empty());
     }
 
     #[test]

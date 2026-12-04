@@ -1,6 +1,6 @@
 ---
 name: gitlab-suggestions
-description: "Read, write and apply GitLab code suggestions (the change a comment proposes to its lines): what a suggestion tells you, the exact request to post one on one or several lines, and how to apply one or several safely"
+description: "Read, write and apply GitLab code suggestions (the change a comment proposes to its lines): what a suggestion tells you, the exact request to post one on one or several lines, and how to apply one or several safely, with the header that says which merge request"
 ---
 
 # Code suggestions: read them, post them, apply them
@@ -135,10 +135,21 @@ to apply:
 2. Read the suggestion (above) and check it says **not applied yet, can be applied**.
 3. Tell the person in your message what you are about to commit: the merge request, the file, the lines and the
    text, with the link to the discussion. Whether an apply waits for a person's approval depends on the settings of
-   the connection you use (it may go through at once), and when it does wait, its card shows only the suggestion's
-   number and the commit message, **not** where it is or what it commits. So say what you commit **before** you
-   apply, every time, whether or not anyone will be asked.
+   the connection you use: it may go through at once, with nobody seeing a card. So say what you commit **before**
+   you apply, every time, whether or not anyone will be asked.
 4. Applying needs permission to push to the source branch. A protected branch or a read-only role is refused.
+
+**Say which merge request it is, in the header `X-Aurora-Context`**, on every apply:
+
+```
+X-Aurora-Context: project=123; merge_request=45
+```
+
+`project` is the project's numeric id and `merge_request` the merge request's number in it (its `iid`, the 45 of
+`!45`): digits only, both, separated by `;`, and the header given once. Aurora reads it and does not send it to
+GitLab. When a person is asked to approve the apply, Aurora reads that merge request's discussions itself, finds
+your numbers in them and shows the merge request, the branch, each file, its lines and the proposed text. The
+header only says where to look: it changes nothing about what is applied.
 
 The body is exactly the JSON object shown below (sent as JSON, which `aurora-agent call` does), with no other keys
 and nothing in the address: anything else is refused before it reaches GitLab.
@@ -147,17 +158,34 @@ One suggestion (`apply.json` is `{"commit_message": "Apply review suggestion"}`,
 1 suggestion(s) to 1 file(s)"):
 
 ```sh
-aurora-agent call gitlab apply_suggestion id=<suggestion id> --body @apply.json
+aurora-agent call gitlab apply_suggestion id=<suggestion id> 'X-Aurora-Context=project=<project id>; merge_request=<iid>' --body @apply.json
 ```
 
 Several, all of the **same merge request**, in one commit (a JSON list of one to four numbers; more is refused, so
 apply a longer list in groups; two suggestions may not overlap):
 
 ```sh
-aurora-agent call gitlab apply_suggestions --body @batch.json
+aurora-agent call gitlab apply_suggestions 'X-Aurora-Context=project=<project id>; merge_request=<iid>' --body @batch.json
 ```
 
-with `batch.json` = `{"ids": [24, 25, 26], "commit_message": "Apply review suggestions"}`.
+with `batch.json` = `{"ids": [24, 25, 26], "commit_message": "Apply review suggestions"}`. With `curl`, send the
+same header: `-H 'X-Aurora-Context: project=123; merge_request=45'`.
+
+**`403 card_lookup_unverified`** means the apply was not sent because Aurora could not show what it would commit.
+Check, in this order:
+
+- the header is there, once, with both numbers (the refusal says when it could not use it);
+- `merge_request` is the **iid** in that project, not the global id, and `project` the project the merge request is
+  in (for a merge request from a fork, the project it merges into);
+- **every** number you send is in that merge request's discussions and still says `"appliable": true`: one that is
+  applied, outdated, on another merge request or made up refuses the whole request, a batch included. Read the
+  discussions again, drop or replace what no longer applies, and say so.
+- If all of that is right and it is refused again, GitLab could not be read in time (or the merge request has more
+  than 1000 discussions): tell the person, who can apply it in GitLab. Do not try other merge requests to find one
+  that passes.
+
+An approval that was given can still end in this refusal, or in a new approval: Aurora reads the merge request
+again before it sends, and asks again if anything on the card changed.
 
 After it:
 

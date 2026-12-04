@@ -908,6 +908,10 @@ only. The request's details (summary fields: method, host, path, body keys)
 are on the dashboard page the card links to, and only a `direct` conversation
 (one person and the agent) carries them on the card itself. Approvers who want
 them in chat can ask for the approval by DM (`approve <code>` answers privately).
+(phase 6, P6-CARD-3) A chat card holds `MAX_FIELDS` (12) rows; when the approval
+has more, the card says how many are only on the approval page, never dropping
+them silently, and (P6-CARD-3 review) offers only Block (and Block all for a
+batch): allowing it is done on the approval page, which shows every row.
 
 ### 5.7 Presence lifecycle
 

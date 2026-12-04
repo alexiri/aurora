@@ -276,7 +276,9 @@ Rules (linter, violation codes `agent_operations_*`; the file is rejected as a w
   characters. A `header` parameter MUST NOT be `Authorization`, `Proxy-Authorization`, `Cookie`,
   `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, any `x-aurora-*` or `proxy-*`
   name, or a header any `hosts[]` inject stage of the app sets (`agent_operations_header`):
-  credentials are the gateway's, never the agent's.
+  credentials are the gateway's, never the agent's. One exception (phase 6, P6-CARD-3):
+  `X-Aurora-Context` on an operation whose `tool` has an approval with context `hints`
+  (`09 §3.4 approvals`); the gateway reads it and never forwards it.
 - **`body`**: `null`, or `{ content_type, fields? }`; `content_type` is `application/json`,
   `application/x-www-form-urlencoded` or `multipart/form-data`; `fields` (0 to 128) as `params`
   without `in`, describing top-level fields only (nested structure goes in a guide file).

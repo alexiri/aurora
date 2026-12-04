@@ -8,8 +8,17 @@
 //! character class with a length bound, so no value that matches can carry a `/`, a `.`, a `%`,
 //! a `?`, a space or anything else that changes the meaning of a path or adds a query.
 
-use aurora_core::limits::{CARD_LOOKUP_GET_MAX, CARD_LOOKUP_VAR_MAX};
+use crate::manifest::Pages;
+use aurora_core::limits::{
+    CARD_HINT_HEADER_MAX, CARD_HINTS_MAX, CARD_LOOKUP_GET_MAX, CARD_LOOKUP_VAR_MAX,
+};
 use std::collections::BTreeMap;
+
+/// (P6-CARD-3) The prefix of a placeholder that stands for a context hint: `{hint.<name>}`.
+pub const HINT_PREFIX: &str = "hint.";
+/// (P6-CARD-3) The request header a caller states context hints in. The gateway reads it and,
+/// like every `x-aurora-*` header, never forwards it.
+pub const CONTEXT_HEADER: &str = "x-aurora-context";
 
 /// `[a-z][a-z0-9_]{0,31}`: a lookup, variable or `take` name.
 #[must_use]
@@ -20,6 +29,80 @@ pub fn valid_name(s: &str) -> bool {
         && b[1..]
             .iter()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+}
+
+/// (P6-CARD-3) The values a request states in its one `X-Aurora-Context` header:
+/// `name=value` pairs separated by `;` (blanks around names, values and separators, and one
+/// trailing `;`, are allowed). `None` for anything else, so that no value of a header with two
+/// readings is ever used: a name that is not exactly a lookup name (case included), a name
+/// given twice, a value that is not 1..=`CARD_LOOKUP_VAR_MAX` letters, digits, `_` or `-`, more
+/// than `CARD_HINTS_MAX` pairs, or a value longer than `CARD_HINT_HEADER_MAX`.
+#[must_use]
+pub fn parse_context(v: &str) -> Option<BTreeMap<String, String>> {
+    if v.len() > CARD_HINT_HEADER_MAX {
+        return None;
+    }
+    let blank = |c: char| c == ' ' || c == '\t';
+    let v = v.trim_matches(blank);
+    let v = v.strip_suffix(';').unwrap_or(v);
+    let mut out = BTreeMap::new();
+    for pair in v.split(';') {
+        let (name, value) = pair.split_once('=')?;
+        let (name, value) = (name.trim_matches(blank), value.trim_matches(blank));
+        let plain = (1..=CARD_LOOKUP_VAR_MAX).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid_name(name) || !plain || out.insert(name.to_owned(), value.to_owned()).is_some() {
+            return None;
+        }
+    }
+    (out.len() <= CARD_HINTS_MAX).then_some(out)
+}
+
+/// (P6-CARD-3) The steps of a pointer (still escaped, which `lookup` of a one-step pointer
+/// reads as they are).
+fn steps(p: &str) -> Vec<&str> {
+    p.split('/').skip(1).collect()
+}
+
+/// (P6-CARD-3) A `find`'s `each`: a pointer ending in `*`.
+#[must_use]
+pub fn valid_each_pointer(p: &str) -> bool {
+    p.starts_with('/')
+        && p.len() <= 200
+        && !p.chars().any(char::is_control)
+        && steps(p).last() == Some(&"*")
+}
+
+/// (P6-CARD-3) A `take` of a `find` lookup: a pointer that leads through the same list as
+/// `each` up to its last `*` (so each of its `*` is bound by the element found), and has one.
+#[must_use]
+pub fn valid_find_take(each: &str, take: &str) -> bool {
+    if !take.starts_with('/') || take.len() > 200 || take.chars().any(char::is_control) {
+        return false;
+    }
+    let (e, t) = (steps(each), steps(take));
+    t.iter()
+        .rposition(|s| *s == "*")
+        .is_some_and(|last| e.len() > last && e[..=last] == t[..=last])
+}
+
+/// (P6-CARD-3) A paging parameter name.
+#[must_use]
+pub fn valid_page_param(s: &str) -> bool {
+    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+/// (P6-CARD-3) The `get` of page `n` (from 1) of a `find` lookup whose rendered `get` is
+/// `target`.
+#[must_use]
+pub fn page_target(target: &str, pages: &Pages, n: u32) -> String {
+    let join = if target.contains('?') { '&' } else { '?' };
+    format!(
+        "{target}{join}{}={}&{}={n}",
+        pages.size_param, pages.size, pages.param
+    )
 }
 
 /// A JSON pointer naming exactly one place (no `*` step), at most 200 characters.
@@ -136,12 +219,14 @@ pub enum GetError {
     UnknownVar(String),
 }
 
-/// The `get` template of a lookup, parsed. `vars` are the names the lookup declares.
+/// The `get` template of a lookup, parsed. `vars` are the names the lookup declares and
+/// `hints` those of its approval entry's context hints (`{hint.<name>}`, whose [`Piece::Var`]
+/// keeps the prefix, so it can never be taken for a variable).
 ///
 /// # Errors
 /// [`GetError`] when the template could place a host, a second segment, a dot segment or an
 /// unplanned query in the address, or names a variable the lookup does not declare.
-pub fn parse_get(get: &str, vars: &[&str]) -> Result<Vec<Piece>, GetError> {
+pub fn parse_get(get: &str, vars: &[&str], hints: &[&str]) -> Result<Vec<Piece>, GetError> {
     if get.len() > CARD_LOOKUP_GET_MAX {
         return Err(GetError::TooLong);
     }
@@ -163,10 +248,14 @@ pub fn parse_get(get: &str, vars: &[&str]) -> Result<Vec<Piece>, GetError> {
             return Err(GetError::Placeholder);
         };
         let (name, after) = inner.split_once('}').ok_or(GetError::Placeholder)?;
-        if !valid_name(name) {
+        let (known, bare) = match name.strip_prefix(HINT_PREFIX) {
+            Some(h) => (hints.contains(&h), h),
+            None => (vars.contains(&name), name),
+        };
+        if !valid_name(bare) {
             return Err(GetError::Placeholder);
         }
-        if !vars.contains(&name) {
+        if !known {
             return Err(GetError::UnknownVar(name.to_owned()));
         }
         if !text.is_empty() {
@@ -310,8 +399,107 @@ mod tests {
     }
 
     #[test]
+    fn the_context_header_has_one_reading_or_none() {
+        let ok = |v: &str| parse_context(v).expect(v);
+        let two = ok("project=123; merge_request=45");
+        assert_eq!(two["project"], "123");
+        assert_eq!(two["merge_request"], "45");
+        for same in [
+            "project=123;merge_request=45",
+            "  project = 123 ;\tmerge_request =45 ; ",
+            "merge_request=45; project=123",
+        ] {
+            assert_eq!(ok(same), two, "{same:?}");
+        }
+        let long = format!("a={}", "1".repeat(CARD_LOOKUP_VAR_MAX + 1));
+        let many = "a=1;b=1;c=1;d=1;e=1";
+        let huge = format!("a={}", " ".repeat(CARD_HINT_HEADER_MAX));
+        for bad in [
+            "",
+            ";",
+            "project",
+            "project=",
+            "=1",
+            "project=1; project=2",
+            "project=1; project=1",
+            "Project=1",
+            "PROJECT=1",
+            "project=1, merge_request=2",
+            "project=1;;merge_request=2",
+            "project=1;;",
+            "project=\"1\"",
+            "project=1/2",
+            "project=..",
+            "project=%32",
+            "project=1 2",
+            "project=1?x",
+            "project=é",
+            "project=1; junk",
+            "pro ject=1",
+            &long,
+            many,
+            &huge,
+        ] {
+            assert!(parse_context(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn find_pointers() {
+        let each = "/*/notes/*/suggestions/*";
+        assert!(valid_each_pointer(each) && valid_each_pointer("/items/*"));
+        for bad in ["", "/items", "*", "/a/*/b"] {
+            assert!(!valid_each_pointer(bad), "{bad}");
+        }
+        for good in [
+            "/*/notes/*/suggestions/*/to_content",
+            "/*/notes/*/position/new_path",
+            "/*/id",
+            "/*/notes/*/suggestions/*",
+        ] {
+            assert!(valid_find_take(each, good), "{good}");
+        }
+        for bad in [
+            "/notes",
+            "/0/id",
+            "/*/other/*/id",
+            "/*/notes/*/other/*/id",
+            "/*/notes/*/suggestions/*/lines/*",
+            "x/*",
+        ] {
+            assert!(!valid_find_take(each, bad), "{bad}");
+        }
+        let pages = Pages {
+            param: "page".into(),
+            size_param: "per_page".into(),
+            size: 100,
+        };
+        assert_eq!(page_target("/a", &pages, 1), "/a?per_page=100&page=1");
+        assert_eq!(
+            page_target("/a?x=1", &pages, 3),
+            "/a?x=1&per_page=100&page=3"
+        );
+    }
+
+    #[test]
+    fn hint_placeholders() {
+        let p = parse_get("/p/{hint.project}/{id}", &["id"], &["project"]).expect("parse");
+        assert!(p.contains(&Piece::Var("hint.project".into())));
+        for bad in [
+            "/p/{hint.other}",
+            "/p/{project}",
+            "/p/{hint.}",
+            "/p/{hint.Project}",
+            "/p/{hint.a.b}",
+        ] {
+            assert!(parse_get(bad, &[], &["project"]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn get_templates() {
         let vars = ["id"];
+        let parse_get = |g: &str, v: &[&str]| super::parse_get(g, v, &[]);
         assert!(parse_get("/rooms/api/bookings/{id}", &vars).is_ok());
         assert!(parse_get("/a/{id}/b?expand=room", &vars).is_ok());
         assert!(parse_get("/a?x={id}", &vars).is_ok());
@@ -339,7 +527,7 @@ mod tests {
 
     #[test]
     fn rendering_rechecks_the_whole() {
-        let pieces = parse_get("/a/{id}/b", &["id"]).expect("parse");
+        let pieces = parse_get("/a/{id}/b", &["id"], &[]).expect("parse");
         let mut v = BTreeMap::new();
         v.insert("id".to_owned(), "42".to_owned());
         assert_eq!(render_get(&pieces, &v).as_deref(), Some("/a/42/b"));

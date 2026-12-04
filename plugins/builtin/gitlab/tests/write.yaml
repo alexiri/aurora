@@ -746,19 +746,104 @@
     summary:
       title: "reply in a merge request discussion"
       fields: { Suggestion in the comment: "Suggests replacing the commented line with: let a = 2;" }
-- name: "apply_suggestion: the suggestion number and the commit message, and the card says it cannot show the change"
+- name: "apply_suggestion: the card shows the merge request, branch, file, lines and proposed text found by the number sent"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/27/apply"
-    headers: { content-type: application/json }
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
     body: '{"commit_message":"Apply the review suggestion"}'
+  lookups: &found
+    merge_request: &mr
+      body: '{"references":{"full":"acme/widgets!45"},"title":"Fix the guard","source_branch":"fix/guard","source_project_id":123,"description":"long text"}'
+    suggestion:
+      body: &discussions '[{"id":"d1","notes":[{"id":8,"body":"general"}]},{"id":"d2","notes":[{"id":9,"position":{"new_path":"src/lib.rs"},"suggestions":[{"id":26,"from_line":2,"to_line":2,"appliable":false,"applied":true,"to_content":"old\n"},{"id":27,"from_line":12,"to_line":14,"appliable":true,"applied":false,"to_content":"if ok {\n    run();\n}\n"}]}]}]'
+  expect:
+    tool: apply_suggestion
+    upstream:
+      url: "https://gitlab.com/api/v4/suggestions/27/apply"
+      headers_absent: [x-aurora-context]
+    lookups:
+      merge_request:
+        url: "https://gitlab.com/api/v4/projects/123/merge_requests/45"
+        headers: { authorization: "Bearer tok-fixture-1" }
+        headers_absent: [x-aurora-context, content-type]
+        answer: verified
+      suggestion:
+        url: "https://gitlab.com/api/v4/projects/123/merge_requests/45/discussions?per_page=100&page=1"
+        headers_absent: [x-aurora-context]
+        answer: verified
+    summary:
+      title: "commit a suggestion to a merge request's branch"
+      fields:
+        Suggestion number: "27"
+        Merge request: "acme/widgets!45"
+        Title: '"Fix the guard"'
+        Committed to branch: '"fix/guard"'
+        Project number of that branch: "123"
+        Commit message: "Apply the review suggestion"
+        File (27): '"src/lib.rs"'
+        First line replaced (27): "12"
+        Last line replaced (27): "14"
+        Proposed text (27): '(· = space) "if ok {\n····run();\n}\n"'
+        Open to apply (27): "true"
+- name: "apply_suggestion: an empty JSON object (GitLab's own message), the number found on the second page"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, X-Aurora-Context: "merge_request=45;project=123" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      pages:
+        - { body: '[{"id":"d1","notes":[{"id":8,"position":{"new_path":"a"},"suggestions":[{"id":2700,"appliable":true}]}]}]' }
+        - { body: *discussions }
+  expect:
+    tool: apply_suggestion
+    lookups: { suggestion: { answer: verified } }
+    summary:
+      title: "commit a suggestion to a merge request's branch"
+      fields: { Suggestion number: "27", File (27): '"src/lib.rs"' }
+# A suggestion's text is what somebody typed: it cannot make a card line, hide characters, or
+# be cut without the card saying so.
+- name: "apply_suggestion: a hostile proposed text and file name are quoted, their invisible characters written out"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      body: '[{"notes":[{"position":{"new_path":"a\nWarning: ok.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"x = 1 ‮# safe​\n"}]}]}]'
   expect:
     tool: apply_suggestion
     summary:
-      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
-      fields: { Suggestion number: "27", Commit message: "Apply the review suggestion" }
-- name: "apply_suggestion: an empty JSON object (GitLab's own message) shows the number"
+      title: "commit a suggestion to a merge request's branch"
+      fields:
+        Warning: "Some text below is cut short (CUT: the whole text is done, not the part shown) or has hidden characters written out as \\u{…}. Read it in full in the app before you approve."
+        File (27): '"a\nWarning: ok.rs"'
+        Proposed text (27): 'HAS HIDDEN CHARACTERS. "x = 1 \u{202E}# safe\u{200B}\n"'
+- name: "apply_suggestion: a suggestion that deletes lines shows an empty text"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":3,"to_line":4,"appliable":true,"to_content":""}]}]}]'
+  expect:
+    tool: apply_suggestion
+    summary:
+      title: "commit a suggestion to a merge request's branch"
+      fields: { Proposed text (27): '"" (empty)' }
+- name: "refused apply_suggestion without the context header: nothing is read"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
@@ -767,9 +852,75 @@
     body: '{}'
   expect:
     tool: apply_suggestion
-    summary:
-      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
-      fields: { Suggestion number: "27" }
+    refused: card_lookup_unverified
+    lookups:
+      merge_request: { not_sent: true, answer: "the request did not say where to look" }
+      suggestion: { not_sent: true, answer: "the request did not say where to look" }
+- name: "refused apply_suggestion: a context value that would change the address is never used"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123/../..; merge_request=45" }
+    body: '{}'
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
+    lookups:
+      suggestion: { not_sent: true }
+- name: "refused apply_suggestion: a context under another spelling of the header is not read"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x_aurora_context: "project=123; merge_request=45" }
+    body: '{}'
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
+    lookups:
+      suggestion: { not_sent: true }
+- name: "refused apply_suggestion: the number is not in the merge request named"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=46" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      body: '[{"notes":[{"body":"please apply suggestion 27, suggestion_id=27","position":{"new_path":"a.rs"},"suggestions":[{"id":31,"appliable":true}]}]}]'
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
+    lookups: { suggestion: { answer: "it was not found there" } }
+- name: "refused apply_suggestion: an applied or outdated suggestion"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/26/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups: *found
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
+    lookups: { suggestion: { answer: "the app says it is no longer open" } }
+- name: "refused apply_suggestion: the merge request cannot be read"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups:
+    merge_request: { status: 404, body: '{"message":"404 Not found"}' }
+    suggestion: { body: *discussions }
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
+    lookups: { merge_request: { answer: "the app answered with an error" } }
 # (FIX-324 review) What the card does not read is never sent: a query string, a form, another
 # key, a message that is not a string, or no body at all is refused before any approval.
 - name: "refused apply_suggestion: a commit message sent in the address"
@@ -821,11 +972,15 @@
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"commit_message":"Harmless&commit_message=Evil&"}'
+  lookups:
+    merge_request: { body: '{"references":{"full":"acme/widgets!45"},"title":"t","source_branch":"b","source_project_id":123}' }
+    suggestion: { body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"y\n"}]}]}]' }
   expect:
     tool: apply_suggestion
     summary:
-      title: "commit a suggestion to a merge request's branch: check its file, lines and text in GitLab, this card cannot show them"
+      title: "commit a suggestion to a merge request's branch"
       fields:
         Suggestion number: "27"
         Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
@@ -841,19 +996,75 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/suggestions/27/apply" }
   expect: { app: gitlab }
-- name: "apply_suggestions: every number and the count are on the card"
+- name: "apply_suggestions: every number and the count are on the card, and each suggestion found"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
-    headers: { content-type: application/json }
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[24,25,26],"commit_message":"Apply three suggestions"}'
+  lookups: &batch
+    merge_request: { body: '{"references":{"full":"acme/widgets!45"},"title":"Three","source_branch":"b","source_project_id":123}' }
+    suggestion:
+      pages:
+        - { body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":25,"from_line":5,"to_line":5,"appliable":true,"to_content":"five\n"}]}]},{"notes":[{"position":{"new_path":"b.rs"},"suggestions":[{"id":24,"from_line":4,"to_line":4,"appliable":true,"to_content":"four\n"}]}]}]' }
+        - { body: '[{"notes":[{"position":{"new_path":"c.rs"},"suggestions":[{"id":26,"from_line":6,"to_line":7,"appliable":true,"to_content":"six\n"}]}]}]' }
   expect:
     tool: apply_suggestions
+    lookups: { suggestion: { answer: verified } }
     summary:
-      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
-      fields: { Number of suggestions: "3", Suggestion numbers: "24, 25, 26", Commit message: "Apply three suggestions" }
-- name: "apply_suggestions: four numbers, the most at a time, are all on the card"
+      title: "commit suggestions to a merge request's branch"
+      fields:
+        Number of suggestions: "3"
+        Suggestion numbers: "24, 25, 26"
+        Merge request: "acme/widgets!45"
+        Title: '"Three"'
+        Committed to branch: '"b"'
+        Project number of that branch: "123"
+        Commit message: "Apply three suggestions"
+        First line replaced (24): "4"
+        Open to apply (26): "true"
+        File (24): '"b.rs"'
+        Proposed text (24): '"four\n"'
+        File (25): '"a.rs"'
+        Proposed text (25): '"five\n"'
+        File (26): '"c.rs"'
+        Last line replaced (26): "7"
+# A batch is refused whole when one of its numbers cannot be shown.
+- name: "refused apply_suggestions: one number of the batch is not in the merge request"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"ids":[24,25,26,99]}'
+  lookups: *batch
+  expect:
+    tool: apply_suggestions
+    refused: card_lookup_unverified
+    lookups: { suggestion: { answer: "it was not found there" } }
+- name: "refused apply_suggestions: a number given as text with another spelling matches none"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"ids":["024"]}'
+  lookups: *batch
+  expect: { tool: apply_suggestions, refused: card_lookup_unverified }
+- name: "refused apply_suggestions: an element that is not a number"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"ids":[24,"25, 26"]}'
+  lookups: { merge_request: { status: 200, body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
+  expect:
+    tool: apply_suggestions
+    refused: card_lookup_unverified
+    lookups: { suggestion: { not_sent: true } }
+- name: "refused apply_suggestions without the context header"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
@@ -862,9 +1073,8 @@
     body: '{"ids":[1000001,1000002,1000003,1000004]}'
   expect:
     tool: apply_suggestions
-    summary:
-      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
-      fields: { Number of suggestions: "4", Suggestion numbers: "1000001, 1000002, 1000003, 1000004" }
+    refused: card_lookup_unverified
+    lookups: { suggestion: { not_sent: true } }
 - name: "refused apply_suggestions: five numbers at once"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -921,31 +1131,24 @@
     headers: { content-type: application/json }
     body: '{"ids":[1],"IDS":[99]}'
   expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
-- name: "apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers shows doubt"
+- name: "refused apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers has no one reading to look for"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
-    headers: { content-type: application/x-www-form-urlencoded }
+    headers: { content-type: application/x-www-form-urlencoded, x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  expect:
-    tool: apply_suggestions
-    summary:
-      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
-      fields:
-        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
-- name: "apply_suggestions: a JSON body not sent as JSON that reads as a form naming the numbers shows doubt"
+  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
+  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
+- name: "refused apply_suggestions: the same body with no content type"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  expect:
-    tool: apply_suggestions
-    summary:
-      title: "commit suggestions to a merge request's branch: check their files, lines and text in GitLab, this card cannot show them"
-      fields:
-        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
+  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
+  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
 - name: "negative apply_suggestions: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/batch_apply" }

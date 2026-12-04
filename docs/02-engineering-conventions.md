@@ -355,6 +355,11 @@ overridden by the named configuration key (`15`).
 | `CARD_LOOKUP_WALL_MS` / `CARD_LOOKUP_TOTAL_MS` | (P6-CARD-1) 3 s for one lookup (a place, the credential, the call and the answer), 4 s as the hard stop for all of a card's lookups, which run together | — | 06 |
 | `CARD_LOOKUP_CONCURRENCY` | (P6-CARD-1) 16 lookups in flight in one gateway; one more waits inside its own 3 s, then is "not verified" | — | 06 |
 | `CARD_LOOKUP_PER_MINUTE` / `CARD_LOOKUP_PER_DAY` | (P6-CARD-1) 60 / 5 000 reads per connection (shared counters like the webhook sends); over it a lookup is "not verified" | — | 06 |
+| `CARD_HINTS_MAX` / `CARD_HINT_HEADER_MAX` / `CARD_HINT_DESCRIPTION_MAX` | (phase 6, P6-CARD-3, C-1247) 4 context hints per approval entry and per request / the longest `X-Aurora-Context` value read (512) / a hint's description ≤ 120 characters | — | 06, 09 |
+| `CARD_FIND_VALUES_MAX` | (P6-CARD-3) 4 values of a request one `find` lookup looks for (the largest batch a declaring tool takes); more is "not verified", never a shorter card | — | 06, 09 |
+| `CARD_LOOKUP_PAGES_MAX` / `CARD_FIND_PAGE_SIZE_MAX` | (P6-CARD-3) 10 pages of at most 100 elements: 1 000 threads, far past what a person reviews by hand; each page is one read of the connection | — | 06 |
+| `CARD_FIND_RESPONSE_MAX` | (P6-CARD-3) 2 MiB for one page of a list, and for a lookup that declares `large_answer` | — | 06 |
+| `CARD_FIND_WALL_MS` / `CARD_FIND_TOTAL_MS` | (P6-CARD-3) 10 s for all pages of a list lookup (each within `CARD_LOOKUP_WALL_MS`), 11 s as the hard stop for a card that has one | — | 06 |
 | `PACKAGE_MAX` | 20 MiB archive, decompressed ≤ 4 × `PACKAGE_MAX`, `plugin.yaml` ≤ 256 KiB (`PACKAGE_MANIFEST_MAX`, FIX-107), icon PNG ≤ 256 KiB, setup guide ≤ 64 KiB | — | 09 |
 | `AGENT_SNIPPET_MAX` | 2 000 chars per app | — | 09 |
 | `AGENT_SUMMARY_MAX` | (phase 5, P5-GUIDE-1) 160 chars, one line (`agent.summary`) | — | 24 |

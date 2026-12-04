@@ -509,6 +509,26 @@ pub const CARD_LOOKUP_CONCURRENCY: usize = 16;
 /// like the connection's own requests (a gateway-made read is still a read with its credential).
 pub const CARD_LOOKUP_PER_MINUTE: u32 = 60;
 pub const CARD_LOOKUP_PER_DAY: u32 = 5_000;
+/// (P6-CARD-3) Context hints one approval entry may declare, and a request may carry; the
+/// longest `X-Aurora-Context` header value that is read at all.
+pub const CARD_HINTS_MAX: usize = 4;
+pub const CARD_HINT_HEADER_MAX: usize = 512;
+pub const CARD_HINT_DESCRIPTION_MAX: usize = 120;
+/// (P6-CARD-3) Values of the held request one `find` lookup may look for in the list (the
+/// largest batch a declaring tool accepts): more is "not verified", never a shorter card.
+pub const CARD_FIND_VALUES_MAX: usize = 4;
+/// (P6-CARD-3) Pages a `find` lookup reads, of at most `CARD_FIND_PAGE_SIZE_MAX` elements each:
+/// 1 000 elements of a list, far past what a person reviews by hand; a value not found within
+/// them is "not verified", never guessed. Each page counts as one read of the connection.
+pub const CARD_LOOKUP_PAGES_MAX: u32 = 10;
+pub const CARD_FIND_PAGE_SIZE_MAX: u32 = 100;
+/// (P6-CARD-3) One page of a `find` lookup is read up to this many bytes (a full page of 100
+/// threads with their notes is a few hundred KiB); a longer one is "too large".
+pub const CARD_FIND_RESPONSE_MAX: usize = 2 * MIB;
+/// (P6-CARD-3) All the pages of one `find` lookup together (each page still within
+/// `CARD_LOOKUP_WALL_MS`), and the hard stop for a card that has one.
+pub const CARD_FIND_WALL_MS: u64 = 10_000;
+pub const CARD_FIND_TOTAL_MS: u64 = 11_000;
 pub const PACKAGE_MAX: usize = 20 * MIB;
 /// (FIX-107) `plugin.yaml` of a package (the largest built-in is ~23 KiB).
 pub const PACKAGE_MANIFEST_MAX: usize = 256 * KIB;

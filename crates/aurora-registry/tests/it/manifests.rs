@@ -616,6 +616,17 @@ fn gitlab_applying_suggestions_follows_the_ask_settings_and_sends_only_what_the_
             "{id} follows the person's ask settings"
         );
         assert!(t.refuse_query, "{id}");
+        // (P6-CARD-3) An apply that is asked about shows what it commits, or is refused.
+        let card = &m.apps[0].approvals[id];
+        assert!(card.lookup_required, "{id}");
+        assert_eq!(
+            card.hints.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["merge_request", "project"],
+            "{id}"
+        );
+        let find = card.lookups["suggestion"].find.as_ref().unwrap();
+        assert_eq!(find.require_true, ["/appliable"], "{id}");
+        assert!(card.lookups["suggestion"].quoted.contains("text"), "{id}");
         let bc = t.body_check.as_ref().unwrap();
         assert!(
             bc.violation(br#"{"commit_message":"m"}"#, false).is_none()

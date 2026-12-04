@@ -10,7 +10,7 @@
 
 use crate::pipeline::PreparedRequest;
 use crate::upstream::Upstream;
-use aurora_core::limits::{CARD_LOOKUP_CONCURRENCY, CARD_LOOKUP_RESPONSE_MAX};
+use aurora_core::limits::CARD_LOOKUP_CONCURRENCY;
 use aurora_summary::template::NotVerified;
 use http::{StatusCode, header};
 use http_body_util::BodyExt;
@@ -40,10 +40,10 @@ impl Runner {
         self.permits.acquire().await.ok()
     }
 
-    /// Sends `p` and reads its answer, which must be a `200` of at most
-    /// `CARD_LOOKUP_RESPONSE_MAX` bytes that is not compressed and carries none of `needles`
-    /// (forms of a credential placed in the address). Redirects are never followed: the answer
-    /// to the one request is all there is.
+    /// Sends `p` and reads its answer, which must be a `200` of at most `max` bytes
+    /// (`CARD_LOOKUP_RESPONSE_MAX`, or `CARD_FIND_RESPONSE_MAX` for a page of a list) that is
+    /// not compressed and carries none of `needles` (forms of a credential placed in the
+    /// address). Redirects are never followed: the answer to the one request is all there is.
     ///
     /// # Errors
     /// The reason the answer cannot back a card.
@@ -51,6 +51,7 @@ impl Runner {
         &self,
         p: PreparedRequest,
         needles: &[Vec<u8>],
+        max: usize,
     ) -> Result<Vec<u8>, NotVerified> {
         let resp = match self.upstream.send(p).await {
             Ok(r) => r,
@@ -75,7 +76,7 @@ impl Runner {
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<usize>().ok());
-        if declared.is_some_and(|n| n > CARD_LOOKUP_RESPONSE_MAX) {
+        if declared.is_some_and(|n| n > max) {
             return Err(NotVerified::TooLarge);
         }
         if echoes(needles, resp.headers().values().map(|v| v.as_bytes())) {
@@ -88,7 +89,7 @@ impl Runner {
                 return Err(NotVerified::Unreadable);
             };
             if let Ok(data) = frame.into_data() {
-                if out.len() + data.len() > CARD_LOOKUP_RESPONSE_MAX {
+                if out.len() + data.len() > max {
                     // Never cut and read: a cut document could show a value the whole denies.
                     return Err(NotVerified::TooLarge);
                 }

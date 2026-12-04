@@ -86,7 +86,7 @@ pub struct PolicyHandler {
 
 mod card_lookups;
 mod link;
-pub(crate) use card_lookups::read_tool_accepts;
+pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal};
 
 pub struct PolicyHandlerParts {
     pub resolver: Arc<Resolver>,
@@ -1719,6 +1719,7 @@ impl PolicyHandler {
                     headers: &[],
                     raw_path: &app_path,
                     lookups: aurora_summary::template::no_lookups(),
+                    hints: &aurora_headers.context,
                 },
             );
             card_results = match (&winner, &registry, &app_match) {
@@ -1758,7 +1759,7 @@ impl PolicyHandler {
                 let err = ApiError::new(
                     StatusCode::FORBIDDEN,
                     "card_lookup_unverified",
-                    "This request needs the app to confirm what it points at, and the gateway could not get that confirmation right now, so the request was not sent and nobody was asked to approve it. Retry shortly; if it keeps failing, tell the user that the app could not be checked.",
+                    card_lookups::refusal(a, &card_results),
                 )
                 .with_details(json!({
                     "app_id": ctx.app_id,
@@ -1820,6 +1821,7 @@ impl PolicyHandler {
                     headers: &all_headers,
                     raw_path: &app_path,
                     lookups: &card_results,
+                    hints: &aurora_headers.context,
                 },
             )
             .await;

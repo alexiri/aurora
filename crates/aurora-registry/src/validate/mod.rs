@@ -24,8 +24,8 @@ use regex::Regex;
 
 use crate::Violation;
 use crate::manifest::{
-    Access, App, BodyCheck, CONNECTION_HOST, Connect, FieldType, Finalize, FormField, Hook,
-    HostRule, INSTANCE_HOST, Inject, LDAP_MAX_ATTRIBUTES, LDAP_MAX_ENTRIES, Ldap, Manifest,
+    Access, App, BodyCheck, CONNECTION_HOST, Connect, Decoder, FieldType, Finalize, FormField,
+    Hook, HostRule, INSTANCE_HOST, Inject, LDAP_MAX_ATTRIBUTES, LDAP_MAX_ENTRIES, Ldap, Manifest,
     OwnServer, Probe, ProbeMethod, SECRET_LINK_HOST_SUFFIX, SECRET_LINK_PREFIX_MAX,
     SECRET_LINK_PRESETS_MAX, SECRET_LINK_TOOL_HOST, SecretLink, SecretLinkMode, Source, Store,
     TokenKind, Transform, UrlOrTemplate, preset_file_ok,
@@ -1232,9 +1232,71 @@ fn lookup_rules(
     cx: &mut Ctx<'_>,
 ) {
     use crate::manifest::lookup::{
-        GetError, VarPattern, parse_get, valid_name, valid_take_pointer,
+        GetError, HINT_PREFIX, VarPattern, parse_get, valid_find_take, valid_name,
+        valid_take_pointer,
     };
-    use aurora_core::limits::{CARD_LOOKUP_TAKES_MAX, CARD_LOOKUP_VARS_MAX, CARD_LOOKUPS_MAX};
+    use aurora_core::limits::{
+        CARD_FIND_VALUES_MAX, CARD_HINT_DESCRIPTION_MAX, CARD_HINTS_MAX, CARD_LOOKUP_TAKES_MAX,
+        CARD_LOOKUP_VARS_MAX, CARD_LOOKUPS_MAX,
+    };
+    // (P6-CARD-3) Context hints: declared, bounded, described, and used by a lookup.
+    if a.hints.len() > CARD_HINTS_MAX {
+        cx.v(
+            "lookup_hint_invalid",
+            &format!("{p}/hints"),
+            format!("at most {CARD_HINTS_MAX} hints per entry"),
+        );
+    }
+    for (name, h) in &a.hints {
+        let hp = format!("{p}/hints/{name}");
+        let said = h.description.trim();
+        if !valid_name(name)
+            || said.is_empty()
+            || said.chars().count() > CARD_HINT_DESCRIPTION_MAX
+            || h.description.chars().any(char::is_control)
+        {
+            cx.v(
+                "lookup_hint_invalid",
+                &hp,
+                "a hint has a name `[a-z][a-z0-9_]{0,31}` and a one-line description of at most 120 characters",
+            );
+        }
+        if VarPattern::parse(&h.pattern).is_none() {
+            cx.v(
+                "lookup_var_pattern_invalid",
+                &format!("{hp}/pattern"),
+                "a pattern is `^[class]{min,max}$` over letters, digits, `_` and `-`, at most 128 long",
+            );
+        }
+        let place = format!("{{{HINT_PREFIX}{name}}}");
+        if !a.lookups.values().any(|l| l.get.contains(&place)) {
+            cx.v(
+                "lookup_hint_unused",
+                &hp,
+                format!("no lookup's `get` uses `{place}`"),
+            );
+        }
+    }
+    // (P6-CARD-3) One list lookup per card, and room for a row per value it may look for.
+    let finds: BTreeSet<&str> = a
+        .lookups
+        .iter()
+        .filter(|(_, l)| l.find.is_some())
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if finds.len() > 1 {
+        cx.v(
+            "lookup_find_invalid",
+            &format!("{p}/lookups"),
+            "at most one lookup of an entry has `find`",
+        );
+    }
+    let repeated = a
+        .fields
+        .iter()
+        .filter(|f| matches!(&f.source, Source::Lookup { lookup, .. } if finds.contains(lookup.as_str())))
+        .count();
+    let rows = a.fields.len() + repeated * (CARD_FIND_VALUES_MAX - 1);
     let mut used: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (j, f) in a.fields.iter().enumerate() {
         let Source::Lookup { lookup, take } = &f.source else {
@@ -1265,12 +1327,14 @@ fn lookup_rules(
         }
         return;
     }
-    // Room for the Warning rows a card puts first (the lookups', the body's, the address's).
-    if a.fields.len() > SUMMARY_FIELDS_MAX as usize - 3 {
+    // Room for every Warning row a card may put first, so the card's row cap never drops a
+    // row unsaid: (P6-CARD-3 review) the address's, the form's, the body's, the lookups' and
+    // the one for quoted text not shown whole.
+    if rows > SUMMARY_FIELDS_MAX as usize - 5 {
         cx.v(
             "summary_too_many_fields",
             &format!("{p}/fields"),
-            "a card with lookups declares at most 30 fields",
+            "a card with lookups has at most 28 rows (a field of a `find` lookup counts four times)",
         );
     }
     if a.lookups.len() > CARD_LOOKUPS_MAX {
@@ -1349,7 +1413,20 @@ fn lookup_rules(
             }
         }
         let vars: Vec<&str> = l.vars.keys().map(String::as_str).collect();
-        match parse_get(&l.get, &vars) {
+        let hints: Vec<&str> = a.hints.keys().map(String::as_str).collect();
+        if let Some(f) = &l.find {
+            find_rules(f, &l.get, &lp, injected, cx);
+        }
+        for q in &l.quoted {
+            if !l.take.contains_key(q) {
+                cx.v(
+                    "lookup_take_unknown",
+                    &format!("{lp}/quoted"),
+                    format!("`quoted` names `{q}`, which the lookup does not take"),
+                );
+            }
+        }
+        match parse_get(&l.get, &vars, &hints) {
             Ok(pieces) => {
                 for v in &vars {
                     let appears = pieces
@@ -1397,11 +1474,15 @@ fn lookup_rules(
             );
         }
         for (t, ptr) in &l.take {
-            if !valid_name(t) || !valid_take_pointer(ptr) {
+            let pointed = match &l.find {
+                Some(f) => valid_find_take(&f.each, ptr),
+                None => valid_take_pointer(ptr),
+            };
+            if !valid_name(t) || !pointed {
                 cx.v(
                     "lookup_take_invalid",
                     &format!("{lp}/take/{t}"),
-                    "a take is `name: /json/pointer` with no `*`",
+                    "a take is `name: /json/pointer`; it has a `*` only in a `find` lookup, where it follows the steps of `each`",
                 );
             }
             if !used.contains(&(name.as_str(), t.as_str())) {
@@ -1412,6 +1493,88 @@ fn lookup_rules(
                 );
             }
         }
+    }
+}
+
+/// (P6-CARD-3) A lookup's `find`: one list with `*` steps, one pointer compared with a value (or
+/// the values of one list) of the held request that matches a bounded pattern, `require_true`
+/// pointers, and paging whose two parameters the `get` does not set itself.
+fn find_rules(
+    f: &crate::manifest::Find,
+    get: &str,
+    lp: &str,
+    injected: &BTreeSet<String>,
+    cx: &mut Ctx<'_>,
+) {
+    use crate::manifest::lookup::{
+        VarPattern, valid_each_pointer, valid_page_param, valid_take_pointer,
+    };
+    use aurora_core::limits::CARD_FIND_PAGE_SIZE_MAX;
+    let fp = format!("{lp}/find");
+    let mut bad = |at: &str, msg: &str| cx.v("lookup_find_invalid", &format!("{fp}{at}"), msg);
+    if !valid_each_pointer(&f.each) {
+        bad("/each", "`each` is a pointer that ends in `*`");
+    }
+    if !valid_take_pointer(&f.by) {
+        bad("/by", "`by` is a pointer inside the element, with no `*`");
+    }
+    if f.require_true.len() > 4 || !f.require_true.iter().all(|p| valid_take_pointer(p)) {
+        bad(
+            "/require_true",
+            "at most 4 pointers inside the element, with no `*`",
+        );
+    }
+    let (a, b) = (&f.pages.param, &f.pages.size_param);
+    if !valid_page_param(a) || !valid_page_param(b) || a == b {
+        bad(
+            "/pages",
+            "`param` and `size_param` are two names of `a-z` and `_`",
+        );
+    }
+    if f.pages.size == 0 || f.pages.size > CARD_FIND_PAGE_SIZE_MAX {
+        bad("/pages/size", "a page holds between 1 and 100 elements");
+    }
+    let set = get.split_once('?').is_some_and(|(_, q)| {
+        q.split('&')
+            .filter_map(|kv| kv.split('=').next())
+            .any(|k| k == a || k == b)
+    });
+    if set {
+        bad("/pages", "`get` may not set the paging parameters itself");
+    }
+    if VarPattern::parse(&f.wanted.pattern).is_none() {
+        cx.v(
+            "lookup_var_pattern_invalid",
+            &format!("{fp}/wanted/pattern"),
+            "a pattern is `^[class]{min,max}$` over letters, digits, `_` and `-`, at most 128 long",
+        );
+    }
+    let read = match &f.wanted.source {
+        Source::Path { segment } => *segment > 0,
+        Source::Query { .. } => true,
+        // A list is one `json` step whose only `*` is its last.
+        Source::Body { steps } => match steps.as_slice() {
+            [Decoder::Json(p)] => {
+                let all = p.split('/').filter(|s| *s == "*").count();
+                all == 0 || (all == 1 && p.ends_with("/*"))
+            }
+            _ => false,
+        },
+        Source::Header { name } => {
+            let n = name.to_ascii_lowercase();
+            !(FORBIDDEN_HEADERS.contains(&n.as_str())
+                || n.starts_with("proxy-")
+                || n.starts_with("x-aurora-")
+                || injected.contains(&n))
+        }
+        Source::Lookup { .. } => false,
+    };
+    if !read {
+        cx.v(
+            "lookup_var_source",
+            &format!("{fp}/wanted"),
+            "`wanted` reads one value of the request, or the elements of one JSON list of its body",
+        );
     }
 }
 

@@ -1,5 +1,5 @@
 //! Serde model of manifest contract v1 (09 §3). Strict: unknown keys fail.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1058,6 +1058,22 @@ pub struct Approval {
     /// instead of asking about it (at the hold and again at release).
     #[serde(default, skip_serializing_if = "is_false")]
     pub lookup_required: bool,
+    /// (P6-CARD-3) Context the caller may state about the request in the `X-Aurora-Context`
+    /// header, by name, for a lookup's `get` to use as `{hint.<name>}`. A hint is a question
+    /// the caller asks, never a fact: only what a lookup then finds is shown.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hints: BTreeMap<String, Hint>,
+}
+
+/// (P6-CARD-3) One declared context hint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    /// What the stated value must look like ([`crate::manifest::lookup::VarPattern`]); a value
+    /// that does not match is never used.
+    pub pattern: String,
+    /// What to put there, in words for the caller: the refusal of a request that lacks it says it.
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1077,7 +1093,63 @@ pub struct Lookup {
     /// The app path of the read: starts with `/`, `{name}` for a variable, no host, no `..`.
     pub get: String,
     /// Name -> JSON pointer into the answer (the `json` decoder's rules); a card field names one.
+    /// With `find`, a pointer's `*` steps stand for the element found.
     pub take: BTreeMap<String, String>,
+    /// (P6-CARD-3) The answer is a paged list: find in it the elements the request names, and
+    /// take the values of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub find: Option<Find>,
+    /// (P6-CARD-3) `take` names whose value the card shows quoted, with line breaks, tabs,
+    /// repeated spaces and invisible characters written out, saying when it was cut: text that
+    /// somebody on the platform typed and that the request acts on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub quoted: BTreeSet<String>,
+    /// (P6-CARD-3) The answer carries long text beside the values taken (an object with its
+    /// description): it is read up to `CARD_FIND_RESPONSE_MAX` instead of
+    /// `CARD_LOOKUP_RESPONSE_MAX`. A `find` lookup's pages are read up to that anyway.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub large_answer: bool,
+}
+
+impl Lookup {
+    /// The most bytes of one answer of this lookup the gateway reads.
+    #[must_use]
+    pub fn response_max(&self) -> usize {
+        if self.large_answer || self.find.is_some() {
+            aurora_core::limits::CARD_FIND_RESPONSE_MAX
+        } else {
+            aurora_core::limits::CARD_LOOKUP_RESPONSE_MAX
+        }
+    }
+}
+
+/// (P6-CARD-3) "The element of this list whose `by` equals a value of the held request": one
+/// list path, one equality, no expressions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Find {
+    /// A pointer into each page with `*` steps, naming the elements searched; its first step
+    /// before the first `*` is the page's list (an empty one ends the paging).
+    pub each: String,
+    /// A pointer inside an element: its value is compared with what the request names.
+    pub by: String,
+    /// What the request names: one value, or (a `body` source whose one `json` step ends in
+    /// `/*`) every element of a list; each must match the pattern.
+    pub wanted: LookupVar,
+    /// Pointers inside the found element that must be `true`: else it is found but not open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub require_true: Vec<String>,
+    pub pages: Pages,
+}
+
+/// (P6-CARD-3) How the list is paged: the gateway adds `<size_param>=<size>&<param>=<n>` to the
+/// `get`, from 1, until an empty page, every value found, or `CARD_LOOKUP_PAGES_MAX`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pages {
+    pub param: String,
+    pub size_param: String,
+    pub size: u32,
 }
 
 /// (P6-CARD-1) A value of the held request a lookup uses, and what it must look like.
