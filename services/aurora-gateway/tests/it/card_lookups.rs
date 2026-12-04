@@ -1438,8 +1438,10 @@ async fn a_value_declared_whole_is_shown_whole_or_nobody_is_asked() {
     for body in [
         // More lines than a card shows.
         json!({"message": "x\n".repeat(201)}),
-        // Longer than the gateway reads for a card.
-        json!({"message": "y".repeat(aurora_core::limits::APPROVAL_BODY_PEEK)}),
+        // Longer than a card's blocks hold.
+        json!({"message": "y".repeat(aurora_core::limits::CARD_BLOCK_BYTES_MAX + 1)}),
+        // Longer than the gateway reads for a card that shows a body value whole.
+        json!({"message": "y".repeat(aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK)}),
     ] {
         let db = TestDb::new().await;
         let env = start_parking(db.pool().clone(), with_message(true)).await;
@@ -1464,6 +1466,61 @@ async fn a_value_declared_whole_is_shown_whole_or_nobody_is_asked() {
             .unwrap();
     assert_eq!(stored, old);
     assert_ne!(old, new);
+}
+
+/// (FIX-331 review, D-555) Where the card's lookups are not required too: a message next to a
+/// file's content longer than the usual 16 KiB prefix is read and shown on the card, and a
+/// body longer than the gateway reads for such a card is refused, never asked about with the
+/// message unshown.
+#[tokio::test]
+async fn a_whole_value_next_to_a_long_body_is_read_or_refused() {
+    let snap = || {
+        let mut s = snapshot(false);
+        s["apps"][0]["approvals"]["cancel_booking"]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"label": "Message", "source": "body",
+                         "steps": [{"json": "/message"}], "whole": true}));
+        s
+    };
+    let content = "z".repeat(40 * 1024);
+    {
+        let db = TestDb::new().await;
+        let env = start_parking(db.pool().clone(), snap()).await;
+        let r = send_json(
+            &env,
+            CANCEL,
+            &json!({"message": "Add notes\n\nwhy", "content": content}),
+        )
+        .await;
+        let (code, id) = parked(&r);
+        assert_eq!(code, "approval_parked", "{}", r.body);
+        let v: Value = sqlx::query_scalar("SELECT summary FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+        let f = v["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["label"] == "Message")
+            .unwrap_or_else(|| panic!("no message on the card: {v}"));
+        assert_eq!(f["value"], "Add notes\n\nwhy", "{v}");
+    }
+    let db = TestDb::new().await;
+    let env = start_parking(db.pool().clone(), snap()).await;
+    let r = send_json(
+        &env,
+        CANCEL,
+        &json!({"message": "Add notes",
+                "content": "z".repeat(aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK)}),
+    )
+    .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("card_text_not_whole"), "{}", r.body);
+    assert_eq!(approvals(&env).await, 0);
+    assert!(env.executed().is_empty());
 }
 
 /// The approval entry of the cancel tool of a snapshot.

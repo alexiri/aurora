@@ -1541,8 +1541,20 @@ impl PolicyHandler {
             }
         }
         // 7. decision (nothing decrypted yet).
-        let peek = body_prefix[..body_prefix.len().min(APPROVAL_BODY_PEEK)].to_vec();
-        let peek_truncated = truncated || body_prefix.len() > APPROVAL_BODY_PEEK;
+        // (FIX-331 review, D-555) A card that shows a body value whole (a commit message next
+        // to a file's content) reads a longer prefix: past it, the request is refused rather
+        // than asked about with the value unshown. Rules still read only their own buffer.
+        let peek_max = crate::hold::summary_peek(app_match.as_ref(), ctx.tool_id.as_deref());
+        let (peek, peek_truncated) = if may_hold && truncated && body_prefix.len() < peek_max {
+            let (p, t, b) = buffer_prefix(body, peek_max).await;
+            body = b;
+            (p.to_vec(), t)
+        } else {
+            (
+                body_prefix[..body_prefix.len().min(peek_max)].to_vec(),
+                truncated || body_prefix.len() > peek_max,
+            )
+        };
         let facts = RequestFacts {
             host: host.clone(),
             port,

@@ -703,7 +703,9 @@ fn execute(
         );
         return Ok(obs);
     }
-    // (FIX-331) Nor is a request asked about whose card cannot show a `whole` value.
+    // (FIX-331) Nor is a request asked about whose card cannot show a `whole` value; read as
+    // much of the body as the live gateway reads for that card.
+    let peek_max = crate::hold::summary_peek(Some(&m), tool.map(|t| t.id.as_str()));
     if let Some(why) = crate::hold::card_unshown(
         Some(l),
         Some(&m),
@@ -716,8 +718,8 @@ fn execute(
             query: query.as_deref(),
             content_type,
             header: &hdr,
-            body_prefix: &body[..body.len().min(aurora_core::limits::APPROVAL_BODY_PEEK)],
-            truncated: body.len() > aurora_core::limits::APPROVAL_BODY_PEEK,
+            body_prefix: &body[..body.len().min(peek_max)],
+            truncated: body.len() > peek_max,
             headers: &[],
             raw_path: &app_path,
             lookups: &card_results,

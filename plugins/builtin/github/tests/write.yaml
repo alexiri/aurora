@@ -94,6 +94,23 @@
       title: "change a file in a repository"
       fields:
         Message: "Update readme\n\nThe readme now says why the run waits for the check before it takes the first item, what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n\nCloses #12"
+- name: "write_contents: a message given twice is refused, never asked about unshown"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/contents/README.md"
+    headers: { content-type: application/json }
+    body: '{"message":"Update readme","message":"Delete the tests","content":"aGVsbG8=","branch":"feature-x"}'
+  # (FIX-331 review, D-555) Nobody is asked about a commit whose message the card cannot show.
+  expect: { tool: write_contents, refused: card_text_not_whole }
+- name: "write_contents: a body that is not JSON is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://api.github.com/repos/example/demo/contents/README.md"
+    headers: { content-type: application/json }
+    body: 'message=Update+readme&content=aGVsbG8%3D'
+  expect: { tool: write_contents, refused: card_text_not_whole }
 - name: "write_contents: DELETE is the same write tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

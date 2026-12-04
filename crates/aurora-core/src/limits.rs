@@ -78,6 +78,10 @@ pub fn effective_approval_timeout_secs(rule: Option<u32>, default: u64, min: u64
     }
 }
 pub const APPROVAL_BODY_PEEK: usize = 16 * KIB;
+/// (FIX-331 review, D-555) The body prefix an approval card reads when the tool's entry declares
+/// a body value `whole` (a commit message next to a file's content): a request whose body is
+/// longer is refused (`card_text_not_whole`) instead of asked about with the value unshown.
+pub const APPROVAL_WHOLE_BODY_PEEK: usize = 256 * KIB;
 /// default; allowed range is `_MIN..=_MAX`.
 pub const CONDITION_BODY_BUFFER: usize = 256 * KIB;
 pub const CONDITION_BODY_BUFFER_MIN: usize = 4 * KIB;

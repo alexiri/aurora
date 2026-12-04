@@ -773,9 +773,19 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
 pub enum Unshown {
     /// It does not fit the room a card has for blocks; the field's label.
     TooLong(String),
-    /// (`lookup_required` entries) The request cannot be read where it is: too long a body,
-    /// or one with two readings; the field's label.
+    /// The request cannot be read where it is: too long a body, one with two readings, or
+    /// (FIX-331 review) one none of the `whole` values could be read from; the field's label.
     Unread(String),
+}
+
+/// (FIX-331 review) Whether the entry shows a value of the body whole: the gateway then reads
+/// [`aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK`] of the body for its card, not the usual
+/// prefix.
+#[must_use]
+pub fn reads_whole_body(a: &Approval) -> bool {
+    a.fields
+        .iter()
+        .any(|f| f.whole && matches!(f.source, Source::Body { .. }))
 }
 
 /// (FIX-331) Whether the card [`summarize`] builds leaves a `whole` value of the entry
@@ -831,6 +841,8 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     // (P6-CARD-3 review) A text shown with characters written out that a reader would not have
     // seen is said first too.
     let mut hidden = false;
+    // (FIX-331 review) Whether a `whole` value of the body is on the card.
+    let mut whole_from_body = false;
     for f in &a.fields {
         if let Source::Lookup { lookup, .. } = &f.source {
             // All rows of a lookup stand together, where its first field is declared.
@@ -858,13 +870,18 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             }
             continue;
         }
-        // (FIX-331) Where the entry's request must be understood, a value it declares
-        // `whole` that cannot be read at all is not one that can be left off.
-        if f.whole && a.lookup_required {
+        // (FIX-331, D-555) A value the entry declares `whole` that cannot be read for certain
+        // is not one that can be left off: a body read only in part, or one with two readings,
+        // refuses the request on every entry (FIX-331 review: not only where the card's
+        // lookups are required; a long file next to the message is read by a longer prefix,
+        // `APPROVAL_WHOLE_BODY_PEEK`). A body a value's decoder cannot read refuses it where
+        // the request must be understood; elsewhere when no `whole` value of the body is on
+        // the card at all (below): a form body is not JSON, and its form value says it.
+        if f.whole {
             let blind = match &f.source {
                 Source::Body { steps } => {
                     inp.truncated
-                        || unreadable
+                        || (unreadable && a.lookup_required)
                         || doubt.is_some()
                         || (form_doubt && form_first(steps))
                 }
@@ -879,6 +896,9 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
             continue;
         }
         if let Some(value) = source_value(&f.source, inp).filter(|v| !v.is_empty()) {
+            if f.whole && matches!(f.source, Source::Body { .. }) {
+                whole_from_body = true;
+            }
             // (P6-CARD-4) What a request proposes to write is shown whole, as a looked-up text
             // is.
             let long = block::has_lines(&value) || value.chars().count() > SUMMARY_VALUE_MAX;
@@ -899,6 +919,18 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
                 SummaryField::line(f.label.clone(), value)
             });
         }
+    }
+    // (FIX-331 review) A body that none of the entry's `whole` body values could be read from
+    // (not JSON for a JSON value, not a form for a form one) may still carry one the receiver
+    // reads: nobody is asked about it.
+    if unreadable
+        && !whole_from_body
+        && let Some(f) = a
+            .fields
+            .iter()
+            .find(|f| f.whole && matches!(f.source, Source::Body { .. }))
+    {
+        unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
     }
     if hidden {
         fields.insert(
@@ -927,6 +959,15 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
         fields.insert(0, crate::warning(say));
     } else if too_long {
         fields.insert(0, crate::warning(TOO_LARGE.to_owned()));
+    }
+    // (FIX-331 review) A card keeps its first `SUMMARY_FIELDS_MAX` rows: a `whole` value past
+    // them would be dropped unseen.
+    if let Some(f) = fields
+        .iter()
+        .skip(aurora_core::limits::SUMMARY_FIELDS_MAX as usize)
+        .find(|r| a.fields.iter().any(|f| f.whole && f.label == r.label))
+    {
+        unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
     }
     let link = a
         .link
@@ -2569,10 +2610,83 @@ mod tests {
             ] {
                 let (s, why) = look(required, &b, truncated);
                 assert!(val(&s, "Message").is_none(), "{s:?}");
-                assert_eq!(why, required.then(|| Unshown::Unread("Message".into())));
+                // (FIX-331 review) On every entry, not only where lookups are required.
+                assert_eq!(why, Some(Unshown::Unread("Message".into())), "{required}");
             }
         }
         // No message at all: nothing to show.
         assert_eq!(look(true, b"{}", false).1, None);
+        assert_eq!(look(false, b"{}", false).1, None);
+        assert!(reads_whole_body(&entry(false)));
+    }
+
+    /// (FIX-331 review) A form body is not JSON: its form value is the one shown, and the
+    /// request may be asked about. A body neither value reads is refused; one with the form
+    /// value given twice too.
+    #[test]
+    fn a_whole_value_from_a_form_or_from_neither() {
+        let a: Approval = serde_json::from_value(json!({"title":"T","fields":[
+            {"label":"Message","source":"body","steps":[{"json":"/m"}],"whole":true},
+            {"label":"Message (form)","source":"body","steps":[{"form":"m"}],"whole":true}]}))
+        .unwrap();
+        let look = |ct: &'static str, body: &[u8]| {
+            let hdr = move |n: &str| {
+                n.eq_ignore_ascii_case("content-type")
+                    .then(|| ct.to_owned())
+            };
+            let inp = Input {
+                host: "api.example.com",
+                base_path: None,
+                path: "/x",
+                query: None,
+                header: &hdr,
+                body_prefix: body,
+                truncated: false,
+                declared_hosts: &[],
+                web_hosts: &[],
+                injected_headers: &[],
+                raw_path: "/x",
+                lookups: no_lookups(),
+                hints: no_hints(),
+            };
+            (summarize(&a, &inp), unshown(&a, &inp))
+        };
+        let form = "application/x-www-form-urlencoded";
+        let (s, why) = look(form, b"m=Form+message");
+        assert_eq!(val(&s, "Message (form)").as_deref(), Some("Form message"));
+        assert_eq!(why, None);
+        let (_, why) = look("application/json", b"m=Form+message");
+        assert_eq!(why, Some(Unshown::Unread("Message".into())));
+        let (_, why) = look(form, b"m=a&m=b");
+        assert!(matches!(why, Some(Unshown::Unread(_))), "{why:?}");
+    }
+
+    /// (FIX-331 review) A `whole` row past the rows a card keeps is reported, not dropped.
+    #[test]
+    fn a_whole_value_past_the_last_row_is_reported() {
+        let mut fields: Vec<serde_json::Value> = (0..aurora_core::limits::SUMMARY_FIELDS_MAX)
+            .map(|i| json!({"label": format!("P{i}"), "source":"path","segment":1}))
+            .collect();
+        fields
+            .push(json!({"label":"Message","source":"body","steps":[{"json":"/m"}],"whole":true}));
+        let a: Approval = serde_json::from_value(json!({"title":"T","fields":fields})).unwrap();
+        let hdr = |_: &str| None;
+        let inp = Input {
+            host: "api.example.com",
+            base_path: None,
+            path: "/x",
+            query: None,
+            header: &hdr,
+            body_prefix: br#"{"m":"hello"}"#,
+            truncated: false,
+            declared_hosts: &[],
+            web_hosts: &[],
+            injected_headers: &[],
+            raw_path: "/x",
+            lookups: no_lookups(),
+            hints: no_hints(),
+        };
+        assert_eq!(unshown(&a, &inp), Some(Unshown::TooLong("Message".into())));
+        assert!(val(&summarize(&a, &inp), "Message").is_none());
     }
 }

@@ -181,8 +181,8 @@ pub(crate) fn unshown_refusal(why: &aurora_summary::template::Unshown) -> String
             aurora_core::limits::CARD_BLOCK_BYTES_MAX / 1024,
         ),
         Unshown::Unread(label) => format!(
-            "This request was not sent and nobody was asked to approve it: \"{label}\" cannot be read for certain from the request, so an approval card could not show it. Send one JSON body with `Content-Type: application/json`, each name once, no longer than {} KiB.",
-            aurora_core::limits::APPROVAL_BODY_PEEK / 1024,
+            "This request was not sent and nobody was asked to approve it: \"{label}\" cannot be read for certain from the request, so an approval card could not show it. Send one JSON body with `Content-Type: application/json`, each name once, no longer than {} KiB in all (split a larger change into several smaller requests).",
+            aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK / 1024,
         ),
     }
 }

@@ -331,6 +331,21 @@ fn with_input<T>(
     })
 }
 
+/// (FIX-331 review) How much of the body the card of tool `tool_id` of app `app` reads: the
+/// usual prefix, or a longer one where the entry shows a body value whole (a commit message
+/// next to a file's content).
+pub fn summary_peek(app: Option<&AppMatch<'_>>, tool_id: Option<&str>) -> usize {
+    let whole = app
+        .zip(tool_id)
+        .and_then(|(m, t)| m.app.approvals.get(t))
+        .is_some_and(template::reads_whole_body);
+    if whole {
+        aurora_core::limits::APPROVAL_WHOLE_BODY_PEEK
+    } else {
+        aurora_core::limits::APPROVAL_BODY_PEEK
+    }
+}
+
 /// (FIX-331, D-555) Why the request may not be asked about at all: its card cannot show a
 /// value the tool's entry declares `whole`.
 pub fn card_unshown(
