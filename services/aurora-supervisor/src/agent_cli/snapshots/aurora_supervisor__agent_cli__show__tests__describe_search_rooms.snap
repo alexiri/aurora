@@ -12,3 +12,4 @@ parameters:
   repeat_frequency (query, string, required) one of NEVER|DAY default NEVER
 items at: $
 example: aurora-agent call indico search_rooms building=<string> repeat_frequency=NEVER
+files: name=@file sends a file's text as the value and name:=@file.json its JSON; write name=\@… for text that starts with @

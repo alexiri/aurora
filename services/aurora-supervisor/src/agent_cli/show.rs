@@ -3,6 +3,7 @@
 use aurora_core::limits::AGENT_CLI_PREVIEW_MAX;
 
 use super::api::{ApiDoc, AppFolder, Operation, Pagination, Param};
+use super::request::FILE_ARGS_HELP;
 use super::text::{bound, oneline};
 
 const SUMMARY_MAX: usize = 100;
@@ -428,6 +429,9 @@ fn describe_with(doc: &ApiDoc, op: &Operation, desc_max: usize) -> String {
         o.push_str(&format!("items at: {}\n", oneline(i, 60)));
     }
     o.push_str(&format!("example: {}\n", example(&doc.app.id, op)));
+    if !op.params.is_empty() || op.body.as_ref().is_some_and(|b| !b.fields.is_empty()) {
+        o.push_str(&format!("files: {FILE_ARGS_HELP}\n"));
+    }
     // (C-911) A webhook can be checked without sending: the dry run shows the rendered body.
     if op.account.is_some() && op.params.iter().any(|p| p.name == "X-Aurora-Dry-Run") {
         o.push_str(&format!(

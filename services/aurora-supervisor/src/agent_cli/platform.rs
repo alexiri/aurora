@@ -19,7 +19,7 @@ use tokio::net::UnixStream;
 use super::call::{CallOpts, EXIT_UPSTREAM, Env, Outcome};
 use super::files;
 use super::preview;
-use super::request::{Arg, parse_args};
+use super::request::{Arg, FILE_ARGS_HELP, parse_args, quoted};
 use super::show::bound_lines;
 use super::text::{bound, oneline};
 use crate::tools::{BridgeRequest, BridgeResponse, Method};
@@ -29,7 +29,7 @@ pub const EXIT_TRANSPORT: u8 = 4;
 const NO_SESSION: &str = "platform tools are available inside a conversation turn (no session: AURORA_SESSION is not set)";
 /// A result up to this size is printed whole; a larger one is saved and previewed.
 const INLINE_MAX: usize = 1_500;
-/// Largest `--body` file.
+/// Largest `--body` file, and the largest files and values of the arguments.
 const BODY_MAX: usize = 1024 * 1024;
 const SAVE_MAX: usize = 16 * 1024 * 1024;
 
@@ -212,8 +212,10 @@ pub fn describe(tools: &[ToolDescriptor], name: &str) -> Result<String, Outcome>
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let mut example = format!("aurora-agent call aurora {}", t.name);
+    let mut files = String::new();
     o.push_str("parameters:\n");
     if let Some(p) = props.filter(|p| !p.is_empty()) {
+        files = format!("files: {FILE_ARGS_HELP}\n");
         for (k, v) in p {
             let ty = type_of(v);
             let req = required.contains(&k.as_str());
@@ -237,7 +239,7 @@ pub fn describe(tools: &[ToolDescriptor], name: &str) -> Result<String, Outcome>
     } else {
         o.push_str("  (none)\n");
     }
-    o.push_str(&format!("example: {example}\n"));
+    o.push_str(&format!("example: {example}\n{files}"));
     Ok(bound(&o))
 }
 
@@ -245,7 +247,7 @@ pub fn describe(tools: &[ToolDescriptor], name: &str) -> Result<String, Outcome>
 /// type; `name:=<json>` is taken as given).
 fn coerce(schema: Option<&Value>, name: &str, raw: &str) -> Result<Value, String> {
     let ty = schema.map(type_of).unwrap_or_default();
-    let bad = |what: &str| format!("argument {name}: {raw:?} is not {what}");
+    let bad = |what: &str| format!("argument {name}: {} is not {what}", quoted(raw, 120));
     match ty.as_str() {
         "integer" => raw
             .parse::<i64>()
@@ -276,12 +278,13 @@ fn read_body(spec: &str) -> Result<Map<String, Value>, String> {
         std::io::stdin()
             .take(BODY_MAX as u64 + 1)
             .read_to_end(&mut buf)
-    } else {
-        let p = spec.strip_prefix('@').unwrap_or(spec);
+    } else if let Some(p) = spec.strip_prefix('@') {
         std::fs::File::open(p)
             .map_err(|e| format!("--body {p}: {e}"))?
             .take(BODY_MAX as u64 + 1)
             .read_to_end(&mut buf)
+    } else {
+        return Err("--body takes @file or - (stdin)".into());
     };
     r.map_err(|e| format!("--body: {e}"))?;
     if buf.len() > BODY_MAX {
@@ -307,7 +310,8 @@ fn text_of(r: &ToolResult) -> String {
         .join("\n")
 }
 
-/// `call aurora <tool> [name=value | name:=<json> …] [--body @file] [--out F] [--raw]`.
+/// `call aurora <tool> [name=value | name=@file | name:=<json> | name:=@file …] [--body @file|-]
+/// [--out F] [--raw]`.
 pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
     let Some((tool, args)) = rest.split_first() else {
         return Outcome::usage("call aurora: name a tool (`aurora-agent list aurora`)");
@@ -316,7 +320,7 @@ pub async fn call(env: &Env, rest: &[String], opts: &CallOpts) -> Outcome {
         Ok(s) => s,
         Err(o) => return o,
     };
-    let parsed = match parse_args(args) {
+    let parsed = match parse_args(args, BODY_MAX) {
         Ok(a) => a,
         Err(e) => return Outcome::usage(e),
     };

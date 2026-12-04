@@ -12,3 +12,4 @@ parameters:
 body (application/json):
   reason (string, required)
 example: aurora-agent call indico book_room id=<integer> reason=<string>
+files: name=@file sends a file's text as the value and name:=@file.json its JSON; write name=\@… for text that starts with @
