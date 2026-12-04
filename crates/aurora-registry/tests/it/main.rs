@@ -8,6 +8,7 @@ mod app_skills_package;
 mod builtin_versions;
 mod family;
 mod find_lookups;
+mod gitlab_operations;
 mod grants_params;
 mod identify;
 mod instances;

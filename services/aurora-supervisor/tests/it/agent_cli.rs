@@ -800,10 +800,11 @@ async fn a_catalogue_entry_needs_an_explicit_path_and_an_unlisted_app_is_a_usage
     // (FIX-239) The refusal gives the command that works.
     assert!(
         o.err
-            .contains("aurora-agent call demo --method GET --path /events/<id>"),
+            .contains("aurora-agent call demo list_events --path /events/<id>"),
         "{}",
         o.err
     );
+    assert!(!o.err.contains("--method"), "{}", o.err);
     let o = agent_cli::execute(&s.env, &s.apps, call("nope", &["x"])).await;
     assert_eq!(o.code, 2);
     // A database app (a folder without api.json) says so and points to app.md.
@@ -811,6 +812,337 @@ async fn a_catalogue_entry_needs_an_explicit_path_and_an_unlisted_app_is_a_usage
     let o = agent_cli::execute(&s.env, &s.apps, call("dbapp", &["x"])).await;
     assert_eq!(o.code, 2);
     assert!(o.err.contains("app.md"), "{}", o.err);
+}
+
+/// (FIX-336) The command the refusal of a pattern entry gives is accepted as it stands: the
+/// method is the entry's, `field:=<json>` builds the JSON body.
+#[tokio::test]
+async fn a_pattern_entry_is_called_by_name_with_a_path_and_sends_its_own_method() {
+    let m = mock(|_, _| Resp::json(201, &json!({"ok": true}))).await;
+    let s = sandbox("pattern-call");
+    let cat = op(
+        "make_note",
+        "PUT",
+        "/v1/things/*/notes",
+        json!({"source": "catalogue", "tool": "make_note", "access": {"A": "approval"}}),
+    );
+    write_api(&s.apps, "demo", &api_doc(m.port, 1, json!([cat])));
+    let o = agent_cli::execute(&s.env, &s.apps, call("demo", &["make_note"])).await;
+    assert_eq!(o.code, 2);
+    assert!(
+        o.err.contains(
+            "e.g. aurora-agent call demo make_note --path /v1/things/<id>/notes field:=<json> … or --body @<file.json>"
+        ),
+        "{}",
+        o.err
+    );
+    assert!(m.seen().is_empty());
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        set!(
+            call("demo", &["make_note", r#"body:="hello""#]),
+            path = Some("/v1/things/7/notes".into())
+        ),
+    )
+    .await;
+    assert_eq!(o.code, 0, "{}", o.err);
+    let seen = m.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "PUT");
+    assert_eq!(seen[0].target, "/v1/things/7/notes");
+    assert_eq!(seen[0].header("x-aurora-connection-id"), Some("c_0"));
+    assert_eq!(seen[0].header("content-type"), Some("application/json"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&seen[0].body).unwrap(),
+        json!({"body": "hello"})
+    );
+}
+
+/// (FIX-336, D-558) The GitLab package's merge request workflow is called by name: each new typed
+/// operation builds the method, path, query and JSON body GitLab documents.
+#[tokio::test]
+async fn the_gitlab_workflow_operations_are_called_by_name() {
+    let m = mock(|_, _| Resp::json(200, &json!({"ok": true}))).await;
+    let s = sandbox("gitlab-ops");
+    let file: Value = serde_json::from_str(include_str!(
+        "../../../../plugins/builtin/gitlab/agent/gitlab/operations.json"
+    ))
+    .unwrap();
+    write_api(
+        &s.apps,
+        "demo",
+        &api_doc(m.port, 1, file["operations"].clone()),
+    );
+    let p = "/api/v4/projects/42";
+    let cases: Vec<(Vec<&str>, &str, String, Value)> = vec![
+        (
+            vec![
+                "create_merge_request",
+                "project=42",
+                "source_branch=fix-login",
+                "target_branch=main",
+                "title=Fix login",
+                "description=Why and how",
+                "labels=bug,auth",
+                "assignee_ids:=[5]",
+                "reviewer_ids:=[6,7]",
+                "remove_source_branch=true",
+                "squash=false",
+            ],
+            "POST",
+            format!("{p}/merge_requests"),
+            json!({"source_branch": "fix-login", "target_branch": "main", "title": "Fix login",
+                   "description": "Why and how", "labels": "bug,auth", "assignee_ids": [5],
+                   "reviewer_ids": [6, 7], "remove_source_branch": true, "squash": false}),
+        ),
+        (
+            vec![
+                "update_merge_request",
+                "project=42",
+                "iid=3",
+                "title=Better title",
+                "description=d",
+                "target_branch=stable",
+                "state_event=close",
+                "labels=a",
+                "add_labels=b",
+                "remove_labels=c",
+                "assignee_ids:=[5]",
+                "reviewer_ids:=[6]",
+                "remove_source_branch=true",
+                "squash=true",
+                "discussion_locked=false",
+            ],
+            "PUT",
+            format!("{p}/merge_requests/3"),
+            json!({"title": "Better title", "description": "d", "target_branch": "stable",
+                   "state_event": "close", "labels": "a", "add_labels": "b", "remove_labels": "c",
+                   "assignee_ids": [5], "reviewer_ids": [6], "remove_source_branch": true,
+                   "squash": true, "discussion_locked": false}),
+        ),
+        (
+            vec![
+                "merge_merge_request",
+                "project=42",
+                "iid=3",
+                "merge_commit_message=Merge fix-login",
+                "squash_commit_message=Fix login",
+                "squash=true",
+                "should_remove_source_branch=true",
+                "sha=abc123",
+            ],
+            "PUT",
+            format!("{p}/merge_requests/3/merge"),
+            json!({"merge_commit_message": "Merge fix-login", "squash_commit_message": "Fix login",
+                   "squash": true, "should_remove_source_branch": true, "sha": "abc123"}),
+        ),
+        (
+            vec![
+                "create_merge_request_note",
+                "project=42",
+                "iid=3",
+                "body=Looks good",
+            ],
+            "POST",
+            format!("{p}/merge_requests/3/notes"),
+            json!({"body": "Looks good"}),
+        ),
+        (
+            vec!["create_issue_note", "project=42", "iid=7", "body=Fixed"],
+            "POST",
+            format!("{p}/issues/7/notes"),
+            json!({"body": "Fixed"}),
+        ),
+        (
+            vec![
+                "update_issue",
+                "project=42",
+                "iid=7",
+                "title=t",
+                "description=d",
+                "state_event=reopen",
+                "labels=a",
+                "add_labels=b",
+                "remove_labels=c",
+                "assignee_ids:=[5]",
+                "due_date=2026-12-31",
+            ],
+            "PUT",
+            format!("{p}/issues/7"),
+            json!({"title": "t", "description": "d", "state_event": "reopen", "labels": "a",
+                   "add_labels": "b", "remove_labels": "c", "assignee_ids": [5],
+                   "due_date": "2026-12-31"}),
+        ),
+        (
+            vec![
+                "create_branch",
+                "project=42",
+                "branch=fix-login",
+                "ref=main",
+            ],
+            "POST",
+            format!("{p}/repository/branches"),
+            json!({"branch": "fix-login", "ref": "main"}),
+        ),
+        (
+            vec!["delete_branch", "project=42", "branch=fix-login"],
+            "DELETE",
+            format!("{p}/repository/branches/fix-login"),
+            Value::Null,
+        ),
+        (
+            vec![
+                "create_pipeline",
+                "project=42",
+                "ref=main",
+                r#"variables:=[{"key":"DEPLOY","value":"no"}]"#,
+            ],
+            "POST",
+            format!("{p}/pipeline"),
+            json!({"ref": "main", "variables": [{"key": "DEPLOY", "value": "no"}]}),
+        ),
+        (
+            vec!["cancel_pipeline", "project=42", "pipeline=9"],
+            "POST",
+            format!("{p}/pipelines/9/cancel"),
+            Value::Null,
+        ),
+        (
+            vec![
+                "list_branches",
+                "project=42",
+                "search=fix",
+                "per_page=50",
+                "page=2",
+            ],
+            "GET",
+            format!("{p}/repository/branches?search=fix&per_page=50&page=2"),
+            Value::Null,
+        ),
+        (
+            vec![
+                "list_commits",
+                "project=42",
+                "ref_name=main",
+                "since=2026-01-01T00:00:00Z",
+                "path=src/main.rs",
+                "per_page=20",
+            ],
+            "GET",
+            format!(
+                "{p}/repository/commits?ref_name=main&since=2026-01-01T00%3A00%3A00Z&path=src%2Fmain.rs&per_page=20"
+            ),
+            Value::Null,
+        ),
+        (
+            vec![
+                "list_issue_notes",
+                "project=42",
+                "iid=7",
+                "sort=asc",
+                "order_by=created_at",
+            ],
+            "GET",
+            format!("{p}/issues/7/notes?sort=asc&order_by=created_at"),
+            Value::Null,
+        ),
+        (
+            vec![
+                "list_merge_request_notes",
+                "project=42",
+                "iid=3",
+                "sort=asc",
+                "page=2",
+            ],
+            "GET",
+            format!("{p}/merge_requests/3/notes?sort=asc&page=2"),
+            Value::Null,
+        ),
+        (
+            vec!["list_groups", "search=infra", "per_page=100"],
+            "GET",
+            "/api/v4/groups?search=infra&per_page=100".to_owned(),
+            Value::Null,
+        ),
+        (
+            vec![
+                "search_projects",
+                "project=42",
+                "scope=blobs",
+                "search=timeout",
+                "ref=main",
+            ],
+            "GET",
+            format!("{p}/search?scope=blobs&search=timeout&ref=main"),
+            Value::Null,
+        ),
+    ];
+    for (args, method, target, body) in cases {
+        let before = m.seen().len();
+        let o = agent_cli::execute(&s.env, &s.apps, call("demo", &args)).await;
+        assert_eq!(o.code, 0, "{}: {}", args[0], o.err);
+        let seen = m.seen();
+        assert_eq!(seen.len(), before + 1, "{}", args[0]);
+        let r = seen.last().unwrap();
+        assert_eq!(r.method, method, "{}", args[0]);
+        assert_eq!(r.target, target, "{}", args[0]);
+        if body.is_null() {
+            assert!(r.body.is_empty(), "{}", args[0]);
+        } else {
+            assert_eq!(r.header("content-type"), Some("application/json"));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&r.body).unwrap(),
+                body,
+                "{}",
+                args[0]
+            );
+        }
+    }
+    // A commit is sent whole: its actions are a nested list.
+    let commit = s.root.join("commit.json");
+    let whole = json!({"branch": "main", "commit_message": "Add a file",
+                       "actions": [{"action": "create", "file_path": "a/b.txt", "content": "x"}]});
+    std::fs::write(&commit, serde_json::to_vec(&whole).unwrap()).unwrap();
+    let o = agent_cli::execute(
+        &s.env,
+        &s.apps,
+        set!(
+            call("demo", &["create_commit", "project=42"]),
+            body = Some(format!("@{}", commit.display()))
+        ),
+    )
+    .await;
+    assert_eq!(o.code, 0, "{}", o.err);
+    let r = m.seen().pop().unwrap();
+    assert_eq!(
+        (r.method.as_str(), r.target.as_str()),
+        ("POST", "/api/v4/projects/42/repository/commits")
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap(), whole);
+    // Refused before anything is sent: a merge request into another project, and a state the
+    // operation does not offer.
+    let sent = m.seen().len();
+    for args in [
+        vec![
+            "create_merge_request",
+            "project=42",
+            "source_branch=a",
+            "target_branch=b",
+            "title=t",
+            "target_project_id=9",
+        ],
+        vec![
+            "update_merge_request",
+            "project=42",
+            "iid=3",
+            "state_event=merge",
+        ],
+    ] {
+        let o = agent_cli::execute(&s.env, &s.apps, call("demo", &args)).await;
+        assert_eq!(o.code, 2, "{:?}: {}", args, o.err);
+    }
+    assert_eq!(m.seen().len(), sent);
 }
 
 #[tokio::test]
