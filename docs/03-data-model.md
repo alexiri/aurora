@@ -683,6 +683,7 @@ Rules compiled from grants and app blocklists; always live (not drafted).
 | parked | bool not null default false | (phase 5, RFE-011b, D-138) true for a parked approval: nobody holds the request (`07 §Park and resume`); excluded from the stale-holder sweep and from the stall exemption |
 | fp_salt | bytea null | 16 random bytes; set iff `parked` |
 | fingerprint | bytea null | `SHA-256(fp_salt ‖ canonical request)` (32 bytes), canonical form in `07`/C-821; never the request itself; set iff `parked` |
+| card_lookups | bytea null | (P6-CARD-4, D-551, C-1252) SHA-256 of the tool's card lookup declaration (lookups, `lookup_required`, the fields that show them) when a parked approval's card was built with lookups; `NULL` otherwise. Where the tool now says `lookup_required`, a grant is consumed only when it equals the current declaration's; migration `20261201000310` |
 | resume_state | text null CHECK in (`ready`,`consumed`,`expired`,`revoked`) | null while `pending`/`denied`/`expired`; `ready` from approval until the window ends; consumed by exactly one request (compare-and-set) |
 | resume_expires_at | timestamptz null | `decided_at + approvals.park.resume_window_secs` |
 | consumed_at | timestamptz null | set with `resume_state = 'consumed'` |
