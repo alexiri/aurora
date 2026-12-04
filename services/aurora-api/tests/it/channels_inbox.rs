@@ -67,16 +67,25 @@ async fn world() -> W {
 }
 
 async fn world_with(config: Value) -> W {
-    let caps: serde_json::Map<String, Value> = ALL_CAPS
-        .iter()
-        .map(|c| ((*c).to_owned(), json!(true)))
-        .collect();
-    world_caps(config, Value::Object(caps)).await
+    world_caps(config, all_caps()).await
+}
+
+fn all_caps() -> Value {
+    Value::Object(
+        ALL_CAPS
+            .iter()
+            .map(|c| ((*c).to_owned(), json!(true)))
+            .collect(),
+    )
 }
 
 /// A world whose connector declares exactly `caps`.
 async fn world_caps(config: Value, caps: Value) -> W {
-    let h = Harness::new().await;
+    world_on(Harness::new().await, config, caps).await
+}
+
+/// [`world_caps`] on a harness the test configured itself.
+async fn world_on(h: Harness, config: Value, caps: Value) -> W {
     let root = h.user("root@x.io", true).await;
     let admin = cookie(&h.good_session(root).await.1);
     let key = generate_signing_key().unwrap();
@@ -460,6 +469,87 @@ async fn a_channel_event_turn_belongs_to_the_inbox_job_trace() {
     let dump = spans.iter().map(|s| format!("{s:?}")).collect::<String>();
     assert!(!dump.contains("canary-chat-text-61f0"));
 }
+
+// ------------------------------------------------------------------ what the agent is told
+
+/// (FIX-335, D-557) The whole path, connector event → inbox → turn → dispatch: the text the agent
+/// gets for a platform turn (a group thread and a direct message) says that all of it is posted
+/// and how to write references; a dashboard turn of the same agent says neither.
+#[tokio::test]
+async fn a_dispatched_platform_turn_is_told_that_all_it_writes_is_posted() {
+    let h = Harness::with_config(crate::hosted::hosted_config).await;
+    let w = world_on(h, json!({}), all_caps()).await;
+    let a = w.agent("rex").await;
+    let secret = Uuid::now_v7();
+    sqlx::query("INSERT INTO secrets (id, org_id, name, kind, llm_provider, llm_auth_mode, llm_endpoint_id, host_pattern, injection, value_source, value_ref) VALUES ($1,$2,'k','llm','anthropic','api_key','anthropic','api.anthropic.com','{}','managed','x')")
+        .bind(secret).bind(w.org).execute(w.h.pool()).await.unwrap();
+    sqlx::query("INSERT INTO grants (id, workspace_id, agent_id, secret_id) VALUES ($1,$2,$3,$4)")
+        .bind(Uuid::now_v7())
+        .bind(w.ws)
+        .bind(a)
+        .bind(secret)
+        .execute(w.h.pool())
+        .await
+        .unwrap();
+    w.presence(w.integ, a, "shared", None).await;
+    w.bind_space(w.integ, "C1", a, "mentions", false).await;
+    w.link(w.integ, "U1", w.member).await;
+    w.post(w.integ, "e1", chan("U1", "review", None, true))
+        .await;
+    assert_eq!(w.outcome("e1").await["result"], "turn_created");
+    w.post(w.integ, "e2", dm("U1", "status", "B1")).await;
+    assert_eq!(w.outcome("e2").await["result"], "turn_created");
+
+    // A runner takes over; booting adds one dashboard turn ("hello").
+    let r = crate::hosted::rig_on(w.h, w.org, w.ws, w.member).await;
+    let lv = r.boot_agent(a).await;
+    let mut texts: Vec<String> = Vec::new();
+    let mut waiting: Vec<Value> = Vec::new();
+    while texts.len() < 3 {
+        if waiting.is_empty() {
+            waiting = r.work().await;
+            waiting.retain(|i| i["kind"] == "turn.deliver");
+            assert!(!waiting.is_empty(), "delivered only {texts:?}");
+        }
+        let d = waiting.remove(0);
+        texts.push(d["input"]["text"].as_str().unwrap().to_owned());
+        for report in [
+            json!({"kind": "turn.started", "turn_id": d["turn_id"]}),
+            json!({"kind": "turn.result", "turn_id": d["turn_id"], "status": "done"}),
+        ] {
+            r.report(&lv, report).await;
+        }
+    }
+
+    let told = format!("\n{} {}\n", POSTED_TURN, FULL_LINKS);
+    for arrived in [
+        "Arrived through: fake, c (a group: other people read your answers).",
+        "Arrived through: fake, direct message with ",
+    ] {
+        let text = texts
+            .iter()
+            .find(|t| t.contains(arrived))
+            .unwrap_or_else(|| panic!("{arrived}: {texts:?}"));
+        let after = &text[text.find(arrived).unwrap()..];
+        // Right after the line that says where it came from.
+        assert_eq!(
+            &after[after.find('\n').unwrap()..][..told.len()],
+            told,
+            "{text}"
+        );
+    }
+    let web = texts
+        .iter()
+        .find(|t| t.contains("Arrived through: the Aurora dashboard."))
+        .unwrap();
+    assert!(
+        !web.contains("word for word") && !web.contains("Short references"),
+        "{web}"
+    );
+}
+
+const POSTED_TURN: &str = "Everything you write in this turn is posted there as your reply, word for word. Write only the reply: no notes about your work, no preamble, no closing summary.";
+const FULL_LINKS: &str = "Short references such as !91, #12 or a commit hash are links only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.";
 
 // ------------------------------------------------------------------ routing
 

@@ -42,23 +42,39 @@ pub(crate) async fn rig() -> Rig {
 
 /// [`rig`] with extra instance configuration (endpoints, governance) applied last.
 pub(crate) async fn rig_with(extra: impl FnOnce(&mut aurora_config::ApiConfig) + 'static) -> Rig {
-    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
-    let d = dir.to_string_lossy().into_owned();
     let h = Harness::with_config(move |c| {
-        c.gateway_ca_dir = d;
-        c.advertised_proxy_url = "https://aurora.example.org:4102".into();
-        c.sandbox_proxy_url = "https://aurora-gateway:4102".into();
-        c.llm.endpoints.push(aurora_config::LlmEndpoint {
-            id: "anthropic".into(),
-            provider: "anthropic".into(),
-            default_model: Some("claude-test".into()),
-            ..Default::default()
-        });
+        hosted_config(c);
         extra(c);
     })
     .await;
+    let org = h.org().await;
+    let ws = h.workspace(org).await;
+    let user = h.user("m@x.io", false).await;
+    h.member(org, user, "member", "active").await;
+    h.bind_ws(ws, user, "member").await;
+    rig_on(h, org, ws, user).await
+}
+
+/// The instance configuration a hosted turn needs: a gateway CA, proxy addresses and one AI
+/// endpoint.
+pub(crate) fn hosted_config(c: &mut aurora_config::ApiConfig) {
+    let dir = std::env::temp_dir().join(format!("aurora-ca-{}", Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ca.pem"), "-----BEGIN CERTIFICATE-----\nX\n").unwrap();
+    c.gateway_ca_dir = dir.to_string_lossy().into_owned();
+    c.advertised_proxy_url = "https://aurora.example.org:4102".into();
+    c.sandbox_proxy_url = "https://aurora-gateway:4102".into();
+    c.llm.endpoints.push(aurora_config::LlmEndpoint {
+        id: "anthropic".into(),
+        provider: "anthropic".into(),
+        default_model: Some("claude-test".into()),
+        ..Default::default()
+    });
+}
+
+/// A registered runner on a harness built with [`hosted_config`]; `user` (of `org` and `ws`) is
+/// the rig's person.
+pub(crate) async fn rig_on(h: Harness, org: Uuid, ws: Uuid, user: Uuid) -> Rig {
     let admin = h.user("admin@x.io", true).await;
     let (_, sess) = h.good_session(admin).await;
     let (s, _, v) = h
@@ -71,11 +87,6 @@ pub(crate) async fn rig_with(extra: impl FnOnce(&mut aurora_config::ApiConfig) +
         .await;
     assert_eq!(s, 201, "{v}");
     let tok = v["token"].as_str().unwrap().to_owned();
-    let org = h.org().await;
-    let ws = h.workspace(org).await;
-    let user = h.user("m@x.io", false).await;
-    h.member(org, user, "member", "active").await;
-    h.bind_ws(ws, user, "member").await;
     let (_, st) = h.good_session(user).await;
     let mut r = Rig {
         h,

@@ -340,6 +340,22 @@ to reach them, use send_message with to "me". Your final answer is shown only in
 
 (The `Arrived through` sentence is one line; it is wrapped here.)
 
+A turn that is posted to a platform says so. A `thread` turn:
+
+```
+<turn_context>
+Now: Friday 2026-11-20 08:20 (Europe/Zurich)
+Working for: Alex Iribarren, Mattermost @alexiri
+Arrived through: Mattermost, town-square (a group: other people read your answers).
+Everything you write in this turn is posted there as your reply, word for word. Write only the reply:
+no notes about your work, no preamble, no closing summary. Short references such as !91, #12 or a
+commit hash are links only inside the system they belong to: write anything elsewhere (a merge
+request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.
+</turn_context>
+```
+
+(The two lines under `Now` and `Working for` are one line each; the last is wrapped here.)
+
 - **The turn's person** (C-1052, `04 §The turn's person`): the person speaker of a `web`, `api` or
   `thread` turn, or the creator of the schedule of a `schedule` turn, while not disabled, an active
   org member and holding `can_use`. Webhook, watch, peer, eval and system turns have none.
@@ -351,10 +367,16 @@ to reach them, use send_message with to "me". Your final answer is shown only in
   account linked)`.
 - **Arrived through**, one sentence per door: `web` the Aurora dashboard; `api` the Aurora API;
   `thread` the platform and either "direct message with <name>" or "<space label> (a group: other
-  people read your answers)"; `schedule` its name and creator, that nobody reads the run, that `to:
-  "me"` reaches the creator, and where the final answer goes: "posted to <Platform> <direct
-  message|space label>" exactly when the doorless-turn mirror posts it (the run conversation has a
-  thread link, `13 §5.2`), else "shown only in the dashboard"; (phase 5, P5-SCHED-ONCE, C-1093) for a
+  people read your answers)", followed (FIX-335, D-557) by one more line: "Everything you write in
+  this turn is posted there as your reply, word for word. Write only the reply: no notes about your
+  work, no preamble, no closing summary. Short references such as !91, #12 or a commit hash are links
+  only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an
+  issue in another tracker) as a full URL or a [text](URL) link."; `schedule` its name and creator,
+  that nobody reads the run, that `to: "me"` reaches the creator, and where the output goes:
+  (FIX-335, D-557) "Everything you write in this run is posted to <Platform> <direct message|space
+  label>, word for word. Write only the reply: …" with the same two further sentences, exactly when
+  the doorless-turn mirror posts it (the run conversation has a thread link, `13 §5.2`), else "Your
+  final answer is shown only in the dashboard"; (phase 5, P5-SCHED-ONCE, C-1093) for a
   one-time schedule also "a one-time schedule due at <local time> (<zone>); it will not run again",
   "; running late: <agent> was paused at the time" when it fired more than 5 minutes after
   `run_at`, and, for a run in its creator's own chat, "<creator> set this one-time schedule in this

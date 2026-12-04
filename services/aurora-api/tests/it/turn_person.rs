@@ -177,6 +177,15 @@ fn line<'a>(b: &'a str, prefix: &str) -> Option<&'a str> {
     b.lines().find(|l| l.starts_with(prefix))
 }
 
+fn line_after<'a>(b: &'a str, prefix: &str) -> Option<&'a str> {
+    b.lines().skip_while(|l| !l.starts_with(prefix)).nth(1)
+}
+
+const FULL_LINKS: &str = "Short references such as !91, #12 or a commit hash are links only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.";
+
+/// The line under *Arrived through* of a `thread` turn.
+const POSTED_TURN: &str = "Everything you write in this turn is posted there as your reply, word for word. Write only the reply: no notes about your work, no preamble, no closing summary. Short references such as !91, #12 or a commit hash are links only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.";
+
 fn code(v: &Value) -> &str {
     assert_eq!(v["ok"], false, "{v}");
     v["error"]["code"].as_str().unwrap()
@@ -249,6 +258,7 @@ async fn thread_direct_adds_the_cached_handle() {
         line(&b, "Arrived through:"),
         Some("Arrived through: Mattermost, direct message with Grace Hopper.")
     );
+    assert_eq!(line_after(&b, "Arrived through:"), Some(POSTED_TURN), "{b}");
     sqlx::query("UPDATE user_links SET handle = 'grace' WHERE user_id = $1")
         .bind(w.person)
         .execute(w.pool())
@@ -283,6 +293,7 @@ async fn thread_group_has_no_email() {
         line(&b, "Arrived through:"),
         Some("Arrived through: Mattermost, town-square (a group: other people read your answers).")
     );
+    assert_eq!(line_after(&b, "Arrived through:"), Some(POSTED_TURN), "{b}");
     // A web turn in that same group conversation does not carry it either.
     let t = w
         .turn(conv, json!({"kind": "web"}), Some(w.person), "Grace Hopper")
@@ -349,13 +360,43 @@ async fn schedule_with_and_without_a_thread_link() {
         ],
         "{b}"
     );
-    // The origin has a thread link: the answer is posted there.
+    // The origin has a thread link: everything the run writes is posted there.
     w.link(origin, "direct", "D1").await;
     let b = w.block(t).await.unwrap();
-    assert!(
-        b.contains("Your final answer is posted to Mattermost direct message."),
+    assert_eq!(
+        line(&b, "Arrived through:"),
+        Some(format!(
+            "Arrived through: schedule \"Say goodmorning\", created by Grace Hopper. Nobody reads this conversation: to reach them, use send_message with to \"me\". Everything you write in this run is posted to Mattermost direct message, word for word. Write only the reply: no notes about your work, no preamble, no closing summary. {FULL_LINKS}"
+        ))
+        .as_deref(),
         "{b}"
     );
+    assert!(!b.contains("Your final answer"), "{b}");
+}
+
+/// (FIX-335) A turn that is not posted to a platform is told nothing about posting.
+#[tokio::test]
+async fn turns_that_are_not_posted_are_not_told_that_they_are() {
+    let w = W::new("ask").await;
+    let sched = w.schedule("Daily", Some(w.person), None).await;
+    for (kind, conv_kind, speaker) in [
+        ("web", "direct", Some(w.person)),
+        ("api", "api", Some(w.person)),
+        ("webhook", "webhook", None),
+        ("watch", "schedule", None),
+        ("peer", "schedule", None),
+        ("schedule", "schedule", None),
+    ] {
+        let direct = (conv_kind == "direct").then_some(w.person);
+        let conv = w.conversation(conv_kind, direct).await;
+        let door = json!({"kind": kind, "ref": sched.to_string()});
+        let t = w.turn(conv, door, speaker, "x").await;
+        let b = w.block(t).await.unwrap();
+        assert!(
+            !b.contains("word for word") && !b.contains("Short references"),
+            "{kind}: {b}"
+        );
+    }
 }
 
 /// A creator who lost `can_use` (removed, or suspended in the workspace) is nobody's person;

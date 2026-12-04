@@ -29,6 +29,15 @@ use uuid::Uuid;
 const VALUE_MAX: usize = 60;
 const EMAIL_MAX: usize = 100;
 
+/// (D-557) The rest of the sentence that says where a turn's output is posted. The platform gets
+/// every text of the turn, so the agent is told to write nothing else.
+const ONLY_THE_REPLY: &str = "word for word. Write only the reply: no notes about your work, no preamble, no closing summary.";
+
+/// (D-557) Short references are rehydrated only by the system they belong to.
+const FULL_LINKS: &str = "Short references such as !91, #12 or a commit hash are links only inside \
+     the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in \
+     another tracker) as a full URL or a [text](URL) link.";
+
 /// One server-side value on one line: control characters and line breaks collapse, `<` and `>`
 /// are dropped (a value can never close or open a tag), clamped.
 fn v(s: &str, max: usize) -> String {
@@ -310,6 +319,12 @@ pub async fn build(
             .to_owned(),
     };
     lines.push(format!("Arrived through: {through}"));
+    if kind == "thread" {
+        lines.push(format!(
+            "Everything you write in this turn is posted there as your reply, {ONLY_THE_REPLY} \
+             {FULL_LINKS}"
+        ));
+    }
     // (C-1235) Where on the platform the message was written; else (an older connector)
     // (P6-PINGS, C-1181) the item a tag came from.
     if let Some(l) = &link
@@ -414,8 +429,8 @@ async fn working_for(
     Ok(s)
 }
 
-/// The schedule door's sentence: whose schedule, that nobody reads the run, and where the final
-/// answer goes (exactly where the doorless-turn mirror posts it).
+/// The schedule door's sentence: whose schedule, that nobody reads the run, and where what it
+/// writes goes (exactly where the doorless-turn mirror posts it).
 async fn schedule_sentence(
     conn: &mut PgConnection,
     turn: &TurnRow,
@@ -473,19 +488,21 @@ async fn schedule_sentence(
         )),
         None => s.push_str(". Nobody reads this conversation."),
     }
-    let destination = match link {
-        Some(l) => {
-            let platform = platform_name(conn, l.integration_id)
-                .await?
-                .unwrap_or_else(|| "the chat platform".to_owned());
-            if l.kind == "direct" {
-                format!("posted to {platform} direct message")
-            } else {
-                format!("posted to {platform} {}", space_label(conn, l, None).await?)
-            }
-        }
-        None => "shown only in the dashboard".to_owned(),
+    let Some(l) = link else {
+        s.push_str(" Your final answer is shown only in the dashboard.");
+        return Ok(s);
     };
-    s.push_str(&format!(" Your final answer is {destination}."));
+    let platform = platform_name(conn, l.integration_id)
+        .await?
+        .unwrap_or_else(|| "the chat platform".to_owned());
+    let space = if l.kind == "direct" {
+        "direct message".to_owned()
+    } else {
+        space_label(conn, l, None).await?
+    };
+    s.push_str(&format!(
+        " Everything you write in this run is posted to {platform} {space}, {ONLY_THE_REPLY} \
+         {FULL_LINKS}"
+    ));
     Ok(s)
 }
