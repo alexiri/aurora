@@ -1244,9 +1244,8 @@ pub enum Decoder {
     /// says "the commented line and N above it").
     Suggestion(SuggestionSource),
     /// (FIX-338) The `{key, value, variable_type?}` list at this pointer (a pipeline's
-    /// variables), one line each, quoted so that no value passes for another line; a value
-    /// longer than `CARD_VARIABLE_VALUE_MAX` is cut and says that it continues. Anything
-    /// else in the list gives nothing.
+    /// variables), one line each, quoted so that no value passes for another line, every
+    /// value whole. Anything else in the list gives nothing.
     Variables(String),
 }
 

@@ -505,9 +505,6 @@ pub const SUMMARY_TEXT_MAX: usize = 1_000;
 /// and every page that lists it.
 pub const CARD_BLOCK_LINES_MAX: usize = 200;
 pub const CARD_BLOCK_BYTES_MAX: usize = 16 * KIB;
-/// (FIX-338) The characters of one pipeline variable's value a card shows; a longer value is
-/// cut there and the card says that it continues, and how long it is.
-pub const CARD_VARIABLE_VALUE_MAX: usize = 500;
 /// (P6-CARD-4) The most a chat card (one field value) and a terminal show of a block before they
 /// excerpt it and offer no approval there.
 pub const CARD_CHAT_BLOCK_MAX: usize = 500;

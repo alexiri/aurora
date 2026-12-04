@@ -6,9 +6,7 @@
 
 use crate::block::{self, BlockText, Budget, unseen};
 use crate::{ApprovalSummary, SummaryField, SummarySource, TOO_LONG, TextBlock};
-use aurora_core::limits::{
-    CARD_FIND_VALUES_MAX, CARD_VARIABLE_VALUE_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX,
-};
+use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
 use aurora_policy::json::{self, Lookup, Node};
 use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
@@ -1089,6 +1087,7 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
 
 /// (FIX-338) The lines of a variable list; `None` unless every entry is an object of a
 /// string `key` and a string `value`, with at most a `variable_type` of `env_var` or `file`.
+/// No value is cut: one that does not fit the card refuses the request.
 fn variable_lines(list: &serde_json::Value) -> Option<String> {
     let quote = |s: &str| {
         let mut out = String::from("\"");
@@ -1125,16 +1124,7 @@ fn variable_lines(list: &serde_json::Value) -> Option<String> {
                     _ => return None,
                 },
             };
-            let length = value.chars().count();
-            let (shown, more) = if length > CARD_VARIABLE_VALUE_MAX {
-                (
-                    value.chars().take(CARD_VARIABLE_VALUE_MAX).collect(),
-                    format!(" … value continues ({length} characters in all)"),
-                )
-            } else {
-                (value.to_owned(), String::new())
-            };
-            Some(format!("{} = {}{more}{kind}", quote(key), quote(&shown)))
+            Some(format!("{} = {}{kind}", quote(key), quote(value)))
         })
         .collect::<Option<_>>()?;
     (!lines.is_empty()).then(|| lines.join("\n"))

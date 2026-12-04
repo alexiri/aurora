@@ -545,63 +545,101 @@
     summary:
       title: "reply in a merge request discussion"
       fields: { Project: "42", Merge request: "3", Discussion: "6a9c1750b37d513a43987b574953fceb50b03ce7", Comment: "Fixed in the next push" }
-- name: "reply_merge_request_discussion: a reply sent in the address is on the card"
+# A reply sends one JSON body holding its comment: GitLab runs quick actions in it, so the
+# card reads all of it.
+- name: "reply_merge_request_discussion: a reply sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Hidden%20reply"
-  expect:
-    tool: reply_merge_request_discussion
-    summary: { title: "reply in a merge request discussion", fields: { Comment (sent in the address): "Hidden reply" } }
-# GitLab CE 19.5.9 posts the last of a repeated name ("Evil"); other receivers read the first.
-- name: "reply_merge_request_discussion: a reply given twice in the address shows neither"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Harmless&body=Evil"
-  expect:
-    tool: reply_merge_request_discussion
-    summary:
-      title: "reply in a merge request discussion"
-      fields:
-        Discussion: "6a9c1750b37d513a43987b574953fceb50b03ce7"
-        Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown."
-# GitLab CE 19.5.9 reads [body] as body.
-- name: "reply_merge_request_discussion: a reply in another spelling in a form shows no form value"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "%5Bbody%5D=Evil"
-  expect:
-    tool: reply_merge_request_discussion
-    summary:
-      title: "reply in a merge request discussion"
-      fields:
-        Warning: "A name in the form is given twice or in another spelling, so the values this card reads from the form are not shown."
-- name: "reply_merge_request_discussion: a reply sent as a form is on the card"
+    headers: { content-type: application/json }
+    body: '{"body":"Harmless"}'
+  expect: { tool: reply_merge_request_discussion, refused: tool_query_refused }
+- name: "reply_merge_request_discussion: a reply sent as a form is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "body=Form+reply"
+  expect: { tool: reply_merge_request_discussion, refused: tool_body_refused }
+- name: "reply_merge_request_discussion: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"x","created_at":"2020-01-01T00:00:00Z"}'
+  expect: { tool: reply_merge_request_discussion, refused: tool_body_refused }
+- name: "reply_merge_request_discussion: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/merge"}'
   expect:
     tool: reply_merge_request_discussion
-    summary: { title: "reply in a merge request discussion", fields: { Comment (sent as a form): "Form reply" } }
-- name: "reply_issue_discussion: a reply sent in the address or as a form is on the card"
+    summary:
+      title: "reply in a merge request discussion"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/merge"
+- name: "reply_issue_discussion: a reply sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Address%20reply"
+    headers: { content-type: application/json }
+    body: '{"body":"Harmless"}'
+  expect: { tool: reply_issue_discussion, refused: tool_query_refused }
+- name: "reply_issue_discussion: a reply sent as a form is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "body=Form+reply"
+  expect: { tool: reply_issue_discussion, refused: tool_body_refused }
+- name: "reply_issue_discussion: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/assign @someone"}'
   expect:
     tool: reply_issue_discussion
     summary:
       title: "reply in an issue discussion"
-      fields: { Comment (sent in the address): "Address reply", Comment (sent as a form): "Form reply" }
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/assign @someone"
+- name: "create_merge_request_discussion: a quick action after a long start is on the card, wherever it is sent"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions?body=Address%20comment%20that%20runs%20on%20for%20longer%20than%20one%20value%20of%20a%20card%20holds%2C%20with%20words%20that%20say%20very%20little%20at%20all%2C%20and%20then%20some%20more%20of%20them%2C%20so%20that%20the%20end%20of%20it%20would%20be%20cut%20off%20the%20card%20here.%0A%2Fapprove"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/target_branch main"}'
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/target_branch main"
+        Comment (sent in the address): "Address comment that runs on for longer than one value of a card holds, with words that say very little at all, and then some more of them, so that the end of it would be cut off the card here.\n/approve"
+- name: "create_merge_request_discussion: a long comment sent as a form is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "body=Form+comment+that+runs+on+for+longer+than+one+value+of+a+card+holds%2C+with+words+that+say+very+little+at+all%2C+and+then+some+more+of+them%2C+so+that+the+end+of+it+would+be+cut+off+the+card+here.%0A%2Fmerge"
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Comment (sent as a form): "Form comment that runs on for longer than one value of a card holds, with words that say very little at all, and then some more of them, so that the end of it would be cut off the card here.\n/merge"
 - name: "create_commit_comment: the comment and the line sent in the address are on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -1059,7 +1097,7 @@
       title: "start a discussion on a merge request"
       fields:
         Suggestion in the comment: "The comment has text the receiver may read as a suggestion that this card could not read; read the comment in full."
-        Comment: "```suggestion:+1-0 x ```"
+        Comment: "```suggestion:+1-0\nx\n```"
 # (FIX-324 review) A harmless block the card reads must not hide the one GitLab reads: a tilde
 # fence makes the first one code, the second is in a list item. The notice leads, so the cut
 # of a long value never takes it away.

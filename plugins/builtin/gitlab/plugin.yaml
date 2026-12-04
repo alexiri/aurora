@@ -223,8 +223,29 @@ apps:
               allow_keys: [body]
               kinds: { body: [string] }
           - { id: create_merge_request_discussion, description: "Starts a discussion on a merge request: on a line or lines of the diff, on a file, or general.", name: Start a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions", methods: [POST] }
-          - { id: reply_merge_request_discussion, description: "Replies in an existing discussion of a merge request.", name: Reply in a merge request discussion, host: "{instance}", path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes", methods: [POST] }
-          - { id: reply_issue_discussion, description: "Replies in an existing discussion of an issue.", name: Reply in an issue discussion, host: "{instance}", path: "/api/v4/projects/*/issues/*/discussions/*/notes", methods: [POST] }
+          # A reply, like a comment, sends only its text: GitLab runs quick actions in it.
+          - id: reply_merge_request_discussion
+            description: "Replies in an existing discussion of a merge request."
+            name: Reply in a merge request discussion
+            host: "{instance}"
+            path: "/api/v4/projects/*/merge_requests/*/discussions/*/notes"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [body]
+              kinds: { body: [string] }
+          - id: reply_issue_discussion
+            description: "Replies in an existing discussion of an issue."
+            name: Reply in an issue discussion
+            host: "{instance}"
+            path: "/api/v4/projects/*/issues/*/discussions/*/notes"
+            methods: [POST]
+            refuse_query: true
+            body_check:
+              json_only: true
+              allow_keys: [body]
+              kinds: { body: [string] }
           # Applying commits text someone else wrote, held by GitLab under a number the request
           # names. These two follow the person's own ask settings like every other write tool
           # (owner's decision: an Act level goes through without anyone seeing the file, lines
@@ -280,7 +301,7 @@ apps:
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
       # sent without a content type). The writes of issues, merge requests, their comments and
-      # pipelines refuse both (`tools` above), so their cards read the JSON body, every member
+      # replies, and pipelines refuse both (`tools` above), so their cards read the JSON body, every member
       # of it, whole (a text that does not fit a card refuses the request). The other cards
       # show what is sent in the address or as a form beside the JSON body's values.
       create_issue:
@@ -365,7 +386,7 @@ apps:
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
           - { label: Suggestion in the comment, source: body, steps: [ { suggestion: { text: /body, line: /position/new_line } } ] }
           - { label: Kind of position, source: body, steps: [ { json: /position/position_type } ] }
           - { label: File, source: body, steps: [ { json: /position/new_path } ] }
@@ -380,14 +401,14 @@ apps:
           - { label: Range ends at line code, source: body, steps: [ { json: /position/line_range/end/line_code } ] }
           - { label: Newest commit of the diff, source: body, steps: [ { json: /position/head_sha } ] }
           - { label: On commit, source: body, steps: [ { json: /commit_id } ] }
-          - { label: Comment (sent in the address), source: query, name: body }
+          - { label: Comment (sent in the address), source: query, name: body, whole: true }
           - { label: File (sent in the address), source: query, name: "position[new_path]" }
           - { label: File before the change (sent in the address), source: query, name: "position[old_path]" }
           - { label: New line (sent in the address), source: query, name: "position[new_line]" }
           - { label: Old line (sent in the address), source: query, name: "position[old_line]" }
           - { label: Range starts at line code (sent in the address), source: query, name: "position[line_range][start][line_code]" }
           - { label: Range ends at line code (sent in the address), source: query, name: "position[line_range][end][line_code]" }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
+          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ], whole: true }
           - { label: File (sent as a form), source: body, steps: [ { form: "position[new_path]" } ] }
           - { label: File before the change (sent as a form), source: body, steps: [ { form: "position[old_path]" } ] }
           - { label: New line (sent as a form), source: body, steps: [ { form: "position[new_line]" } ] }
@@ -400,19 +421,15 @@ apps:
           - { label: Project, source: path, segment: 4 }
           - { label: Merge request, source: path, segment: 6 }
           - { label: Discussion, source: path, segment: 8 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
           - { label: Suggestion in the comment, source: body, steps: [ { suggestion: { text: /body } } ] }
-          - { label: Comment (sent in the address), source: query, name: body }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
       reply_issue_discussion:
         title: reply in an issue discussion
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Issue, source: path, segment: 6 }
           - { label: Discussion, source: path, segment: 8 }
-          - { label: Comment, source: body, steps: [ { json: /body } ] }
-          - { label: Comment (sent in the address), source: query, name: body }
-          - { label: Comment (sent as a form), source: body, steps: [ { form: body } ] }
+          - { label: Comment, source: body, steps: [ { json: /body } ], whole: true }
       # Applying commits the change GitLab holds for the suggestion to the source branch of its
       # merge request, as this account. The request names only the suggestion's number (global
       # to the server) and the commit message, and GitLab has no read of a suggestion by its
@@ -584,8 +601,8 @@ apps:
         another host. Address a project by its numeric id: a path with an encoded slash (%2F) is
         refused as ambiguous_path. Send request bodies as JSON with the header Content-Type: application/json,
         and each value once, so approvals can show what a change does. Opening or changing an issue or
-        a merge request, merging, commenting on either and running a pipeline take no query string and
-        no form: only a JSON body with the fields their operations declare (no target_project_id, so a
+        a merge request, merging, commenting or replying on either and running a pipeline take no query
+        string and no form: only a JSON body with the fields their operations declare (no target_project_id, so a
         merge request stays inside its project). A text too long to show on an approval is refused when
         the write has to be approved: send a shorter one.
       operations: operations.json

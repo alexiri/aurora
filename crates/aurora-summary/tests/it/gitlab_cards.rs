@@ -56,9 +56,10 @@ fn pipeline(variables: Value) -> (ApprovalSummary, Option<Unshown>) {
     )
 }
 
+/// A variable's value is never cut: the end of it is where something could hide.
 #[test]
-fn a_long_variable_value_is_cut_and_says_it_continues() {
-    let long = format!("{}TAIL", "k".repeat(600));
+fn a_long_variable_value_is_whole_or_refused_never_cut() {
+    let long = format!("{}TAIL", "k".repeat(5_000));
     let (s, why) = pipeline(json!([
         { "key": "TOKEN", "value": long },
         { "key": "AFTER", "value": "x" },
@@ -66,18 +67,32 @@ fn a_long_variable_value_is_cut_and_says_it_continues() {
     assert_eq!(why, None);
     assert_eq!(
         value(&s, "Variables"),
-        format!(
-            "\"TOKEN\" = \"{}\" … value continues (604 characters in all)\n\"AFTER\" = \"x\"",
-            "k".repeat(500)
-        )
+        format!("\"TOKEN\" = \"{long}\"\n\"AFTER\" = \"x\"")
     );
-    // A value of exactly the limit is whole.
-    let (s, why) = pipeline(json!([{ "key": "A", "value": "k".repeat(500) }]));
-    assert_eq!(why, None);
-    assert_eq!(
-        value(&s, "Variables"),
-        format!("\"A\" = \"{}\"", "k".repeat(500))
-    );
+    // Past the room a card has, nobody is asked.
+    let (s, why) = pipeline(json!([{ "key": "A", "value": "k".repeat(17 * 1024) }]));
+    assert_eq!(why, Some(Unshown::TooLong("Variables".into())));
+    assert_eq!(value(&s, "Variables"), "not verified: too large");
+}
+
+/// GitLab runs a quick action on a line of its own in a comment, a reply included: what
+/// follows a long harmless start is on the card too, or nobody is asked.
+#[test]
+fn a_quick_action_after_a_long_start_is_on_the_card() {
+    let body = format!("{}\n/merge", "x".repeat(200));
+    for tool in [
+        "reply_merge_request_discussion",
+        "reply_issue_discussion",
+        "create_merge_request_discussion",
+        "create_merge_request_note",
+        "create_issue_note",
+    ] {
+        let (s, why) = card(tool, &json!({ "body": body }));
+        assert_eq!(why, None, "{tool}");
+        assert_eq!(value(&s, "Comment"), body, "{tool}");
+        let (_, why) = card(tool, &json!({ "body": "x\n".repeat(201) }));
+        assert_eq!(why, Some(Unshown::TooLong("Comment".into())), "{tool}");
+    }
 }
 
 /// A value cannot draw a second variable, close its quotes or hide a character.
