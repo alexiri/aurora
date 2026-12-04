@@ -4619,6 +4619,28 @@ Rules: `16 §W5`, `16 §W6`, `10 §Processes and watches`, `12 §Process manager
   role change. An older runner drops `watch.arm`, so the tool reports it could not set the
   watch; upgrade the API and runner before the sandbox image.
 
+## FIX-340: a frozen agent with the same handle doesn't hide a linked agent (D-561)
+
+Rules: `07 §Agent links across organizations` (Tasks).
+
+- C-1258 **`message_agent` target resolution and `list_agents`** (platform tools, no route
+  change; amends the Tasks bullet of P6-XORG-1). A handle's candidates come from three sources:
+  the sender's own workspace, the rest of its organization, and agents of other organizations
+  reached through an existing link. **Live candidates first:** a candidate frozen at agent,
+  workspace or organization level is set aside whenever any source has a live one. Among live
+  ones, the own workspace wins over the rest of the organization (as before), and a linked agent
+  of another organization together with any live agent of the own organization is
+  **ambiguous**: the tool refuses with "That handle names more than one agent; use the agent id
+  from list_agents instead." and creates nothing. If only frozen candidates exist, the earlier
+  order picks one and the answer is "<Agent> is paused by an administrator." An id resolves as
+  before. Every check after resolution is unchanged; nothing is reachable that wasn't before.
+  **`list_agents`** output: each entry `{ id, handle, name, kind, is_self, frozen: bool,
+  organization?: string }`. The own workspace's agents come first (no `organization`), then the
+  agents of other organizations this agent has a link with that the person-independent
+  cross-organization checks allow (link not blocked, direction lets this agent hand tasks, both
+  organizations allow it, link not paused), with their organization's name; each list capped
+  at 200. No migration.
+
 ## Shared schemas
 
 _Defined alongside the milestone sections above._

@@ -140,7 +140,15 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
 /// without widening anything.
 #[test]
 fn gitlab_1_11_0_types_operations_and_replaces_1_10_0_without_widening() {
-    check("gitlab", "1.10.0", "1.11.0");
+    // 1.12.0 supersedes 1.11.0; an install still on 1.10.0 takes the shipped version the same way.
+    check("gitlab", "1.10.0", "1.12.0");
+}
+
+/// (FIX-338) The write cards show everything the writes send, and what they cannot show is
+/// refused: tighter checks and fuller cards widen nothing.
+#[test]
+fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
+    check("gitlab", "1.11.0", "1.12.0");
 }
 
 /// (FIX-275) The event cards gained a preview of the invitation's body: more to read on a card

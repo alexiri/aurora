@@ -311,8 +311,12 @@ the check itself **and** at least one variant, each a check of the same parts wi
 failed. A `kinds` rule checks a top-level key's JSON type when the body carries it — one of
 `string`, `number`, `integer` or `boolean` (an integer is a number without a fractional part);
 a key the body does not carry is allowed, and a value of another kind, such as an object where
-a duration belongs, is refused. Fail
-closed: an absent, truncated, non-JSON or non-object body is refused too. Receivers match object
+a duration belongs, is refused. (FIX-338) A fifth kind, `integers`, is a list whose every entry is an
+integer. Two switches of the check itself (never of a `one_of` variant): `json_only: true` refuses a body
+that is not sent with exactly one `Content-Type` header of media type `application/json` (a receiver reads a
+body sent otherwise, or without one, as a form); `empty_ok: true` lets a request without any body through
+(a merge with no options). Fail
+closed: an absent (without `empty_ok`), truncated, non-JSON or non-object body is refused too. Receivers match object
 key names without regard to case, so a key the case-folded form of which
 (the Kelvin sign U+212A and the long s U+017F fold to `k` and `s`) equals a checked or allowed key
 but is not spelled exactly that way is refused wherever the check reads — at the top level,
@@ -322,7 +326,7 @@ means). Every part is a refusal, never an allowance; key names are identifiers o
 most 64 characters, the lists are small (`refuse_keys` at most 8, `allow_keys` at most 16,
 `only_keys` and `entry_keys` at most 8 keys of at most 16 allowed, `entry_member` at most 8
 members of at most 16 keys, `entry_at` at most 16 pins, `entry_len`, `entry_max_len` and
-`entry_greater` at most 16 rules each, `value` at most 8 keys, member paths at
+`entry_greater` at most 16 rules each, `kinds` at most 16 keys, `value` at most 8 keys, member paths at
 most 8 segments, `entry_value` and pin values at most
 64 characters of JSON, a pin's `values` at most 8, `one_of` at most 4 variants (each held to
 these limits on its own, none empty or nested), lengths at least 1 and a `max` at most 200),
@@ -335,7 +339,10 @@ and any spelling the receiver would fold onto one of these keys is refused; 1.9.
 step is one of two `one_of` shapes, one Prometheus query, or one OpenSearch Lucene query with
 exactly one metric and one date histogram, every value of which the card shows in full or the
 gateway pins). (D-514(f): when no line matches at all, an `avg`, `max` or `min` log rule fires
-with no value on Grafana 11.0 and stays normal on 13.3, whatever its no-data state.)
+with no value on Grafana 11.0 and stays normal on 13.3, whatever its no-data state.) `gitlab`
+(1.12.0: the apply tools are `json_only` too; opening or changing an issue or a merge request,
+merging, commenting or replying on either, commenting on a commit and running a pipeline are `refuse_query`, `json_only` and an allow list of the members their cards show; the
+merge is also `empty_ok`; a `target_project_id` is refused with every other unlisted member).
 
 **No query parameters (`refuse_query: true`).** A read tool that serves only a fixed path may
 declare that it sends no query parameters; the gateway then refuses any request on the tool that
@@ -821,7 +828,11 @@ clamped), `ical` (property name: the values of that property of an iCalendar bod
 scalar leaves joined with `, `: `/message/toRecipients/*/emailAddress/address`), `json_count`
 (pointer: the number of elements of that array, `0` when absent), `json_text` (pointer: every
 `text`/`content` string below it, joined with spaces — Atlassian document format, Notion rich
-text) and `mime_attachments` (the number of attachments of a message). (FIX-324, C-1241) `suggestion`
+text) and `mime_attachments` (the number of attachments of a message). (FIX-338) `variables` (pointer to a
+list of `{key, value, variable_type?}`, a pipeline's variables): one line each, `"key" = "value"` with
+quotes, backslashes and line breaks escaped so no value passes for another line, ` (file)` for a file
+variable; no value is ever cut (its end is where something could hide): a list that does not fit the card's
+room refuses the request, as a commit message does; any other member, kind or type gives nothing. (FIX-324, C-1241) `suggestion`
 (`{ text: <pointer>, line?: <pointer> }`, a first step that reads the JSON body like `json`: for each
 fenced `suggestion` block of the comment at `text`, "Suggests replacing lines 13-15 with: …", counting the
 block's `-N+M` from the number at `line` (without `line`, "the commented line and N above it"); an empty
@@ -993,11 +1004,16 @@ approvals:
   not fit refuses the request (`card_text_not_whole`, `06 §Card lookups`), and so, on every entry (FIX-331
   review), does a body it cannot be read from for certain: read only in part (the gateway reads 256 KiB for
   such a card), with two readings, or one no `whole` value's decoder reads; with `lookup_required`, also a body
-  any value cannot be read from. A gateway that does not know `whole` ignores it.
+  any value cannot be read from. (FIX-338) A one-line value that the card's text cleaning would change (a run
+  of spaces, a character nobody sees) is a block too; and a JSON member read by a `whole` field's single
+  `json` or `variables` step that is there is never left off: an empty string reads `"" (empty)`, an empty
+  list `(empty list)`, and a list with an entry that is no scalar, or a member of the wrong kind, refuses the
+  request. `null` counts as absent. A gateway that does not know `whole` ignores it.
   GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
   `write_repository_file` (each way it can be sent) and on the merge and squash commit messages of
-  `merge_merge_request`; GitHub (2.6.0) on the message of `write_contents` and the commit title and message
-  of `merge_pull`.
+  `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply, commit comment
+  and pipeline writes and on the comment of `create_merge_request_discussion`, wherever it is sent;
+  GitHub (2.6.0) on the message of `write_contents` and the commit title and message of `merge_pull`.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
   refuses a snapshot with `hints`, `find`, `quoted` or `large_answer` (unknown field).

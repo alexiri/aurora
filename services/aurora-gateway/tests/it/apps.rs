@@ -1337,11 +1337,24 @@ async fn get_host(env: &Env, host: &str, path: &str) -> Reply {
 
 /// `{method} http://{host}:{port}{path}` through the proxy, with an empty body.
 async fn send_host(env: &Env, method: &str, host: &str, path: &str) -> Reply {
+    send_host_with(env, method, host, path, "", "").await
+}
+
+/// [`send_host`] with extra header lines (each ending in CR LF) and a body.
+async fn send_host_with(
+    env: &Env,
+    method: &str,
+    host: &str,
+    path: &str,
+    extra: &str,
+    body: &str,
+) -> Reply {
     let mut s = crate::common::connect(env.proxy).await;
     let auth = base64::engine::general_purpose::STANDARD.encode(format!("agent:{TOKEN}"));
     let req = format!(
-        "{method} http://{host}:{port}{path} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Authorization: Basic {auth}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        port = env.up.port()
+        "{method} http://{host}:{port}{path} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Authorization: Basic {auth}\r\n{extra}Content-Length: {len}\r\nConnection: close\r\n\r\n{body}",
+        port = env.up.port(),
+        len = body.len()
     );
     s.write_all(req.as_bytes()).await.unwrap();
     let mut out = Vec::new();
@@ -2372,6 +2385,84 @@ async fn grafana_tool_refusals_are_logged_and_the_database_accepts_the_rows() {
     aurora_db::repo::gateway::insert_request_log(&pool, &rows)
         .await
         .expect("the database accepts every refusal row");
+}
+
+/// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
+/// and pipeline writes send one JSON body with the members their card shows, whatever the grant
+/// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
+#[tokio::test]
+async fn gitlab_writes_send_only_what_their_card_shows() {
+    let path = format!(
+        "{}/../../plugins/builtin/gitlab/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    m.apps[0].agent = None;
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    let inst = Uuid::now_v7();
+    let (env, ..) = start(snap, &[("gl", r#"{"access_token":"GLTOKEN"}"#)], move |w| {
+        let mut c = conn(w, "gitlab", "gl", None);
+        c.instance_id = Some(inst);
+        let mut r = granted(c)(w);
+        r.instances
+            .push(instance_row_at(inst, "gitlab", "localhost", None));
+        r
+    })
+    .await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let mr = "/api/v4/projects/42/merge_requests";
+    let ok = r#"{"source_branch":"a","target_branch":"main","title":"T"}"#;
+    let smuggled = r#"{"source_branch":"a","target_branch":"main","title":"T","description":"&target_project_id=9&"}"#;
+    let other = r#"{"source_branch":"a","target_branch":"main","title":"T","target_project_id":9}"#;
+    let twice = format!("{JSON}{FORM}");
+    for (method, path, extra, body, code) in [
+        ("POST", mr, JSON, other, "tool_body_refused"),
+        ("POST", mr, FORM, smuggled, "tool_body_refused"),
+        ("POST", mr, "", smuggled, "tool_body_refused"),
+        ("POST", mr, twice.as_str(), smuggled, "tool_body_refused"),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests?target_project_id=9",
+            JSON,
+            ok,
+            "tool_query_refused",
+        ),
+        (
+            "PUT",
+            "/api/v4/projects/42/merge_requests/3/merge",
+            JSON,
+            r#"{"auto_merge":true}"#,
+            "tool_body_refused",
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, extra, body).await;
+        assert_eq!(r.status, 403, "{method} {path} {extra} {body}: {}", r.body);
+        assert_eq!(r.code(), code, "{method} {path} {extra} {body}");
+        assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
+    }
+    for (method, path, extra, body) in [
+        ("POST", mr, JSON, ok),
+        ("PUT", "/api/v4/projects/42/merge_requests/3/merge", "", ""),
+        (
+            "PUT",
+            "/api/v4/projects/42/merge_requests/3/merge",
+            "Content-Type: Application/JSON; charset=utf-8\r\n",
+            r#"{"squash":true}"#,
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, extra, body).await;
+        assert_eq!(r.status, 200, "{method} {path} {body}: {}", r.body);
+        assert!(has_token(&r, "GLTOKEN"), "{method} {path}: {}", r.body);
+    }
 }
 
 /// (FIX-273, D-504, SEC-168) The shipped microsoft-365 package, compiled as the API does: under a

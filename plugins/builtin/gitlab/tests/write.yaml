@@ -10,33 +10,52 @@
     app: gitlab
     tool: create_issue
     summary: { title: "create an issue", fields: { Project: "42", Title: "Fix the login redirect" } }
-- name: "create_issue: a title sent in the address or as a form is on the card"
+# These writes send one JSON body and nothing else, so the card reads all that is sent.
+- name: "create_issue: a title sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/issues?title=Address%20title"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "title=Form+title"
-  expect:
-    tool: create_issue
-    summary:
-      title: "create an issue"
-      fields: { Title (sent in the address): "Address title", Title (sent as a form): "Form title" }
-# GitLab CE 19.5.9 reads this body as a form and creates an issue called "Evil".
-- name: "create_issue: a JSON body sent as a form that also names the title as a form shows no title"
+    headers: { content-type: application/json }
+    body: '{"title":"Fix"}'
+  expect: { tool: create_issue, refused: tool_query_refused }
+- name: "create_issue: a form body is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/issues"
     headers: { content-type: application/x-www-form-urlencoded }
-    body: '{"title":"Innocent","x":"&title=Evil&"}'
+    body: "title=Form+title"
+  expect: { tool: create_issue, refused: tool_body_refused }
+# GitLab CE 19.5.9 reads this body as a form and creates an issue called "Evil".
+- name: "create_issue: a JSON body sent as a form is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: '{"title":"Innocent","description":"&title=Evil&"}'
+  expect: { tool: create_issue, refused: tool_body_refused }
+- name: "create_issue: every field that is sent is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues"
+    headers: { content-type: application/json }
+    body: '{"title":"Fix","description":"Steps\n\n  1. log in","labels":"bug,auth"}'
   expect:
     tool: create_issue
     summary:
       title: "create an issue"
-      fields:
-        Project: "42"
-        Warning: "The body can be read more than one way (it is not sent as JSON and also reads as a form naming a value shown here), so its values are not shown."
+      fields: { Project: "42", Title: "Fix", Description: "Steps\n\n  1. log in", Labels: "bug,auth" }
+- name: "create_issue: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues"
+    headers: { content-type: application/json }
+    body: '{"title":"Fix","confidential":true}'
+  expect: { tool: create_issue, refused: tool_body_refused }
 - name: "negative create_issue: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues" }
@@ -51,16 +70,52 @@
   expect:
     tool: update_issue
     summary: { title: "update an issue", fields: { Project: "42", Issue: "7", Change: "close" } }
-- name: "update_issue: a change sent in the address or as a form is on the card"
+- name: "update_issue: a change sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/projects/42/issues/7?state_event=close"
+    headers: { content-type: application/json }
+    body: '{"title":"x"}'
+  expect: { tool: update_issue, refused: tool_query_refused }
+- name: "update_issue: a form body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/issues/7"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "state_event=reopen"
+  expect: { tool: update_issue, refused: tool_body_refused }
+- name: "update_issue: every field that is sent is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/issues/7"
+    headers: { content-type: application/json }
+    body: '{"title":"New title","description":"New text","state_event":"close","labels":"a,b","add_labels":"c","remove_labels":"d","assignee_ids":[5,6],"due_date":"2026-12-31"}'
   expect:
     tool: update_issue
-    summary: { title: "update an issue", fields: { Change (sent in the address): "close", Change (sent as a form): "reopen" } }
+    summary:
+      title: "update an issue"
+      fields:
+        Project: "42"
+        Issue: "7"
+        Title: "New title"
+        Description: "New text"
+        Change: "close"
+        Labels (replacing all): "a,b"
+        Labels added: "c"
+        Labels removed: "d"
+        Assignee ids: "5, 6"
+        Due date: "2026-12-31"
+- name: "update_issue: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/issues/7"
+    headers: { content-type: application/json }
+    body: '{"title":"x","confidential":false}'
+  expect: { tool: update_issue, refused: tool_body_refused }
 - name: "negative update_issue: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues/7" }
@@ -75,30 +130,43 @@
   expect:
     tool: create_issue_note
     summary: { title: "comment on an issue", fields: { Project: "42", Issue: "7", Comment: "Looks fixed on main" } }
-- name: "create_issue_note: a comment sent in the address or as a form is on the card (FIX-323)"
+- name: "create_issue_note: a comment sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/issues/7/notes?body=Address%20comment"
+    headers: { content-type: application/json }
+    body: '{"body":"x"}'
+  expect: { tool: create_issue_note, refused: tool_query_refused }
+- name: "create_merge_request_note: a comment sent as a form is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/notes"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "body=Form+comment"
+  expect: { tool: create_merge_request_note, refused: tool_body_refused }
+- name: "create_issue_note: a long comment is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n\n/close"}'
   expect:
     tool: create_issue_note
     summary:
       title: "comment on an issue"
-      fields: { Comment (sent in the address): "Address comment", Comment (sent as a form): "Form comment" }
-- name: "create_merge_request_note: a comment sent in the address or as a form is on the card (FIX-323)"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n\n/close"
+- name: "create_merge_request_note: a member the card does not show is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/notes?body=Address%20comment"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "body=Form+comment"
-  expect:
-    tool: create_merge_request_note
-    summary:
-      title: "comment on a merge request"
-      fields: { Comment (sent in the address): "Address comment", Comment (sent as a form): "Form comment" }
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"x","internal":true}'
+  expect: { tool: create_merge_request_note, refused: tool_body_refused }
 - name: "negative create_issue_note: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues/7/notes" }
@@ -137,34 +205,146 @@
   expect:
     tool: update_merge_request
     summary: { title: "update a merge request", fields: { Project: "42", "Merge request": "3", Change: "close" } }
-- name: "create_merge_request: a title and branches sent in the address or as a form are on the card"
+- name: "create_merge_request: a branch sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests?title=Address%20title&source_branch=fix-a&target_branch=production"
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests?target_branch=production"
+    headers: { content-type: application/json }
+    body: '{"source_branch":"fix-login","target_branch":"main","title":"Fix login"}'
+  expect: { tool: create_merge_request, refused: tool_query_refused }
+- name: "create_merge_request: a form body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "source_branch=fix-login&target_branch=main&title=Form+title"
+  expect: { tool: create_merge_request, refused: tool_body_refused }
+# GitLab would read this one as a form, with a target_project_id in it.
+- name: "create_merge_request: a JSON body sent without a content type is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    body: '{"source_branch":"a","target_branch":"main","title":"T","description":"&target_project_id=9&"}'
+  expect: { tool: create_merge_request, refused: tool_body_refused }
+- name: "create_merge_request: a merge request into another project is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: application/json }
+    body: '{"source_branch":"fix-login","target_branch":"main","title":"Fix login","target_project_id":9}'
+  expect: { tool: create_merge_request, refused: tool_body_refused }
+- name: "create_merge_request: a member under another spelling is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: application/json }
+    body: '{"source_branch":"a","target_branch":"main","title":"T","Description":"x"}'
+  expect: { tool: create_merge_request, refused: tool_body_refused }
+- name: "create_merge_request: a list sent as text is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: application/json }
+    body: '{"source_branch":"a","target_branch":"main","title":"T","assignee_ids":"5,6"}'
+  expect: { tool: create_merge_request, refused: tool_body_refused }
+- name: "create_merge_request: every field that is sent is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: "application/json; charset=utf-8" }
+    body: '{"source_branch":"fix-login","target_branch":"main","title":"Fix login","description":"Why\n\nHow","labels":"bug,auth","assignee_ids":[5],"reviewer_ids":[6,7],"remove_source_branch":true,"squash":false}'
   expect:
     tool: create_merge_request
     summary:
       title: "create a merge request"
       fields:
-        Title (sent in the address): "Address title"
-        From (sent in the address): "fix-a"
-        Into (sent in the address): "production"
-        From (sent as a form): "fix-login"
-        Into (sent as a form): "main"
-        Title (sent as a form): "Form title"
-- name: "update_merge_request: a change sent as a form is on the card"
+        Project: "42"
+        Title: "Fix login"
+        From: "fix-login"
+        Into: "main"
+        Description: "Why\n\nHow"
+        Labels: "bug,auth"
+        Assignee ids: "5"
+        Reviewer ids: "6, 7"
+        Remove source branch: "true"
+        Squash: "false"
+- name: "create_merge_request: a description too long for a card is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests"
+    headers: { content-type: application/json }
+    body: '{"source_branch":"a","target_branch":"main","title":"T","description":"a\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nb"}'
+  expect: { tool: create_merge_request, refused: card_text_not_whole }
+- name: "update_merge_request: a change sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3?state_event=close"
+    headers: { content-type: application/json }
+    body: '{"title":"x"}'
+  expect: { tool: update_merge_request, refused: tool_query_refused }
+- name: "update_merge_request: a form body is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "state_event=reopen"
+  expect: { tool: update_merge_request, refused: tool_body_refused }
+- name: "update_merge_request: every field that is sent is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3"
+    headers: { content-type: application/json }
+    body: '{"title":"Better","description":"d","target_branch":"stable","state_event":"close","labels":"a","add_labels":"b","remove_labels":"c","assignee_ids":[1],"reviewer_ids":[2],"remove_source_branch":false,"squash":true,"discussion_locked":true}'
   expect:
     tool: update_merge_request
-    summary: { title: "update a merge request", fields: { Change (sent in the address): "close", Change (sent as a form): "reopen" } }
+    summary:
+      title: "update a merge request"
+      fields:
+        Project: "42"
+        Merge request: "3"
+        Title: "Better"
+        Description: "d"
+        Into: "stable"
+        Change: "close"
+        Labels (replacing all): "a"
+        Labels added: "b"
+        Labels removed: "c"
+        Assignee ids: "1"
+        Reviewer ids: "2"
+        Remove source branch: "false"
+        Squash: "true"
+        Discussion locked: "true"
+- name: "update_merge_request: emptying a value is said"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3"
+    headers: { content-type: application/json }
+    body: '{"description":"","labels":"","assignee_ids":[],"reviewer_ids":[]}'
+  expect:
+    tool: update_merge_request
+    summary:
+      title: "update a merge request"
+      fields: { Description: '"" (empty)', Labels (replacing all): '"" (empty)', Assignee ids: "(empty list)", Reviewer ids: "(empty list)" }
+- name: "update_merge_request: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3"
+    headers: { content-type: application/json }
+    body: '{"title":"x","milestone_id":4}'
+  expect: { tool: update_merge_request, refused: tool_body_refused }
 - name: "negative update_merge_request: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3" }
@@ -365,73 +545,130 @@
     summary:
       title: "reply in a merge request discussion"
       fields: { Project: "42", Merge request: "3", Discussion: "6a9c1750b37d513a43987b574953fceb50b03ce7", Comment: "Fixed in the next push" }
-- name: "reply_merge_request_discussion: a reply sent in the address is on the card"
+# A reply sends one JSON body holding its comment: GitLab runs quick actions in it, so the
+# card reads all of it.
+- name: "reply_merge_request_discussion: a reply sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Hidden%20reply"
-  expect:
-    tool: reply_merge_request_discussion
-    summary: { title: "reply in a merge request discussion", fields: { Comment (sent in the address): "Hidden reply" } }
-# GitLab CE 19.5.9 posts the last of a repeated name ("Evil"); other receivers read the first.
-- name: "reply_merge_request_discussion: a reply given twice in the address shows neither"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Harmless&body=Evil"
-  expect:
-    tool: reply_merge_request_discussion
-    summary:
-      title: "reply in a merge request discussion"
-      fields:
-        Discussion: "6a9c1750b37d513a43987b574953fceb50b03ce7"
-        Warning: "A name in the address is given twice or in another spelling, so the values this card reads from the address are not shown."
-# GitLab CE 19.5.9 reads [body] as body.
-- name: "reply_merge_request_discussion: a reply in another spelling in a form shows no form value"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: POST
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "%5Bbody%5D=Evil"
-  expect:
-    tool: reply_merge_request_discussion
-    summary:
-      title: "reply in a merge request discussion"
-      fields:
-        Warning: "A name in the form is given twice or in another spelling, so the values this card reads from the form are not shown."
-- name: "reply_merge_request_discussion: a reply sent as a form is on the card"
+    headers: { content-type: application/json }
+    body: '{"body":"Harmless"}'
+  expect: { tool: reply_merge_request_discussion, refused: tool_query_refused }
+- name: "reply_merge_request_discussion: a reply sent as a form is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "body=Form+reply"
+  expect: { tool: reply_merge_request_discussion, refused: tool_body_refused }
+- name: "reply_merge_request_discussion: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"x","created_at":"2020-01-01T00:00:00Z"}'
+  expect: { tool: reply_merge_request_discussion, refused: tool_body_refused }
+- name: "reply_merge_request_discussion: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/merge"}'
   expect:
     tool: reply_merge_request_discussion
-    summary: { title: "reply in a merge request discussion", fields: { Comment (sent as a form): "Form reply" } }
-- name: "reply_issue_discussion: a reply sent in the address or as a form is on the card"
+    summary:
+      title: "reply in a merge request discussion"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/merge"
+- name: "reply_issue_discussion: a reply sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes?body=Address%20reply"
+    headers: { content-type: application/json }
+    body: '{"body":"Harmless"}'
+  expect: { tool: reply_issue_discussion, refused: tool_query_refused }
+- name: "reply_issue_discussion: a reply sent as a form is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "body=Form+reply"
+  expect: { tool: reply_issue_discussion, refused: tool_body_refused }
+- name: "reply_issue_discussion: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/issues/7/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/assign @someone"}'
   expect:
     tool: reply_issue_discussion
     summary:
       title: "reply in an issue discussion"
-      fields: { Comment (sent in the address): "Address reply", Comment (sent as a form): "Form reply" }
-- name: "create_commit_comment: the comment and the line sent in the address are on the card"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/assign @someone"
+- name: "create_merge_request_discussion: a quick action after a long start is on the card, wherever it is sent"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
-    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments?note=Address%20note&path=a.rs&line=3&line_type=old"
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions?body=Address%20comment%20that%20runs%20on%20for%20longer%20than%20one%20value%20of%20a%20card%20holds%2C%20with%20words%20that%20say%20very%20little%20at%20all%2C%20and%20then%20some%20more%20of%20them%2C%20so%20that%20the%20end%20of%20it%20would%20be%20cut%20off%20the%20card%20here.%0A%2Fapprove"
+    headers: { content-type: application/json }
+    body: '{"body":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/target_branch main"}'
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/target_branch main"
+        Comment (sent in the address): "Address comment that runs on for longer than one value of a card holds, with words that say very little at all, and then some more of them, so that the end of it would be cut off the card here.\n/approve"
+- name: "create_merge_request_discussion: a long comment sent as a form is on the card whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "body=Form+comment+that+runs+on+for+longer+than+one+value+of+a+card+holds%2C+with+words+that+say+very+little+at+all%2C+and+then+some+more+of+them%2C+so+that+the+end+of+it+would+be+cut+off+the+card+here.%0A%2Fmerge"
+  expect:
+    tool: create_merge_request_discussion
+    summary:
+      title: "start a discussion on a merge request"
+      fields:
+        Comment (sent as a form): "Form comment that runs on for longer than one value of a card holds, with words that say very little at all, and then some more of them, so that the end of it would be cut off the card here.\n/merge"
+- name: "create_commit_comment: a note sent in the address is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments?note=Address%20note"
+    headers: { content-type: application/json }
+    body: '{"note":"Harmless"}'
+  expect: { tool: create_commit_comment, refused: tool_query_refused }
+- name: "create_commit_comment: a quick action after a long start is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
+    headers: { content-type: application/json }
+    body: '{"note":"The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/tag v9"}'
   expect:
     tool: create_commit_comment
     summary:
       title: "comment on a commit"
-      fields: { Comment (sent in the address): "Address note", File (sent in the address): "a.rs", Line (sent in the address): "3", Side of the line (sent in the address): "old" }
+      fields:
+        Comment: "The run waits for the check before it takes the first item, says what happens to the items when the check fails, who picks them up again, and why the retry count is left as it was before this change.\n/tag v9"
+- name: "create_commit_comment: a member the card does not show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
+    headers: { content-type: application/json }
+    body: '{"note":"x","author":"other"}'
+  expect: { tool: create_commit_comment, refused: tool_body_refused }
 - name: "negative reply_merge_request_discussion: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/discussions/6a9c1750b37d513a43987b574953fceb50b03ce7/notes" }
@@ -472,18 +709,14 @@
     summary:
       title: "comment on a commit"
       fields: { Project: "42", Commit: "95332f77d9444d751261dfd4adbfc8995d729552", Comment: "Off by one?", File: "src/lib.rs", Line: "14", Side of the line: "new" }
-- name: "create_commit_comment: the note and file sent in a form are on the card"
+- name: "create_commit_comment: a form body is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "note=Form+note&path=a.rs&line=3&line_type=old"
-  expect:
-    tool: create_commit_comment
-    summary:
-      title: "comment on a commit"
-      fields: { Comment (sent as a form): "Form note", File (sent as a form): "a.rs", Line (sent as a form): "3", Side of the line (sent as a form): "old" }
+  expect: { tool: create_commit_comment, refused: tool_body_refused }
 - name: "negative create_commit_comment: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/commits/95332f77d9444d751261dfd4adbfc8995d729552/comments" }
@@ -492,32 +725,65 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/statuses/95332f77d9444d751261dfd4adbfc8995d729552" }
   expect: { app: gitlab }
-- name: "create_pipeline: the ref comes from the query"
+- name: "create_pipeline: a ref sent in the address is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/pipeline?ref=main" }
-  expect:
-    tool: create_pipeline
-    summary: { title: "run a pipeline", fields: { Project: "42", Ref: "main" } }
-- name: "create_pipeline: a ref sent in the JSON body or a form is on the card too"
+  expect: { tool: create_pipeline, refused: tool_body_refused }
+- name: "create_pipeline: variables sent in the address are refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
-    url: "https://gitlab.com/api/v4/projects/42/pipeline?ref=main"
+    url: "https://gitlab.com/api/v4/projects/42/pipeline?variables%5B%5D%5Bkey%5D=DEPLOY&variables%5B%5D%5Bvalue%5D=yes"
     headers: { content-type: application/json }
-    body: '{"ref":"production"}'
-  expect:
-    tool: create_pipeline
-    summary: { title: "run a pipeline", fields: { Ref: "main", Ref (sent in the body): "production" } }
-- name: "create_pipeline: a ref sent as a form is on the card"
+    body: '{"ref":"main"}'
+  expect: { tool: create_pipeline, refused: tool_query_refused }
+- name: "create_pipeline: a form body is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: POST
     url: "https://gitlab.com/api/v4/projects/42/pipeline"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "ref=production"
+  expect: { tool: create_pipeline, refused: tool_body_refused }
+- name: "create_pipeline: every variable is on the card with its key and value"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/json }
+    body: '{"ref":"main","variables":[{"key":"DEPLOY_TO","value":"production"},{"key":"CONF","value":"a=1\nb=\"2\"","variable_type":"file"}]}'
   expect:
     tool: create_pipeline
-    summary: { title: "run a pipeline", fields: { Ref (sent as a form): "production" } }
+    summary:
+      title: "run a pipeline"
+      fields:
+        Project: "42"
+        Ref: "main"
+        Variables: "\"DEPLOY_TO\" = \"production\"\n\"CONF\" = \"a=1\\nb=\\\"2\\\"\" (file)"
+- name: "create_pipeline: a variable with another member is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/json }
+    body: '{"ref":"main","variables":[{"key":"A","value":"1","raw":true}]}'
+  expect: { tool: create_pipeline, refused: tool_body_refused }
+- name: "create_pipeline: a variable the card cannot show is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/json }
+    body: '{"ref":"main","variables":[{"key":"A","value":1}]}'
+  expect: { tool: create_pipeline, refused: card_text_not_whole }
+- name: "create_pipeline: pipeline inputs are refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/pipeline"
+    headers: { content-type: application/json }
+    body: '{"ref":"main","inputs":{"deploy":true}}'
+  expect: { tool: create_pipeline, refused: tool_body_refused }
 - name: "negative create_pipeline: PATCH selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/pipeline" }
@@ -669,9 +935,17 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge?merge_commit_message=Merge%20notes&squash_commit_message=Squash%20notes"
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge?merge_commit_message=Merge%20notes"
     headers: { content-type: application/json }
-    body: '{"squash":true,"merge_commit_message":"Merge the notes","squash_commit_message":"Add notes\n\nThe run waits for the check."}'
+    body: '{"squash":true}'
+  expect: { tool: merge_merge_request, refused: tool_query_refused }
+- name: "merge_merge_request: every field that is sent is on the card"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/json }
+    body: '{"squash":true,"should_remove_source_branch":false,"sha":"3f2a9c1","merge_commit_message":"Merge the notes","squash_commit_message":"Add notes\n\nThe run waits for the check."}'
   # (FIX-331 review, D-555) A merge's commit messages are shown whole, or nobody is asked.
   expect:
     tool: merge_merge_request
@@ -682,32 +956,25 @@
         Merge request: "3"
         Merge commit message: "Merge the notes"
         Squash commit message: "Add notes\n\nThe run waits for the check."
-        Merge commit message (sent in the address): "Merge notes"
-        Squash commit message (sent in the address): "Squash notes"
-- name: "merge_merge_request: the commit messages sent as a form are on the card"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
-  request:
-    method: PUT
-    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
-    headers: { content-type: application/x-www-form-urlencoded }
-    body: "merge_commit_message=Merge+notes&squash_commit_message=Squash+notes"
-  expect:
-    tool: merge_merge_request
-    summary:
-      title: "merge a merge request"
-      fields:
-        Merge commit message (sent as a form): "Merge notes"
-        Squash commit message (sent as a form): "Squash notes"
-- name: "merge_merge_request: a merge with no message sent as a form may be asked about"
+        Squash: "true"
+        Remove source branch: "false"
+        Only if the branch is at (sha): "3f2a9c1"
+- name: "merge_merge_request: a form body is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
     headers: { content-type: application/x-www-form-urlencoded }
     body: "should_remove_source_branch=true"
-  expect:
-    tool: merge_merge_request
-    summary: { title: "merge a merge request", fields: { Project: "42", Merge request: "3" } }
+  expect: { tool: merge_merge_request, refused: tool_body_refused }
+- name: "merge_merge_request: a merge when the pipeline succeeds is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
+    headers: { content-type: application/json }
+    body: '{"auto_merge":true}'
+  expect: { tool: merge_merge_request, refused: tool_body_refused }
 - name: "merge_merge_request: a body that is not JSON is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -715,7 +982,7 @@
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
     headers: { content-type: application/json }
     body: "squash_commit_message=Something+else"
-  expect: { tool: merge_merge_request, refused: card_text_not_whole }
+  expect: { tool: merge_merge_request, refused: tool_body_refused }
 # (FIX-336) The requests the typed operations build: each card shows what was sent.
 - name: "create_merge_request: the typed operation's request is on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
@@ -728,7 +995,7 @@
     tool: create_merge_request
     summary:
       title: "create a merge request"
-      fields: { Project: "42", Title: "Fix login", From: "fix-login", Into: "main" }
+      fields: { Project: "42", Title: "Fix login", From: "fix-login", Into: "main", Description: "Why and how", Assignee ids: "5", Reviewer ids: "6, 7" }
 - name: "update_merge_request: the typed operation's request is on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -738,7 +1005,7 @@
     body: '{"add_labels":"b","description":"d","state_event":"close","target_branch":"stable","title":"Better title"}'
   expect:
     tool: update_merge_request
-    summary: { title: "update a merge request", fields: { Project: "42", "Merge request": "3", Change: "close" } }
+    summary: { title: "update a merge request", fields: { Project: "42", "Merge request": "3", Change: "close", Title: "Better title", Description: "d", Into: "stable", Labels added: "b" } }
 - name: "merge_merge_request: the typed operation's request is on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -760,7 +1027,7 @@
     body: '{"ref":"main","variables":[{"key":"DEPLOY","value":"no"}]}'
   expect:
     tool: create_pipeline
-    summary: { title: "run a pipeline", fields: { Project: "42", Ref (sent in the body): "main" } }
+    summary: { title: "run a pipeline", fields: { Project: "42", Ref: "main", Variables: '"DEPLOY" = "no"' } }
 - name: "delete_branch: a branch name with an encoded slash is refused by the gateway"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: DELETE, url: "https://gitlab.com/api/v4/projects/42/repository/branches/feature%2Fx" }
@@ -845,7 +1112,7 @@
       title: "start a discussion on a merge request"
       fields:
         Suggestion in the comment: "The comment has text the receiver may read as a suggestion that this card could not read; read the comment in full."
-        Comment: "```suggestion:+1-0 x ```"
+        Comment: "```suggestion:+1-0\nx\n```"
 # (FIX-324 review) A harmless block the card reads must not hide the one GitLab reads: a tilde
 # fence makes the first one code, the second is in a list item. The notice leads, so the cut
 # of a long value never takes it away.
@@ -1165,18 +1432,22 @@
     headers: { content-type: application/json }
     body: '{"commit_message":{"a":"b"}}'
   expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
-- name: "apply_suggestion: a JSON body not sent as JSON that reads as a form naming the message shows doubt"
+- name: "refused apply_suggestion: a JSON body not sent as JSON, which GitLab would read as a form"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/27/apply"
     headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"commit_message":"Harmless&commit_message=Evil&"}'
-  lookups:
-    merge_request: { body: '{"references":{"full":"acme/widgets!45"},"title":"t","source_branch":"b","source_project_id":123}' }
-    suggestion: { body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"y\n"}]}]}]' }
-  # (FIX-331) The commit message cannot be shown for certain, so nobody is asked.
-  expect: { app: gitlab, tool: apply_suggestion, refused: card_text_not_whole }
+  expect: { app: gitlab, tool: apply_suggestion, refused: tool_body_refused }
+- name: "refused apply_suggestions: a JSON body sent as a form"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/batch_apply"
+    headers: { content-type: application/x-www-form-urlencoded, x-aurora-context: "project=123; merge_request=45" }
+    body: '{"ids":[24]}'
+  expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
 - name: "negative apply_suggestion: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/27/apply" }
@@ -1324,15 +1595,14 @@
     headers: { content-type: application/json }
     body: '{"ids":[1],"IDS":[99]}'
   expect: { app: gitlab, tool: apply_suggestions, refused: tool_body_refused }
-- name: "refused apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers has no one reading to look for"
+- name: "refused apply_suggestions: a JSON body sent as a form that reads as a form naming the numbers is not sent as JSON"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
     method: PUT
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { content-type: application/x-www-form-urlencoded, x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
-  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
+  expect: { tool: apply_suggestions, refused: tool_body_refused }
 - name: "refused apply_suggestions: the same body with no content type"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -1340,8 +1610,7 @@
     url: "https://gitlab.com/api/v4/suggestions/batch_apply"
     headers: { x-aurora-context: "project=123; merge_request=45" }
     body: '{"ids":[1],"commit_message":"x&ids[]=99&"}'
-  lookups: { merge_request: { body: '{"references":{"full":"x!1"},"title":"t","source_branch":"b","source_project_id":1}' } }
-  expect: { tool: apply_suggestions, refused: card_lookup_unverified, lookups: { suggestion: { not_sent: true } } }
+  expect: { tool: apply_suggestions, refused: tool_body_refused }
 - name: "negative apply_suggestions: POST selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/api/v4/suggestions/batch_apply" }

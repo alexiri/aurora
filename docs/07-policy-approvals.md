@@ -1299,8 +1299,13 @@ below holds, at link creation and at **every** task step; whatever they do not a
   slip between them. An API key (workspace or organization key) is confined to its organization: the picker lists no other
   organization's agent through it and it cannot create such a link (404), whatever its owner may use elsewhere.
 - **Tasks.** `message_agent` resolves an agent of another organization **only through an existing link** (by id or handle;
-  an agent of the sender's own organization with that handle wins); an unlinked one is "No such agent", and an agent never
-  creates a link by itself. Before any approval is created, at `open_task` (also for a message approved later), for a
+  live agents first: one frozen at agent, workspace or organization level is set aside while any live one has the handle; a
+  live agent of the own workspace wins over the rest of the organization, and a linked agent of another organization
+  beside any live agent of the own organization is ambiguous (refused, "use the agent id"), never picked silently; with
+  only frozen ones the answer is "paused by an administrator"; C-1258, D-561); an unlinked one is "No such agent", and an
+  agent never creates a link by itself. `list_agents` lists the own workspace's agents and the linked agents of other
+  organizations that the person-independent checks below allow (1–3), each with `frozen` and the latter with their
+  organization's name. Before any approval is created, at `open_task` (also for a message approved later), for a
   queued task when it is promoted, at **every wake**, for the receiver's messages inside the task, **when the receiver's
   report would cross** (`complete_task`: a failing check ends the task with the close line and the report stays on the
   receiver's side), when an approval's notice or card would cross, for **Ask an approver**, and when an approver approves a

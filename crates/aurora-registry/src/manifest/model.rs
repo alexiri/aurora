@@ -1247,6 +1247,10 @@ pub enum Decoder {
     /// the comment is on, to turn the fence's `-N+M` into line numbers (without it the sentence
     /// says "the commented line and N above it").
     Suggestion(SuggestionSource),
+    /// (FIX-338) The `{key, value, variable_type?}` list at this pointer (a pipeline's
+    /// variables), one line each, quoted so that no value passes for another line, every
+    /// value whole. Anything else in the list gives nothing.
+    Variables(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
