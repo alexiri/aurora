@@ -4519,6 +4519,12 @@ Rule: `06 §Card lookups`, `09 §3.4 approvals`, `90 D-546/D-547`, SEC-188. No `
 - C-1245 **Fixtures** (`aurora-gateway check-snapshot`, `09 §3.4`): a case may carry `lookups: { <name>: { status,
   body, timeout, unreachable } }` and `expect.lookups: { <name>: { url, headers, headers_absent, answer, not_sent } }`;
   `answer` is `verified` or the reason text; a lookup the card asks for with no recorded answer fails the case.
+- C-1246 **Card rows added by built-in packages** (P6-CARD-2; no route or schema change). `indico` 1.7.0:
+  `create_booking` `Room`, `Location`; `cancel_booking` `Room ID`, `Starts`, `Ends`, `Booked for`;
+  `cancel_booking_occurrence` `Room ID`, `Booking starts`, `Booking ends`, `Booked for`; `add_favorite_room` and
+  `remove_favorite_room` `Room` (name) beside `Room ID`. `sentry` 2.5.0 `update_issue`: `Issue title`, `Short ID`.
+  `grafana` 1.10.0 `delete_alert_rule`: `Rule title`, `Rule group`. `atlassian` 1.7.0 `confluence-dc`
+  `update_content`: `Current title`. All are lookup values (C-1244), each a `Widening::Lookup` (C-1242).
 
 ## Shared schemas
 
