@@ -360,6 +360,10 @@ overridden by the named configuration key (`15`).
 | `CARD_LOOKUP_PAGES_MAX` / `CARD_FIND_PAGE_SIZE_MAX` | (P6-CARD-3) 10 pages of at most 100 elements: 1 000 threads, far past what a person reviews by hand; each page is one read of the connection | — | 06 |
 | `CARD_FIND_RESPONSE_MAX` | (P6-CARD-3) 2 MiB for one page of a list, and for a lookup that declares `large_answer` | — | 06 |
 | `CARD_FIND_WALL_MS` / `CARD_FIND_TOTAL_MS` | (P6-CARD-3) 10 s for all pages of a list lookup (each within `CARD_LOOKUP_WALL_MS`), 11 s as the hard stop for a card that has one | — | 06 |
+| `CARD_BLOCK_LINES_MAX` / `CARD_BLOCK_BYTES_MAX` | (P6-CARD-4) 200 lines / 16 KiB for all the proposed texts of one card (as shown): about what a person can still read before deciding (a batch of four suggestions of 50 lines), and a bound on the stored row and on every list of approvals; a text that does not fit is not shown ("not verified: too large", refused where required), never cut | — | 06, 09 |
+| `CARD_CHAT_BLOCK_MAX` | (P6-CARD-4) 500 characters of a proposed text with its heading in a chat card (one field value); longer is an excerpt with no Allow | — | 13 |
+| `CARD_TERMINAL_BLOCK_LINES` / `CARD_TERMINAL_BLOCK_CHARS` | (P6-CARD-4) 12 lines / 1 000 characters of a proposed text printed whole by `aurora approvals watch`; longer is an excerpt with no approval there | — | 14 |
+| `CARD_BLOCK_GAP_MAX` / `CARD_BLOCK_INDENT_MAX` | (P6-CARD-4) 8 / 80 columns of blank space inside a line / of indentation left as written; wider is written out so padding cannot push text out of sight | — | 09 |
 | `PACKAGE_MAX` | 20 MiB archive, decompressed ≤ 4 × `PACKAGE_MAX`, `plugin.yaml` ≤ 256 KiB (`PACKAGE_MANIFEST_MAX`, FIX-107), icon PNG ≤ 256 KiB, setup guide ≤ 64 KiB | — | 09 |
 | `AGENT_SNIPPET_MAX` | 2 000 chars per app | — | 09 |
 | `AGENT_SUMMARY_MAX` | (phase 5, P5-GUIDE-1) 160 chars, one line (`agent.summary`) | — | 24 |

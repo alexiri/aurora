@@ -1394,6 +1394,7 @@ here, add it here and document it.
 | Danger zone | `DangerZone` | Destructive actions (delete an organization or account) in a `danger`-bordered card at the bottom of a page: heading, explanation, then the form. |
 | States | `Loading`, `EmptyState`, `ErrorState` | Every list/query shows one of the three. |
 | Notice | `Notice` (`neutral`, `accent`, `pending`, `danger`) | Inline callout for conflicts, warnings, errors and info. Use `role="alert"` after an action, `role="status"` otherwise. |
+| Quoted text | `QuotedBlock` (`ui/quoted-block.tsx`), `TextViewer` (`ui/text-viewer.tsx`) | (phase 6, P6-CARD-4) Someone else's text shown exactly as written, never markup, in a labelled scrollable region. `QuotedBlock` is the one that stands in a card a person decides from: bounded height with **Show all N lines** (§Text a request proposes). |
 | Popover | `Popover`, `PopoverTrigger`, `PopoverContent` (`ui/popover.tsx`, Radix) | (phase 5, P5-AGENT-2) A small non-modal panel anchored to a control (the status rail's Needs-you items). Esc closes it and returns focus to the trigger; use `Menu` for a list of commands and `Dialog` when the content needs the whole screen. |
 | Dialogs | `ConfirmDialog`, `FormDialog`, `Dialog` | Confirmation (with `danger` for destructive confirms) and a dialog around a form; both pin their actions in the dialog's bordered footer. Focus is trapped and returned by Radix. Width comes from `DialogContent`'s `size` prop (`sm` 28 rem default, `md` 34, `lg` 40, `xl` 48, `2xl` 56, `3xl` 80 for a review of several diffs (D-520); always capped at the viewport minus a gutter), never a class. A hand-rolled `role="alertdialog"` is not allowed: use `ConfirmDialog`. (Phase 5, FIX-149, D-272) **Every dialog has a close icon**: `DialogContent` renders a × button (`aria-label="Close"`, `XIcon`, at least a 44 px target on touch) at the right of its title row. The title row stays visible while the body scrolls. Escape and a click on the scrim still dismiss. A view is shown on top of a page only as a `Dialog`, never as a page opened in another browser window (`window.open` is reserved for an OAuth provider's sign-in, C-842, and the terminal's owner-requested **Open in new window**, FIX-138; guard test). |
 | Badges and dots | `Badge`, `StatusDot` | Status pills and dots. They always carry text; tone is `neutral`, `accent`, `pending` or `danger`. |
@@ -3782,6 +3783,23 @@ most frequent thing a person does in Aurora. It must be quick to read and quick 
 - **Empty states.** Waiting: "Nothing is waiting for you. Agents ask here when their access is Ask before
   changes, or when a rule says so." History: "No questions have been answered yet."
 - Approve and Deny are called **Allow once** and **Block** everywhere.
+
+#### Text a request proposes (phase 6, P6-CARD-4, D-551, C-1253, C-1254)
+
+A detail with `block` (a suggestion's text, a long looked-up value) takes the card's whole width under its
+label: the package's **heading** (a file and its lines), then the shared **`QuotedBlock`** (`ui/quoted-block`):
+the whole text as one untrusted text node, monospace, line breaks and indentation kept, never markup, a
+keyboard-focusable labelled region that scrolls by itself (long lines scroll inside it, never the page).
+- **Bounded height:** about 12 lines (8 at 390 px); with several blocks in one card (a batch) about 4 (3 at
+  390 px) each. A taller one has **Show all N lines** / **Show fewer lines** (`aria-expanded`); expanded it is
+  at most 60 % of the window high and still scrolls, so **Allow once** and **Block** never end up a text's
+  length away. The server's `note` (what was written out) stands under it.
+- **Where the text isn't shown, there is no Allow:** the chat card before the question has loaded, the agent's
+  status rail and a delegated task's card at its origin (`read_whole`) offer **Read it all to decide** (the
+  approval on its workspace's Approvals page) in place of Allow once / Approve; Block and Deny stay.
+  The terminal (`aurora approvals watch`) prints a short text whole behind a bar and otherwise an excerpt,
+  offering deny or skip only (`13 §5.6` for chat).
+- A detail without `block` is shown as before; a client that does not know the field shows the value as text.
 
 ### 6. When an agent needs something (P5-UX-17, D-348, C-984)
 

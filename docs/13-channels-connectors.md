@@ -913,6 +913,18 @@ has more, the card says how many are only on the approval page, never dropping
 them silently, and (P6-CARD-3 review) offers only Block (and Block all for a
 batch): allowing it is done on the approval page, which shows every row.
 
+(phase 6, P6-CARD-4, D-551, C-1254) **A proposed text** (a summary row with `block`) is on a
+`direct` card whole only when the card's text handling would leave it exactly as written: each
+line behind `│ ` (so none poses as the card's own), at most 500 characters with its heading, no
+indentation, runs of spaces or empty-line runs the card would collapse. Otherwise the row is the
+heading, the first three lines and how many lines and characters there are, the card says what is
+missing, and it offers **no Allow** (Block and Block all only) with the link to the approval page.
+A shared-space card of such an approval shows none of it (D-192) and says so, with no Allow
+either. The rule holds at decision time too, not only when the card is made: a click that
+approves, `approve <code>` (also for an approval whose rows do not all fit a card), and **Allow
+all once** while any waiting member of the batch cannot be shown are refused with the sentence
+"Not all of this request can be shown here, …" and decide nothing.
+
 ### 5.7 Presence lifecycle
 
 - **Attach** (dashboard; the role below): choose integration and mode (offered per

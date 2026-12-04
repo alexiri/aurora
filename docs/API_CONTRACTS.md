@@ -4539,8 +4539,35 @@ Rule: `06 §Card lookups`, `09 §3.4 approvals`, `90 D-546/D-547`, SEC-188. No `
   with hints its message says which header to send. **Operations files:** the header parameter
   `X-Aurora-Context` is allowed on an operation of a tool whose approval has hints. **Fixtures:** a lookup's mock
   may give `pages: [answer, …]`. A 1:1 chat approval card with more rows than it holds says how many are on the
-  approval page only. GitLab app 1.8.0: `apply_suggestion` and `apply_suggestions` declare these with
+  approval page only. GitLab app 1.9.0: `apply_suggestion` and `apply_suggestions` declare these with
   `lookup_required`; the new lookups are a widening an instance admin approves.
+
+## P6-CARD-4: card lookups keep parking and grants; a proposed text is shown whole (D-551)
+
+Rules: `06 §Card lookups`, `07 §Park and resume`, `09 §3.4 approvals`, `13 §5.6`, `14 §Text a request proposes`.
+
+- C-1252 **Parking and grants of a tool with lookups.** Same answers as any tool (`403 approval_parked`,
+  grant consumption `resumed = true`, deny cooldown `403 manual_approval_denied`). The card is built at receipt
+  and stored in `approvals.summary`; an identical repeat of a waiting or cooling-down request is answered
+  without a lookup; a consumed grant reads nothing. **Migration `20261201000310`:** `approvals.card_lookups
+  bytea` (nullable; digest of the entry's lookups, the fields that show them and `lookup_required` at the park;
+  not in any API). Where the tool says `lookup_required`, only a grant with the current digest is consumed.
+  `403 card_lookup_unverified` also answers a text too long for a card (message says so).
+- C-1253 **`SummaryField.block`** (additive; absent = a one-line value): `{ lines: int, heading?: string,
+  note?: string }`. With `block`, `value` is the whole text with `\n` line breaks, plain untrusted text,
+  invisible characters already written `\u{…}`. All blocks of one summary hold at most 200 lines and 16 KiB;
+  a text that does not fit is the one-line value `not verified: too large`. Hook summaries never carry a block.
+  Transcript `approval.pending` and the peer notice `peer_waiting_for_approval` gain `read_whole: true`
+  (absent otherwise) when the summary has a block: a client that shows no fields must not offer to approve.
+  **Manifest:** `approvals.<tool>.fields[].heading?` on `source: lookup`; violation `lookup_heading_invalid`.
+  GitLab app 1.9.0 sets it on both apply tools' `Proposed text`.
+- C-1254 **Surfaces that cannot show a block whole offer no approval.** A chat card shows a block only when
+  its text handling changes nothing (each line behind `│ `, at most 500 characters with the heading), else an
+  excerpt that says how long it is, only the refusal buttons (no Allow token) and the approval page's link; a
+  shared-space card (D-178) of such a request shows nothing of it and no Allow. A click that approves one, an
+  `approve <code>` command (also for a card whose rows do not all fit), and a batch allow from chat while one
+  waiting member cannot be shown are refused (`not_whole`) and decide nothing. `aurora approvals watch` prints a
+  block of up to 12 lines and 1 000 characters, else an excerpt, and then offers deny or skip only.
 
 ## Shared schemas
 

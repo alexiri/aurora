@@ -878,6 +878,15 @@ refresh and forwarding: a request that then fails upstream or at refresh has use
 (fail closed; the agent gets the error and a new approval is needed). Without a match, parked
 approval or hold proceeds as above.
 
+**Tools whose card has lookups** (phase 6, P6-CARD-4, D-551, C-1252; `06 §Card lookups`) park and
+consume grants under the same rules. Their card is built when the request is received and stored
+with the approval; nothing is read or compared after parking, and an identical repeat of a waiting
+or cooling-down request is answered without a lookup. The row also keeps a digest of the entry's
+lookup declaration: where the tool says `lookup_required`, only a grant whose digest is the
+current one is consumed, so a card approved before a package update required (or changed) a lookup
+lets nothing through. A request waited for live is read again at release; a request never moves
+from a live hold to a park.
+
 **What revokes a grant or approval.** Freezing the agent, its workspace or its org marks its
 `pending` parked approvals `abandoned` (as for holds, `§Approvals`) and its `ready` grants
 `resume_state = revoked`; unfreezing revives neither. (P4-011B spec batch, D-264(d), C-826) The
