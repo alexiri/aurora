@@ -41,7 +41,7 @@ import {
 // The vendored, version-named Ghostty WASM (sha256 recorded in scripts/guards/ghostty-wasm.sha256) (`web/public`, served same-origin as
 // `application/wasm`; the CSP's `'wasm-unsafe-eval'` in script-src is what lets it compile —
 // SEC-87: it grants no script evaluation).
-const WASM_URL = "/ghostty-vt-0.6.0.wasm";
+const WASM_URL = "/ghostty-vt-0.6.1.wasm";
 
 /**
  * Keystroke framing (FIX-054, `16 §W19`): terminal input rides **Binary** frames, UTF-8
