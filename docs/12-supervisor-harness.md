@@ -380,7 +380,7 @@ chat cards show Steer / Send now from it (D-469(b), D-470).
 | `codex` | 0.167.0 | no | no | `codex_cannot_take_a_steer_or_background_a_tool_in_exec_mode`: `codex exec -` reads its whole prompt from stdin and runs one child per turn; a steer during the run is refused and its text never reaches the model | `codex app-server` (JSON-RPC: `turn/steer`, `turn/interrupt` in its generated schema) would steer; not built (D-469(d)) |
 | `goose` | 1.59.2 | no | no | `goose_cannot_take_a_steer_or_background_a_tool_in_run_mode` (`goose run -i -`: the prompt is stdin read to its end) | `goose acp` (ACP over stdio) and `goose serve` (ACP over HTTP/WebSocket) have live sessions; not built |
 | `opencode` | 1.19.6 | no | no | `opencode_cannot_take_a_steer_or_background_a_tool_in_run_mode` (`opencode run --format json`, prompt on stdin, no `--attach`) | `opencode serve` (HTTP; `POST /session/:id/prompt_async` while a run is live) and `opencode acp`; not built, and `--attach` would break the MCP bridge's parent chain (D-301) |
-| `pi` | 1.5.2 | **yes** | no | the `steerable` case of `pi_conforms_against_the_mock_upstream_of_every_dialect_it_declares` (a `prompt` with `streamingBehavior: "steer"` is queued, joins before the next model call, the run ends once) | RPC mode is the mode in use; its commands include no way to background a running tool (none found) |
+| `pi` | 1.8.0 | **yes** | no | the `steerable` case of `pi_conforms_against_the_mock_upstream_of_every_dialect_it_declares` (a `prompt` with `streamingBehavior: "steer"` is queued, joins before the next model call, the run ends once) | RPC mode is the mode in use; its commands include no way to background a running tool (none found) |
 
 Probed 2026-11-22 against the pinned binaries (the sandbox image's own versions, downloaded and
 checksum-checked) and the mock upstreams of `aurora-testkit`, no real keys. Findings for
@@ -509,7 +509,7 @@ does not enable a second harness.
   |---------|-------------------|-------|
   | `claude-code` | `anthropic_messages`, `anthropic_bedrock`, `anthropic_vertex` | `08 §Phase 4 providers` |
   | `codex` | `openai_responses` | `openai_chat` only while the pinned version supports the chat wire API; a version that drops it removes it here. The pinned 0.167.0 refuses `wire_api = "chat"`, so it is not declared (D-153) |
-  | `pi` | `anthropic_messages`, `openai_responses`, `openai_chat` | phase 5, P5-HARN (D-362); all three verified against Pi 1.5.2 by its conformance suite |
+  | `pi` | `anthropic_messages`, `openai_responses`, `openai_chat` | phase 5, P5-HARN (D-362); all three verified against Pi 1.8.0 by its conformance suite |
   | `goose` | `anthropic_messages`, `openai_chat` | phase 5, P5-HARN; **not** `openai_responses`: goose 1.59.2's `openai` provider picks the Responses API by model name, so the path cannot be promised (`§Adapters pi, goose and opencode`) |
   | `opencode` | `anthropic_messages`, `openai_responses`, `openai_chat` | phase 5, P5-HARN (D-363, v1.19.6); all three verified by its conformance suite |
   | `fake` | none (needs no model key) | tests |
@@ -626,7 +626,8 @@ and are proved by the adapter's tests).** A flag, variable, dialect or role the 
 have is removed here, never emulated. Exact names are pinned in each adapter next to its `PINNED_VERSION`,
 as for `claude-code` and `codex`.
 
-**Pins (D-362 amendment, Part A):** `pi` **1.5.2** (npm `@earendil-works/pi-coding-agent`, tree pinned by
+**Pins (D-362 amendment, Part A):** `pi` **1.8.0** (FIX-333, 2026-12-04, from 1.5.2; the Pi items below
+and the turn controls were re-run against 1.8.0 with its conformance cases) (npm `@earendil-works/pi-coding-agent`, tree pinned by
 `images/sandbox/harness/pi/package-lock.json`, needs Node.js ≥ 22.19; the image's AlmaLinux 10 `nodejs` is
 22.23.4), `goose` **1.59.2** (`goose-<arch>-unknown-linux-gnu.tar.gz`; 1.60.0 was under a day old),
 `opencode` **1.19.6** (`opencode-linux-<x64|arm64>.tar.gz`, the latest v1.19.x, D-363). SHA-256: opencode

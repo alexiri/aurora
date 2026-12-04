@@ -47,7 +47,7 @@ pub fn api_of(dialect: &str) -> Result<(&'static str, &'static str), HarnessErro
     }
 }
 
-/// Version-pinned effort table (`10`: `low`/`medium`/`high`/`max`) for Pi 1.5.2's `--thinking`
+/// Version-pinned effort table (`10`: `low`/`medium`/`high`/`max`) for Pi 1.8.0's `--thinking`
 /// (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; a level the model cannot do is clamped
 /// by Pi). Unknown or empty = Pi's own default.
 pub fn effort(effort: &str) -> Option<&'static str> {
@@ -202,8 +202,10 @@ fn caller_owned(k: &str) -> bool {
         )
 }
 
-/// The switches that keep Pi off the vendor network (*verified* for 1.5.2: with these a turn makes
-/// only the inference request): no update check, no telemetry, offline resources.
+/// The switches that keep Pi off the vendor network (*verified* for 1.8.0: with these a turn makes
+/// only the inference request): no update check, offline resources. Pi dropped install telemetry in
+/// 1.7.0, so `PI_TELEMETRY` (and `enableInstallTelemetry` in the settings) is read by nothing now;
+/// both stay, so an older Pi never reports either. Its analytics are opt-in and off by default.
 pub const VENDOR_OFF: [(&str, &str); 3] = [
     ("PI_OFFLINE", "1"),
     ("PI_TELEMETRY", "0"),

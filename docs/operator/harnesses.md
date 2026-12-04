@@ -26,7 +26,7 @@ agents**, then choose the default. Programs are shown by name, and only those a 
 |----------------|----------------|--------------------|---------------------|-------------|----------------------|--------------------|
 | Claude Code (`claude-code`) | npm lockfile pin | `anthropic_messages`, `anthropic_bedrock`, `anthropic_vertex` | Anthropic, Bedrock and Vertex directly; anything else through LiteLLM | large, medium, small (aliases) | no | the base of every image (2.16 GB slim) |
 | Codex (`codex`) | 0.167.0 | `openai_responses` | OpenAI, Azure OpenAI, LiteLLM, OpenAI-compatible endpoints that list `openai_responses` | none | no | about 300 MB |
-| Pi (`pi`) | 1.5.2 | `anthropic_messages`, `openai_responses`, `openai_chat` | every endpoint that serves one of the three: Anthropic, OpenAI, Azure OpenAI, LiteLLM, OpenAI-compatible | none (Pi has no subagents) | yes | 154 MB |
+| Pi (`pi`) | 1.8.0 | `anthropic_messages`, `openai_responses`, `openai_chat` | every endpoint that serves one of the three: Anthropic, OpenAI, Azure OpenAI, LiteLLM, OpenAI-compatible | none (Pi has no subagents) | yes | 154 MB |
 | goose (`goose`) | 1.59.2 | `anthropic_messages`, `openai_chat` (not `openai_responses`) | Anthropic; LiteLLM and OpenAI-compatible endpoints that serve chat completions | large, medium, small (the subagent's model) | no | 199 MB |
 | OpenCode (`opencode`) | 1.19.6 (the v1.19 line, D-363) | `anthropic_messages`, `openai_responses`, `openai_chat` | as Pi | large, medium, small (the small model and the subagent's model) | no | 206 MB |
 

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use futures::{SinkExt, StreamExt};
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as ClientError;
+pub use russh_sftp::protocol::SftpHandle;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
@@ -301,7 +302,7 @@ impl Sftp {
         r.map(|()| (out, more))
     }
 
-    pub async fn open_read(&self, path: &str) -> Res<String> {
+    pub async fn open_read(&self, path: &str) -> Res<SftpHandle> {
         self.check()?;
         Ok(self
             .raw
@@ -312,7 +313,7 @@ impl Sftp {
     }
 
     /// Create a new file exclusively (`0600`); the caller renames it into place.
-    pub async fn create_excl(&self, path: &str, mode: u32) -> Res<String> {
+    pub async fn create_excl(&self, path: &str, mode: u32) -> Res<SftpHandle> {
         self.check()?;
         let attrs = FileAttributes {
             permissions: Some(mode),
@@ -331,7 +332,7 @@ impl Sftp {
     }
 
     /// One read; an empty vector is end of file.
-    pub async fn read_at(&self, handle: &str, offset: u64, len: u32) -> Res<Vec<u8>> {
+    pub async fn read_at(&self, handle: &SftpHandle, offset: u64, len: u32) -> Res<Vec<u8>> {
         self.check()?;
         match self.raw.read(handle, offset, len).await {
             Ok(d) => Ok(d.data),
@@ -342,7 +343,7 @@ impl Sftp {
         }
     }
 
-    pub async fn write_at(&self, handle: &str, offset: u64, data: Vec<u8>) -> Res<()> {
+    pub async fn write_at(&self, handle: &SftpHandle, offset: u64, data: Vec<u8>) -> Res<()> {
         self.check()?;
         self.raw
             .write(handle, offset, data)
@@ -351,13 +352,13 @@ impl Sftp {
             .map_err(map_err)
     }
 
-    pub async fn fstat(&self, handle: &str) -> Res<Attr> {
+    pub async fn fstat(&self, handle: &SftpHandle) -> Res<Attr> {
         self.check()?;
         let a = self.raw.fstat(handle).await.map_err(map_err)?;
         Ok(Attr::from(&a.attrs))
     }
 
-    pub async fn fsetstat_mode(&self, handle: &str, mode: u32) -> Res<()> {
+    pub async fn fsetstat_mode(&self, handle: &SftpHandle, mode: u32) -> Res<()> {
         self.check()?;
         let attrs = FileAttributes {
             permissions: Some(mode),
@@ -370,7 +371,7 @@ impl Sftp {
             .map_err(map_err)
     }
 
-    pub async fn close_handle(&self, handle: &str) {
+    pub async fn close_handle(&self, handle: &SftpHandle) {
         let _ = self.raw.close(handle).await;
     }
 
