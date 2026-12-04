@@ -40,6 +40,25 @@ fn decide_buttons(
     ])
 }
 
+/// (P6-CARD-3 review) The decide buttons of an approval card: both when the card shows every
+/// row of the request, else only the refusal (no allow token is minted).
+fn approval_buttons(
+    m: &Minter<'_>,
+    subject: Uuid,
+    mk: impl Fn(Decision) -> ActionKind,
+    labels: (&str, &str),
+    whole: bool,
+) -> Result<Vec<ButtonItem>, ApiError> {
+    if whole {
+        return decide_buttons(m, subject, mk, labels);
+    }
+    Ok(vec![ButtonItem::new(
+        labels.1,
+        ButtonStyle::Danger,
+        m.mint(subject, mk(Decision::Deny))?,
+    )])
+}
+
 /// The parked sentence of `13 §5.6`; the window is rounded up to whole minutes.
 pub fn parked_sentence(resume_window_secs: u64) -> String {
     format!(
@@ -121,9 +140,12 @@ pub fn approval(
             fields.iter().map(|(l, v)| (l.as_str(), v.as_str())),
         ))?);
     }
-    if left_out > 0 {
+    // (P6-CARD-3 review) Nobody approves what they could not read: a card that leaves rows out
+    // offers only the refusal here; allowing is done on the approval page, which shows them all.
+    let whole = left_out == 0;
+    if !whole {
         blocks.push(Block::text(&format!(
-            "Not everything is shown here: {left_out} more rows of this request are only on its approval page in Aurora. Read all of them before you decide."
+            "Not everything is shown here: {left_out} more rows of this request are only on its approval page in Aurora. To allow it, read all of them and decide there."
         )));
     }
     let mut ctx = format!("Agent: {}", row.agent_name.as_deref().unwrap_or("unknown"));
@@ -140,11 +162,12 @@ pub fn approval(
         // re-checks `can_approve` at the approval's workspace at click time.
         Some(p) if p.requester_may_decide => {
             ctx.push_str(" · Needs an approver");
-            items = decide_buttons(
+            items = approval_buttons(
                 m,
                 row.id,
                 |decision| ActionKind::ApprovalDecide { decision },
                 ("Approve", "Deny"),
+                whole,
             )?;
         }
         // (FIX-252) The requester may not decide: the card says who can, links the approvals
@@ -167,11 +190,12 @@ pub fn approval(
         }
         None => {
             ctx.push_str(" · Needs an approver");
-            items = decide_buttons(
+            items = approval_buttons(
                 m,
                 row.id,
                 |decision| ActionKind::ApprovalDecide { decision },
                 ("Allow once", "Block"),
+                whole,
             )?;
         }
     }
@@ -182,7 +206,8 @@ pub fn approval(
     if let Some(batch) = &row.batch_id
         && row.batch_total.is_some_and(|total| total > 1)
     {
-        items.extend(decide_buttons(
+        // Allowing the batch allows this one too: not from a card that leaves rows out.
+        items.extend(approval_buttons(
             m,
             row.id,
             |decision| ActionKind::ApprovalBatchDecide {
@@ -191,6 +216,7 @@ pub fn approval(
                 decision,
             },
             ("Allow all once", "Block all"),
+            whole,
         )?);
     }
     blocks.push(blk(Block::buttons(items))?);
