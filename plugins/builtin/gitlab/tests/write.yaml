@@ -670,7 +670,7 @@
       fields:
         File: "src/lib.rs"
         Line in the new file (added or unchanged): "14"
-        Suggestion in the comment: "Suggests replacing lines 13-15 with: if ok { run(); }"
+        Suggestion in the comment: "Suggests replacing lines 13-15 with:\nif ok {\n    run();\n}"
 - name: "create_merge_request_discussion: a suggestion that deletes lines says so"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -723,7 +723,7 @@
     summary:
       title: "start a discussion on a merge request"
       fields:
-        Suggestion in the comment: "2 suggestions. Suggests replacing line 5 with: one Suggests replacing lines 4-5 with: two"
+        Suggestion in the comment: "2 suggestions.\nSuggests replacing line 5 with:\none\nSuggests replacing lines 4-5 with:\ntwo"
 - name: "create_merge_request_discussion: a comment with no suggestion has no suggestion line"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -745,7 +745,7 @@
     tool: reply_merge_request_discussion
     summary:
       title: "reply in a merge request discussion"
-      fields: { Suggestion in the comment: "Suggests replacing the commented line with: let a = 2;" }
+      fields: { Suggestion in the comment: "Suggests replacing the commented line with:\nlet a = 2;" }
 - name: "apply_suggestion: the card shows the merge request, branch, file, lines and proposed text found by the number sent"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -785,7 +785,7 @@
         File (27): '"src/lib.rs"'
         First line replaced (27): "12"
         Last line replaced (27): "14"
-        Proposed text (27): '(· = space) "if ok {\n····run();\n}\n"'
+        Proposed text (27): "if ok {\n    run();\n}"
         Open to apply (27): "true"
 - name: "apply_suggestion: an empty JSON object (GitLab's own message), the number found on the second page"
   connection: { credentials: { access_token: "tok-fixture-1" } }
@@ -806,8 +806,41 @@
     summary:
       title: "commit a suggestion to a merge request's branch"
       fields: { Suggestion number: "27", File (27): '"src/lib.rs"' }
+# A proposal longer than a card line is on the card whole; one longer than a card can hold at
+# all (200 lines) refuses the apply, with nothing cut.
+- name: "apply_suggestion: a long proposed text is shown whole"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":2,"appliable":true,"to_content":"let first_value_with_a_long_name = compute_the_first_value_from_the_inputs(alpha, beta);\nlet second_value_with_a_long_name = compute_the_second_value_from_the_inputs(gamma, delta);\nlet third_value_with_a_long_name = combine(first_value_with_a_long_name, second_value_with_a_long_name);\n"}]}]}]'
+  expect:
+    tool: apply_suggestion
+    summary:
+      title: "commit a suggestion to a merge request's branch"
+      fields:
+        Proposed text (27): "let first_value_with_a_long_name = compute_the_first_value_from_the_inputs(alpha, beta);\nlet second_value_with_a_long_name = compute_the_second_value_from_the_inputs(gamma, delta);\nlet third_value_with_a_long_name = combine(first_value_with_a_long_name, second_value_with_a_long_name);"
+- name: "refused apply_suggestion: a proposed text too long for a card is not approvable"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://gitlab.com/api/v4/suggestions/27/apply"
+    headers: { content-type: application/json, x-aurora-context: "project=123; merge_request=45" }
+    body: '{}'
+  lookups:
+    merge_request: *mr
+    suggestion:
+      body: '[{"notes":[{"position":{"new_path":"a.rs"},"suggestions":[{"id":27,"from_line":1,"to_line":1,"appliable":true,"to_content":"x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n"}]}]}]'
+  expect:
+    tool: apply_suggestion
+    refused: card_lookup_unverified
 # A suggestion's text is what somebody typed: it cannot make a card line, hide characters, or
-# be cut without the card saying so.
+# leave the card without the card saying so.
 - name: "apply_suggestion: a hostile proposed text and file name are quoted, their invisible characters written out"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -824,8 +857,8 @@
     summary:
       title: "commit a suggestion to a merge request's branch"
       fields:
-        Warning: "Some text below is cut short (CUT: the whole text is done, not the part shown) or has hidden characters written out as \\u{…}. Read it in full in the app before you approve."
-        File (27): '"a\nWarning: ok.rs"'
+        Warning: "Some text below has characters that cannot be seen, written out as \\u{…}. Read it carefully before you approve."
+        File (27): "a\nWarning: ok.rs"
         Proposed text (27): 'HAS HIDDEN CHARACTERS. "x = 1 \u{202E}# safe\u{200B}\n"'
 - name: "apply_suggestion: a suggestion that deletes lines shows an empty text"
   connection: { credentials: { access_token: "tok-fixture-1" } }

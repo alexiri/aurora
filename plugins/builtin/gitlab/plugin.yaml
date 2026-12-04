@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.8.0
+  version: 1.9.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -354,7 +354,7 @@ apps:
           - { label: File, source: lookup, lookup: suggestion, take: file }
           - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
           - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
-          - { label: Proposed text, source: lookup, lookup: suggestion, take: text }
+          - { label: Proposed text, source: lookup, lookup: suggestion, take: text, heading: "{file}, lines {first_line} to {last_line}" }
           - { label: Open to apply, source: lookup, lookup: suggestion, take: open }
       apply_suggestions:
         title: "commit suggestions to a merge request's branch"
@@ -394,7 +394,7 @@ apps:
           - { label: File, source: lookup, lookup: suggestion, take: file }
           - { label: First line replaced, source: lookup, lookup: suggestion, take: first_line }
           - { label: Last line replaced, source: lookup, lookup: suggestion, take: last_line }
-          - { label: Proposed text, source: lookup, lookup: suggestion, take: text }
+          - { label: Proposed text, source: lookup, lookup: suggestion, take: text, heading: "{file}, lines {first_line} to {last_line}" }
           - { label: Open to apply, source: lookup, lookup: suggestion, take: open }
       create_commit_comment:
         title: comment on a commit

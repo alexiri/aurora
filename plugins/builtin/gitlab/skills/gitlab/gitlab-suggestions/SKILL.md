@@ -180,12 +180,16 @@ Check, in this order:
 - **every** number you send is in that merge request's discussions and still says `"appliable": true`: one that is
   applied, outdated, on another merge request or made up refuses the whole request, a batch included. Read the
   discussions again, drop or replace what no longer applies, and say so.
+- When the refusal says the text is **too long to show**, an approval card cannot hold it (all proposed texts of one
+  apply together: 200 lines, 16 KiB): apply fewer numbers at once, or post the change as smaller suggestions.
 - If all of that is right and it is refused again, GitLab could not be read in time (or the merge request has more
   than 1000 discussions): tell the person, who can apply it in GitLab. Do not try other merge requests to find one
   that passes.
 
-An approval that was given can still end in this refusal, or in a new approval: Aurora reads the merge request
-again before it sends, and asks again if anything on the card changed.
+While your request waits for the answer, an approval that was given can still end in this refusal, or in a new
+approval: Aurora reads the merge request again before it sends, and asks again if anything on the card changed. When
+instead you are told the approval may take hours and to repeat the request later, repeat exactly the same request:
+what was approved is what was read when you first sent it.
 
 After it:
 
