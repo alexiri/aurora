@@ -329,6 +329,8 @@ overridden by the named configuration key (`15`).
 | `WEBHOOK_PAYLOAD_MAX` | 1 MiB | — | 10 |
 | `PROCESS_TAIL` | 4 KiB | — | 12 |
 | `WATCH_PATTERN_MAX` | 256 chars | — | 10 |
+| `WATCHES_PER_AGENT_MAX` | 64 armed watches per agent; the next arm is 409 `watch_limit` (FIX-334, D-560) | — | 10, 16 |
+| `WATCHED_PROCESSES_PER_BOOT_MAX` | 512 processes with a watch per sandbox boot, past which arming creates no further `processes` row: 409 `watched_processes_limit` (FIX-334, D-560) | — | 10, 16 |
 | `RUNNER_POLL_WAIT` | 25 s | — | 11 |
 | `REPLICA_ONLINE_THRESHOLD` | 90 s | — | 11, 13 |
 | `RECONCILE_INTERVAL` | 60 s | `runner.reconcile_interval_secs` | 11 |

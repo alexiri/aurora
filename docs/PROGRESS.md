@@ -180,7 +180,7 @@ Not defined yet.
 
 ## Number allocation
 
-**Next free: FIX-338, D-560, C-1258, SEC-195, migration `20261201000312`** (2026-12-04; updated in place).
+**Next free: FIX-338, D-561, C-1258, SEC-195, migration `20261201000312`** (2026-12-04; updated in place).
 
 Live reservations (numbers a lane holds but has not used yet; released when the lane or task closes):
 

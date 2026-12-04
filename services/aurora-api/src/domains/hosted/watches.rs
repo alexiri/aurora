@@ -4,7 +4,9 @@
 //! turns into a wake, and what a boot end or the expiry cancels with a notice. So arming is
 //! synchronous and the supervisor tells the agent the watch is set only after this said yes.
 
-use aurora_core::ApiError;
+use std::time::{Duration, Instant};
+
+use aurora_core::{ApiError, limits};
 use aurora_db::DbError;
 use aurora_db::repo::conversations as convs;
 use aurora_db::repo::hosted::{self, NewWatch, ProcessUpsert};
@@ -22,6 +24,8 @@ use crate::app::AppState;
 const WATCHES_PER_PROCESS: i64 = 8;
 /// Expired watches ended per pass.
 const EXPIRY_BATCH: i64 = 100;
+/// Longest an arm may take, and wait for any one lock: less than the runner's 30 s for the call.
+const ARM_DEADLINE: Duration = Duration::from_secs(20);
 
 /// `POST /v1/runner/watch-arms`. Everything that identifies the watch's owner comes from the
 /// runner's own sandbox and the live turn of its current boot, never from the frame alone.
@@ -47,10 +51,15 @@ pub async fn arm(
         _ => return Err(invalid("Unknown watch kind.")),
     };
 
+    let started = Instant::now();
     let mut tx = s.pool.begin().await.map_err(DbError::from)?;
-    // The sandbox is held shared until the watch is recorded: a boot cannot end in between and
-    // leave an armed watch on a boot that is over. Lock order: sandbox, conversation, process.
-    sandboxes::lock_shared(&mut tx, req.sandbox_id).await?;
+    // The runner stops waiting after 30 s and the supervisor then forgets the watch: nothing
+    // is recorded after that.
+    hosted::bound_waits(&mut tx, ARM_DEADLINE.as_millis() as u32).await?;
+    // The sandbox is held until the watch is recorded: a boot cannot end in between and leave
+    // an armed watch on a boot that is over, and the bounds below are counted by one arm at a
+    // time. Lock order: sandbox, conversation, process.
+    sandboxes::lock_for_arm(&mut tx, req.sandbox_id).await?;
     let sb = match sandboxes::get(&mut tx, req.sandbox_id).await? {
         Some(sb) if sb.runner_id == Some(runner.id) => sb,
         _ => return Err(ApiError::not_found("Unknown sandbox.")),
@@ -84,6 +93,16 @@ pub async fn arm(
         return Err(ApiError::conflict(
             "agent_frozen",
             "The agent is paused by an administrator.",
+        ));
+    }
+    // (D-560) Process ids come from the sandbox: only so many rows are created for watching.
+    let (new_row, watched) =
+        hosted::watched_processes(&mut tx, req.sandbox_id, req.boot_id, process_id).await?;
+    if new_row && watched >= limits::WATCHED_PROCESSES_PER_BOOT_MAX {
+        return Err(ApiError::conflict(
+            "watched_processes_limit",
+            "Too many processes have been watched since this computer started. Watch one you \
+             already watch.",
         ));
     }
     let command = a.process.command.as_deref().unwrap_or("");
@@ -136,9 +155,28 @@ pub async fn arm(
                     format!("A process may have at most {WATCHES_PER_PROCESS} watches."),
                 ));
             }
+            // (D-560) And so many per agent, however many processes they are spread over.
+            if hosted::armed_watches_of_agent(&mut tx, sb.agent_id).await?
+                >= limits::WATCHES_PER_AGENT_MAX
+            {
+                return Err(ApiError::conflict(
+                    "watch_limit",
+                    format!(
+                        "You already have {} watches waiting, the most allowed. Wait for one to \
+                         fire or stop a watched process.",
+                        limits::WATCHES_PER_AGENT_MAX
+                    ),
+                ));
+            }
             let ttl = s.ops().hosted.background_cap_secs.max(1) as f64;
             hosted::insert_watch(&mut tx, &watch, ttl).await?;
         }
+    }
+    if started.elapsed() >= ARM_DEADLINE {
+        return Err(ApiError::conflict(
+            "arm_timeout",
+            "The platform was too slow to record the watch.",
+        ));
     }
     tx.commit().await.map_err(DbError::from)?;
     Ok(WatchArmResponse {

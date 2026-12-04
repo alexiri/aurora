@@ -4607,9 +4607,12 @@ Rules: `16 §W5`, `16 §W6`, `10 §Processes and watches`, `12 §Process manager
   message } }`. `ProcessState` gains `name?` (additive). Errors: `404 not_found` (not this
   runner's sandbox), `409 fenced` (not the current boot), `409 turn_not_active` (the turn is not
   running on this boot for this agent, or is of another conversation: the watch's conversation is
-  the turn's), `409 agent_frozen`, `409 watch_limit` (8 armed per process), `409 unknown_process`
-  (the id belongs to another sandbox, boot or agent), `409 watch_exists` (the id is another
-  watch), `400 invalid_request`. Idempotent for the same watch. The row is `armed` with
+  the turn's), `409 agent_frozen`, `409 watch_limit` (8 armed per process, 64 per agent, D-560),
+  `409 watched_processes_limit` (D-560: arming would add a `processes` row to a boot with 512
+  watched processes), `409 unknown_process` (the id belongs to another sandbox, boot or agent),
+  `409 watch_exists` (the id is another watch), `409 arm_timeout` (the arm's transaction has
+  `lock_timeout` and `statement_timeout` of 20 s and commits nothing after 20 s),
+  `400 invalid_request`. Idempotent for the same watch. The row is `armed` with
   `expires_at` = now + `hosted.background_cap_secs`; the `processes` row is inserted from the
   carried state only when absent. **Reports:** `watch.fired` answers `duplicate` only for a
   fired watch, else `invalid` `unknown_watch` / `watch_not_armed`. No migration, no database

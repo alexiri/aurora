@@ -1182,6 +1182,36 @@ pub async fn upsert_process(
         > 0)
 }
 
+/// (FIX-334) The arm's transaction gives up on a lock or a statement after `ms`.
+pub async fn bound_waits(conn: &mut PgConnection, ms: u32) -> Result<(), DbError> {
+    for setting in ["lock_timeout", "statement_timeout"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("SET LOCAL {setting} = {ms}")))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// (FIX-334, D-560) Whether arming `process` would add a `processes` row, and how many processes
+/// of the boot already have a watch.
+pub async fn watched_processes(
+    conn: &mut PgConnection,
+    sandbox: Uuid,
+    boot: Uuid,
+    process: Uuid,
+) -> Result<(bool, i64), DbError> {
+    Ok(sqlx::query_as(
+        "SELECT NOT EXISTS (SELECT 1 FROM processes WHERE id = $3),
+                (SELECT count(*) FROM processes p WHERE p.sandbox_id = $1 AND p.boot_id = $2
+                    AND EXISTS (SELECT 1 FROM watches w WHERE w.process_id = p.id))",
+    )
+    .bind(sandbox)
+    .bind(boot)
+    .bind(process)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// (FIX-334, C-1257) The `processes` row of a watched process: created from the state the arm
 /// carried when the debounced `process.state` has not made it yet, never rewritten (a report is
 /// newer than the carried state). The row is locked, which orders the arms of one process;
@@ -1265,6 +1295,15 @@ pub async fn armed_watches_of_process(
     .bind(process)
     .fetch_one(conn)
     .await?)
+}
+
+pub async fn armed_watches_of_agent(conn: &mut PgConnection, agent: Uuid) -> Result<i64, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM watches WHERE agent_id = $1 AND status = 'armed'")
+            .bind(agent)
+            .fetch_one(conn)
+            .await?,
+    )
 }
 
 /// Record an armed watch that ends by itself after `ttl_secs`.

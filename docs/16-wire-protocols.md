@@ -61,7 +61,7 @@ All requests: `Authorization: Bearer aur_…`; after registration also
 | `POST /channel/release` | `{ sandbox_id, boot_id }` |
 | `POST /tool-calls` | `ToolCall` → `ToolResult` (synchronous, ≤ `TOOL_CALL_TIMEOUT`) |
 | `POST /memory-writes` | `{ sandbox_id, boot_id, key, title?, description?, content }` → `{ revision }` or error |
-| `POST /watch-arms` | (FIX-334, D-556, C-1257) `{ sandbox_id, boot_id, watch_id, process: { process_id, state, name, command, busy?, exit_code?, tail? }, kind: "exit"|"pattern"|"silence", pattern?, silence_secs?, conversation_id, turn_id }` → `{ watch_id }` or error (`404` unknown sandbox; `409 fenced`, `turn_not_active`, `agent_frozen`, `watch_limit`, `unknown_process`, `watch_exists`; `400 invalid_request`). Records the watch `armed`, which is what lets it keep the computer awake and wake the agent; repeating the same arm answers the same |
+| `POST /watch-arms` | (FIX-334, D-556, C-1257) `{ sandbox_id, boot_id, watch_id, process: { process_id, state, name, command, busy?, exit_code?, tail? }, kind: "exit"|"pattern"|"silence", pattern?, silence_secs?, conversation_id, turn_id }` → `{ watch_id }` or error (`404` unknown sandbox; `409 fenced`, `turn_not_active`, `agent_frozen`, `watch_limit` (8 armed per process, 64 per agent), `watched_processes_limit` (D-560: 512 watched processes per boot), `unknown_process`, `watch_exists`, `arm_timeout` (nothing is recorded after 20 s); `400 invalid_request`). Records the watch `armed`, which is what lets it keep the computer awake and wake the agent; repeating the same arm answers the same |
 | `POST /attachments` | headers `X-Aurora-Sandbox`, `X-Aurora-Boot`, `X-Aurora-Conversation`, `X-Aurora-Turn`, `X-Aurora-Filename`, `X-Aurora-Caption?`; body = file bytes → `{ attachment_id }` |
 | `GET /attachments/{id}` | inbound file bytes for delivery (only attachments bound to turns delivered to this runner's sandboxes) |
 | `GET /sandboxes` | → `{ sandboxes: [{ sandbox_id, agent_id, boot_id?, desired: "running"|"stopped"|"deleted", home_ref }] }` for this runner |
@@ -145,7 +145,7 @@ are dropped.
 | `send_now.result` | `{ turn_id, outcome: "moved"|"nothing_running"|"unsupported" }` | event |
 | `session` | `{ conversation_id, session_ref, epoch }` | `harness_session_ref` (ignored if epoch is stale or the boot was restarted) |
 | `process.state` | `{ processes: [ProcessState] }` | `processes` upsert |
-| `watch.fired` | `{ watch_id, detail }` | the armed watch becomes `fired` and starts a watch turn; (FIX-334, C-1257) `duplicate` only for a watch already `fired`; an id with no row for this agent is `invalid` `unknown_watch`, one that ended otherwise `invalid` `watch_not_armed`, a frozen agent's `invalid` `frozen` — each logged at `warn` with agent, sandbox, boot and watch id |
+| `watch.fired` | `{ watch_id, detail }` | the armed watch becomes `fired` and starts a watch turn, whose text shows `detail` fenced as untrusted data; (FIX-334, C-1257) `duplicate` only for a watch already `fired`; an id with no row for this agent is `invalid` `unknown_watch`, one that ended otherwise `invalid` `watch_not_armed`, a frozen agent's `invalid` `frozen` — each logged at `warn` with agent, sandbox, boot and watch id |
 | `gate.result` | `{ turn_id, outcome: "quiet"|"wake"|"failed", output? }` | schedule run outcome |
 | `ports.state` | `{ ports: [int] }` | `listening_ports` |
 | `session.purged` | (phase 2, RFE-010) `{ conversation_id, session_ref, ok }` | completes the `session_purges` row (`ok = false` keeps it pending) |

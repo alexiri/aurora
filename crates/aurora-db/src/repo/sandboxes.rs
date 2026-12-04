@@ -133,10 +133,10 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<SandboxRow>
     .await?)
 }
 
-/// (FIX-334) Hold the sandbox row shared to the end of the transaction: its boot cannot end
-/// meanwhile.
-pub async fn lock_shared(conn: &mut PgConnection, id: Uuid) -> Result<(), DbError> {
-    sqlx::query("SELECT 1 FROM sandboxes WHERE id = $1 FOR SHARE")
+/// (FIX-334) Take the sandbox row to the end of the transaction: its boot cannot end meanwhile,
+/// and the arms of one computer happen one at a time (their bounds are counts).
+pub async fn lock_for_arm(conn: &mut PgConnection, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("SELECT 1 FROM sandboxes WHERE id = $1 FOR NO KEY UPDATE")
         .bind(id)
         .execute(conn)
         .await?;

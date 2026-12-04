@@ -3,8 +3,12 @@
 # means a feature whose input only exists in tests: the readers pass on seeded rows and nothing
 # in the product creates them. `process_watch` never woke an agent for exactly this reason.
 #
-# Tests: services/*/tests, crates/*/tests (and `tests.rs` / `tests/` below src).
-# Production: services/*/src, crates/*/src (without their `#[cfg(test)] mod` blocks) and migrations.
+# Writes are `INSERT INTO` and `COPY … FROM`.
+# Tests: `tests/` of every service, crate and connector; all of crates/aurora-testkit; test and
+# fixture files below src (`tests/`, `fixtures/`, `tests.rs`, `*_tests.rs`, `testing.rs`,
+# `test_fixtures.rs`, `test_support.rs`, `fixtures.rs`); the root tests/ crates; and the SQL in
+# scripts/ (psql in shell and Python), these guards aside.
+# Production: every other file below a src/ (without its `#[cfg(test)] mod` blocks) and migrations.
 # Tables that exist only as test fixtures are listed in test-only-rows.allow.
 #
 # usage: test-only-rows.sh [--self-test] [root]
@@ -25,11 +29,16 @@ allowed = {
     for line in Path(sys.argv[2]).read_text().splitlines()
 } - {""}
 
-# What follows the name tells SQL from prose ("insert into the list").
-INSERT = re.compile(
-    r'\binsert\s+into\s+"?(?:public\.)?"?([a-z_][a-z0-9_]*)"?\s*(?=\(|values\b|select\b|default\b|as\b)',
-    re.IGNORECASE,
-)
+# What follows the name tells SQL from prose ("insert into the list", "copy it from there").
+TABLE = r'\s+"?(?:public\.)?"?([a-z_][a-z0-9_]*)"?\s*'
+WRITES = [
+    re.compile(r"\binsert\s+into" + TABLE + r"(?=\(|values\b|select\b|default\b|as\b)", re.IGNORECASE),
+    re.compile(
+        r"\bcopy" + TABLE + r"(?:\([^)]*\)\s*)?from\s+(?=stdin\b|program\b|\\?['\"]|:)",
+        re.IGNORECASE,
+    ),
+]
+TEST_FILE = re.compile(r"^(tests|testing|test_fixtures|test_support|fixtures|\w+_tests)\.rs$")
 # A top-level `#[cfg(test)] mod x { … }`: rustfmt closes it with the next `}` in column 0.
 CFG_TEST_MOD = re.compile(
     r"^#\[cfg\(test\)\]\n(?:#\[[^\n]*\]\n)*(?:pub(?:\([a-z]+\))?\s+)?mod\s+\w+\s*\{$.*?^\}$",
@@ -39,32 +48,54 @@ CFG_TEST_MOD = re.compile(
 
 def sql_of(path):
     text = path.read_text(errors="replace")
-    # Comment lines never insert; a Rust string continuation is only layout.
+    # Comment lines never write; a string continuation is only layout.
+    comments = ("//", "--") if path.suffix == ".rs" else ("#", "--")
     text = "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith(("//", "--"))
+        line for line in text.splitlines() if not line.lstrip().startswith(comments)
     )
     return text.replace("\\\n", " ")
 
 
+def tables_in(text):
+    return [t.lower() for write in WRITES for t in write.findall(text)]
+
+
+def files(top, suffixes):
+    for path in sorted(top.rglob("*")):
+        parts = path.relative_to(top).parts
+        if path.suffix in suffixes and path.is_file() and "target" not in parts:
+            if "node_modules" not in parts:
+                yield path, parts
+
+
 tests, production = {}, set()
-for top in ("services", "crates"):
+
+
+def written_by_tests(path):
+    for table in tables_in(sql_of(path)):
+        tests.setdefault(table, str(path.relative_to(root)))
+
+
+for top in ("services", "crates", "connectors"):
     for crate in sorted((root / top).glob("*")):
-        for path in sorted(crate.rglob("*")):
-            if path.suffix not in (".rs", ".sql") or not path.is_file():
-                continue
-            parts = path.relative_to(crate).parts
-            if parts[0] == "target":
-                continue
-            is_test = parts[0] == "tests" or (
-                parts[0] == "src" and ("tests" in parts[1:-1] or parts[-1] == "tests.rs")
+        for path, parts in files(crate, (".rs", ".sql")):
+            in_src = parts[0] == "src"
+            is_test = (
+                parts[0] == "tests"
+                or crate.name == "aurora-testkit"
+                or (in_src and bool({"tests", "fixtures"} & set(parts[1:-1])))
+                or (in_src and TEST_FILE.match(parts[-1]) is not None)
             )
-            is_production = not is_test and parts[0] in ("src", "migrations")
             if is_test:
-                for table in INSERT.findall(sql_of(path)):
-                    tests.setdefault(table.lower(), str(path.relative_to(root)))
-            elif is_production:
-                text = CFG_TEST_MOD.sub("", sql_of(path))
-                production.update(t.lower() for t in INSERT.findall(text))
+                written_by_tests(path)
+            elif parts[0] in ("src", "migrations"):
+                production.update(tables_in(CFG_TEST_MOD.sub("", sql_of(path))))
+
+for path, _ in files(root / "tests", (".rs", ".sql", ".sh", ".py")):
+    written_by_tests(path)
+for path, parts in files(root / "scripts", (".sql", ".sh", ".py")):
+    if parts[0] != "guards":
+        written_by_tests(path)
 
 bad = sorted(set(tests) - production - allowed)
 for table in bad:
@@ -85,12 +116,29 @@ self_test() {
   printf '#[cfg(test)]\nmod tests {\n    fn g() { q("INSERT INTO ghost (id) VALUES (1)"); }\n}\nfn f() { q("INSERT INTO made (id) VALUES (1)"); }\n' >"$dir/services/a/src/lib.rs"
   printf 'fn t() { q("INSERT INTO made (id) VALUES (1)"); }\n' >"$dir/services/a/tests/ok.rs"
   check "$dir" || { echo "test-only-rows self-test: a table production inserts into was flagged" >&2; rm -rf "$dir"; return 1; }
-  printf 'fn t() { q("INSERT INTO\n    ghost (id) VALUES (1)"); }\n' >"$dir/services/a/tests/bad.rs"
-  if check "$dir" 2>/dev/null; then
-    echo "test-only-rows self-test: a test-only table passed" >&2
-    rm -rf "$dir"
-    return 1
-  fi
+  # Each place tests write from, and each way of writing, must be seen.
+  local at sql
+  while IFS='|' read -r at sql; do
+    mkdir -p "$dir/$(dirname "$at")"
+    printf '%b\n' "$sql" >"$dir/$at"
+    if check "$dir" 2>/dev/null; then
+      echo "test-only-rows self-test: a test-only table passed from $at" >&2
+      rm -rf "$dir"
+      return 1
+    fi
+    rm "$dir/$at"
+  done <<'CASES'
+services/a/tests/bad.rs|q("INSERT INTO\n    ghost (id) VALUES (1)");
+services/a/tests/copy.rs|q("COPY ghost (id) FROM STDIN");
+crates/aurora-testkit/src/seed.rs|q("INSERT INTO ghost (id) VALUES (1)");
+services/a/src/seed_tests.rs|q("INSERT INTO ghost (id) VALUES (1)");
+services/a/src/fixtures/seed.rs|q("INSERT INTO ghost (id) VALUES (1)");
+connectors/a/tests/seed.rs|q("INSERT INTO ghost (id) VALUES (1)");
+tests/e2e/tests/seed.rs|q("INSERT INTO ghost (id) VALUES (1)");
+scripts/e2e/seed.sh|psql -c "INSERT INTO ghost (id) VALUES (1)"
+scripts/e2e/copy.py|run("\\copy ghost from 'rows.csv'")
+CASES
+  check "$dir" || { echo "test-only-rows self-test: the cases were not removed" >&2; rm -rf "$dir"; return 1; }
   rm -rf "$dir"
 }
 

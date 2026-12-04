@@ -388,6 +388,11 @@ pub const GATE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const WEBHOOK_PAYLOAD_MAX: usize = MIB;
 pub const PROCESS_TAIL: usize = 4 * KIB;
 pub const WATCH_PATTERN_MAX: usize = 256;
+/// (FIX-334, D-560) Armed watches one agent may have.
+pub const WATCHES_PER_AGENT_MAX: i64 = 64;
+/// (FIX-334, D-560) Processes with a watch per sandbox boot past which arming creates no further
+/// `processes` row.
+pub const WATCHED_PROCESSES_PER_BOOT_MAX: i64 = 512;
 pub const RUNNER_POLL_WAIT: Duration = Duration::from_secs(25);
 pub const REPLICA_ONLINE_THRESHOLD: Duration = Duration::from_secs(90);
 /// (FIX-025, D-158) A sandbox the runner reported running whose supervisor has not connected

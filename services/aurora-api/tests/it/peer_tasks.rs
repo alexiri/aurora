@@ -1263,9 +1263,39 @@ struct WatchReg {
     sandbox: Uuid,
     boot: Uuid,
     replica: Uuid,
+    /// The runner's `authorization` header.
+    auth: String,
 }
 
 impl Duo {
+    /// The runner reports the watch's computer failed: its boot ends and its watches are lost.
+    async fn lose_computer(&self, w: &WatchReg) {
+        let (s, _, v) = self
+            .rig
+            .h
+            .send(
+                http::Method::POST,
+                "/v1/runner/reports",
+                &[
+                    ("authorization", w.auth.as_str()),
+                    ("x-aurora-replica", &w.replica.to_string()),
+                ],
+                Some(
+                    json!({"reports": [{"report_id": Uuid::now_v7(), "sandbox_id": w.sandbox,
+                    "boot_id": w.boot, "kind": "sandbox.status", "state": "failed"}]}),
+                ),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        assert_eq!(v["results"][0]["status"], "applied", "{v}");
+        let status: String = sqlx::query_scalar("SELECT status FROM watches WHERE id = $1")
+            .bind(w.watch)
+            .fetch_one(self.rig.h.pool())
+            .await
+            .unwrap();
+        assert_eq!(status, "lost");
+    }
+
     /// The receiving agent's own registration: an armed `process_watch` set from the running
     /// turn of the task's peer conversation.
     async fn arm_watch(&self, task: Uuid) -> WatchReg {
@@ -1379,6 +1409,7 @@ impl Duo {
             sandbox: sb,
             boot,
             replica,
+            auth,
         }
     }
 
@@ -2080,11 +2111,12 @@ async fn the_wake_never_widens_rights() {
 
     // The approval wake: a person decides, and the decider's identity never reaches the turn.
     d.finish_receiving_turn(task).await;
-    sqlx::query("UPDATE watches SET status = 'fired' WHERE id = $1")
+    let status: String = sqlx::query_scalar("SELECT status FROM watches WHERE id = $1")
         .bind(w.watch)
-        .execute(d.rig.h.pool())
+        .fetch_one(d.rig.h.pool())
         .await
         .unwrap();
+    assert_eq!(status, "fired");
     let task2 = Rig::id(&d.send("push it").await["peer_task_id"]);
     assert_eq!(d.rig.task_status(task2).await, "open");
     let approval = d.approval(task2).await;
@@ -2344,12 +2376,7 @@ async fn a_watch_that_ends_without_firing_cancels_the_waiting_task() {
     d.finish_receiving_turn(task).await;
     assert_eq!(peers::sweep(d.rig.h.pool()).await.unwrap(), 0);
     assert_eq!(d.rig.task_status(task).await, "waiting");
-    // A watch ended with no report to this task: only the row says so (boot ends: runner_plane).
-    sqlx::query("UPDATE watches SET status = 'lost' WHERE id = $1")
-        .bind(w.watch)
-        .execute(d.rig.h.pool())
-        .await
-        .unwrap();
+    d.lose_computer(&w).await;
     assert_eq!(peers::sweep(d.rig.h.pool()).await.unwrap(), 1);
     assert_eq!(d.rig.task_status(task).await, "cancelled");
     let line = d.last_close_line(d.conv).await;
@@ -2520,15 +2547,10 @@ async fn a_wake_and_a_recheck_wait_for_the_task_conversation_before_the_link_and
     assert_eq!(d.rig.task_status(task).await, "open");
     assert!(d.rig.running_turn(pc).await.is_some(), "the wake turn runs");
 
-    // The re-check of a waiting task whose watch was lost (set on the row: the re-check alone is
-    // under test here, not the boot end that loses watches).
+    // The re-check of a waiting task whose watch was lost.
     let w = d.arm_watch(task).await;
     d.finish_receiving_turn(task).await;
-    sqlx::query("UPDATE watches SET status = 'lost' WHERE id = $1")
-        .bind(w.watch)
-        .execute(pool)
-        .await
-        .unwrap();
+    d.lose_computer(&w).await;
     let mut turn_end = pool.begin().await.unwrap();
     assert!(convs::lock(&mut turn_end, pc).await.unwrap());
     let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();

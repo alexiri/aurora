@@ -355,16 +355,21 @@ async fn sleep_now_outcomes() {
             .await,
         "applied"
     );
-    crate::watches::armed(&r, &lv, turn, p).await;
+    let watch = crate::watches::armed(&r, &lv, turn, p).await;
     crate::watches::done(&r, &lv, turn).await;
     let (s, v) = sleep(&r, &me, lv.agent).await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["error"]["details"]["reasons"], json!(["watch"]), "{v}");
-    sqlx::query("DELETE FROM watches WHERE process_id = $1")
-        .bind(p)
-        .execute(r.h.pool())
-        .await
-        .unwrap();
+    // The watch ends by firing; the wake turn it starts is finished like the others.
+    assert_eq!(
+        r.report(
+            &lv,
+            json!({"kind": "watch.fired", "watch_id": watch, "detail": "done"})
+        )
+        .await,
+        "applied"
+    );
+    finish_turns(&r, lv.agent).await;
     assert_eq!(sleep_audits(&r, lv.agent).await, 0);
 
     // A caller with no access to the agent: 404.
