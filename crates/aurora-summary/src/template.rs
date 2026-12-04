@@ -5,10 +5,11 @@
 //! is omitted; partial values are never shown. The result is clamped/sanitized.
 
 use crate::{ApprovalSummary, SummaryField, SummarySource};
-use aurora_core::limits::{SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
+use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_MAX};
 use aurora_policy::json::{self, Lookup, Node};
+use aurora_registry::manifest::lookup::{HINT_PREFIX, Piece};
 use aurora_registry::manifest::{
-    Approval, Decoder, GraphqlSelect, Inject, Source, SuggestionSource,
+    Approval, Decoder, Find, GraphqlSelect, Inject, LookupVar, Source, SuggestionSource,
 };
 use aurora_registry::template::{Ns, Part};
 use base64::Engine;
@@ -53,6 +54,20 @@ pub struct Input<'a> {
     /// stays pure and synchronous: it never reads anything itself. A lookup missing from the
     /// map shows as "not verified".
     pub lookups: &'a LookupResults,
+    /// (P6-CARD-3) What the caller stated in its context header, by name, unchecked: a lookup's
+    /// `get` uses a value only when it matches the hint's declared pattern, and no card shows
+    /// one.
+    pub hints: &'a Hints,
+}
+
+/// (P6-CARD-3) The context hints of a request.
+pub type Hints = BTreeMap<String, String>;
+
+/// The hints of a request that states none.
+#[must_use]
+pub fn no_hints() -> &'static Hints {
+    static NONE: Hints = BTreeMap::new();
+    &NONE
 }
 
 /// (P6-CARD-1) Why a looked-up value is not shown. A closed list, so a card never carries text
@@ -68,6 +83,14 @@ pub enum NotVerified {
     /// The answer has no value at the declared place.
     Missing,
     TooLarge,
+    /// (P6-CARD-3) The request does not state, validly, where to look (a context hint).
+    NoContext,
+    /// (P6-CARD-3) The whole list was read and the value the request names is not in it.
+    NotFound,
+    /// (P6-CARD-3) It is in the list, and the app says it is no longer open.
+    NotOpen,
+    /// (P6-CARD-3) The list is longer than the pages a card reads.
+    TooMany,
 }
 
 impl NotVerified {
@@ -79,6 +102,10 @@ impl NotVerified {
             Self::Error => "the app answered with an error",
             Self::Missing => "the answer did not contain the value",
             Self::TooLarge => "the answer was too large",
+            Self::NoContext => "the request did not say where to look",
+            Self::NotFound => "it was not found there",
+            Self::NotOpen => "the app says it is no longer open",
+            Self::TooMany => "the list was too long to search",
         }
     }
 }
@@ -89,6 +116,17 @@ impl NotVerified {
 pub enum LookupResult {
     Verified(BTreeMap<String, String>),
     NotVerified(NotVerified),
+    /// (P6-CARD-3) A `find` lookup that read its list: one entry per value the request names,
+    /// in the request's order, none left out.
+    Each(Vec<Found>),
+}
+
+/// (P6-CARD-3) What a `find` lookup gave for one value the request names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The value, which matched the lookup's pattern.
+    pub wanted: String,
+    pub result: Result<BTreeMap<String, String>, NotVerified>,
 }
 
 pub type LookupResults = BTreeMap<String, LookupResult>;
@@ -106,7 +144,8 @@ fn sources(a: &Approval) -> impl Iterator<Item = &Source> {
     a.fields.iter().map(|f| &f.source).chain(
         a.lookups
             .values()
-            .flat_map(|l| l.vars.values().map(|v| &v.source)),
+            .flat_map(|l| l.vars.values().chain(l.find.as_ref().map(|f| &f.wanted)))
+            .map(|v| &v.source),
     )
 }
 
@@ -119,41 +158,188 @@ fn source_hidden(s: &Source, doubt: bool, form_doubt: bool, query_doubt: bool) -
     }
 }
 
-/// The value a card field shows for `take` of `lookup`, clamped as every card value is.
-fn lookup_value(results: &LookupResults, lookup: &str, take: &str) -> Result<String, NotVerified> {
-    match results.get(lookup) {
-        Some(LookupResult::Verified(values)) => {
-            let v = values.get(take).ok_or(NotVerified::Missing)?;
-            let v = aurora_core::sanitize::one_line(v, SUMMARY_VALUE_MAX);
-            if v.is_empty() {
-                Err(NotVerified::Missing)
-            } else {
-                Ok(v)
-            }
-        }
-        Some(LookupResult::NotVerified(why)) => Err(*why),
-        None => Err(NotVerified::Unreadable),
+/// One row a lookup field puts on the card.
+struct LookupRow {
+    label: String,
+    /// The value as the answer has it and as the card shows it, or why none is shown.
+    value: Result<(String, String), NotVerified>,
+}
+
+/// The value of `take` among `values`: as the answer has it, and as a card shows it.
+fn taken(
+    a: &Approval,
+    lookup: &str,
+    take: &str,
+    values: &BTreeMap<String, String>,
+) -> Result<(String, String), NotVerified> {
+    let raw = values.get(take).ok_or(NotVerified::Missing)?;
+    let quoted = a
+        .lookups
+        .get(lookup)
+        .is_some_and(|l| l.quoted.contains(take));
+    let shown = if quoted {
+        quoted_value(raw)
+    } else {
+        aurora_core::sanitize::one_line(raw, SUMMARY_VALUE_MAX)
+    };
+    if shown.is_empty() {
+        Err(NotVerified::Missing)
+    } else {
+        Ok((raw.clone(), shown))
     }
 }
 
-/// What the looked-up fields of the card show, in field order: the value, or `None` for "not
-/// verified" whatever the reason (an approver who accepted an unverified card accepted the
-/// state, not the cause). Equal keys mean the card would say the same about the same things.
+/// Every row the looked-up fields put on the card, in card order. The fields of a `find`
+/// lookup stand together where its first field is declared and are repeated for each value the
+/// request names, which their labels then say.
+fn lookup_rows(a: &Approval, results: &LookupResults, lookup: &str) -> Vec<LookupRow> {
+    let fields = a.fields.iter().filter_map(|f| match &f.source {
+        Source::Lookup { lookup: l, take } if l == lookup => Some((&f.label, take)),
+        _ => None,
+    });
+    let find = a.lookups.get(lookup).is_some_and(|l| l.find.is_some());
+    let whole = |why: NotVerified| {
+        fields
+            .clone()
+            .map(|(label, _)| LookupRow {
+                label: label.clone(),
+                value: Err(why),
+            })
+            .collect()
+    };
+    match results.get(lookup) {
+        Some(LookupResult::Verified(values)) if !find => fields
+            .clone()
+            .map(|(label, take)| LookupRow {
+                label: label.clone(),
+                value: taken(a, lookup, take, values),
+            })
+            .collect(),
+        Some(LookupResult::Each(items)) if find && !items.is_empty() => items
+            .iter()
+            .flat_map(|item| {
+                fields.clone().map(|(label, take)| LookupRow {
+                    label: format!("{label} ({})", item.wanted),
+                    value: match &item.result {
+                        Ok(values) => taken(a, lookup, take, values),
+                        Err(why) => Err(*why),
+                    },
+                })
+            })
+            .collect(),
+        Some(LookupResult::NotVerified(why)) => whole(*why),
+        // No result, or one of the wrong shape for the declaration.
+        _ => whole(NotVerified::Unreadable),
+    }
+}
+
+/// The lookups the card's fields name, in the order their first field is declared.
+fn shown_lookups(a: &Approval) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for f in &a.fields {
+        if let Source::Lookup { lookup, .. } = &f.source
+            && !out.contains(&lookup.as_str())
+        {
+            out.push(lookup);
+        }
+    }
+    out
+}
+
+/// What the looked-up rows of the card say: each value as the answer has it (so a difference a
+/// card would cut off still counts), or `None` for "not verified" whatever the reason (an
+/// approver who accepted an unverified card accepted the state, not the cause). Equal keys mean
+/// the card would say the same about the same things.
 #[must_use]
 pub fn lookup_keys(a: &Approval, results: &LookupResults) -> Vec<Option<String>> {
-    a.fields
-        .iter()
-        .filter_map(|f| match &f.source {
-            Source::Lookup { lookup, take } => Some(lookup_value(results, lookup, take).ok()),
-            _ => None,
-        })
+    shown_lookups(a)
+        .into_iter()
+        .flat_map(|l| lookup_rows(a, results, l))
+        .map(|r| r.value.ok().map(|(raw, _)| raw))
         .collect()
 }
 
-/// Whether any lookup field of the card is not verified.
+/// Whether any lookup row of the card is not verified.
 #[must_use]
 pub fn any_unverified(a: &Approval, results: &LookupResults) -> bool {
     lookup_keys(a, results).iter().any(Option::is_none)
+}
+
+/// A character a reader of the card would not see, or could not tell from a plain space.
+fn unseen(c: char) -> bool {
+    aurora_core::sanitize::is_stripped(c)
+        || (c.is_whitespace() && !matches!(c, ' ' | '\n' | '\t' | '\r'))
+        // Characters that draw nothing though Unicode does not call them format characters.
+        || matches!(u32::from(c),
+            0x034F | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x3164
+            | 0xFE00..=0xFE0F | 0xFFA0 | 0xE0100..=0xE01EF)
+}
+
+/// (P6-CARD-3) A quoted looked-up value: text somebody on the platform typed and the request
+/// acts on, so nothing of it may change or vanish on the card unsaid. It stands between quotes
+/// with line breaks, tabs, quotes and backslashes escaped, each space of a run written `·` (the
+/// card collapses runs of spaces) and every invisible character written `\u{…}`. A text that
+/// does not fit one card value says first that it is cut, and how long it is. Never more than
+/// `SUMMARY_VALUE_MAX` characters, and nothing in it that the card's clamp would change.
+#[must_use]
+pub fn quoted_value(raw: &str) -> String {
+    if raw.is_empty() {
+        return "\"\" (empty)".to_owned();
+    }
+    let chars: Vec<char> = raw.chars().collect();
+    let mut pieces: Vec<String> = Vec::with_capacity(chars.len());
+    let (mut hidden, mut runs) = (false, false);
+    for (i, c) in chars.iter().copied().enumerate() {
+        let run = c == ' '
+            && ((i > 0 && chars[i - 1] == ' ') || chars.get(i + 1).is_some_and(|n| *n == ' '));
+        pieces.push(match c {
+            ' ' if run => {
+                runs = true;
+                "·".to_owned()
+            }
+            '"' => "\\\"".to_owned(),
+            '\\' => "\\\\".to_owned(),
+            '\n' => "\\n".to_owned(),
+            '\t' => "\\t".to_owned(),
+            '\r' => "\\r".to_owned(),
+            // A real `·` is written out, so one on the card always means a space.
+            '·' => "\\u{B7}".to_owned(),
+            c if unseen(c) => {
+                hidden = true;
+                format!("\\u{{{:X}}}", u32::from(c))
+            }
+            c => c.to_string(),
+        });
+    }
+    let mut note = String::new();
+    if hidden {
+        note.push_str("HAS HIDDEN CHARACTERS. ");
+    }
+    if runs {
+        note.push_str("(· = space) ");
+    }
+    let body: String = pieces.concat();
+    let whole = format!("{note}\"{body}\"");
+    if whole.chars().count() <= SUMMARY_VALUE_MAX {
+        return whole;
+    }
+    let lines = raw.strip_suffix('\n').unwrap_or(raw).split('\n').count();
+    let head = format!(
+        "CUT, read all of it in the app ({lines} lines, {} characters). {note}\"",
+        chars.len()
+    );
+    // Room for the mark and the closing quote; no escape is ever cut in half.
+    let mut room = SUMMARY_VALUE_MAX.saturating_sub(head.chars().count() + 2);
+    let mut kept = String::new();
+    for p in &pieces {
+        let n = p.chars().count();
+        if n > room {
+            break;
+        }
+        room -= n;
+        kept.push_str(p);
+    }
+    format!("{head}{kept}…\"")
 }
 
 /// One read the gateway is to make for a card: the lookup's name and the path (and query) of the
@@ -162,7 +348,10 @@ pub fn any_unverified(a: &Approval, results: &LookupResults) -> bool {
 pub struct PlannedLookup {
     pub name: String,
     /// The app path with its query, `/…`; the caller puts the instance base path before it.
+    /// A `find` lookup's pages add their parameters to it (`lookup::page_target`).
     pub target: Result<String, NotVerified>,
+    /// (P6-CARD-3) For a `find` lookup that can be asked: the values the request names.
+    pub wanted: Vec<String>,
 }
 
 /// The reads an entry's lookups call for, in declared order. A variable that the request does
@@ -186,8 +375,25 @@ pub fn plan_lookups(a: &Approval, inp: &Input<'_>) -> Vec<PlannedLookup> {
         .map(|(name, l)| {
             let target = (|| {
                 let names: Vec<&str> = l.vars.keys().map(String::as_str).collect();
-                let pieces = parse_get(&l.get, &names).map_err(|_| NotVerified::Unreadable)?;
+                let hinted: Vec<&str> = a.hints.keys().map(String::as_str).collect();
+                let pieces =
+                    parse_get(&l.get, &names, &hinted).map_err(|_| NotVerified::Unreadable)?;
                 let mut values = BTreeMap::new();
+                // (P6-CARD-3) A hint the `get` uses must be stated and match its pattern.
+                for p in &pieces {
+                    let Piece::Var(place) = p else { continue };
+                    let Some(h) = place.strip_prefix(HINT_PREFIX) else {
+                        continue;
+                    };
+                    let decl = a.hints.get(h).ok_or(NotVerified::Unreadable)?;
+                    let pat = VarPattern::parse(&decl.pattern).ok_or(NotVerified::Unreadable)?;
+                    let value = inp
+                        .hints
+                        .get(h)
+                        .filter(|v| pat.matches(v))
+                        .ok_or(NotVerified::NoContext)?;
+                    values.insert(place.clone(), value.clone());
+                }
                 for (v, var) in &l.vars {
                     if matches!(var.source, Source::Lookup { .. })
                         || source_hidden(&var.source, doubt, form_doubt, query_doubt)
@@ -201,14 +407,66 @@ pub fn plan_lookups(a: &Approval, inp: &Input<'_>) -> Vec<PlannedLookup> {
                     }
                     values.insert(v.clone(), value);
                 }
-                render_get(&pieces, &values).ok_or(NotVerified::Unreadable)
+                let wanted = match &l.find {
+                    None => Vec::new(),
+                    Some(f) => {
+                        if source_hidden(&f.wanted.source, doubt, form_doubt, query_doubt) {
+                            return Err(NotVerified::Unreadable);
+                        }
+                        wanted_values(&f.wanted, &raw).ok_or(NotVerified::Unreadable)?
+                    }
+                };
+                let target = render_get(&pieces, &values).ok_or(NotVerified::Unreadable)?;
+                Ok((target, wanted))
             })();
+            let (target, wanted) = match target {
+                Ok((t, w)) => (Ok(t), w),
+                Err(why) => (Err(why), Vec::new()),
+            };
             PlannedLookup {
                 name: name.clone(),
                 target,
+                wanted,
             }
         })
         .collect()
+}
+
+/// (P6-CARD-3) The values the request names for a `find`: one value of the request, or every
+/// element of one JSON list of its body (a `json` step ending in `/*`). `None` unless there are
+/// between one and `CARD_FIND_VALUES_MAX` and each matches the pattern: a card never looks for
+/// fewer values than the request carries.
+fn wanted_values(w: &LookupVar, inp: &Input<'_>) -> Option<Vec<String>> {
+    use aurora_registry::manifest::lookup::VarPattern;
+    let pat = VarPattern::parse(&w.pattern)?;
+    let list = match &w.source {
+        Source::Body { steps } => match steps.as_slice() {
+            [Decoder::Json(p)] => p.strip_suffix("/*"),
+            _ => None,
+        },
+        _ => None,
+    };
+    let out: Vec<String> = match list {
+        Some(prefix) => {
+            if inp.truncated {
+                return None;
+            }
+            let doc = json::parse(inp.body_prefix)?;
+            let Lookup::Found(Node::Array(items)) = doc.lookup(prefix) else {
+                return None;
+            };
+            items
+                .iter()
+                .map(|n| match n {
+                    Node::Scalar(v) => scalar_text(v),
+                    Node::Array(_) | Node::Object(_) => None,
+                })
+                .collect::<Option<_>>()?
+        }
+        None => vec![source_value(&w.source, inp)?],
+    };
+    ((1..=CARD_FIND_VALUES_MAX).contains(&out.len()) && out.iter().all(|v| pat.matches(v)))
+        .then_some(out)
 }
 
 /// What `lookup` takes from the answer `body` (a 200): each pointer must lead to one scalar with
@@ -216,6 +474,10 @@ pub fn plan_lookups(a: &Approval, inp: &Input<'_>) -> Vec<PlannedLookup> {
 /// answer it could not read as a whole). The values are as the answer has them; the card clamps.
 #[must_use]
 pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupResult {
+    // A `find` lookup is read page by page ([`FindRead`]), never as one answer.
+    if l.find.is_some() {
+        return LookupResult::NotVerified(NotVerified::Unreadable);
+    }
     let Some(doc) = json::parse(body) else {
         return LookupResult::NotVerified(NotVerified::Unreadable);
     };
@@ -239,6 +501,174 @@ pub fn read_takes(l: &aurora_registry::manifest::Lookup, body: &[u8]) -> LookupR
         }
     }
     LookupResult::Verified(out)
+}
+
+/// (P6-CARD-3) The reading of a `find` lookup, one page at a time: the gateway and the fixture
+/// runner feed it the pages they got and ask for the next until it is over.
+pub struct FindRead<'a> {
+    lookup: &'a aurora_registry::manifest::Lookup,
+    find: &'a Find,
+    wanted: &'a [String],
+    found: BTreeMap<String, Result<BTreeMap<String, String>, NotVerified>>,
+    ended: bool,
+}
+
+impl<'a> FindRead<'a> {
+    /// `None` for a lookup without `find`, or with nothing to look for.
+    #[must_use]
+    pub fn new(
+        lookup: &'a aurora_registry::manifest::Lookup,
+        wanted: &'a [String],
+    ) -> Option<Self> {
+        let find = lookup.find.as_ref().filter(|_| !wanted.is_empty())?;
+        Some(Self {
+            lookup,
+            find,
+            wanted,
+            found: BTreeMap::new(),
+            ended: false,
+        })
+    }
+
+    /// Reads one page (a 200's body). `true`: nothing more is to be read (every value is
+    /// found, or the list is over).
+    ///
+    /// # Errors
+    /// The page is not a list that can be read one way: the whole lookup is not verified.
+    pub fn page(&mut self, body: &[u8]) -> Result<bool, NotVerified> {
+        let doc = json::parse(body).ok_or(NotVerified::Unreadable)?;
+        let (listed, elements) =
+            elements_of(&doc, &self.find.each).ok_or(NotVerified::Unreadable)?;
+        if listed == 0 {
+            self.ended = true;
+            return Ok(true);
+        }
+        for (element, at) in elements {
+            let Some(id) = one_scalar(element, &self.find.by)? else {
+                continue;
+            };
+            let Some(id) = scalar_text(&id) else { continue };
+            if !self.wanted.contains(&id) {
+                continue;
+            }
+            let result = self.element(&doc, element, &at);
+            match self.found.get(&id) {
+                None => {
+                    self.found.insert(id, result);
+                }
+                // The list moved while it was read and shows the same element again.
+                Some(was) if *was == result => {}
+                // Two elements answer to one value and differ: neither is "the" one.
+                Some(_) => {
+                    self.found.insert(id, Err(NotVerified::Unreadable));
+                }
+            }
+        }
+        Ok(self.wanted.iter().all(|w| self.found.contains_key(w)))
+    }
+
+    /// What the card takes of one found element (`at`: the indexes of `each`'s `*` steps).
+    fn element(
+        &self,
+        doc: &Node,
+        element: &Node,
+        at: &[usize],
+    ) -> Result<BTreeMap<String, String>, NotVerified> {
+        for p in &self.find.require_true {
+            if one_scalar(element, p)? != Some(serde_json::Value::Bool(true)) {
+                return Err(NotVerified::NotOpen);
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (name, pointer) in &self.lookup.take {
+            let mut index = at.iter();
+            let mut concrete = String::new();
+            for step in pointer.split('/').skip(1) {
+                concrete.push('/');
+                if step == "*" {
+                    let i = index.next().ok_or(NotVerified::Unreadable)?;
+                    concrete.push_str(&i.to_string());
+                } else {
+                    concrete.push_str(step);
+                }
+            }
+            let value = one_scalar(doc, &concrete)?
+                .and_then(|v| scalar_text(&v))
+                // An empty quoted text is a value (nothing); elsewhere blank is no value.
+                .filter(|t| self.lookup.quoted.contains(name) || !t.trim().is_empty())
+                .ok_or(NotVerified::Missing)?;
+            out.insert(name.clone(), value);
+        }
+        Ok(out)
+    }
+
+    /// The result once reading stops: after `page` said it is over, or at the page cap, where
+    /// what was not found is "the list was too long to search".
+    #[must_use]
+    pub fn finish(self) -> LookupResult {
+        let missing = if self.ended {
+            NotVerified::NotFound
+        } else {
+            NotVerified::TooMany
+        };
+        LookupResult::Each(
+            self.wanted
+                .iter()
+                .map(|w| Found {
+                    wanted: w.clone(),
+                    result: self.found.get(w).cloned().unwrap_or(Err(missing)),
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The one scalar at `pointer` of `node`; `None` when nothing is there or it is no scalar.
+fn one_scalar(node: &Node, pointer: &str) -> Result<Option<serde_json::Value>, NotVerified> {
+    match node.lookup(pointer) {
+        Lookup::Found(Node::Scalar(v)) => Ok(Some(v.clone())),
+        Lookup::Found(_) | Lookup::Missing => Ok(None),
+        Lookup::Ambiguous => Err(NotVerified::Unreadable),
+    }
+}
+
+/// The elements `each` names in one page, each with the indexes its `*` steps took, and how
+/// many entries the page's own list (the one at the first `*`) has. `None` when that is no
+/// list, or a name on the way has two readings.
+fn elements_of<'n>(doc: &'n Node, each: &str) -> Option<(usize, Vec<(&'n Node, Vec<usize>)>)> {
+    let mut at: Vec<(&Node, Vec<usize>)> = vec![(doc, Vec::new())];
+    let mut listed = None;
+    for step in each.split('/').skip(1) {
+        let mut next = Vec::new();
+        for (node, index) in at {
+            if step == "*" {
+                if let Node::Array(items) = node {
+                    for (i, item) in items.iter().enumerate() {
+                        let mut index = index.clone();
+                        index.push(i);
+                        next.push((item, index));
+                    }
+                    listed.get_or_insert(items.len());
+                } else {
+                    // The page's own list must be one; deeper, an element without one holds
+                    // nothing to search.
+                    listed?;
+                }
+            } else {
+                match node.lookup(&format!("/{step}")) {
+                    Lookup::Found(n) => next.push((n, index)),
+                    Lookup::Missing => {}
+                    Lookup::Ambiguous => return None,
+                }
+            }
+        }
+        // No list at the first `*` (nothing led to one) is not an empty list.
+        if step == "*" && listed.is_none() {
+            return None;
+        }
+        at = next;
+    }
+    Some((listed?, at))
 }
 
 /// Header names an `inject` list writes (lower-case), to be refused as sources.
@@ -295,19 +725,26 @@ pub fn summarize(a: &Approval, inp: &Input<'_>) -> ApprovalSummary {
     }
     // (P6-CARD-1) A field that takes a looked-up value says so when it could not be verified.
     let mut unverified = false;
+    let mut placed: Vec<&str> = Vec::new();
     for f in &a.fields {
-        if let Source::Lookup { lookup, take } = &f.source {
-            let value = match lookup_value(inp.lookups, lookup, take) {
-                Ok(v) => v,
-                Err(why) => {
-                    unverified = true;
-                    format!("not verified: {}", why.text())
+        if let Source::Lookup { lookup, .. } = &f.source {
+            // All rows of a lookup stand together, where its first field is declared.
+            if !placed.contains(&lookup.as_str()) {
+                placed.push(lookup);
+                for row in lookup_rows(a, inp.lookups, lookup) {
+                    let value = match row.value {
+                        Ok((_, shown)) => shown,
+                        Err(why) => {
+                            unverified = true;
+                            format!("not verified: {}", why.text())
+                        }
+                    };
+                    fields.push(SummaryField {
+                        label: row.label,
+                        value,
+                    });
                 }
-            };
-            fields.push(SummaryField {
-                label: f.label.clone(),
-                value,
-            });
+            }
             continue;
         }
         if source_hidden(&f.source, doubt.is_some(), form_doubt, query_doubt) {
@@ -1132,6 +1569,7 @@ mod tests {
                 injected_headers: &inj,
                 raw_path: path,
                 lookups: no_lookups(),
+                hints: no_hints(),
             },
         )
     }
@@ -1624,6 +2062,7 @@ mod tests {
                 injected_headers: &[],
                 raw_path: "/x/KEY-7",
                 lookups: no_lookups(),
+                hints: no_hints(),
             },
         )
         .link
@@ -1716,6 +2155,7 @@ mod tests {
                 injected_headers: &[],
                 raw_path: "/api/v4/projects/42/merge_requests/3/notes",
                 lookups: no_lookups(),
+                hints: no_hints(),
             },
         )
     }

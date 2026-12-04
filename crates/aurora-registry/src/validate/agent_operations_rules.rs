@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::Violation;
 use crate::library::JsonPath;
+use crate::manifest::lookup::CONTEXT_HEADER;
 use crate::manifest::{App, INSTANCE_HOST, Inject};
 use crate::operations::{self, Body, Operation, Pagination, Param, ParamIn};
 
@@ -125,7 +126,13 @@ fn check_scalar_list(values: Option<&Vec<Value>>, at: &str, out: &mut Vec<Violat
     }
 }
 
-fn check_param(p: &Param, at: &str, forbidden: &BTreeSet<String>, out: &mut Vec<Violation>) {
+fn check_param(
+    p: &Param,
+    at: &str,
+    forbidden: &BTreeSet<String>,
+    hinted: bool,
+    out: &mut Vec<Violation>,
+) {
     if !param_name_ok(&p.name) {
         out.push(v(
             "agent_operations_param",
@@ -147,7 +154,7 @@ fn check_param(p: &Param, at: &str, forbidden: &BTreeSet<String>, out: &mut Vec<
         let l = p.name.to_ascii_lowercase();
         if FORBIDDEN_HEADERS.contains(&l.as_str())
             || l == "connection"
-            || l.starts_with("x-aurora-")
+            || (l.starts_with("x-aurora-") && !(hinted && l == CONTEXT_HEADER))
             || l.starts_with("proxy-")
             || forbidden.contains(&l)
         {
@@ -381,8 +388,15 @@ pub fn rules(app: &App, path: &str, bytes: &[u8], out: &mut Vec<Violation>) {
                 format!("`{h}` is not one of the app's hosts"),
             ));
         }
+        // (P6-CARD-3) The context header is the one Aurora header an operation may name: on a
+        // tool whose approval declares hints for it to carry.
+        let hinted = o
+            .tool
+            .as_ref()
+            .and_then(|t| app.approvals.get(t))
+            .is_some_and(|a| !a.hints.is_empty());
         for (j, p) in o.params.iter().enumerate() {
-            check_param(p, &format!("{at}/params/{j}"), &forbidden, out);
+            check_param(p, &format!("{at}/params/{j}"), &forbidden, hinted, out);
         }
         if let Some(b) = &o.body {
             check_body(b, &format!("{at}/body"), out);

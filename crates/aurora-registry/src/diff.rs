@@ -201,8 +201,15 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
             for (name, l) in &ap.lookups {
                 let same = old_app
                     .and_then(|o| o.approvals.get(tool))
-                    .and_then(|o| o.lookups.get(name))
-                    .is_some_and(|o| o == l);
+                    .is_some_and(|o| {
+                        // (P6-CARD-3) So is what a hint its `get` uses may say: it decides what
+                        // is read too (the words describing it do not).
+                        o.lookups.get(name) == Some(l)
+                            && ap.hints.iter().all(|(h, now)| {
+                                !l.get.contains(&format!("{{hint.{h}}}"))
+                                    || o.hints.get(h).is_some_and(|was| was.pattern == now.pattern)
+                            })
+                    });
                 if !same {
                     out.push(Widening::Lookup {
                         app: a.about.id.clone(),

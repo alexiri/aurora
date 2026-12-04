@@ -77,7 +77,10 @@ fn header_forbidden(name: &str) -> bool {
             | "content-length"
             | "transfer-encoding"
             | "connection"
-    ) || (n.starts_with("x-aurora-") && n != "x-aurora-dry-run")
+    ) || (n.starts_with("x-aurora-")
+        // Neither is a credential: a dry run sends nothing, and the context header only says
+        // where to look for what the request names (the gateway checks it and never forwards it).
+        && !matches!(n.as_str(), "x-aurora-dry-run" | "x-aurora-context"))
         || n.starts_with("proxy-")
 }
 

@@ -57,6 +57,10 @@ struct MockAnswer {
     /// The app could not be reached.
     #[serde(default)]
     unreachable: bool,
+    /// (P6-CARD-3) For a `find` lookup: the answer to each page, in order; a page past the
+    /// last given is an empty list. Without it `body` is page 1.
+    #[serde(default)]
+    pages: Vec<MockAnswer>,
 }
 
 fn ok_status() -> u16 {
@@ -335,6 +339,9 @@ fn execute(
             HeaderValue::from_str(v).map_err(|_| format!("bad header value for `{k}`"))?,
         );
     }
+    // (P6-CARD-3) Step 1, the gateway's own function: Aurora's headers are read and, with the
+    // hop-by-hop ones, never reach the upstream.
+    let hints = crate::hygiene::strip_request_headers(&mut headers).context;
     // (FIX-216) Step 3, the gateway's own function: method overrides and ambiguous paths are
     // refused, and everything below matches on the normalized path, exactly as in production.
     let path = match crate::hygiene::check_request_line(&headers, uri.path(), query.as_deref()) {
@@ -663,6 +670,7 @@ fn execute(
             headers: &[],
             raw_path: &app_path,
             lookups: &none,
+            hints: &hints,
         },
     );
     let (card_results, lookup_obs) = fixture_lookups(
@@ -680,6 +688,21 @@ fn execute(
         },
         failures,
     );
+    // (P6-CARD-1) A request whose card must be verified and cannot be is refused instead of
+    // asked about, with the gateway's own sentence.
+    if let Some(a) = tool.and_then(|t| m.app.approvals.get(&t.id))
+        && a.lookup_required
+        && template::any_unverified(a, &card_results)
+        && let Some(o) = obs.as_object_mut()
+    {
+        o.insert("lookups".into(), Value::Object(lookup_obs));
+        o.insert(
+            "refused".into(),
+            json!({ "code": "card_lookup_unverified",
+                    "message": crate::decide::card_refusal(a, &card_results) }),
+        );
+        return Ok(obs);
+    }
     let summary = build_summary(
         Some(l),
         Some(&m),
@@ -697,6 +720,7 @@ fn execute(
             headers: &[],
             raw_path: &app_path,
             lookups: &card_results,
+            hints: &hints,
         },
     );
     if let Some(o) = obs.as_object_mut() {
@@ -745,6 +769,10 @@ fn fixture_lookups(
     let answer = |r: &LookupResult| match r {
         LookupResult::Verified(_) => "verified".to_owned(),
         LookupResult::NotVerified(w) => w.text().to_owned(),
+        LookupResult::Each(items) => items
+            .iter()
+            .find_map(|i| i.result.as_ref().err())
+            .map_or_else(|| "verified".to_owned(), |w| w.text().to_owned()),
     };
     for p in &s.planned {
         let Some(decl) = approval.lookups.get(&p.name) else {
@@ -762,9 +790,14 @@ fn fixture_lookups(
                 continue;
             }
         };
-        let (path_part, query) = match target.split_once('?') {
+        // A `find` lookup is shown as the request for its first page.
+        let first = match &decl.find {
+            Some(f) => aurora_registry::manifest::lookup::page_target(target, &f.pages, 1),
+            None => target.clone(),
+        };
+        let (path_part, query) = match first.split_once('?') {
             Some((a, b)) => (a, Some(b.to_owned())),
-            None => (target.as_str(), None),
+            None => (first.as_str(), None),
         };
         // It must be a read tool of the app that the connection's scopes cover.
         let read_tool = crate::apps::identify_tool(
@@ -876,6 +909,7 @@ fn fixture_lookups(
                 )
             })
             .collect();
+        let mut pages_read = 1;
         let r = match c.lookups.get(&p.name) {
             None => {
                 failures.push(format!(
@@ -884,21 +918,65 @@ fn fixture_lookups(
                 ));
                 LookupResult::NotVerified(NotVerified::Unreadable)
             }
-            Some(a) if a.timeout => LookupResult::NotVerified(NotVerified::TimedOut),
-            Some(a) if a.unreachable => LookupResult::NotVerified(NotVerified::Unreadable),
-            Some(a) if a.status != 200 => LookupResult::NotVerified(NotVerified::Error),
-            Some(a) if a.body.len() > aurora_core::limits::CARD_LOOKUP_RESPONSE_MAX => {
-                LookupResult::NotVerified(NotVerified::TooLarge)
-            }
-            Some(a) => template::read_takes(decl, a.body.as_bytes()),
+            Some(a) => match template::FindRead::new(decl, &p.wanted) {
+                None => match recorded(a, decl.response_max()) {
+                    Ok(body) => template::read_takes(decl, body),
+                    Err(why) => LookupResult::NotVerified(why),
+                },
+                Some(mut read) => {
+                    let empty = MockAnswer {
+                        status: 200,
+                        body: "[]".to_owned(),
+                        ..MockAnswer::default()
+                    };
+                    let mut failed = None;
+                    for n in 1..=aurora_core::limits::CARD_LOOKUP_PAGES_MAX {
+                        pages_read = n;
+                        let page = if a.pages.is_empty() {
+                            Some(a).filter(|_| n == 1)
+                        } else {
+                            a.pages.get(n as usize - 1)
+                        };
+                        let over = recorded(page.unwrap_or(&empty), decl.response_max())
+                            .and_then(|b| read.page(b));
+                        match over {
+                            Ok(false) => {}
+                            Ok(true) => break,
+                            Err(why) => {
+                                failed = Some(why);
+                                break;
+                            }
+                        }
+                    }
+                    failed.map_or_else(|| read.finish(), LookupResult::NotVerified)
+                }
+            },
         };
-        obs.insert(
-            p.name.clone(),
-            json!({ "sent": true, "url": url, "headers": hdrs, "answer": answer(&r) }),
-        );
+        let mut seen = json!({ "sent": true, "url": url, "headers": hdrs, "answer": answer(&r) });
+        if decl.find.is_some() {
+            seen["pages"] = json!(pages_read);
+        }
+        obs.insert(p.name.clone(), seen);
         results.insert(p.name.clone(), r);
     }
     (results, obs)
+}
+
+/// One recorded answer as the gateway's reader would take it: its body, or why it cannot back
+/// a card.
+fn recorded(a: &MockAnswer, max: usize) -> Result<&[u8], template::NotVerified> {
+    use template::NotVerified;
+    if a.timeout {
+        Err(NotVerified::TimedOut)
+    } else if a.unreachable {
+        Err(NotVerified::Unreadable)
+    } else if a.status != 200 {
+        Err(NotVerified::Error)
+    } else if a.body.len() > max {
+        Err(NotVerified::TooLarge)
+    } else {
+        Ok(a.body.as_bytes())
+    }
 }
 
 /// (P2-DBL-2, docs/06 §Database lane) A request to `<connection id>.db.aurora.internal`. A path
@@ -1079,6 +1157,7 @@ fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
             injected_headers: &[],
             raw_path: "/",
             lookups: template::no_lookups(),
+            hints: template::no_hints(),
         },
     );
     if let Some(o) = obs.as_object_mut() {
@@ -1308,7 +1387,12 @@ fn compare(e: &Expect, o: &Value) -> Vec<String> {
     {
         f.push(format!("class: expected `{want}`, got {:?}", got("class")));
     }
-    if e.refused.is_some() {
+    // A refusal for an unverified card comes after the match and the lookups, which the case
+    // may still check.
+    if e.refused
+        .as_deref()
+        .is_some_and(|r| r != "card_lookup_unverified")
+    {
         return f;
     }
     if e.unmatched {
