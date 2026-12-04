@@ -22,6 +22,7 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const MIN = 60_000;
 const DAY = 86_400_000;
 const bob = { id: "u-bob", display_name: "Bob Builder" };
+const HARVESTED = ago(6 * DAY);
 
 const rev = (n: number, over: Partial<MemoryRevision> = {}): MemoryRevision => ({
   revision: n,
@@ -136,7 +137,8 @@ describe("History replaces the reading view", () => {
   it.each<[string, Partial<MemoryRevision>, RegExp]>([
     ["an unreadable conversation", { via: "conversation", author: { kind: "agent", agent: { id: "a1", name: "Daneel" }, conversation: null } }, /Daneel changed it · .*in a conversation$/],
     ["an untitled conversation", { via: "conversation", author: { kind: "agent", agent: { id: "a1", name: "Daneel" }, conversation: { id: "c", title: null } } }, /in a conversation$/],
-    ["a file the agent wrote", { via: "harvest", author: { kind: "agent", agent: { id: "a1", name: "Daneel" } } }, /^D?Daneel changed it · [^a]*(ago|\d\d:\d\d)$/],
+    // Nothing follows the time. The time is spelled out from the fixture: a month name is text too.
+    ["a file the agent wrote", { via: "harvest", author: { kind: "agent", agent: { id: "a1", name: "Daneel" } }, created_at: HARVESTED }, new RegExp(`^D?Daneel changed it · ${whenInSentence(HARVESTED)}$`)],
     ["a key without a person", { via: "api", author: { kind: "api_key", api_key: { id: "k", name: "deploy bot" } } }, /deploy bot changed it · .*through an API key$/],
     ["a template", { via: "template", author: { kind: "template", person: bob, template: { name: "Release helper", version: "2" } } }, /Bob Builder changed it · .*from the template Release helper 2$/],
     ["a template with no person", { via: "template", author: { kind: "template", template: { name: "Release helper", version: "2" } } }, /Release helper changed it · .*from the template Release helper 2$/],

@@ -23,7 +23,7 @@ trap 'rm -rf "$WORK"' EXIT
 export TMPDIR="$WORK/tmp"
 mkdir -p "$TMPDIR" "$WORK/bin" "$WORK/bodies"
 export STUB_FIX="$FIX" STUB_LOG="$WORK/calls.log" STUB_BODIES="$WORK/bodies"
-unset STUB_EMPTY STUB_FAIL_CALL STUB_NO_CP STUB_RULES STUB_PERSON_RULE STUB_RECORD_RULE STUB_MISMATCH_RULE STUB_NOEXPIRY_RULE STUB_GRAFANA12_RULE STUB_RULE STUB_RULE_FILE
+unset STUB_EMPTY STUB_FAIL_CALL STUB_NO_CP STUB_RULES STUB_PERSON_RULE STUB_RECORD_RULE STUB_MISMATCH_RULE STUB_NOEXPIRY_RULE STUB_GRAFANA12_RULE STUB_RULE STUB_RULE_FILE STUB_RULES_FILE
 
 # The stub: `aurora-agent call grafana <operation> [name=value ...] [--body @file] [--account A] --out FILE`.
 cat > "$WORK/bin/aurora-agent" <<'STUB'
@@ -46,7 +46,7 @@ case "$op" in
   get_dashboard) cp "$STUB_FIX/get_dashboard.json" "$out" ;;
   get_current_org) cp "$STUB_FIX/get_current_org.json" "$out" ;;
   list_contact_points) if [ -n "${STUB_NO_CP:-}" ]; then echo '[]' > "$out"; else cp "$STUB_FIX/list_contact_points.json" "$out"; fi ;;
-  list_alert_rules) cp "$STUB_FIX/list_alert_rules${STUB_RULES:+-$STUB_RULES}.json" "$out" ;;
+  list_alert_rules) cp "${STUB_RULES_FILE:-$STUB_FIX/list_alert_rules${STUB_RULES:+-$STUB_RULES}.json}" "$out" ;;
   get_alert_rule) if [ -n "${STUB_RULE_FILE:-}" ]; then cp "$STUB_RULE_FILE" "$out"; elif [ -n "${STUB_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_$STUB_RULE.json" "$out"; elif [ -n "${STUB_PERSON_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_person.json" "$out"; elif [ -n "${STUB_RECORD_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_record.json" "$out"; elif [ -n "${STUB_MISMATCH_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_mismatch.json" "$out"; elif [ -n "${STUB_NOEXPIRY_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_noexpiry.json" "$out"; elif [ -n "${STUB_GRAFANA12_RULE:-}" ]; then cp "$STUB_FIX/get_alert_rule_grafana12.json" "$out"; else cp "$STUB_FIX/get_alert_rule.json" "$out"; fi ;;
   list_alert_rule_states) cp "$STUB_FIX/list_alert_rule_states.json" "$out" ;;
   create_alert_rule|update_alert_rule)
@@ -802,9 +802,13 @@ else
   bad "delete of a rule with a long expression failed"; cat "$WORK/err" >&2
 fi
 
-# expire deletes only the expired managed ones, each delete still held for approval
+# expire deletes only the expired managed ones, each delete still held for approval. The script
+# judges expiry by today, so the rule that must survive gets an expiry relative to today (the
+# fixture's own date will pass).
 reset
-out=$(AL expire --managed-by night --folder night-folder)
+jq --arg exp "$EXP" 'map(if .uid == "tripwire-5xx" then .labels.expires = $exp | .annotations.expires = $exp else . end)' \
+  "$FIX/list_alert_rules.json" > "$WORK/rules.json"
+out=$(STUB_RULES_FILE="$WORK/rules.json" AL expire --managed-by night --folder night-folder)
 if grep -qF "1 deleted" <<<"$out" && [ "$(grep -c 'delete_alert_rule' "$STUB_LOG")" = 1 ] \
   && grep -qF 'delete_alert_rule uid=tripwire-p95' "$STUB_LOG" \
   && ! grep -qF 'uid=tripwire-5xx' "$STUB_LOG" && ! grep -qF 'uid=cpu-watch' "$STUB_LOG"; then
