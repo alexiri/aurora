@@ -487,13 +487,18 @@ pub async fn decide(
 /// the pending members of its batch whose cards the person had in front of them there. That is
 /// `card_of` itself and every member of the same conversation whose own card was queued before
 /// it for the same space of the same integration and has reached the platform. A member raised
-/// after the card was sent is never among them. Returns `(id, stored summary)`.
+/// after the card was sent is never among them. (FIX-331 review) The card clicked is the one
+/// in `clicked_space` with `clicked_message` where the platform says them: a member whose card
+/// went to another space, or came after that card, is not among them. Returns `(id, stored
+/// summary)`.
 pub async fn batch_shown_in_chat<'e, E: sqlx::PgExecutor<'e>>(
     exec: E,
     agent_id: Uuid,
     batch_id: &str,
     card_of: Uuid,
     integration_id: Uuid,
+    clicked_space: Option<&str>,
+    clicked_message: Option<&str>,
 ) -> Result<Vec<(Uuid, serde_json::Value)>, DbError> {
     Ok(sqlx::query_as(
         "SELECT a.id, a.summary FROM approvals a
@@ -502,6 +507,10 @@ pub async fn batch_shown_in_chat<'e, E: sqlx::PgExecutor<'e>>(
                 SELECT 1 FROM approvals s
                   JOIN channel_cards k ON k.subject_kind = 'approval' AND k.subject_id = s.id
                        AND k.integration_id = $4
+                       AND ($5::text IS NULL OR k.space_ref = $5)
+                       AND ($6::text IS NULL OR coalesce(k.message_ref,
+                            (SELECT ko.result->>'message_ref' FROM channel_ops ko
+                              WHERE ko.id = k.post_op_id AND ko.status = 'done')) = $6)
                   JOIN channel_cards c ON c.subject_kind = 'approval' AND c.subject_id = a.id
                        AND c.integration_id = k.integration_id AND c.space_ref = k.space_ref
                  WHERE s.id = $3 AND a.conversation_id IS NOT DISTINCT FROM s.conversation_id
@@ -516,6 +525,8 @@ pub async fn batch_shown_in_chat<'e, E: sqlx::PgExecutor<'e>>(
     .bind(batch_id)
     .bind(card_of)
     .bind(integration_id)
+    .bind(clicked_space)
+    .bind(clicked_message)
     .fetch_all(exec)
     .await?)
 }

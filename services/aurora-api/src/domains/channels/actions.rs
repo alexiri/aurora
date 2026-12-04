@@ -403,6 +403,8 @@ impl Click<'_> {
                         &batch,
                         a.id,
                         self.integ.id,
+                        self.ev.space_ref.as_deref(),
+                        self.ev.message_ref.as_deref(),
                     )
                     .await?;
                     if shown

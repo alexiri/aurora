@@ -231,6 +231,20 @@ impl W {
         value: Option<&str>,
         space: Option<&str>,
     ) -> Value {
+        self.click_on(integ, token, clicker, value, space, None)
+            .await
+    }
+
+    /// A click on the message `message` in `space`, as Mattermost reports it.
+    async fn click_on(
+        &self,
+        integ: Uuid,
+        token: &str,
+        clicker: &str,
+        value: Option<&str>,
+        space: Option<&str>,
+        message: Option<&str>,
+    ) -> Value {
         let id = Uuid::now_v7();
         let mut ev = json!({"token": token, "clicker_ref": clicker});
         if let Some(v) = value {
@@ -238,6 +252,9 @@ impl W {
         }
         if let Some(s) = space {
             ev["space_ref"] = json!(s);
+        }
+        if let Some(m) = message {
+            ev["message_ref"] = json!(m);
         }
         sqlx::query("INSERT INTO channel_inbox (id, connector_id, integration_id, event_id, kind, payload, status, next_attempt_at) VALUES ($1,'chat',$2,$1::text,'action.invoked',$3,'pending', now())")
             .bind(id).bind(integ).bind(ev).execute(self.pool()).await.unwrap();
@@ -657,6 +674,66 @@ async fn allow_all_from_chat_decides_only_the_cards_posted_up_to_the_clicked_one
     for id in [lost, late] {
         assert_eq!(w.status("approvals", id).await, "denied");
     }
+}
+
+/// (FIX-331 review) "Allow all once" is judged by the card the platform says was clicked: from
+/// another space, or with another message than the card of its token, only the token's own
+/// request goes ahead; from the card itself, so do the earlier ones posted there.
+#[tokio::test]
+async fn allow_all_from_chat_is_judged_by_the_clicked_message_and_space() {
+    for (space, message) in [
+        ("C_OTHER", Some("own")),
+        ("C1", Some("first")),
+        ("C1", Some("m-unknown")),
+        ("C1", Some("own")),
+        ("C1", None),
+    ] {
+        let w = W::new(&FULL).await;
+        direct(&w).await;
+        let first = w.approval(Some(("b1", 2))).await;
+        w.fanout().await;
+        w.deliver().await;
+        let clicked = w.approval(Some(("b1", 2))).await;
+        w.fanout().await;
+        w.deliver().await;
+        let own = message_of(&w, clicked).await;
+        let message = match message {
+            Some("own") => Some(own.clone()),
+            Some("first") => Some(message_of(&w, first).await),
+            other => other.map(str::to_owned),
+        };
+        let token = W::token(&post_of(&w, clicked).await, "Allow all once");
+        let out = w
+            .click_on(
+                w.integ,
+                &token,
+                "U_MEMBER",
+                None,
+                Some(space),
+                message.as_deref(),
+            )
+            .await;
+        assert_eq!(out["result"], "done", "{space} {message:?}: {out}");
+        assert_eq!(w.status("approvals", clicked).await, "approved");
+        let both = space == "C1" && (message.is_none() || message.as_deref() == Some(own.as_str()));
+        assert_eq!(
+            w.status("approvals", first).await,
+            if both { "approved" } else { "pending" },
+            "{space} {message:?}"
+        );
+    }
+}
+
+/// The message ref the test connector gave the card of approval `id`.
+async fn message_of(w: &W, id: Uuid) -> String {
+    let key = format!("approval:{id}");
+    let op = w
+        .ops("message.post")
+        .await
+        .into_iter()
+        .find(|p| p.2.as_deref() == Some(key.as_str()))
+        .unwrap();
+    format!("m-{}", op.0)
 }
 
 /// (P6-CARD-4 review) A shared space shows no proposed text: "Allow all once" clicked there
