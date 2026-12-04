@@ -178,13 +178,14 @@ export function isAlreadyDecided(err: unknown): boolean {
 export function useDecide(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
-    // (C-982) `always` is Always allow: only ever sent as `true`, with `approve`.
-    mutationFn: ({ id, decision, always }: { id: string; decision: Decision; always?: boolean }) =>
+    // (C-982) `always` is Always allow: only ever sent as `true`, with `approve`. (FIX-331, D-555) `alsoIds` are the
+    // other waiting requests on the screen: only those of the same kind among them go ahead too.
+    mutationFn: ({ id, decision, always, alsoIds }: { id: string; decision: Decision; always?: boolean; alsoIds?: string[] }) =>
       traceAction("approval_decide", () =>
         unwrap(
           api.POST("/v1/approvals/{id}/decision", {
             params: { path: { id } },
-            body: always ? { decision, always: true } : { decision },
+            body: always ? { decision, always: true, ...(alsoIds?.length ? { also_ids: alsoIds } : {}) } : { decision },
           }),
         ),
       ),
@@ -199,11 +200,13 @@ export function useDecide(wsId: string) {
 export function useDecideBatch(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ batchId, agentId, decision }: { batchId: string; agentId: string; decision: Decision }) =>
+    // (FIX-331, D-555) An allow names the requests on the screen and decides those only; a block names none and
+    // blocks every waiting one of the batch.
+    mutationFn: ({ batchId, agentId, decision, ids }: { batchId: string; agentId: string } & ({ decision: "approve"; ids: string[] } | { decision: "deny"; ids?: undefined })) =>
       unwrap(
         api.POST("/v1/approvals/batches/{batch_id}/decision", {
           params: { path: { batch_id: batchId } },
-          body: { agent_id: agentId, decision },
+          body: { agent_id: agentId, decision, ...(ids ? { ids } : {}) },
         }),
       ),
     onSettled: () => void qc.invalidateQueries({ queryKey: approvalKeys.all(wsId) }),

@@ -175,18 +175,54 @@ describe("approvals", () => {
     expect(screen.queryByText("What an approval looks like")).toBeNull();
   });
 
-  it("batch decision posts agent_id", async () => {
-    const batch = { id: "b1", label: "Send emails", total: 2 };
+  const batch = { id: "b1", label: "Send emails", total: 3 };
+  const batchSent = () => calls.filter((c) => c.key === "POST /v1/approvals/batches/b1/decision").map((c) => c.body);
+
+  // (FIX-331, D-555)
+  it("allowing a batch names the requests on the page, and the number on the button follows them", async () => {
     routes["GET /v1/workspaces/w1/approvals"] = () =>
       json(200, { items: [mk("a1", { batch }), mk("a22", { batch })], next_cursor: null });
-    routes["POST /v1/approvals/batches/b1/decision"] = () => json(200, { decided: 2 });
+    routes["POST /v1/approvals/batches/b1/decision"] = () => json(200, { decided: 3, not_decided: [] });
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Allow all 2 once" }));
+    await screen.findByRole("button", { name: "Allow all 2 once" });
+    // A third member arrives while the page is open: listed and counted before it can be allowed.
+    act(() => FakeES.last.emit("approval", { event: "created", approval: mk("a333", { batch }) }));
+    const button = await screen.findByRole("button", { name: "Allow all 3 once" });
+    expect(screen.getByText("Send a333")).toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() => expect(batchSent()).toEqual([{ agent_id: "ag1", decision: "approve", ids: ["a1", "a22", "a333"] }]));
+  });
+
+  it("a list cut short allows only the requests it shows; Block all names none", async () => {
+    // The server keeps offering a next page: the list stops at its ceiling and says so.
+    let page = 0;
+    routes["GET /v1/workspaces/w1/approvals"] = () => {
+      page += 1;
+      // Each read of the list is ten pages; the first holds the one request.
+      return json(200, { items: page % 10 === 1 ? [mk("a1", { batch })] : [], next_cursor: `p${page}` });
+    };
+    routes["POST /v1/approvals/batches/b1/decision"] = () => json(200, { decided: 0, not_decided: ["a1"] });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow all 1 once" }));
+    expect(screen.getByText(/More pending approvals exist than are shown here/)).toBeInTheDocument();
+    expect(await screen.findByText("1 request was no longer waiting for you, so nothing changed for it.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Block all" }));
     await waitFor(() =>
-      expect(calls.find((c) => c.key === "POST /v1/approvals/batches/b1/decision")?.body).toEqual({
-        agent_id: "ag1",
-        decision: "approve",
-      }),
+      expect(batchSent()).toEqual([
+        { agent_id: "ag1", decision: "approve", ids: ["a1"] },
+        { agent_id: "ag1", decision: "deny" },
+      ]),
+    );
+  });
+
+  it("Always allow names the agent's other requests on the page", async () => {
+    routes["GET /v1/workspaces/w1/approvals"] = () =>
+      json(200, { items: [mk("a1", { can_always_allow: true }), mk("a22"), mk("a333", { agent: { id: "ag2", handle: "two", name: "Two" } })], next_cursor: null });
+    routes["POST /v1/approvals/a1/decision"] = () => json(200, mk("a1", { status: "approved" }));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Always allow" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === "POST /v1/approvals/a1/decision")?.body).toEqual({ decision: "approve", always: true, also_ids: ["a22"] }),
     );
   });
 });

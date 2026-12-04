@@ -76,7 +76,7 @@ for (const scheme of ["light", "dark"] as const) {
     const lines = width < 500 ? 8 : 12;
     test(`one long suggestion, ${scheme} at ${width}: a bounded box, Show all, the answers in reach`, async ({ page }) => {
       await open(page, scheme, width, ONE);
-      const box = page.getByRole("region", { name: "Proposed text (27): src/lib.rs, lines 12 to 14" });
+      const box = page.getByRole("group", { name: "Proposed text (27): src/lib.rs, lines 12 to 14" });
       expect(await box.textContent()).toBe(text(120));
       const closed = (await box.boundingBox())!.height;
       expect(closed).toBeLessThanOrEqual(lines * 20 + 20);
@@ -101,7 +101,7 @@ for (const scheme of ["light", "dark"] as const) {
       const boxes = page.getByTestId("quoted-block");
       await expect(boxes).toHaveCount(4);
       for (const n of [1, 2, 3, 4]) {
-        const box = page.getByRole("region", { name: `Proposed text (${n}): src/part_${n}.rs, lines 1 to 30` });
+        const box = page.getByRole("group", { name: `Proposed text (${n}): src/part_${n}.rs, lines 1 to 30` });
         expect((await box.boundingBox())!.height).toBeLessThanOrEqual((width < 500 ? 3 : 4) * 20 + 20);
       }
       await expect(page.getByRole("button", { name: "Show all 30 lines" })).toHaveCount(4);

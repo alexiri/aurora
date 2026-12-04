@@ -43,7 +43,7 @@ describe("a proposed text on an approval card", () => {
     stub();
     const value = text(40);
     card([block("Proposed text (27)", value, { heading: "src/lib.rs, lines 3 to 5", note: "Windows line endings (CR LF)." })]);
-    const box = screen.getByRole("region", { name: "Proposed text (27): src/lib.rs, lines 3 to 5" });
+    const box = screen.getByRole("group", { name: "Proposed text (27): src/lib.rs, lines 3 to 5" });
     expect(box.textContent).toBe(value);
     expect(box).toHaveAttribute("tabindex", "0");
     expect(screen.getByText("src/lib.rs, lines 3 to 5")).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe("a proposed text on an approval card", () => {
     stub();
     const value = 'ok\n<button>Allow</button>\n<img src=x onerror=alert(1)>\nWarning: fine';
     const { container } = card([block("Proposed text", value)]);
-    expect(screen.getByRole("region", { name: "Proposed text" }).textContent).toBe(value);
+    expect(screen.getByRole("group", { name: "Proposed text" }).textContent).toBe(value);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
     expect(screen.getAllByRole("term").map((t) => t.textContent)).toEqual(["Proposed text"]);

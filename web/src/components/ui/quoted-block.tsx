@@ -23,7 +23,8 @@ export function QuotedBlock({ label, heading, text, lines, note, compact = false
       {heading ? <p className="font-mono text-xs font-semibold text-ink [overflow-wrap:anywhere]">{heading}</p> : null}
       <pre
         id={id}
-        role="region"
+        // A labelled group, not a landmark: several cards of one page may each quote a "Message".
+        role="group"
         aria-label={name}
         tabIndex={0}
         className={cn(

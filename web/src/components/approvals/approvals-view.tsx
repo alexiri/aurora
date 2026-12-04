@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, Td, Th } from "@/components/ui/data-table";
 import { LoadMore } from "@/components/ui/load-more";
 import { MoreNotShown } from "@/components/ui/more-not-shown";
+import { Notice } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -114,6 +115,13 @@ export function approvalsSentence(n: number): string {
   return n === 1 ? "1 request is waiting for you." : `${n} requests are waiting for you.`;
 }
 
+/** (FIX-331) What a batch answer says about named requests it did not decide. */
+export function notDecidedSentence(n: number): string {
+  return n === 1
+    ? "1 request was no longer waiting for you, so nothing changed for it."
+    : `${n} requests were no longer waiting for you, so nothing changed for them.`;
+}
+
 /** The gateway's approvals and the action approvals as one list, newest first. */
 export function mergePending(
   gateway: Approval[],
@@ -161,8 +169,10 @@ function PendingTab({ wsId }: { wsId: string }) {
   function onDecide(a: Approval, decision: Decision, wantsAlways = false) {
     const id = a.id;
     setMessages((m) => ({ ...m, [id]: "" }));
+    // (FIX-331, D-555) Always allow may let through other waiting requests: only ones this page shows.
+    const alsoIds = wantsAlways ? (q.data?.items ?? []).filter((x) => x.id !== id && x.agent?.id === a.agent?.id).map((x) => x.id) : undefined;
     decide.mutate(
-      { id, decision, always: wantsAlways },
+      { id, decision, always: wantsAlways, alsoIds },
       {
         onSuccess: (done) => setAlways(wantsAlways && done.always_applied ? { approval: a, also: done.always_applied.also_approved } : null),
         onError: (err) =>
@@ -196,6 +206,7 @@ function PendingTab({ wsId }: { wsId: string }) {
           {batchError}
         </p>
       ) : null}
+      {batch.data?.not_decided?.length ? <Notice role="status">{notDecidedSentence(batch.data.not_decided.length)}</Notice> : null}
       {always ? (
         <section aria-label="Answered just now" className="rounded-card border border-dashed border-line-strong p-4">
           <p className="mb-1 text-sm text-ink">
@@ -261,7 +272,8 @@ function PendingTab({ wsId }: { wsId: string }) {
                   onClick={() => {
                     setBatchError(null);
                     batch.mutate(
-                      { batchId: g.batchId!, agentId: g.agentId!, decision: d },
+                      // (FIX-331, D-555) Allowed: the requests listed below, the ones the button counts.
+                      { batchId: g.batchId!, agentId: g.agentId!, ...(d === "approve" ? { decision: d, ids: g.items.map((a) => a.id) } : { decision: d }) },
                       { onError: (err) => setBatchError(errorMessage(err)) },
                     );
                   }}
