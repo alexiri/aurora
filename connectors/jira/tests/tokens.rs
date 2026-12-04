@@ -150,6 +150,20 @@ async fn an_expiry_that_cannot_be_read_is_reported_and_nothing_is_created() {
     }
 }
 
+/// A token is expired from its expiry instant on, by the connector's own clock (here frozen at
+/// the start of its "today"): another token that expires at that instant leaves one live token,
+/// which is renewed.
+#[tokio::test]
+async fn a_token_at_its_expiry_instant_is_not_a_live_one() {
+    let t = start(near(), |j| {
+        j.state().new_token(NM, "another", Some(0));
+    })
+    .await;
+    t.check().await;
+    assert_eq!(t.creates(), 1);
+    t.finish().await;
+}
+
 /// D-494: the new token is made with the current one, written back, and only then is the old
 /// one deleted, with the new one.
 #[tokio::test]

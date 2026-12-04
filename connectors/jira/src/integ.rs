@@ -99,9 +99,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The one clock of every date decision: the real one, or with `today` replaced, the
+    /// start of that day (UTC).
+    pub fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.today.map_or_else(chrono::Utc::now, |day| {
+            day.and_time(chrono::NaiveTime::MIN).and_utc()
+        })
+    }
+
     pub fn today(&self) -> chrono::NaiveDate {
-        self.today
-            .unwrap_or_else(|| chrono::Utc::now().date_naive())
+        self.now().date_naive()
     }
 }
 

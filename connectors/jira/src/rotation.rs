@@ -72,8 +72,9 @@ fn entry(v: &Value) -> Option<(u64, Option<Option<DateTime<Utc>>>)> {
 }
 
 /// The expiry of the session's token. Jira's list does not say which token asked, so it is the
-/// one whose id the connector knows, else the account's only unexpired one.
-pub async fn expiry(s: &Session<'_>, known: Option<u64>) -> R<Expiry> {
+/// one whose id the connector knows, else the account's only one unexpired at `now`: a token is
+/// expired from its expiry instant on.
+pub async fn expiry(s: &Session<'_>, known: Option<u64>, now: DateTime<Utc>) -> R<Expiry> {
     let reply = s.raw(Method::GET, TOKENS, None).await?;
     if !reply.ok() {
         return match reply.status {
@@ -85,7 +86,6 @@ pub async fn expiry(s: &Session<'_>, known: Option<u64>) -> R<Expiry> {
         return Ok(Expiry::Unreadable);
     };
     let entries: Vec<_> = list.iter().filter_map(entry).collect();
-    let now = Utc::now();
     let live: Vec<_> = entries
         .iter()
         .filter(|(_, e)| !matches!(e, Some(Some(at)) if *at <= now))
@@ -146,7 +146,8 @@ pub async fn check(integ: &Arc<Integ>, account: &Arc<Account>) -> R<()> {
     let token = account.token();
     let s = integ.jira.session(&token, Some(&account.meter));
     let ledger = &integ.settings.host.ledger;
-    let current = expiry(&s, connection.and_then(|c| ledger.known_id(c, version))).await?;
+    let known = connection.and_then(|c| ledger.known_id(c, version));
+    let current = expiry(&s, known, integ.settings.now()).await?;
     let (id, at) = match current {
         Expiry::Unreadable => {
             report(integ, account, None, Some(TokenRenewalReason::NotSupported)).await;
@@ -438,7 +439,8 @@ async fn retire(integ: &Integ, account: &Account, connection: Uuid) {
                 "an old token could not be deleted in Jira"
             );
             let s = integ.jira.session(&current, Some(&account.meter));
-            let expires = expiry(&s, ledger.known_id(connection, version))
+            let known = ledger.known_id(connection, version);
+            let expires = expiry(&s, known, integ.settings.now())
                 .await
                 .ok()
                 .and_then(|e| e.timestamp());
@@ -623,7 +625,7 @@ pub async fn current(integ: &Integ, account: &Account) -> R<Expiry> {
     let token = account.token();
     let s = integ.jira.session(&token, Some(&account.meter));
     let known = connection.and_then(|c| integ.settings.host.ledger.known_id(c, version));
-    let e = expiry(&s, known).await?;
+    let e = expiry(&s, known, integ.settings.now()).await?;
     if let (Some(c), Expiry::At { id, .. } | Expiry::Never { id }) = (connection, &e) {
         integ.settings.host.ledger.learn(c, version, *id);
     }
