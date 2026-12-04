@@ -771,7 +771,23 @@ through the proxy environment it inherits, exactly like `curl`.
     JSON for a body field; `--body @file` or `--body -` sends a whole body (then `name=value`
     covers only parameters). Missing required parameters, unknown names and values outside
     `enum` are refused before anything is sent (exit 2). This is help, not enforcement: the
-    gateway decides.
+    gateway decides. A value that starts with `@` is never sent as written (FIX-330, D-553;
+    both targets):
+
+    | Argument | Meaning |
+    |---|---|
+    | `name=@path` | the file's text (UTF-8) is the value, with one final newline (`\n` or `\r\n`) dropped, then coerced to the declared type like a typed value (a `json` field refuses it: use `:=`) |
+    | `name:=@path` | the file's content parsed as JSON is the value |
+    | `name=\@text` | the text `@text` (only a **leading** `\@` is special) |
+    | `name:=<json>` | the JSON as given, so `name:='"@alice"'` also sends `@alice` |
+
+    `path` is taken as written, relative to the current directory (no `~`, no glob); the read
+    rules are those of `--body @file`. A missing or unreadable file, an empty path, a file that
+    is not UTF-8 or not JSON where JSON is asked, and a file over the size cap are errors (exit
+    2, nothing sent), never a fallback to the text; the message names the argument and path and,
+    for an unreadable file or empty path, how to send a literal `@`. The cap is that of `--body`
+    for the target (16 MiB for apps, 1 MiB for `aurora`, whose socket also limits the whole
+    request to 1 MiB): per file, and for all `name=value` values together.
   - **Pagination**: with `--all`, follows the operation's `pagination` (`link_header`: the
     `rel="next"` URL only when it has the same origin as the first request; `page_param`:
     increments until an empty `items`; `cursor`: reads `next` until absent) up to `--max-pages`
@@ -821,7 +837,8 @@ through the proxy environment it inherits, exactly like `curl`.
 - `list`, `search` and `describe` use the socket's `list`, which returns **every** available tool
   with its `family` and `exposure` (core tools included, so search finds them too).
 - `call aurora <tool>` coerces `name=value` by the schema's top-level property types (as for
-  app operations), or takes the whole argument object from `--body`; the schema is checked
+  app operations; the `@` forms of *Arguments* apply), or takes the whole argument object from
+  `--body @file` or `--body -` (a path without `@` is refused); the schema is checked
   before sending (exit 2), the registry validates again. The result text is printed when it fits
   `AGENT_CLI_PREVIEW_MAX`; otherwise it is saved to
   `/tmp/aurora-agent/aurora-<tool>-<UTC timestamp>.json` and a preview is printed; `--raw`

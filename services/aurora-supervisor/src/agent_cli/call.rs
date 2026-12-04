@@ -167,9 +167,12 @@ fn pick_account<'a>(
     }
 }
 
+/// Largest request body: a `--body` file, or the files and values of the arguments.
+const BODY_MAX: usize = 16 * 1024 * 1024;
+
 fn read_body(spec: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    const LIMIT: u64 = 16 * 1024 * 1024;
+    const LIMIT: u64 = BODY_MAX as u64;
     let mut buf = Vec::new();
     let n = if spec == "-" {
         std::io::stdin().take(LIMIT + 1).read_to_end(&mut buf)
@@ -511,7 +514,7 @@ async fn call_doc(
     if opts.max_pages.is_some() && !opts.all {
         return Err(usage("--max-pages needs --all".into()));
     }
-    let parsed = request::parse_args(args).map_err(usage)?;
+    let parsed = request::parse_args(args, BODY_MAX).map_err(usage)?;
     let op: Option<&Operation> = match name {
         Some(n) => Some(doc.operation(n).ok_or_else(|| {
             usage(format!(

@@ -1290,6 +1290,220 @@ async fn the_aurora_target_lists_describes_searches_and_calls_over_the_tools_soc
     assert_eq!(o.code, 4, "{}", o.err);
 }
 
+// ---- FIX-330 (D-553): `name=@file` and `name:=@file` arguments ----
+
+/// A conversation turn whose catalogue has one tool with a field of each kind.
+async fn file_args_rig() -> (TempDir, Arc<ToolHub>, Out, PathBuf) {
+    let d = TempDir::new();
+    let tools = json!([{
+        "name": "memory_save", "description": "Save a note.",
+        "input_schema": {"type": "object", "properties": {
+            "content": {"type": "string"}, "note": {"type": "string"},
+            "count": {"type": "integer"}, "field": {"type": "object"}}}
+    }]);
+    fs::create_dir_all(d.path().join(".aurora")).unwrap();
+    fs::write(d.path().join(".aurora/tools.json"), tools.to_string()).unwrap();
+    let (hub, rx) = hub(d.path(), ToolsConfig::default());
+    hub.set_turn(Uuid::parse_str(CONV).unwrap(), Some(Uuid::now_v7()));
+    let sock = d.path().join("agent.sock");
+    tokio::spawn(hub.clone().serve_owned(sock.clone()));
+    timeout(T, async {
+        while !sock.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await
+        }
+    })
+    .await
+    .unwrap();
+    (d, hub, rx, sock)
+}
+
+fn file_arg(d: &TempDir, name: &str, content: &[u8], head: &str) -> String {
+    let p = d.path().join(name);
+    fs::write(&p, content).unwrap();
+    format!("{head}=@{}", p.display())
+}
+
+/// Runs a platform call that is expected to be sent, answers it, and returns what was sent.
+async fn sent_args(
+    hub: &Arc<ToolHub>,
+    rx: &mut Out,
+    sock: &std::path::Path,
+    rest: &[&str],
+) -> Value {
+    let env = agent_env(sock, Some(CONV));
+    let verb = agent_call(rest);
+    let apps = sock.with_file_name("apps");
+    let run =
+        tokio::spawn(async move { aurora_supervisor::agent_cli::execute(&env, &apps, verb).await });
+    let SupervisorToRunner::ToolCall(call) =
+        next_matching(rx, |m| matches!(m, SupervisorToRunner::ToolCall(_))).await
+    else {
+        unreachable!()
+    };
+    hub.on_result(ToolResult::success(
+        call.call_id,
+        vec![ToolContent::Text(TextContent {
+            text: "saved".into(),
+        })],
+    ));
+    let o = timeout(T, run).await.unwrap().unwrap();
+    assert_eq!(o.code, 0, "{}", o.err);
+    call.args
+}
+
+/// Runs a platform call that must be refused locally (exit 2, nothing sent) and returns why.
+async fn refused(
+    rx: &mut Out,
+    sock: &std::path::Path,
+    verb: aurora_supervisor::agent_cli::Verb,
+) -> String {
+    let env = agent_env(sock, Some(CONV));
+    let apps = sock.with_file_name("apps");
+    let o = timeout(T, aurora_supervisor::agent_cli::execute(&env, &apps, verb))
+        .await
+        .expect("the call was sent instead of refused");
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(rx.try_recv().is_err(), "nothing reached the runner");
+    o.err
+}
+
+/// TP-2: `content=@file` saves the file's text, not the six characters of the argument.
+#[tokio::test]
+async fn a_file_argument_sends_the_files_text() {
+    let (d, hub, mut rx, sock) = file_args_rig().await;
+    let content = file_arg(&d, "file.md", b"# Notes\n\n- one\n", "content");
+    let args = sent_args(&hub, &mut rx, &sock, &["memory_save", &content]).await;
+    assert_eq!(args, json!({"content": "# Notes\n\n- one"}));
+}
+
+#[tokio::test]
+async fn a_missing_file_argument_is_an_error_and_nothing_is_sent() {
+    let (d, _hub, mut rx, sock) = file_args_rig().await;
+    let missing = d.path().join("missing.md").display().to_string();
+    for (head, name) in [("content", "content"), ("field:", "field")] {
+        let a = format!("{head}=@{missing}");
+        let e = refused(&mut rx, &sock, agent_call(&["memory_save", &a])).await;
+        assert_eq!(
+            e,
+            format!(
+                "argument {name}: cannot read file \"{missing}\": No such file or directory. \
+                 To send text that starts with @, write {name}=\\@… or {name}:='\"@…\"'"
+            )
+        );
+    }
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", "content=@"])).await;
+    assert_eq!(
+        e,
+        "argument content: no file path after @. To send text that starts with @, \
+         write content=\\@… or content:='\"@…\"'"
+    );
+}
+
+#[tokio::test]
+async fn a_leading_at_is_sent_as_text_only_when_escaped_or_quoted_json() {
+    let (_d, hub, mut rx, sock) = file_args_rig().await;
+    let args = sent_args(
+        &hub,
+        &mut rx,
+        &sock,
+        &[
+            "memory_save",
+            "content=\\@alice",
+            "note:=\"@alice\"",
+            "other=a@b \\@c",
+            "kept=\\\\@d",
+        ],
+    )
+    .await;
+    assert_eq!(
+        args,
+        json!({"content": "@alice", "note": "@alice", "other": "a@b \\@c", "kept": "\\\\@d"})
+    );
+}
+
+/// One trailing newline of a file is dropped for every type, like `$(cat file)`; the rest is kept.
+#[tokio::test]
+async fn one_trailing_newline_of_a_file_argument_is_dropped() {
+    let (d, hub, mut rx, sock) = file_args_rig().await;
+    let count = file_arg(&d, "n.txt", b"7\n", "count");
+    let content = file_arg(&d, "two.txt", b"  a\n\n", "content");
+    let note = file_arg(&d, "crlf.txt", b"b\r\n", "note");
+    let args = sent_args(
+        &hub,
+        &mut rx,
+        &sock,
+        &["memory_save", &count, &content, &note],
+    )
+    .await;
+    assert_eq!(args, json!({"count": 7, "content": "  a\n", "note": "b"}));
+    // A file's text is coerced like typed text.
+    let bad = file_arg(&d, "word.txt", b"seven\n", "count");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &bad])).await;
+    assert_eq!(e, "argument count: \"seven\" is not an integer");
+}
+
+#[tokio::test]
+async fn a_json_file_argument_sends_the_parsed_value() {
+    let (d, hub, mut rx, sock) = file_args_rig().await;
+    let ok = file_arg(&d, "obj.json", b"{\"a\":[1,\"@x\"]}\n", "field:");
+    let args = sent_args(&hub, &mut rx, &sock, &["memory_save", &ok]).await;
+    assert_eq!(args, json!({"field": {"a": [1, "@x"]}}));
+    let bad = file_arg(&d, "bad.json", b"{\"a\":", "field:");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &bad])).await;
+    assert!(
+        e.starts_with("argument field:=@") && e.contains("bad.json\": not valid JSON: "),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_argument_over_the_size_cap_or_not_utf8_is_refused() {
+    const CAP: usize = 1024 * 1024;
+    let (d, hub, mut rx, sock) = file_args_rig().await;
+    // A large file under the cap is sent whole (the socket's frame limit also counts the envelope).
+    let large = file_arg(&d, "large.txt", &vec![b'a'; CAP - 1024], "content");
+    let args = sent_args(&hub, &mut rx, &sock, &["memory_save", &large]).await;
+    assert_eq!(args["content"].as_str().map(str::len), Some(CAP - 1024));
+    let big = file_arg(&d, "big.txt", &vec![b'a'; CAP + 1], "content");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &big])).await;
+    assert!(
+        e.starts_with("argument content: file \"")
+            && e.ends_with("big.txt\" is over 1 MiB; nothing was sent"),
+        "{e}"
+    );
+    // Each file fits, the arguments together do not.
+    let a = file_arg(&d, "a.txt", &vec![b'a'; CAP / 2 + 1], "content");
+    let b = file_arg(&d, "b.txt", &vec![b'b'; CAP / 2], "note");
+    let e = refused(&mut rx, &sock, agent_call(&["memory_save", &a, &b])).await;
+    assert_eq!(
+        e,
+        "argument note: the arguments together are over 1 MiB; nothing was sent"
+    );
+    for head in ["content", "field:"] {
+        let bin = file_arg(&d, "bin.dat", &[0xff, 0xfe, 0x00], head);
+        let e = refused(&mut rx, &sock, agent_call(&["memory_save", &bin])).await;
+        assert!(
+            e.contains(
+                "bin.dat\" is not UTF-8 text; use --body @file, or an operation that takes binary"
+            ),
+            "{e}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_platform_body_path_without_at_is_refused() {
+    let (d, _hub, mut rx, sock) = file_args_rig().await;
+    let p = d.path().join("body.json");
+    fs::write(&p, "{\"content\":\"x\"}").unwrap();
+    let mut verb = agent_call(&["memory_save"]);
+    if let aurora_supervisor::agent_cli::Verb::Call { body, .. } = &mut verb {
+        *body = Some(p.display().to_string());
+    }
+    let e = refused(&mut rx, &sock, verb).await;
+    assert_eq!(e, "--body takes @file or - (stdin)");
+}
+
 /// SEC-121 for the CLI: the command is bound like the MCP bridge. A process that is not below the
 /// conversation's harness is refused `session_not_caller` (exit 2), whichever verb it uses, and no
 /// frame reaches the runner.

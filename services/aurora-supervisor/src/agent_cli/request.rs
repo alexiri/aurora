@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use super::api::{Body, Operation, Param};
-use super::text::pct;
+use super::text::{oneline, pct};
 
 /// One `name=value` or `name:=<json>` argument.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,30 +22,148 @@ impl Arg {
     }
 }
 
-pub fn parse_args(items: &[String]) -> Result<Vec<Arg>, String> {
-    items
-        .iter()
-        .map(|s| {
-            let Some(eq) = s.find('=') else {
-                return Err(format!(
-                    "argument {s:?}: expected name=value or name:=<json>"
-                ));
-            };
-            let (head, value) = (&s[..eq], &s[eq + 1..]);
-            if let Some(name) = head.strip_suffix(':') {
-                if name.is_empty() {
-                    return Err(format!("argument {s:?}: empty name"));
-                }
-                let v: Value = serde_json::from_str(value)
-                    .map_err(|e| format!("argument {name}:=…: not valid JSON: {e}"))?;
-                Ok(Arg::Raw(name.to_owned(), v))
-            } else if head.is_empty() {
-                Err(format!("argument {s:?}: empty name"))
+/// What the help and `describe` say about the `@` forms.
+pub const FILE_ARGS_HELP: &str = "name=@file sends a file's text as the value and name:=@file.json \
+     its JSON; write name=\\@… for text that starts with @";
+
+/// Splits the arguments and reads the files they name (FIX-330): `name=@path` is the file's text,
+/// `name:=@path` its JSON, `name=\@…` the text `@…`. A value that starts with `@` is never sent as
+/// written. Each file, and all the values together, are at most `cap` bytes.
+pub fn parse_args(items: &[String], cap: usize) -> Result<Vec<Arg>, String> {
+    parse_args_with(items, cap, read_file)
+}
+
+/// The same rules as `--body @file`: whatever the process may open, read up to `limit` bytes.
+fn read_file(path: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit)
+        .read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+/// A size cap as the messages say it.
+fn size(bytes: usize) -> String {
+    const MIB: usize = 1024 * 1024;
+    if bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// `s` quoted for a message, cut when long (a value or path may be a whole file).
+pub(super) fn quoted(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return format!("{s:?}");
+    }
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('…');
+    format!("{t:?}")
+}
+
+/// The UTF-8 content of the file `name` names, at most `cap` bytes.
+fn file_text(
+    name: &str,
+    path: &str,
+    cap: usize,
+    read: &impl Fn(&str, u64) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    let literal = format!("To send text that starts with @, write {name}=\\@… or {name}:='\"@…\"'");
+    if path.is_empty() {
+        return Err(format!("argument {name}: no file path after @. {literal}"));
+    }
+    let shown = quoted(path, 300);
+    let bytes = read(path, cap as u64 + 1).map_err(|e| {
+        let why = e.to_string();
+        let why = why.split(" (os error").next().unwrap_or_default();
+        format!("argument {name}: cannot read file {shown}: {why}. {literal}")
+    })?;
+    if bytes.len() > cap {
+        return Err(format!(
+            "argument {name}: file {shown} is over {}; nothing was sent",
+            size(cap)
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        format!(
+            "argument {name}: file {shown} is not UTF-8 text; use --body @file, or an \
+             operation that takes binary"
+        )
+    })
+}
+
+/// One trailing newline off, like `$(cat file)` takes the last line's end (but only one).
+fn without_final_newline(mut s: String) -> String {
+    if s.ends_with('\n') {
+        s.pop();
+        if s.ends_with('\r') {
+            s.pop();
+        }
+    }
+    s
+}
+
+fn parse_args_with(
+    items: &[String],
+    cap: usize,
+    read: impl Fn(&str, u64) -> std::io::Result<Vec<u8>>,
+) -> Result<Vec<Arg>, String> {
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(items.len());
+    for s in items {
+        let Some(eq) = s.find('=') else {
+            return Err(format!(
+                "argument {s:?}: expected name=value or name:=<json>"
+            ));
+        };
+        let (head, value) = (&s[..eq], &s[eq + 1..]);
+        let (name, json) = match head.strip_suffix(':') {
+            Some(name) => (name, true),
+            None => (head, false),
+        };
+        if name.is_empty() {
+            return Err(format!("argument {s:?}: empty name"));
+        }
+        let (arg, len) = if let Some(path) = value.strip_prefix('@') {
+            let text = file_text(name, path, cap, &read)?;
+            let len = text.len();
+            let arg = if json {
+                let v = serde_json::from_str(&text).map_err(|e| {
+                    format!(
+                        "argument {name}:=@…: file {}: not valid JSON: {e}",
+                        quoted(path, 300)
+                    )
+                })?;
+                Arg::Raw(name.to_owned(), v)
             } else {
-                Ok(Arg::Plain(head.to_owned(), value.to_owned()))
-            }
-        })
-        .collect()
+                Arg::Plain(name.to_owned(), without_final_newline(text))
+            };
+            (arg, len)
+        } else if json {
+            let v = serde_json::from_str(value)
+                .map_err(|e| format!("argument {name}:=…: not valid JSON: {e}"))?;
+            (Arg::Raw(name.to_owned(), v), value.len())
+        } else {
+            // Only a leading `\@` is special.
+            let text = if value.starts_with("\\@") {
+                &value[1..]
+            } else {
+                value
+            };
+            (Arg::Plain(name.to_owned(), text.to_owned()), text.len())
+        };
+        total = total.saturating_add(len);
+        if total > cap {
+            return Err(format!(
+                "argument {name}: the arguments together are over {}; nothing was sent",
+                size(cap)
+            ));
+        }
+        out.push(arg);
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +214,7 @@ fn coerce_one(name: &str, ty: &str, raw: &str) -> Result<Value, String> {
         "integer" => raw
             .parse::<i64>()
             .map(Value::from)
-            .map_err(|_| format!("{name}: {raw:?} is not an integer")),
+            .map_err(|_| format!("{name}: {} is not an integer", quoted(raw, 120))),
         "number" => raw
             .parse::<f64>()
             .ok()
@@ -108,11 +226,11 @@ fn coerce_one(name: &str, ty: &str, raw: &str) -> Result<Value, String> {
                     raw.parse::<i64>().ok().map(Value::from)
                 }
             })
-            .ok_or_else(|| format!("{name}: {raw:?} is not a number")),
+            .ok_or_else(|| format!("{name}: {} is not a number", quoted(raw, 120))),
         "boolean" => match raw {
             "true" => Ok(Value::Bool(true)),
             "false" => Ok(Value::Bool(false)),
-            _ => Err(format!("{name}: {raw:?} is not true or false")),
+            _ => Err(format!("{name}: {} is not true or false", quoted(raw, 120))),
         },
         _ => Ok(Value::String(raw.to_owned())),
     }
@@ -187,7 +305,7 @@ fn value_for(p: &Param, args: &[Arg], allow_raw: bool) -> Result<Option<Value>, 
                 return Err(format!(
                     "{}: {} is not one of {}",
                     p.name,
-                    scalar_string(item),
+                    oneline(&scalar_string(item), 120),
                     list.join(", ")
                 ));
             }
@@ -464,8 +582,14 @@ mod tests {
         serde_json::from_str(json).unwrap()
     }
 
+    const CAP: usize = 1024;
+
+    fn owned(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     fn args(v: &[&str]) -> Vec<Arg> {
-        parse_args(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap()
+        parse_args(&owned(v), CAP).unwrap()
     }
 
     const GET: &str = r#"{"id":"get_user","method":"GET","path":"/users/{id}/repos","summary":"s",
@@ -583,6 +707,65 @@ mod tests {
         assert!(build_operation(&o, &args(&["size=3"]), None).is_err());
     }
 
+    /// A file in the temp directory, removed when dropped.
+    struct TempFile(std::path::PathBuf);
+
+    impl TempFile {
+        fn new(tag: &str, content: &[u8]) -> Self {
+            let p = std::env::temp_dir()
+                .join(format!("aurora-agent-args-{}-{tag}", std::process::id()));
+            std::fs::write(&p, content).unwrap();
+            Self(p)
+        }
+
+        fn arg(&self, head: &str) -> String {
+            format!("{head}=@{}", self.0.display())
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    const NOTE: &str = r#"{"id":"mk","method":"POST","path":"/notes","summary":"s",
+      "body":{"content_type":"application/json","fields":[
+        {"name":"body","type":"string","required":true},
+        {"name":"labels","type":"array"},
+        {"name":"size","type":"integer"},
+        {"name":"meta","type":"json"}]}}"#;
+
+    #[test]
+    fn a_file_argument_builds_the_body_with_the_files_text() {
+        let comment = TempFile::new("comment.md", b"# Title\n\nSee @alice.\n");
+        let label = TempFile::new("label.txt", b"bug\n");
+        let size = TempFile::new("size.txt", b"7\n");
+        let meta = TempFile::new("meta.json", b"{\"a\":[1]}\n");
+        let b = build_operation(
+            &op(NOTE),
+            &args(&[
+                &comment.arg("body"),
+                &label.arg("labels"),
+                "labels=\\@team",
+                &size.arg("size"),
+                &meta.arg("meta:"),
+            ]),
+            None,
+        )
+        .unwrap();
+        let v: Value = serde_json::from_slice(&b.body.unwrap().bytes).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"body":"# Title\n\nSee @alice.","labels":["bug","@team"],
+              "size":7,"meta":{"a":[1]}})
+        );
+        // A `json` field still takes only `:=`.
+        let e =
+            build_operation(&op(NOTE), &args(&["body=b", &meta.arg("meta")]), None).unwrap_err();
+        assert!(e.contains("this field is JSON; pass it as meta:="), "{e}");
+    }
+
     #[test]
     fn a_form_body_is_encoded_and_multipart_is_refused() {
         let f = op(r#"{"id":"f","method":"POST","path":"/f","summary":"s",
@@ -630,14 +813,69 @@ mod tests {
     #[test]
     fn argument_syntax() {
         assert_eq!(
-            parse_args(&["a=b=c".into(), "k:={\"x\":1}".into()]).unwrap(),
+            args(&["a=b=c", "k:={\"x\":1}"]),
             vec![
                 Arg::Plain("a".into(), "b=c".into()),
                 Arg::Raw("k".into(), serde_json::json!({"x":1}))
             ]
         );
-        assert!(parse_args(&["novalue".into()]).is_err());
-        assert!(parse_args(&["=x".into()]).is_err());
-        assert!(parse_args(&["k:={".into()]).is_err());
+        for bad in ["novalue", "=x", ":=1", "k:={", "k:=@"] {
+            assert!(parse_args(&owned(&[bad]), CAP).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_a_leading_at_names_a_file_and_the_path_is_taken_as_written() {
+        let read = |p: &str, limit: u64| {
+            assert_eq!(
+                limit,
+                CAP as u64 + 1,
+                "never more than one byte over the cap"
+            );
+            Ok(format!("<{p}>").into_bytes())
+        };
+        assert_eq!(
+            parse_args_with(
+                &owned(&["a=@~/*.md", "b=@@x", "c= @x", "d=x@y", "e=\\@x", "f=@-"]),
+                CAP,
+                read
+            )
+            .unwrap(),
+            [
+                ("a", "<~/*.md>"),
+                ("b", "<@x>"),
+                ("c", " @x"),
+                ("d", "x@y"),
+                ("e", "@x"),
+                ("f", "<->"),
+            ]
+            .map(|(n, v)| Arg::Plain(n.into(), v.into()))
+        );
+    }
+
+    #[test]
+    fn the_cap_covers_each_file_and_all_the_values_together() {
+        let read = |p: &str, limit: u64| {
+            let n: u64 = p.parse().unwrap();
+            Ok(vec![b'a'; usize::try_from(n.min(limit)).unwrap()])
+        };
+        let parse = |v: &[&str]| parse_args_with(&owned(v), CAP, read);
+        assert!(parse(&["a=@1024"]).is_ok());
+        let e = parse(&["a=@1025"]).unwrap_err();
+        assert_eq!(
+            e,
+            "argument a: file \"1025\" is over 1024 bytes; nothing was sent"
+        );
+        assert!(parse(&["a=@1020", "b=1234"]).is_ok());
+        for second in ["b=12345", "b=@5", "b:=12345"] {
+            let e = parse(&["a=@1020", second]).unwrap_err();
+            assert!(e.contains("arguments together are over"), "{second}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_message() {
+        let e = parse_args(&[format!("a=@{}", "x".repeat(5000))], CAP).unwrap_err();
+        assert!(e.chars().count() < 600, "{}", e.len());
     }
 }
