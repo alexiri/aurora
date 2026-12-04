@@ -51,7 +51,7 @@ use crate::harness::{
 use launcher::{ChildIo, Launcher, ProcessLauncher};
 use stream::{PendingSteers, StreamMapper};
 
-pub const PINNED_VERSION: &str = "1.5.2";
+pub const PINNED_VERSION: &str = "1.8.0";
 /// (C-1140) Where Pi reads skills, relative to the home folder.
 pub const SKILLS_DIR: &str = ".agents/skills";
 /// The harness id (`KNOWN_HARNESSES`).

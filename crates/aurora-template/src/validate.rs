@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Duration, TimeZone, Utc};
-use croner::parser::CronParser;
 use serde::Deserialize;
 
 use aurora_core::limits::{
@@ -1171,7 +1170,7 @@ fn parse_automations(
     out
 }
 
-/// The cron rules of `10 §Schedules`: 5 fields, `croner` with sloppy ranges, at least 5 minutes
+/// The cron rules of `10 §Schedules`: 5 fields, [`crate::cron::parse`], at least 5 minutes
 /// between fires. The scan starts at a fixed instant, so validation is pure.
 fn cron_problem(expr: &str) -> Option<String> {
     if expr.split_whitespace().count() != 5 {
@@ -1180,11 +1179,7 @@ fn cron_problem(expr: &str) -> Option<String> {
                 .into(),
         );
     }
-    let cron = CronParser::builder()
-        .sloppy_ranges(true)
-        .build()
-        .parse(expr)
-        .ok()?;
+    let cron = crate::cron::parse(expr).ok()?;
     let start = Utc.with_ymd_and_hms(2026, 1, 5, 0, 0, 0).single()?;
     let Ok(first) = cron.find_next_occurrence(&start, false) else {
         return Some("the cron never fires".into());

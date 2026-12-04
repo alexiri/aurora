@@ -228,7 +228,7 @@ RUN case ",${SANDBOX_HARNESSES}," in *,codex,*) \
 # services/aurora-supervisor/src/adapters/pi/mod.rs. The whole npm tree is pinned by
 # images/sandbox/harness/pi/package-lock.json (`npm ci --ignore-scripts`, integrity-checked); Pi needs
 # Node.js 22.19 or newer, which the base stage's AlmaLinux 10 `nodejs` provides (the build checks it).
-ARG PI_VERSION=1.5.2
+ARG PI_VERSION=1.8.0
 COPY images/sandbox/harness/pi/package.json images/sandbox/harness/pi/package-lock.json /tmp/pi-pin/
 RUN case ",${SANDBOX_HARNESSES}," in *,pi,*) \
       node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a==22&&b>=19)?0:1)' \
