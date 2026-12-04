@@ -522,8 +522,11 @@ async fn a_mention_on_a_line_tells_the_agent_where_and_a_second_tag_tells_its_ow
     let turn = newest_row(&w, "turn").await;
     let block = block_of(&w, a, &turn).await;
     // The space is named from the event: there is no binding.
+    // What is posted comes before where the message was written.
     assert!(
-        block.contains("grp/proj (a group: other people read your answers)."),
+        block.contains(&format!(
+            "grp/proj (a group: other people read your answers).\n{POSTED_TURN} {FULL_LINKS}\nWhere the message was written."
+        )),
         "{block}"
     );
     for want in [

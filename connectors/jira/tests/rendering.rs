@@ -192,6 +192,23 @@ fn only_the_names_outside_code_are_looked_up() {
     );
 }
 
+/// (FIX-335) A link whose text is a GitLab short reference stays a link: the `!` is escaped in
+/// the label (so it is no image) and the address is the target.
+#[test]
+fn a_link_labelled_with_a_short_reference_stays_a_link() {
+    const URL: &str = "https://gitlab.example.org/grp/proj/-/merge_requests/91";
+    for (label, written) in [
+        ("!91", r"\!91"),
+        ("grp/proj!91", r"grp/proj\!91"),
+        ("#12", "#12"),
+    ] {
+        let source = format!("See [{label}]({URL}).");
+        let got = text(&source);
+        assert_eq!(got, format!("See [{written}|{URL}]."), "{source}");
+        assert!(safe(&got), "{got}");
+    }
+}
+
 #[test]
 fn links_follow_the_rules() {
     for (source, want) in [

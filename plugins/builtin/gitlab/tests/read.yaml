@@ -274,6 +274,31 @@
 - name: "negative git_fetch: another GitLab host is not claimed"
   request: { method: GET, url: "https://registry.gitlab.com/v2/" }
   expect: { unmatched: true }
+# (FIX-336) The requests the typed list operations build.
+- name: "list_branches: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/branches?search=fix&per_page=50&page=2" }
+  expect: { tool: list_branches }
+- name: "list_commits: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/commits?ref_name=main&path=src%2Fmain.rs&per_page=20" }
+  expect: { tool: list_commits }
+- name: "list_issue_notes: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/issues/7/notes?sort=asc&order_by=created_at" }
+  expect: { tool: list_issue_notes }
+- name: "list_merge_request_notes: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/notes?sort=asc&page=2" }
+  expect: { tool: list_merge_request_notes }
+- name: "list_groups: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/groups?search=infra&per_page=100" }
+  expect: { tool: list_groups }
+- name: "search_projects: with the typed operation's query"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/search?scope=blobs&search=timeout&ref=main" }
+  expect: { tool: search_projects }
 - name: "negative get_project: the old API version is not the API host"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v3/projects/42" }

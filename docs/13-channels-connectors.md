@@ -1003,8 +1003,8 @@ blocks every waiting member.
   (people can tag the account without writing to it) the fragment has one line per presence, built from the integration's host and the
   presence handle and the reasons it sends, with no internal ids (D-483): "`@nightmanager` on
   gitlab.example.org: people mention you, assign you issues and ask you to review
-  merge requests. Your answer to such a message is posted there as a comment for you.
-  Don't also post it yourself." (Jira: "… people mention you in comments and assign
+  merge requests. Everything you write while answering such a message is posted there as
+  a comment for you, word for word. Don't also post it yourself." (Jira: "… people mention you in comments and assign
   you issues …"). The turn context of such a turn says where it was made (FIX-322,
   `10 §Turn context`); for an `item.addressed` from a connector that sends no
   `location` it names the item instead: "This message came

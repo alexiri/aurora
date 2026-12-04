@@ -177,6 +177,23 @@ fn line<'a>(b: &'a str, prefix: &str) -> Option<&'a str> {
     b.lines().find(|l| l.starts_with(prefix))
 }
 
+fn line_after<'a>(b: &'a str, prefix: &str) -> Option<&'a str> {
+    b.lines().skip_while(|l| !l.starts_with(prefix)).nth(1)
+}
+
+const FULL_LINKS: &str = "Short references such as !91, #12 or a commit hash are links only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.";
+
+/// The line under *Arrived through* of a `thread` turn.
+const POSTED_TURN: &str = "Everything you write in this turn is posted there as your reply, word for word. Write only the reply: no notes about your work, no preamble, no closing summary. Short references such as !91, #12 or a commit hash are links only inside the system they belong to: write anything elsewhere (a merge request, a pipeline, an issue in another tracker) as a full URL or a [text](URL) link.";
+
+/// The sentences of a turn that no message there started: `what` is `turn` or `run`, `space`
+/// where on Mattermost it is posted.
+fn posted_run(what: &str, space: &str) -> String {
+    format!(
+        "Everything you write in this {what} is posted to Mattermost {space}, word for word. Write only the reply: no notes about your work, no preamble, no closing summary. {FULL_LINKS}"
+    )
+}
+
 fn code(v: &Value) -> &str {
     assert_eq!(v["ok"], false, "{v}");
     v["error"]["code"].as_str().unwrap()
@@ -249,6 +266,7 @@ async fn thread_direct_adds_the_cached_handle() {
         line(&b, "Arrived through:"),
         Some("Arrived through: Mattermost, direct message with Grace Hopper.")
     );
+    assert_eq!(line_after(&b, "Arrived through:"), Some(POSTED_TURN), "{b}");
     sqlx::query("UPDATE user_links SET handle = 'grace' WHERE user_id = $1")
         .bind(w.person)
         .execute(w.pool())
@@ -283,6 +301,7 @@ async fn thread_group_has_no_email() {
         line(&b, "Arrived through:"),
         Some("Arrived through: Mattermost, town-square (a group: other people read your answers).")
     );
+    assert_eq!(line_after(&b, "Arrived through:"), Some(POSTED_TURN), "{b}");
     // A web turn in that same group conversation does not carry it either.
     let t = w
         .turn(conv, json!({"kind": "web"}), Some(w.person), "Grace Hopper")
@@ -349,13 +368,145 @@ async fn schedule_with_and_without_a_thread_link() {
         ],
         "{b}"
     );
-    // The origin has a thread link: the answer is posted there.
+    // The origin has a thread link: everything the run writes is posted there.
     w.link(origin, "direct", "D1").await;
     let b = w.block(t).await.unwrap();
-    assert!(
-        b.contains("Your final answer is posted to Mattermost direct message."),
+    assert_eq!(
+        line(&b, "Arrived through:"),
+        Some(format!(
+            "Arrived through: schedule \"Say goodmorning\", created by Grace Hopper. Nobody reads this conversation: to reach them, use send_message with to \"me\". Everything you write in this run is posted to Mattermost direct message, word for word. Write only the reply: no notes about your work, no preamble, no closing summary. {FULL_LINKS}"
+        ))
+        .as_deref(),
         "{b}"
     );
+    assert!(!b.contains("Your final answer"), "{b}");
+}
+
+/// (FIX-335) A watch, webhook, peer or follow-up turn in a conversation with a thread is posted
+/// there by the mirror, and is told so.
+#[tokio::test]
+async fn a_doorless_turn_in_a_thread_conversation_is_told_that_it_is_posted() {
+    let w = W::new("ask").await;
+    let conv = w.conversation("direct", Some(w.person)).await;
+    w.link(conv, "direct", "D1").await;
+    for kind in ["watch", "webhook", "peer", "system"] {
+        let t = w.turn(conv, json!({"kind": kind}), None, "x").await;
+        let b = w.block(t).await.unwrap();
+        assert_eq!(
+            line_after(&b, "Arrived through:"),
+            Some(posted_run("turn", "direct message").as_str()),
+            "{kind}: {b}"
+        );
+    }
+    // A group thread is named as the space it is.
+    let group = w.conversation("group", None).await;
+    w.link(group, "group", "C1").await;
+    let t = w.turn(group, json!({"kind": "watch"}), None, "x").await;
+    let b = w.block(t).await.unwrap();
+    assert_eq!(
+        line_after(&b, "Arrived through:"),
+        Some(posted_run("turn", "a group conversation").as_str()),
+        "{b}"
+    );
+}
+
+/// (FIX-335) A one-time schedule that runs in its creator's own chat, when that chat is a
+/// platform thread, is posted there: it is told that, not only that the answer is shown.
+#[tokio::test]
+async fn a_one_time_schedule_in_the_persons_platform_chat_is_told_that_it_is_posted() {
+    let w = W::new("ask").await;
+    let conv = w.conversation("direct", Some(w.person)).await;
+    let sched = w.schedule("Call Ada", Some(w.person), Some(conv)).await;
+    sqlx::query("UPDATE schedules SET cron = NULL, run_at = $2, completed_at = $2 WHERE id = $1")
+        .bind(sched)
+        .bind(now())
+        .execute(w.pool())
+        .await
+        .unwrap();
+    let door = json!({"kind": "schedule", "ref": sched.to_string()});
+    let t = w.turn(conv, door, None, "Schedule").await;
+    // The chat is in the dashboard only: nothing is posted.
+    let b = w.block(t).await.unwrap();
+    assert!(
+        b.contains(
+            "Grace Hopper set this one-time schedule in this conversation and reads it; your answer is shown here."
+        ),
+        "{b}"
+    );
+    assert!(!b.contains("word for word"), "{b}");
+    w.link(conv, "direct", "D1").await;
+    let b = w.block(t).await.unwrap();
+    let want = format!(
+        "Grace Hopper set this one-time schedule in this conversation and reads it. {}",
+        posted_run("run", "direct message")
+    );
+    assert!(
+        line(&b, "Arrived through:").is_some_and(|l| l.ends_with(&want)),
+        "{b}"
+    );
+    assert!(!b.contains("shown here"), "{b}");
+}
+
+/// (FIX-335) What the mirror would not post is not announced: a thread whose integration is not
+/// active gets nothing, and a dashboard or API turn in a thread conversation is never mirrored.
+#[tokio::test]
+async fn what_the_mirror_does_not_post_is_not_announced() {
+    let w = W::new("ask").await;
+    let conv = w.conversation("direct", Some(w.person)).await;
+    let link = w.link(conv, "direct", "D1").await;
+    for kind in ["web", "api"] {
+        let t = w
+            .turn(conv, json!({"kind": kind}), Some(w.person), "Grace Hopper")
+            .await;
+        let b = w.block(t).await.unwrap();
+        assert!(!b.contains("word for word"), "{kind}: {b}");
+    }
+    sqlx::query("UPDATE channel_integrations SET status = 'disabled' WHERE id = $1")
+        .bind(w.integ)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    let sched = w.schedule("Daily", Some(w.person), None).await;
+    for door in [
+        json!({"kind": "thread", "thread_link_id": link, "ref": "m1"}),
+        json!({"kind": "watch"}),
+        json!({"kind": "schedule", "ref": sched.to_string()}),
+    ] {
+        let t = w.turn(conv, door.clone(), None, "x").await;
+        let b = w.block(t).await.unwrap();
+        assert!(!b.contains("word for word"), "{door}: {b}");
+        if door["kind"] == "schedule" {
+            assert!(
+                b.contains("Your final answer is shown only in the dashboard."),
+                "{b}"
+            );
+        }
+    }
+}
+
+/// (FIX-335) A turn that is not posted to a platform is told nothing about posting.
+#[tokio::test]
+async fn turns_that_are_not_posted_are_not_told_that_they_are() {
+    let w = W::new("ask").await;
+    let sched = w.schedule("Daily", Some(w.person), None).await;
+    for (kind, conv_kind, speaker) in [
+        ("web", "direct", Some(w.person)),
+        ("api", "api", Some(w.person)),
+        ("webhook", "webhook", None),
+        ("watch", "schedule", None),
+        ("peer", "schedule", None),
+        ("schedule", "schedule", None),
+    ] {
+        let direct = (conv_kind == "direct").then_some(w.person);
+        let conv = w.conversation(conv_kind, direct).await;
+        let door = json!({"kind": kind, "ref": sched.to_string()});
+        let t = w.turn(conv, door, speaker, "x").await;
+        let b = w.block(t).await.unwrap();
+        assert!(
+            !b.contains("word for word") && !b.contains("Short references"),
+            "{kind}: {b}"
+        );
+    }
 }
 
 /// A creator who lost `can_use` (removed, or suspended in the workspace) is nobody's person;

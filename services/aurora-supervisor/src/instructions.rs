@@ -1192,8 +1192,9 @@ For Python tools use `uvx` (one-off) or `uv tool install`; for Node.js, `npx` or
     #[test]
     fn a_tagged_presence_gets_its_sentence_and_the_settings_page() {
         const LINE: &str = "`@nightmanager` on code.example.org: people mention you and assign \
-                            you issues. Your answer to such a message is posted there as a \
-                            comment for you. Don't also post it yourself.";
+                            you issues. Everything you write while answering such a message is \
+                            posted there as a comment for you, word for word. Don't also post it \
+                            yourself.";
         const URL: &str = "https://aurora.test/o/a/w/b/agents/ada?tab=channels";
         let wire = serde_json::json!({
             "agent": {"name": "Ada", "handle": "ada", "workspace": "Acme"},
