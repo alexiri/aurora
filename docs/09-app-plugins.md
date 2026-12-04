@@ -883,8 +883,9 @@ approvals:
   upgrade needs an instance admin's approval, listing the path (`Widening::Lookup`, kind `lookup`).
   An older gateway rejects a snapshot that names `lookups` or `source: lookup` (unknown field), as for any
   mechanism it does not know; packages that use it declare `min_core`.
-- **A tool whose card has lookups is held live**: it is never parked and no grant lets it through, because
-  those store no card to compare at release (`06 §Approval holds`).
+- **Parking and grants** work as for any tool (P6-CARD-4, D-551, `06 §Card lookups`): a parked approval keeps
+  the card built when the request was received, and nothing is read or compared after parking. *At release*
+  above is about a request held live.
 - **Fixtures** (`12`, `scripts/plugins/check-builtin.sh`): a case may record the answer of each lookup
   (`lookups: { booking: { status: 200, body: '…' } }`, or `timeout: true`, `unreachable: true`) and expect
   the request each lookup makes and its outcome (`expect.lookups: { booking: { url, headers,
@@ -913,7 +914,7 @@ approvals:
         take:
           file: "/*/notes/*/path"                # its * are bound by the element found
           text: "/*/notes/*/items/*/text"
-        quoted: [text]                           # shown quoted, cut and hidden characters said
+        quoted: [text]                           # shown quoted or as a block, never cut
         large_answer: false                      # true: one answer read up to 2 MiB, not 64 KiB
     lookup_required: true
     fields:
@@ -932,13 +933,22 @@ approvals:
 - **Rows.** The fields of a `find` lookup stand together where the first is declared and repeat for each
   value looked for, labelled `<label> (<value>)`; a card with lookups has at most 28 rows, such a field
   counting four. Fixtures assert them by those labels.
-- **`quoted`** values stand between quotes with line breaks, tabs, quotes and backslashes escaped, each
-  space of a run written `·`, invisible characters written `\u{…}` with `HAS HIDDEN CHARACTERS.` in
-  front; a text that does not fit says first `CUT, read all of it in the app (<n> lines, <m>
-  characters).`. An empty one is `"" (empty)`. Other values keep the ordinary card rules. (P6-CARD-3
-  review) A card with a quoted value that is cut or has hidden characters puts a Warning row first
-  ("Some text below is cut short … Read it in full in the app before you approve."), so a chat card's
-  row limit cannot drop the notice.
+- **`quoted`** values are never cut (P6-CARD-4, D-551, C-1253). One line that fits a card value stands between
+  quotes with its final line break, tabs, quotes and backslashes escaped, each space of a run written `·`,
+  invisible characters written `\u{…}` with `HAS HIDDEN CHARACTERS.` in front; an empty one is `"" (empty)`.
+  Several lines, or more than a card value holds, is a **block**: the whole text with its line breaks and
+  indentation (one final line break dropped, Windows line endings made plain and noted), invisible characters
+  and a lone carriage return written `\u{…}`, and blank space that could push text out of sight written out
+  (`·`, `\t`): a gap inside a line wider than 8, indentation past 80, trailing blanks. A card's blocks share
+  200 lines and 16 KiB (`02`); a text that does not fit is not shown, reads `not verified: too large` and, with
+  `lookup_required`, refuses the request. A card with hidden characters anywhere puts a Warning row first.
+  Other looked-up values keep the ordinary card rules.
+- **`heading`** (P6-CARD-4; a field with `source: lookup`) is what stands above that field's block: one line of
+  at most 120 characters with `{take}` placeholders of the same lookup, e.g.
+  `{file}, lines {first_line} to {last_line}` (`lookup_heading_invalid`). A gateway that does not know it
+  ignores it.
+- **A proposed text in a request.** What a `suggestion` decoder gives is shown the same way: a block when it has
+  several lines or is long, `not verified: too large` when it does not fit.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
   refuses a snapshot with `hints`, `find`, `quoted` or `large_answer` (unknown field).

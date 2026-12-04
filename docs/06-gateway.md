@@ -1056,9 +1056,37 @@ verify, the request is refused `card_lookup_unverified` (`details.stage`: `hold`
 that now allows the request without asking does not need the card. A card without lookups behaves exactly
 as before.
 
-**Never parked, never granted.** A tool whose card has lookups is held live: parking and a consumed grant
-store no card, so nothing would be left to compare at release; the repeat of a parked request would pass
-unseen. (A package that adds lookups to a tool that earlier parked loses parking for it.)
+**Parking and grants (phase 6, P6-CARD-4, D-551, C-1252, SEC-192).** A tool whose card has lookups is
+parked and let through on a grant under the rules of every other tool (*Parking and grants* below).
+- **Looked up once, at receipt.** The card, looked-up values included, is built when the request is first
+  received and stored with the parked approval (`approvals.summary`); it is what the approver reads. A
+  `lookup_required` tool whose lookups do not verify then is refused and nothing is parked.
+- **Nothing is read after parking.** An identical repeat of a waiting request (or of one denied within the
+  cooldown) is answered before anything is looked up; the consumed grant reads nothing and compares no
+  card. What binds the repeat is what binds every park: the exact request (agent, conversation, method,
+  host:port, path, query, body digest, connection, requiring rule, tool) and policy evaluated again.
+  Request headers are not part of it, so what a card takes from a header (or a context hint, which is
+  never forwarded) is as of receipt.
+- **One check on the stored card.** The row keeps a digest of the entry's lookup declaration
+  (`approvals.card_lookups`: the lookups, the card fields that show them, `lookup_required`). Where the
+  tool says `lookup_required`, a grant is consumed only when the digest equals the current declaration's:
+  an approval given before a package update made a lookup required (or changed it) lets nothing through,
+  and the repeat is looked up and asked again.
+- **A live hold keeps the re-read** (*Release* above). Whether a request parks is decided when it is
+  received; a held request is never turned into a parked one, so the one rule or the other applies to it
+  from start to end.
+- **Allowed requests are unchanged** (D-547): one let through by a grant, or allowed without asking (the
+  Act level, Always allow), reads nothing and shows no card.
+
+#### A proposed text is shown whole (phase 6, P6-CARD-4, D-551, C-1253)
+
+A quoted looked-up value of several lines or longer than one card line, and the text a comment's
+`suggestion` fence proposes, is a **block**: the whole text, with its line breaks and indentation, as
+untrusted plain text (`09 §3.4 approvals`). All blocks of one card hold at most 200 lines and 16 KiB.
+What does not fit is **not shown at all** and its row reads `not verified: too large`, with a Warning row;
+a `lookup_required` tool is then refused (`card_lookup_unverified`, with a sentence telling the agent to
+post smaller suggestions or apply fewer at once; the read itself verified, so its request-log row
+carries no error). Nothing is ever cut.
 
 #### Context hints and lists (phase 6, P6-CARD-3, D-546, D-547, C-1247, SEC-189)
 
