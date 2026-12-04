@@ -2871,6 +2871,65 @@ async fn refused_person_gets_one_notice_per_window() {
     assert_eq!(notices, 1);
 }
 
+/// (P6-CARD-4, C-1254) The typed command approves only what a card in that space could show
+/// whole: not a long proposed text, not more rows than a card holds, and in a shared space no
+/// proposed text at all. Denying works everywhere.
+#[tokio::test]
+async fn approve_by_code_refuses_what_chat_cannot_show_whole() {
+    let w = world().await;
+    let a = w.agent("rex").await;
+    w.presence(w.integ, a, "dedicated", Some("BD1")).await;
+    w.link(w.integ, "UM", w.member).await;
+    w.post(w.integ, "e1", dm("UM", "q", "BD1")).await;
+    let cid: Uuid = sqlx::query_scalar("SELECT id FROM conversations")
+        .fetch_one(w.h.pool())
+        .await
+        .unwrap();
+    let block = |text: &str| {
+        json!({"title": "t", "source": "template", "fields": [
+            {"label": "Proposed text", "value": text, "block": {"lines": text.split('\n').count()}}
+        ]})
+    };
+    let many_rows = json!({"title": "t", "source": "template", "fields": (0..13)
+        .map(|i| json!({"label": format!("r{i}"), "value": "v"}))
+        .collect::<Vec<_>>()});
+    for (n, (summary, space, want)) in [
+        (block(&"line\n".repeat(60)), "dm", "not_whole"),
+        (block("if x {\n    y();\n}"), "dm", "not_whole"),
+        (many_rows, "dm", "not_whole"),
+        (block("one\ntwo"), "dm", "approved"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO approvals (id, org_id, workspace_id, agent_id, conversation_id, gateway_instance_id, method, host, path, summary, status, deadline) VALUES ($1,$2,$3,$4,$5,$6,'PUT','h.example','/p',$7,'pending', now() + interval '1 hour')")
+            .bind(id).bind(w.org).bind(w.ws).bind(a).bind(cid).bind(Uuid::now_v7()).bind(summary)
+            .execute(w.h.pool()).await.unwrap();
+        let event: &'static str = Box::leak(format!("ap{n}").into_boxed_str());
+        w.send(
+            w.integ,
+            event,
+            "command.invoked",
+            cmd("approve", &inbox::approval_code(id), "UM", space),
+        )
+        .await;
+        w.run().await;
+        assert_eq!(w.outcome(event).await["result"], want, "case {n}");
+        let st: String = sqlx::query_scalar("SELECT status FROM approvals WHERE id=$1")
+            .bind(id)
+            .fetch_one(w.h.pool())
+            .await
+            .unwrap();
+        let left = if want == "approved" {
+            "approved"
+        } else {
+            "pending"
+        };
+        assert_eq!(st, left, "case {n}");
+    }
+}
+
 /// FIX-112 (CHAN-6): `approve <code>` finds the newest of 201 pending approvals.
 #[tokio::test]
 async fn approve_by_code_finds_the_newest_of_many_pending_approvals() {

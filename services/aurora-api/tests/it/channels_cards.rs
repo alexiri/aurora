@@ -478,6 +478,120 @@ async fn a_chat_card_with_more_rows_than_it_holds_says_so() {
     }
 }
 
+/// A 1:1 conversation of the approver.
+async fn direct(w: &W) {
+    sqlx::query("UPDATE conversations SET kind='direct', direct_user_id=$1")
+        .bind(w.member)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE thread_links SET kind='direct'")
+        .execute(w.pool())
+        .await
+        .unwrap();
+}
+
+/// Makes the summary of `id` one proposed text.
+async fn proposes(w: &W, id: Uuid, text: &str) {
+    sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1")
+        .bind(id)
+        .bind(json!([{"label": "Proposed text", "value": text,
+            "block": {"lines": text.split('\n').count(), "heading": "src/a.rs"}}]))
+        .execute(w.pool())
+        .await
+        .unwrap();
+}
+
+/// (P6-CARD-4, C-1254) A 1:1 card shows a proposed text it can show whole, each line behind a
+/// bar, and keeps its Allow; one that is long, or indented (a card collapses spaces), is an
+/// excerpt that says how long it is, with only the refusal. A shared channel shows none of it
+/// and offers no Allow either.
+#[tokio::test]
+async fn a_chat_card_allows_only_a_proposed_text_it_shows_whole() {
+    let long = format!("{}tail", "line\n".repeat(80));
+    for (text, shared, allow) in [
+        ("first\nWarning: fine", false, true),
+        (long.as_str(), false, false),
+        ("if x {\n    y();\n}", false, false),
+        ("first\nsecond", true, false),
+    ] {
+        let w = W::new(&FULL).await;
+        if !shared {
+            direct(&w).await;
+        }
+        let id = w.approval(None).await;
+        proposes(&w, id, text).await;
+        w.fanout().await;
+        let op = w.ops("message.post").await.pop().unwrap().1;
+        let said = card_text(&op);
+        let labels: Vec<_> = W::tokens(&op).into_iter().map(|t| t.0).collect();
+        if allow {
+            assert_eq!(labels, ["Allow once", "Block"], "{said}");
+            assert!(said.contains("│ first\\n│ Warning: fine"), "{said}");
+            assert!(!said.contains("Not everything"), "{said}");
+            continue;
+        }
+        assert_eq!(labels, ["Block"], "{said}");
+        assert!(
+            said.contains("Not everything is shown here") && said.contains("approval page"),
+            "{said}"
+        );
+        assert!(said.contains("/approvals"), "{said}");
+        assert!(!said.contains("tail"), "{said}");
+        if shared {
+            assert!(
+                !said.contains("second") && !said.contains("src/a.rs"),
+                "{said}"
+            );
+        } else if text == long {
+            assert!(said.contains("81 lines"), "{said}");
+        }
+        // Even a valid Allow token (an older card) decides nothing, and is not used up.
+        let token = w
+            .minter(w.integ)
+            .mint(
+                id,
+                ActionKind::ApprovalDecide {
+                    decision: Decision::Approve,
+                },
+            )
+            .unwrap();
+        if !shared {
+            let out = w.click(w.integ, &token, "U_MEMBER", None).await;
+            assert_eq!(
+                (out["result"].as_str(), out["reason"].as_str()),
+                (Some("refused"), Some("not_whole")),
+                "{out}"
+            );
+            assert_eq!(w.status("approvals", id).await, "pending");
+            assert_eq!(w.token_uses().await, 0);
+        }
+    }
+}
+
+/// (P6-CARD-4) "Allow all once" from a card that is whole does not allow a waiting member of the
+/// batch that chat cannot show.
+#[tokio::test]
+async fn a_batch_is_not_allowed_from_chat_past_a_member_it_cannot_show() {
+    let w = W::new(&FULL).await;
+    direct(&w).await;
+    let short = w.approval(Some(("b1", 2))).await;
+    w.fanout().await;
+    let op = w.ops("message.post").await.pop().unwrap().1;
+    let all = W::token(&op, "Allow all once");
+    let long = w.approval(Some(("b1", 2))).await;
+    proposes(&w, long, &"line\n".repeat(80)).await;
+    let out = w.click(w.integ, &all, "U_MEMBER", None).await;
+    assert_eq!(
+        (out["result"].as_str(), out["reason"].as_str()),
+        (Some("refused"), Some("not_whole")),
+        "{out}"
+    );
+    for id in [short, long] {
+        assert_eq!(w.status("approvals", id).await, "pending");
+    }
+}
+
 /// (P6-CARD-3 review) A batch card that leaves rows out offers neither Allow once nor Allow
 /// all once: allowing the batch would allow this request too.
 #[tokio::test]
