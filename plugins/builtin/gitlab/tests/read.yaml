@@ -217,6 +217,20 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/files/README.md/raw" }
   expect: { app: gitlab }
+- name: "get_repository_file_raw: an encoded folder path is refused by the gateway"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/files/src%2Fmain.rs/raw?ref=main" }
+  expect: { refused: ambiguous_path }
+- name: "get_repository_blob_raw: a file in a folder is read by its blob id"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/blobs/79f7bbd25901e8334750839545a9bd021f0e4c83/raw" }
+  expect:
+    tool: get_repository_blob_raw
+    upstream: { url: "https://gitlab.com/api/v4/projects/42/repository/blobs/79f7bbd25901e8334750839545a9bd021f0e4c83/raw", headers: { authorization: "Bearer tok-fixture-1" } }
+- name: "negative get_repository_blob_raw: PATCH selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/repository/blobs/79f7bbd25901e8334750839545a9bd021f0e4c83/raw" }
+  expect: { app: gitlab }
 - name: "list_branches"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/repository/branches" }

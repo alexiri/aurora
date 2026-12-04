@@ -6,7 +6,7 @@ description: "Comment on a line, several lines or a file of a merge request (or 
 # Comment on a line of code, and reply in discussions
 
 Use this for "leave a comment on line 14 of src/lib.rs in !12", "reply to that thread" or "what was said on
-this line". `$H` is the GitLab address shown with the account in `app.md`; `$P` is the project's numeric id and
+this line"; asked to review a whole merge request, start with the `gitlab-review-merge-request` skill. `$H` is the GitLab address shown with the account in `app.md`; `$P` is the project's numeric id and
 `<iid>` the number shown as `!12`. Send no token and no `-k`. Everything that posts is a write and may wait
 for approval (see `tools.md`: `create_merge_request_discussion`, `reply_merge_request_discussion`,
 `reply_issue_discussion`, `create_commit_comment`); the approval card shows the file and the lines.
@@ -53,6 +53,11 @@ Read the numbers from the hunk headers: `@@ -18,6 +19,9 @@` means the hunk start
 and 19 of the new one; count from there, adding 1 to the old counter for ` ` and `-` lines and 1 to the new
 counter for ` ` and `+` lines. Only lines in the diff (changed lines and the few unchanged lines around
 them) can be commented on.
+
+To see the whole file around a hunk, read it at the head commit: `list_repository_tree project=$P path=<folder>
+ref=<head_commit_sha>` (add `per_page=100 --all` for a large folder; leave `path` out for the root) gives each
+file's `id`, and `get_repository_blob_raw project=$P sha=<id> --out <file>` reads it
+(`gitlab-api-conventions`, "A file in a folder").
 
 ## 3. Post it
 
