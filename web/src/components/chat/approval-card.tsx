@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 
 import { AlwaysAllowedNote, ApprovalQuestion } from "@/components/approvals/approval-question";
 import { ParkedChip, ParkedNote } from "@/components/approvals/parked";
+import { ReadWholeLink } from "@/components/approvals/read-whole";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/client";
@@ -149,9 +150,14 @@ export function ApprovalCard({ ev, state, wsId }: { ev: TranscriptEvent; state: 
           {parked ? <ParkedNote className="text-xs text-ink-2" /> : null}
           {canApprove ? (
             <div className="grid grid-cols-2 gap-2 sm:flex">
-              <Button data-approval-key="allow-once" className="min-h-11 sm:min-h-10" variant="approve" disabled={decide.isPending} onClick={() => decide.mutate({ id, decision: "approve" })}>
-                Allow once
-              </Button>
+              {ev.payload.read_whole === true ? (
+                // (P6-CARD-4) A proposed text is allowed only where it is shown.
+                <ReadWholeLink org={params?.org ?? ""} ws={params?.ws ?? ""} id={id} />
+              ) : (
+                <Button data-approval-key="allow-once" className="min-h-11 sm:min-h-10" variant="approve" disabled={decide.isPending} onClick={() => decide.mutate({ id, decision: "approve" })}>
+                  Allow once
+                </Button>
+              )}
               <Button data-approval-key="block" className="min-h-11 sm:min-h-10" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id, decision: "deny" })}>
                 Block
               </Button>

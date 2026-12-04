@@ -11,6 +11,7 @@ import { ParkedChip, ParkedNote } from "@/components/approvals/parked";
 import { Avatar } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { QuotedBlock } from "@/components/ui/quoted-block";
 import { countdown, type Approval, type Decision } from "@/lib/api/approvals";
 import { useOrgMemberOnly } from "@/lib/nav/org-member";
 import { wsRoutes, orgRoutes } from "@/lib/routes";
@@ -78,6 +79,8 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
     if (focused) ref.current?.scrollIntoView?.({ block: "center" });
   }, [focused]);
   const left = countdown(a.deadline, now);
+  // Several proposed texts in one card are each closed to a few lines.
+  const blocks = a.summary.fields.filter((f) => f.block).length;
   return (
     <div ref={ref} id={`approval-${a.id}`} tabIndex={focused ? -1 : undefined} aria-current={focused ? "true" : undefined} className="space-y-3 text-ink outline-none">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -91,12 +94,22 @@ export function ApprovalQuestion({ approval: a, now, onDecide, pending, message,
       </p>
       {a.summary.text ? <p className="whitespace-pre-wrap text-sm text-ink-2">{a.summary.text}</p> : null}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-        {a.summary.fields.map((f, i) => (
-          <div key={i} className="contents">
-            <dt className="text-muted">{f.label}</dt>
-            <dd className="break-words">{f.value}</dd>
-          </div>
-        ))}
+        {a.summary.fields.map((f, i) =>
+          f.block ? (
+            // (P6-CARD-4) A proposed text takes the card's whole width, in its own bounded box.
+            <div key={i} className="col-span-2 min-w-0 space-y-1">
+              <dt className="text-muted">{f.label}</dt>
+              <dd className="min-w-0">
+                <QuotedBlock label={f.label} heading={f.block.heading} text={f.value} lines={f.block.lines} note={f.block.note} compact={blocks > 1} />
+              </dd>
+            </div>
+          ) : (
+            <div key={i} className="contents">
+              <dt className="text-muted">{f.label}</dt>
+              <dd className="break-words">{f.value}</dd>
+            </div>
+          ),
+        )}
         {a.sentence.account ? (
           <div className="contents">
             <dt className="text-muted">Account</dt>

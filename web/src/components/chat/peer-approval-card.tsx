@@ -8,6 +8,8 @@ import { ApiError } from "@/lib/api/client";
 import type { TranscriptEvent } from "@/lib/api/conversations";
 import { useCanApprove, useDecide } from "@/lib/api/approvals";
 import { useAskApprovers, useCancelPeerTask } from "@/lib/api/peers";
+import { useOrg, useWorkspace } from "@/lib/api/queries";
+import { ReadWholeLink } from "@/components/approvals/read-whole";
 
 const s = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -77,6 +79,10 @@ export function PeerApprovalCard({ ev, events }: { ev: TranscriptEvent; events: 
   const [asked, setAsked] = useState(false);
   // (P6-XORG-2) Set only when the approval waits in another organization's task (P6-XORG-1).
   const organization = s(p.organization);
+  // (P6-CARD-4) The request proposes a text this card doesn't show: it is approved where it is read.
+  const readWhole = p.read_whole === true;
+  const target = useWorkspace(readWhole && canDecide ? targetWs || undefined : undefined).data;
+  const targetOrg = useOrg(target?.org_id).data;
 
   const outcome = peerApprovalOutcome(events, approvalId, peerTaskId, ev.seq ?? 0);
   // Settled: the card folds away; the conversation carries the outcome notice (or the close line).
@@ -102,14 +108,22 @@ export function PeerApprovalCard({ ev, events }: { ev: TranscriptEvent; events: 
       ) : null}
       {canDecide ? (
         <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Button
-            data-testid="peer-approve"
-            className="min-h-11 sm:min-h-10"
-            variant="approve"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate({ id: approvalId, decision: "approve" })}>
-            Approve
-          </Button>
+          {readWhole ? (
+            target && targetOrg ? (
+              <ReadWholeLink org={targetOrg.slug} ws={target.slug} id={approvalId} />
+            ) : (
+              <p className="col-span-2 text-ink-2">Read all of it on the approval page of its workspace to approve it.</p>
+            )
+          ) : (
+            <Button
+              data-testid="peer-approve"
+              className="min-h-11 sm:min-h-10"
+              variant="approve"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: approvalId, decision: "approve" })}>
+              Approve
+            </Button>
+          )}
           <Button
             data-testid="peer-deny"
             className="min-h-11 sm:min-h-10"

@@ -51,8 +51,10 @@ function NeedsRow({
   openConversationId,
   now,
   onShow,
+  base,
 }: {
   item: NeedsItem;
+  base: string;
   wsId: string;
   openConversationId: string | null;
   now: number;
@@ -82,9 +84,16 @@ function NeedsRow({
         </Button>
       ) : (
         <div className="flex gap-2">
-          <Button type="button" variant="approve" size="sm" disabled={decide.isPending} onClick={() => send("approve")}>
-            Allow once
-          </Button>
+          {item.readWhole ? (
+            // (P6-CARD-4) This row shows no text of the request, so a proposed one is not allowed from here.
+            <Button asChild variant="outline" size="sm">
+              <Link href={`${base}/approvals?focus=${encodeURIComponent(item.id)}`}>Read it all to decide</Link>
+            </Button>
+          ) : (
+            <Button type="button" variant="approve" size="sm" disabled={decide.isPending} onClick={() => send("approve")}>
+              Allow once
+            </Button>
+          )}
           <Button type="button" variant="outline" size="sm" disabled={decide.isPending} onClick={() => send("deny")}>
             Block
           </Button>
@@ -124,7 +133,7 @@ export function NeedsYouList({
     <div className="space-y-2">
       <ul className="space-y-2">
         {shown.map((n) => (
-          <NeedsRow key={n.key} item={n} wsId={wsId} openConversationId={openConversationId} now={now} onShow={onShow} />
+          <NeedsRow key={n.key} item={n} wsId={wsId} base={base} openConversationId={openConversationId} now={now} onShow={onShow} />
         ))}
       </ul>
       {more > 0 ? (

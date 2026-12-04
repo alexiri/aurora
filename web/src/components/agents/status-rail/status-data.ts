@@ -21,6 +21,8 @@ export interface NeedsItem {
   deadline: string;
   /** The mono request line: `METHOD host/path` for a gateway hold, the action key for an action approval. */
   requestLine: string;
+  /** (P6-CARD-4) The request proposes a text that has to be read before it is allowed. */
+  readWhole?: boolean;
 }
 
 /** Gateway holds and action approvals as one list, soonest expiry first. */
@@ -39,6 +41,7 @@ export function mergeNeeds(
       summary: a.summary.text || a.summary.title,
       deadline: a.deadline,
       requestLine: `${a.method} ${a.host}${a.path}`,
+      readWhole: a.summary.fields?.some((f) => !!f.block) ?? false,
     })),
     ...actions.map((a): NeedsItem => ({
       key: `a:${a.id}`,
