@@ -1639,7 +1639,9 @@ not pass by skipping (REVIEW-5 pattern 2).
   `AURORA_E2E_ALLOW_SKIPPED` (a regex, commented in the workflow). `scripts/guards/e2e-skip.sh` self-tests it.
 - Playwright: the **mocked** project runs on every push, in 8 shards (`web-mocked`, `--shard=i/8`, 3 workers on a
   4-vCPU runner; FIX-325: one job of ~2300 specs took 44-67 minutes, and every rerun of a spec that raced the
-  runner's load cost that again). The **production-build** project (`AURORA_E2E_PROD=1 pnpm e2e:prod`, port 4110,
+  runner's load cost that again). Before the first spec every page of `src/app` is requested once from the fresh
+  `next dev` (`web/e2e/support/warm-up.ts`, FIX-327): a route is compiled on its first visit, which otherwise happens
+  inside some spec's expectation. The **production-build** project (`AURORA_E2E_PROD=1 pnpm e2e:prod`, port 4110,
   the only place the real CSP applies) runs in `web-checks` with lint, typecheck, vitest and the build; the job
   named `web` only aggregates them (it is the name the publishing jobs and the builder watchdog wait for). Under CI
   a failed spec keeps its trace and screenshot (`playwright-failure-mocked-<shard>` artifact) and the shard's 20
