@@ -144,11 +144,11 @@ fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_wideni
 }
 
 #[test]
-fn indico_1_7_0_replaces_1_1_1_widening_only_its_card_lookups() {
+fn indico_1_7_1_replaces_1_1_1_widening_only_its_card_lookups() {
     // (P6-CARD-2) The booking and room cards read the booking or the room by id: a manifest
     // widening (held for an administrator unless the release itself ships the package, D-381),
     // and the only one. Nothing else of the package widens.
-    let w = check_upgrade("indico", "1.1.1", "1.7.0");
+    let w = check_upgrade("indico", "1.1.1", "1.7.1");
     assert_eq!(
         lookup_tools("indico", &w),
         [

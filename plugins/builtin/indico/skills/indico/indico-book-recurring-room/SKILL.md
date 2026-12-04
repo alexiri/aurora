@@ -73,8 +73,9 @@ echo '{"room_id":137,"start_dt":"2026-12-01T14:30:00","end_dt":"2027-03-30T15:30
 - A scope refusal: say `full:everything` is needed and stop.
 
 ## 6. Verify
-`aurora-agent call indico get_booking id=<booking id> --raw` (the id is in the create answer, else
-find it in `list_my_upcoming_bookings` by room id and start). Check:
+`aurora-agent call indico get_booking id=<booking id> --raw` (the id is `.booking.id` in the create
+answer; without it, find `.reservation.id` by `.reservation.room_id` and `.start_dt` as in step 5 of
+`indico-find-and-book-room`, which lists only the next five dates and then uses the calendar). Check:
 - `repetition` is `[2, <interval>, ["tue"]]` (2 means WEEK) and `start_dt`/`end_dt` are as requested;
 - `occurrences.bookings` has the booked dates (count them against the plan), `cancellations` and
   `rejections` are empty, `is_accepted` is true (`is_pending` for a pre-booking).
