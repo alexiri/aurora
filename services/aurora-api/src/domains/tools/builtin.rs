@@ -1,8 +1,13 @@
 //! M4 built-in tools: `list_agents`, `list_apps` (plus the Phase 0 families registered below).
+use super::agents::fail;
 use super::registry::{PlatformTool, ToolCallContext, ToolContext, ToolError};
-use aurora_db::repo::{agents, connections, grants};
+use crate::domains::peer_tasks::{cross_org, service::org_label};
+use aurora_db::DbError;
+use aurora_db::repo::{agent_links, agents, connections, freeze, grants};
 use aurora_protocol::tools::{JsonContent, ToolContent};
 use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
 
 pub fn tools() -> Vec<Box<dyn PlatformTool>> {
     let mut v: Vec<Box<dyn PlatformTool>> = vec![Box::new(ListAgents), Box::new(ListApps)];
@@ -44,7 +49,10 @@ impl PlatformTool for ListAgents {
         "agents"
     }
     fn description(&self, _: &ToolContext) -> String {
-        "List the agents in your workspace (id, handle, name).".into()
+        "List the agents you can message: those in your workspace, and agents of other \
+         organizations you are linked to (id, handle, name; frozen ones are paused and can't \
+         take tasks)."
+            .into()
     }
     fn input_schema(&self) -> Value {
         json!({"type": "object", "properties": {}, "additionalProperties": false})
@@ -58,17 +66,67 @@ impl PlatformTool for ListAgents {
         args: Value,
     ) -> Result<Vec<ToolContent>, ToolError> {
         no_args(&args)?;
-        let rows =
-            agents::list_for_workspace(&ctx.agent.pool, ctx.agent.workspace_id, None, 200).await?;
-        let list: Vec<Value> = rows
-            .into_iter()
-            .map(|a| {
-                json!({"id": a.id, "handle": a.handle, "name": a.name, "kind": a.kind,
-                       "is_self": a.id == ctx.agent.agent_id})
-            })
+        let mut conn = ctx.agent.pool.acquire().await.map_err(DbError::from)?;
+        let rows = agents::list_for_workspace(
+            &mut *conn,
+            ctx.agent.workspace_id,
+            None,
+            LIST_AGENTS_MAX as i64,
+        )
+        .await?;
+        let ids: Vec<Uuid> = rows.iter().map(|a| a.id).collect();
+        let frozen = freeze::frozen_among(&mut conn, &ids).await?;
+        let mut list: Vec<Value> = rows
+            .iter()
+            .map(|a| agent_entry(a, a.id == ctx.agent.agent_id, frozen.contains(&a.id)))
             .collect();
+        list.extend(linked_entries(&mut conn, ctx).await?);
         Ok(json_out(json!({ "agents": list })))
     }
+}
+
+/// The cap of each part of `list_agents`: the own workspace's agents and the linked ones.
+const LIST_AGENTS_MAX: usize = 200;
+
+fn agent_entry(a: &agents::AgentRow, is_self: bool, frozen: bool) -> Value {
+    json!({"id": a.id, "handle": a.handle, "name": a.name, "kind": a.kind,
+           "is_self": is_self, "frozen": frozen})
+}
+
+/// The agents of other organizations this agent is linked to, as far as the cross-organization
+/// check allows without knowing a person: a task still needs the requester's own access.
+async fn linked_entries(
+    conn: &mut PgConnection,
+    ctx: &ToolCallContext,
+) -> Result<Vec<Value>, ToolError> {
+    let me = agents::get(&mut *conn, ctx.agent.agent_id)
+        .await?
+        .ok_or_else(|| ToolError::Failed("Unknown agent.".into()))?;
+    let peers = agent_links::cross_org_peers(&mut *conn, me.id, me.org_id).await?;
+    let frozen = freeze::frozen_among(conn, &peers).await?;
+    let mut out = Vec::new();
+    for id in peers {
+        if out.len() == LIST_AGENTS_MAX {
+            break;
+        }
+        let Some(peer) = agents::get(&mut *conn, id).await? else {
+            continue;
+        };
+        let Some(link) = agent_links::get_pair(&mut *conn, me.id, id).await? else {
+            continue;
+        };
+        if cross_org::standing_stop(conn, &link, &me, &peer, false)
+            .await
+            .map_err(fail)?
+            .is_some()
+        {
+            continue;
+        }
+        let mut entry = agent_entry(&peer, false, frozen.contains(&id));
+        entry["organization"] = json!(org_label(conn, peer.org_id).await.map_err(fail)?);
+        out.push(entry);
+    }
+    Ok(out)
 }
 
 struct ListApps;

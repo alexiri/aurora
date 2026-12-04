@@ -418,71 +418,148 @@ pub async fn linkable<'e, E: PgExecutor<'e>>(
     .await?)
 }
 
-/// Agents of `org` that `key` (an id, `handle` or `@handle`) names. A handle matches the
-/// caller's own workspace first, then the whole org; the result has more than one entry only
-/// when the handle is ambiguous.
-pub async fn find_addressable(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    own_workspace: Uuid,
-    key: &str,
-) -> Result<Vec<Uuid>, DbError> {
-    let key = key.trim();
-    if let Ok(id) = Uuid::parse_str(key) {
-        return Ok(
-            sqlx::query_scalar("SELECT id FROM agents WHERE id = $1 AND org_id = $2")
-                .bind(id)
-                .bind(org_id)
-                .fetch_all(conn)
-                .await?,
-        );
-    }
-    let handle = key.strip_prefix('@').unwrap_or(key);
-    let own: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM agents WHERE org_id = $1 AND workspace_id = $2 AND handle = $3",
-    )
-    .bind(org_id)
-    .bind(own_workspace)
-    .bind(handle)
-    .fetch_all(&mut *conn)
-    .await?;
-    if !own.is_empty() {
-        return Ok(own);
-    }
-    Ok(
-        sqlx::query_scalar("SELECT id FROM agents WHERE org_id = $1 AND handle = $2 LIMIT 2")
-            .bind(org_id)
-            .bind(handle)
-            .fetch_all(conn)
-            .await?,
-    )
+/// An agent a key may name, and whether it is frozen (agent, workspace or organization).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Candidate {
+    pub id: Uuid,
+    pub frozen: bool,
 }
 
-/// (P6-XORG-1) Agents of **other organizations** that `sender` is linked to and that `key` (an
-/// id, `handle` or `@handle`) names. The only way a message resolves an agent outside the
-/// sender's organization: through a link that exists already (an agent never creates one). Where
-/// the pair may exchange tasks is decided by the caller (`peer_tasks::cross_org::check`).
-pub async fn find_linked_cross_org(
+/// What a key names for one sender, by where it was found. Each list holds at most two entries,
+/// live ones first, which is all [`Candidates::pick`] needs to tell "one" from "several".
+#[derive(Debug, Clone, Default)]
+pub struct Candidates {
+    /// The sender's own workspace.
+    pub own: Vec<Candidate>,
+    /// The rest of the sender's organization.
+    pub org: Vec<Candidate>,
+    /// Other organizations, through an existing link only.
+    pub linked: Vec<Candidate>,
+}
+
+/// The agent a key names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    Nobody,
+    One(Uuid),
+    /// More than one: the caller must be asked for an id.
+    Several,
+}
+
+impl Candidates {
+    /// Live agents first: a frozen candidate counts only when no list has a live one. Among the
+    /// live ones the own workspace wins over the rest of the organization, and a linked agent of
+    /// another organization beside any live agent of the own organization is never picked
+    /// silently. Among frozen ones only, the first list that has any decides.
+    pub fn pick(&self) -> Picked {
+        let live = |list: &[Candidate]| -> Vec<Uuid> {
+            list.iter().filter(|c| !c.frozen).map(|c| c.id).collect()
+        };
+        let (own, org, linked) = (live(&self.own), live(&self.org), live(&self.linked));
+        let local = if own.is_empty() { org } else { own };
+        let found: Vec<Uuid> = if !local.is_empty() && !linked.is_empty() {
+            return Picked::Several;
+        } else if !local.is_empty() {
+            local
+        } else if !linked.is_empty() {
+            linked
+        } else {
+            [&self.own, &self.org, &self.linked]
+                .into_iter()
+                .find(|l| !l.is_empty())
+                .map(|l| l.iter().map(|c| c.id).collect())
+                .unwrap_or_default()
+        };
+        match found.as_slice() {
+            [] => Picked::Nobody,
+            [one] => Picked::One(*one),
+            _ => Picked::Several,
+        }
+    }
+}
+
+/// Every agent `key` (an id, `handle` or `@handle`) may name for `sender`. A handle is looked up
+/// in the sender's own workspace, the rest of its organization, and (P6-XORG-1) the **other
+/// organizations' agents the sender is linked to already**: the only way a key resolves outside
+/// the organization (an agent never creates such a link). An id of the own organization resolves
+/// there, any other only through such a link. Where a pair may exchange tasks is decided by the
+/// caller (`peer_tasks::cross_org::check`).
+pub async fn find_candidates(
     conn: &mut PgConnection,
     sender: Uuid,
     sender_org: Uuid,
+    own_workspace: Uuid,
     key: &str,
-) -> Result<Vec<Uuid>, DbError> {
+) -> Result<Candidates, DbError> {
     let key = key.trim();
     let id = Uuid::parse_str(key).ok();
     let handle = key.strip_prefix('@').unwrap_or(key);
-    Ok(sqlx::query_scalar(
-        "SELECT p.id FROM agent_links l
-           JOIN agents p ON p.id = CASE WHEN l.agent_a_id = $1 THEN l.agent_b_id ELSE l.agent_a_id END
-          WHERE (l.agent_a_id = $1 OR l.agent_b_id = $1) AND p.org_id <> $2
-            AND (p.id = $3 OR p.handle = $4)
-          ORDER BY p.id LIMIT 2",
-    )
+    let frozen = super::freeze::frozen_agent_sql("a.id");
+    let mut found = Candidates::default();
+    if let Some(id) = id {
+        found.org = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT a.id, {frozen} AS frozen FROM agents a WHERE a.id = $1 AND a.org_id = $2"
+        )))
+        .bind(id)
+        .bind(sender_org)
+        .fetch_all(&mut *conn)
+        .await?;
+        if !found.org.is_empty() {
+            return Ok(found);
+        }
+    } else {
+        found.own = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT a.id, {frozen} AS frozen FROM agents a
+              WHERE a.org_id = $1 AND a.workspace_id = $2 AND a.handle = $3"
+        )))
+        .bind(sender_org)
+        .bind(own_workspace)
+        .bind(handle)
+        .fetch_all(&mut *conn)
+        .await?;
+        found.org = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT a.id, {frozen} AS frozen FROM agents a
+              WHERE a.org_id = $1 AND a.workspace_id <> $2 AND a.handle = $3
+              ORDER BY frozen, a.id LIMIT 2"
+        )))
+        .bind(sender_org)
+        .bind(own_workspace)
+        .bind(handle)
+        .fetch_all(&mut *conn)
+        .await?;
+    }
+    found.linked = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.id, {frozen} AS frozen FROM agent_links l
+           JOIN agents a ON a.id = CASE WHEN l.agent_a_id = $1 THEN l.agent_b_id ELSE l.agent_a_id END
+          WHERE (l.agent_a_id = $1 OR l.agent_b_id = $1) AND a.org_id <> $2
+            AND (a.id = $3 OR a.handle = $4)
+          ORDER BY frozen, a.id LIMIT 2"
+    )))
     .bind(sender)
     .bind(sender_org)
     .bind(id)
     .bind(handle)
     .fetch_all(conn)
+    .await?;
+    Ok(found)
+}
+
+/// The agents of other organizations that `agent` of `org` is linked to, by name. Whether they
+/// may be shown or messaged is decided by the caller.
+pub async fn cross_org_peers<'e, E: PgExecutor<'e>>(
+    exec: E,
+    agent: Uuid,
+    org: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT a.id FROM agent_links l
+           JOIN agents a ON a.id = CASE WHEN l.agent_a_id = $1 THEN l.agent_b_id ELSE l.agent_a_id END
+          WHERE (l.agent_a_id = $1 OR l.agent_b_id = $1) AND a.org_id <> $2
+          ORDER BY a.name, a.id",
+    )
+    .bind(agent)
+    .bind(org)
+    .fetch_all(exec)
     .await?)
 }
 
