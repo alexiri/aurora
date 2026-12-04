@@ -100,7 +100,8 @@ export function TrackerPresenceRow({
   const [replacing, setReplacing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const paused = isPaused(presence);
-  const dead = !paused && presence.status_reason === "credential_dead";
+  // A token that no longer works, or one Aurora doesn't use for what it may do: both are replaced.
+  const dead = !paused && (presence.status_reason === "credential_dead" || presence.status_reason === "account_too_powerful");
   // The organization's shared account is reconnected by an organization admin; a workspace's own by its owners.
   const shared = presence.connection?.scope === "organization";
   const org = useOrg(shared && dead ? orgId : undefined);

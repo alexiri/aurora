@@ -21,6 +21,51 @@ use crate::integ::{Account, Integ, parse};
 use crate::todos::User;
 use crate::unsaved::{self, End, Pending};
 
+/// The scope that lets a token act as any other user (`Sudo` header, `sudo` parameter). A token
+/// that carries it is never used (docs/26 §Acting as another user).
+const SUDO: &str = "sudo";
+pub const SUDO_REFUSED: &str =
+    "This token can act as other GitLab users (sudo scope). Create one without it.";
+
+pub fn can_act_as_others(scopes: &[String]) -> bool {
+    scopes.iter().any(|s| s == SUDO)
+}
+
+fn refused() -> OpError {
+    OpError::new(ErrorCode::Invalid, SUDO_REFUSED)
+}
+
+/// Whether the account's served token may be used at all: its scopes are read once per served
+/// version, before its first use. An error means it must not be used now.
+pub async fn allowed(integ: &Integ, account: &Account) -> R<()> {
+    // The version first: a token that changes in between is then read again, never passed.
+    let version = {
+        let st = lock(&account.state);
+        if st.cleared == Some(st.served_version) {
+            return Ok(());
+        }
+        if st.refused == Some(st.served_version) {
+            return Err(refused());
+        }
+        st.served_version
+    };
+    let token = account.token();
+    let info = read_info(&integ.gl.session(&token, Some(&account.meter))).await?;
+    let mut st = lock(&account.state);
+    if can_act_as_others(&info.scopes) {
+        st.refused = Some(version);
+        return Err(refused());
+    }
+    st.cleared = Some(version);
+    Ok(())
+}
+
+/// Whether the served version was found to be one that is never used.
+pub fn is_refused(account: &Account) -> bool {
+    let st = lock(&account.state);
+    st.refused == Some(st.served_version)
+}
+
 #[derive(Debug, Deserialize)]
 struct TokenInfo {
     #[serde(default)]

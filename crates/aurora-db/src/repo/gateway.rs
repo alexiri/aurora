@@ -1309,6 +1309,29 @@ pub async fn mark_reauth_required<'e, E: PgExecutor<'e>>(
         == 1)
 }
 
+/// (FIX-339) [`mark_reauth_required`] for a token found to be one that is never used: only while
+/// the connection still holds the credential `version` that was judged, so that a token a person
+/// has just put in its place is not stopped for the old one.
+pub async fn mark_token_refused<'e, E: PgExecutor<'e>>(
+    exec: E,
+    id: Uuid,
+    version: i64,
+    reason: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query(
+        "UPDATE app_connections SET status = 'reauth_required', status_reason = $3, \
+                reauth_required_at = now(), updated_at = now() \
+         WHERE id = $1 AND credentials_version = $2 AND status = 'active'",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(reason)
+    .execute(exec)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OauthClientRow {
     pub org_id: Option<Uuid>,

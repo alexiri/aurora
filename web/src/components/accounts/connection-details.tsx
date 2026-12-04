@@ -7,6 +7,7 @@ import { formatWhen } from "@/lib/format-date";
 import { ScopeGroups } from "@/components/grants/scope-groups";
 import { Button } from "@/components/ui/button";
 import { ErrorNotice, Notice } from "@/components/ui/notice";
+import { refusedTokenText } from "@/lib/account-health";
 import { useApp, useConnections, usePatchConnection, type Connection, type CredScope } from "@/lib/api/apps";
 import { personName } from "@/lib/workspace-name";
 
@@ -31,7 +32,7 @@ export function ConnectionDetails({ scope, id, canManage }: { scope: Exclude<Cre
             ? "The self-hosted app of this connection was deleted. Connect again."
             : c.status === "reauth_required" && c.status_reason.startsWith("plugin_major_upgrade:")
               ? `${c.app_id} was upgraded to a version with different credential fields. Reconnect to keep using it.`
-              : c.status_reason}
+              : (refusedTokenText(c.status_reason) ?? c.status_reason)}
         </p>
       ) : null}
       <p className="text-xs text-muted">

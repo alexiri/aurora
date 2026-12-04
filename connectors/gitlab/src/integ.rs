@@ -132,6 +132,10 @@ pub struct AccountState {
     pub paused: bool,
     /// The served version that was reported dead: nothing is polled until it changes.
     pub dead: Option<u64>,
+    /// The served version whose scopes were read and allow its use.
+    pub cleared: Option<u64>,
+    /// The served version found to be able to act as other users: it is never used.
+    pub refused: Option<u64>,
     pub user_ref: String,
     pub username: String,
     /// When the presence was attached, when the core says.
@@ -373,6 +377,8 @@ impl Integ {
                     connection: p.connection_id,
                     paused: false,
                     dead: None,
+                    cleared: None,
+                    refused: None,
                     user_ref,
                     username,
                     attached_at,

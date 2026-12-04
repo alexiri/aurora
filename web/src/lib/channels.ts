@@ -51,6 +51,7 @@ export function connectionInUseText(error: unknown): string | null {
 export function trackerStateText(p: Pick<S["Presence"], "status" | "status_reason" | "poll">): string {
   if (p.status_reason === "credential_dead") return "The token no longer works";
   if (p.status_reason === "connection_unavailable") return "The account is turned off";
+  if (p.status_reason === "account_too_powerful") return "The token can act as other users (sudo scope). Replace it with one without it.";
   if (p.poll === "slowed" || p.status_reason === "poll_slowed") return "Checking more slowly (too many requests)";
   switch (p.status) {
     case "active":

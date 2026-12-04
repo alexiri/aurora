@@ -112,6 +112,8 @@ const EVAL_CTX: &str = "auc_eval";
 /// (FIX-290) a boot credential with the `browser` capability (the open lane).
 const BROWSER: &str = "aub_browser";
 
+/// (FIX-339) Refused request headers and parameters, and refused token scopes.
+mod refused_inputs;
 /// (FIX-290, D-511) Self-hosted app hosts on private addresses.
 mod self_hosted;
 /// (FIX-290) How often an unresolvable service of Aurora's is logged.
@@ -287,6 +289,9 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     }
     if let Some(r) = unprojectable(parts.uri.path()) {
         return Ok(r);
+    }
+    if parts.uri.path() == "/pat/self" {
+        return Ok(refused_inputs::token_self(&parts.headers));
     }
     // (FIX-104) The gateway withholds a response that echoes a value it put in the URL; a test
     // that wants to see the whole request asks for it hex-encoded (`x-echo-hex`).
@@ -530,7 +535,19 @@ async fn start_in(
         holds,
         touch_pool,
     })
-    .with_insecure_loopback_injection(true);
+    .with_insecure_loopback_injection(true)
+    // The gateway's own guarded reads (card lookups, a token's scopes).
+    .with_card_lookups(Arc::new(aurora_gateway::lookup::Runner::new(Arc::new(
+        aurora_gateway::upstream::Upstream::new(
+            Arc::new(
+                aurora_gateway::guard::Guard::new(&["127.0.0.0/8".to_owned()], Vec::new()).unwrap(),
+            ),
+            None,
+            None,
+            Duration::from_secs(3),
+        )
+        .unwrap(),
+    ))));
     if let Some(h) = account_health {
         handler = handler.with_account_health(h);
     }

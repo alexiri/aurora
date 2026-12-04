@@ -86,6 +86,12 @@ pub const APPROVAL_WHOLE_BODY_PEEK: usize = 256 * KIB;
 pub const CONDITION_BODY_BUFFER: usize = 256 * KIB;
 pub const CONDITION_BODY_BUFFER_MIN: usize = 4 * KIB;
 pub const CONDITION_BODY_BUFFER_MAX: usize = 8 * MIB;
+/// (FIX-339) The longest body the gateway reads in full to look for a parameter an app refuses
+/// (`apps[].refuse.request_params`); a longer body a service would read parameters from is
+/// refused.
+pub const REFUSED_PARAMS_BODY_MAX: usize = 10 * MIB;
+/// (FIX-339) The most of the answer to a read of a pasted token's own scopes.
+pub const TOKEN_SCOPES_RESPONSE_MAX: usize = 64 * KIB;
 pub const UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(300);
 pub const WEBSOCKET_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 /// (FIX-106) Inbound tunnel bounds (`06` §Tunnel limits): the TLS handshake inside a `CONNECT`

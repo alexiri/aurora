@@ -451,6 +451,92 @@ async fn a_token_that_stays_refused_removes_the_presence_once() {
     t.finish().await;
 }
 
+const SUDO_REFUSED: &str =
+    "This token can act as other GitLab users (sudo scope). Create one without it.";
+
+/// (FIX-339) A token with the `sudo` scope is refused when it is checked, whatever else it has.
+#[tokio::test]
+async fn validate_refuses_a_token_that_can_act_as_other_users() {
+    let t = start(Options::default(), |_| {}).await;
+    let sudo = t.gl.state().new_token(NM, &["api", "sudo"], None);
+    for mode in [None, Some("probe".to_owned())] {
+        let e = t
+            .connector
+            .validate(CredentialsValidateOp {
+                config: json!({"server_url": "https://tracker.test"}),
+                credentials: json!({"token": sudo}),
+                mode,
+                choices_query: Default::default(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            (ErrorCode::Invalid, SUDO_REFUSED)
+        );
+    }
+    t.finish().await;
+}
+
+/// (FIX-339) A stored token with the `sudo` scope is not used: nothing is read or posted with
+/// it, and the core is told once, so the presence needs attention.
+#[tokio::test]
+async fn a_served_token_that_can_act_as_other_users_is_not_used() {
+    let t = start(
+        Options {
+            tune: |s| s.poll_override = Some(Duration::from_millis(100)),
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    let sudo = t.gl.state().new_token(NM, &["api", "sudo"], None);
+    t.h.core.add_presence(presence_of(
+        t.presence,
+        t.integration,
+        t.connection,
+        &sudo,
+        2,
+    ));
+    t.wait("the new token served", || {
+        (current(&t) == sudo).then_some(())
+    })
+    .await;
+    // A reply queued for the presence is not sent with it.
+    let r = t.op("message.post", t.post("Issue:501", json!({}))).await;
+    assert_ne!(r.outcome, Outcome::Ok, "{r:?}");
+    assert!(t.notes(ISSUE).is_empty(), "{:?}", t.notes(ISSUE));
+    let events = t
+        .wait("presence.removed", || {
+            let e = t.events();
+            (!e.is_empty()).then_some(e)
+        })
+        .await;
+    let Ok(EventPayload::PresenceRemoved(removed)) = events[0].parse() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(removed.presence_id, Some(t.presence));
+    assert_eq!(removed.reason, PresenceRemovedReason::AccountTooPowerful);
+    let polls = t.gl.state().polls();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(t.gl.state().polls(), polls, "nothing is polled with it");
+    assert_eq!(t.events().len(), 1);
+    // A token without the scope is used again.
+    let fine = t.gl.state().new_token(NM, &["api"], None);
+    t.h.core.add_presence(presence_of(
+        t.presence,
+        t.integration,
+        t.connection,
+        &fine,
+        3,
+    ));
+    t.wait("polls again", || {
+        (t.gl.state().polls() > polls).then_some(())
+    })
+    .await;
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn a_token_replaced_in_time_is_never_reported_dead() {
     let t = start(

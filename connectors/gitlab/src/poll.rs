@@ -209,7 +209,13 @@ async fn cycle(
         return Next::after(base);
     }
     *last = Some(Instant::now());
-    if Instant::now() >= *next_check {
+    // Nothing is read with a token before its own scopes are.
+    let may = rotation::allowed(integ, account).await;
+    if rotation::is_refused(account) {
+        too_powerful(integ, account).await;
+        return Next::after(base);
+    }
+    if may.is_ok() && Instant::now() >= *next_check {
         // A failed read is tried again an hour later (at once in tests with a short day).
         let retry = integ.settings.rotation_every.min(Duration::from_secs(3600));
         *next_check = Instant::now()
@@ -222,7 +228,11 @@ async fn cycle(
             };
     }
     let slow_or = |slowed: &Option<Duration>| slowed.map_or(Next::after(base), Next::held);
-    match poll_once(integ, account).await {
+    let polled = match may {
+        Ok(()) => poll_once(integ, account).await,
+        Err(e) => Err(e),
+    };
+    match polled {
         Ok(over) => {
             pace(integ, account, slowed, over, base).await;
             slow_or(slowed)
@@ -316,10 +326,28 @@ async fn dead(integ: &Integ, account: &Account) {
         Err(e) if e.code == ErrorCode::CredentialDead => {}
         _ => return,
     }
+    removed(integ, account, version, PresenceRemovedReason::TokenRevoked).await;
+}
+
+/// The served token can act as other users: it is used for nothing, and the core is told that
+/// the presence needs another.
+async fn too_powerful(integ: &Integ, account: &Account) {
+    let version = lock(&account.state).served_version;
+    removed(
+        integ,
+        account,
+        version,
+        PresenceRemovedReason::AccountTooPowerful,
+    )
+    .await;
+}
+
+/// Reports `presence.removed`; once the core has it, nothing more is done with `version`.
+async fn removed(integ: &Integ, account: &Account, version: u64, reason: PresenceRemovedReason) {
     let payload = PresenceRemoved {
         presence_id: Some(account.presence_id),
         bot_ref: account.user_ref(),
-        reason: PresenceRemovedReason::TokenRevoked,
+        reason,
     };
     let event = InboundEvent::new(
         format!(

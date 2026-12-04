@@ -410,9 +410,12 @@ fn connection_row(
         limit,
         levels: levels::levels_for(&tools, custom_only, limit),
         health,
-        status_reason: (c.status == "disabled")
-            .then(|| c.status_reason.clone())
-            .flatten(),
+        // Why a turned-off account is off, and (FIX-339) why a refused token is no longer used.
+        status_reason: c.status_reason.clone().filter(|r| {
+            c.status == "disabled"
+                || (c.status == "reauth_required"
+                    && r.starts_with(crate::domains::connect::token_scopes::TOKEN_REFUSED))
+        }),
         connected_by: c.connected_by_name.clone().map(|name| PersonName { name }),
         agents: Vec::new(),
         managed_by: org_account.then(|| managed_by.clone()).flatten(),

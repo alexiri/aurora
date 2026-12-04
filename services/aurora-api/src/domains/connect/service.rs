@@ -3,6 +3,7 @@ use super::fields::{self, Parsed};
 use super::flow::{self, Flow};
 use super::hooks::{Call, Connected, Exchanged, kv};
 use super::probe::{self, Vars};
+use super::token_scopes;
 use crate::app::AppState;
 use crate::audit::{self, AuditEvent};
 use crate::domains::apps::service::find_app;
@@ -42,6 +43,8 @@ pub enum ConnectErr {
     Exchange,
     /// (FIX-232, C-1158) The provider refused the sign-in; the code stays `oauth_exchange_failed`.
     Refused(Box<Refusal>),
+    /// (FIX-339) The token has a scope the app's package refuses; its sentence for the person.
+    TokenScope(String),
 }
 
 impl From<ApiError> for ConnectErr {
@@ -71,6 +74,7 @@ impl From<ConnectErr> for ApiError {
                     }))
             }
             ConnectErr::Hook(m) => ApiError::unprocessable("connect_hook_failed", m),
+            ConnectErr::TokenScope(m) => ApiError::unprocessable(token_scopes::CODE, m),
             ConnectErr::Exchange | ConnectErr::Refused(_) => {
                 ApiError::unprocessable("oauth_exchange_failed", "The token exchange failed.")
             }
@@ -83,6 +87,7 @@ impl ConnectErr {
         match self {
             Self::Probe(_) => "connect_probe_failed",
             Self::Hook(_) => "connect_hook_failed",
+            Self::TokenScope(_) => token_scopes::CODE,
             Self::Api(_) | Self::Exchange | Self::Refused(_) => "oauth_exchange_failed",
         }
     }
@@ -443,6 +448,40 @@ impl Ctx<'_> {
         out
     }
 
+    /// (FIX-339, SEC-195) A token with a scope the app refuses is not accepted: neither one a
+    /// sign-in was granted, nor a pasted one, whose own record is read with it. A record that
+    /// cannot be read accepts nothing.
+    async fn refuse_token_scopes(&self, method: &Connect, g: &Gathered) -> Result<(), ConnectErr> {
+        let Some(rule) = token_scopes::rule(self.app) else {
+            return Ok(());
+        };
+        let refused = || ConnectErr::TokenScope(rule.message.clone());
+        if g.granted
+            .as_deref()
+            .is_some_and(|s| rule.any(s.iter().map(String::as_str)))
+        {
+            return Err(refused());
+        }
+        if matches!(method, Connect::Oauth2(_)) {
+            return Ok(());
+        }
+        let vars = Vars {
+            credentials: &g.credentials,
+            metadata: &g.metadata,
+            tenant_host: g.tenant_host.as_deref(),
+            fields: &g.fields,
+            instance_host: self.instance_host(),
+            instance_base_path: self.instance_base_path(),
+            instance_registered: self.instance.is_some(),
+            app_host: self.app_host(),
+        };
+        match token_scopes::read(&self.state.connect, self.snap, self.app, rule, &vars).await {
+            token_scopes::Verdict::Allowed => Ok(()),
+            token_scopes::Verdict::Refused => Err(refused()),
+            token_scopes::Verdict::Unread(f) => Err(ConnectErr::Probe(f)),
+        }
+    }
+
     /// (FIX-133, D-240) The access the connection will have: the chosen one, else a reconnect's
     /// current one, else `write`.
     fn effective_access(&self) -> &str {
@@ -599,6 +638,7 @@ impl Ctx<'_> {
             metadata.extend(out.metadata);
             label = out.label.or(label);
         }
+        self.refuse_token_scopes(method, &g).await?;
         let label = g
             .form_label
             .clone()
@@ -1526,6 +1566,8 @@ pub async fn prepare_token_connection(
         metadata.extend(out.metadata);
         probe_label = out.label;
     }
+    ctx.refuse_token_scopes(&Connect::Fields(method.clone()), &g)
+        .await?;
     let scopes = if method.scopes.is_empty() {
         g.requested.clone()
     } else {

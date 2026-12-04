@@ -40,6 +40,7 @@ impl MockOAuth {
             .route("/authorize", get(authorize))
             .route("/token", post(token))
             .route("/me", get(me))
+            .route("/api/v4/personal_access_tokens/self", get(token_self))
             .with_state(inner.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
@@ -135,6 +136,23 @@ async fn token(
         body[k] = v.clone();
     }
     Json(body).into_response()
+}
+
+/// A token reading itself: one starting `sudo-` carries the `sudo` scope, `unreadable` gets a
+/// 500, every other has `api` only.
+async fn token_self(headers: axum::http::HeaderMap) -> Response {
+    let a = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if a == "Bearer unreadable" {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let mut scopes = vec!["api"];
+    if a.starts_with("Bearer sudo-") {
+        scopes.push("sudo");
+    }
+    Json(json!({"scopes": scopes, "active": true})).into_response()
 }
 
 /// Probe upstream: `Bearer bad` => 403, anything else => 200 with an account document.

@@ -82,10 +82,13 @@ pub struct PolicyHandler {
     /// (P6-CARD-1) Sends the reads behind approval cards; `None` (tests, a build without it)
     /// leaves every lookup "not verified" and nothing is read.
     card_runner: Option<Arc<crate::lookup::Runner>>,
+    /// (FIX-339) What was found of pasted tokens' scopes (`apps[].refuse.token_scopes`).
+    token_verdicts: Arc<refuse::Verdicts>,
 }
 
 mod card_lookups;
 mod link;
+pub(crate) mod refuse;
 pub(crate) use card_lookups::{read_tool_accepts, refusal as card_refusal, unshown_refusal};
 
 pub struct PolicyHandlerParts {
@@ -588,6 +591,16 @@ impl PolicyHandler {
             link_cache: Arc::new(crate::seclink::LinkCache::default()),
             webhook_ceiling: Arc::new(arc_swap::ArcSwap::from_pointee((30, 500))),
             card_runner: None,
+            token_verdicts: Arc::default(),
+        }
+    }
+
+    /// (FIX-339) Reads and judges pasted tokens' scopes, on the gateway's own guarded reads.
+    fn scope_gate(&self) -> refuse::ScopeGate {
+        refuse::ScopeGate {
+            runner: self.card_runner.clone(),
+            verdicts: self.token_verdicts.clone(),
+            pool: self.touch_pool.clone(),
         }
     }
 
@@ -1262,6 +1275,23 @@ impl PolicyHandler {
             ),
         };
         let own_server = own_server && app_match.is_some();
+        // (FIX-339, SEC-195) What the app is never sent (a way to act as somebody else) is
+        // refused for every request to it, before anything is decided about it.
+        let body = match app_match
+            .as_ref()
+            .and_then(|m| m.app.refuse.as_ref().map(|r| (m, r)))
+        {
+            Some((m, rules)) => {
+                let (refused, body) =
+                    refuse::check_request(rules, &headers, query.as_deref(), body).await;
+                if let Some(err) = refused {
+                    ctx.app_id = Some(m.entry.app_id.clone());
+                    return Outcome::Respond(self.refuse(ctx, &err, RequestDecision::GuardRefused));
+                }
+                body
+            }
+            None => body,
+        };
         // A named connection of a registration on this host, used outside every registered base
         // path: refused like a connection on the wrong host (421 with `expected_base_url`), when
         // the agent may use it at all.
@@ -2238,6 +2268,41 @@ impl PolicyHandler {
             let Some(exec) = Exec::new(m.app, pkg_ctx, conn, raw.expose(), cmap.clone()) else {
                 return unavailable(self, ctx);
             };
+            // (FIX-339) A pasted token the app's package refuses by its scopes is never used.
+            let gate = self.scope_gate();
+            let scopes = match &registry {
+                Some(l) => {
+                    let served = refuse::Served {
+                        registry: l,
+                        instances: &rv.instances,
+                        scheme,
+                        host: &host,
+                        port,
+                        serving: inst.filter(|_| m.instance),
+                    };
+                    gate.allow(m.app, &served, conn, &exec).await
+                }
+                None => Ok(None),
+            };
+            let scopes = match scopes {
+                Ok(s) => s,
+                Err(stop) => {
+                    let decision = match &stop {
+                        refuse::ScopeStop::Refused(_) => RequestDecision::GuardRefused,
+                        refuse::ScopeStop::Unread { rejected } => {
+                            if *rejected && let Some(pool) = &self.touch_pool {
+                                self.account_health.record(
+                                    pool,
+                                    AccountId::Connection(conn.id),
+                                    Observed::Rejected,
+                                );
+                            }
+                            RequestDecision::Error
+                        }
+                    };
+                    return Outcome::Respond(self.refuse(ctx, &stop.error(), decision));
+                }
+            };
             // 9. token interception: answered locally, never forwarded.
             if let Some(i) = &m.entry.intercept
                 && mechanisms::intercept::matches(i, &method, &app_path)
@@ -2406,6 +2471,7 @@ impl PolicyHandler {
                     app_host: app_host.clone(),
                     account_health: hook.account_health.clone(),
                     health_told: hook.health_told.clone(),
+                    scopes: scopes.map(|s| (gate, s)),
                 })
                     as Box<dyn Retry>),
                 _ => None,
@@ -3602,6 +3668,8 @@ struct StaleRetry {
     /// The response hook's health recorder and the flag it reads (see [`Hook`]).
     account_health: Option<(Arc<AccountHealth>, aurora_db::PgPool)>,
     health_told: Arc<AtomicBool>,
+    /// (FIX-339) A renewed credential is judged like the first one.
+    scopes: Option<(refuse::ScopeGate, refuse::ScopeRead)>,
 }
 
 #[async_trait::async_trait]
@@ -3653,6 +3721,11 @@ impl Retry for StaleRetry {
         let app = s.loaded.snapshot.app(&conn.app_id)?;
         let raw = s.plaintext.get_connection(&conn).await.ok()?;
         let exec = Exec::new(app, &s.pkg_ctx, &conn, raw.expose(), s.context.clone())?;
+        if let Some((gate, read)) = &s.scopes
+            && gate.check(read, &conn, &exec).await.is_err()
+        {
+            return None;
+        }
         let vars = exec.vars();
         let (mut headers, mut query, mut path) = (s.headers, s.query, s.path);
         let rewritten =

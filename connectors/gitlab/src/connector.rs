@@ -28,7 +28,8 @@ Connect your GitLab server here. Then each agent gets an account of its own.\n\n
 1. an account for the agent (a normal user or a service account), added to the projects it \
 should work in;\n\
 2. a personal access token of that account with the `api` scope and an expiry date. Aurora \
-renews the token before it expires.\n\n\
+renews the token before it expires. Don't tick `sudo`: a token that can act as other users is \
+refused.\n\n\
 When someone mentions the account, assigns it an issue or merge request, asks it to review or \
 approve, or reviews its merge request, the agent answers in the same place. Items that belong \
 to a group (epics and group work items) are not handled yet.\n\n\
@@ -130,7 +131,7 @@ impl GitlabConnector {
                 {"name": "token", "label": "Personal access token", "type": "secret",
                  "required": true,
                  "help": "A token of the agent's own GitLab account with the api scope and an \
-                          expiry date."}],
+                          expiry date. Don't tick sudo."}],
             "connection": {"app_id": "gitlab", "method_id": "token",
                            "credential_field": "access_token",
                            "account_metadata": "username"},
@@ -317,6 +318,12 @@ async fn account_of(gl: &Gl, token: &Token) -> R<ValidatedPresence> {
         return Err(OpError::new(
             ErrorCode::CredentialDead,
             "This token is no longer active.",
+        ));
+    }
+    if crate::rotation::can_act_as_others(&own.scopes) {
+        return Err(OpError::new(
+            ErrorCode::Invalid,
+            crate::rotation::SUDO_REFUSED,
         ));
     }
     if !own.scopes.iter().any(|s| s == "api") {

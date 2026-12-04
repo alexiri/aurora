@@ -89,6 +89,11 @@ describe("connection technical details", () => {
     await show(conn({ database: null }));
     expect(screen.queryByLabelText("How to connect to me@acme.io")).toBeNull();
   });
+  it("says why a refused token is no longer used, in the app's words (FIX-339)", async () => {
+    await show(conn({ status: "reauth_required", status_reason: "token_refused: This token can act as other users. Create one without it." }));
+    expect(screen.getByText("This token can act as other users. Create one without it.")).toBeInTheDocument();
+    expect(screen.queryByText(/token_refused/)).toBeNull();
+  });
   it("explains a plugin major upgrade flip without the internal detail (RFE-022)", async () => {
     await show(conn({ status: "reauth_required", status_reason: "plugin_major_upgrade: p 1.0.0 -> 2.0.0; missing: token_v2" }));
     expect(screen.getByText(/gmail was upgraded to a version with different credential fields/)).toBeInTheDocument();
