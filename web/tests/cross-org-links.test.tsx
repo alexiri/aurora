@@ -34,7 +34,15 @@ const org = (cross?: Record<string, unknown>) =>
 const me = (orgs: string[]) =>
   json(200, { user: { id: "u1", display_name: "Ada", email: "ada@example.test" }, memberships: orgs.map((id) => ({ org: { id, slug: id }, workspaces: [] })) });
 
-const choices = { items: [{ id: "o1", name: "Acme" }, { id: "o2", name: "Globex" }, { id: "o3", name: "Initech" }], next_cursor: null };
+const others = [{ id: "o2", name: "Globex" }, { id: "o3", name: "Initech" }];
+
+/** The partner search (C-1255): every other organization whose name has `q`, and the names of the stored partners. */
+const partnerSearch =
+  (partners: unknown[] = [], all: { id: string; name: string }[] = others): Handler =>
+  (r: Request) => {
+    const q = (new URL(r.url).searchParams.get("q") ?? "").toLowerCase();
+    return json(200, { items: all.filter((o) => o.name.toLowerCase().includes(q)), next_cursor: null, partners });
+  };
 
 const orgLink = {
   id: "l1", agent: { agent_id: "a1", name: "Daneel", handle: "daneel" }, other_organization_id: "o2", other_organization_name: "Globex",
@@ -45,8 +53,8 @@ const orgLink = {
 
 function orgRoutes(patches: unknown[], links: unknown[] = []) {
   return {
-    "GET /v1/me": () => me(["o1", "o2", "o3"]),
-    "GET /v1/orgs": () => json(200, choices),
+    "GET /v1/me": () => me(["o1"]),
+    "GET /v1/orgs/o1/partner-organizations": partnerSearch(),
     "GET /v1/orgs/o1/agent-links": () => json(200, { items: links }),
     "PATCH /v1/orgs/o1": async (r: Request) => {
       patches.push(await r.json());
@@ -112,7 +120,62 @@ describe("Organization › Settings › Agent links", () => {
     await waitFor(() => expect(patches[1]).toEqual({ settings: { agent_links_cross_org: { partners: ["o2", "o3"] } } }));
   });
 
-  it("lists the links with state and who linked, and names a partner it cannot read by its id", async () => {
+  it("searches every organization by name, and one found keeps its name when the search is cleared", async () => {
+    const patches: unknown[] = [];
+    const asked: (string | null)[] = [];
+    // The unsearched first page doesn't reach Initech.
+    const search: Handler = (r: Request) => {
+      const q = new URL(r.url).searchParams.get("q");
+      asked.push(q);
+      return json(200, { items: q === null ? [others[0]] : q === "ini" ? [others[1]] : [], next_cursor: null, partners: [] });
+    };
+    mockFetch({ ...orgRoutes(patches), "GET /v1/orgs/o1/partner-organizations": search });
+    wrap(<CrossOrgSettingsTab org={org({ enabled: false, partners: [], governance_gate: true })} />);
+    expect(await screen.findByRole("checkbox", { name: "Globex" })).toBeTruthy();
+    const box = screen.getByRole("searchbox", { name: "Search organizations" });
+    fireEvent.change(box, { target: { value: "ini" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Initech" }));
+    expect(screen.queryByRole("checkbox", { name: "Globex" })).toBeNull();
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(await screen.findByText("No organization matches.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "" } });
+    expect(((await screen.findByRole("checkbox", { name: "Initech" })) as HTMLInputElement).checked).toBe(true);
+    expect(asked).toEqual([null, "ini", "zzz"]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches).toEqual([{ settings: { agent_links_cross_org: { partners: ["o3"] } } }]));
+  });
+
+  it("names a stored partner whichever page it is on, loads more without saving, and tells namesakes apart", async () => {
+    const patches: unknown[] = [];
+    const paged: Handler = (r: Request) => {
+      const second = new URL(r.url).searchParams.get("cursor") === "c1";
+      return json(200, {
+        items: second ? [{ id: "o4", name: "Hooli" }] : [{ id: "o2", name: "Globex" }, { id: "o3", name: "Globex" }],
+        next_cursor: second ? null : "c1",
+        partners: [{ id: "o8", name: "Umbrella" }],
+      });
+    };
+    mockFetch({ ...orgRoutes(patches), "GET /v1/orgs/o1/partner-organizations": paged });
+    wrap(<CrossOrgSettingsTab org={org({ enabled: true, partners: ["o8"], governance_gate: true })} />);
+    expect(((await screen.findByRole("checkbox", { name: "Umbrella" })) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "Globex (o2)" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Globex (o3)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Globex (o2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more organizations" }));
+    expect(await screen.findByRole("checkbox", { name: "Hooli" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more organizations" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(patches).toEqual([]);
+  });
+
+  it("shows why the organizations can't be listed, and calls no stored partner removed", async () => {
+    mockFetch({ ...orgRoutes([]), "GET /v1/orgs/o1/partner-organizations": () => err(403, "forbidden") });
+    wrap(<CrossOrgSettingsTab org={org({ enabled: true, partners: ["o2"], governance_gate: true })} />);
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /removed organization/ })).toBeNull();
+  });
+
+  it("lists the links with state and who linked, and reads a partner that no longer exists as removed", async () => {
     mockFetch(orgRoutes([], [orgLink]));
     wrap(<CrossOrgSettingsTab org={org({ enabled: true, partners: ["o9"], governance_gate: true })} />);
     const table = await screen.findByRole("table", { name: "Links with other organizations" });
@@ -120,7 +183,7 @@ describe("Organization › Settings › Agent links", () => {
       expect(table.textContent).toContain(text);
     }
     expect(table.textContent).toContain("Ada");
-    expect(await screen.findByRole("checkbox", { name: "An organization you aren't in (o9)" })).toBeTruthy();
+    expect(await screen.findByRole("checkbox", { name: "A removed organization (o9)" })).toBeTruthy();
   });
 });
 

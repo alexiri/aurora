@@ -2036,8 +2036,10 @@ structure for every level". Members don't see Manage, D-508(e).)
   says open tasks end and links pause); **Which organizations?** (any that also allows it, or named ones; saved with
   the save bar, and a save that allows more while links are on is confirmed); the switch **Only take tasks from
   organizations whose AI model rules are at least as strict as ours** (on by default; turning it off is confirmed).
-  The partner list offers the organizations the viewer can read (their own; every one for an instance admin); a named
-  organization they can't read shows by its id. Below, **Links of this organization's agents** (`ResponsiveTable`:
+  The partner list (phase 6, P6-XORG-3, D-552, C-1255) searches **every other organization by name** on the server, 50 at
+  a time with **Load more organizations**; the chosen ones head the unsearched list under their names; organizations of
+  one name also show their id; a listed id whose organization no longer exists reads **A removed organization (<id>)**.
+  Below, **Links of this organization's agents** (`ResponsiveTable`:
   agent, other organization, other agent, direction, state with the pause line, linked by); no conversations, no
   actions. On an agent's **Other agents** page the picker names the organization of an agent of another one and says
   what crosses once it is chosen; a link shows "<workspace> · <organization>, another organization", what its first

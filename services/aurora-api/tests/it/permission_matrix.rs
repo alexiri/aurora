@@ -698,6 +698,13 @@ const ROWS: &[Row] = &[
     r("GET", "/v1/orgs/{org}/tool-problems/{id}", G::Admin, false),
     // (P6-XORG-1, C-1251) an organization's links across organizations: owners and admins.
     r("GET", "/v1/orgs/{org}/agent-links", G::Admin, false),
+    // (P6-XORG-3, C-1255) other organizations' ids and names, to pick partners: owners and admins.
+    r(
+        "GET",
+        "/v1/orgs/{org}/partner-organizations",
+        G::Admin,
+        false,
+    ),
     r(
         "GET",
         "/v1/orgs/{org}/tool-problems/{id}/reports",

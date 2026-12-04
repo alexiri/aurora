@@ -1,11 +1,10 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { api } from "./client";
 import { retryUnlessClientError } from "./errors";
-import { fetchAllPages, PAGE_LIMIT } from "./paging";
-import { useMe, type Org } from "./queries";
+import type { Org } from "./queries";
 import type { components } from "./schema";
 import { unwrap } from "./unwrap";
 
@@ -34,27 +33,25 @@ export function useOrgAgentLinks(orgId: string) {
   });
 }
 
-export interface OrgChoice {
-  id: string;
-  name: string;
-}
-
 /**
- * The organizations a partner list can be filled from: the ones the viewer belongs to, and for an administrator of this
- * Aurora every organization. The API has no other way to name an organization.
+ * (C-1255, D-552) Every other organization's id and name whose name contains `q`, a page at a time, for owners and
+ * admins choosing partners; each answer also names the partners already listed. Under `["orgs"]`, so a settings change
+ * refetches it.
  */
-export function useOrgChoices() {
-  const me = useMe();
-  const all = me.data?.user.is_instance_admin === true;
-  return useQuery({
-    queryKey: ["orgs", "partner-choices", all] as const,
-    enabled: !me.isPending,
+export function usePartnerOrganizations(orgId: string, q: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ["orgs", orgId, "partner-organizations", q] as const,
+    enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/orgs/{org}/partner-organizations", {
+          params: { path: { org: orgId }, query: { q: q || undefined, cursor: pageParam } },
+        }),
+      ),
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    // The list stays while the next search is on its way.
+    placeholderData: keepPreviousData,
     retry: retryUnlessClientError,
-    queryFn: async (): Promise<OrgChoice[]> => {
-      const page = all
-        ? await fetchAllPages((cursor) => unwrap(api.GET("/v1/admin/orgs", { params: { query: { limit: PAGE_LIMIT, cursor } } })))
-        : await fetchAllPages((cursor) => unwrap(api.GET("/v1/orgs", { params: { query: { limit: PAGE_LIMIT, cursor } } })));
-      return page.items.map((o) => ({ id: o.id, name: o.name }));
-    },
   });
 }

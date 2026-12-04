@@ -35221,6 +35221,122 @@
         ]
       }
     },
+    "/v1/orgs/{org}/partner-organizations": {
+      "get": {
+        "tags": [
+          "agent-links"
+        ],
+        "summary": "Every other organization's id and name, searchable by name, for choosing partners of agent\nlinks across organizations (P6-XORG-3, D-552, C-1255), and the names of the partners already\nlisted. Owners and admins of `{org}` only; nothing else about another organization.",
+        "operationId": "listPartnerOrganizations",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Organization id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only organizations whose name contains this text, ignoring case (at most 80 characters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1..=200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous response's `next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOrganizationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated: no credential, or an invalid or expired one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests: the per-principal rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/orgs/{org}/policy": {
       "get": {
         "tags": [
@@ -74157,6 +74273,52 @@
           "state": {
             "type": "string",
             "description": "`merged`: a clean merge; `result` is the merged part text, shown diffed against\n`current`, applied as it is. `conflict`: at least one hunk needs the person's choice;\nnothing is applied to the part until every hunk is resolved."
+          }
+        }
+      },
+      "PartnerOrganization": {
+        "type": "object",
+        "description": "(P6-XORG-3, D-552, C-1255) Another organization, as far as picking it as a partner goes: its\nid and name, and nothing else.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerOrganizationList": {
+        "type": "object",
+        "required": [
+          "items",
+          "partners"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerOrganization"
+            },
+            "description": "Other organizations whose name matches `q`, in name order."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerOrganization"
+            },
+            "description": "The organizations this organization's partner list names, whatever `q` and the page are.\nA listed id with no entry here belongs to an organization that no longer exists."
           }
         }
       },

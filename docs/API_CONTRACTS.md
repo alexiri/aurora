@@ -4477,6 +4477,12 @@ Connector contract v1, additive; no route or migration; the built-in GitLab app 
   created_at }[] }`), at most 500. Cross-organization audit actions (all critical, written in the change's
   transaction): `peer_task.cross_org.open`, `peer_task.cross_org.report`, `peer_task.cross_org.close`,
   `agent_link.pause`, `agent_link.resume`.
+- C-1255 **`GET /v1/orgs/{org}/partner-organizations`.** (P6-XORG-3, D-552, SEC-191) Owners and admins of `{org}`
+  (session or that organization's API key; a member or workspace key 403, others 404). Query `q?` (name substring, at
+  most 80 characters), `limit?` (1..=200, default 50), `cursor?`. `PartnerOrganizationList` = `{ items:
+  PartnerOrganization[], next_cursor: string | null, partners: PartnerOrganization[] }`, `PartnerOrganization` =
+  `{ id: uuid, name: string }` and nothing more. `items`: other organizations in name order; `partners`: the listed
+  partner ids that still exist. 400 `/q`, `/limit`, `/cursor`. No migration.
 
 ## P6-CARD-1: approval cards that show what a request points at (D-546, D-547)
 

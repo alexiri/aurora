@@ -230,6 +230,73 @@ pub async fn cross_org_allowed(
     })
 }
 
+/// (P6-XORG-3, D-552) **All that an owner or admin of another organization may learn of an
+/// organization to pick it as a partner: its id and its name.** Nothing is added here without the
+/// owner's word.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct OrgName {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// The text of `q` as an `ILIKE` pattern that matches it literally, anywhere in the value.
+fn contains_pattern(q: &str) -> String {
+    let mut s = String::from("%");
+    for c in q.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s.push('%');
+    s
+}
+
+/// Every organization other than `own` whose **name** contains `q`, in name order (then id),
+/// after the `(name, id)` of the last one already returned. At most `fetch` rows. A deleted
+/// organization has no row. Whoever calls this has checked that the reader is an owner or admin
+/// of `own`.
+pub async fn other_org_names<'e, E: PgExecutor<'e>>(
+    exec: E,
+    own: Uuid,
+    q: Option<&str>,
+    after: Option<(&str, Uuid)>,
+    fetch: i64,
+) -> Result<Vec<OrgName>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM organizations
+          WHERE id <> $1
+            AND ($2::text IS NULL OR name ILIKE $2)
+            AND ($3::text IS NULL OR (lower(name), id) > (lower($3), $4::uuid))
+          ORDER BY lower(name), id LIMIT $5",
+    )
+    .bind(own)
+    .bind(q.map(contains_pattern))
+    .bind(after.map(|a| a.0))
+    .bind(after.map(|a| a.1))
+    .bind(fetch)
+    .fetch_all(exec)
+    .await?)
+}
+
+/// The names of the organizations `own`'s setting lists as partners, in name order. An id whose
+/// organization no longer exists has no entry.
+pub async fn partner_names(conn: &mut PgConnection, own: Uuid) -> Result<Vec<OrgName>, DbError> {
+    let ids = load(&mut *conn, &[own], false)
+        .await?
+        .remove(&own)
+        .and_then(|f| f.cross.partners)
+        .unwrap_or_default();
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM organizations WHERE id = ANY($1) AND id <> $2
+          ORDER BY lower(name), id",
+    )
+    .bind(&ids)
+    .bind(own)
+    .fetch_all(conn)
+    .await?)
+}
+
 /// Store an organization's reach (what [`at_least_as_strict`] compares); `true` when the stored
 /// value changed (a rerun with nothing new writes nothing).
 pub async fn store_reach<'e, E: PgExecutor<'e>>(

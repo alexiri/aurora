@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema)]
@@ -209,6 +209,35 @@ pub struct CrossOrgAgent {
 #[derive(Serialize, ToSchema)]
 pub struct CrossOrgLinkList {
     pub items: Vec<CrossOrgLink>,
+}
+
+/// (P6-XORG-3, D-552, C-1255) Another organization, as far as picking it as a partner goes: its
+/// id and name, and nothing else.
+#[derive(Serialize, ToSchema)]
+pub struct PartnerOrganization {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PartnerOrganizationList {
+    /// Other organizations whose name matches `q`, in name order.
+    pub items: Vec<PartnerOrganization>,
+    pub next_cursor: Option<String>,
+    /// The organizations this organization's partner list names, whatever `q` and the page are.
+    /// A listed id with no entry here belongs to an organization that no longer exists.
+    pub partners: Vec<PartnerOrganization>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PartnerOrganizationsQuery {
+    /// Only organizations whose name contains this text, ignoring case (at most 80 characters).
+    pub q: Option<String>,
+    /// Page size, 1..=200 (default 50).
+    pub limit: Option<u32>,
+    /// Opaque cursor from a previous response's `next_cursor`.
+    pub cursor: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

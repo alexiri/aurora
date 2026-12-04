@@ -1,12 +1,12 @@
 use super::dto::{
     AgentLink, AgentLinkList, CreateLinkBody, CrossOrgLinkList, LinkableAgentList,
-    SetDirectionBody, SetPolicyBody,
+    PartnerOrganizationList, PartnerOrganizationsQuery, SetDirectionBody, SetPolicyBody,
 };
 use super::service;
 use crate::app::AppState;
 use crate::http::auth::Caller;
 use crate::http::error::ErrorEnvelope;
-use crate::http::json::{Json, Path};
+use crate::http::json::{Json, Path, Query};
 use aurora_core::ApiError;
 use axum::extract::State;
 use http::StatusCode;
@@ -23,6 +23,25 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_link))
         // (P6-XORG-1, C-1251) an organization's links across organizations
         .routes(routes!(org_links))
+        // (P6-XORG-3, C-1255) organization names for the partner list
+        .routes(routes!(partner_organizations))
+}
+
+/// Every other organization's id and name, searchable by name, for choosing partners of agent
+/// links across organizations (P6-XORG-3, D-552, C-1255), and the names of the partners already
+/// listed. Owners and admins of `{org}` only; nothing else about another organization.
+#[utoipa::path(get, path = "/orgs/{org}/partner-organizations", operation_id = "listPartnerOrganizations", tag = "agent-links",
+    params(("org" = Uuid, Path, description = "Organization id"), PartnerOrganizationsQuery),
+    responses((status = 200, body = PartnerOrganizationList), (status = 400, body = ErrorEnvelope),
+        (status = 403, body = ErrorEnvelope), (status = 404, body = ErrorEnvelope)),
+    security(("session" = []), ("api_key" = [])))]
+async fn partner_organizations(
+    c: Caller,
+    State(s): State<AppState>,
+    Path(org): Path<Uuid>,
+    Query(q): Query<PartnerOrganizationsQuery>,
+) -> Result<Json<PartnerOrganizationList>, ApiError> {
+    Ok(Json(service::partner_organizations(&s, &c, org, q).await?))
 }
 
 /// The links between this organization's agents and agents of other organizations (P6-XORG-1,

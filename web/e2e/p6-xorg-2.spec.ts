@@ -11,6 +11,9 @@ import { mockWithTerminal } from "./support/terminal";
 // who may do what is the Rust tests (it/cross_org_links.rs). `XORG_SHOTS=<dir>` also writes screenshots.
 
 const PEER_ORG = { id: id(702), name: "Globex Research Collaboration" };
+// Organizations the viewer has nothing to do with: only the partner search names them.
+const UNSEEN = { id: id(707), name: "Umbrella Institute for Distributed Accelerator Computing and Storage Services" };
+const FAR = { id: id(708), name: "Wayne Laboratory" };
 const reply = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 async function shot(page: Page, name: string, scheme: Scheme, width: number) {
@@ -27,10 +30,15 @@ async function mockOrg(page: Page, patches: unknown[]) {
   await mockApi(page);
   let cross: Record<string, unknown> = { enabled: false, partners: null, governance_gate: true };
   const body = () => ({ ...org, settings: { ...org.settings, agent_links_cross_org: cross } });
-  await page.route("**/v1/admin/orgs?**", (route) =>
-    route.fulfill(reply({ items: [{ id: org.id, name: org.name }, PEER_ORG], next_cursor: null })),
-  );
-  await page.route("**/v1/orgs?**", (route) => route.fulfill(reply({ items: [org, { ...org, ...PEER_ORG }], next_cursor: null })));
+  // (P6-XORG-3, C-1255) The partner search: two pages unsearched, one answer for a search; a stored partner is named
+  // whatever is asked.
+  await page.route(`**/v1/orgs/${org.id}/partner-organizations**`, (route) => {
+    const asked = new URL(route.request().url()).searchParams;
+    const q = asked.get("q")?.toLowerCase();
+    const listed = ((cross.partners as string[] | null) ?? []).flatMap((p) => [PEER_ORG, UNSEEN, FAR].filter((o) => o.id === p));
+    const items = q ? [PEER_ORG, UNSEEN, FAR].filter((o) => o.name.toLowerCase().includes(q)) : asked.get("cursor") ? [FAR] : [PEER_ORG, UNSEEN];
+    return route.fulfill(reply({ items, next_cursor: q || asked.get("cursor") ? null : "more", partners: listed }));
+  });
   await page.route(`**/v1/orgs/${org.id}`, async (route) => {
     if (route.request().method() === "PATCH") {
       const sent = route.request().postDataJSON() as { settings: { agent_links_cross_org: Record<string, unknown> } };
@@ -112,11 +120,25 @@ for (const scheme of ["light", "dark"] as const satisfies readonly Scheme[]) {
         await page.getByText("Only organizations I name", { exact: true }).click();
         await expect(page.getByRole("radio", { name: /Only organizations I name/ })).toBeChecked();
         await page.getByRole("checkbox", { name: PEER_ORG.name }).check();
+        // (P6-XORG-3) Every organization can be found by name, on a later page too; choosing doesn't save.
+        await page.getByRole("button", { name: "Load more organizations" }).click();
+        await expect(page.getByRole("checkbox", { name: FAR.name })).toBeVisible();
+        const search = page.getByRole("searchbox", { name: "Search organizations" });
+        await search.fill("umbrella");
+        await page.getByRole("checkbox", { name: UNSEEN.name }).check();
+        await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeHidden();
+        await sound(page);
+        await shot(page, "org-partner-search", scheme, width);
+        await search.fill("");
+        await expect(page.getByRole("checkbox", { name: UNSEEN.name })).toBeChecked();
+        await expect(page.getByRole("checkbox", { name: PEER_ORG.name })).toBeChecked();
         await sound(page);
         await shot(page, "org-partners", scheme, width);
+        expect(patches).toHaveLength(1);
         await page.getByRole("button", { name: "Save", exact: true }).click();
+        // Links are on and this narrows from "any": no question.
         await expect.poll(() => patches.length).toBe(2);
-        expect(patches[1]).toEqual({ settings: { agent_links_cross_org: { partners: [PEER_ORG.id] } } });
+        expect(patches[1]).toEqual({ settings: { agent_links_cross_org: { partners: [PEER_ORG.id, UNSEEN.id] } } });
       });
 
       test("an agent is linked with another organization's: refusal, then the asking link", async ({ page }) => {
