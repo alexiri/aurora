@@ -485,7 +485,7 @@ pub async fn decide(
 
 /// (P6-CARD-4) The stored summaries of the pending approvals of one agent's batch: a batch
 /// allowed from a chat card is allowed only when each of them could be read there.
-pub async fn pending_batch_summaries<'e, E: PgExecutor<'e>>(
+pub async fn pending_batch_summaries<'e, E: sqlx::PgExecutor<'e>>(
     exec: E,
     agent_id: Uuid,
     batch_id: &str,
