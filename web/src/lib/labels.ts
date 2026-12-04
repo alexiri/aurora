@@ -556,6 +556,37 @@ const role = (m: Record<string, unknown>) => {
 };
 
 /**
+ * (P6-XORG-1) The two ends of a row about a link or task across organizations: this log's agent, the other
+ * organization's agent and that organization's name, as the row's metadata carries them. `null`: not all there.
+ */
+const crossEnds = (m: Record<string, unknown>) => {
+  const { agent, other_agent: other, other_organization: org, side } = m;
+  return typeof agent === "string" && typeof other === "string" && typeof org === "string" ? { agent, other: `${other} of ${org}`, org, receiver: side === "receiver" } : null;
+};
+/** "paused" / "resumed" a link across organizations. */
+const crossLink = (verb: string, weight: AuditWeight): AuditWords => ({
+  sentence: (actor, _t, m) => {
+    const e = crossEnds(m);
+    return e ? `${actor} ${verb} the link between ${e.agent} and ${e.other}` : `${actor} ${verb} a link between agents of two organizations`;
+  },
+  weight,
+});
+/** How a task across organizations ended. The row's actor is the sending agent whoever ended it, so no one is said to have. */
+const crossTaskEnd = (end: (m: Record<string, unknown>) => string): AuditWords => ({
+  sentence: (_actor, _t, m) => {
+    const e = crossEnds(m);
+    if (!e) return `A task between agents of two organizations ${end(m)}`;
+    return e.receiver ? `The task ${e.other} sent to ${e.agent} ${end(m)}` : `The task ${e.agent} sent to ${e.other} ${end(m)}`;
+  },
+  weight: "routine",
+});
+const CROSS_TASK_CLOSED: Record<string, string> = {
+  cancelled: "was cancelled",
+  expired: "ran out of time",
+  budget: "was closed after using up its messages",
+};
+
+/**
  * One sentence template per audit action the workspace Audit page shows (workspace-3): "Bob revoked the API key ci-script".
  * An action with no template renders "<Person> did something (“<action>”)" and fails `labels.test.ts`, so it gets noticed.
  */
@@ -775,6 +806,20 @@ export const AUDIT_SENTENCE: Record<string, AuditWords> = {
   "agent_link.delete": plain("unlinked two agents", "important"),
   "agent_link.direction": plain("changed which way two linked agents may ask each other", "important"),
   "agent_link.policy": plain("changed what two linked agents may ask each other", "important"),
+  // (P6-XORG-1, D-543) Links across organizations: one row in each organization's log.
+  "agent_link.pause": crossLink("paused", "important"),
+  "agent_link.resume": crossLink("resumed", "routine"),
+  "peer_task.cross_org.open": {
+    sentence: (actor, _t, m) => {
+      const e = crossEnds(m);
+      if (!e) return `${actor} sent a task to an agent of another organization`;
+      return e.receiver ? `${actor} of ${e.org} sent a task to ${e.agent}` : `${actor} sent a task to ${e.other}`;
+    },
+    weight: "routine",
+  },
+  "peer_task.cross_org.report": crossTaskEnd(() => "was completed"),
+  "peer_task.cross_org.close": crossTaskEnd((m) => (typeof m.outcome === "string" && CROSS_TASK_CLOSED[m.outcome]) || "was closed"),
+  "org.agent_links_cross_org.update": plain("changed the organization's rules for agent links with other organizations", "important"),
   "reach_grant.decide": plain("decided who may reach an agent", "important"),
   "reach.requested": { sentence: (actor) => `${actor} asked to reach an agent`, weight: "routine" },
   "push_subscription.create": plain("turned on push notifications on a device"),
@@ -1046,6 +1091,7 @@ const MACHINE_ACTORS: Record<string, string> = {
   "addon-source-poll": "App source check",
   "app-setup-requests": "App requests",
   "channel-deprovision": "Chat platform clean-up",
+  "cross-org-links": "Links between organizations",
   "emergency-access-expiry": "Emergency access expiry",
   "user-token": "Chat accounts",
   "aurora-api push rotate-vapid": "Push notification keys",

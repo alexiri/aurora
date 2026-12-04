@@ -110,6 +110,24 @@ describe("audit actions in words", () => {
     expect(auditActionLabel("skill.agent_on")).toBe("Turned a skill back on for an agent");
   });
 
+  it("says a link or task across organizations from the reading organization's side, naming the other as the row does", () => {
+    const say = (action: string, metadata: Record<string, unknown>, who: { actor_kind: string; actor_label: string }) =>
+      auditWords({ action, metadata, ...who }, null).sentence;
+    const job = { actor_kind: "system", actor_label: "cross-org-links" };
+    const sender = { agent: "Rex (@rex)", other_agent: "Dani (@dani)", other_organization: "Globex", side: "sender" };
+    const receiver = { agent: "Dani (@dani)", other_agent: "Rex (@rex)", other_organization: "Acme", side: "receiver" };
+    const rex = { actor_kind: "agent", actor_label: "Rex (@rex)" };
+    expect(auditActor(job)).toEqual({ name: "Aurora", full: "Links between organizations" });
+    expect(say("agent_link.pause", sender, job)).toBe("Aurora paused the link between Rex (@rex) and Dani (@dani) of Globex");
+    expect(say("agent_link.resume", receiver, job)).toBe("Aurora resumed the link between Dani (@dani) and Rex (@rex) of Acme");
+    expect(say("peer_task.cross_org.open", sender, rex)).toBe("Rex (@rex) sent a task to Dani (@dani) of Globex");
+    expect(say("peer_task.cross_org.open", receiver, rex)).toBe("Rex (@rex) of Acme sent a task to Dani (@dani)");
+    expect(say("peer_task.cross_org.report", sender, rex)).toBe("The task Rex (@rex) sent to Dani (@dani) of Globex was completed");
+    for (const [outcome, end] of [["cancelled", "was cancelled"], ["expired", "ran out of time"], ["budget", "was closed after using up its messages"]]) {
+      expect(say("peer_task.cross_org.close", { ...receiver, outcome }, rex), outcome).toBe(`The task Rex (@rex) of Acme sent to Dani (@dani) ${end}`);
+    }
+  });
+
   it("offers one 'All actions' filter in words, never a dotted key", () => {
     for (const level of ["workspace", "organization", "instance"] as const) {
       const groups = auditFilterGroups(level);
