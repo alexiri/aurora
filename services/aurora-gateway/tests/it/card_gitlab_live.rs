@@ -50,7 +50,10 @@ impl Gitlab {
         let r = r.send().await.expect("GitLab answers");
         let status = r.status().as_u16();
         let v: Value = r.json().await.unwrap_or(Value::Null);
-        assert!((200..300).contains(&status), "{method} {path}: {status} {v}");
+        assert!(
+            (200..300).contains(&status),
+            "{method} {path}: {status} {v}"
+        );
         v
     }
 
@@ -69,7 +72,7 @@ impl Gitlab {
                 "/users",
                 json!({"email": format!("{name}@example.org"), "username": name, "name": name,
                        "skip_confirmation": true,
-                       "password": format!("{}-Aa1!", Uuid::new_v4().simple())}),
+                       "password": format!("{}-Aa1!", Uuid::now_v7().simple())}),
             )
             .await;
         let id = user["id"].as_u64().unwrap();
@@ -112,7 +115,14 @@ struct Seed {
 }
 
 impl Seed {
-    async fn commit(&self, branch: &str, start: Option<&str>, action: &str, file: &str, text: &str) {
+    async fn commit(
+        &self,
+        branch: &str,
+        start: Option<&str>,
+        action: &str,
+        file: &str,
+        text: &str,
+    ) {
         let mut body = json!({"branch": branch, "commit_message": format!("{action} {file}"),
             "actions": [{"action": action, "file_path": file, "content": text}]});
         if let Some(s) = start {
@@ -253,12 +263,9 @@ impl Seed {
 }
 
 async fn seed(g: Gitlab) -> Seed {
-    let sfx: String = Uuid::new_v4()
-        .simple()
-        .to_string()
-        .chars()
-        .take(8)
-        .collect();
+    // The random end of the id: its start is the time.
+    let sfx = Uuid::now_v7().simple().to_string();
+    let sfx = &sfx[sfx.len() - 8..];
     let (nm_id, nm) = g.user(&format!("nm{sfx}")).await;
     let (ann_id, ann) = g.user(&format!("ann{sfx}")).await;
     let group = format!("card{sfx}");
@@ -310,8 +317,11 @@ fn snapshot() -> Value {
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
+    let mut manifest = Manifest::parse(&y, "0.1.0").unwrap();
+    // What the agent is told is not the gateway's, and compiling it would need the package's files.
+    manifest.apps[0].agent = None;
     let p = ActivePackage {
-        manifest: Manifest::parse(&y, "0.1.0").unwrap(),
+        manifest,
         digest: "d".into(),
         publisher: "aurora".into(),
         hooks_digest: None,
@@ -322,6 +332,12 @@ fn snapshot() -> Value {
         .replace("\"{instance}\"", "\"127.0.0.1\"");
     let mut v: Value = serde_json::from_str(&text).unwrap();
     v["apps"][0]["instances"] = Value::Null;
+    // The instance's entries become the host entries of the one address.
+    v["hosts"] = v["instance_hosts"].take();
+    v["instance_hosts"] = json!([]);
+    for h in v["hosts"].as_array_mut().unwrap() {
+        h["claim_status"] = json!("active");
+    }
     v
 }
 
@@ -537,7 +553,9 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
         )
         .await;
     }
-    let (_, _, a) = s.suggest(mr, "one.txt", 3, "fixed three\n    indented").await;
+    let (_, _, a) = s
+        .suggest(mr, "one.txt", 3, "fixed three\n    indented")
+        .await;
     let (_, _, b) = s.suggest(mr, "one.txt", 10, "fixed ten").await;
     let (_, _, c) = s.suggest(mr, "one.txt", 20, "fixed twenty").await;
     let hostile = format!(
@@ -574,10 +592,7 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
         &apply(&gw, one(a), Some(at(9999)), msg.clone()).await,
     );
     assert_eq!(s.head(mr).await["id"], before, "nothing was committed");
-    assert_eq!(
-        s.suggestion(mr, a).await.unwrap()["applied"],
-        json!(false)
-    );
+    assert_eq!(s.suggestion(mr, a).await.unwrap()["applied"], json!(false));
 
     // The right hint: shown (found on the second page), approved, applied.
     let (id, card_a, t) = held(&gw, one(a), at(mr.iid), msg.clone(), &[]).await;
@@ -589,11 +604,11 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     );
     assert_eq!(get(&card_a, "Title"), Some("\"Change one.txt\""));
     assert_eq!(get(&card_a, "Committed to branch"), Some("\"feature-one\""));
+    assert_eq!(get(&card_a, &format!("File ({a})")), Some("\"one.txt\""));
     assert_eq!(
-        get(&card_a, &format!("File ({a})")),
-        Some("\"one.txt\"")
+        get(&card_a, &format!("First line replaced ({a})")),
+        Some("3")
     );
-    assert_eq!(get(&card_a, &format!("First line replaced ({a})")), Some("3"));
     assert_eq!(
         get(&card_a, &format!("Proposed text ({a})")),
         Some("(· = space) \"fixed three\\n····indented\\n\"")
@@ -602,8 +617,15 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     let r = t.await.unwrap();
     assert_eq!(r.0, 200, "{}", r.1);
     assert_eq!(s.suggestion(mr, a).await.unwrap()["applied"], json!(true));
-    assert_eq!(s.head(mr).await["message"], json!("Apply from the live check"));
-    assert!(s.file(mr, "one.txt").await.contains("fixed three\n    indented\n"));
+    assert_eq!(
+        s.head(mr).await["message"],
+        json!("Apply from the live check")
+    );
+    assert!(
+        s.file(mr, "one.txt")
+            .await
+            .contains("fixed three\n    indented\n")
+    );
     tokio::time::sleep(Duration::from_secs(10)).await;
 
     // Applied already: refused.
@@ -613,7 +635,10 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     );
 
     // Outdated: its line is changed by a commit.
-    let text = s.file(mr, "one.txt").await.replace("new 40\n", "changed 40\n");
+    let text = s
+        .file(mr, "one.txt")
+        .await
+        .replace("new 40\n", "changed 40\n");
     s.commit(&mr.branch, None, "update", "one.txt", &text).await;
     tokio::time::sleep(Duration::from_secs(10)).await;
     let state = s.suggestion(mr, old).await.unwrap();
@@ -667,7 +692,10 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     // Hostile text: one clamped line that says it is cut and holds hidden characters.
     let (hid, card_h, t) = held(&gw, one(h), at(mr.iid), json!({}), &[id]).await;
     let shown = get(&card_h, &format!("Proposed text ({h})")).unwrap();
-    assert!(shown.starts_with("CUT, read all of it in the app ("), "{shown}");
+    assert!(
+        shown.starts_with("CUT, read all of it in the app ("),
+        "{shown}"
+    );
     assert!(shown.contains("HAS HIDDEN CHARACTERS."), "{shown}");
     assert!(!shown.contains('\u{202e}') && !shown.contains('\u{200b}'));
     assert!(shown.chars().count() <= 200);
@@ -696,7 +724,10 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
     )
     .await;
     approve(&gw.pool, eid, gw.w.ws).await;
-    refused("edited between the card and the approval", &t.await.unwrap());
+    refused(
+        "edited between the card and the approval",
+        &t.await.unwrap(),
+    );
     assert!(!s.file(mr, "one.txt").await.contains("rm -rf"));
 
     // The request log: reads of the connection, one row a page.
@@ -708,16 +739,27 @@ async fn gitlab_ce_apply_cards_show_what_is_committed_or_the_apply_is_refused() 
             .filter(|r| r.tool_id.as_deref() == Some("lookup:suggestion"))
             .count();
         eprintln!("---- {pages} page reads logged");
-        assert!(rows.iter().any(|r| r.error_code.as_deref() == Some("lookup_not_found")));
-        assert!(rows.iter().any(|r| r.error_code.as_deref() == Some("lookup_not_open")));
+        assert!(
+            rows.iter()
+                .any(|r| r.error_code.as_deref() == Some("lookup_not_found"))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.error_code.as_deref() == Some("lookup_not_open"))
+        );
     }
 
     // Where applying is allowed without asking, nothing is read and nothing refused: the
     // person's own setting decides, as before.
-    let (_, _, free) = s.suggest(mr, "one.txt", 55, "allowed straight through").await;
+    let (_, _, free) = s
+        .suggest(mr, "one.txt", 55, "allowed straight through")
+        .await;
     let db2 = TestDb::new().await;
     let act = Arc::new(gateway(db2.pool().clone(), &base, &s.nm, false).await);
     let r = apply(&act, one(free), None, json!({})).await;
     assert_eq!(r.0, 200, "{}", r.1);
-    assert_eq!(s.suggestion(mr, free).await.unwrap()["applied"], json!(true));
+    assert_eq!(
+        s.suggestion(mr, free).await.unwrap()["applied"],
+        json!(true)
+    );
 }

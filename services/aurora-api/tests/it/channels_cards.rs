@@ -441,19 +441,22 @@ async fn a_chat_card_with_more_rows_than_it_holds_says_so() {
     for (rows, said) in [(12, None), (27, Some("15 more rows"))] {
         let id = w.approval(None).await;
         let fields: Vec<Value> = (0..rows)
-            .map(|i| json!({"label": format!("Row {i}"), "value": format!("value-{i}")}))
+            // Letters and digits only: a card escapes anything that could be markup.
+            .map(|i| json!({"label": format!("Row {i}"), "value": format!("cell{i}z")}))
             .collect();
-        sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1")
-            .bind(id)
-            .bind(Value::Array(fields))
-            .execute(w.pool())
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1",
+        )
+        .bind(id)
+        .bind(Value::Array(fields))
+        .execute(w.pool())
+        .await
+        .unwrap();
         w.fanout().await;
         let op = w.ops("message.post").await.pop().unwrap().1;
         let text = card_text(&op);
-        assert!(text.contains("value-11"), "{text}");
-        assert!(!text.contains("value-12"), "{text}");
+        assert!(text.contains("cell11z"), "{text}");
+        assert!(!text.contains("cell12z"), "{text}");
         match said {
             Some(s) => assert!(
                 text.contains("Not everything is shown here") && text.contains(s),

@@ -112,7 +112,9 @@ pub fn approval(
         .unwrap_or_default();
     // (P6-CARD-3) A chat card holds a limited number of rows: it never shows fewer than the
     // approval has without saying so.
-    let left_out = fields.len().saturating_sub(aurora_channels::card::MAX_FIELDS);
+    let left_out = fields
+        .len()
+        .saturating_sub(aurora_channels::card::MAX_FIELDS);
     fields.truncate(aurora_channels::card::MAX_FIELDS);
     if !fields.is_empty() {
         blocks.push(blk(Block::fields(
