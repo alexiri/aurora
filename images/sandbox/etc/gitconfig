@@ -1,0 +1,5 @@
+# The sandbox's default git identity: written at boot by the supervisor and system-level, so
+# anything set with `git config --global`, in a repository or on the command line wins. Git ignores
+# the include when the file is missing.
+[include]
+	path = /run/aurora/gitconfig

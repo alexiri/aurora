@@ -4,6 +4,7 @@ mod background;
 mod boot_proxy;
 mod common;
 mod exec_sftp;
+mod git_identity;
 mod home;
 mod inbound;
 mod pgrelay;
