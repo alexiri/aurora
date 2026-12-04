@@ -351,6 +351,13 @@ def check_app(app, paired, err):
         for c, _ in paired:
             if c.get("expect", {}).get("tool") == tid:
                 seen |= set((c["expect"].get("summary") or {}).get("fields", {}))
+        # (P6-CARD-3) A field of a `find` lookup is on the card once per value looked for,
+        # labelled "<label> (<value>)".
+        finds = {n for n, l in (tpl.get("lookups") or {}).items() if "find" in l}
+        for f in tpl.get("fields", []):
+            if f.get("source") == "lookup" and f.get("lookup") in finds:
+                if any(re.fullmatch(re.escape(f["label"]) + r" \([A-Za-z0-9_-]+\)", s) for s in seen):
+                    seen.add(f["label"])
         if want - seen:
             err(f"app {aid}: approvals.{tid} fields never asserted by a fixture: {sorted(want - seen)}")
 

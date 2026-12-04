@@ -424,6 +424,46 @@ async fn direct_conversation_approval_card_keeps_the_request_fields() {
     assert!(text.contains("a@b.c"), "{text}");
 }
 
+/// (P6-CARD-3) A chat card holds twelve rows: when the approval has more, the card says how
+/// many are missing, and one with twelve or fewer says nothing.
+#[tokio::test]
+async fn a_chat_card_with_more_rows_than_it_holds_says_so() {
+    let w = W::new(&FULL).await;
+    sqlx::query("UPDATE conversations SET kind='direct', direct_user_id=$1")
+        .bind(w.member)
+        .execute(w.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE thread_links SET kind='direct'")
+        .execute(w.pool())
+        .await
+        .unwrap();
+    for (rows, said) in [(12, None), (27, Some("15 more rows"))] {
+        let id = w.approval(None).await;
+        let fields: Vec<Value> = (0..rows)
+            .map(|i| json!({"label": format!("Row {i}"), "value": format!("value-{i}")}))
+            .collect();
+        sqlx::query("UPDATE approvals SET summary = jsonb_set(summary, '{fields}', $2) WHERE id=$1")
+            .bind(id)
+            .bind(Value::Array(fields))
+            .execute(w.pool())
+            .await
+            .unwrap();
+        w.fanout().await;
+        let op = w.ops("message.post").await.pop().unwrap().1;
+        let text = card_text(&op);
+        assert!(text.contains("value-11"), "{text}");
+        assert!(!text.contains("value-12"), "{text}");
+        match said {
+            Some(s) => assert!(
+                text.contains("Not everything is shown here") && text.contains(s),
+                "{text}"
+            ),
+            None => assert!(!text.contains("Not everything"), "{text}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn dashboard_decision_and_expiry_settle_the_card() {
     let w = W::new(&FULL).await;

@@ -94,7 +94,7 @@ pub fn approval(
         None => format!("{} wants to {}", sentence.agent.name, sentence.action),
     };
     let mut blocks = vec![Block::header("Approval needed"), Block::data(&title)];
-    let fields: Vec<(String, String)> = row
+    let mut fields: Vec<(String, String)> = row
         .summary
         .get("fields")
         .and_then(Value::as_array)
@@ -107,14 +107,22 @@ pub fn approval(
                         f.get("value")?.as_str()?.to_owned(),
                     ))
                 })
-                .take(aurora_channels::card::MAX_FIELDS)
                 .collect()
         })
         .unwrap_or_default();
+    // (P6-CARD-3) A chat card holds a limited number of rows: it never shows fewer than the
+    // approval has without saying so.
+    let left_out = fields.len().saturating_sub(aurora_channels::card::MAX_FIELDS);
+    fields.truncate(aurora_channels::card::MAX_FIELDS);
     if !fields.is_empty() {
         blocks.push(blk(Block::fields(
             fields.iter().map(|(l, v)| (l.as_str(), v.as_str())),
         ))?);
+    }
+    if left_out > 0 {
+        blocks.push(Block::text(&format!(
+            "Not everything is shown here: {left_out} more rows of this request are only on its approval page in Aurora. Read all of them before you decide."
+        )));
     }
     let mut ctx = format!("Agent: {}", row.agent_name.as_deref().unwrap_or("unknown"));
     if let Some(rule) = &row.rule_name {

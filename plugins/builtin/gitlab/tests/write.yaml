@@ -1017,7 +1017,12 @@
         Number of suggestions: "3"
         Suggestion numbers: "24, 25, 26"
         Merge request: "acme/widgets!45"
+        Title: '"Three"'
+        Committed to branch: '"b"'
+        Project number of that branch: "123"
         Commit message: "Apply three suggestions"
+        First line replaced (24): "4"
+        Open to apply (26): "true"
         File (24): '"b.rs"'
         Proposed text (24): '"four\n"'
         File (25): '"a.rs"'

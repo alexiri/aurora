@@ -182,6 +182,14 @@ fn every_violation_code_is_reachable() {
             )),
             "agent_operations_header",
         ),
+        // (P6-CARD-3) Only on a tool whose approval declares context hints.
+        (
+            "header x-aurora-context without hints",
+            one(&op(
+                ",\"params\":[{\"name\":\"X-Aurora-Context\",\"in\":\"header\",\"type\":\"string\"}]",
+            )),
+            "agent_operations_header",
+        ),
         (
             "body content type",
             one(&op(",\"body\":{\"content_type\":\"text/plain\"}")),

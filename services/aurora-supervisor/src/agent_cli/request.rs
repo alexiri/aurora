@@ -540,6 +540,30 @@ mod tests {
     }
 
     #[test]
+    fn the_context_header_is_the_one_other_aurora_header_an_operation_may_set() {
+        let o = op(r#"{"id":"x","method":"PUT","path":"/x","summary":"s",
+            "params":[{"name":"X-Aurora-Context","in":"header","required":true,"type":"string"}]}"#);
+        let b = build_operation(
+            &o,
+            &args(&["X-Aurora-Context=project=1; merge_request=2"]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            b.headers,
+            [(
+                "X-Aurora-Context".to_owned(),
+                "project=1; merge_request=2".to_owned()
+            )]
+        );
+        let e = build_operation(&o, &args(&[]), None).unwrap_err();
+        assert!(e.contains("missing required X-Aurora-Context"), "{e}");
+        for h in ["X-Aurora-Context-Id", "X-Aurora-Batch-Id"] {
+            assert!(header_forbidden(h), "{h}");
+        }
+    }
+
+    #[test]
     fn bodies_are_built_from_top_level_fields_or_taken_whole() {
         let o = op(
             r#"{"id":"mk","method":"POST","path":"/things","summary":"s",

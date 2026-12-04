@@ -7,6 +7,7 @@ mod app_skills_lint;
 mod app_skills_package;
 mod builtin_versions;
 mod family;
+mod find_lookups;
 mod grants_params;
 mod identify;
 mod instances;
