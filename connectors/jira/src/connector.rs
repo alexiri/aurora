@@ -222,7 +222,7 @@ impl JiraConnector {
             return Err(invalid("this Jira user name cannot be mentioned"));
         }
         // The expiry only informs; the connector reads it again for each presence.
-        let expires = rotation::expiry(&s, None, settings.now())
+        let expires = rotation::expiry(&s, None, settings)
             .await
             .ok()
             .and_then(|e| e.timestamp());
