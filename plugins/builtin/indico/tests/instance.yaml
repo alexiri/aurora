@@ -13,7 +13,8 @@
 - name: "instance: a write tool is classified and summarised on the registered host"
   connection: { instance_host: indico.example.org, credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://indico.example.org/rooms/api/bookings/42/cancel" }
-  expect: { tool: cancel_booking, summary: { title: "cancel a room booking", fields: { Booking: "42" } } }
+  lookups: { booking: { status: 200, body: '{"room_id":57,"start_dt":"2026-12-03T10:00:00","end_dt":"2026-12-03T11:00:00","booked_for_user":{"full_name":"Jane Doe"}}' } }
+  expect: { tool: cancel_booking, summary: { title: "cancel a room booking", fields: { Room ID: "57", Booked for: "Jane Doe", Booking: "42" } } }
 - name: "instance: a second registered host is served the same way"
   connection: { instance_host: indico.other.example, credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://indico.other.example/api/user/" }

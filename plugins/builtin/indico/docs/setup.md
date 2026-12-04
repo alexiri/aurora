@@ -127,6 +127,40 @@ no narrower write scope for its extended endpoints, so `full:everything` stays a
 > Indico through a **custom** grant (reads allowed, changes asked). Do not connect with an
 > administrator account for agent use.
 
+## What changed in 1.7.0
+
+Approval cards now name what some changes act on. When a change of one of these tools is held, Aurora
+makes one read of your Indico with the connection's own token and shows the answer on the card:
+
+| Tool | Read made | Card adds |
+|---|---|---|
+| `create_booking` | `GET /rooms/api/rooms/{id}` | the room's name and its location |
+| `cancel_booking`, `cancel_booking_occurrence` | `GET /rooms/api/bookings/{id}` | the room's number, the booking's start and end, and who it is booked for |
+| `add_favorite_room`, `remove_favorite_room` | `GET /rooms/api/rooms/{id}` | the room's name |
+
+An administrator approves these reads with the upgrade (the upgrade lists each one with what it shows).
+No tool gains or loses anything and no scope changes: grants and connections stay as they are. A held
+request of these five tools is now always waited for while the agent is running (it is not set aside to
+resume later, and an earlier "allow for a while" answer does not cover it), because the card is checked
+again against Indico when you approve; if Indico's answer changed, you are asked again.
+
+**Who sees names.** All five tools need `full:everything`, which also covers both reads, so every
+connection that may make the change may make the read. A card shows **"not verified: &lt;reason&gt;"**
+instead, with a warning, when Indico refuses the read (a personal token whose scopes you did not
+declare, or declared wrongly, cannot read: Aurora asks and Indico answers 403), when your Indico user
+may not see the room or the booking (a booking whose details Indico hides from you has no "booked
+for", so none of its values are shown as confirmed), when the booking or room is gone, when Indico is
+slow, or when the answer is larger than 64 KiB (a long recurring booking in a busy room can be). It
+never stops you from approving or refusing.
+
+**What the cards still cannot name:**
+
+- `book_room` (the official API) shows the room's number only. Aurora makes a card's read only through
+  the same address group as the held request, and `/api/roomBooking/…` and `/rooms/api/rooms/…` are
+  separate ones. Use `create_booking` for a card with the room's name.
+- The two cancellation cards show the room's number, not its name: Indico's booking answer does not
+  contain the name.
+
 ## What changed in 1.1.0
 
 - Indico is now **custom access only** (`grants.custom_only`, `grants.block_untooled`). The first
@@ -159,10 +193,11 @@ read such data.
 
 | Tool | Approval shows |
 |---|---|
-| `book_room` (official, same day) | room, times, time zone, booked-for login, reason |
-| `create_booking` (extended, recurrence and pre-booking) | room, start, end, repeat settings, booked-for user, reason, pre-booking, admin override, link |
-| `cancel_booking`, `cancel_booking_occurrence` | booking id (and date) |
-| `add_favorite_*`, `remove_favorite_*` for users, categories, events and rooms | the id |
+| `book_room` (official, same day) | room number, times, time zone, booked-for login, reason |
+| `create_booking` (extended, recurrence and pre-booking) | room name and location (read from Indico), room number, start, end, repeat settings, booked-for user, reason, pre-booking, admin override, link |
+| `cancel_booking`, `cancel_booking_occurrence` | room number, start, end and who it is booked for (read from Indico), booking id (and date) |
+| `add_favorite_room`, `remove_favorite_room` | room name (read from Indico), room number |
+| `add_favorite_*`, `remove_favorite_*` for users, categories and events | the id |
 | `prepare_event` | title, start, time zone, duration, type |
 
 **Refuse a booking whose summary lacks the room or the times.** The summary is built from the

@@ -15,6 +15,15 @@ fn read(path: &str) -> Manifest {
 }
 
 fn check(id: &str, previous: &str, shipped: &str) {
+    let w = check_upgrade(id, previous, shipped);
+    assert!(
+        w.is_empty(),
+        "{id} {previous} -> {shipped} widens permissions, so it would be held for approval: {w:?}"
+    );
+}
+
+/// The shared checks of an upgrade; returns what it widens (the caller says what is allowed).
+fn check_upgrade(id: &str, previous: &str, shipped: &str) -> Vec<aurora_registry::diff::Widening> {
     let old = read(&format!("tests/fixtures/previous/{id}-{previous}.yaml"));
     let new = read(&format!("../../plugins/builtin/{id}/plugin.yaml"));
     assert_eq!(old.package.version, previous);
@@ -28,11 +37,7 @@ fn check(id: &str, previous: &str, shipped: &str) {
         "{id}: additive manifest changes are a minor version"
     );
     assert_eq!(old.package.publisher, new.package.publisher);
-    let w = widens(&old, &new);
-    assert!(
-        w.is_empty(),
-        "{id} {previous} -> {shipped} widens permissions, so it would be held for approval: {w:?}"
-    );
+    widens(&old, &new)
 }
 
 #[test]
@@ -121,6 +126,26 @@ fn microsoft_365_1_9_0_previews_the_invitation_and_replaces_1_8_0_without_wideni
 }
 
 #[test]
-fn indico_1_2_0_replaces_1_1_1_without_widening() {
-    check("indico", "1.1.1", "1.6.2");
+fn indico_1_7_0_replaces_1_1_1_widening_only_its_card_lookups() {
+    // (P6-CARD-2) The booking and room cards read the booking or the room by id: a manifest
+    // widening an administrator approves, and the only one. Nothing else of the package widens.
+    let w = check_upgrade("indico", "1.1.1", "1.7.0");
+    let mut tools: Vec<String> = w
+        .iter()
+        .map(|x| match x {
+            aurora_registry::diff::Widening::Lookup { tool, .. } => tool.clone(),
+            other => panic!("indico 1.1.1 -> 1.7.0 widens more than lookups: {other:?}"),
+        })
+        .collect();
+    tools.sort();
+    assert_eq!(
+        tools,
+        [
+            "add_favorite_room",
+            "cancel_booking",
+            "cancel_booking_occurrence",
+            "create_booking",
+            "remove_favorite_room",
+        ]
+    );
 }
