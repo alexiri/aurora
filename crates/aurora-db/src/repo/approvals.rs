@@ -483,19 +483,39 @@ pub async fn decide(
     get(&mut *tx, id).await
 }
 
-/// (P6-CARD-4) The stored summaries of the pending approvals of one agent's batch: a batch
-/// allowed from a chat card is allowed only when each of them could be read there.
-pub async fn pending_batch_summaries<'e, E: sqlx::PgExecutor<'e>>(
+/// (FIX-331, D-555) What "Allow all once" on the chat card of approval `card_of` may allow:
+/// the pending members of its batch whose cards the person had in front of them there. That is
+/// `card_of` itself and every member of the same conversation whose own card was queued before
+/// it for the same space of the same integration and has reached the platform. A member raised
+/// after the card was sent is never among them. Returns `(id, stored summary)`.
+pub async fn batch_shown_in_chat<'e, E: sqlx::PgExecutor<'e>>(
     exec: E,
     agent_id: Uuid,
     batch_id: &str,
-) -> Result<Vec<serde_json::Value>, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT summary FROM approvals WHERE agent_id = $1 AND batch_id = $2 \
-         AND status = 'pending'",
+    card_of: Uuid,
+    integration_id: Uuid,
+) -> Result<Vec<(Uuid, serde_json::Value)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT a.id, a.summary FROM approvals a
+          WHERE a.agent_id = $1 AND a.batch_id = $2 AND a.status = 'pending'
+            AND (a.id = $3 OR EXISTS (
+                SELECT 1 FROM approvals s
+                  JOIN channel_cards k ON k.subject_kind = 'approval' AND k.subject_id = s.id
+                       AND k.integration_id = $4
+                  JOIN channel_cards c ON c.subject_kind = 'approval' AND c.subject_id = a.id
+                       AND c.integration_id = k.integration_id AND c.space_ref = k.space_ref
+                 WHERE s.id = $3 AND a.conversation_id IS NOT DISTINCT FROM s.conversation_id
+                   AND (c.created_at, c.id) < (k.created_at, k.id)
+                   AND (c.state = 'posted' OR EXISTS (
+                        SELECT 1 FROM channel_ops o WHERE o.id = c.post_op_id
+                           AND o.status = 'done'
+                           AND coalesce(o.result->>'message_ref', '') <> ''))))
+          ORDER BY a.created_at, a.id",
     )
     .bind(agent_id)
     .bind(batch_id)
+    .bind(card_of)
+    .bind(integration_id)
     .fetch_all(exec)
     .await?)
 }
@@ -538,8 +558,9 @@ pub async fn pending_same_kind_conversations(
 
 /// (P5-UX-16, C-982) Approves the other pending approvals of the same agent, account and tool, one
 /// by one with [`decide`] (so each notifies and starts its resume window), in the caller's
-/// transaction. Only those of the conversations the caller has `locked` (or without one): an
-/// approval raised since stays pending. Returns the rows it approved.
+/// transaction. (FIX-331, D-555) Only those named in `seen`, and only of the conversations the
+/// caller has `locked` (or without one): a request the person did not see stays pending.
+/// Returns the rows it approved.
 #[allow(clippy::too_many_arguments)]
 pub async fn approve_same_kind(
     tx: &mut sqlx::PgConnection,
@@ -551,17 +572,20 @@ pub async fn approve_same_kind(
     via: &str,
     resume_window_secs: u64,
     locked: &[Uuid],
+    seen: &[Uuid],
 ) -> Result<Vec<ApprovalRow>, DbError> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM approvals WHERE agent_id = $1 AND connection_id = $2 AND tool_id = $3 \
          AND status = 'pending' AND deadline > now() AND id <> $4 \
-         AND (conversation_id IS NULL OR conversation_id = ANY($5)) ORDER BY created_at, id",
+         AND (conversation_id IS NULL OR conversation_id = ANY($5)) AND id = ANY($6) \
+         ORDER BY created_at, id",
     )
     .bind(agent_id)
     .bind(connection_id)
     .bind(tool_id)
     .bind(except)
     .bind(locked)
+    .bind(seen)
     .fetch_all(&mut *tx)
     .await?;
     let mut out = Vec::new();
@@ -598,7 +622,8 @@ pub async fn batch_visible(
     .await?)
 }
 
-/// Decide every pending approval of the batch (same agent) the user may decide. Only those of the
+/// Decide the pending approvals of the batch (same agent) the user may decide: with `only`
+/// (FIX-331, D-555: always for an allow) those named there, else every one. Only those of the
 /// conversations the caller has `locked` (or without one): a member raised since stays pending,
 /// as in [`approve_same_kind`].
 /// Returns `(id, workspace_id)` of the rows this call resolved.
@@ -614,6 +639,7 @@ pub async fn decide_batch(
     via: &str,
     resume_window_secs: u64,
     locked: &[Uuid],
+    only: Option<&[Uuid]>,
 ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbError> {
     let rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE approvals a SET status = $6, decided_by_user_id = $1, decided_via = $7, \
@@ -625,6 +651,7 @@ pub async fn decide_batch(
          AND {} \
          AND ($2::uuid IS NULL OR a.org_id = $2) AND ($3::uuid IS NULL OR a.workspace_id = $3) \
          AND (a.conversation_id IS NULL OR a.conversation_id = ANY($9)) \
+         AND ($10::uuid[] IS NULL OR a.id = ANY($10)) \
          RETURNING a.id, a.workspace_id, a.org_id",
         may_decide()
     )))
@@ -637,6 +664,7 @@ pub async fn decide_batch(
     .bind(via)
     .bind(resume_window_secs as f64)
     .bind(locked)
+    .bind(only)
     .fetch_all(&mut *tx)
     .await?;
     for (id, w, _) in &rows {

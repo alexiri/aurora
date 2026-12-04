@@ -129,7 +129,7 @@ async fn a_decision_after_the_deadline_is_refused_and_expires_the_approval() {
         &h,
         "/v1/approvals/batches/late/decision",
         ("cookie", &c),
-        json!({"decision": "approve", "agent_id": f.agent}),
+        json!({"decision": "approve", "agent_id": f.agent, "ids": [b1, b2]}),
     )
     .await;
     assert_eq!(
@@ -150,10 +150,11 @@ async fn a_decision_after_the_deadline_is_refused_and_expires_the_approval() {
         &h,
         "/v1/approvals/batches/mixed/decision",
         ("cookie", &c),
-        json!({"decision": "approve", "agent_id": f.agent}),
+        json!({"decision": "approve", "agent_id": f.agent, "ids": [m1, m2]}),
     )
     .await;
     assert_eq!((s, v["decided"].as_u64()), (200, Some(1)), "{v}");
+    assert_eq!(v["not_decided"], json!([m1]), "{v}");
     assert_eq!(
         (status(m1).await.as_str(), status(m2).await.as_str()),
         ("expired", "approved")
@@ -256,7 +257,11 @@ async fn batch_decides_only_agents_rows_caller_may_decide() {
         .await
         .unwrap();
 
+    // A member that arrived after the person looked: not named, so not allowed.
+    let late = approval(&h, &f, f.ws, f.agent, Some("b1")).await;
     let c = cookie(&mt);
+    // (FIX-331, D-555) An older page names nothing: nothing is allowed, and it is told to
+    // reload.
     let (s, v) = post(
         &h,
         "/v1/approvals/batches/b1/decision",
@@ -264,7 +269,47 @@ async fn batch_decides_only_agents_rows_caller_may_decide() {
         json!({"decision":"approve","agent_id":f.agent}),
     )
     .await;
+    assert_eq!(
+        (s, v["error"]["code"].as_str()),
+        (409, Some("batch_ids_required")),
+        "{v}"
+    );
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("Reload"),
+        "{v}"
+    );
+    let pending: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM approvals WHERE status = 'pending'")
+            .fetch_one(h.pool())
+            .await
+            .unwrap();
+    assert_eq!(pending, 5);
+    // Too many at once.
+    let many: Vec<Uuid> = (0..=aurora_core::limits::APPROVAL_DECIDE_IDS_MAX)
+        .map(|_| Uuid::now_v7())
+        .collect();
+    let (s, _) = post(
+        &h,
+        "/v1/approvals/batches/b1/decision",
+        ("cookie", &c),
+        json!({"decision":"approve","agent_id":f.agent,"ids":many}),
+    )
+    .await;
+    assert_eq!(s, 400);
+    // Of the named ids only the waiting members of this batch and agent that the caller may
+    // decide are decided; the others (another workspace, another agent, no such approval) change
+    // nothing and are reported. A name given twice counts once.
+    let unknown = Uuid::now_v7();
+    let (s, v) = post(
+        &h,
+        "/v1/approvals/batches/b1/decision",
+        ("cookie", &c),
+        json!({"decision":"approve","agent_id":f.agent,
+               "ids":[mine1, mine2, mine2, not_mine, other, unknown, unknown]}),
+    )
+    .await;
     assert_eq!((s, v["decided"].as_u64()), (200, Some(2)), "{v}");
+    assert_eq!(v["not_decided"], json!([not_mine, other, unknown]), "{v}");
     let status = |id: Uuid| {
         let p = h.pool().clone();
         async move {
@@ -279,6 +324,27 @@ async fn batch_decides_only_agents_rows_caller_may_decide() {
     assert_eq!(status(mine2).await, "approved");
     assert_eq!(status(not_mine).await, "pending");
     assert_eq!(status(other).await, "pending");
+    assert_eq!(status(late).await, "pending");
+    // Named again: answered already.
+    let (s, v) = post(
+        &h,
+        "/v1/approvals/batches/b1/decision",
+        ("cookie", &c),
+        json!({"decision":"approve","agent_id":f.agent,"ids":[mine1]}),
+    )
+    .await;
+    assert_eq!((s, v["decided"].as_u64()), (200, Some(0)));
+    assert_eq!(v["not_decided"], json!([mine1]), "{v}");
+    // "Block all" without ids denies every waiting member: it lets nothing through.
+    let (s, v) = post(
+        &h,
+        "/v1/approvals/batches/b1/decision",
+        ("cookie", &c),
+        json!({"decision":"deny","agent_id":f.agent}),
+    )
+    .await;
+    assert_eq!((s, v["decided"].as_u64()), (200, Some(1)));
+    assert_eq!(status(late).await, "denied");
     // Repeat: nothing pending left -> 0
     let (s, v) = post(
         &h,

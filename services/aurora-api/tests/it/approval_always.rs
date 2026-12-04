@@ -226,6 +226,8 @@ async fn always_allow_moves_only_the_asked_tool_and_approves_the_same_kind() {
     let a1 = approval(&x, Some("create_item"), Some(x.conn), x.ask_rule).await;
     let a2 = approval(&x, Some("create_item"), Some(x.conn), x.ask_rule).await;
     let other = approval(&x, Some("delete_item"), Some(x.conn), x.ask_rule).await;
+    // (FIX-331, D-555) Of the same kind, but not among the requests the person saw.
+    let unseen = approval(&x, Some("create_item"), Some(x.conn), x.ask_rule).await;
     assert_eq!(
         grant_lists(&x).await,
         (
@@ -237,7 +239,7 @@ async fn always_allow_moves_only_the_asked_tool_and_approves_the_same_kind() {
         &x,
         &x.w.owner,
         a1,
-        json!({"decision": "approve", "always": true}),
+        json!({"decision": "approve", "always": true, "also_ids": [a2, other]}),
     )
     .await;
     assert_eq!(s, 200, "{v}");
@@ -250,6 +252,7 @@ async fn always_allow_moves_only_the_asked_tool_and_approves_the_same_kind() {
     // The other approval of the same kind went ahead; the other tool still asks.
     assert_eq!(status(&x, a2).await, "approved");
     assert_eq!(status(&x, other).await, "pending");
+    assert_eq!(status(&x, unseen).await, "pending");
     // Only the asked tool moved; the access stays Ask before changes with the change listed.
     assert_eq!(
         grant_lists(&x).await,
@@ -303,6 +306,26 @@ async fn always_allow_moves_only_the_asked_tool_and_approves_the_same_kind() {
         2,
         "pending is written before the answer"
     );
+}
+
+/// (FIX-331, D-555) A page that names no other request (an older one, the conversation card)
+/// answers the one it shows: no other waiting request goes ahead.
+#[tokio::test]
+async fn always_allow_without_named_requests_approves_only_the_asked_one() {
+    let x = world().await;
+    let a1 = approval(&x, Some("create_item"), Some(x.conn), x.ask_rule).await;
+    let a2 = approval(&x, Some("create_item"), Some(x.conn), x.ask_rule).await;
+    let (s, v) = decide(
+        &x,
+        &x.w.owner,
+        a1,
+        json!({"decision": "approve", "always": true}),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["always_applied"]["also_approved"], 0);
+    assert_eq!(status(&x, a1).await, "approved");
+    assert_eq!(status(&x, a2).await, "pending");
 }
 
 #[tokio::test]

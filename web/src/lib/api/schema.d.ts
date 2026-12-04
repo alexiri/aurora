@@ -3483,7 +3483,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decide all pending approvals of a batch for one agent that the caller may decide. */
+        /**
+         * Decide pending approvals of a batch for one agent that the caller may decide: an allow the
+         *     ones named in `ids`, a denial those or, without `ids`, all of them.
+         */
         post: operations["decideApprovalBatch"];
         delete?: never;
         options?: never;
@@ -9944,11 +9947,22 @@ export interface components {
         BatchDecided: {
             /** Format: int32 */
             decided: number;
+            /**
+             * @description (FIX-331, D-555) The named ids that were not decided: not a waiting member of this batch
+             *     that the caller may decide (answered already, expired, or no such member).
+             */
+            not_decided: string[];
         };
         BatchDecisionBody: {
             /** Format: uuid */
             agent_id: string;
             decision: components["schemas"]["Decision"];
+            /**
+             * @description (FIX-331, D-555) The members of the batch to decide: the ones the person saw. Required
+             *     with `approve` (409 `batch_ids_required` without it); with `deny`, absent means every
+             *     waiting member.
+             */
+            ids?: string[] | null;
         };
         /** @enum {string} */
         BlockedReason: "name_taken" | "budget" | "invalid";
@@ -11447,6 +11461,11 @@ export interface components {
         /** @enum {string} */
         Decision: "approve" | "deny";
         DecisionBody: {
+            /**
+             * @description (FIX-331, D-555) With `always`: the other waiting requests the person saw. Of those, the
+             *     ones of the same kind go ahead too; every other one stays waiting.
+             */
+            also_ids?: string[] | null;
             /**
              * @description (C-982, SEC-131) With `approve`: also stop asking for this kind of change. Needs
              *     `can_own` of the agent's workspace; only for a question the agent's access asked.
@@ -35732,6 +35751,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

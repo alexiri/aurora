@@ -212,7 +212,7 @@ async fn a_batch_of_parked_approvals_writes_exactly_one_followup() {
             Method::POST,
             "/v1/approvals/batches/b1/decision",
             &[("cookie", &w.cookie), ("origin", ORIGIN)],
-            Some(json!({"decision": "approve", "agent_id": w.f.agent})),
+            Some(json!({"decision": "approve", "agent_id": w.f.agent, "ids": ids})),
         )
         .await;
     assert_eq!(s.as_u16(), 200, "{v}");

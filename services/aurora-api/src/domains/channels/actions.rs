@@ -370,7 +370,7 @@ impl Click<'_> {
                 }
                 self.consume(claims, exp).await?;
                 let d = gate(*decision);
-                crate::domains::approvals::service::decide(s, c, a.id, d, false).await?;
+                crate::domains::approvals::service::decide(s, c, a.id, d, false, &[]).await?;
                 Ok(Done::new("approval.decide"))
             }
             ActionKind::ApprovalBatchDecide {
@@ -389,19 +389,32 @@ impl Click<'_> {
                 }
                 self.authorize_subject(c, a.workspace_id, a.conversation_id)
                     .await?;
-                // (P6-CARD-4) Allowing the batch allows every waiting request of it: not from
-                // chat while one of them cannot be read in the space the click came from (a
-                // shared space shows no proposed text, review).
-                if *decision == Decision::Approve {
+                // (FIX-331, D-555) "Allow all once" allows what the person had in front of
+                // them: this card's request and the earlier waiting members of the batch whose
+                // cards were posted in the same space before it. A later one stays waiting.
+                // (P6-CARD-4) And not from chat while one of those cannot be read in the space
+                // the click came from (a shared space shows no proposed text, review).
+                // "Block all" blocks every waiting member: it lets nothing through.
+                let shown = if *decision == Decision::Approve {
                     let space = self.click_space(&a).await?;
-                    if approvals::pending_batch_summaries(&s.pool, *agent_id, &batch)
-                        .await?
+                    let shown = approvals::batch_shown_in_chat(
+                        &s.pool,
+                        *agent_id,
+                        &batch,
+                        a.id,
+                        self.integ.id,
+                    )
+                    .await?;
+                    if shown
                         .iter()
-                        .any(|x| !cards::build::allowable_from(x, space))
+                        .any(|(_, x)| !cards::build::allowable_from(x, space))
                     {
                         return refuse("not_whole", cards::build::NOT_WHOLE);
                     }
-                }
+                    Some(shown.into_iter().map(|(id, _)| id).collect::<Vec<_>>())
+                } else {
+                    None
+                };
                 self.consume(claims, exp).await?;
                 crate::domains::approvals::service::decide_batch(
                     s,
@@ -409,6 +422,7 @@ impl Click<'_> {
                     &batch,
                     *agent_id,
                     gate(*decision),
+                    shown.as_deref(),
                 )
                 .await?;
                 Ok(Done::new("approval.batch_decide"))

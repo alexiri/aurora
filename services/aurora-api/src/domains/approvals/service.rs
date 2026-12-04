@@ -81,6 +81,7 @@ async fn apply_always(
     tx: &mut audit::Tx,
     row: &ApprovalRow,
     locked: &[Uuid],
+    seen: &[Uuid],
 ) -> Result<(AlwaysApplied, Vec<ApprovalRow>, Vec<AuditEvent>), ApiError> {
     if !matches!(c.principal, Principal::Session { .. }) {
         return Err(always_not_available(
@@ -155,6 +156,7 @@ async fn apply_always(
         via(c),
         s.ops().approvals.park.resume_window_secs,
         locked,
+        seen,
     )
     .await?;
     let applied = AlwaysApplied {
@@ -173,10 +175,14 @@ pub async fn decide(
     id: Uuid,
     decision: Decision,
     always: bool,
+    // (FIX-331, D-555) The other waiting requests the person saw: Always allow lets through
+    // only those of the same kind among them.
+    also: &[Uuid],
 ) -> Result<Approval, ApiError> {
     if always && decision != Decision::Approve {
         return Err(always_not_available("Always allow goes with approving."));
     }
+    named_ids_within_limit(also, "/also_ids")?;
     let existing = approvals::get(&s.pool, id)
         .await?
         .ok_or_else(|| ApiError::not_found("Approval not found."))?;
@@ -247,7 +253,7 @@ pub async fn decide(
     let mut applied = None;
     let mut extra_events: Vec<AuditEvent> = Vec::new();
     if always {
-        let (a, others, events) = apply_always(s, c, &mut tx, &row, &conversations).await?;
+        let (a, others, events) = apply_always(s, c, &mut tx, &row, &conversations, also).await?;
         super::resume::after_decide(&mut tx, s, &others, true).await?;
         for o in &others {
             extra_events.push(decision_event(c, o, Decision::Approve, false));
@@ -322,13 +328,29 @@ pub async fn ask_approvers(
         .map(|n| (n as u32, a))
 }
 
+fn named_ids_within_limit(ids: &[Uuid], pointer: &str) -> Result<(), ApiError> {
+    if ids.len() > aurora_core::limits::APPROVAL_DECIDE_IDS_MAX {
+        return Err(ApiError::invalid_field(
+            "Too many requests are named at once.",
+            pointer,
+            "too many ids",
+        ));
+    }
+    Ok(())
+}
+
+/// (FIX-331, D-555) Decides the batch's pending members named in `ids`, and reports the named
+/// ids that were not decided. An allow must name them: nothing a person did not see is allowed.
+/// A denial without `ids` denies every waiting member (it lets nothing through).
 pub async fn decide_batch(
     s: &AppState,
     c: &Caller,
     batch_id: &str,
     agent_id: Uuid,
     decision: Decision,
-) -> Result<u32, ApiError> {
+    ids: Option<&[Uuid]>,
+) -> Result<(u32, Vec<Uuid>), ApiError> {
+    named_ids_within_limit(ids.unwrap_or_default(), "/ids")?;
     let (org, ws) = scope(c);
     if !approvals::batch_visible(&s.pool, c.user_id, org, ws, agent_id, batch_id).await? {
         // RFE-012: a plain member who can see the batch is told it needs an approver.
@@ -336,6 +358,15 @@ pub async fn decide_batch(
             return Err(crate::http::auth::approver_required(org, ws));
         }
         return Err(ApiError::not_found("Batch not found."));
+    }
+    // After authorization, so a caller without a right learns nothing from it. An older page
+    // that names nothing allows nothing.
+    if decision == Decision::Approve && ids.is_none() {
+        return Err(ApiError::conflict(
+            "batch_ids_required",
+            "Reload the page and try again: allowing several requests at once names the ones \
+             you have seen.",
+        ));
     }
     let mut tx = audit::begin(s).await?;
     // As for one decision: the conversations and their tasks before the rows.
@@ -364,8 +395,15 @@ pub async fn decide_batch(
         via(c),
         s.ops().approvals.park.resume_window_secs,
         &conversations,
+        ids,
     )
     .await?;
+    let mut not_decided: Vec<Uuid> = Vec::new();
+    for id in ids.unwrap_or_default() {
+        if !rows.iter().any(|(r, _, _)| r == id) && !not_decided.contains(id) {
+            not_decided.push(*id);
+        }
+    }
     if rows.is_empty() && expired > 0 {
         // Nothing left to decide: the batch ran out of time. The expiry commits; the call is 409.
         tx.commit().await.map_err(aurora_db::DbError::from)?;
@@ -402,7 +440,7 @@ pub async fn decide_batch(
         })
         .collect();
     audit::commit_critical_many(tx, &events).await?;
-    Ok(u32::try_from(rows.len()).unwrap_or(u32::MAX))
+    Ok((u32::try_from(rows.len()).unwrap_or(u32::MAX), not_decided))
 }
 
 /// Pending approvals the caller may decide; waits up to `wait` seconds (<=30)

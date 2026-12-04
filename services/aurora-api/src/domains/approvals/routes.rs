@@ -149,7 +149,15 @@ async fn decide(
     Json(b): Json<DecisionBody>,
 ) -> Result<Json<Approval>, ApiError> {
     Ok(Json(
-        service::decide(&s, &c, id, b.decision, b.always == Some(true)).await?,
+        service::decide(
+            &s,
+            &c,
+            id,
+            b.decision,
+            b.always == Some(true),
+            b.also_ids.as_deref().unwrap_or_default(),
+        )
+        .await?,
     ))
 }
 
@@ -159,11 +167,13 @@ fn chooser(c: &Caller) -> Option<uuid::Uuid> {
     matches!(c.principal, crate::http::auth::Principal::Session { .. }).then_some(c.user_id)
 }
 
-/// Decide all pending approvals of a batch for one agent that the caller may decide.
+/// Decide pending approvals of a batch for one agent that the caller may decide: an allow the
+/// ones named in `ids`, a denial those or, without `ids`, all of them.
 #[utoipa::path(post, path = "/approvals/batches/{batch_id}/decision", operation_id = "decideApprovalBatch", tag = "approvals",
     params(("batch_id" = String, Path, description = "Batch id")),
     request_body = BatchDecisionBody,
-    responses((status = 200, body = BatchDecided), (status = 404, body = ErrorEnvelope)),
+    responses((status = 200, body = BatchDecided), (status = 404, body = ErrorEnvelope),
+        (status = 409, body = ErrorEnvelope)),
     security(("session" = []), ("api_key" = [])))]
 async fn decide_batch(
     c: Caller,
@@ -171,8 +181,19 @@ async fn decide_batch(
     Path(batch_id): Path<String>,
     Json(b): Json<BatchDecisionBody>,
 ) -> Result<Json<BatchDecided>, ApiError> {
-    let decided = service::decide_batch(&s, &c, &batch_id, b.agent_id, b.decision).await?;
-    Ok(Json(BatchDecided { decided }))
+    let (decided, not_decided) = service::decide_batch(
+        &s,
+        &c,
+        &batch_id,
+        b.agent_id,
+        b.decision,
+        b.ids.as_deref(),
+    )
+    .await?;
+    Ok(Json(BatchDecided {
+        decided,
+        not_decided,
+    }))
 }
 
 /// (FIX-252) The web origin card's **Ask an approver**: the stored requester of the peer task

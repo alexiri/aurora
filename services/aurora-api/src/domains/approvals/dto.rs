@@ -326,17 +326,29 @@ pub struct DecisionBody {
     /// `can_own` of the agent's workspace; only for a question the agent's access asked.
     #[serde(default)]
     pub always: Option<bool>,
+    /// (FIX-331, D-555) With `always`: the other waiting requests the person saw. Of those, the
+    /// ones of the same kind go ahead too; every other one stays waiting.
+    #[serde(default)]
+    pub also_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct BatchDecisionBody {
     pub decision: Decision,
     pub agent_id: Uuid,
+    /// (FIX-331, D-555) The members of the batch to decide: the ones the person saw. Required
+    /// with `approve` (409 `batch_ids_required` without it); with `deny`, absent means every
+    /// waiting member.
+    #[serde(default)]
+    pub ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct BatchDecided {
     pub decided: u32,
+    /// (FIX-331, D-555) The named ids that were not decided: not a waiting member of this batch
+    /// that the caller may decide (answered already, expired, or no such member).
+    pub not_decided: Vec<Uuid>,
 }
 
 /// (FIX-252) The answer of the origin card's **Ask an approver**: how many deciders were

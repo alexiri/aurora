@@ -24,6 +24,8 @@ pub const APPROVAL_NOTIFY_DELAY: Duration = Duration::from_secs(20);
 pub const APPROVAL_WATCHER_TTL: Duration = Duration::from_secs(45);
 /// (RFE-011a) e-mails per user per hour; the rest fold into a digest.
 pub const APPROVAL_EMAIL_PER_USER_HOUR: u32 = 20;
+/// (FIX-331, D-555) The most approvals one decision may name as seen.
+pub const APPROVAL_DECIDE_IDS_MAX: usize = 1_000;
 /// (P4-011B, RFE-011b) default `approvals.park.threshold_secs`: effective timeouts above it park.
 pub const PARK_THRESHOLD: Duration = Duration::from_secs(900);
 /// (P4-011B) default `approvals.park.max_timeout_secs`: the longest deadline of a parked approval.

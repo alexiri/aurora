@@ -569,18 +569,20 @@ async fn a_chat_card_allows_only_a_proposed_text_it_shows_whole() {
     }
 }
 
-/// (P6-CARD-4) "Allow all once" from a card that is whole does not allow a waiting member of the
-/// batch that chat cannot show.
+/// (P6-CARD-4) "Allow all once" from a card that is whole does not allow an earlier waiting
+/// member of the batch that chat cannot show.
 #[tokio::test]
 async fn a_batch_is_not_allowed_from_chat_past_a_member_it_cannot_show() {
     let w = W::new(&FULL).await;
     direct(&w).await;
-    let short = w.approval(Some(("b1", 2))).await;
-    w.fanout().await;
-    let op = w.ops("message.post").await.pop().unwrap().1;
-    let all = W::token(&op, "Allow all once");
     let long = w.approval(Some(("b1", 2))).await;
     proposes(&w, long, &"line\n".repeat(80)).await;
+    w.fanout().await;
+    w.deliver().await;
+    let short = w.approval(Some(("b1", 2))).await;
+    w.fanout().await;
+    w.deliver().await;
+    let all = W::token(&post_of(&w, short).await, "Allow all once");
     let out = w.click(w.integ, &all, "U_MEMBER", None).await;
     assert_eq!(
         (out["result"].as_str(), out["reason"].as_str()),
@@ -589,6 +591,71 @@ async fn a_batch_is_not_allowed_from_chat_past_a_member_it_cannot_show() {
     );
     for id in [short, long] {
         assert_eq!(w.status("approvals", id).await, "pending");
+    }
+}
+
+/// The posted card of approval `id`.
+async fn post_of(w: &W, id: Uuid) -> Value {
+    let key = format!("approval:{id}");
+    w.ops("message.post")
+        .await
+        .into_iter()
+        .find(|p| p.2.as_deref() == Some(key.as_str()))
+        .unwrap()
+        .1
+}
+
+/// (FIX-331, D-555) "Allow all once" allows what was in front of the person: the clicked card's
+/// request and the earlier ones whose cards had reached the space. One raised after the card was
+/// sent stays waiting (even one chat could never show), and so does an earlier one whose card
+/// never arrived. "Block all" still blocks every waiting member.
+#[tokio::test]
+async fn allow_all_from_chat_decides_only_the_cards_posted_up_to_the_clicked_one() {
+    let w = W::new(&FULL).await;
+    direct(&w).await;
+    let lost = w.approval(Some(("b1", 5))).await;
+    w.fanout().await;
+    sqlx::query("UPDATE channel_ops SET status = 'failed' WHERE dedupe_key = $1")
+        .bind(format!("approval:{lost}"))
+        .execute(w.pool())
+        .await
+        .unwrap();
+    w.fanout().await;
+    let first = w.approval(Some(("b1", 5))).await;
+    w.fanout().await;
+    w.deliver().await;
+    let clicked = w.approval(Some(("b1", 5))).await;
+    w.fanout().await;
+    w.deliver().await;
+    let op = post_of(&w, clicked).await;
+    let said = card_text(&op);
+    assert!(said.contains("earlier requests posted here"), "{said}");
+    let late = w.approval(Some(("b1", 5))).await;
+    proposes(&w, late, &"line\n".repeat(80)).await;
+    w.fanout().await;
+    w.deliver().await;
+    let out = w
+        .click(w.integ, &W::token(&op, "Allow all once"), "U_MEMBER", None)
+        .await;
+    assert_eq!(out["result"], "done", "{out}");
+    for id in [first, clicked] {
+        assert_eq!(w.status("approvals", id).await, "approved");
+    }
+    for id in [lost, late] {
+        assert_eq!(w.status("approvals", id).await, "pending");
+    }
+    // "Block all" on a card sent before `late`: it lets nothing through, so it blocks all.
+    let out = w
+        .click(
+            w.integ,
+            &W::token(&post_of(&w, first).await, "Block all"),
+            "U_MEMBER",
+            None,
+        )
+        .await;
+    assert_eq!(out["result"], "done", "{out}");
+    for id in [lost, late] {
+        assert_eq!(w.status("approvals", id).await, "denied");
     }
 }
 
@@ -603,12 +670,14 @@ async fn a_shared_space_allows_no_proposed_text_by_batch_or_token() {
         if !shared {
             direct(&w).await;
         }
-        let plain = w.approval(Some(("b1", 2))).await;
-        w.fanout().await;
-        let op = w.ops("message.post").await.pop().unwrap().1;
-        let all = W::token(&op, "Allow all once");
         let text = w.approval(Some(("b1", 2))).await;
         proposes(&w, text, "first\nsecond").await;
+        w.fanout().await;
+        w.deliver().await;
+        let plain = w.approval(Some(("b1", 2))).await;
+        w.fanout().await;
+        w.deliver().await;
+        let all = W::token(&post_of(&w, plain).await, "Allow all once");
         let out = w
             .click_in(w.integ, &all, "U_MEMBER", None, Some("C1"))
             .await;
@@ -965,11 +1034,7 @@ async fn batch_cards_decide_all_of_the_agents_batch() {
     w.deliver().await;
     let posts = w.ops("message.post").await;
     assert_eq!(posts.len(), 2);
-    let op = &posts
-        .iter()
-        .find(|p| p.2.as_deref() == Some(format!("approval:{a}").as_str()))
-        .unwrap()
-        .1;
+    let op = &post_of(&w, b).await;
     let labels: Vec<_> = W::tokens(op).into_iter().map(|t| t.0).collect();
     assert_eq!(
         labels,

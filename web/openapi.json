@@ -20656,7 +20656,7 @@
         "tags": [
           "approvals"
         ],
-        "summary": "Decide all pending approvals of a batch for one agent that the caller may decide.",
+        "summary": "Decide pending approvals of a batch for one agent that the caller may decide: an allow the\nones named in `ids`, a denial those or, without `ids`, all of them.",
         "operationId": "decideApprovalBatch",
         "parameters": [
           {
@@ -20700,6 +20700,15 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -55789,13 +55798,22 @@
       "BatchDecided": {
         "type": "object",
         "required": [
-          "decided"
+          "decided",
+          "not_decided"
         ],
         "properties": {
           "decided": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "not_decided": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "(FIX-331, D-555) The named ids that were not decided: not a waiting member of this batch\nthat the caller may decide (answered already, expired, or no such member)."
           }
         }
       },
@@ -55812,6 +55830,17 @@
           },
           "decision": {
             "$ref": "#/components/schemas/Decision"
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "(FIX-331, D-555) The members of the batch to decide: the ones the person saw. Required\nwith `approve` (409 `batch_ids_required` without it); with `deny`, absent means every\nwaiting member."
           }
         }
       },
@@ -60297,6 +60326,17 @@
           "decision"
         ],
         "properties": {
+          "also_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "(FIX-331, D-555) With `always`: the other waiting requests the person saw. Of those, the\nones of the same kind go ahead too; every other one stays waiting."
+          },
           "always": {
             "type": [
               "boolean",

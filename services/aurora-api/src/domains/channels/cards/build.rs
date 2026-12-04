@@ -342,12 +342,20 @@ pub fn approval(
             )?;
         }
     }
+    let in_batch = row.batch_id.is_some() && row.batch_total.is_some_and(|total| total > 1);
+    // (FIX-331, D-555) What the two batch buttons decide.
+    if in_batch && whole {
+        ctx.push_str(
+            " · Allow all once: this and the batch's earlier requests posted here; \
+             Block all: every waiting one",
+        );
+    }
     blocks.push(Block::context(&ctx));
     if row.parked {
         blocks.push(Block::text(&parked_sentence(resume_window_secs)));
     }
     if let Some(batch) = &row.batch_id
-        && row.batch_total.is_some_and(|total| total > 1)
+        && in_batch
     {
         // Allowing the batch allows this one too: not from a card that leaves rows out.
         items.extend(approval_buttons(
