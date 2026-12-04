@@ -4,8 +4,12 @@
 use std::sync::Arc;
 
 use aurora_core::limits::ATTACH_OUT_FILE_MAX;
-use aurora_protocol::runner::{AttachmentUploadMeta, Code, MemoryWriteRequest};
-use aurora_protocol::supervisor::{FileCommit, FilePart, FileResult, MemoryWriteResult};
+use aurora_protocol::runner::{
+    AttachmentUploadMeta, Code, MemoryWriteRequest, WatchArm, WatchArmRequest,
+};
+use aurora_protocol::supervisor::{
+    FileCommit, FilePart, FileResult, MemoryWriteResult, WatchArmResult,
+};
 use aurora_protocol::tools::{ToolCall, ToolCallBody, ToolError, ToolResult};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -105,6 +109,48 @@ pub(super) fn spawn_memory_write(
             },
         };
         reply(&session, "memory.write.result", &out);
+    });
+}
+
+/// (FIX-334) The API's own code and message, which the agent reads, when it refused.
+fn refusal(e: &ApiError) -> Option<ToolError> {
+    if let ApiError::Status { body, .. } = e
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(body)
+        && let (Some(code), Some(message)) =
+            (v["error"]["code"].as_str(), v["error"]["message"].as_str())
+    {
+        return tool_error(code, message);
+    }
+    api_error(e)
+}
+
+/// (FIX-334) `watch.arm` -> `POST /watch-arms` -> `watch.arm.result`. Always answered, so the
+/// supervisor never has to guess.
+pub(super) fn spawn_watch_arm(shared: &Arc<Shared>, session: &Arc<Session>, arm: WatchArm) {
+    let (shared, session) = (shared.clone(), session.clone());
+    tokio::spawn(async move {
+        let Ok(_permit) = shared.plane.acquire().await else {
+            return;
+        };
+        let watch_id = arm.watch_id;
+        let req = WatchArmRequest {
+            sandbox_id: session.sandbox_id,
+            boot_id: session.boot_id,
+            arm,
+        };
+        let error = match shared.api() {
+            Some(api) => api.watch_arm(&req).await.err().map(|e| refusal(&e)),
+            None => Some(tool_error(
+                "api_unavailable",
+                "the platform API is unreachable",
+            )),
+        };
+        let out = WatchArmResult {
+            watch_id,
+            ok: error.is_none(),
+            error: error.flatten(),
+        };
+        reply(&session, "watch.arm.result", &out);
     });
 }
 

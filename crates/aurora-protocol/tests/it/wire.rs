@@ -257,6 +257,11 @@ fn supervisor_handshake_and_frames() -> R {
         json!({"seq": 2, "ack": 1, "kind": "memory.write.result", "body":
         {"key": "k", "ok": true, "revision": 2}}),
     )?;
+    let armed: Frame<RunnerToSupervisor> = rt(
+        json!({"seq": 2, "ack": 1, "kind": "watch.arm.result", "body":
+        {"watch_id": U1, "ok": false, "error": {"code": "agent_frozen", "message": "paused"}}}),
+    )?;
+    assert!(!matches!(armed.msg, RunnerToSupervisor::Other(_)));
     rt::<Frame<RunnerToSupervisor>>(json!({"seq": 2, "ack": 1, "kind": "file.result", "body":
         {"upload_id": "u", "ok": true, "attachment_id": U1}}))?;
     rt::<Frame<RunnerToSupervisor>>(
@@ -277,6 +282,12 @@ fn supervisor_handshake_and_frames() -> R {
             json!({"call_id": "c", "conversation_id": U1, "turn_id": U2, "tool": "t", "args": {"a": 1}}),
         ),
         ("memory.write", json!({"key": "k", "content": "c"})),
+        (
+            "watch.arm",
+            json!({"watch_id": U1, "process": {"process_id": U2, "state": "running", "name": "ci",
+                "command": "make", "busy": false}, "kind": "pattern", "pattern": "ok",
+                "conversation_id": U3, "turn_id": U4}),
+        ),
         (
             "file.part",
             json!({"upload_id": "u", "index": 0, "data_b64": "QUJD"}),

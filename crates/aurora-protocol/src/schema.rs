@@ -36,6 +36,11 @@ pub fn all() -> Vec<(&'static str, Schema)> {
         ),
         ("runner_channel_ref", schema_for!(r::ChannelRef)),
         ("runner_ok_response", schema_for!(r::OkResponse)),
+        ("runner_watch_arm_request", schema_for!(r::WatchArmRequest)),
+        (
+            "runner_watch_arm_response",
+            schema_for!(r::WatchArmResponse),
+        ),
         (
             "runner_memory_write_request",
             schema_for!(r::MemoryWriteRequest),

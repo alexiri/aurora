@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! BE-065: peer tasks, tools, queueing, budget/TTL close, fire-time authority, app-turn cap.
 
-use crate::common::ORIGIN;
+use crate::common::{ORIGIN, bearer, cookie};
 use crate::peers_rig::{Rig, rig};
 use aurora_api::domains::peer_tasks::service as peers;
 use serde_json::{Value, json};
@@ -1258,92 +1258,124 @@ async fn a_pending_approval_keeps_the_task_open_when_the_receiving_turn_ends() {
 /// An armed `process_watch` and what the wake test needs to report its firing.
 struct WatchReg {
     watch: Uuid,
+    /// The agent that set it: the one whose conversation it is.
+    agent: Uuid,
     sandbox: Uuid,
     boot: Uuid,
     replica: Uuid,
 }
 
 impl Duo {
-    /// The receiving agent's own registration: a sandbox of `b`, its running process and an
-    /// armed `process_watch` in the task's peer conversation.
+    /// The receiving agent's own registration: an armed `process_watch` set from the running
+    /// turn of the task's peer conversation.
     async fn arm_watch(&self, task: Uuid) -> WatchReg {
         let pc = self.rig.peer_conversation(task).await;
+        self.arm_watch_in(pc).await
+    }
+
+    /// A runner registered through the API with a running sandbox of the conversation's agent,
+    /// and an exit watch armed through the runner route from the running turn of
+    /// `conversation`.
+    async fn arm_watch_in(&self, conversation: Uuid) -> WatchReg {
+        let pool = self.rig.h.pool();
+        let agent: Uuid = sqlx::query_scalar("SELECT agent_id FROM conversations WHERE id = $1")
+            .bind(conversation)
+            .fetch_one(pool)
+            .await
+            .unwrap();
         // The sandbox is unique per agent: start this test's registration clean.
         sqlx::query("DELETE FROM sandboxes WHERE agent_id = $1")
-            .bind(self.b)
-            .execute(self.rig.h.pool())
+            .bind(agent)
+            .execute(pool)
             .await
             .unwrap();
         // A runner with a live replica (the rig itself registers none).
-        let runner = Uuid::now_v7();
-        let hash = {
-            let mut h = runner.as_bytes().to_vec();
-            h.extend_from_slice(runner.as_bytes());
-            h
-        };
-        sqlx::query(
-            "INSERT INTO runners (id, name, token_hash, installation_fingerprint)
-             VALUES ($1, $2, $3, 'fix-253b')",
-        )
-        .bind(runner)
-        .bind(format!("fix-253b-{runner}"))
-        .bind(hash)
-        .execute(self.rig.h.pool())
-        .await
-        .unwrap();
-        let replica = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO runner_replicas (id, runner_id, advertised_host, version, started_at,
-                last_seen_at)
-             VALUES ($1,$2,'runner-a','0',now(),now())",
-        )
-        .bind(replica)
-        .bind(runner)
-        .execute(self.rig.h.pool())
-        .await
-        .unwrap();
+        let admin = self
+            .rig
+            .h
+            .user(
+                &format!("watch-admin-{}@x.io", Uuid::now_v7().simple()),
+                true,
+            )
+            .await;
+        let (_, session) = self.rig.h.good_session(admin).await;
+        let (s, _, v) = self
+            .rig
+            .h
+            .send(
+                http::Method::POST,
+                "/v1/admin/runners",
+                &[("cookie", &cookie(&session)), ("origin", ORIGIN)],
+                Some(json!({"name": format!("watch-{}", Uuid::now_v7().simple())})),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let auth = bearer(v["token"].as_str().unwrap());
+        let runner: Uuid = v["runner"]["id"].as_str().unwrap().parse().unwrap();
+        let (s, _, v) = self
+            .rig
+            .h
+            .send(
+                http::Method::POST,
+                "/v1/runner/register",
+                &[("authorization", auth.as_str())],
+                Some(json!({"version": "0.1", "backend": "fake",
+                    "advertised_host": "runner-a", "capabilities": crate::hosted::caps()})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let replica: Uuid = v["replica_id"].as_str().unwrap().parse().unwrap();
+        // The peers rig runs no dispatch: the sandbox and the turn's boot are set as a start
+        // and a delivery leave them.
         let sb = Uuid::now_v7();
         let boot = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO sandboxes (id, agent_id, runner_id, channel_replica_id, state, boot_id)
-             VALUES ($1,$2,$3,$4,'running',$5)",
+            "INSERT INTO sandboxes (id, agent_id, runner_id, owner_replica_id,
+                channel_replica_id, state, boot_id)
+             VALUES ($1,$2,$3,$4,$4,'running',$5)",
         )
         .bind(sb)
-        .bind(self.b)
+        .bind(agent)
         .bind(runner)
         .bind(replica)
         .bind(boot)
-        .execute(self.rig.h.pool())
+        .execute(pool)
         .await
         .unwrap();
-        let p = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO processes (id, agent_id, sandbox_id, boot_id, name, command, status,
-                busy, started_at)
-             VALUES ($1,$2,$3,$4,'dev','sleep 1000','running',true,now())",
-        )
-        .bind(p)
-        .bind(self.b)
-        .bind(sb)
-        .bind(boot)
-        .execute(self.rig.h.pool())
-        .await
-        .unwrap();
+        let turn = self
+            .rig
+            .running_turn(conversation)
+            .await
+            .expect("a watch is set from a running turn");
+        sqlx::query("UPDATE turns SET status = 'running', boot_id = $2 WHERE id = $1")
+            .bind(turn)
+            .bind(boot)
+            .execute(pool)
+            .await
+            .unwrap();
         let w = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO watches (id, process_id, agent_id, conversation_id, kind, status,
-                expires_at)
-             VALUES ($1,$2,$3,$4,'exit','armed', now() + interval '1 hour')",
-        )
-        .bind(w)
-        .bind(p)
-        .bind(self.b)
-        .bind(pc)
-        .execute(self.rig.h.pool())
-        .await
-        .unwrap();
+        let (s, _, v) = self
+            .rig
+            .h
+            .send(
+                http::Method::POST,
+                "/v1/runner/watch-arms",
+                &[
+                    ("authorization", auth.as_str()),
+                    ("x-aurora-replica", &replica.to_string()),
+                ],
+                Some(json!({
+                    "sandbox_id": sb, "boot_id": boot, "watch_id": w, "kind": "exit",
+                    "conversation_id": conversation, "turn_id": turn,
+                    "process": {"process_id": Uuid::now_v7(), "state": "running",
+                        "name": "dev", "command": "sleep 1000", "busy": true},
+                })),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
         WatchReg {
             watch: w,
+            agent,
             sandbox: sb,
             boot,
             replica,
@@ -1434,7 +1466,7 @@ impl Duo {
         use aurora_api::domains::hosted::reports;
         let facts = aurora_db::repo::hosted::SandboxFacts {
             sandbox_id: w.sandbox,
-            agent_id: self.b,
+            agent_id: w.agent,
             runner_id: None,
             state: "running".into(),
             boot_id: Some(w.boot),
@@ -1549,74 +1581,10 @@ async fn a_one_time_schedule_moves_the_task_to_waiting() {
 async fn a_watch_of_another_conversation_does_not_keep_the_task_alive() {
     let d = duo().await;
     let task = Rig::id(&d.send("run the pipeline").await["peer_task_id"]);
-    // The watch exists, but it watches in the requester's conversation, not the task's.
-    // (A registration of the receiving agent in its own other conversation — never this task's.)
-    let other = d.conv;
-    let runner = Uuid::now_v7();
-    let hash = {
-        let mut h = runner.as_bytes().to_vec();
-        h.extend_from_slice(runner.as_bytes());
-        h
-    };
-    sqlx::query(
-        "INSERT INTO runners (id, name, token_hash, installation_fingerprint)
-         VALUES ($1, $2, $3, 'fix-253b')",
-    )
-    .bind(runner)
-    .bind(format!("fix-253b-{runner}"))
-    .bind(hash)
-    .execute(d.rig.h.pool())
-    .await
-    .unwrap();
-    let replica = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO runner_replicas (id, runner_id, advertised_host, version, started_at,
-            last_seen_at)
-         VALUES ($1,$2,'runner-a','0',now(),now())",
-    )
-    .bind(replica)
-    .bind(runner)
-    .execute(d.rig.h.pool())
-    .await
-    .unwrap();
-    let sb = Uuid::now_v7();
-    let boot = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO sandboxes (id, agent_id, runner_id, channel_replica_id, state, boot_id)
-         VALUES ($1,$2,$3,$4,'running',$5)",
-    )
-    .bind(sb)
-    .bind(d.b)
-    .bind(runner)
-    .bind(replica)
-    .bind(boot)
-    .execute(d.rig.h.pool())
-    .await
-    .unwrap();
-    let p = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO processes (id, agent_id, sandbox_id, boot_id, name, command, status, busy,
-            started_at)
-         VALUES ($1,$2,$3,$4,'dev','sleep 1000','running',true,now())",
-    )
-    .bind(p)
-    .bind(d.b)
-    .bind(sb)
-    .bind(boot)
-    .execute(d.rig.h.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO watches (id, process_id, agent_id, conversation_id, kind, status, expires_at)
-         VALUES ($1,$2,$3,$4,'exit','armed', now() + interval '1 hour')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(p)
-    .bind(d.b)
-    .bind(other)
-    .execute(d.rig.h.pool())
-    .await
-    .unwrap();
+    // A watch the receiving agent set from another of its own conversations, never this task's.
+    let other = d.rig.conversation(d.b).await;
+    d.rig.turn(other, d.b, "person", Some(d.rig.p.id)).await;
+    d.arm_watch_in(other).await;
     d.finish_receiving_turn(task).await;
     assert_eq!(d.rig.task_status(task).await, "cancelled");
     assert_eq!(d.rig.notices(d.conv, "peer_task_waiting").await.len(), 0);
@@ -2376,6 +2344,7 @@ async fn a_watch_that_ends_without_firing_cancels_the_waiting_task() {
     d.finish_receiving_turn(task).await;
     assert_eq!(peers::sweep(d.rig.h.pool()).await.unwrap(), 0);
     assert_eq!(d.rig.task_status(task).await, "waiting");
+    // A watch ended with no report to this task: only the row says so (boot ends: runner_plane).
     sqlx::query("UPDATE watches SET status = 'lost' WHERE id = $1")
         .bind(w.watch)
         .execute(d.rig.h.pool())
@@ -2551,7 +2520,8 @@ async fn a_wake_and_a_recheck_wait_for_the_task_conversation_before_the_link_and
     assert_eq!(d.rig.task_status(task).await, "open");
     assert!(d.rig.running_turn(pc).await.is_some(), "the wake turn runs");
 
-    // The re-check of a waiting task whose watch was lost.
+    // The re-check of a waiting task whose watch was lost (set on the row: the re-check alone is
+    // under test here, not the boot end that loses watches).
     let w = d.arm_watch(task).await;
     d.finish_receiving_turn(task).await;
     sqlx::query("UPDATE watches SET status = 'lost' WHERE id = $1")

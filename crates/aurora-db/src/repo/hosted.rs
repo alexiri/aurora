@@ -1182,6 +1182,151 @@ pub async fn upsert_process(
         > 0)
 }
 
+/// (FIX-334, C-1257) The `processes` row of a watched process: created from the state the arm
+/// carried when the debounced `process.state` has not made it yet, never rewritten (a report is
+/// newer than the carried state). The row is locked, which orders the arms of one process;
+/// `false` when it belongs to another sandbox, boot or agent.
+pub async fn claim_watched_process(
+    conn: &mut PgConnection,
+    p: &ProcessUpsert<'_>,
+) -> Result<bool, DbError> {
+    sqlx::query(
+        "INSERT INTO processes (id, agent_id, sandbox_id, boot_id, name, command, status, busy,
+                exit_code, tail, started_at, ended_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10,''), now(),
+                 CASE WHEN $7 = 'running' THEN NULL ELSE now() END)
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(p.id)
+    .bind(p.agent_id)
+    .bind(p.sandbox_id)
+    .bind(p.boot_id)
+    .bind(p.name)
+    .bind(p.command)
+    .bind(p.status)
+    .bind(p.busy)
+    .bind(p.exit_code)
+    .bind(p.tail)
+    .execute(&mut *conn)
+    .await?;
+    let mine: Option<bool> = sqlx::query_scalar(
+        "SELECT agent_id = $2 AND sandbox_id = $3 AND boot_id = $4 FROM processes
+         WHERE id = $1 FOR UPDATE",
+    )
+    .bind(p.id)
+    .bind(p.agent_id)
+    .bind(p.sandbox_id)
+    .bind(p.boot_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(mine == Some(true))
+}
+
+#[derive(Debug, Clone)]
+pub struct NewWatch<'a> {
+    pub id: Uuid,
+    pub process_id: Uuid,
+    pub agent_id: Uuid,
+    pub conversation_id: Uuid,
+    /// `exit` | `output` | `silence`.
+    pub kind: &'a str,
+    pub pattern: Option<&'a str>,
+    pub silence_secs: Option<i32>,
+}
+
+/// Whether watch `w.id` exists, and if so whether it is this very watch (a repeated arm).
+pub async fn existing_watch(
+    conn: &mut PgConnection,
+    w: &NewWatch<'_>,
+) -> Result<Option<bool>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT process_id = $2 AND agent_id = $3 AND conversation_id = $4 AND kind = $5
+                AND pattern IS NOT DISTINCT FROM $6 AND silence_secs IS NOT DISTINCT FROM $7
+         FROM watches WHERE id = $1",
+    )
+    .bind(w.id)
+    .bind(w.process_id)
+    .bind(w.agent_id)
+    .bind(w.conversation_id)
+    .bind(w.kind)
+    .bind(w.pattern)
+    .bind(w.silence_secs)
+    .fetch_optional(conn)
+    .await?)
+}
+
+pub async fn armed_watches_of_process(
+    conn: &mut PgConnection,
+    process: Uuid,
+) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM watches WHERE process_id = $1 AND status = 'armed'",
+    )
+    .bind(process)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Record an armed watch that ends by itself after `ttl_secs`.
+pub async fn insert_watch(
+    conn: &mut PgConnection,
+    w: &NewWatch<'_>,
+    ttl_secs: f64,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO watches (id, process_id, agent_id, conversation_id, kind, pattern,
+                silence_secs, status, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'armed', now() + make_interval(secs => $8))",
+    )
+    .bind(w.id)
+    .bind(w.process_id)
+    .bind(w.agent_id)
+    .bind(w.conversation_id)
+    .bind(w.kind)
+    .bind(w.pattern)
+    .bind(w.silence_secs)
+    .bind(ttl_secs)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The status of a watch of this agent.
+pub async fn watch_status(
+    conn: &mut PgConnection,
+    watch: Uuid,
+    agent: Uuid,
+) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT status FROM watches WHERE id = $1 AND agent_id = $2")
+            .bind(watch)
+            .bind(agent)
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+/// End up to `limit` armed watches past `expires_at` (a frozen agent's are kept); returns
+/// `(conversation, process name)` of each.
+pub async fn expire_watches(
+    conn: &mut PgConnection,
+    limit: i64,
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE watches w SET status = 'expired', updated_at = now()
+         FROM processes p
+         WHERE p.id = w.process_id AND w.id IN (
+             SELECT x.id FROM watches x
+             WHERE x.status = 'armed' AND x.expires_at <= now() AND NOT {}
+             ORDER BY x.expires_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+         RETURNING w.conversation_id, p.name",
+        crate::repo::freeze::frozen_agent_sql("x.agent_id")
+    )))
+    .bind(limit)
+    .fetch_all(conn)
+    .await?)
+}
+
 /// `watch.fired`: arm -> fired for a watch of this agent; returns its conversation.
 pub async fn fire_watch(
     conn: &mut PgConnection,

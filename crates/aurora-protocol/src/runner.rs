@@ -1418,6 +1418,9 @@ pub struct SessionReport {
 pub struct ProcessState {
     pub process_id: String,
     pub state: ProcessStatus,
+    /// (FIX-334) The name the agent gave the process; absent from an older supervisor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1432,6 +1435,81 @@ pub struct ProcessState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProcessStates {
     pub processes: Vec<ProcessState>,
+}
+
+open_vocab! {
+    /// (FIX-334, C-1257) What a watch waits for.
+    pub enum WatchArmKind {
+        Exit = "exit", Pattern = "pattern", Silence = "silence",
+    }
+}
+
+/// (FIX-334, C-1257) `watch.arm`: a `process_watch` the platform must record before the agent is
+/// told it is set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WatchArm {
+    pub watch_id: Uuid,
+    /// The watched process as it is now: its `process.state` may not have been sent yet.
+    pub process: ProcessState,
+    pub kind: WatchArmKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence_secs: Option<u64>,
+    /// The calling turn and its conversation, where the wake will land.
+    pub conversation_id: Uuid,
+    pub turn_id: Uuid,
+}
+
+/// Longest a silence watch waits for output (seconds).
+pub const MAX_SILENCE_SECS: u64 = 86_400;
+
+impl Validate for WatchArm {
+    fn validate(&self) -> Result<(), ValidationError> {
+        let bad = |field, reason| Err(ValidationError::Invalid { field, reason });
+        check_chars("process.process_id", &self.process.process_id, 64)?;
+        if let Some(n) = &self.process.name {
+            check_chars("process.name", n, 64)?;
+        }
+        if let Some(c) = &self.process.command {
+            check_bytes("process.command", c, 4096)?;
+        }
+        if let Some(t) = &self.process.tail {
+            check_bytes("process.tail", t, limits::PROCESS_TAIL)?;
+        }
+        match self.kind {
+            WatchArmKind::Exit => Ok(()),
+            WatchArmKind::Pattern => match &self.pattern {
+                Some(p) if !p.is_empty() => check_bytes("pattern", p, limits::WATCH_PATTERN_MAX),
+                _ => bad("pattern", "required for a pattern watch"),
+            },
+            WatchArmKind::Silence => match self.silence_secs {
+                Some(1..=MAX_SILENCE_SECS) => Ok(()),
+                _ => bad("silence_secs", "must be 1..=86400"),
+            },
+            WatchArmKind::Other(_) => bad("kind", "must be pattern, silence or exit"),
+        }
+    }
+}
+
+/// `POST /watch-arms`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WatchArmRequest {
+    pub sandbox_id: Uuid,
+    pub boot_id: Uuid,
+    #[serde(flatten)]
+    pub arm: WatchArm,
+}
+
+impl Validate for WatchArmRequest {
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.arm.validate()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WatchArmResponse {
+    pub watch_id: Uuid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

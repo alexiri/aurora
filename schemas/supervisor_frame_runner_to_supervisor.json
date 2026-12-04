@@ -1211,6 +1211,33 @@
         "turn_id"
       ],
       "type": "object"
+    },
+    "WatchArmResult": {
+      "description": "(FIX-334, C-1257) The platform's answer to `watch.arm`.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "watch_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "watch_id",
+        "ok"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1348,6 +1375,20 @@
         },
         "kind": {
           "const": "memory.write.result"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/WatchArmResult"
+        },
+        "kind": {
+          "const": "watch.arm.result"
         }
       },
       "required": [

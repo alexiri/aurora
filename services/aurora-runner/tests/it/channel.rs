@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -382,6 +382,52 @@ async fn memory_write_and_file_upload_round_trip() {
     .unwrap();
     let m = next(&mut ws).await;
     assert_eq!(m["body"]["ok"], false);
+}
+
+/// (FIX-334, C-1257) `watch.arm` is a plane call with the channel's own sandbox and boot; the
+/// API's yes or no comes back as `watch.arm.result`.
+#[tokio::test]
+async fn watch_arm_is_posted_for_the_channel_and_answered() {
+    let api = MockServer::start().await;
+    let (sandbox, boot) = (Uuid::new_v4(), Uuid::new_v4());
+    let (watch, refused) = (Uuid::new_v4(), Uuid::new_v4());
+    mount_claim(&api, sandbox, boot).await;
+    mount_hold(&api).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/runner/watch-arms"))
+        .and(body_partial_json(
+            json!({"sandbox_id": sandbox, "boot_id": boot, "watch_id": watch}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"watch_id": watch})))
+        .mount(&api)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/runner/watch-arms"))
+        .and(body_partial_json(json!({"watch_id": refused})))
+        .respond_with(ResponseTemplate::new(409).set_body_json(
+            json!({"error": {"code": "agent_frozen", "message": "The agent is paused."}}),
+        ))
+        .mount(&api)
+        .await;
+    let r = rig(&api).await;
+    let mut ws = connect(r.addr, bootstrap_hello()).await;
+    next(&mut ws).await;
+    let body = |id: Uuid| {
+        json!({"watch_id": id, "process": {"process_id": Uuid::new_v4(), "state": "running",
+            "name": "ci", "command": "make", "busy": false}, "kind": "exit",
+            "conversation_id": Uuid::new_v4(), "turn_id": Uuid::new_v4()})
+    };
+    ws.send(frame(1, "watch.arm", body(watch))).await.unwrap();
+    let m = next(&mut ws).await;
+    assert_eq!(m["kind"], "watch.arm.result", "{m}");
+    assert_eq!(m["body"]["watch_id"], watch.to_string());
+    assert_eq!(m["body"]["ok"], true);
+    ws.send(frame(2, "watch.arm", body(refused))).await.unwrap();
+    let m = next(&mut ws).await;
+    assert_eq!(m["kind"], "watch.arm.result", "{m}");
+    assert_eq!(m["body"]["ok"], false);
+    assert_eq!(m["body"]["error"]["code"], "agent_frozen", "{m}");
+    assert_eq!(m["body"]["error"]["message"], "The agent is paused.", "{m}");
 }
 
 #[tokio::test]

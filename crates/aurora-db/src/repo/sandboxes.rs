@@ -133,6 +133,16 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<SandboxRow>
     .await?)
 }
 
+/// (FIX-334) Hold the sandbox row shared to the end of the transaction: its boot cannot end
+/// meanwhile.
+pub async fn lock_shared(conn: &mut PgConnection, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("SELECT 1 FROM sandboxes WHERE id = $1 FOR SHARE")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Arm 1: sandboxes of this runner whose owner replica is not live move to `replica`.
 pub async fn take_over(
     conn: &mut PgConnection,

@@ -61,6 +61,7 @@ All requests: `Authorization: Bearer aur_…`; after registration also
 | `POST /channel/release` | `{ sandbox_id, boot_id }` |
 | `POST /tool-calls` | `ToolCall` → `ToolResult` (synchronous, ≤ `TOOL_CALL_TIMEOUT`) |
 | `POST /memory-writes` | `{ sandbox_id, boot_id, key, title?, description?, content }` → `{ revision }` or error |
+| `POST /watch-arms` | (FIX-334, D-556, C-1257) `{ sandbox_id, boot_id, watch_id, process: { process_id, state, name, command, busy?, exit_code?, tail? }, kind: "exit"|"pattern"|"silence", pattern?, silence_secs?, conversation_id, turn_id }` → `{ watch_id }` or error (`404` unknown sandbox; `409 fenced`, `turn_not_active`, `agent_frozen`, `watch_limit`, `unknown_process`, `watch_exists`; `400 invalid_request`). Records the watch `armed`, which is what lets it keep the computer awake and wake the agent; repeating the same arm answers the same |
 | `POST /attachments` | headers `X-Aurora-Sandbox`, `X-Aurora-Boot`, `X-Aurora-Conversation`, `X-Aurora-Turn`, `X-Aurora-Filename`, `X-Aurora-Caption?`; body = file bytes → `{ attachment_id }` |
 | `GET /attachments/{id}` | inbound file bytes for delivery (only attachments bound to turns delivered to this runner's sandboxes) |
 | `GET /sandboxes` | → `{ sandboxes: [{ sandbox_id, agent_id, boot_id?, desired: "running"|"stopped"|"deleted", home_ref }] }` for this runner |
@@ -144,7 +145,7 @@ are dropped.
 | `send_now.result` | `{ turn_id, outcome: "moved"|"nothing_running"|"unsupported" }` | event |
 | `session` | `{ conversation_id, session_ref, epoch }` | `harness_session_ref` (ignored if epoch is stale or the boot was restarted) |
 | `process.state` | `{ processes: [ProcessState] }` | `processes` upsert |
-| `watch.fired` | `{ watch_id, detail }` | watch turn |
+| `watch.fired` | `{ watch_id, detail }` | the armed watch becomes `fired` and starts a watch turn; (FIX-334, C-1257) `duplicate` only for a watch already `fired`; an id with no row for this agent is `invalid` `unknown_watch`, one that ended otherwise `invalid` `watch_not_armed`, a frozen agent's `invalid` `frozen` — each logged at `warn` with agent, sandbox, boot and watch id |
 | `gate.result` | `{ turn_id, outcome: "quiet"|"wake"|"failed", output? }` | schedule run outcome |
 | `ports.state` | `{ ports: [int] }` | `listening_ports` |
 | `session.purged` | (phase 2, RFE-010) `{ conversation_id, session_ref, ok }` | completes the `session_purges` row (`ok = false` keeps it pending) |
@@ -179,7 +180,7 @@ are dropped.
 
 Runner → supervisor kinds: `turn.deliver`, `turn.message`, `turn.send_now`,
 `turn.abort`, `turn.notice`, `session.release`, `session.purge` (phase 2, RFE-010), `home.sync`, `tool.result`,
-`memory.write.result`, `file.result`, `shutdown`; (phase 4, P4-PRV-1/2) `preview.start`
+`memory.write.result`, (FIX-334, C-1257) `watch.arm.result` (`{ watch_id, ok, error? }`), `file.result`, `shutdown`; (phase 4, P4-PRV-1/2) `preview.start`
 (`{ port }`), `stream.open`, `stream.credit`, `stream.close` and **binary data messages**
 (`§W18`: stream frames are outside the seq/ack lineage).
 
@@ -187,7 +188,7 @@ Supervisor → runner kinds: `ready`, `home.synced`, `turn.started`, `turn.event
 (`{ turn_id, n, event }`), (FIX-253, part B) `turn.idle.events`
 (`{ turn_id, events }`, the idle child's work after the turn), `turn.progress`, `turn.result`, `steer.result`,
 `send_now.result`, `session`, `process.state`, `watch.fired`, `gate.result`,
-`ports.state`, `tool.call`, `memory.write`, `file.part` (`{ upload_id, index,
+`ports.state`, `tool.call`, `memory.write`, (FIX-334, C-1257) `watch.arm` (`{ watch_id, process, kind, pattern?, silence_secs?, conversation_id, turn_id }`; the supervisor tells the agent the watch is set only after a successful `watch.arm.result`, and sends no `watch.fired` for it before), `file.part` (`{ upload_id, index,
 data_b64 }` ≤ 144 KiB decoded, so the base64 frame stays under `WS_FRAME_MAX`; spec fix S-06), `file.commit` (`{ upload_id, conversation_id,
 turn_id, filename, caption?, sha256, size }`), (phase 4, P4-PRV-2) `stream.opened`, `stream.refused`,
 `stream.credit`, `stream.close` and binary data messages (`§W18`).

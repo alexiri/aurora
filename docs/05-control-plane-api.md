@@ -433,7 +433,10 @@ Arms, evaluated in this order per poll (detail of each in `10`/`11`):
    (`TURN_STALL`; phase 2, RFE-011a: not for turns with a `pending` approval,
    `07 §Approval deadlines`), ceiling warnings and ceiling failures (`TURN_CEILING`).
 9. **Schedules**: claim due schedules (`fire_lease_until`), create turns (`10`).
-10. **Watches**: convert watches of lost/parked processes; expire watches.
+10. **Watches**: convert watches of lost/parked processes; expire watches
+    ((FIX-334, C-1257) an `armed` row past `expires_at` becomes `expired` with a
+    notice in its conversation; a frozen agent's are left; watches are armed through
+    `POST /v1/runner/watch-arms`, `16 §W5`).
 11. **Housekeeping slices**: close runtime intervals for stopped boots; mark
     processes of ended boots `lost`/`parked`.
 

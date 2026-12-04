@@ -343,17 +343,20 @@ async fn sleep_now_outcomes() {
         .execute(r.h.pool())
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO watches (id, process_id, agent_id, conversation_id, kind, status, expires_at)
-         VALUES ($1,$2,$3,$4,'exit','armed', now() + interval '1 hour')",
-    )
-    .bind(Uuid::now_v7())
-    .bind(p)
-    .bind(lv.agent)
-    .bind(lv.conv)
-    .execute(r.h.pool())
-    .await
-    .unwrap();
+    // The agent arms the watch from a running turn, through the runner route.
+    r.say(lv.conv, "watch it").await;
+    let turn: Uuid = r.deliver().await["turn_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        r.report(&lv, json!({"kind": "turn.started", "turn_id": turn}))
+            .await,
+        "applied"
+    );
+    crate::watches::armed(&r, &lv, turn, p).await;
+    crate::watches::done(&r, &lv, turn).await;
     let (s, v) = sleep(&r, &me, lv.agent).await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["error"]["details"]["reasons"], json!(["watch"]), "{v}");

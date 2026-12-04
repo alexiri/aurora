@@ -291,6 +291,11 @@ fn inbound_frame(kind: &str, body: Value) -> RunnerToSupervisor {
 }
 
 async fn rig() -> Rig {
+    rig_with(ToolsConfig::default().call_timeout).await
+}
+
+/// [`rig`] whose tools socket waits `call_timeout` for the runner's answer.
+async fn rig_with(call_timeout: Duration) -> Rig {
     let ws = TempDir::new().keep();
     fs::create_dir_all(ws.join(".aurora")).unwrap();
     let sock = ws.join("tools.sock");
@@ -301,6 +306,7 @@ async fn rig() -> Rig {
     cfg.process = ProcessConfig::new(ws.clone());
     cfg.tools.socket = Some(sock.clone());
     cfg.tools.registry = Some(crate::common::registry_with_this_process_as_harness(CONV));
+    cfg.tools.call_timeout = call_timeout;
     let seen = Seen::default();
     let sup = Supervisor::new(
         cfg,
@@ -647,4 +653,196 @@ async fn send_file_through_the_supervisor_and_the_tools_socket() {
         v["result"]["content"][0]["text"],
         json!({"attachment_id": attachment_id}).to_string()
     );
+}
+
+// ------------------------------------------------------------- process_watch
+
+/// One tools-socket call as the harness makes it; the `ToolResult` it answers.
+async fn socket_call(sock: PathBuf, tool: &str, args: Value) -> Value {
+    let mut s = tokio::net::UnixStream::connect(&sock).await.unwrap();
+    let mut line = serde_json::to_vec(&BridgeRequest {
+        id: 1,
+        session: CONV.into(),
+        method: Method::Call,
+        tool: Some(tool.into()),
+        arguments: Some(args),
+    })
+    .unwrap();
+    line.push(b'\n');
+    s.write_all(&line).await.unwrap();
+    let mut resp = String::new();
+    timeout(T, BufReader::new(s).read_line(&mut resp))
+        .await
+        .unwrap()
+        .unwrap();
+    serde_json::from_str::<Value>(&resp).unwrap()["result"].clone()
+}
+
+fn text_of(result: &Value) -> Value {
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+/// A running turn and one process started in it, running `command`.
+async fn turn_with_process(rig: &mut Rig, turn: Uuid, command: &str) -> String {
+    rig.deliver(turn, "[[sleep: 30s]]", &[]).await;
+    rig.next("turn.started").await;
+    let r = socket_call(
+        rig.sock.clone(),
+        "process_start",
+        json!({"name": "ci", "command": command}),
+    )
+    .await;
+    assert_eq!(r["ok"], true, "{r}");
+    text_of(&r)["id"].as_str().unwrap().to_owned()
+}
+
+fn watch_call(rig: &Rig, process: &str) -> tokio::task::JoinHandle<Value> {
+    tokio::spawn(socket_call(
+        rig.sock.clone(),
+        "process_watch",
+        json!({"id": process, "kind": "exit"}),
+    ))
+}
+
+async fn next_body(rig: &mut Rig, kind: &str) -> Value {
+    serde_json::to_value(rig.next(kind).await).unwrap()["body"].clone()
+}
+
+/// No `watch.fired` for `secs`.
+async fn no_fire(rig: &mut Rig, secs: u64) {
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+    while let Ok(m) = tokio::time::timeout_at(end, rig.from_sup.recv()).await {
+        let m = m.expect("channel open");
+        assert_ne!(m.kind(), "watch.fired", "{m:?}");
+    }
+}
+
+/// (FIX-334, C-1257) `process_watch` asks the platform to record the watch and answers only
+/// after its yes. A fire that happens while it waits is held until then.
+#[tokio::test]
+async fn process_watch_answers_only_after_the_platform_recorded_it() {
+    let mut rig = rig().await;
+    let turn = Uuid::now_v7();
+    let process = turn_with_process(&mut rig, turn, "sleep 0.5; echo done").await;
+    let call = watch_call(&rig, &process);
+    let arm = next_body(&mut rig, "watch.arm").await;
+    assert_eq!(arm["conversation_id"], CONV);
+    assert_eq!(arm["turn_id"], json!(turn));
+    assert_eq!(arm["kind"], "exit");
+    assert_eq!(arm["process"]["process_id"], json!(process));
+    assert_eq!(arm["process"]["name"], "ci");
+    assert_eq!(arm["process"]["command"], "sleep 0.5; echo done");
+    // The process exits while the platform has not answered: nothing is sent yet.
+    no_fire(&mut rig, 2).await;
+    assert!(!call.is_finished(), "the tool call waits for the answer");
+    rig.send(
+        "watch.arm.result",
+        json!({"watch_id": arm["watch_id"], "ok": true}),
+    )
+    .await;
+    let r = call.await.unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(text_of(&r)["watch_id"], arm["watch_id"]);
+    let fired = next_body(&mut rig, "watch.fired").await;
+    assert_eq!(fired["watch_id"], arm["watch_id"]);
+    assert!(
+        fired["detail"].as_str().unwrap().contains("done"),
+        "{fired}"
+    );
+}
+
+/// (FIX-334) A refusal is a tool error the agent can read, and the watch is gone: the exit that
+/// follows sends no `watch.fired`.
+#[tokio::test]
+async fn a_refused_watch_is_an_error_and_never_fires() {
+    let mut rig = rig().await;
+    let process = turn_with_process(&mut rig, Uuid::now_v7(), "sleep 1").await;
+    let call = watch_call(&rig, &process);
+    let arm = next_body(&mut rig, "watch.arm").await;
+    rig.send(
+        "watch.arm.result",
+        json!({"watch_id": arm["watch_id"], "ok": false,
+            "error": {"code": "agent_frozen", "message": "the agent is paused"}}),
+    )
+    .await;
+    let r = call.await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    let msg = r["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("the watch could not be set"), "{msg}");
+    assert!(msg.contains("the agent is paused"), "{msg}");
+    assert!(msg.contains("schedule"), "{msg}");
+    no_fire(&mut rig, 3).await;
+}
+
+/// (FIX-334) No answer in time is the same: an error, and no watch left behind.
+#[tokio::test]
+async fn an_unanswered_watch_is_an_error_and_never_fires() {
+    let mut rig = rig_with(Duration::from_secs(1)).await;
+    let process = turn_with_process(&mut rig, Uuid::now_v7(), "sleep 2").await;
+    let call = watch_call(&rig, &process);
+    next_body(&mut rig, "watch.arm").await;
+    let r = call.await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    let msg = r["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("the watch could not be set"), "{msg}");
+    no_fire(&mut rig, 3).await;
+}
+
+/// Arms a watch with `args` and has the platform accept it; the watch id.
+async fn armed(rig: &mut Rig, args: Value) -> Value {
+    let call = tokio::spawn(socket_call(rig.sock.clone(), "process_watch", args));
+    let id = next_body(rig, "watch.arm").await["watch_id"].clone();
+    rig.send("watch.arm.result", json!({"watch_id": id, "ok": true}))
+        .await;
+    let r = call.await.unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    id
+}
+
+/// (FIX-334) A process that exits before a pattern or silence watch matched fires that watch once,
+/// and the detail says it did not match.
+#[tokio::test]
+async fn a_process_that_exits_unmatched_fires_its_watches_once_saying_so() {
+    let mut rig = rig().await;
+    let process = turn_with_process(&mut rig, Uuid::now_v7(), "echo hi; sleep 1; exit 2").await;
+    let pattern = armed(
+        &mut rig,
+        json!({"id": process, "kind": "pattern", "pattern": "READY"}),
+    )
+    .await;
+    let silence = armed(
+        &mut rig,
+        json!({"id": process, "kind": "silence", "silence_secs": 600}),
+    )
+    .await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let f = next_body(&mut rig, "watch.fired").await;
+        let detail = f["detail"].as_str().unwrap().to_owned();
+        assert!(
+            detail.starts_with("process `ci` exited with code 2 before the watch matched"),
+            "{detail}"
+        );
+        assert!(detail.contains("hi"), "{detail}");
+        seen.push(f["watch_id"].clone());
+    }
+    assert!(
+        seen.contains(&pattern) && seen.contains(&silence),
+        "{seen:?}"
+    );
+    no_fire(&mut rig, 2).await;
+}
+
+/// (FIX-334) The platform stopping the computer is not a wake: processes ended by the shutdown
+/// fire nothing (the platform cancels their watches with its own notice).
+#[tokio::test]
+async fn a_shutdown_fires_no_watch() {
+    let mut rig = rig().await;
+    let process = turn_with_process(&mut rig, Uuid::now_v7(), "sleep 30").await;
+    armed(&mut rig, json!({"id": process, "kind": "exit"})).await;
+    rig.send("shutdown", json!({"grace_secs": 3})).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Ok(Some(m)) = tokio::time::timeout_at(end, rig.from_sup.recv()).await {
+        assert_ne!(m.kind(), "watch.fired", "{m:?}");
+    }
 }

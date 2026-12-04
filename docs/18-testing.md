@@ -1371,6 +1371,12 @@ its instance counterpart beside it, none is loosened.)
 - Edge configuration covers all route prefixes (`15`).
 - Every table in `03` exists in migrations and vice versa (schema introspection
   diff against a machine-readable extract of `03`).
+- **No table that only tests write (FIX-334)** (`scripts/guards/test-only-rows.sh`): a table that tests insert
+  into and no production code or migration does fails the guard, so a feature cannot pass its tests on rows the
+  product never creates. Fixture tables are listed in `test-only-rows.allow`.
+- **A test of a feature starts from nothing the product would not write (FIX-334):** rows that a real route,
+  report or job creates are created through it; a hand edit is only for a state that cannot be reached in time
+  (an expiry moved into the past), with a comment saying why.
 - **A guard must not pass vacuously (FIX-068).** The Helm guards (`edge-routes`, `hook-policies`,
   `sandbox-network`, `dev-gateway-address`, `no-dev-idp-in-release`) **fail** when `helm` is missing
   (`scripts/guards/lib.sh` `require_helm`); the only opt-out is `AURORA_GUARDS_SKIP_HELM=1` on a box

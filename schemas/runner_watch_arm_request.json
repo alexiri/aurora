@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "ProcessState": {
+      "description": "Provisional shape: `16` names the type but never defines it.",
+      "properties": {
+        "busy": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "(FIX-334) The name the agent gave the process; absent from an older supervisor.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ProcessStatus"
+        },
+        "tail": {
+          "description": "Last output, at most `PROCESS_TAIL` bytes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "process_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProcessStatus": {
+      "maxLength": 64,
+      "type": "string"
+    },
+    "WatchArmKind": {
+      "maxLength": 64,
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`POST /watch-arms`.",
+  "properties": {
+    "boot_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "conversation_id": {
+      "description": "The calling turn and its conversation, where the wake will land.",
+      "format": "uuid",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/WatchArmKind"
+    },
+    "pattern": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "process": {
+      "$ref": "#/$defs/ProcessState",
+      "description": "The watched process as it is now: its `process.state` may not have been sent yet."
+    },
+    "sandbox_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "silence_secs": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "turn_id": {
+      "format": "uuid",
+      "type": "string"
+    },
+    "watch_id": {
+      "format": "uuid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "sandbox_id",
+    "boot_id",
+    "watch_id",
+    "process",
+    "kind",
+    "conversation_id",
+    "turn_id"
+  ],
+  "title": "WatchArmRequest",
+  "type": "object"
+}
