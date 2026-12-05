@@ -397,6 +397,7 @@ const _: fn(&ToolItem, &BodyCheck, &Approval, &SummaryField, &Grants) =
         let Grants {
             custom_only: _,
             block_untooled: _,
+            refuse_format_suffix: _,
         } = grants;
     };
 
@@ -650,6 +651,12 @@ pub(super) fn loosened(old: &App, new: &App, out: &mut Vec<Widening>) {
     }
     if old.grants.custom_only && !new.grants.custom_only {
         out.push(Widening::FullGrants { app: id.clone() });
+    }
+    if old.grants.refuse_format_suffix && !new.grants.refuse_format_suffix {
+        out.push(Widening::Refusal {
+            app: id.clone(),
+            what: "addresses of its tools with a format suffix".to_owned(),
+        });
     }
     if let (Some(was), Some(now)) = (
         old.instances.as_ref().and_then(|i| i.default_host.as_ref()),

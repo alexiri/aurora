@@ -1553,7 +1553,7 @@
 - name: "negative apply_suggestion: a suffix after apply selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/27/apply.json" }
-  expect: { app: gitlab }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "negative apply_suggestion: a suffix on the suggestion number selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/27.json/apply" }
@@ -1720,7 +1720,7 @@
 - name: "negative apply_suggestions: a suffix selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/batch_apply.json" }
-  expect: { app: gitlab }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "git_push: receive-pack is the write tool and uses basic auth"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://gitlab.com/group/demo.git/git-receive-pack" }

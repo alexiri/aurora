@@ -457,7 +457,7 @@
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/1/notes.json"
     headers: { content-type: application/json }
     body: '{"body":"/merge"}'
-  expect: { app: gitlab, no_tool: true }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "refused GraphQL: POST /api/graphql selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

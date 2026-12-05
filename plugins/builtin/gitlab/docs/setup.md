@@ -78,9 +78,10 @@ host.
 **Only the operations listed here are sent, even with full access.** Any other request to GitLab is
 refused: GraphQL, the pipeline trigger and personal or impersonation token routes, project and
 group settings, variables, packages, job artifacts, archives, web pages, `HEAD` requests and paths ending
-in `.json` among them. An issue, merge request or suggestion number in an address is digits only: GitLab
-would read `issues/1.json` or `issues/1.txt` as issue 1, so such an address is refused. Branch and file names
-may end however they like.
+in `.json` among them (`…/merge.json` would merge, so no rule lets it through either). An issue, merge
+request or suggestion number in an address is digits only, with no leading zero: GitLab would read
+`issues/1.json`, `issues/1.txt` or `issues/01` as issue 1, so such an address is refused. Branch and file
+names may end however they like.
 
 ## Self-managed GitLab
 

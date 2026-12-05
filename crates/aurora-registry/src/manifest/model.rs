@@ -1084,6 +1084,12 @@ pub struct Grants {
     /// A request on the app's winning connection that matches no catalogue tool is blocked.
     #[serde(default)]
     pub block_untooled: bool,
+    /// (FIX-346) The app's server drops a format suffix from the end of an address
+    /// (`…/merge.json` acts on `…/merge`): an address a tool would take without one is refused,
+    /// whatever credential wins. Absent = no (and no change to the package's snapshot hash). A
+    /// gateway that does not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refuse_format_suffix: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

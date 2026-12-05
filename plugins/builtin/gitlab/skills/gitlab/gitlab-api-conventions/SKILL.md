@@ -48,8 +48,8 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 
 `iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
 the catalogue covers and what you are allowed to do with each; a request that matches none is refused, with any
-access: GraphQL, a path ending in `.json`, anything after the digits of an issue, merge request or suggestion
-number, and every other route.
+access: GraphQL, a path ending in `.json`, anything but the plain digits of an issue, merge request or
+suggestion number (no suffix, no leading zero), and every other route.
 
 ## Git LFS
 

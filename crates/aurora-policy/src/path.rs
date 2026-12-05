@@ -16,14 +16,16 @@ enum Seg {
     Lit(String),
     Prefix(String),
     One,
-    /// One segment that is an unsigned decimal number ([`PathPattern::with_numbers`]).
+    /// One segment that is an unsigned decimal number as it is written, with no leading zero
+    /// ([`PathPattern::with_numbers`]).
     Number,
     Rest,
 }
 
-/// The segment is an unsigned decimal number: one or more ASCII digits and nothing else.
+/// The segment is an unsigned decimal number: `0`, or ASCII digits that start with no zero. A
+/// server reads `007` as 7, which is not what the address shows.
 fn is_number(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    s == "0" || (!s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,9 +166,9 @@ impl PathPattern {
                         }
                         (Seg::Lit(l), Seg::One) | (Seg::One, Seg::Lit(l)) => !l.is_empty(),
                         (Seg::Lit(l), Seg::Number) | (Seg::Number, Seg::Lit(l)) => is_number(l),
-                        // A number starts with this prefix only if the prefix is digits.
+                        // A number starts with this prefix only if the prefix is one itself.
                         (Seg::Prefix(p), Seg::Number) | (Seg::Number, Seg::Prefix(p)) => {
-                            p.bytes().all(|b| b.is_ascii_digit())
+                            p.is_empty() || is_number(p)
                         }
                         _ => true,
                     };
@@ -304,10 +306,18 @@ mod tests {
     fn a_number_segment_takes_digits_only() {
         let p = |s: &str| PathPattern::parse(s).unwrap();
         let n = p("/a/*/issues/*").with_numbers(&[4]);
-        for ok in ["/a/42/issues/1", "/a/x/issues/007", "/a/x/issues/1/"] {
+        for ok in [
+            "/a/42/issues/1",
+            "/a/x/issues/0",
+            "/a/x/issues/100",
+            "/a/x/issues/1/",
+        ] {
             assert!(n.matches(ok), "{ok}");
         }
         for bad in [
+            "/a/42/issues/007",
+            "/a/42/issues/00",
+            "/a/42/issues/01",
             "/a/42/issues/1.json",
             "/a/42/issues/1%2Ejson",
             "/a/42/issues/-1",
@@ -326,6 +336,8 @@ mod tests {
         assert!(n.covers(&p("/a/*/issues/12")) && !n.covers(&p("/a/*/issues/12*")));
         assert!(!n.covers(&p("/a/*/issues/1.json")));
         assert!(n.overlaps(&any) && n.overlaps(&p("/a/*/issues/1*")));
+        assert!(!n.covers(&p("/a/*/issues/07")) && !n.overlaps(&p("/a/*/issues/07")));
+        assert!(n.overlaps(&p("/a/*/issues/0*")) && !n.overlaps(&p("/a/*/issues/00*")));
         assert!(!n.overlaps(&p("/a/*/issues/x*")) && !n.overlaps(&p("/a/*/issues/latest")));
         // A position that is no `*` segment makes a pattern that matches nothing.
         for position in [0, 1, 5] {
@@ -342,9 +354,9 @@ mod tests {
     proptest! {
         #[test]
         fn numbers_agree_with_matching(
-            a in "(/(1|a|\\*|1\\*)){0,3}(/\\*\\*)?",
+            a in "(/(0|1|a|\\*|0\\*|1\\*)){0,3}(/\\*\\*)?",
             at in 1u8..4,
-            path in "(/(1|12|a|1a|)){0,4}",
+            path in "(/(0|01|1|12|a|1a|)){0,4}",
         ) {
             let wide = PathPattern::lenient(&a);
             let narrow = wide.clone().with_numbers(&[at]);

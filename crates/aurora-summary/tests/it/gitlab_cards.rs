@@ -342,6 +342,30 @@ fn a_long_file_name_is_whole_on_a_file_write() {
     assert_eq!(value(&s, "File"), name);
 }
 
+/// A name decoded from the address can hold what nobody would see, or what would pass for
+/// another line or turn the text around: the card writes it out.
+#[test]
+fn a_file_name_with_unseen_characters_is_written_out() {
+    for (sent, shown) in [
+        ("a%0Ab.sh", "a\\u{A}b.sh"),
+        ("a%0Db%09c", "a\\u{D}b\\u{9}c"),
+        ("gpj%E2%80%AE.exe", "gpj\\u{202E}.exe"),
+        ("x%1B%5B2Ky", "x\\u{1B}[2Ky"),
+        ("a%C2%A0b%E2%80%8B", "a\\u{A0}b\\u{200B}"),
+        ("caf%C3%A9%20menu.md", "caf\u{e9} menu.md"),
+    ] {
+        let path = format!("/api/v4/projects/42/repository/files/{sent}");
+        let (s, why) = card_at(
+            "PUT",
+            "write_repository_file",
+            &path,
+            &json!({ "branch": "b", "commit_message": "m", "content": "x" }),
+        );
+        assert_eq!(why, None, "{sent}: {s:?}");
+        assert_eq!(value(&s, "File"), shown, "{sent}");
+    }
+}
+
 /// What changes what a commit is: the branch it starts from, a forced update and the author.
 #[test]
 fn a_commit_says_where_it_starts_whether_it_overwrites_and_who_it_names() {

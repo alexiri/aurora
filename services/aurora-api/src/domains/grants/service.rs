@@ -307,6 +307,7 @@ pub async fn list_secret_grants(
 pub const ABSENT_APP: aurora_registry::manifest::Grants = aurora_registry::manifest::Grants {
     custom_only: true,
     block_untooled: true,
+    refuse_format_suffix: true,
 };
 
 /// (P4-GRANTS, D-123) The manifest restrictions of an app in the active snapshot; both `false`

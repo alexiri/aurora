@@ -1239,7 +1239,16 @@ It is for a server that drops a suffix from a number: GitLab reads `issues/1.jso
 `issues/1%2Ejson` as issue 1, so on GitLab the address of a tool with a number takes digits only and anything
 else matches no tool. An address a tool would take but for that (right host, method and path, something other
 than digits where digits are wanted) is refused like one two tools could be: before any rule, whatever
-credential wins (`app_untooled_blocked`), so a rule that names the tool is not stepped around. The linter (`tool_path_invalid`) refuses a position that
+credential wins (`app_untooled_blocked`), so a rule that names the tool is not stepped around. A number is `0`
+or digits with no leading zero: a server reads `007` as 7, which is not what the address shows.
+
+(FIX-346) `grants.refuse_format_suffix: true` says the app's server drops a format suffix from the end of an
+address (`…/merge.json` merges as `…/merge` does). A request that selects no tool, but would with a suffix of
+its last segment taken off (any `.…`, the dot also as `%2E`), is refused the same way, whatever credential wins.
+An address a tool takes as it is (a branch or file name with a dot) is that tool's. GitLab (1.17.0) sets it:
+its API takes `.json` after a route (some routes, the repository's among them, any extension), and its Rails
+routes (Git LFS) any extension. Absent = no change to the package's snapshot hash; an older gateway refuses a
+snapshot with the key; an upgrade that drops it is reported (`refusal`). The linter (`tool_path_invalid`) refuses a position that
 is no `*` segment. Absent = no change to the package's snapshot hash; a gateway that does not know the key
 refuses the snapshot. It is a field of a tool, not path syntax: the patterns people write in rules are as
 before.
@@ -1827,7 +1836,8 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   strict counts. Each is one line of the review, with its `widenings[].kind`:
   - the app: `block_untooled` dropped (`untooled`), `custom_only` dropped (`full_grants`), a
     new app, with how many read and write tools it brings (`new_app`), an entry of `refuse`
-    removed (`refusal`), and an `agent.default_blocklist` entry removed (`blocklist`);
+    removed or `grants.refuse_format_suffix` dropped (`refusal`), and an `agent.default_blocklist` entry
+    removed (`blocklist`);
   - where and how credentials go: a host claim is a rule's `match.host` and, for `{instance}`,
     also the app's `instances.default_host` and every preset, so a new one of those is a
     `host_claim`; a rule over a claim both versions hold whose `inject`, `tenant`,

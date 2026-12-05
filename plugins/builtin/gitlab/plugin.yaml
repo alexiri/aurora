@@ -122,8 +122,11 @@ apps:
     # Every request must match a tool below, under a `full` grant too: GitLab may read a path with
     # a format suffix (`…/notes.json`) as the path without it, and has routes no tool offers (a
     # token for another user, a pipeline trigger, GraphQL). None of them goes without a card.
+    # GitLab also drops a format suffix from the end of an address (`…/merge.json` merges): one
+    # a tool would take without it is refused whoever wins (`refuse_format_suffix`).
     grants:
       block_untooled: true
+      refuse_format_suffix: true
     # GitLab drops a suffix from an issue's, a merge request's or a suggestion's number
     # (`…/issues/1.json` acts on issue 1), so where a path holds one (`number_segments`) only
     # digits match: any other address is no tool. Branch and file names keep their suffix.

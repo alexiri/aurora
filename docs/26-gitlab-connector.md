@@ -678,7 +678,9 @@ else: `get_issue`, `list_issue_notes`, `list_issue_discussions`, `update_issue`,
 `list_merge_request_discussions`, `get_merge_request_discussion`, `list_merge_request_versions`,
 `update_merge_request`, `merge_merge_request`, `create_merge_request_note`, `create_merge_request_discussion`,
 `reply_merge_request_discussion`, `apply_suggestion`. Anything else is no tool and is refused, under every
-grant and whatever credential wins, so a rule that names the tool still holds it. Branch names,
+grant and whatever credential wins, so a rule that names the tool still holds it. A number with a leading zero
+(`007`) is refused too. So is a format suffix on any other tool's address (`…/notes.json`,
+`…/merge.json`, `…/pipeline.json`, `grants.refuse_format_suffix`): GitLab acts on them (CE 19.5.9). Branch names,
 file paths and commit references keep their suffix. Project, pipeline and job numbers are not restricted.
 The same version names the file of a file write as received (a long name with a digit no longer reads
 `[redacted]`), and asks nobody about a commit with an `update` that has no `content`, which GitLab refuses.

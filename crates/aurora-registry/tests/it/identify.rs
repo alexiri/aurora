@@ -163,13 +163,89 @@ fn a_suffixed_number_selects_no_tool_and_is_refused_whoever_wins() {
     for (path, method) in [
         ("/api/v4/projects/42/variables", "GET"),
         ("/api/v4/projects/42/issues/1.json", "PATCH"),
-        ("/api/v4/projects/42/issues/1/notes.json", "POST"),
     ] {
         assert!(
             !unmatched_is_refused("gitlab", "gitlab", "gitlab.com", path, None, method),
             "{method} {path}"
         );
     }
+}
+
+/// A server that drops a format suffix from the end of an address acts on `…/merge.json` as on
+/// `…/merge`: such an address is no tool and is refused whatever credential wins.
+#[test]
+fn a_format_suffix_on_a_tool_address_is_refused_whoever_wins() {
+    let p = "/api/v4/projects/42";
+    for (rest, method) in [
+        ("issues/1/notes.json", "POST"),
+        ("issues/1/notes.JSON", "POST"),
+        ("issues/1/notes.txt", "POST"),
+        ("issues/1/notes%2Ejson", "POST"),
+        ("issues/1/notes%2ejson", "POST"),
+        ("issues/1/notes.json/", "POST"),
+        ("issues/1/notes.a.json", "POST"),
+        ("issues/1.json/notes.json", "POST"),
+        ("merge_requests/1/merge.json", "PUT"),
+        ("pipeline.json", "POST"),
+        ("repository/branches.json", "POST"),
+        ("repository/commits.json", "POST"),
+    ] {
+        let path = format!("{p}/{rest}");
+        assert_eq!(
+            built_in_tool("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            None,
+            "{method} {path}"
+        );
+        assert!(
+            unmatched_is_refused("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            "{method} {path}"
+        );
+    }
+    // Git's own addresses and Git LFS's too.
+    for (path, query, method) in [
+        ("/api/v4/suggestions/27/apply.json", None, "PUT"),
+        ("/group/demo.git/info/lfs/locks.json", None, "POST"),
+        ("/group/demo.git/git-receive-pack.json", None, "POST"),
+    ] {
+        assert!(
+            unmatched_is_refused("gitlab", "gitlab", "gitlab.com", path, query, method),
+            "{method} {path}"
+        );
+    }
+    // A branch or file name keeps its suffix: the request is its tool's. Without the suffix no
+    // tool would take the others either.
+    assert_eq!(
+        built_in_tool(
+            "gitlab",
+            "gitlab",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches/main.json",
+            None,
+            "DELETE"
+        )
+        .as_deref(),
+        Some("delete_branch")
+    );
+    for (rest, method) in [
+        ("repository/branches/main.json", "PATCH"),
+        ("variables.json", "GET"),
+        ("issues/1/notes.json", "PATCH"),
+    ] {
+        let path = format!("{p}/{rest}");
+        assert!(
+            !unmatched_is_refused("gitlab", "gitlab", "gitlab.com", &path, None, method),
+            "{method} {path}"
+        );
+    }
+    // An app that does not say its server drops suffixes keeps such a name as any other.
+    assert!(!unmatched_is_refused(
+        "github",
+        "github",
+        "api.github.com",
+        "/repos/o/r/pulls/1/merge.json",
+        None,
+        "PUT"
+    ));
 }
 
 /// A request that a git tool and another tool both reach is neither: a file named like a git

@@ -52,13 +52,16 @@ fn gitlab_1_17_0_asks_for_digits_in_numbers_and_replaces_1_16_0_without_widening
     let old = read("tests/fixtures/previous/gitlab-1.16.0.yaml");
     let mut reached = Vec::new();
     let mut rows = Vec::new();
+    let mut refusals = Vec::new();
     for w in widens(&new, &old) {
         match w {
             aurora_registry::diff::Widening::ToolReach { tool, .. } => reached.push(tool),
             aurora_registry::diff::Widening::CardRow { tool, row, .. } => rows.push((tool, row)),
+            aurora_registry::diff::Widening::Refusal { what, .. } => refusals.push(what),
             other => panic!("gitlab 1.17.0 -> 1.16.0 widens more: {other:?}"),
         }
     }
+    assert_eq!(refusals, ["addresses of its tools with a format suffix"]);
     reached.sort();
     assert_eq!(reached, GITLAB_NUMBERED);
     assert_eq!(
@@ -356,6 +359,7 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     assert_eq!(
         dropped,
         [
+            "addresses of its tools with a format suffix",
             "the `Deploy-Token` request header",
             "the `Job-Token` request header",
             "the `PRIVATE-TOKEN` request header",

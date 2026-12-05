@@ -263,6 +263,20 @@ fn a_dropped_or_narrowed_except_path_is_reported_and_a_wider_one_is_not() {
 }
 
 #[test]
+fn dropping_the_refusal_of_format_suffixes_is_reported_and_adding_it_is_not() {
+    let from = "block_untooled: true, custom_only: true";
+    let to = "block_untooled: true, custom_only: true, refuse_format_suffix: true";
+    assert_eq!(change(from, to), []);
+    assert_eq!(
+        undo(from, to),
+        [Widening::Refusal {
+            app: app(),
+            what: "addresses of its tools with a format suffix".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn a_dropped_digits_only_segment_is_reported_and_an_added_one_is_not() {
     let from = "path: \"/api/boxes/*\", methods: [DELETE]";
     let to = "path: \"/api/boxes/*\", number_segments: [3], methods: [DELETE]";
