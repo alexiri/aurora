@@ -1,0 +1,70 @@
+{{- /* D-378: keeps the sandbox image on every node a sandbox can be scheduled on, so no sandbox start
+      waits for the pull after an install, an upgrade or a node replacement. One container that only
+      sleeps, from the sandbox image itself: a running container keeps the image in use, so the
+      kubelet's image garbage collection never removes it. Same image and placement as sandbox Pods
+      (the helpers configmap.yaml uses). No runtime class: the node's container runtime pulls the
+      image either way, and Kata would cost one VM per node.
+      It carries no `aurora.*` label: the runner's reconcile and installation sweep list
+      `aurora.managed=true` and must never see these Pods. It counts against the sandbox namespace's
+      ResourceQuota (one Pod per node). The chart always renders the `kubernetes` runner backend
+      (configmap.yaml), so there is no backend to test here. */ -}}
+{{- if and .Values.runner.enabled .Values.runner.prepull.enabled }}
+{{- $full := include "aurora.fullname" . -}}
+{{- $placement := dict -}}
+{{- include "aurora.sandboxPlacement" (dict "root" . "into" $placement) -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $full }}-sandbox-prepull
+  namespace: {{ .Values.sandboxes.namespace }}
+  labels:
+    {{- include "aurora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox-prepull
+spec:
+  selector:
+    matchLabels: {{- include "aurora.selector" (dict "root" . "component" "sandbox-prepull") | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.runner.prepull.maxUnavailable }}
+  template:
+    metadata:
+      labels:
+        {{- include "aurora.labels" . | nindent 8 }}
+        app.kubernetes.io/component: sandbox-prepull
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # `sleep` is PID 1 and ignores SIGTERM: without this every rollout step waits out the default 30 s.
+      terminationGracePeriodSeconds: 1
+      {{- with .Values.runner.prepull.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- with $placement.image_pull_secrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      {{- with $placement.node_selector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $placement.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: prepull
+          image: {{ include "aurora.sandboxImage" . | quote }}
+          command: ["/bin/sleep", "infinity"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml .Values.runner.prepull.resources | nindent 12 }}
+{{- end }}

@@ -22,11 +22,35 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .override -}}{{ .override }}{{- else if $reg -}}{{ printf "%s/%s:%s" (trimSuffix "/" $reg) .name $tag }}{{- else -}}{{ printf "%s:%s" .name $tag }}{{- end -}}
 {{- end -}}
 
-{{/* The sandbox image, as configmap.yaml derives it for config.runner.image (D-159): the legacy
-     `config.runner.image` wins, then `runner.sandboxImage`, then <registry>/aurora-sandbox:<tag>. */}}
+{{/* The sandbox image (config.runner.image, D-159): the legacy `config.runner.image` wins, then
+     `runner.sandboxImage`, then <registry>/aurora-sandbox:<tag>. The ConfigMap, the seccomp installer
+     and the prepull DaemonSet all take it from here. */}}
 {{- define "aurora.sandboxImage" -}}
 {{- $derived := include "aurora.image" (dict "root" . "name" "aurora-sandbox" "override" .Values.runner.sandboxImage) -}}
 {{- default $derived ((.Values.config).runner).image -}}
+{{- end -}}
+
+{{/* Every Pod of the sandboxes namespace except the image prepull ones (D-378), which need no network:
+     the namespace's egress allow and the core namespace's ingress peers for it use this selector, so
+     only the default deny applies to them. */}}
+{{- define "aurora.sandboxPodSelector" -}}
+{matchExpressions: [{key: app.kubernetes.io/component, operator: NotIn, values: [sandbox-prepull]}]}
+{{- end -}}
+
+{{/* Where sandbox Pods run and what pulls their image (D-378): sets `node_selector`, `tolerations` and
+     `image_pull_secrets` of the effective [runner.k8s] on the dict `into`. The chart values win and
+     `config.runner.k8s` fills in the rest (maps merge key by key). The ConfigMap and the prepull
+     DaemonSet both use it, so the two cannot disagree. It sets keys instead of returning text so that
+     numbers keep their type, and copies the values so the merge never writes into .Values.
+     Args: root, into */}}
+{{- define "aurora.sandboxPlacement" -}}
+{{- $into := .into -}}
+{{- $r := .root.Values.runner -}}
+{{- with $r.k8s.nodeSelector }}{{ $_ := set $into "node_selector" (deepCopy .) }}{{ end -}}
+{{- with $r.k8s.tolerations }}{{ $_ := set $into "tolerations" (deepCopy .) }}{{ end -}}
+{{- with $r.sandboxImagePullSecrets }}{{ $_ := set $into "image_pull_secrets" (deepCopy .) }}{{ end -}}
+{{- $cfg := default (dict) (((.root.Values.config).runner).k8s) -}}
+{{- $_ := merge $into (deepCopy (pick $cfg "node_selector" "tolerations" "image_pull_secrets")) -}}
 {{- end -}}
 
 {{- define "aurora.secretName" -}}

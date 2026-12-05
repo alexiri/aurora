@@ -150,6 +150,7 @@ spec:
   ingress:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $sb }}}}
+          podSelector: {{ include "aurora.sandboxPodSelector" . }}
         {{- if eq .Values.gateway.proxy.service.type "LoadBalancer" }}
         - ipBlock: {cidr: 0.0.0.0/0}   # external BYO agents; restrict with loadBalancerSourceRanges
         {{- end }}
@@ -244,6 +245,7 @@ spec:
   ingress:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $sb }}}}
+          podSelector: {{ include "aurora.sandboxPodSelector" . }}
       ports: [{protocol: TCP, port: 4105}]
     {{- /* (P4-PRV-2/P4-TERM) the stream listener :4108 serves relay leg-1 (previews) and
          api leg-1 (the terminal's own WebSocket proxy, C-617); open while either feature
@@ -482,7 +484,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-gateway-runner, namespace: {{ $sb }}}
 spec:
-  podSelector: {}
+  podSelector: {{ include "aurora.sandboxPodSelector" . }}
   policyTypes: [Egress]
   egress:
     - to:

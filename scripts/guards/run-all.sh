@@ -26,6 +26,9 @@ bash scripts/guards/hook-policies.sh
 echo "== chart-ops (FIX-102: no v1 Endpoints, httpGet probes, ops-port peers, no silent 0.0.0.0/0, hook RBAC, PDB, half-enabled switches)"
 bash scripts/guards/chart-ops.sh
 
+echo "== sandbox-prepull (FIX-175, D-378: the sandbox image stays on every sandbox node; same image and placement as sandbox Pods, no aurora.* label)"
+bash scripts/guards/sandbox-prepull.sh
+
 echo "== helm-gateway-role (FIX-106: the gateway's least-privilege role is automatic, required, or explicitly waived)"
 # shellcheck source=scripts/guards/lib.sh disable=SC1091  # followed only with shellcheck -x
 source scripts/guards/lib.sh
