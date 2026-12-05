@@ -196,6 +196,17 @@ apps:
               - { tail: "*.git/gitlab-lfs/objects/*", methods: [GET], refuse_query: true }
               - { tail: "*.git/gitlab-lfs/objects/*/*", methods: [GET], refuse_query: true }
               - { tail: "*.git/info/lfs/locks", methods: [GET] }
+              # Which locks are this account's and which are others': a question, sent by
+              # `POST`, that changes nothing.
+              - tail: "*.git/info/lfs/locks/verify"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [cursor, limit, ref]
+                  kinds: { cursor: [string], limit: [integer] }
+                  only_keys: { ref: [name] }
       write:
         items:
           # The writes of issues, merge requests, their comments and pipelines send one JSON
@@ -416,7 +427,7 @@ apps:
           # Every Git LFS write sends no query string, and its JSON body only the members its
           # card shows.
           - id: git_lfs_push
-            description: "Uploads Git LFS files over HTTPS and locks or unlocks files."
+            description: "Uploads Git LFS files over HTTPS, locks files and releases this account's own locks."
             name: Upload Git LFS files and lock files
             host: "{instance}"
             path: "/**"
@@ -453,17 +464,31 @@ apps:
                   allow_keys: [path, ref]
                   kinds: { path: [string] }
                   only_keys: { ref: [name] }
-              - tail: "*.git/info/lfs/locks/verify"
+              # A release without force: GitLab releases only this account's own lock then.
+              - tail: "*.git/info/lfs/locks/*/unlock"
                 methods: [POST]
+                when_body: { member: force, value: false, or_absent: true }
                 refuse_query: true
                 body_check:
                   json_only: true
                   media_type: application/vnd.git-lfs+json
-                  allow_keys: [cursor, limit, ref]
-                  kinds: { cursor: [string], limit: [integer] }
+                  allow_keys: [force, ref]
+                  kinds: { force: [boolean] }
                   only_keys: { ref: [name] }
+          # A release by force breaks a lock another person holds: its own tool, asked about
+          # unless a rule names it. The `force` member picks it, and only as `true`.
+          - id: git_lfs_force_unlock
+            description: "Releases a Git LFS file lock by force, also one another person holds."
+            name: Release a file lock by force
+            host: "{instance}"
+            path: "/**"
+            except_path: "/api/**"
+            methods: [POST]
+            approval: ask
+            routes:
               - tail: "*.git/info/lfs/locks/*/unlock"
                 methods: [POST]
+                when_body: { member: force, value: true }
                 refuse_query: true
                 body_check:
                   json_only: true
@@ -753,8 +778,7 @@ apps:
           - { label: Request, at: "*.git/gitlab-lfs/objects/*/*", source: words, text: "uploads one Git LFS object (its content is not shown)" }
           - { label: Request, at: "*.git/info/lfs/objects/verify", source: words, text: confirms an uploaded Git LFS object }
           - { label: Request, at: "*.git/info/lfs/locks", source: words, text: locks a file }
-          - { label: Request, at: "*.git/info/lfs/locks/verify", source: words, text: lists the file locks before a push }
-          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock }
+          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock of this account }
           - { label: Objects, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { lfs_objects: /objects } ], whole: true }
           - { label: Object, source: tail_segment, tail: "*.git/gitlab-lfs/objects/{}/*" }
           - { label: Size in bytes, source: tail_segment, tail: "*.git/gitlab-lfs/objects/*/{}" }
@@ -762,10 +786,18 @@ apps:
           - { label: Size in bytes, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /size } ], whole: true }
           - { label: File to lock, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /path } ], whole: true }
           - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
-          - { label: Breaks another person's lock, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /force } ], whole: true }
           - { label: Ref, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { json: /ref/name } ], whole: true }
           - { label: Ref, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /ref/name } ], whole: true }
           - { label: Ref, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /ref/name } ], whole: true }
+      # The request names the lock by its number only, and a card lookup cannot read its file:
+      # the locks are listed below the repository's path, which no lookup variable can hold.
+      git_lfs_force_unlock:
+        title: release a file lock by force
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
+          - { label: Breaks another person's lock, source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Ref, source: body, steps: [ { json: /ref/name } ], whole: true }
     agent:
       summary: "Projects, merge requests, issues, pipelines and files on GitLab: why a pipeline failed and retrying it, reviewing a merge request with line comments."
       instructions: |
@@ -785,8 +817,9 @@ apps:
         file with its size, not its content, at most 100 files: use git push for larger changes. Only
         requests that are one of this app's operations are sent: any other path, GraphQL and a path
         ending in .json are refused. Git LFS works with git clone and git push where git-lfs is
-        installed; uploading LFS files and locking are approved separately from the push. The batch
-        answer carries no Authorization header: send object requests as given, without one. A text
-        too long to show on an approval is refused when the write has to be approved: send a shorter
-        one.
+        installed; uploading LFS files and locking are approved separately from the push. Releasing
+        another person's lock (git lfs unlock --force) is asked about on its own: only do it when the
+        person asks for it. The batch answer carries no Authorization header: send object requests as
+        given, without one. A text too long to show on an approval is refused when the write has to be
+        approved: send a shorter one.
       operations: operations.json

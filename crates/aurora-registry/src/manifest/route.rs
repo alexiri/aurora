@@ -139,13 +139,16 @@ pub fn repository(path: &str) -> Option<String> {
 }
 
 /// The member of a JSON body that picks a route: the body is one JSON object that repeats no
-/// name at any depth, and holds `member`, in no other spelling beside it, as exactly the
-/// string `value`.
+/// name at any depth, and holds `member`, in no other spelling beside it, as exactly `value`
+/// (a string or a boolean; no other kind of value equals it). With `or_absent`, a body that
+/// holds the member in no spelling picks the route too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WhenBody {
     pub member: String,
-    pub value: String,
+    pub value: Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub or_absent: bool,
 }
 
 impl WhenBody {
@@ -160,7 +163,9 @@ impl WhenBody {
         let other_spelling = o
             .keys()
             .any(|k| *k != self.member && fold(k).eq(fold(&self.member)));
-        !other_spelling && o.get(&self.member).and_then(Value::as_str) == Some(&self.value)
+        !other_spelling
+            && o.get(&self.member)
+                .map_or(self.or_absent, |found| *found == self.value)
     }
 }
 

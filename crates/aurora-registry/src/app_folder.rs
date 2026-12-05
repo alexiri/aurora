@@ -260,10 +260,15 @@ fn classifier(t: &ToolItem) -> Option<String> {
                 .iter()
                 .map(|r| {
                     let when = r.when_body.as_ref().map_or(String::new(), |w| {
+                        let value = w
+                            .value
+                            .as_str()
+                            .map_or_else(|| w.value.to_string(), str::to_owned);
                         format!(
-                            " when the body's `{}` is `{}`",
+                            " when the body's `{}` is `{}`{}",
                             inline(&w.member, FIELD_MAX),
-                            inline(&w.value, FIELD_MAX)
+                            inline(&value, FIELD_MAX),
+                            if w.or_absent { " or absent" } else { "" }
                         )
                     });
                     format!(

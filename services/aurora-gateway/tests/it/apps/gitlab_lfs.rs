@@ -113,8 +113,9 @@ fn lfs_requests() -> Vec<(bool, &'static str, String, &'static str)> {
             format!("{repo}/info/lfs/locks"),
             r#"{"path":"a.bin","ref":{"name":"refs/heads/main"}}"#,
         ),
+        // Asks which locks are whose, before a push: a read.
         (
-            true,
+            false,
             "POST",
             format!("{repo}/info/lfs/locks/verify"),
             r#"{"limit":100,"ref":{"name":"refs/heads/main"}}"#,
@@ -374,6 +375,70 @@ async fn gitlab_lfs_an_upload_follows_the_ask_setting_of_its_tool() {
     assert!(!r.body.contains(LFS_TOKEN), "{}", r.body);
 }
 
+const UNLOCK: &str = "/group/sub/demo.git/info/lfs/locks/17/unlock";
+const FORCE: &str = r#"{"force":true,"ref":{"name":"refs/heads/main"}}"#;
+
+/// Releasing a lock by force breaks another person's lock: it asks even under a full grant,
+/// the push tool does not cover it, and only a grant that names it sends it unasked.
+#[tokio::test]
+async fn gitlab_lfs_a_release_by_force_asks_even_under_a_full_grant() {
+    let env = shipped_gitlab().await;
+    let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, FORCE).await;
+    // No approval store in this harness: a request that must be asked about is not sent.
+    assert_eq!(r.code(), "approval_store_unavailable", "{}", r.body);
+    for body in [r#"{"force":false}"#, "{}"] {
+        let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, body).await;
+        assert_eq!(r.status, 200, "{body}: {}", r.body);
+    }
+    for body in [
+        r#"{"force":"true"}"#,
+        r#"{"force":null}"#,
+        r#"{"force":false,"force":true}"#,
+        r#"{"force":false,"Force":true}"#,
+    ] {
+        let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, body).await;
+        assert_eq!(r.status, 403, "{body}: {}", r.body);
+        assert_eq!(reason(&r), "app_untooled_blocked", "{body}: {}", r.body);
+    }
+    let query = format!("{UNLOCK}?force=true");
+    let r = send_host_with(&env, "POST", "localhost", &query, LFS, "{}").await;
+    assert_eq!(r.code(), "tool_query_refused", "{}", r.body);
+
+    for tools in [&["git_lfs_push"][..], &["git_lfs_fetch", "git_push"][..]] {
+        let env = shipped_gitlab_with_tools(tools, false).await;
+        let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, FORCE).await;
+        assert_eq!(r.code(), "blocked_by_policy", "{tools:?}: {}", r.body);
+    }
+    let env = shipped_gitlab_with_tools(&["git_lfs_force_unlock"], false).await;
+    let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, FORCE).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(&basic()), "{}", r.body);
+    let r = send_host_with(&env, "POST", "localhost", UNLOCK, LFS, r#"{"force":false}"#).await;
+    assert_eq!(r.code(), "blocked_by_policy", "{}", r.body);
+}
+
+/// Under a `-` segment are GitLab's own routes: a path there that ends like a git operation is
+/// no git tool, and is sent with no credential at all.
+#[tokio::test]
+async fn gitlab_lfs_a_git_path_under_a_dash_segment_is_refused() {
+    for env in [shipped_gitlab().await, gitlab_with_a_secret().await] {
+        for (method, path) in [
+            ("POST", "/g/r/-/x.git/git-upload-pack"),
+            ("POST", "/g/r/-/x.git/git-receive-pack"),
+            ("GET", "/g/-/x.git/info/refs?service=git-upload-pack"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
+            assert_eq!(
+                reason(&r),
+                "app_untooled_blocked",
+                "{method} {path}: {}",
+                r.body
+            );
+        }
+    }
+}
+
 /// A grant of the named tools of the connection (asked about when `ask`), the rest blocked.
 async fn shipped_gitlab_with_tools(tools: &[&'static str], ask: bool) -> Env {
     let path = format!(
@@ -530,8 +595,8 @@ impl Client {
     }
 }
 
-/// The shipped GitLab package with a full grant of a connection whose token is `token`, on a
-/// registered instance `localhost`.
+/// The shipped GitLab package with a full grant of a connection whose token is `token`, and a
+/// rule that names the release of a lock by force, on a registered instance `localhost`.
 async fn gitlab_with_token(token: &str) -> Env {
     let path = format!(
         "{}/../../plugins/builtin/gitlab/plugin.yaml",
@@ -553,7 +618,10 @@ async fn gitlab_with_token(token: &str) -> Env {
     let (env, ..) = start(snap, &[("gl", creds.as_str())], move |w| {
         let mut c = conn(w, "gitlab", "gl", None);
         c.instance_id = Some(inst);
+        let named = allow_conn(&c, Some(vec!["git_lfs_force_unlock"]));
+        // Before the grant of the whole connection: the first rule that matches decides.
         let mut r = granted(c)(w);
+        r.ws.rules.insert(0, named);
         r.instances
             .push(instance_row_at(inst, "gitlab", "localhost", None));
         r
@@ -825,7 +893,7 @@ async fn gitlab_lfs_git_clones_and_pushes_through_the_gateway() {
             aurora_testkit::git_server::Change::Put("big.bin".into(), pointer.into_bytes()),
         ],
     );
-    let env = shipped_gitlab().await;
+    let env = gitlab_with_token("GLTOKEN").await;
     let client = Client::new(plain_proxy(env.proxy).await).await;
     let url = format!("{public}/group/demo.git");
     client.git(".", &["clone", "-q", &url, "demo"]).await;
@@ -845,9 +913,20 @@ async fn gitlab_lfs_git_clones_and_pushes_through_the_gateway() {
     let locks = client.git("demo", &["lfs", "locks"]).await;
     assert!(locks.contains("new.bin"), "{locks}");
     client.git("demo", &["lfs", "unlock", "new.bin"]).await;
+    // And a release by force, under a grant that names its tool.
+    client.git("demo", &["lfs", "lock", "new.bin"]).await;
+    client
+        .git("demo", &["lfs", "unlock", "--force", "new.bin"])
+        .await;
 
     let sent = format!("Basic {}", STANDARD.encode("oauth2:GLTOKEN"));
     let requests = server.requests();
+    let released: Vec<bool> = requests
+        .iter()
+        .filter(|r| r.target.ends_with("/unlock"))
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["force"] == true)
+        .collect();
+    assert_eq!(released, [false, true], "both releases reached the server");
     let transfers: Vec<_> = requests
         .iter()
         .filter(|r| r.target.contains("/gitlab-lfs/objects/"))

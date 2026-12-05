@@ -436,8 +436,18 @@ fn a_value_the_card_would_clean_is_shown_as_sent() {
 
 /// The card of a `git_lfs_push` request, from its method, path and body bytes.
 fn lfs_card(method: &str, path: &str, body: &[u8]) -> (ApprovalSummary, Option<Unshown>) {
+    card_of_lfs("git_lfs_push", method, path, body)
+}
+
+/// The card of a Git LFS request under `tool`.
+fn card_of_lfs(
+    tool: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> (ApprovalSummary, Option<Unshown>) {
     let m = manifest();
-    let approval = m.apps[0].approvals.get("git_lfs_push").unwrap();
+    let approval = m.apps[0].approvals.get(tool).unwrap();
     let header = |n: &str| {
         n.eq_ignore_ascii_case("content-type")
             .then(|| "application/vnd.git-lfs+json; charset=utf-8".to_owned())
@@ -554,18 +564,37 @@ fn an_lfs_lock_card_names_the_file_and_the_lock() {
     let (s, why) = lfs_card(
         "POST",
         "/g/demo.git/info/lfs/locks/17/unlock",
-        br#"{"force":true}"#,
+        br#"{"force":false,"ref":{"name":"refs/heads/main"}}"#,
     );
     assert_eq!(why, None, "{s:?}");
-    assert_eq!(value(&s, "Request"), "releases a file lock");
-    assert_eq!(value(&s, "Lock"), "17");
-    assert_eq!(value(&s, "Breaks another person's lock"), "true");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/demo.git"),
+            ("Request", "releases a file lock of this account"),
+            ("Lock", "17"),
+            ("Ref", "refs/heads/main"),
+        ]
+    );
+}
 
-    let (s, why) = lfs_card(
+#[test]
+fn a_release_by_force_says_it_breaks_another_persons_lock() {
+    let (s, why) = card_of_lfs(
+        "git_lfs_force_unlock",
         "POST",
-        "/g/demo.git/info/lfs/locks/verify",
-        br#"{"limit":100}"#,
+        "/g/sub/demo.git/info/lfs/locks/17/unlock",
+        br#"{"force":true,"ref":{"name":"refs/heads/main"}}"#,
     );
     assert_eq!(why, None, "{s:?}");
-    assert_eq!(value(&s, "Request"), "lists the file locks before a push");
+    assert_eq!(s.title, "release a file lock by force");
+    assert_eq!(
+        rows(&s),
+        [
+            ("Repository", "g/sub/demo.git"),
+            ("Lock", "17"),
+            ("Breaks another person's lock", "true"),
+            ("Ref", "refs/heads/main"),
+        ]
+    );
 }

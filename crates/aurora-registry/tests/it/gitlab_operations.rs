@@ -34,10 +34,11 @@ const REPLACED: [(&str, &str, bool); 17] = [
 ];
 
 /// Tools that stay URI patterns.
-const PATTERNS: [&str; 6] = [
+const PATTERNS: [&str; 7] = [
     "get_repository_file",
     "git_fetch",
     "git_lfs_fetch",
+    "git_lfs_force_unlock",
     "git_lfs_push",
     "git_push",
     "write_repository_file",

@@ -90,7 +90,7 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
         }
         if r.when_body.as_ref().is_some_and(|w| {
             !plain(&w.member)
-                || !plain(&w.value)
+                || !(w.value.is_boolean() || w.value.as_str().is_some_and(plain))
                 || r.methods
                     .iter()
                     .any(|m| m.eq_ignore_ascii_case("GET") || m.eq_ignore_ascii_case("HEAD"))
@@ -98,7 +98,7 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
             v(
                 "tool_route_when_body",
                 format!("{rp}/when_body"),
-                "`when_body` names a member and a value (letters, digits, `_`, `-`) of a request that carries a body",
+                "`when_body` names a member and a value (a boolean, or letters, digits, `_`, `-`) of a request that carries a body",
             );
         }
         if r.answer_shape

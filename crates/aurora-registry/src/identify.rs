@@ -338,6 +338,35 @@ fn git_or_another(
         && tools(app).any(|t| t.git.is_none() && reached(t))
 }
 
+/// A path that ends like a git operation and has a `-` segment before that ending, covered by
+/// a git tool of the operation: under `-` are a server's own routes (`<project>/-/…`), so it
+/// is no git tool. It is refused rather than left untooled, which a grant without the app's
+/// `block_untooled` would send without that tool's rules, asking or checks.
+fn git_under_dash(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+    op: Option<aurora_policy::GitOp>,
+) -> bool {
+    let mut before: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    // The service is the last segment, `info/refs` the last two.
+    let ending = if path.trim_end_matches('/').ends_with("/info/refs") {
+        2
+    } else {
+        1
+    };
+    before.truncate(before.len().saturating_sub(ending));
+    op.is_some()
+        && before.contains(&"-")
+        && tools(app).any(|t| {
+            t.git.is_some_and(|k| git_is(k, op))
+                && reaches(app, instance, t, host, port, path, method)
+        })
+}
+
 fn git_is(kind: GitKind, op: Option<aurora_policy::GitOp>) -> bool {
     matches!(
         (kind, op),
@@ -413,6 +442,7 @@ pub fn identify_tool_in<'a>(
     let gql = graphql::classify(body_prefix, truncated, query);
     let git = aurora_policy::git::classify(path, query);
     if git_or_another(app, instance, host, port, path, method, git)
+        || git_under_dash(app, instance, host, port, path, method, git)
         || route_or_another(app, instance, host, port, path, method)
     {
         return None;
@@ -493,6 +523,7 @@ pub fn unmatched_tags(
     ToolTags {
         ambiguous: body_picks
             || git_or_another(m.app, m.instance, host, port, path, method, git)
+            || git_under_dash(m.app, m.instance, host, port, path, method, git)
             || route_or_another(m.app, m.instance, host, port, path, method),
         ..ToolTags::default()
     }

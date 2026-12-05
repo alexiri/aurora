@@ -49,6 +49,23 @@ REFUSED = {
 # (P5-GRAFANA-2, D-462).
 POST_READS = {("grafana", "query_datasources"): "D-462"}
 
+# (app id, tool id, route tail) -> decision: a route of a read tool that is a `POST` no body member
+# proves a read. It must refuse a query string and hold its body to `json_only` and an allow list.
+# gitlab Git LFS locks/verify asks which locks are whose and changes nothing (D-564).
+POST_READ_ROUTES = {("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify"): "D-564"}
+
+
+def read_route(app_id, tool_id, route):
+    if set(route["methods"]) <= {"GET", "HEAD"}:
+        return True
+    when = route.get("when_body")
+    if when and not when.get("or_absent"):
+        return True
+    check = route.get("body_check") or {}
+    return ((app_id, tool_id, route["tail"]) in POST_READ_ROUTES and route["methods"] == ["POST"]
+            and bool(route.get("refuse_query")) and bool(check.get("json_only"))
+            and bool(check.get("allow_keys")))
+
 
 def run(aurora, *args, timeout=300):
     p = subprocess.run([aurora, "plugin", *args], capture_output=True, text=True, timeout=timeout)
@@ -329,10 +346,9 @@ def check_app(app, paired, err):
                 ok = (t.get("git") == "fetch" or t.get("graphql") == "query"
                       or bool(t.get("params"))
                       # `routes`: every route that carries a body method is picked by a body
-                      # member (fail closed, as `params` is).
+                      # member (fail closed, as `params` is), or is a listed exception.
                       or bool(t.get("routes")) and all(
-                          set(r["methods"]) <= {"GET", "HEAD"} or bool(r.get("when_body"))
-                          for r in t["routes"])
+                          read_route(aid, tid, r) for r in t["routes"])
                       or set(t["methods"]) <= {"GET", "HEAD"}
                       or ((aid, tid) in POST_READS and t["methods"] == ["POST"]))
                 if not ok:

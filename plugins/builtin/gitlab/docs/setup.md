@@ -55,10 +55,15 @@ the branch's history, the author and the whole commit message; a commit of more 
 when it has to be approved. A commit cannot start from another project. Resolving discussions, editing or
 deleting comments and approving merge requests are not available.
 
-Uploading Git LFS files and locking or unlocking files is its own permission beside `git push`, held for
-approval the same way. The approval shows the repository, the number of objects and their total size, or the
-file being locked; no approval shows a file's content. One push with large files can ask several times (the
-lock check, the list of uploads, each object, the push). Sandboxes need `git-lfs` installed.
+Uploading Git LFS files, locking files and releasing the account's own locks is its own permission beside
+`git push`, held for approval the same way. The approval shows the repository, the number of objects and their
+total size, or the file being locked; no approval shows a file's content. One push with large files can ask
+several times (the list of uploads, each object, the push); the lock check before a push is a read.
+
+**Releasing a lock by force** (`git lfs unlock --force`) breaks a lock another person may hold. It is a
+permission of its own that asks first, even with full access, unless a rule names it. The approval shows the
+repository and the lock's number (not the locked file: look it up in GitLab). Sandboxes need `git-lfs`
+installed.
 
 GitLab answers the list of objects with a credential of its own for transferring them. Aurora removes it from
 the answer for every caller and adds the connection's credential to the object requests instead. A GitLab that
