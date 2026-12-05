@@ -42,7 +42,7 @@ Aurora uses the authorization code flow with PKCE.
 Reading is allowed by default: your profile, projects and groups, issues and comments, merge
 requests, diffs, comments and discussions (including the ones on a line of code), diff versions,
 commit comments, pipelines, jobs and job logs, branches, commits, repository files, and
-`git clone` / `git fetch`.
+`git clone` / `git fetch` with the Git LFS downloads that go with them (file locks listed).
 
 Changing things is a separate permission and is held for approval: creating or updating issues and
 merge requests, commenting, starting a discussion on a merge request (on a line, several lines or a
@@ -55,8 +55,19 @@ the branch's history, the author and the whole commit message; a commit of more 
 when it has to be approved. A commit cannot start from another project. Resolving discussions, editing or
 deleting comments and approving merge requests are not available.
 
+Uploading Git LFS files and locking or unlocking files is its own permission beside `git push`, held for
+approval the same way. The approval shows the repository, the number of objects and their total size, or the
+file being locked; no approval shows a file's content. One push with large files can ask several times (the
+lock check, the list of uploads, each object, the push). Sandboxes need `git-lfs` installed.
+
+GitLab answers the list of objects with a credential of its own for transferring them. Aurora removes it from
+the answer for every caller and adds the connection's credential to the object requests instead. A GitLab that
+serves objects from separate object storage (direct download) gives addresses on that storage's host: those are
+ordinary requests to another host, sent without any GitLab credential and only if your egress rules allow the
+host.
+
 **Only the operations listed here are sent, even with full access.** Any other request to GitLab is
-refused: GraphQL, Git LFS, the pipeline trigger and personal or impersonation token routes, project and
+refused: GraphQL, the pipeline trigger and personal or impersonation token routes, project and
 group settings, variables, packages, job artifacts, archives, web pages, `HEAD` requests and paths ending
 in `.json` among them.
 

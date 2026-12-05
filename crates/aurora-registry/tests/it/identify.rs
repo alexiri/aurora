@@ -60,6 +60,20 @@ fn built_in_tool(
     query: Option<&str>,
     method: &str,
 ) -> Option<String> {
+    let body = br#"{"branch":"b","commit_message":"m"}"#;
+    built_in_tool_of(package, app, host, path, query, method, body)
+}
+
+/// [`built_in_tool`] of a request with this body.
+fn built_in_tool_of(
+    package: &str,
+    app: &str,
+    host: &str,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+    body: &[u8],
+) -> Option<String> {
     let file = format!(
         "{}/../../plugins/builtin/{package}/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -79,7 +93,6 @@ fn built_in_tool(
         .or_else(|| identify_instance_app(&snap, app, path))
         .unwrap_or_else(|| panic!("no app for {host}{path}"));
     assert_eq!(found.app.app_id, app, "{host}{path}");
-    let body = br#"{"branch":"b","commit_message":"m"}"#;
     identify_tool(
         &found,
         host,
@@ -212,6 +225,74 @@ fn git_over_https_still_selects_the_git_tools() {
         .as_deref(),
         Some("git_fetch")
     );
+}
+
+/// Git LFS on the shipped GitLab package: the batch body's `operation` picks the tool, the
+/// object and lock paths go by method, and a name like a git service on one of them selects
+/// neither.
+#[test]
+fn gitlab_lfs_requests_select_the_lfs_tools() {
+    let gl = |path: &str, method: &str, body: &str| {
+        built_in_tool_of(
+            "gitlab",
+            "gitlab",
+            "gitlab.com",
+            path,
+            None,
+            method,
+            body.as_bytes(),
+        )
+    };
+    let batch = "/g/sub/demo.git/info/lfs/objects/batch";
+    for (body, tool) in [
+        (
+            r#"{"operation":"download","objects":[]}"#,
+            Some("git_lfs_fetch"),
+        ),
+        (
+            r#"{"operation":"upload","objects":[]}"#,
+            Some("git_lfs_push"),
+        ),
+        (r#"{"objects":[]}"#, None),
+        (r#"{"operation":"upload","operation":"upload"}"#, None),
+        (r#"{"operation":"download","operation":"upload"}"#, None),
+        (r#"{"operation":"delete"}"#, None),
+        (r#"{"operation":"download","OPERATION":"upload"}"#, None),
+        (r#"{"nested":{"operation":"upload"}}"#, None),
+        ("operation=download", None),
+    ] {
+        assert_eq!(gl(batch, "POST", body).as_deref(), tool, "{body}");
+    }
+    let repo = "/g/demo.git";
+    for (method, path, tool) in [
+        ("GET", "/gitlab-lfs/objects/ab12", "git_lfs_fetch"),
+        ("GET", "/gitlab-lfs/objects/ab12/5", "git_lfs_fetch"),
+        ("PUT", "/gitlab-lfs/objects/ab12/5", "git_lfs_push"),
+        ("POST", "/info/lfs/objects/verify", "git_lfs_push"),
+        ("GET", "/info/lfs/locks", "git_lfs_fetch"),
+        ("POST", "/info/lfs/locks", "git_lfs_push"),
+        ("POST", "/info/lfs/locks/verify", "git_lfs_push"),
+        ("POST", "/info/lfs/locks/7/unlock", "git_lfs_push"),
+    ] {
+        let path = format!("{repo}{path}");
+        assert_eq!(
+            gl(&path, method, "{}").as_deref(),
+            Some(tool),
+            "{method} {path}"
+        );
+    }
+    for (method, path) in [
+        ("POST", "/g/demo.git/gitlab-lfs/objects/ab12"),
+        ("GET", "/g/demo/gitlab-lfs/objects/ab12"),
+        ("GET", "/g/.git/info/lfs/locks"),
+        ("GET", "/api/v4/projects/demo.git/info/lfs/locks"),
+        ("PUT", "/api/x.git/gitlab-lfs/objects/ab12/5"),
+        ("DELETE", "/g/demo.git/info/lfs/locks/7"),
+        // Could be a git fetch or an LFS download.
+        ("GET", "/g/demo.git/gitlab-lfs/objects/git-upload-pack"),
+    ] {
+        assert_eq!(gl(path, method, "{}"), None, "{method} {path}");
+    }
 }
 
 /// (FIX-215, SEC-04/SEC-59) The shipped atlassian package: a host entry's `path_prefix` covers

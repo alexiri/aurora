@@ -414,6 +414,56 @@ package's snapshot hash). Built-in user: `grafana` (1.8.0: `list_contact_points`
 keeps only each contact point's name and type, so the endpoint's settings and secrets reach no
 caller, raw send or CLI call alike).
 
+**Routes (`routes`, FIX-343).** A tool that is several requests, found by how a path **ends**
+(a `path` pattern has no `**` in the middle), lists them. `host`, `path`, `methods` and
+`except_path` stay the outer bound; a request takes the tool only on one of its routes (at most 16).
+A tool with `routes` has no `git`, `graphql`, `params`, `body_check` or `project` of its own, and
+an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
+
+```yaml
+    - id: git_lfs_fetch
+      path: "/**"
+      except_path: "/api/**"
+      methods: [GET, POST]
+      routes:
+        - tail: "*.git/info/lfs/objects/batch"   # 1-8 segments: a name, `*`, or `*suffix`
+          methods: [POST]
+          when_body: { member: operation, value: download }
+          refuse_query: true                     # as the tool's, for this route
+          body_check: { json_only: true, media_type: application/vnd.git-lfs+json }
+          answer_shape:                          # the only parts of the answer a caller gets
+            transfer: string                     # leaves: string, number, boolean, url
+            objects:                             # `[shape]` (written as a one-item list) is a list
+              - oid: string
+                actions: { download: { href: url } }
+        - { tail: "*.git/gitlab-lfs/objects/*", methods: [GET], refuse_query: true }
+```
+
+- **`when_body`** picks the route by a member of the body, for one address that two tools share. It
+  holds only for a body read whole that is one JSON object repeating no name at any depth and
+  holding `member`, in no other spelling beside it, as exactly that string (the reader of
+  `body_check`). A request on such a route whose body picks no tool is refused **under every grant,
+  whatever credential wins** (`app_untooled_blocked`, as a request two tools could be, FIX-341): the
+  server may still read one of the two, and a rule that names it would be stepped around. A route
+  that two tools without a body choice could both take is refused the same way. The route's own
+  `body_check` and `refuse_query` are what bind the reading: give a `when_body` route `json_only`
+  and, where the server reads the address before the body, `refuse_query`.
+- **A path that a tool with `routes` covers and a tool found by its `path` pattern covers too**
+  (`except_path` aside) selects neither and is refused the same way.
+- **`answer_shape`** (an object at the top) reduces every successful answer, for every caller and on
+  every forwarding path a `project` applies on: only the named members stay, at every depth; a named
+  member that is absent or `null` is left out. The whole answer is withheld (`502
+  tool_response_unprojectable`) when it is over 1 MiB, not one JSON value, repeats a name, or holds
+  a named member of another kind; a `url` must be an `http` or `https` address with no user,
+  password, backslash, space or control character. An error answer is withheld as for `project`.
+  The request is sent without `Accept-Encoding`. Built-in user: `gitlab` (1.15.0: the Git LFS batch
+  answer, whose `Authorization` header never reaches a caller).
+- **`body_check.media_type`** (with `json_only`): the `application/…+json` type the body is sent as
+  instead of `application/json`.
+
+All of these are absent by default, change no hash when absent, and are refused by a gateway that
+does not know them (`deny_unknown_fields`).
+
 `scopes: []` with `default_scopes: []` is valid: the authorization request then carries no `scope`
 parameter and the connection has no scopes (FIX-133: a **GitHub App's user authorization**, whose
 permissions come from the app's registration, is the package's `oauth_app` method, with its own
@@ -843,7 +893,13 @@ update and `content unchanged` for a move, the executable bit and the expected l
 member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
 (`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
 rules. (FIX-341) A field may also take `source: method` with `say: { <METHOD>: <words> }`: the request's
-method in those words (the method itself when none is listed). (FIX-324, C-1241) `suggestion`
+method in those words (the method itself when none is listed). (FIX-343) `lfs_objects` (pointer to a list
+of `{oid, size}`): the number of Git LFS objects and their total size; an entry without a text `oid` and a
+whole `size` of 0 or more, or a total past 64 bits, gives nothing. Further sources: `repository` (the path
+up to its last segment named `<name>.git`), `tail_segment` (`tail`: the segment at the `{}` of that path
+ending) and `words` (`text`: the package's own words). A field may carry `at` (a path ending, as a route's
+`tail`): it is on the card, and its `whole` binds, only for a request whose path ends that way, so that one
+tool that is several requests shows each one's values. (FIX-324, C-1241) `suggestion`
 (`{ text: <pointer>, line?: <pointer> }`, a first step that reads the JSON body like `json`: for each
 fenced `suggestion` block of the comment at `text`, "Suggests replacing lines 13-15 with: …", counting the
 block's `-N+M` from the number at `line` (without `line`, "the commented line and N above it"); an empty

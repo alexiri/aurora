@@ -328,6 +328,11 @@ def check_app(app, paired, err):
                 # when the parameter proves the read) may carry a body method, e.g. AWS Describe*.
                 ok = (t.get("git") == "fetch" or t.get("graphql") == "query"
                       or bool(t.get("params"))
+                      # `routes`: every route that carries a body method is picked by a body
+                      # member (fail closed, as `params` is).
+                      or bool(t.get("routes")) and all(
+                          set(r["methods"]) <= {"GET", "HEAD"} or bool(r.get("when_body"))
+                          for r in t["routes"])
                       or set(t["methods"]) <= {"GET", "HEAD"}
                       or ((aid, tid) in POST_READS and t["methods"] == ["POST"]))
                 if not ok:

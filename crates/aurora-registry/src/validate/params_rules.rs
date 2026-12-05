@@ -102,7 +102,7 @@ fn implies(later: &ParamCondition, earlier: &ParamCondition) -> bool {
 
 /// An earlier tool that matches everything `t` can match (so it would shadow it).
 fn shadows(earlier: &ToolItem, t: &ToolItem) -> bool {
-    if earlier.graphql.is_some() || earlier.git.is_some() {
+    if earlier.graphql.is_some() || earlier.git.is_some() || !earlier.routes.is_empty() {
         return false;
     }
     // (FIX-085) An earlier `params` tool shadows `t` when every one of its conditions is implied

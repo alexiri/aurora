@@ -652,7 +652,7 @@ send), or base64 that does not decode refuses the request when it has to be appr
 gateway's 256 KiB condition buffer is refused for these writes on every send: larger changes go by `git push`.
 
 **`grants.block_untooled`:** a request that matches no tool is blocked under every grant, a full one included
-(`403 blocked_by_policy`, `app_untooled_blocked`): GraphQL (`/api/graphql`), Git LFS, a path with a format
+(`403 blocked_by_policy`, `app_untooled_blocked`): GraphQL (`/api/graphql`), a path with a format
 suffix such as `…/notes.json` or `…/commits.json`, the impersonation and personal access token routes, the
 pipeline trigger routes, `HEAD` and `OPTIONS` requests, and every other REST route or web page. Git fetch and
 push over HTTPS are tools. Aurora's own reads (probes, card lookups, token scopes) are not agent requests.
@@ -664,6 +664,33 @@ another tool both cover selects no tool and is blocked under every grant and cre
 like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be written or read over the API: use
 git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
 (`api` is no group's name on GitLab).
+
+**Git LFS (app 1.15.0, SEC-196; `09 §3.4 routes`).** Two tools, found by how the path ends below
+`<repository>.git` (never under `/api/`):
+
+| Request | Tool |
+|---|---|
+| `POST …/info/lfs/objects/batch`, body `"operation":"download"` | `git_lfs_fetch` (read) |
+| `GET …/gitlab-lfs/objects/<oid>` (and `/<oid>/<size>`), `GET …/info/lfs/locks` | `git_lfs_fetch` |
+| `POST …/info/lfs/objects/batch`, body `"operation":"upload"` | `git_lfs_push` (write) |
+| `PUT …/gitlab-lfs/objects/<oid>/<size>`, `POST …/info/lfs/objects/verify` | `git_lfs_push` |
+| `POST …/info/lfs/locks`, `…/locks/verify`, `…/locks/<id>/unlock` | `git_lfs_push` |
+
+The batch body is sent as `application/vnd.git-lfs+json` with no query string; a batch whose `operation` is
+missing, repeated or unknown is blocked under every grant. The `POST` bodies hold only what git-lfs sends and
+the card shows. `git_lfs_push` follows the ask settings like any write tool; its card names the repository and
+the objects' number and total size, the object, the file to lock, or the lock released and whether by force.
+
+**GitLab's batch answer carries a credential** (`actions.*.header.Authorization`): a two-hour LFS token of the
+account, good for `download_code` and `push_code` on the project's LFS routes whatever the connection's token
+could do, or the request's own header repeated. Both batch routes reduce the answer to an allow list
+(`answer_shape`), so no caller ever receives it; the object requests get the connection's credential by
+injection. **Object storage:** with GitLab's default proxied download, and for every upload, the `href` is on the
+GitLab host and takes the tools above. With direct download (object storage with `proxy_download` off) the
+download `href` is a presigned address on the storage's host: it is passed on as it is, and the request to it is
+an ordinary one to another host, with no GitLab credential, under the workspace's rules for that host. Nothing
+was widened for it. Git LFS over SSH and a client without `git-lfs` are not covered; the sandbox image does not
+ship `git-lfs`.
 
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,

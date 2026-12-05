@@ -15,8 +15,8 @@ use crate::inject::{self, Target};
 use crate::links::Links;
 use crate::mechanisms;
 use crate::pipeline::{
-    OpenLaneDecision, Outcome, PipelineRequest, PostHook, PreparedRequest, RequestHandler, Retry,
-    TunnelReport,
+    AnswerFilter, OpenLaneDecision, Outcome, PipelineRequest, PostHook, PreparedRequest,
+    RequestHandler, Retry, TunnelReport,
 };
 use crate::plaintext::{PlaintextCache, PlaintextError};
 use crate::ratelimit::{Peeked, RuleCounters, Settled};
@@ -197,9 +197,8 @@ struct Hook {
     backstop: Option<(Arc<Governance>, BackstopInfo)>,
     /// Injected values placed in the URL (FIX-104).
     echo: Vec<Vec<u8>>,
-    /// (lane review 2026-11-25) The matched tool's response projection: every answer is
-    /// reduced to these `$`-paths on the response path, for every caller.
-    project: Option<Vec<String>>,
+    /// (lane review 2026-11-25) What the matched tool lets of its answer reach any caller.
+    answer: Option<AnswerFilter>,
     /// (P4-LLM-1, C-808) `(provider, endpoint id)` of an injected LLM key: the response is classified for the
     /// request log and `aurora_gateway_llm_upstream_total`.
     llm: Option<(String, String)>,
@@ -248,8 +247,8 @@ impl PostHook for Hook {
         self.echo.clone()
     }
 
-    fn response_project(&self) -> Option<&[String]> {
-        self.project.as_deref()
+    fn answer_filter(&self) -> Option<&AnswerFilter> {
+        self.answer.as_ref()
     }
 
     fn wire_context(&self) -> crate::wire::Decided {
@@ -1490,21 +1489,26 @@ impl PolicyHandler {
             )
         });
         ctx.tool_id = tool.map(|t| t.id.clone());
+        // The route of a tool with `routes` the request takes: its refusals and its answer's
+        // shape hold beside the tool's own.
+        let route = tool.and_then(|t| t.route(&app_path, method.as_str(), &body_prefix, truncated));
         // A tool's declared body shape is enforced before any rule, approval or injection:
         // nothing the approval card cannot show is ever held for a person's approval. Fail
         // closed: a body the gateway cannot check in full is refused too.
-        if let Some(bc) = tool.and_then(|t| t.body_check.as_ref())
-            && let Some(msg) = {
-                // (FIX-338) Every `Content-Type` the request carries; an unreadable one is
-                // no match for any.
-                let types: Vec<&str> = headers
-                    .get_all(http::header::CONTENT_TYPE)
-                    .iter()
-                    .map(|v| v.to_str().unwrap_or("\u{fffd}"))
-                    .collect();
-                bc.request_violation(&body_prefix, truncated, &types)
-            }
-        {
+        let checks = [
+            tool.and_then(|t| t.body_check.as_ref()),
+            route.and_then(|r| r.body_check.as_ref()),
+        ];
+        if let Some(msg) = checks.into_iter().flatten().find_map(|bc| {
+            // (FIX-338) Every `Content-Type` the request carries; an unreadable one is
+            // no match for any.
+            let types: Vec<&str> = headers
+                .get_all(http::header::CONTENT_TYPE)
+                .iter()
+                .map(|v| v.to_str().unwrap_or("\u{fffd}"))
+                .collect();
+            bc.request_violation(&body_prefix, truncated, &types)
+        }) {
             let err = ApiError::new(
                 StatusCode::FORBIDDEN,
                 "tool_body_refused",
@@ -1515,7 +1519,9 @@ impl PolicyHandler {
         // A tool that declares no query parameters refuses any query string before any rule,
         // approval or injection: a parameter could make the answer carry what the tool's
         // description says never reaches the agent.
-        if tool.is_some_and(|t| t.refuse_query) && query.as_deref().is_some_and(|q| !q.is_empty()) {
+        if (tool.is_some_and(|t| t.refuse_query) || route.is_some_and(|r| r.refuse_query))
+            && query.as_deref().is_some_and(|q| !q.is_empty())
+        {
             let err = ApiError::new(
                 StatusCode::FORBIDDEN,
                 "tool_query_refused",
@@ -2156,16 +2162,23 @@ impl PolicyHandler {
             return Outcome::Respond(self.refuse(ctx, &err, decision));
         }
         self.apply_hits(&d, &pk);
-        // (lane review 2026-11-25) A tool that declares a response projection has every answer
-        // reduced to the projected paths on the response path, for every caller. It belongs to
-        // the matched tool, so all three forwarding paths below attach it: a connection, a
-        // granted secret on the app's host, and no credential at all. (`block_untooled` does not
-        // keep a projected tool off the last two: it only refuses requests that match no tool,
-        // and only under a connection.) The answer must arrive readable, so the request asks for
-        // no compressed encoding (an upstream that compresses anyway is withheld, never
-        // streamed unchecked). Removed before injection, so no signature covers the header.
-        let project = tool.and_then(|t| t.project.clone());
-        if project.is_some() {
+        // (lane review 2026-11-25) A tool that declares a response projection, or a route that
+        // declares its answer's shape, has every answer reduced to it on the response path, for
+        // every caller. It belongs to the matched tool, so all three forwarding paths below
+        // attach it: a connection, a granted secret on the app's host, and no credential at
+        // all. (`block_untooled` does not keep such a tool off the last two: it only refuses
+        // requests that match no tool, and only under a connection.) The answer must arrive
+        // readable, so the request asks for no compressed encoding (an upstream that compresses
+        // anyway is withheld, never streamed unchecked). Removed before injection, so no
+        // signature covers the header.
+        let answer = route
+            .and_then(|r| r.answer_shape.clone())
+            .map(AnswerFilter::Shape)
+            .or_else(|| {
+                tool.and_then(|t| t.project.clone())
+                    .map(AnswerFilter::Project)
+            });
+        if answer.is_some() {
             headers.remove("accept-encoding");
         }
         // 11. injection (plaintext fetched only now).
@@ -2457,7 +2470,7 @@ impl PolicyHandler {
                 passthrough,
                 None,
                 echo,
-                project,
+                answer,
             );
             let renew = match (&self.tokens, &self.touch_pool) {
                 (Some(t), _) if refreshing => Some((
@@ -2648,7 +2661,7 @@ impl PolicyHandler {
                 false,
                 backstop,
                 echo,
-                project,
+                answer,
             );
             hook.llm = llm;
             return Outcome::Forward(PreparedRequest {
@@ -2679,7 +2692,7 @@ impl PolicyHandler {
             passthrough,
             None,
             Vec::new(),
-            project,
+            answer,
         );
         Outcome::Forward(PreparedRequest {
             scheme,
@@ -3250,7 +3263,7 @@ impl PolicyHandler {
         passthrough_challenge: bool,
         backstop: Option<(Arc<Governance>, BackstopInfo)>,
         echo: Vec<Vec<u8>>,
-        project: Option<Vec<String>>,
+        answer: Option<AnswerFilter>,
     ) -> Box<Hook> {
         let links = self.links(rv);
         // (C-959) A refusal that knows the agent (every request has one) carries the journey's
@@ -3283,7 +3296,7 @@ impl PolicyHandler {
             app,
             backstop,
             echo,
-            project,
+            answer,
         })
     }
 }

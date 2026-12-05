@@ -253,6 +253,29 @@ fn classifier(t: &ToolItem) -> Option<String> {
             GitKind::Push => "git push".to_owned(),
         });
     }
+    if !t.routes.is_empty() {
+        return Some(format!(
+            "paths ending {}",
+            t.routes
+                .iter()
+                .map(|r| {
+                    let when = r.when_body.as_ref().map_or(String::new(), |w| {
+                        format!(
+                            " when the body's `{}` is `{}`",
+                            inline(&w.member, FIELD_MAX),
+                            inline(&w.value, FIELD_MAX)
+                        )
+                    });
+                    format!(
+                        "`{}` ({}){when}",
+                        inline(&r.tail, FIELD_MAX),
+                        inline(&r.methods.join(", "), FIELD_MAX)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
     let conds = t.params.as_ref().filter(|p| !p.is_empty())?;
     Some(format!(
         "when {}",

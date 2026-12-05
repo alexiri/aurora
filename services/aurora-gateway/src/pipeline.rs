@@ -87,6 +87,16 @@ pub trait Retry: Send + 'static {
     async fn rebuild(self: Box<Self>) -> Option<PreparedRequest>;
 }
 
+/// How a matched tool's answer is reduced before any caller sees it. An answer that cannot be
+/// reduced, and an error answer, are withheld.
+#[derive(Clone)]
+pub enum AnswerFilter {
+    /// A tool's `project`: the `$`-paths every item of its JSON answer keeps.
+    Project(Vec<String>),
+    /// A route's `answer_shape`: the only parts, at every depth, of the JSON answer.
+    Shape(aurora_registry::manifest::AnswerShape),
+}
+
 /// Post-response hook (pipeline steps 14-15): guidance replacement and request log.
 pub trait PostHook: Send + 'static {
     /// (FIX-104, SEC-01) Forms of every injected value that was placed in the request URL: a
@@ -95,10 +105,10 @@ pub trait PostHook: Send + 'static {
     fn echo_needles(&self) -> Vec<Vec<u8>> {
         Vec::new()
     }
-    /// (lane review 2026-11-25) A matched tool's response projection: the `$`-paths every item
-    /// of the tool's JSON answer keeps, applied by the gateway on the response path for every
-    /// caller. `None` = the answer streams through untouched.
-    fn response_project(&self) -> Option<&[String]> {
+    /// (lane review 2026-11-25) What the matched tool lets of its answer reach any caller,
+    /// applied by the gateway on the response path. `None` = the answer streams through
+    /// untouched.
+    fn answer_filter(&self) -> Option<&AnswerFilter> {
         None
     }
     /// (FIX-166, D-368) Ids and the decision for the wire log's `forwarded` event; never values.

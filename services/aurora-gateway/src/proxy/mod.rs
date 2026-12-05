@@ -11,7 +11,7 @@ use crate::auth::{CredentialResolver, Lane, RequestIdentity, parse_proxy_authori
 use crate::ca::Ca;
 use crate::guard::{DialError, Guard};
 use crate::hygiene::{self, PathError};
-use crate::pipeline::{Outcome, PipelineRequest, RequestHandler, Scheme};
+use crate::pipeline::{AnswerFilter, Outcome, PipelineRequest, RequestHandler, Scheme};
 use crate::proxy_tls::ProxyTls;
 use crate::upstream::{EgressProxy, Upstream};
 use crate::wire::Wire;
@@ -682,7 +682,7 @@ impl Proxy {
             };
         }
         if let Some(h) = &hook
-            && let Some(paths) = h.response_project()
+            && let Some(filter) = h.answer_filter()
         {
             if !resp.status().is_success() {
                 // The projection exists because the tool's answer must reach no caller
@@ -710,7 +710,7 @@ impl Proxy {
                 wire.replaced("tool_error_withheld");
                 return guidance::response(&e);
             }
-            resp = match project_response(paths, resp).await {
+            resp = match filtered_response(filter, resp).await {
                 Ok(r) => r,
                 Err(e) => {
                     wire.replaced("response_projection");
@@ -782,14 +782,14 @@ fn boxed_body(inc: Incoming) -> Body {
 /// a longer answer is withheld (fail closed), never streamed unchecked.
 const PROJECT_BODY_MAX: usize = 1024 * 1024;
 
-/// (lane review 2026-11-25) A tool that declares a response projection has every answer
-/// reduced to the projected `$`-paths for every caller, here on the response path (the agent
+/// (lane review 2026-11-25) A tool that declares a response projection or an answer shape
+/// has every answer reduced to it for every caller, here on the response path (the agent
 /// CLI reduces what it saves and prints the same way): the body is buffered up to
 /// `PROJECT_BODY_MAX`, parsed and rewritten; anything else — truncated, not JSON, not the
-/// projected shape — withholds the answer instead of forwarding what the tool's description
-/// says never reaches the caller.
-async fn project_response(
-    paths: &[String],
+/// declared shape — withholds the answer instead of forwarding what must never reach the
+/// caller.
+async fn filtered_response(
+    filter: &AnswerFilter,
     resp: Response<Body>,
 ) -> Result<Response<Body>, ApiError> {
     let withheld = || {
@@ -804,26 +804,30 @@ async fn project_response(
     if truncated {
         return Err(withheld());
     }
-    let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&prefix) else {
+    let bytes = match filter {
+        AnswerFilter::Project(paths) => projected(paths, &prefix),
+        AnswerFilter::Shape(shape) => shape.reduce(&prefix),
+    };
+    let Some(bytes) = bytes else {
         return Err(withheld());
     };
-    let projected = match &mut doc {
+    parts.headers.remove(http::header::CONTENT_LENGTH);
+    parts.headers.remove(http::header::TRANSFER_ENCODING);
+    Ok(Response::from_parts(parts, crate::full_body(bytes)))
+}
+
+/// A JSON answer, or every item of a JSON list, reduced to the projected `$`-paths.
+fn projected(paths: &[String], body: &[u8]) -> Option<Vec<u8>> {
+    let mut doc = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let out = match &mut doc {
         serde_json::Value::Array(items) => {
             let kept: Option<Vec<serde_json::Value>> =
                 items.iter_mut().map(|i| project_item(i, paths)).collect();
             kept.map(serde_json::Value::Array)
         }
         _ => project_item(&mut doc, paths),
-    };
-    let Some(projected) = projected else {
-        return Err(withheld());
-    };
-    let Ok(bytes) = serde_json::to_vec(&projected) else {
-        return Err(withheld());
-    };
-    parts.headers.remove(http::header::CONTENT_LENGTH);
-    parts.headers.remove(http::header::TRANSFER_ENCODING);
-    Ok(Response::from_parts(parts, crate::full_body(bytes)))
+    }?;
+    serde_json::to_vec(&out).ok()
 }
 
 /// Of `item`, keep only the values `paths` select, arranged as the paths name them (a nested

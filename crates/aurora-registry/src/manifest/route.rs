@@ -1,0 +1,238 @@
+//! A tool's `routes` (docs/09 §3.4 tools): the several requests one tool is, each told by how
+//! its path ends, its method and, where one path serves two tools, a member of its body. A
+//! route carries its own refusals, and may declare the shape its answer is reduced to.
+//!
+//! Everything here fails closed: a body that is not read with certainty picks no route, and an
+//! answer that is not of the declared shape is withheld.
+use super::{BodyCheck, ToolItem};
+use aurora_policy::json::{fold, read_unrepeated};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// One request a tool with `routes` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolRoute {
+    /// How the path ends, in segments ([`tail_match`]).
+    pub tail: String,
+    /// The route's HTTP methods (among the tool's).
+    pub methods: Vec<String>,
+    /// The member of the JSON body that picks this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_body: Option<WhenBody>,
+    /// As [`ToolItem::refuse_query`], for this route.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_query: bool,
+    /// As [`ToolItem::body_check`], for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_check: Option<BodyCheck>,
+    /// The only parts of a successful answer the caller gets, applied by the gateway for every
+    /// caller. Any other answer is withheld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_shape: Option<AnswerShape>,
+}
+
+impl ToolRoute {
+    /// The route's tail and method cover the request.
+    #[must_use]
+    pub fn reaches(&self, path: &str, method: &str) -> bool {
+        tail_match(&self.tail, path).is_some()
+            && self.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+    }
+}
+
+impl ToolItem {
+    /// The route of the tool the request takes: its tail, method and body.
+    #[must_use]
+    pub fn route(
+        &self,
+        path: &str,
+        method: &str,
+        body: &[u8],
+        truncated: bool,
+    ) -> Option<&ToolRoute> {
+        self.routes.iter().find(|r| {
+            r.reaches(path, method)
+                && r.when_body
+                    .as_ref()
+                    .is_none_or(|w| w.holds(body, truncated))
+        })
+    }
+}
+
+fn segments(path: &str) -> Vec<&str> {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    // One trailing `/` is not significant, as in path patterns.
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    rest.split('/').collect()
+}
+
+/// Whether `path` ends with the segments of `tail`, and the segment its `{}` stands at. A tail
+/// segment is a name, `*` (any one segment), `{}` (the same, and returned) or `*suffix` (a
+/// segment that ends in the suffix and has something before it). No segment matches an empty
+/// one.
+#[must_use]
+pub fn tail_match<'p>(tail: &str, path: &'p str) -> Option<Option<&'p str>> {
+    let want: Vec<&str> = tail.split('/').collect();
+    let have = segments(path);
+    let from = have.len().checked_sub(want.len())?;
+    let mut captured = None;
+    for (w, h) in want.iter().zip(&have[from..]) {
+        let ok = !h.is_empty()
+            && match *w {
+                "*" => true,
+                "{}" => {
+                    captured = Some(*h);
+                    true
+                }
+                _ => match w.strip_prefix('*') {
+                    Some(suffix) => h.len() > suffix.len() && h.ends_with(suffix),
+                    None => h == w,
+                },
+            };
+        if !ok {
+            return None;
+        }
+    }
+    Some(captured)
+}
+
+/// Most segments of a tail.
+pub const TAIL_SEGMENTS_MAX: usize = 8;
+
+/// Whether `tail` is one [`tail_match`] reads: 1 to 8 segments, at most one `{}`.
+#[must_use]
+pub fn tail_ok(tail: &str) -> bool {
+    let parts: Vec<&str> = tail.split('/').collect();
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    parts.len() <= TAIL_SEGMENTS_MAX
+        && parts.iter().filter(|s| **s == "{}").count() <= 1
+        && parts
+            .iter()
+            .all(|s| matches!(*s, "*" | "{}") || name(s.strip_prefix('*').unwrap_or(s)))
+}
+
+/// The repository a path addresses: everything up to its last segment named `<name>.git`.
+#[must_use]
+pub fn repository(path: &str) -> Option<String> {
+    let have = segments(path);
+    let last = have
+        .iter()
+        .rposition(|s| tail_match("*.git", s).is_some())?;
+    Some(have[..=last].join("/"))
+}
+
+/// The member of a JSON body that picks a route: the body is one JSON object that repeats no
+/// name at any depth, and holds `member`, in no other spelling beside it, as exactly the
+/// string `value`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WhenBody {
+    pub member: String,
+    pub value: String,
+}
+
+impl WhenBody {
+    #[must_use]
+    pub fn holds(&self, body: &[u8], truncated: bool) -> bool {
+        if truncated {
+            return false;
+        }
+        let Ok(Value::Object(o)) = read_unrepeated(body) else {
+            return false;
+        };
+        let other_spelling = o
+            .keys()
+            .any(|k| *k != self.member && fold(k).eq(fold(&self.member)));
+        !other_spelling && o.get(&self.member).and_then(Value::as_str) == Some(&self.value)
+    }
+}
+
+/// A value of an answer shape that holds nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnswerLeaf {
+    String,
+    Number,
+    Boolean,
+    /// An `http` or `https` address that names no user or password.
+    Url,
+}
+
+/// What a caller gets of an answer: a leaf, a list of one shape (written `[shape]`) or an
+/// object of the named members only (written as a mapping). A member the shape does not name
+/// is dropped, at any depth; a named member that is `null` or absent is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AnswerShape {
+    Leaf(AnswerLeaf),
+    List([Box<AnswerShape>; 1]),
+    Object(BTreeMap<String, AnswerShape>),
+}
+
+impl AnswerShape {
+    /// The answer reduced to this shape; `None` when it must be withheld: it is not one JSON
+    /// value, an object in it repeats a name, or a named part of it is of another kind.
+    #[must_use]
+    pub fn reduce(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let read = read_unrepeated(body).ok()?;
+        serde_json::to_vec(&self.keep(&read)?).ok()
+    }
+
+    fn keep(&self, v: &Value) -> Option<Value> {
+        match self {
+            Self::Leaf(leaf) => leaf.holds(v).then(|| v.clone()),
+            Self::List([of]) => v
+                .as_array()?
+                .iter()
+                .map(|e| of.keep(e))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::Array),
+            Self::Object(members) => {
+                let o = v.as_object()?;
+                let mut out = serde_json::Map::new();
+                for (name, shape) in members {
+                    match o.get(name) {
+                        None | Some(Value::Null) => {}
+                        Some(v) => {
+                            out.insert(name.clone(), shape.keep(v)?);
+                        }
+                    }
+                }
+                Some(Value::Object(out))
+            }
+        }
+    }
+}
+
+impl AnswerLeaf {
+    fn holds(self, v: &Value) -> bool {
+        match self {
+            Self::String => v.is_string(),
+            Self::Number => v.is_number(),
+            Self::Boolean => v.is_boolean(),
+            Self::Url => v.as_str().is_some_and(web_address),
+        }
+    }
+}
+
+/// An `http` or `https` address whose authority names no user or password. Checked on the text
+/// itself, so that no two address parsers can differ about where the authority ends: no `@` or
+/// backslash in it, and no space or control character anywhere.
+fn web_address(s: &str) -> bool {
+    let Some(rest) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !authority.is_empty()
+        && !authority.contains(['@', '\\'])
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+}

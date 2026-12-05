@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.14.0
+  version: 1.15.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -158,6 +158,44 @@ apps:
           # Git is recognised by how a path ends: never under `/api/` (GitLab's own routes, no
           # group's name), where a file or another name could end the same way.
           - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
+          # Git LFS is the same transfer for large files. One address asks both for downloads and
+          # for uploads: the body's `operation` says which, sent as Git LFS's own JSON type and
+          # with no query string (GitLab reads the address before the body). GitLab puts a
+          # credential in its answer for the object requests; the answer is reduced to what a
+          # transfer needs, and the object requests get the connection's credential as every
+          # other request does.
+          - id: git_lfs_fetch
+            description: "Downloads Git LFS files over HTTPS and lists file locks."
+            name: Download Git LFS files
+            host: "{instance}"
+            path: "/**"
+            except_path: "/api/**"
+            methods: [GET, POST]
+            routes:
+              - tail: "*.git/info/lfs/objects/batch"
+                methods: [POST]
+                when_body: { member: operation, value: download }
+                refuse_query: true
+                body_check: { json_only: true, media_type: application/vnd.git-lfs+json }
+                answer_shape: &lfs_batch_answer
+                  transfer: string
+                  hash_algo: string
+                  objects:
+                    - oid: string
+                      size: number
+                      authenticated: boolean
+                      error: { code: number, message: string }
+                      actions:
+                        download: { href: url, expires_at: string, expires_in: number }
+                        upload:
+                          href: url
+                          expires_at: string
+                          expires_in: number
+                          header: { Content-Type: string, Transfer-Encoding: string }
+                        verify: { href: url, expires_at: string, expires_in: number }
+              - { tail: "*.git/gitlab-lfs/objects/*", methods: [GET], refuse_query: true }
+              - { tail: "*.git/gitlab-lfs/objects/*/*", methods: [GET], refuse_query: true }
+              - { tail: "*.git/info/lfs/locks", methods: [GET] }
       write:
         items:
           # The writes of issues, merge requests, their comments and pipelines send one JSON
@@ -375,6 +413,64 @@ apps:
               allow_keys: [branch, commit_message, content, encoding, start_branch, last_commit_id, author_name, author_email, execute_filemode]
               kinds: { branch: [string], commit_message: [string], content: [string], encoding: [string], start_branch: [string], last_commit_id: [string], author_name: [string], author_email: [string], execute_filemode: [boolean] }
           - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/**", except_path: "/api/**", methods: [GET, POST], git: push }
+          # Every Git LFS write sends no query string, and its JSON body only the members its
+          # card shows.
+          - id: git_lfs_push
+            description: "Uploads Git LFS files over HTTPS and locks or unlocks files."
+            name: Upload Git LFS files and lock files
+            host: "{instance}"
+            path: "/**"
+            except_path: "/api/**"
+            methods: [POST, PUT]
+            routes:
+              - tail: "*.git/info/lfs/objects/batch"
+                methods: [POST]
+                when_body: { member: operation, value: upload }
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [operation, transfers, objects, ref, hash_algo]
+                  kinds: { operation: [string], hash_algo: [string] }
+                  only_keys: { ref: [name] }
+                  entry_keys: { objects: [oid, size] }
+                answer_shape: *lfs_batch_answer
+              - { tail: "*.git/gitlab-lfs/objects/*/*", methods: [PUT], refuse_query: true }
+              - tail: "*.git/info/lfs/objects/verify"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [oid, size]
+                  kinds: { oid: [string], size: [integer] }
+              - tail: "*.git/info/lfs/locks"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [path, ref]
+                  kinds: { path: [string] }
+                  only_keys: { ref: [name] }
+              - tail: "*.git/info/lfs/locks/verify"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [cursor, limit, ref]
+                  kinds: { cursor: [string], limit: [integer] }
+                  only_keys: { ref: [name] }
+              - tail: "*.git/info/lfs/locks/*/unlock"
+                methods: [POST]
+                refuse_query: true
+                body_check:
+                  json_only: true
+                  media_type: application/vnd.git-lfs+json
+                  allow_keys: [force, ref]
+                  kinds: { force: [boolean] }
+                  only_keys: { ref: [name] }
     approvals:
       # GitLab also reads every value from the URL query and from a urlencoded form (also a body
       # sent without a content type). The writes that send a body refuse both (`tools` above), so
@@ -647,6 +743,29 @@ apps:
         title: push code
         fields:
           - { label: Group or user, source: path, segment: 1 }
+      # Each Git LFS request says what it does (`at` its path). Like a push, none shows a
+      # file's content.
+      git_lfs_push:
+        title: upload Git LFS files or change file locks
+        fields:
+          - { label: Repository, source: repository, whole: true }
+          - { label: Request, at: "*.git/info/lfs/objects/batch", source: words, text: uploads Git LFS objects }
+          - { label: Request, at: "*.git/gitlab-lfs/objects/*/*", source: words, text: "uploads one Git LFS object (its content is not shown)" }
+          - { label: Request, at: "*.git/info/lfs/objects/verify", source: words, text: confirms an uploaded Git LFS object }
+          - { label: Request, at: "*.git/info/lfs/locks", source: words, text: locks a file }
+          - { label: Request, at: "*.git/info/lfs/locks/verify", source: words, text: lists the file locks before a push }
+          - { label: Request, at: "*.git/info/lfs/locks/*/unlock", source: words, text: releases a file lock }
+          - { label: Objects, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { lfs_objects: /objects } ], whole: true }
+          - { label: Object, source: tail_segment, tail: "*.git/gitlab-lfs/objects/{}/*" }
+          - { label: Size in bytes, source: tail_segment, tail: "*.git/gitlab-lfs/objects/*/{}" }
+          - { label: Object, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /oid } ], whole: true }
+          - { label: Size in bytes, at: "*.git/info/lfs/objects/verify", source: body, steps: [ { json: /size } ], whole: true }
+          - { label: File to lock, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /path } ], whole: true }
+          - { label: Lock, source: tail_segment, tail: "*.git/info/lfs/locks/{}/unlock" }
+          - { label: Breaks another person's lock, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /force } ], whole: true }
+          - { label: Ref, at: "*.git/info/lfs/objects/batch", source: body, steps: [ { json: /ref/name } ], whole: true }
+          - { label: Ref, at: "*.git/info/lfs/locks", source: body, steps: [ { json: /ref/name } ], whole: true }
+          - { label: Ref, at: "*.git/info/lfs/locks/*/unlock", source: body, steps: [ { json: /ref/name } ], whole: true }
     agent:
       summary: "Projects, merge requests, issues, pipelines and files on GitLab: why a pipeline failed and retrying it, reviewing a merge request with line comments."
       instructions: |
@@ -664,7 +783,10 @@ apps:
         last_commit_id and execute_filemode; for a file write also send content and encoding as
         needed, and send a deletion's branch and commit_message in the JSON body. An approval lists each
         file with its size, not its content, at most 100 files: use git push for larger changes. Only
-        requests that are one of this app's operations are sent: any other path, GraphQL, a path ending
-        in .json and Git LFS are refused. A text too long to show on an approval is refused when the
-        write has to be approved: send a shorter one.
+        requests that are one of this app's operations are sent: any other path, GraphQL and a path
+        ending in .json are refused. Git LFS works with git clone and git push where git-lfs is
+        installed; uploading LFS files and locking are approved separately from the push. The batch
+        answer carries no Authorization header: send object requests as given, without one. A text
+        too long to show on an approval is refused when the write has to be approved: send a shorter
+        one.
       operations: operations.json

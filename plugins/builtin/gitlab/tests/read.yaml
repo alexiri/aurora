@@ -274,6 +274,61 @@
 - name: "negative git_fetch: another GitLab host is not claimed"
   request: { method: GET, url: "https://registry.gitlab.com/v2/" }
   expect: { unmatched: true }
+- name: "git_lfs_fetch: a batch that downloads uses basic auth"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/sub/demo.git/info/lfs/objects/batch"
+    headers: { content-type: "application/vnd.git-lfs+json; charset=utf-8" }
+    body: '{"operation":"download","objects":[{"oid":"4d7a","size":5}]}'
+  expect:
+    app: gitlab
+    tool: git_lfs_fetch
+    upstream: { headers: { authorization: "Basic b2F1dGgyOnRvay1maXh0dXJlLTE=" } }
+- name: "git_lfs_fetch: an object download"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/group/demo.git/gitlab-lfs/objects/4d7a" }
+  expect: { tool: git_lfs_fetch }
+- name: "git_lfs_fetch: the file locks"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/group/demo.git/info/lfs/locks?limit=100" }
+  expect: { tool: git_lfs_fetch }
+- name: "negative git_lfs_fetch: a batch without an operation"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"objects":[]}'
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "negative git_lfs_fetch: a batch with two operations"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"operation":"download","operation":"upload","objects":[]}'
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "refused git_lfs_fetch input: a batch sent as a form"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: '{"operation":"download","x":"&operation=upload&"}'
+  expect: { app: gitlab, refused: tool_body_refused }
+- name: "refused git_lfs_fetch input: an operation in the address"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/group/demo.git/info/lfs/objects/batch?operation=upload"
+    headers: { content-type: application/vnd.git-lfs+json }
+    body: '{"operation":"download","objects":[]}'
+  expect: { app: gitlab, refused: tool_query_refused }
+- name: "negative git_lfs_fetch: nothing under /api/ is Git LFS"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects/demo.git/info/lfs/locks" }
+  expect: { app: gitlab, no_tool: true }
 # (FIX-336) The requests the typed list operations build.
 - name: "list_branches: with the typed operation's query"
   connection: { credentials: { access_token: "tok-fixture-1" } }

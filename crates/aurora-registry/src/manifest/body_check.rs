@@ -93,6 +93,10 @@ pub struct BodyCheck {
     /// form, whose names the card never read. Read by [`BodyCheck::request_violation`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub json_only: bool,
+    /// (FIX-343) With `json_only`: the media type the body is sent as instead of
+    /// `application/json` (a receiver's own JSON type, Git LFS's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
     /// (FIX-338) A request without a body passes (a merge with no options); a body that is
     /// there is held to every other part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -261,15 +265,15 @@ impl BodyCheck {
         content_types: &[&str],
     ) -> Option<String> {
         if self.json_only && (truncated || !body.is_empty()) {
+            let want = self.media_type.as_deref().unwrap_or("application/json");
             let json = matches!(content_types, [one] if one
                 .split(';')
                 .next()
-                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")));
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case(want)));
             if !json {
-                return Some(
-                    "the body is not sent with the one header `Content-Type: application/json`"
-                        .into(),
-                );
+                return Some(format!(
+                    "the body is not sent with the one header `Content-Type: {want}`"
+                ));
             }
         }
         self.violation(body, truncated)

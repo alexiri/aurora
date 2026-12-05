@@ -19,6 +19,7 @@ mod manifests;
 mod own_server;
 mod package_text;
 mod packages;
+mod routes;
 mod secret_link;
 mod semver_precedence;
 mod snapshot;

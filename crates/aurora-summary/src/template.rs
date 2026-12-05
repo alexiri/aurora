@@ -11,7 +11,7 @@ use aurora_policy::json::{self, Lookup, Node};
 use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
     Approval, Decoder, Find, GraphqlSelect, Inject, LookupVar, Source, SuggestionSource,
-    SummaryField as CardField,
+    SummaryField as CardField, repository, tail_match,
 };
 use aurora_registry::template::{Ns, Part};
 use base64::Engine;
@@ -145,15 +145,27 @@ pub fn no_lookups() -> &'static LookupResults {
     &NONE
 }
 
-/// The sources of every field and every lookup variable of the entry: all of them are read from
-/// the request, so all of them are subject to the same doubts about its readings.
-fn sources(a: &Approval) -> impl Iterator<Item = &Source> {
-    a.fields.iter().map(|f| &f.source).chain(
-        a.lookups
-            .values()
-            .flat_map(|l| l.vars.values().chain(l.find.as_ref().map(|f| &f.wanted)))
-            .map(|v| &v.source),
-    )
+/// Whether the field is on the card of this request: its `at`, when it has one, is how the
+/// request's path ends.
+fn on_card(f: &CardField, inp: &Input<'_>) -> bool {
+    f.at.as_deref()
+        .is_none_or(|at| tail_match(at, inp.raw_path).is_some())
+}
+
+/// The sources of every field on the request's card and of every lookup variable of the entry:
+/// all of them are read from the request, so all of them are subject to the same doubts about
+/// its readings.
+fn sources<'a>(a: &'a Approval, inp: &'a Input<'_>) -> impl Iterator<Item = &'a Source> {
+    a.fields
+        .iter()
+        .filter(|f| on_card(f, inp))
+        .map(|f| &f.source)
+        .chain(
+            a.lookups
+                .values()
+                .flat_map(|l| l.vars.values().chain(l.find.as_ref().map(|f| &f.wanted)))
+                .map(|v| &v.source),
+        )
 }
 
 /// A source whose value must not be used because the request has two readings of it.
@@ -786,7 +798,7 @@ pub enum Unshown {
 fn whole_body_understood(a: &Approval, inp: &Input<'_>) -> bool {
     a.fields
         .iter()
-        .filter(|f| f.whole)
+        .filter(|f| f.whole && on_card(f, inp))
         .any(|f| match &f.source {
             Source::Body { steps } if form_first(steps) => read_as_form(inp),
             Source::Body { steps } => steps
@@ -860,7 +872,7 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     // (P6-CARD-3 review) A text shown with characters written out that a reader would not have
     // seen is said first too.
     let mut hidden = false;
-    for f in &a.fields {
+    for f in a.fields.iter().filter(|f| on_card(f, inp)) {
         if let Source::Lookup { lookup, .. } = &f.source {
             // All rows of a lookup stand together, where its first field is declared.
             let rows = looked
@@ -970,7 +982,7 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
         && let Some(f) = a
             .fields
             .iter()
-            .find(|f| f.whole && matches!(f.source, Source::Body { .. }))
+            .find(|f| f.whole && on_card(f, inp) && matches!(f.source, Source::Body { .. }))
     {
         unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
     }
@@ -1053,7 +1065,9 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             Some(base) => (base, true, false),
             None => (p.as_str(), false, false),
         },
-        [Decoder::Variables(p) | Decoder::CommitActions(p)] => (p.as_str(), true, true),
+        [Decoder::Variables(p) | Decoder::CommitActions(p) | Decoder::LfsObjects(p)] => {
+            (p.as_str(), true, true)
+        }
         [Decoder::ContentSize(c)] => (c.content.as_str(), false, true),
         _ => return Member::AsRead,
     };
@@ -1192,6 +1206,24 @@ fn commit_lines(list: &serde_json::Value) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// (FIX-343) How many Git LFS objects a list holds and their total size; `None` unless every
+/// entry is an object with a text `oid` and a whole `size` of 0 or more, and the total is one.
+fn lfs_objects(list: &serde_json::Value) -> Option<String> {
+    let list = list.as_array()?;
+    let total = list.iter().try_fold(0u64, |sum, entry| {
+        entry.get("oid")?.as_str()?;
+        sum.checked_add(entry.get("size")?.as_u64()?)
+    })?;
+    let count = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    (!list.is_empty()).then(|| {
+        format!(
+            "{}, {} in total",
+            count(list.len() as u64, "object"),
+            count(total, "byte")
+        )
+    })
+}
+
 fn commit_line(entry: &serde_json::Value) -> Option<String> {
     const MEMBERS: [&str; 7] = [
         "action",
@@ -1271,10 +1303,10 @@ fn proposes(s: &Source) -> bool {
 
 /// Why no value from the body may be used: it has more than one reading.
 fn body_doubt(a: &Approval, inp: &Input<'_>) -> Option<&'static str> {
-    let reads_body = sources(a).any(|s| matches!(s, Source::Body { .. }));
+    let reads_body = sources(a, inp).any(|s| matches!(s, Source::Body { .. }));
     if inp.truncated || !reads_body {
         None
-    } else if sources(a)
+    } else if sources(a, inp)
         .any(|s| matches!(s, Source::Body { steps } if has_two_readings(steps, inp.body_prefix)))
     {
         Some("a name appears twice, or also in another case")
@@ -1349,7 +1381,7 @@ fn unreadable_body(a: &Approval, inp: &Input<'_>) -> Option<&'static str> {
     if inp.body_prefix.is_empty() {
         return None;
     }
-    sources(a).find_map(|s| {
+    sources(a, inp).find_map(|s| {
         let Source::Body { steps } = s else {
             return None;
         };
@@ -1372,6 +1404,7 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::Variables(_)
             | Decoder::CommitActions(_)
             | Decoder::ContentSize(_)
+            | Decoder::LfsObjects(_)
     )
 }
 
@@ -1411,7 +1444,8 @@ fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
             Decoder::JsonCount(p)
             | Decoder::JsonText(p)
             | Decoder::Variables(p)
-            | Decoder::CommitActions(p),
+            | Decoder::CommitActions(p)
+            | Decoder::LfsObjects(p),
         ) => (vec![p], false),
         Some(Decoder::ContentSize(c)) => (vec![&c.content, &c.encoding], false),
         Some(Decoder::Graphql(_)) => (vec!["/query", "/operationName"], false),
@@ -1540,7 +1574,8 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
             | Decoder::JsonCount(p)
             | Decoder::JsonText(p)
             | Decoder::Variables(p)
-            | Decoder::CommitActions(p),
+            | Decoder::CommitActions(p)
+            | Decoder::LfsObjects(p),
         ) => first(p).into_iter().collect(),
         Some(Decoder::ContentSize(c)) => [&c.content, &c.encoding]
             .into_iter()
@@ -1568,7 +1603,7 @@ fn shadowed_by_form(a: &Approval, inp: &Input<'_>) -> bool {
     let Ok(text) = std::str::from_utf8(inp.body_prefix) else {
         return false;
     };
-    let members: Vec<String> = sources(a)
+    let members: Vec<String> = sources(a, inp)
         .filter_map(|s| match s {
             Source::Body { steps } => Some(members_read(steps)),
             _ => None,
@@ -1589,7 +1624,7 @@ fn params_in_doubt(a: &Approval, inp: &Input<'_>) -> (bool, bool) {
     let mut query = false;
     let mut form = false;
     let body = std::str::from_utf8(inp.body_prefix).ok();
-    for s in sources(a) {
+    for s in sources(a, inp) {
         match s {
             Source::Query { name } => {
                 query |= inp
@@ -1647,6 +1682,11 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
         }
         // Read from the lookups' results by `summarize`; never a value of the request.
         Source::Lookup { .. } => None,
+        // The repository and object names are no secrets, however long: the approver reads
+        // them as they are sent.
+        Source::Repository => repository(inp.raw_path),
+        Source::TailSegment { tail } => tail_match(tail, inp.raw_path).flatten().map(str::to_owned),
+        Source::Words { text } => Some(text.clone()),
     }
 }
 
@@ -1760,6 +1800,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
         Decoder::Suggestion(src) => suggestion_words(v.bytes(), src).map(Val::Text),
         Decoder::Variables(ptr) => {
             variable_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::LfsObjects(ptr) => {
+            lfs_objects(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
         }
         Decoder::CommitActions(ptr) => {
             commit_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)

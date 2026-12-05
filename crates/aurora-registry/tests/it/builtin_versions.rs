@@ -168,25 +168,32 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
 fn gitlab_1_11_0_types_operations_and_replaces_1_10_0_without_widening() {
     // Later versions supersede 1.11.0; an install still on 1.10.0 takes the shipped version the
     // same way.
-    check("gitlab", "1.10.0", "1.14.0");
+    check("gitlab", "1.10.0", "1.15.0");
 }
 
 /// (FIX-338) The write cards show everything the writes send, and what they cannot show is
 /// refused: tighter checks and fuller cards widen nothing.
 #[test]
 fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
-    check("gitlab", "1.11.0", "1.14.0");
+    check("gitlab", "1.11.0", "1.15.0");
 }
 
 /// (FIX-341) Fuller commit cards, tighter bodies, more refused inputs and blocking what no tool
 /// names widen nothing, so an install on 1.13.0 takes 1.14.0 by itself.
 #[test]
 fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
-    check("gitlab", "1.13.0", "1.14.0");
+    check("gitlab", "1.13.0", "1.15.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     assert!(new.apps.iter().all(|a| a.grants.block_untooled));
     // `full` stays a grant: it means every tool.
     assert!(new.apps.iter().all(|a| !a.grants.custom_only));
+}
+
+/// (FIX-343) The Git LFS tools are two new tools with a tool each of the groups an install
+/// already grants as a whole: an install on 1.14.0 takes 1.15.0 by itself.
+#[test]
+fn gitlab_1_15_0_adds_git_lfs_and_replaces_1_14_0_without_widening() {
+    check("gitlab", "1.14.0", "1.15.0");
 }
 
 /// (FIX-339) Refusing the `sudo` scope, header and parameter widens nothing, so an install on
@@ -194,7 +201,7 @@ fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening()
 /// administrator, each named.
 #[test]
 fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
-    check("gitlab", "1.12.0", "1.14.0");
+    check("gitlab", "1.12.0", "1.15.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
     assert_eq!(

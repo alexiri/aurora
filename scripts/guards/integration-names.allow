@@ -64,3 +64,8 @@
 # linear-space refinement; "linear" there is the complexity term (the 1986 paper's algorithm
 # shape), never the chat app. The file speaks to no integration.
 ^services/aurora-api/src/domains/agent_templates/merge\.rs$:linear
+
+# (FIX-343) The test kit's fake git server (a test-only crate) also fakes one real server's Git
+# LFS answers, so that the gateway's tests run real `git-lfs` against them: its storage path, its
+# token read, the LFS pointer's fixed version line and the comments that say whose shape it is.
+^crates/aurora-testkit/src/git_server\.rs$:GitLab|gitlab-lfs|git-lfs\.github\.com
