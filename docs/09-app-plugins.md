@@ -312,7 +312,14 @@ failed. A `kinds` rule checks a top-level key's JSON type when the body carries 
 `string`, `number`, `integer` or `boolean` (an integer is a number without a fractional part);
 a key the body does not carry is allowed, and a value of another kind, such as an object where
 a duration belongs, is refused. (FIX-338) A fifth kind, `integers`, is a list whose every entry is an
-integer, and a sixth, `strings` (FIX-348), a list whose every entry is a string. Two switches of the check itself (never of a `one_of` variant): `json_only: true` refuses a body
+integer, and a sixth, `strings` (FIX-348), a list whose every entry is a string. `refuse_body: true`
+(FIX-348) refuses a request with any body at all: a write whose card says nothing of one. A card field
+may read named inputs with the body decoder `inputs: <pointer>` (one `"name" = value` line each, in the
+order sent; strings, numbers and booleans only, at most `CARD_INPUTS_MAX`), and a `tail_segment` field
+may say `name_or_number: true`: the segment is shown only when it is plain digits or starts with a
+letter, `_` or `.`, since the server reads anything else by its leading digits (GitHub's workflow
+address: `12-lint.yml`, `+12`, `%2012` and `12_0` are numbers); otherwise a `whole` field's request is
+not asked about. Two switches of the check itself (never of a `one_of` variant): `json_only: true` refuses a body
 that is not sent with exactly one `Content-Type` header of media type `application/json` (a receiver reads a
 body sent otherwise, or without one, as a form); `empty_ok: true` lets a request without any body through
 (a merge with no options). Fail
@@ -464,6 +471,13 @@ an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
   Built-in users: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
   reaches a caller), and `github`/`github-ghes` (2.9.0: a download answer keeps no header and no
   upload action; an upload answer keeps no header that holds a credential).
+- **`needs_header: {list, actions, header, message}`** (FIX-348, with `answer_shape`): the entries of the
+  answer's list `list` hold named requests under `actions` (`{href, header}`). An entry with one whose
+  `header` carries `header` (a name in any case) and whose `href` is not on the server the request went
+  to (scheme, host and port; there the gateway adds the connection's own) keeps what the shape keeps,
+  loses `actions` and gets `error: {code: 403, message}`. It only takes more out of an answer, so losing
+  it in an upgrade is no widening. Built-in: the GitHub upload batch, where `git-lfs` gives up on an
+  object answered so, instead of retrying with a new batch (and a new approval) each time.
 - **A `-` segment before the tail** never matches (`<project>/-/…` starts a server's own routes), for a
   route's `tail`, a card field's `at` and a `tail_segment`.
 - **`body_check.media_type`** (with `json_only`): the `application/…+json` type the body is sent as

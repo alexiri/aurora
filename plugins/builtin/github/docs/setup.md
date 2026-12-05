@@ -175,10 +175,15 @@ queries, and `git clone` / `git fetch` with Git LFS downloads.
 
 Changing things is a separate permission and is held for approval: creating and updating issues,
 commenting, adding and removing labels, creating, changing and merging pull requests, reviewing them
-and commenting on their lines, asking for reviews, re-running and cancelling Actions runs, creating,
-changing or deleting repository files, creating branches and tags, GraphQL mutations, `git push`, and
-Git LFS uploads and file locks. The approval shows the repository, the item and, for JSON requests,
-the title or message. The approval of a file change warns first when it changes CI configuration
+and commenting on their lines, asking for reviews, starting Actions workflows, re-running and
+cancelling Actions runs, creating releases, setting commit statuses, creating, changing or deleting
+repository files, creating branches and tags, GraphQL mutations, `git push`, and Git LFS uploads and
+file locks. The approval shows the repository, the item and, for JSON requests, the title or message.
+For pull request changes, reviews, line comments, labels, review requests, Actions, releases and
+commit statuses it shows everything the request sends, in full; a request that does not fit an
+approval is refused. A workflow named by a file that starts with a digit cannot be shown (GitHub
+would read the digits as another workflow): the agent has to use the workflow's number.
+The approval of a file change warns first when it changes CI configuration
 (anything under `.github/workflows/` or `.github/actions/`) or who must review (`CODEOWNERS` at the
 root, in `docs/` or in `.github/`). A `git push` shows no files, so it carries no such warning, and
 neither does a merge or a GraphQL mutation. Releasing another person's Git LFS lock
@@ -189,9 +194,9 @@ neither does a merge or a GraphQL mutation. Releasing another person's Git LFS l
 **A request that is none of these operations is refused under every grant, full access included**
 (from version 2.9.0). Among what is therefore refused: administering repositories, organizations,
 teams, collaborators, webhooks, keys, secrets, variables and branch protection; creating, forking,
-transferring or deleting repositories; creating or editing releases and uploading their files;
-commit statuses and check runs; starting a workflow, forcing a cancel and deleting runs, logs,
-artifacts or caches; editing or deleting comments, labels and milestones, replacing or removing all
+transferring or deleting repositories; editing or deleting releases and uploading their files; check
+runs; enabling or disabling a workflow, forcing a cancel and deleting runs, logs, artifacts or
+caches; editing or deleting comments, labels and milestones, replacing or removing all
 labels, assignees through their own address (the issue update still sets them), dismissing reviews and
 removing review requests; changing or deleting references (use `git push` or GraphQL); source
 archives (`tarball`, `zipball`: use `git clone`); notifications, gists, projects, packages, security
@@ -206,9 +211,10 @@ is in Aurora's sandbox; `GIT_LFS_SKIP_SMUDGE=1 git clone …` gets pointer files
 GitHub keeps objects on other hosts (`github-cloud.githubusercontent.com` for downloads): no app
 covers them, so the workspace's rules for those hosts decide, and no GitHub credential is sent there.
 Aurora passes the batch answer on **without any header that holds a credential**. On github.com an
-upload needs such a header, so **pushing a new file through Git LFS fails**. Where uploads are
-asked about, expect several approvals for one such push, since `git-lfs` retries: deny them.
-Pushes whose LFS files GitHub already has work. On GitHub Enterprise Server, objects the server
+upload needs such a header, so **pushing a new file through Git LFS to GitHub does not work**: the
+push fails with a message saying the object cannot be uploaded. Where uploads are asked about, it
+asks once before failing (once per 100 new files). Push new LFS files outside Aurora. Cloning, pulling, file locks
+and pushes that add no new LFS file work. On GitHub Enterprise Server, objects the server
 keeps itself (`/storage/lfs/…`) are reached with the connection's credential; this has not been
 checked against a real server.
 
