@@ -65,7 +65,8 @@
 # shape), never the chat app. The file speaks to no integration.
 ^services/aurora-api/src/domains/agent_templates/merge\.rs$:linear
 
-# (FIX-343) The test kit's fake git server (a test-only crate) also fakes one real server's Git
-# LFS answers, so that the gateway's tests run real `git-lfs` against them: its storage path, its
-# token read, the LFS pointer's fixed version line and the comments that say whose shape it is.
-^crates/aurora-testkit/src/git_server\.rs$:GitLab|gitlab-lfs|git-lfs\.github\.com
+# (FIX-343, FIX-348) The test kit's fake git server (a test-only crate) also fakes two real
+# servers' Git LFS answers, so that the gateway's tests run real `git-lfs` against them: their
+# storage paths and hosts, one token read, the LFS pointer's fixed version line, the switch and
+# constants for the second shape and the comments that say whose shape it is.
+^crates/aurora-testkit/src/git_server\.rs$:GitLab|gitlab-lfs|git-lfs\.github\.com|GitHub|GITHUB|lfs_github|serve_lfs_as_github|github_actions|github-cloud\.|lfs\.github\.com

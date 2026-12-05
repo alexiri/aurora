@@ -1,6 +1,6 @@
 # Git LFS on github.com and on an Enterprise Server. All credentials are fake.
 - name: "git_lfs_fetch: a batch that downloads uses basic auth"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
+  connection: { credentials: { access_token: "tok-git-1" } }
   request:
     method: POST
     url: "https://github.com/example/demo.git/info/lfs/objects/batch"
@@ -9,7 +9,7 @@
   expect:
     app: github
     tool: git_lfs_fetch
-    upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWZpeHR1cmUtMQ==" } }
+    upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
 - name: "git_lfs_fetch: asking which locks are whose"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/locks/verify", headers: { content-type: application/vnd.git-lfs+json }, body: '{"limit":100}' }
@@ -19,9 +19,9 @@
   request: { method: GET, url: "https://github.example.com/example/demo.git/info/lfs/locks?limit=100" }
   expect: { app: github-ghes, tool: git_lfs_fetch }
 - name: "git_lfs_fetch: an object an Enterprise Server keeps"
-  connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
+  connection: { instance_host: github.example.com, credentials: { access_token: "tok-git-1" } }
   request: { method: GET, url: "https://github.example.com/storage/lfs/16/objects/5c4b55" }
-  expect: { app: github-ghes, tool: git_lfs_fetch, upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWZpeHR1cmUtMQ==" } } }
+  expect: { app: github-ghes, tool: git_lfs_fetch, upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } } }
 - name: "negative git_lfs_fetch: a batch without an operation"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/objects/batch", headers: { content-type: application/vnd.git-lfs+json }, body: '{"objects":[]}' }
@@ -35,7 +35,7 @@
   request: { method: POST, url: "https://github.com/example/demo.git/info/lfs/objects/batch", headers: { content-type: application/x-www-form-urlencoded }, body: '{"operation":"download","x":"&operation=upload&"}' }
   expect: { app: github, refused: tool_body_refused }
 - name: "git_lfs_push: a batch that uploads says how many objects and how large"
-  connection: { credentials: { access_token: "tok-fixture-1" } }
+  connection: { credentials: { access_token: "tok-git-1" } }
   request:
     method: POST
     url: "https://github.com/example/demo.git/info/lfs/objects/batch"
@@ -43,7 +43,7 @@
     body: '{"operation":"upload","transfers":["basic"],"ref":{"name":"refs/heads/main"},"objects":[{"oid":"4d7a","size":5},{"oid":"5e8b","size":7}],"hash_algo":"sha256"}'
   expect:
     tool: git_lfs_push
-    upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWZpeHR1cmUtMQ==" } }
+    upstream: { headers: { authorization: "Basic eC1hY2Nlc3MtdG9rZW46dG9rLWdpdC0x" } }
     summary: { title: "upload Git LFS files or change file locks", fields: { "Repository": "example/demo.git", "Request": "uploads Git LFS objects", "Note": "A new object will not upload: GitHub needs a credential the agent never gets.", "Objects": "2 objects, 12 bytes in total", "Ref": "refs/heads/main" } }
 - name: "git_lfs_push: confirming an object"
   connection: { credentials: { access_token: "tok-fixture-1" } }

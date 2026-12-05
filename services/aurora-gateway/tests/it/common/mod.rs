@@ -70,13 +70,18 @@ pub fn private_ip() -> std::net::IpAddr {
 
 /// A server certificate for `host` signed by a CA made here (only the returned PEM trusts it).
 pub fn private_ca_server(host: &str) -> (Arc<rustls::ServerConfig>, String) {
+    private_ca_server_for(&[host])
+}
+
+/// [`private_ca_server`] with one certificate that names every one of `hosts`.
+pub fn private_ca_server_for(hosts: &[&str]) -> (Arc<rustls::ServerConfig>, String) {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
     let ca_key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_pem = ca.self_signed(&ca_key).unwrap().pem();
     let key = KeyPair::generate().unwrap();
-    let leaf = CertificateParams::new(vec![host.to_owned()])
+    let leaf = CertificateParams::new(hosts.iter().map(|h| (*h).to_owned()).collect::<Vec<_>>())
         .unwrap()
         .signed_by(&key, &Issuer::from_params(&ca, &ca_key))
         .unwrap();

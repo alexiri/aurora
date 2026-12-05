@@ -2623,7 +2623,7 @@ async fn github_enterprise_a_rest_path_that_ends_like_git_is_refused_under_a_ful
             );
             assert!(!r.body.contains("GHTOKEN"), "{path}: {}", r.body);
         }
-        // Git itself, and an ordinary untooled request, still go under the full grant.
+        // Git itself, and another tool's request, still go under the full grant.
         for (method, path) in [
             ("GET", "/o/r.git/info/refs?service=git-upload-pack"),
             ("POST", "/o/r.git/git-receive-pack"),

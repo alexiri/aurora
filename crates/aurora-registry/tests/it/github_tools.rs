@@ -1,5 +1,6 @@
 //! The built-in GitHub apps' tools (D-564, D-565): Git LFS, and the reads and writes that keep
 //! working now that a request no tool names is refused.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::identify::{built_in_tool_of, unmatched_is_refused};
 use aurora_registry::Manifest;

@@ -84,6 +84,8 @@ struct Inner {
     /// Git LFS served as GitLab serves it ([`GitServer::serve_lfs`]), and pushes accepted;
     /// the address its batch answers give for objects.
     lfs: Option<String>,
+    /// LFS batch answers shaped as GitHub's ([`GitServer::serve_lfs_as_github`]).
+    lfs_github: bool,
     /// LFS objects by oid.
     lfs_objects: HashMap<String, Vec<u8>>,
     /// LFS file locks: the locked paths, a lock's id being its place (from 1).
@@ -430,6 +432,15 @@ impl GitServer {
         self.inner.lock().unwrap().lfs = Some(public.to_owned());
     }
 
+    /// Serves LFS with batch answers shaped as GitHub's: objects on other hosts, downloads by
+    /// a signed address at `storage` (`<storage>/alambic/<oid>`), uploads only with the
+    /// headers of the answer.
+    pub fn serve_lfs_as_github(&self, storage: &str) {
+        let mut g = self.inner.lock().unwrap();
+        g.lfs = Some(storage.to_owned());
+        g.lfs_github = true;
+    }
+
     /// Stores an LFS object and returns the pointer file that names it.
     pub fn add_lfs_object(&self, content: &[u8]) -> String {
         let oid = lfs_oid(content);
@@ -653,6 +664,16 @@ async fn handle(inner: Arc<Mutex<Inner>>, root: PathBuf, req: Request<Body>) -> 
             .insert(header::LOCATION, HeaderValue::from_str(&loc).unwrap());
         return r;
     }
+    if inner.lock().unwrap().lfs_github && path.starts_with("/alambic/") {
+        return storage_answer(
+            &inner,
+            &method,
+            &path,
+            &query,
+            authorization.as_deref(),
+            body,
+        );
+    }
     // GitLab's read of the calling token's own scopes, which Aurora makes with the token as a
     // bearer before it first uses it.
     let lfs = inner.lock().unwrap().lfs.clone();
@@ -739,6 +760,71 @@ fn lfs_json(v: &serde_json::Value) -> Response {
         HeaderValue::from_static("application/vnd.git-lfs+json"),
     );
     r
+}
+
+/// The signature in the headers of an upload action of a server serving LFS as GitHub does,
+/// and in no other place: what a caller must never see.
+pub const GITHUB_ANSWER_SIGNATURE: &str = "aws-signature-the-caller-must-not-see";
+/// The token in the header of such a server's confirmation action.
+pub const GITHUB_ANSWER_REMOTE_AUTH: &str = "remote-auth-the-caller-must-not-see";
+/// The signature in the address of such a server's download action: a caller gets it.
+const DOWNLOAD_SIGNATURE: &str = "signed-download";
+
+/// Where a server serving LFS as GitHub does keeps objects (`/alambic/<oid>`), reached without
+/// the account's credential: a download by its signed address, an upload only with the header
+/// of the upload action.
+fn storage_answer(
+    inner: &Mutex<Inner>,
+    method: &str,
+    path: &str,
+    query: &str,
+    authorization: Option<&str>,
+    body: Vec<u8>,
+) -> Response {
+    let oid = path.rsplit('/').next().unwrap_or_default().to_owned();
+    let mut g = inner.lock().unwrap();
+    match method {
+        "GET" if query.contains(DOWNLOAD_SIGNATURE) => g
+            .lfs_objects
+            .get(&oid)
+            .map_or_else(|| plain(404), |c| Response::new(Body::from(c.clone()))),
+        "PUT"
+            if authorization.is_some_and(|a| a.contains(GITHUB_ANSWER_SIGNATURE))
+                && lfs_oid(&body) == oid =>
+        {
+            g.lfs_objects.insert(oid, body);
+            plain(200)
+        }
+        _ => plain(403),
+    }
+}
+
+/// One object of a batch answer as GitHub shapes it. An upload's actions carry headers that
+/// hold a signature and a token; the download's header is more than GitHub sends there, so
+/// that a filter that let it through would be seen.
+fn github_actions(public: &str, repo: &str, oid: &str, upload: bool) -> serde_json::Value {
+    let remote = format!("RemoteAuth {GITHUB_ANSWER_REMOTE_AUTH}");
+    if upload {
+        serde_json::json!({
+            "upload": {
+                "href": format!("https://github-cloud.s3.amazonaws.com/alambic/media/{oid}"),
+                "header": {
+                    "Authorization": format!("AWS4-HMAC-SHA256 Credential=AKIAFAKE,Signature={GITHUB_ANSWER_SIGNATURE}"),
+                    "x-amz-content-sha256": oid,
+                    "x-amz-date": "20300101T000000Z"
+                }
+            },
+            "verify": {
+                "href": format!("https://lfs.github.com{repo}/objects/{oid}/verify"),
+                "header": {"Authorization": remote, "Accept": "application/vnd.git-lfs+json"}
+            }
+        })
+    } else {
+        serde_json::json!({"download": {
+            "href": format!("{public}/alambic/{oid}?X-Amz-Signature={DOWNLOAD_SIGNATURE}"),
+            "header": {"Authorization": remote}
+        }})
+    }
 }
 
 /// `<repo>.git/info/lfs/...` and `<repo>.git/gitlab-lfs/objects/...`; `None` for other paths.
@@ -831,7 +917,14 @@ fn lfs_answer(
             let (oid, size) = (o["oid"].as_str().unwrap_or_default(), &o["size"]);
             let held = g.lfs_objects.contains_key(oid);
             let mut out = serde_json::json!({"oid": oid, "size": size});
-            if upload && !held {
+            if g.lfs_github && upload != held {
+                out["actions"] = github_actions(public, repo, oid, upload);
+            } else if g.lfs_github {
+                if !upload {
+                    out["error"] =
+                        serde_json::json!({"code": 404, "message": "Object does not exist"});
+                }
+            } else if upload && !held {
                 out["actions"] = serde_json::json!({"upload": {
                     "href": format!("{base}/{oid}/{size}"),
                     "header": {"Authorization": auth, "Content-Type": "application/octet-stream",

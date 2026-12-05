@@ -312,7 +312,7 @@ failed. A `kinds` rule checks a top-level key's JSON type when the body carries 
 `string`, `number`, `integer` or `boolean` (an integer is a number without a fractional part);
 a key the body does not carry is allowed, and a value of another kind, such as an object where
 a duration belongs, is refused. (FIX-338) A fifth kind, `integers`, is a list whose every entry is an
-integer. Two switches of the check itself (never of a `one_of` variant): `json_only: true` refuses a body
+integer, and a sixth, `strings` (FIX-348), a list whose every entry is a string. Two switches of the check itself (never of a `one_of` variant): `json_only: true` refuses a body
 that is not sent with exactly one `Content-Type` header of media type `application/json` (a receiver reads a
 body sent otherwise, or without one, as a form); `empty_ok: true` lets a request without any body through
 (a merge with no options). Fail
@@ -461,8 +461,9 @@ an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
   `Content-Type`, `Cache-Control`, `Date` and `X-Request-Id` stay; every other one, `Set-Cookie`
   included, is dropped. The LDAP, secret-link, webhook and database lanes apply no shape: they refuse
   a tool that declares one (`403 tool_projection_unsupported`), as one that declares `project`.
-  Built-in user: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
-  reaches a caller).
+  Built-in users: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
+  reaches a caller), and `github`/`github-ghes` (2.9.0: a download answer keeps no header and no
+  upload action; an upload answer keeps no header that holds a credential).
 - **A `-` segment before the tail** never matches (`<project>/-/…` starts a server's own routes), for a
   route's `tail`, a card field's `at` and a `tail_segment`.
 - **`body_check.media_type`** (with `json_only`): the `application/…+json` type the body is sent as
@@ -1203,7 +1204,9 @@ must change. For apps whose credential is far broader than their catalogue (Indi
   for packages that keep `full` available but want it to cover
   *catalogued* tools only (a `full` grant then means "every tool the catalogue names,
   including future ones", never "anything the token can do"). Built-in `gitlab` sets it (1.14.0,
-  FIX-341), so no path, a `.json` suffix included, skips a write's card. Built-in `microsoft-365` sets it
+  FIX-341), so no path, a `.json` suffix included, skips a write's card, and so do `github` and
+  `github-ghes` (2.9.0, D-565): what no tool names, GitHub's web pages, dumb-HTTP git and `HEAD`
+  requests included, is refused under every grant. Built-in `microsoft-365` sets it
   (1.8.0, D-504, SEC-168): a draft and its send, reply, reply all, forward and event changes or
   cancellations match no tool and are blocked, so mail and invitations leave only through
   `send_mail` and the event tools, which ask first (`§A package's default of Ask`, `07`).
@@ -1241,6 +1244,13 @@ else matches no tool. An address a tool would take but for that (right host, met
 than digits where digits are wanted) is refused like one two tools could be: before any rule, whatever
 credential wins (`app_untooled_blocked`), so a rule that names the tool is not stepped around. A number is `0`
 or digits with no leading zero: a server reads `007` as 7, which is not what the address shows.
+
+GitHub reads a number by its leading digits (checked on api.github.com: `pulls/1abc`, `pulls/1.diff`,
+`issues/1.json`, `pulls/1%2Ejson` and `issues/001` all answer for number 1), and drops nothing after a literal
+last segment (`pulls/6/merge.json`, `pulls/1/files.json`, `issues.json`, `…/info/lfs/objects/batch.json` are
+not found), so the `github` apps do not set `refuse_format_suffix`. From 2.9.0 their writes whose path holds a
+number take `number_segments`; their reads do not (a suffixed number selects the same read tool, so no rule
+that names it is stepped around).
 
 (FIX-346) `grants.refuse_format_suffix: true` says the app's server drops a format suffix from the end of an
 address (`…/merge.json` merges as `…/merge` does). A request that selects no tool, but would with a suffix of
