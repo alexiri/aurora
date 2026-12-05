@@ -175,10 +175,9 @@ async fn test_connection(state: &AppState, row: &ConnectionRow) -> Result<Checke
         && checked
             .as_ref()
             .is_none_or(|c| c.result == AccountTestResult::Ok)
+        && let Some(stop) = check_token_scopes(state, &snap, app, row, rule).await?
     {
-        if let Some(stop) = check_token_scopes(state, &snap, app, row, rule).await? {
-            return Ok(stop);
-        }
+        return Ok(stop);
     }
     if let Some(c) = checked {
         return Ok(c);

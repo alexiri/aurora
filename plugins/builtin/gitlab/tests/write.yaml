@@ -930,7 +930,9 @@
     url: "https://gitlab.com/api/v4/projects/42/repository/files/setup.md"
     headers: { content-type: application/json }
     body: "branch=main&commit_message=Update+setup&content=text"
-  expect: { tool: write_repository_file, refused: card_text_not_whole }
+  # Refused before the card: a body that says it is JSON and is not cannot be checked for a
+  # `sudo` member.
+  expect: { tool: write_repository_file, refused: request_input_refused }
 - name: "merge_merge_request: the merge and squash commit messages are on the card whole"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -982,7 +984,7 @@
     url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge"
     headers: { content-type: application/json }
     body: "squash_commit_message=Something+else"
-  expect: { tool: merge_merge_request, refused: tool_body_refused }
+  expect: { tool: merge_merge_request, refused: request_input_refused }
 # (FIX-336) The requests the typed operations build: each card shows what was sent.
 - name: "create_merge_request: the typed operation's request is on the card"
   connection: { credentials: { access_token: "tok-fixture-1" } }

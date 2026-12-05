@@ -216,6 +216,8 @@ overridden by the named configuration key (`15`).
 | `APPROVAL_BODY_PEEK` | 16 KiB | — | 06 |
 | `APPROVAL_WHOLE_BODY_PEEK` | (phase 6, FIX-331 review, D-555) 256 KiB of the body read for a card that shows a body value `whole`; a longer body is refused | — | 06 |
 | `CONDITION_BODY_BUFFER` | 256 KiB (4 KiB–8 MiB) | `gateway.condition_body_bytes` | 07 |
+| `REFUSED_PARAMS_BODY_MAX` | (phase 6, FIX-339, SEC-195) 10 MiB of a body read in full to look for a parameter an app refuses (`apps[].refuse.request_params`); a longer body a service would read parameters from is refused | — | 09 |
+| `TOKEN_SCOPES_RESPONSE_MAX` | (phase 6, FIX-339, SEC-195) 64 KiB of the answer to the gateway's read of a pasted token's own scopes | — | 09 |
 | `UPSTREAM_HEADER_TIMEOUT` | 300 s | `gateway.upstream_header_timeout_secs` | 06 |
 | `WEBSOCKET_IDLE_TIMEOUT` | 600 s | — | 06 |
 | `TUNNEL_HANDSHAKE_TIMEOUT` / `TUNNEL_HEADER_TIMEOUT` / `TUNNEL_IDLE_TIMEOUT` | (FIX-106) 10 s inner TLS handshake and open-lane dial / 30 s request head inside a tunnel / 600 s idle, every tunnel kind | — | 06 §Tunnel limits |

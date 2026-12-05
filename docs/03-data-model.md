@@ -2117,6 +2117,13 @@ last_check_result, last_ok_at, last_error_at, last_error)` on `secrets`; `UPDATE
 `gateway_credentials`; (phase 4, P4-CNT) `SELECT, INSERT, UPDATE` on `rate_limit_windows` (never `DELETE`, nothing on `rate_limit_buckets`); nothing on `api_keys` (no gateway query reads it; FIX-106 — `migrate` revokes the grant earlier releases made);
 `EXECUTE` on `pg_advisory_lock` family; `LISTEN` is implicit.
 
+(FIX-339, D-562; migration `20261201000312`) A change of a connection's `status`, `label`, `app_id`
+or `config` fires `connections_home_bump`, which bumps `agents.home_sync_generation` of the agents
+granted on the connection. Its function `trg_connections_home_bump` is `SECURITY DEFINER` (owned by
+the role that owns the tables, `search_path = pg_catalog, <their schema>, pg_temp`, `EXECUTE`
+revoked from `PUBLIC`), so that the gateway role's `reauth_required` is recorded without the role
+being granted anything on `agents`.
+
 ---
 
 ## Planned changes (later phases)

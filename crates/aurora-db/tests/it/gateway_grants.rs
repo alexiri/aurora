@@ -16,6 +16,155 @@ async fn code(conn: &mut PgConnection, sql: &str) -> Option<String> {
     }
 }
 
+/// (FIX-339, D-562) The role moves a connection to `reauth_required`: the trigger that then bumps
+/// the granted agents' `home_sync_generation` runs with its owner's rights, so the role itself
+/// still writes nothing of `agents`.
+#[tokio::test]
+async fn the_role_stops_a_connection_and_the_granted_agents_are_bumped() {
+    use aurora_db::repo::gateway as repo;
+    use uuid::Uuid;
+    let (_db, pool) = TestDb::with_pool().await;
+    let role = format!("aurora_test_gw_{}", Uuid::now_v7().simple());
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE ROLE \"{role}\" LOGIN PASSWORD 'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    apply_gateway_grants(&pool, &role).await.unwrap();
+    let opts = (*pool.connect_options())
+        .clone()
+        .username(&role)
+        .password("pw");
+    let gw = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts.clone())
+        .await
+        .unwrap();
+
+    let (org, ws) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
+    )
+    .bind(org)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
+        .bind(ws)
+        .bind(org)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let [granted, other] = [Uuid::now_v7(), Uuid::now_v7()];
+    for (id, handle) in [(granted, "a"), (other, "b")] {
+        sqlx::query("INSERT INTO agents (id, org_id, workspace_id, handle, name, kind) VALUES ($1,$2,$3,$4,'n','hosted')")
+            .bind(id).bind(org).bind(ws).bind(handle)
+            .execute(&pool).await.unwrap();
+    }
+    let [reauth, refused] = [Uuid::now_v7(), Uuid::now_v7()];
+    for (id, label) in [(reauth, "one"), (refused, "two")] {
+        sqlx::query("INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) VALUES ($1,$2,$3,'demo','pkg','1',$4,'active','ref')")
+            .bind(id).bind(org).bind(ws).bind(label)
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO grants (id, workspace_id, agent_id, connection_id) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(ws)
+        .bind(granted)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let generation = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT home_sync_generation FROM agents WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (before, untouched) = (generation(granted).await, generation(other).await);
+
+    assert!(
+        repo::mark_reauth_required(&gw, reauth, "invalid_grant")
+            .await
+            .unwrap()
+    );
+    assert_eq!(generation(granted).await, before + 1);
+    // Only for the credential that was judged.
+    assert!(
+        !repo::mark_token_refused(&gw, refused, 2, "token_refused: no")
+            .await
+            .unwrap()
+    );
+    assert!(
+        repo::mark_token_refused(&gw, refused, 1, "token_refused: no")
+            .await
+            .unwrap()
+    );
+    assert_eq!(generation(granted).await, before + 2);
+    assert_eq!(generation(other).await, untouched);
+
+    // The role gained nothing: it writes nothing of `agents`, and a temporary table of its own
+    // under that name is not what the trigger writes.
+    let mut c = PgConnection::connect_with(&opts).await.unwrap();
+    for sql in [
+        "UPDATE agents SET home_sync_generation = home_sync_generation + 1 WHERE false",
+        "UPDATE agents SET name = name WHERE false",
+    ] {
+        assert_eq!(code(&mut c, sql).await.as_deref(), Some("42501"), "{sql}");
+    }
+    sqlx::query(
+        "UPDATE app_connections SET status = 'active', status_reason = NULL, updated_at = now()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = generation(granted).await;
+    for sql in [
+        "CREATE TEMPORARY TABLE agents (id uuid, home_sync_generation bigint)",
+        "UPDATE app_connections SET status = 'reauth_required', updated_at = now()",
+    ] {
+        assert_eq!(code(&mut c, sql).await, None, "{sql}");
+    }
+    assert!(generation(granted).await > before);
+
+    // The function runs as the owner of the tables, with a pinned path, and nobody is granted it.
+    let (definer, same_owner, config, public): (bool, bool, Option<Vec<String>>, bool) =
+        sqlx::query_as(
+            "SELECT p.prosecdef, p.proowner = c.relowner, p.proconfig, \
+                    EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a \
+                             WHERE a.grantee = 0) \
+               FROM pg_proc p, pg_class c \
+              WHERE p.oid = 'trg_connections_home_bump()'::regprocedure \
+                AND c.oid = 'agents'::regclass",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(definer && same_owner && !public);
+    assert_eq!(
+        config,
+        Some(vec!["search_path=pg_catalog, public, pg_temp".to_owned()])
+    );
+
+    c.close().await.ok();
+    gw.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP OWNED BY \"{role}\"")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP ROLE \"{role}\"")))
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
 /// (P6-CARD-4 review, D-554) The park and grant statements of `repo::gateway`, run as the role
 /// exactly as the gateway runs them: the grant lookup, the consume, the "already parked" check
 /// and the park itself, the deny cooldown and the live hold, on real rows. The card, the request
