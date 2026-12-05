@@ -1,6 +1,6 @@
 package:
   id: gitlab
-  version: 1.15.0
+  version: 1.16.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -648,6 +648,16 @@ apps:
               text: "/*/notes/*/suggestions/*/to_content"
             quoted: [file, text]
         lookup_required: true
+        # Files whose change every card that writes them points out first.
+        file_warnings:
+          files: [ { looked_up: { lookup: suggestion, take: file } } ]
+          marked: &gitlab_marked_files
+            - kind: ci
+              say: "Changes CI configuration: this can run code with the project's CI secrets."
+              paths: [".gitlab-ci.yml", ".gitlab/**"]
+            - kind: review
+              say: "Changes who must review."
+              paths: ["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"]
         fields:
           - { label: Suggestion number, source: path, segment: 4 }
           - { label: Merge request, source: lookup, lookup: merge_request, take: reference }
@@ -687,6 +697,9 @@ apps:
               text: "/*/notes/*/suggestions/*/to_content"
             quoted: [file, text]
         lookup_required: true
+        file_warnings:
+          files: [ { looked_up: { lookup: suggestion, take: file } } ]
+          marked: *gitlab_marked_files
         fields:
           - { label: Number of suggestions, source: body, steps: [ { json_count: /ids } ] }
           - { label: Suggestion numbers, source: body, steps: [ { json: /ids/* } ] }
@@ -738,6 +751,9 @@ apps:
           - { label: Branch, source: path, segment: 7 }
       create_commit:
         title: commit changes
+        file_warnings:
+          files: [ { json: /actions/*/file_path }, { json: /actions/*/previous_path } ]
+          marked: *gitlab_marked_files
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: Branch, source: body, steps: [ { json: /branch } ], whole: true }
@@ -751,6 +767,9 @@ apps:
           - { label: Message, source: body, steps: [ { json: /commit_message } ], whole: true }
       write_repository_file:
         title: "create, change or delete a file in a repository"
+        file_warnings:
+          files: [ { segment: 7 } ]
+          marked: *gitlab_marked_files
         fields:
           - { label: Project, source: path, segment: 4 }
           - { label: File, source: path, segment: 7, whole: true }

@@ -900,7 +900,11 @@ update and `content unchanged` for a move, the executable bit and the expected l
 member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
 (`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
 rules. (FIX-341) A field may also take `source: method` with `say: { <METHOD>: <words> }`: the request's
-method in those words (the method itself when none is listed). (FIX-343) `lfs_objects` (pointer to a list
+method in those words (the method itself when none is listed). (FIX-342) `source: path_from` (`segment`) is
+the path from that segment to its end, percent-decoded (as sent where that is not text) and, unlike `path`,
+never redacted: the file a contents route names. GitHub (2.8.0) shows it `whole` as the File row of
+`write_contents` on both apps. An upgrade from `path` to `path_from` of the same segment loses nothing.
+(FIX-343) `lfs_objects` (pointer to a list
 of `{oid, size}`): the number of Git LFS objects and their total size; an entry without a text `oid` and a
 whole `size` of 0 or more, or a total past 64 bits, gives nothing. Further sources: `repository` (the path
 up to its last segment named `<name>.git`), `tail_segment` (`tail`: the segment at the `{}` of that path
@@ -1099,6 +1103,37 @@ approvals:
   `{ body: … }` (page 1, later pages empty) or `{ pages: [ { body: … }, … ] }`; a case whose
   `lookup_required` card cannot be verified is refused (`expect.refused: card_lookup_unverified`,
   `expect.lookups` still checked).
+- **`file_warnings`** (phase 6, FIX-342; an entry's own key) makes a card point out a change to a file
+  that runs CI or says who reviews. It only tells: nothing is refused.
+  ```yaml
+  file_warnings:
+    files: [ { json: /actions/*/file_path }, { json: /actions/*/previous_path } ]
+    marked:
+      - kind: ci
+        say: "Changes CI configuration: this can run code with the project's CI secrets."
+        paths: [".gitlab-ci.yml", ".gitlab/**"]
+      - kind: review
+        say: "Changes who must review."
+        paths: ["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"]
+  ```
+  `files` says where the request names the files it writes, and every one found counts (a move's old and new
+  path): `json` (a body pointer, `*` for every element), `segment` and `segments_from` (one path segment, or
+  the path from it to the end, percent-decoded) and `looked_up` (`{ lookup, take }`: what the app answered).
+  Each name is read without empty and `.` segments, `..` taking back the one before it, and compared
+  case-sensitively with `paths`: a file, or `folder/**` for everything below a folder. Each marked file gets
+  a Warning row, `<say> File: "<name>"` (quotes, line breaks and invisible characters written out), before
+  every other row, kinds in the declared order; when the card has no row left for each, one per kind:
+  `<say> <n> files, the first is "<name>"`. A list is written once per app (a YAML anchor serves several
+  entries). The linter (`card_file_warning_invalid`) wants a place that can be read, a distinct `kind`, a
+  one-line `say` of at most 120 characters, usable paths, and a row left for each kind beside the declared rows
+  and the card's four other warnings. A gateway that does not know the key refuses the snapshot. GitLab
+  (1.16.0) sets it on `create_commit`, `write_repository_file` (which reaches only files at the repository's
+  root: an encoded `/` is refused), `apply_suggestion` and `apply_suggestions` (the file the card looked up);
+  the CI list is the default `.gitlab-ci.yml` and `.gitlab/**`: a project's own CI configuration path is not
+  read, since a card lookup needs every value it takes and a project with the default path has none. GitHub
+  (2.8.0) sets it on `write_contents` of both apps, for `.github/workflows/**`, `.github/actions/**` and
+  `CODEOWNERS` at the root, in `docs/` and in `.github/`. **Not covered:** `git_push` (its card cannot see
+  the files), merging a merge or pull request, and GitHub's GraphQL mutations, which can commit files.
 
 #### `agent` (what the agent is told / gets in its environment)
 ```yaml
@@ -1807,7 +1842,9 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     and presets' requests);
   - an approval card: a row removed or reading another value (`card_row`; a new label over the
     same value is not one, nor is a row over a query or a form the tool now refuses outright), a
-    `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`).
+    `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`), a file warning dropped
+    or narrowed (FIX-342, `card_warning`, one per path: a path no warning of the same `kind` takes any more,
+    or a place of `files` no longer read; new words are not one);
   A tightening of a tool or card reports nothing; a changed host rule is reported either way.
   Not compared, so a change in any of these is not reported:
   - an app's `about` (`web_hosts` included), `credentials`, `metadata` and `token`;

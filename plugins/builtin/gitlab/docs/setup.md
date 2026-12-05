@@ -52,7 +52,11 @@ retrying or cancelling pipelines, creating or deleting branches, committing and 
 shows the file and the line or lines. For a commit or a file write it lists each file, what happens to it
 and the size of its new content (not the content), the branch and where it starts, whether it overwrites
 the branch's history, the author and the whole commit message; a commit of more than 100 files is refused
-when it has to be approved. A commit cannot start from another project. Resolving discussions, editing or
+when it has to be approved. The approval of a commit, a file write or an applied suggestion warns first
+when it changes CI configuration (`.gitlab-ci.yml` or anything under `.gitlab/`; a project that keeps its CI
+configuration elsewhere gets no warning for that file) or who must review (`CODEOWNERS` at the root, in
+`docs/` or in `.gitlab/`). A `git push` shows no files, so it carries no such warning, and neither does a
+merge. A commit cannot start from another project. Resolving discussions, editing or
 deleting comments and approving merge requests are not available.
 
 Uploading Git LFS files, locking files and releasing the account's own locks is its own permission beside

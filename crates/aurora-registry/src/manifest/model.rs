@@ -1077,6 +1077,10 @@ pub struct Approval {
     /// the caller asks, never a fact: only what a lookup then finds is shown.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hints: BTreeMap<String, Hint>,
+    /// (FIX-342) Files whose change the card points out first. Absent = none, and no change to
+    /// the package's snapshot hash. A gateway that does not know this key refuses the snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_warnings: Option<crate::manifest::FileWarnings>,
 }
 
 /// (P6-CARD-3) One declared context hint.
@@ -1210,6 +1214,11 @@ pub enum Source {
         take: String,
     },
     Path {
+        segment: u32,
+    },
+    /// (FIX-342) The path from this segment to its end, percent-decoded and as the request has
+    /// it (a file's name is no secret): the file a contents route names.
+    PathFrom {
         segment: u32,
     },
     Query {

@@ -358,6 +358,14 @@ fn widening(w: &Widening) -> PluginWidening {
             "card_cut",
             format!("{app}: the approval card of `{tool}` cuts “{row}” short again"),
         ),
+        Widening::CardWarning {
+            app, tool, path, ..
+        } => (
+            "card_warning",
+            format!(
+                "{app}: the approval card of `{tool}` no longer warns about changes to `{path}`"
+            ),
+        ),
         Widening::HostRule { app, host } => (
             "host_rule",
             format!("{app}: changes how credentials are sent to {host}"),

@@ -10,8 +10,8 @@ use aurora_core::limits::{CARD_FIND_VALUES_MAX, SUMMARY_TEXT_MAX, SUMMARY_VALUE_
 use aurora_policy::json::{self, Lookup, Node};
 use aurora_registry::manifest::lookup::{HINT_PREFIX, HeadingPart, Piece, parse_heading};
 use aurora_registry::manifest::{
-    Approval, Decoder, Find, GraphqlSelect, Inject, LookupVar, Source, SuggestionSource,
-    SummaryField as CardField, repository, tail_match,
+    Approval, Decoder, FilePath, FileWarnings, Find, GraphqlSelect, Inject, LookupVar, Source,
+    SuggestionSource, SummaryField as CardField, normalized_file_path, repository, tail_match,
 };
 use aurora_registry::template::{Ns, Part};
 use base64::Engine;
@@ -1016,6 +1016,11 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     } else if too_long {
         fields.insert(0, crate::warning(TOO_LARGE.to_owned()));
     }
+    // (FIX-342) What the change touches that runs CI or says who reviews: before everything.
+    let room_left = (aurora_core::limits::SUMMARY_FIELDS_MAX as usize).saturating_sub(fields.len());
+    if let Some(w) = &a.file_warnings {
+        fields.splice(0..0, file_warning_rows(w, inp, room_left));
+    }
     // (FIX-331 review) A card keeps its first `SUMMARY_FIELDS_MAX` rows: a `whole` value past
     // them would be dropped unseen.
     if let Some(f) = fields
@@ -1039,6 +1044,101 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
     }
     .clamp();
     (summary, unshown)
+}
+
+/// (FIX-342) The files the request names, where the entry says to look, each normalised. A
+/// body that cannot be read names none: the card says so, or the request is refused, through
+/// its fields.
+fn named_files(w: &FileWarnings, inp: &Input<'_>) -> Vec<String> {
+    let decoded = |segment: &str| percent_decode_str(segment).decode_utf8_lossy().into_owned();
+    let mut out: Vec<String> = Vec::new();
+    for at in &w.files {
+        let found: Vec<String> = match at {
+            FilePath::Json(pointer) if !inp.truncated => json_at(inp.body_prefix, pointer, true)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            FilePath::Json(_) => Vec::new(),
+            FilePath::Segment(n) => path_segment(inp.raw_path, *n as usize)
+                .map(decoded)
+                .into_iter()
+                .collect(),
+            FilePath::SegmentsFrom(n) => {
+                let rest: Vec<String> = inp
+                    .raw_path
+                    .split('/')
+                    .skip(*n as usize)
+                    .map(decoded)
+                    .collect();
+                vec![rest.join("/")]
+            }
+            FilePath::LookedUp { lookup, take } => match inp.lookups.get(lookup) {
+                Some(LookupResult::Verified(values)) => {
+                    values.get(take).cloned().into_iter().collect()
+                }
+                Some(LookupResult::Each(items)) => items
+                    .iter()
+                    .filter_map(|i| i.result.as_ref().ok()?.get(take).cloned())
+                    .collect(),
+                Some(LookupResult::NotVerified(_)) | None => Vec::new(),
+            },
+        };
+        out.extend(found.iter().map(|f| normalized_file_path(f)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|f| !f.is_empty() && seen.insert(f.clone()));
+    out
+}
+
+/// (FIX-342) The warnings for the marked files the request names: one row per file while the
+/// card has `room` rows left for them, else one per kind with the number of files. Never so
+/// many that a row of the card is pushed off it.
+fn file_warning_rows(w: &FileWarnings, inp: &Input<'_>, room: usize) -> Vec<SummaryField> {
+    let files = named_files(w, inp);
+    let kinds: Vec<(&str, Vec<&String>)> = w
+        .marked
+        .iter()
+        .map(|m| {
+            (
+                m.say.as_str(),
+                files.iter().filter(|f| m.matches(f)).collect(),
+            )
+        })
+        .filter(|(_, found): &(&str, Vec<&String>)| !found.is_empty())
+        .collect();
+    let each = kinds.iter().map(|(_, found)| found.len()).sum::<usize>() <= room;
+    let mut rows = Vec::new();
+    for (say, found) in kinds {
+        if each || found.len() == 1 {
+            rows.extend(
+                found
+                    .iter()
+                    .map(|f| crate::warning(format!("{say} File: {}", written_out(f)))),
+            );
+        } else if let Some(first) = found.first() {
+            rows.push(crate::warning(format!(
+                "{say} {} files, the first is {}",
+                found.len(),
+                written_out(first)
+            )));
+        }
+    }
+    rows
+}
+
+/// A name in quotes with every character nobody would see written out.
+fn written_out(name: &str) -> String {
+    quote(name)
+        .chars()
+        .map(|c| {
+            if unseen(c) {
+                format!("\\u{{{:X}}}", u32::from(c))
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// (FIX-338) What a card does with the JSON member a `whole` field reads.
@@ -1471,6 +1571,17 @@ fn path_segment(path: &str, n: usize) -> Option<&str> {
     path.split('/').nth(n).filter(|s| !s.is_empty())
 }
 
+/// (FIX-342) The path from segment `n` (counted as [`path_segment`] does) to its end,
+/// percent-decoded; as sent where the decoding is not text.
+fn path_from(path: &str, n: usize) -> String {
+    let rest: Vec<&str> = path.split('/').skip(n).collect();
+    let rest = rest.join("/");
+    match percent_decode_str(&rest).decode_utf8() {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => rest,
+    }
+}
+
 /// What an urlencoded document (a query, a form body) says of one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reading {
@@ -1663,6 +1774,7 @@ pub fn header_forbidden(name: &str, injected: &[String]) -> bool {
 fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
     match s {
         Source::Path { segment } => path_segment(inp.path, *segment as usize).map(str::to_owned),
+        Source::PathFrom { segment } => Some(path_from(inp.raw_path, *segment as usize)),
         Source::Query { name } => query_param(inp.query, name),
         Source::Header { name } => {
             if header_forbidden(name, inp.injected_headers) {

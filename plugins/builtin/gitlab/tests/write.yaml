@@ -868,6 +868,32 @@
         Overwrites the branch's history: "true"
         Author name: "Alex"
         Author e-mail: "alex@example.org"
+- name: "create_commit: a change to the CI configuration is pointed out"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/projects/42/repository/commits"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"m","actions":[{"action":"move","file_path":"old.yml","previous_path":".gitlab/ci/build.yml"}]}'
+  expect:
+    tool: create_commit
+    summary:
+      title: "commit changes"
+      fields:
+        Warning: "Changes CI configuration: this can run code with the project's CI secrets. File: \".gitlab/ci/build.yml\""
+- name: "write_repository_file: a change to who must review is pointed out"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: DELETE
+    url: "https://gitlab.com/api/v4/projects/42/repository/files/CODEOWNERS"
+    headers: { content-type: application/json }
+    body: '{"branch":"feature-x","commit_message":"m"}'
+  expect:
+    tool: write_repository_file
+    summary:
+      title: "create, change or delete a file in a repository"
+      fields:
+        Warning: "Changes who must review. File: \"CODEOWNERS\""
 - name: "create_commit: starting from another project is refused"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:

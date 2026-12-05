@@ -66,6 +66,21 @@
     app: github-ghes
     tool: write_contents
     summary: { title: "change a file in a repository", fields: { Owner: example, Repository: demo, File: "README.md", Branch: feature-x, Message: "Update readme", Content: hello } }
+- name: "ghes write_contents: a change to who must review is pointed out"
+  connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: PUT
+    url: "https://github.example.com/api/v3/repos/example/demo/contents/.github/CODEOWNERS"
+    headers: { content-type: application/json }
+    body: '{"message":"Update owners","content":"aGVsbG8=","branch":"feature-x"}'
+  expect:
+    app: github-ghes
+    tool: write_contents
+    summary:
+      title: "change a file in a repository"
+      fields:
+        Warning: "Changes who must review. File: \".github/CODEOWNERS\""
+        File: ".github/CODEOWNERS"
 - name: "ghes create_ref"
   connection: { instance_host: github.example.com, credentials: { access_token: "tok-fixture-1" } }
   request:
