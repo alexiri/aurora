@@ -49,6 +49,7 @@ fn with_input<T>(
 ) -> T {
     let header = |n: &str| (n == "content-type").then(|| content_type.to_owned());
     f(&Input {
+        method: "POST",
         host: "boxes.example.org",
         base_path: None,
         path: "/apply",

@@ -20,6 +20,7 @@ fn card(tool: &str, body: &Value) -> Vec<(String, String)> {
     let body = serde_json::to_vec(body).unwrap();
     let header = |_: &str| None;
     let inp = Input {
+        method: "POST",
         host: "grafana.example.org",
         base_path: None,
         path: "/api/v1/provisioning/alert-rules/rule-1",

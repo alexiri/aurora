@@ -15,6 +15,10 @@ fn manifest() -> Manifest {
 }
 
 fn card(tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
+    card_of("POST", tool, body)
+}
+
+fn card_of(method: &str, tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
     let m = manifest();
     let approval = m.apps[0].approvals.get(tool).unwrap();
     let body = serde_json::to_vec(body).unwrap();
@@ -23,6 +27,7 @@ fn card(tool: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
             .then(|| "application/json".to_owned())
     };
     let inp = Input {
+        method,
         host: "gitlab.com",
         base_path: None,
         path: "/api/v4/projects/42/pipeline",
@@ -192,6 +197,183 @@ fn a_list_shows_every_item() {
     ] {
         let (_, why) = card("update_merge_request", &json!({ "assignee_ids": bad }));
         assert_eq!(why, Some(Unshown::Unread("Assignee ids".into())), "{bad}");
+    }
+}
+
+fn b64(s: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(s)
+}
+
+fn commit(actions: Value) -> (ApprovalSummary, Option<Unshown>) {
+    card(
+        "create_commit",
+        &json!({ "branch": "feature-x", "commit_message": "Change files", "actions": actions }),
+    )
+}
+
+/// No row of a card carries any of these.
+fn assert_nowhere(s: &ApprovalSummary, secret: &str) {
+    let all = serde_json::to_string(s).unwrap();
+    assert!(!all.contains(secret), "{all}");
+}
+
+/// A commit's card names every file and what happens to it, with the size of the new content
+/// and never the content.
+#[test]
+fn a_commit_lists_each_file_with_its_size_and_no_content() {
+    let (s, why) = commit(json!([
+        { "action": "create", "file_path": "src/new.rs", "content": "SECRET-A\nSECRET-B\n" },
+        { "action": "update", "file_path": "logo.png", "encoding": "base64",
+          "content": b64(b"SECRET-C") },
+        { "action": "move", "file_path": "docs/new.md", "previous_path": "docs/old.md" },
+        { "action": "delete", "file_path": "old.txt" },
+        { "action": "chmod", "file_path": "run.sh", "execute_filemode": true },
+        { "action": "update", "file_path": "a b", "content": "", "last_commit_id": "abc123",
+          "execute_filemode": false },
+    ]));
+    assert_eq!(why, None, "{s:?}");
+    assert_eq!(
+        value(&s, "Files"),
+        "create \"src/new.rs\": 2 lines, 18 bytes\n\
+         update \"logo.png\": 1 line, 8 bytes, sent as base64\n\
+         move \"docs/new.md\" from \"docs/old.md\": no new content\n\
+         delete \"old.txt\"\n\
+         chmod \"run.sh\": executable bit on\n\
+         update \"a b\": 0 lines, 0 bytes, executable bit off, only if its last commit is \"abc123\""
+    );
+    assert_nowhere(&s, "SECRET");
+    assert_nowhere(&s, &b64(b"SECRET-C"));
+}
+
+/// What changes what a commit is: the branch it starts from, a forced update and the author.
+#[test]
+fn a_commit_says_where_it_starts_whether_it_overwrites_and_who_it_names() {
+    let (s, why) = card(
+        "create_commit",
+        &json!({ "branch": "feature-x", "commit_message": "m", "start_branch": "main",
+                 "start_sha": "deadbeef", "force": true, "author_name": "Alex",
+                 "author_email": "alex@example.org",
+                 "actions": [{ "action": "delete", "file_path": "a" }] }),
+    );
+    assert_eq!(why, None, "{s:?}");
+    for (label, want) in [
+        ("Branch", "feature-x"),
+        ("Starts from branch", "main"),
+        ("Starts from commit", "deadbeef"),
+        ("Overwrites the branch's history", "true"),
+        ("Author name", "Alex"),
+        ("Author e-mail", "alex@example.org"),
+        ("Message", "m"),
+    ] {
+        assert_eq!(value(&s, label), want, "{label}");
+    }
+}
+
+#[test]
+fn a_commit_with_more_files_than_a_card_lists_is_not_asked_about() {
+    let max = aurora_core::limits::CARD_COMMIT_ACTIONS_MAX as usize;
+    let files = |n: usize| {
+        Value::Array(
+            (0..n)
+                .map(|i| json!({ "action": "delete", "file_path": format!("f{i}") }))
+                .collect(),
+        )
+    };
+    let (s, why) = commit(files(max));
+    assert_eq!(why, None, "{s:?}");
+    assert!(value(&s, "Files").ends_with(&format!("delete \"f{}\"", max - 1)));
+    let (s, why) = commit(files(max + 1));
+    assert_eq!(why, Some(Unshown::TooLong("Files".into())));
+    assert_eq!(value(&s, "Files"), "not verified: too large");
+}
+
+/// An action the card cannot describe in full is not asked about.
+#[test]
+fn a_commit_action_the_card_cannot_read_is_not_asked_about() {
+    for bad in [
+        json!([{ "action": "create", "file_path": "a", "content": "x", "sneaky": 1 }]),
+        json!([{ "action": "other", "file_path": "a" }]),
+        json!([{ "file_path": "a" }]),
+        json!([{ "action": "create" }]),
+        json!([{ "action": "create", "file_path": 1 }]),
+        json!([{ "action": "create", "file_path": "a", "content": 1 }]),
+        json!([{ "action": "create", "file_path": "a", "encoding": "hex", "content": "00" }]),
+        json!([{ "action": "create", "file_path": "a", "encoding": "base64", "content": "!!" }]),
+        json!([{ "action": "chmod", "file_path": "a", "execute_filemode": "true" }]),
+        json!([{ "action": "move", "file_path": "a", "previous_path": ["b"] }]),
+        json!([{ "action": "delete", "file_path": "a", "last_commit_id": 5 }]),
+        json!([{ "action": "delete", "file_path": "a" }, "b"]),
+        json!({ "action": "delete" }),
+    ] {
+        assert_eq!(
+            commit(bad.clone()).1,
+            Some(Unshown::Unread("Files".into())),
+            "{bad}"
+        );
+    }
+    let (s, why) = commit(json!([]));
+    assert_eq!(why, None);
+    assert_eq!(value(&s, "Files"), "(empty list)");
+}
+
+/// A path cannot draw a second action.
+#[test]
+fn a_path_cannot_pass_for_another_action() {
+    let (s, why) = commit(json!([
+        { "action": "delete", "file_path": "a\"\ncreate \"b" },
+    ]));
+    assert_eq!(why, None);
+    assert_eq!(value(&s, "Files"), "delete \"a\\\"\\ncreate \\\"b\"");
+}
+
+fn file_write(method: &str, body: &Value) -> (ApprovalSummary, Option<Unshown>) {
+    card_of(method, "write_repository_file", body)
+}
+
+/// A file write's card says what happens to the file, how big the new content is and who is
+/// named, and never shows the content.
+#[test]
+fn a_file_write_shows_its_fields_and_no_content() {
+    let (s, why) = file_write(
+        "PUT",
+        &json!({ "branch": "feature-x", "commit_message": "Update", "content": b64(b"SECRET\n"),
+                 "encoding": "base64", "start_branch": "main", "last_commit_id": "abc",
+                 "author_name": "Alex", "author_email": "alex@example.org",
+                 "execute_filemode": true }),
+    );
+    assert_eq!(why, None, "{s:?}");
+    for (label, want) in [
+        ("Request", "changes the file"),
+        ("Branch", "feature-x"),
+        ("Starts from branch", "main"),
+        ("New content", "1 line, 7 bytes, sent as base64"),
+        ("Encoding", "base64"),
+        ("Executable", "true"),
+        ("Only if the file's last commit is", "abc"),
+        ("Author name", "Alex"),
+        ("Author e-mail", "alex@example.org"),
+        ("Message", "Update"),
+    ] {
+        assert_eq!(value(&s, label), want, "{label}");
+    }
+    assert_nowhere(&s, "SECRET");
+    assert_nowhere(&s, &b64(b"SECRET\n"));
+    for (method, want) in [("POST", "creates the file"), ("DELETE", "deletes the file")] {
+        let (s, why) = file_write(method, &json!({ "branch": "b", "commit_message": "m" }));
+        assert_eq!(why, None, "{s:?}");
+        assert_eq!(value(&s, "Request"), want);
+    }
+    for bad in [
+        json!({ "branch": "b", "commit_message": "m", "content": 5 }),
+        json!({ "branch": "b", "commit_message": "m", "content": "x", "encoding": "hex" }),
+        json!({ "branch": "b", "commit_message": "m", "content": "!!", "encoding": "base64" }),
+    ] {
+        assert_eq!(
+            file_write("PUT", &bad).1,
+            Some(Unshown::Unread("New content".into())),
+            "{bad}"
+        );
     }
 }
 

@@ -27,6 +27,8 @@ REFUSED = {
     "drive": ["file deletion"],
     "calendar": ["calendar clear"],
     "gmail": ["mail deletion"],
+    # (FIX-341) A token for another user, a pipeline trigger, a format suffix, GraphQL.
+    "gitlab": ["impersonation token", "token for another user", "pipeline trigger", "format suffix", "GraphQL"],
     # (FIX-273) The other ways to put mail or an invitation on the wire.
     "microsoft-365": ["mail deletion", "draft creation", "draft send", "mail forward",
                       "mail reply", "event change", "event cancellation"],

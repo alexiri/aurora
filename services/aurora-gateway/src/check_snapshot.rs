@@ -365,7 +365,7 @@ fn execute(
 
     // (P5-ICS) A secret-link request: the synthetic request of the secret-link lane.
     if let Some(mut obs) = link_case(l, &host, &path, method.as_str()) {
-        link_summary(l, &mut obs, &host, body);
+        link_summary(l, &mut obs, method.as_str(), &host, body);
         return Ok(obs);
     }
 
@@ -1192,7 +1192,7 @@ fn link_case(l: &Loaded, host: &str, path: &str, method: &str) -> Option<Value> 
 /// (P5-WEBHOOK-1) The approval summary of a link case whose tool the app gives a template (a
 /// send-mode app's `send`): the template over the request's body, as for an HTTP request. The
 /// lane's `slots` decoder replaces it in P5-WEBHOOK-2.
-fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
+fn link_summary(l: &Loaded, obs: &mut Value, method: &str, host: &str, body: &[u8]) {
     use aurora_summary::template;
     let (Some(app_id), Some(tool)) = (obs["app"].as_str(), obs["tool"].as_str()) else {
         return;
@@ -1206,6 +1206,7 @@ fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
     let summary = template::summarize(
         approval,
         &template::Input {
+            method,
             host,
             base_path: None,
             path: "/",

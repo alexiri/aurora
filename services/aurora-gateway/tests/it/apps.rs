@@ -2393,11 +2393,9 @@ async fn grafana_tool_refusals_are_logged_and_the_database_accepts_the_rows() {
         .expect("the database accepts every refusal row");
 }
 
-/// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
-/// and pipeline writes send one JSON body with the members their card shows, whatever the grant
-/// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
-#[tokio::test]
-async fn gitlab_writes_send_only_what_their_card_shows() {
+/// The shipped GitLab package on the live gateway, one registered instance on `localhost` and a
+/// grant of the whole connection.
+async fn shipped_gitlab() -> Env {
     let path = format!(
         "{}/../../plugins/builtin/gitlab/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -2423,6 +2421,221 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
         r
     })
     .await;
+    env
+}
+
+/// Commits, file writes, new branches and new discussions send one JSON body with the members
+/// their card shows: no form, no query, no other project, nothing the card would leave out.
+#[tokio::test]
+async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
+    let env = shipped_gitlab().await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let commits = "/api/v4/projects/42/repository/commits";
+    let file = "/api/v4/projects/42/repository/files/setup.md";
+    let branches = "/api/v4/projects/42/repository/branches";
+    let discussions = "/api/v4/projects/42/merge_requests/3/discussions";
+    let ok = r#"{"branch":"b","commit_message":"m","actions":[{"action":"create","file_path":"a","content":"x"}]}"#;
+    for (method, path, extra, body, code) in [
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","start_project":9,"actions":[]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","stats":false,"actions":[]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","actions":[{"action":"create","file_path":"a","content":"x","sneaky":1}]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            FORM,
+            "branch=b&commit_message=m",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/commits?force=true",
+            JSON,
+            ok,
+            "tool_query_refused",
+        ),
+        (
+            "PUT",
+            file,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","content":"x","start_project":9}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            file,
+            FORM,
+            "branch=b&commit_message=m&content=x",
+            "tool_body_refused",
+        ),
+        // GitLab's own examples delete a file and make a branch from the address alone.
+        (
+            "DELETE",
+            "/api/v4/projects/42/repository/files/setup.md?branch=b&commit_message=m",
+            "",
+            "",
+            "tool_body_refused",
+        ),
+        (
+            "DELETE",
+            "/api/v4/projects/42/repository/files/setup.md?commit_message=m",
+            JSON,
+            r#"{"branch":"b","commit_message":"m"}"#,
+            "tool_query_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/branches?branch=n&ref=main",
+            "",
+            "",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/branches?ref=other",
+            JSON,
+            r#"{"branch":"n","ref":"main"}"#,
+            "tool_query_refused",
+        ),
+        (
+            "POST",
+            branches,
+            FORM,
+            "branch=n&ref=main",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/discussions?body=hi",
+            JSON,
+            r#"{"body":"hi"}"#,
+            "tool_query_refused",
+        ),
+        ("POST", discussions, FORM, "body=hi", "tool_body_refused"),
+        (
+            "POST",
+            discussions,
+            JSON,
+            r#"{"body":"hi","created_at":"2020-01-01"}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            discussions,
+            JSON,
+            r#"{"body":"hi","position":{"position_type":"image","x":1}}"#,
+            "tool_body_refused",
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, extra, body).await;
+        assert_eq!(r.status, 403, "{method} {path} {extra} {body}: {}", r.body);
+        assert_eq!(r.code(), code, "{method} {path} {extra} {body}");
+        assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
+    }
+    for (method, path, body) in [
+        ("POST", commits, ok),
+        (
+            "POST",
+            commits,
+            r#"{"branch":"b","commit_message":"m","start_branch":"main","force":true,"author_name":"A","author_email":"a@example.org","actions":[{"action":"move","file_path":"b","previous_path":"a","last_commit_id":"abc","encoding":"text","execute_filemode":false}]}"#,
+        ),
+        (
+            "PUT",
+            file,
+            r#"{"branch":"b","commit_message":"m","content":"eA==","encoding":"base64","start_branch":"main","last_commit_id":"abc","author_name":"A","author_email":"a@example.org","execute_filemode":true}"#,
+        ),
+        ("DELETE", file, r#"{"branch":"b","commit_message":"m"}"#),
+        ("POST", branches, r#"{"branch":"n","ref":"main"}"#),
+        (
+            "POST",
+            discussions,
+            r#"{"body":"hi","commit_id":"abc","position":{"position_type":"text","base_sha":"a","start_sha":"b","head_sha":"c","old_path":"x","new_path":"x","new_line":2,"line_range":{"start":{"line_code":"l","type":"new"},"end":{"line_code":"m","type":"new"}}}}"#,
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, body).await;
+        assert_eq!(r.status, 200, "{method} {path} {body}: {}", r.body);
+        assert!(has_token(&r, "GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+}
+
+/// A grant of the whole GitLab connection sends nothing that no tool names: a format suffix, a
+/// token for another user, a pipeline trigger or GraphQL cannot skip a card. Other credentials a
+/// request brings are refused first.
+#[tokio::test]
+async fn gitlab_full_grant_sends_nothing_outside_its_tools() {
+    let env = shipped_gitlab().await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    for (method, path) in [
+        ("POST", "/api/v4/projects/42/merge_requests/1/notes.json"),
+        ("POST", "/api/v4/projects/42/issues/7/notes.json"),
+        ("POST", "/api/v4/projects/42/repository/commits.json"),
+        ("POST", "/api/v4/projects/42/pipeline.json"),
+        ("POST", "/api/v4/users/5/impersonation_tokens"),
+        ("POST", "/api/v4/users/5/personal_access_tokens"),
+        ("POST", "/api/v4/projects/42/trigger/pipeline"),
+        ("POST", "/api/v4/projects/42/ref/main/trigger/pipeline"),
+        ("DELETE", "/api/v4/projects/42"),
+        ("GET", "/api/v4/projects/42/variables"),
+        ("POST", "/api/graphql"),
+        ("POST", "/group/demo.git/info/lfs/objects/batch"),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, r#"{"name":"x"}"#).await;
+        assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
+        assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{method} {path}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+    for (path, extra) in [
+        ("/api/v4/projects", "Deploy-Token: gldt-other\r\n"),
+        ("/api/v4/projects", "deploy_token: gldt-other\r\n"),
+        ("/api/v4/projects?feed_token=other", ""),
+    ] {
+        let r = send_host_with(&env, "GET", "localhost", path, extra, "").await;
+        assert_eq!(r.status, 403, "{path} {extra}: {}", r.body);
+        assert_eq!(r.code(), "request_input_refused", "{path} {extra}");
+    }
+    for (method, path) in [
+        ("GET", "/api/v4/projects/42/merge_requests/3"),
+        ("GET", "/group/demo.git/info/refs?service=git-upload-pack"),
+        ("GET", "/group/demo.git/info/refs?service=git-receive-pack"),
+        ("POST", "/group/demo.git/git-upload-pack"),
+        ("POST", "/group/demo.git/git-receive-pack"),
+        ("POST", "/api/v4/projects/42/pipelines/9/retry"),
+    ] {
+        let r = send_host(&env, method, "localhost", path).await;
+        assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
+/// and pipeline writes send one JSON body with the members their card shows, whatever the grant
+/// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
+#[tokio::test]
+async fn gitlab_writes_send_only_what_their_card_shows() {
+    let env = shipped_gitlab().await;
     const JSON: &str = "Content-Type: application/json\r\n";
     const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
     let mr = "/api/v4/projects/42/merge_requests";

@@ -1425,6 +1425,11 @@ fn lookup_rules(
                     &format!("{vp}/source"),
                     "a variable reads the request, not another lookup",
                 ),
+                Source::Method { .. } => cx.v(
+                    "lookup_var_source",
+                    &format!("{vp}/source"),
+                    "a variable reads a value of the request, not its method",
+                ),
                 Source::Path { segment } if *segment == 0 => cx.v(
                     "lookup_var_source",
                     &format!("{vp}/segment"),
@@ -1602,7 +1607,7 @@ fn find_rules(
                 || n.starts_with("x-aurora-")
                 || injected.contains(&n))
         }
-        Source::Lookup { .. } => false,
+        Source::Lookup { .. } | Source::Method { .. } => false,
     };
     if !read {
         cx.v(

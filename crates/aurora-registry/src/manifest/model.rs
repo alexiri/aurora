@@ -1203,6 +1203,12 @@ pub enum Source {
     Header {
         name: String,
     },
+    /// (FIX-341) The request's method, in the words `say` gives it (the method itself when it
+    /// lists none): a file card says whether the file is created, changed or deleted.
+    Method {
+        #[serde(default)]
+        say: BTreeMap<String, String>,
+    },
     Body {
         #[serde(deserialize_with = "de_vec")]
         steps: Vec<Decoder>,
@@ -1251,6 +1257,21 @@ pub enum Decoder {
     /// variables), one line each, quoted so that no value passes for another line, every
     /// value whole. Anything else in the list gives nothing.
     Variables(String),
+    /// (FIX-341) The `{action, file_path, previous_path?, content?, encoding?, last_commit_id?,
+    /// execute_filemode?}` list at this pointer (a commit's file changes), one line each, with
+    /// the size of the new content and never the content. Anything else in the list, and a list
+    /// over `CARD_COMMIT_ACTIONS_MAX`, gives nothing.
+    CommitActions(String),
+    /// (FIX-341) The size of the file content at `content` (lines and bytes, decoded when
+    /// `encoding` says `base64`), never the content.
+    ContentSize(ContentSource),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContentSource {
+    pub content: String,
+    pub encoding: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
