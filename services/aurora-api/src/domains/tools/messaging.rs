@@ -87,7 +87,9 @@ impl PlatformTool for FindRecipient {
         "Search the chat platform for people and spaces you may message. Returns recipient ids \
          and short aliases, valid for this conversation, that you can pass as `to` to \
          send_message. Use it when you know only part of a name; an exact handle can go \
-         straight to send_message."
+         straight to send_message. On a platform without direct messages (an issue tracker) it \
+         finds only people, who cannot be sent a message there, and no issues or merge \
+         requests."
             .into()
     }
     fn input_schema(&self) -> Value {
@@ -146,17 +148,18 @@ impl PlatformTool for SendMessage {
     }
     fn description(&self, _: &ToolContext) -> String {
         "Send a chat message. `to: \"me\"` reaches the person you are working for (see Working \
-         for in the turn context) in a direct message, with no approval. Other messages outside \
-         this thread may need a person's approval (you get status `pending_approval`) or be \
-         refused, depending on your settings. An unknown or ambiguous `to` returns the matching \
-         aliases to retry with."
+         for in the turn context) in a direct message on a platform that has direct messages, \
+         with no approval. Some platforms (issue trackers) have none: no person can be sent a \
+         message there. Other messages outside this thread may need a person's approval (you \
+         get status `pending_approval`) or be refused, depending on your settings. An unknown or \
+         ambiguous `to` returns the matching aliases to retry with."
             .into()
     }
     fn input_schema(&self) -> Value {
         json!({"type": "object", "additionalProperties": false, "required": ["to", "text"],
                "properties": {
                  "to": {"type": "string",
-                        "description": "Who to send to: `me` (the person you are working for, in a direct message), `here` (this conversation's own thread), an alias from find_recipient (e.g. `jdoe`), a recipient id, or a person's exact @handle / a channel's exact name — those are looked up for you."},
+                        "description": "Who to send to: `me` (the person you are working for, in a direct message on a platform that has them), `here` (this conversation's own thread), an alias from find_recipient (e.g. `jdoe`), a recipient id, or a person's exact @handle / a channel's exact name — those are looked up for you."},
                  "text": {"type": "string", "description": "Message body (Markdown). To mention someone or link a channel, write it exactly as messages show it (for example `@jdoe` or `~town-square`)."},
                  "files": {"type": "array", "items": {"type": "string"},
                            "description": "Attachment ids of files you produced in this conversation."},
@@ -466,6 +469,37 @@ impl PlatformTool for DeleteMyMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (FIX-349) The model is told that some platforms have no direct messages.
+    #[tokio::test]
+    async fn descriptions_say_which_platforms_have_no_direct_messages() {
+        let ctx = ToolContext {
+            pool: sqlx::PgPool::connect_lazy("postgres://localhost/unused").expect("lazy pool"),
+            agent_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            org_id: Uuid::nil(),
+        };
+        let describe = |name: &str| {
+            tools()
+                .iter()
+                .find(|t| t.name() == name)
+                .map(|t| (t.description(&ctx), t.input_schema().to_string()))
+                .unwrap_or_default()
+        };
+        let (send, schema) = describe("send_message");
+        assert!(
+            send.contains("a platform that has direct messages")
+                && send.contains("issue trackers) have none"),
+            "{send}"
+        );
+        assert!(schema.contains("on a platform that has them"), "{schema}");
+        let (find, _) = describe("find_recipient");
+        assert!(
+            find.contains("On a platform without direct messages")
+                && find.contains("no issues or merge requests"),
+            "{find}"
+        );
+    }
 
     /// With deferred tool loading the field descriptions may be all the model sees (FIX-150).
     #[test]

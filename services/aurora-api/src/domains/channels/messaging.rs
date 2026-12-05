@@ -194,14 +194,52 @@ pub(crate) async fn current_link(
 
 /// Platform resolution (13 §5.10): explicit `platform` (connector id); else the current turn's
 /// thread-link integration; else the origin conversation's; else the only active presence; else
-/// an error listing the platforms.
+/// an error listing the platforms, those without direct messages marked.
 pub async fn resolve_platform(
     conn: &mut PgConnection,
     agent: Uuid,
     w: &Where,
     explicit: Option<&str>,
 ) -> Result<Platform, Fail> {
-    let active: Vec<PresenceRow> = channel_presences::list_for_agent(&mut *conn, agent)
+    let active = require_presences(conn, agent).await?;
+    let ids: Vec<Uuid> = active.iter().map(|p| p.integration_id).collect();
+    let chosen = if let Some(name) = explicit {
+        let m: Vec<&PresenceRow> = active.iter().filter(|p| p.connector_id == name).collect();
+        match m.as_slice() {
+            [p] => p.integration_id,
+            [] => return unknown_platform(name, &active),
+            _ => return several_workspaces(name),
+        }
+    } else {
+        let mut pick = linked_choice(conn, w, &ids).await?;
+        if pick.is_none() && ids.len() == 1 {
+            pick = Some(ids[0]);
+        }
+        match pick {
+            Some(p) => p,
+            None => {
+                let loaded = loaded_platforms(conn, agent, &active).await?;
+                let names: Vec<String> =
+                    connector_ids(active.iter().map(|p| p.connector_id.as_str()))
+                        .into_iter()
+                        .map(|name| {
+                            let mut on = loaded.iter().filter(|p| p.connector() == name).peekable();
+                            if on.peek().is_some() && on.all(|p| !p.ctx.has_dm()) {
+                                format!("{name} (no direct messages)")
+                            } else {
+                                name.to_owned()
+                            }
+                        })
+                        .collect();
+                return several_platforms(&names.join(", "));
+            }
+        }
+    };
+    load_platform(conn, chosen, agent).await
+}
+
+async fn require_presences(conn: &mut PgConnection, agent: Uuid) -> Result<Vec<PresenceRow>, Fail> {
+    let active: Vec<PresenceRow> = channel_presences::list_for_agent(conn, agent)
         .await?
         .into_iter()
         .filter(usable)
@@ -209,51 +247,199 @@ pub async fn resolve_platform(
     if active.is_empty() {
         return denied("You have no active chat presence.");
     }
-    let mut names: Vec<&str> = active.iter().map(|p| p.connector_id.as_str()).collect();
-    names.sort_unstable();
-    names.dedup();
-    let list = names.join(", ");
-    let chosen = if let Some(name) = explicit {
-        let m: Vec<&PresenceRow> = active.iter().filter(|p| p.connector_id == name).collect();
-        match m.as_slice() {
-            [p] => p.integration_id,
-            [] => {
-                return invalid(format!(
-                    "No active presence on `{name}`. Platforms: {list}."
-                ));
-            }
-            _ => {
-                return invalid(format!(
-                    "`{name}` has several workspaces; address a recipient found by find_recipient."
-                ));
-            }
+    Ok(active)
+}
+
+/// The platforms of `presences` whose integration is active.
+async fn loaded_platforms(
+    conn: &mut PgConnection,
+    agent: Uuid,
+    presences: &[PresenceRow],
+) -> Result<Vec<Platform>, Fail> {
+    let mut out = Vec::new();
+    for p in presences {
+        match load_platform(conn, p.integration_id, agent).await {
+            Ok(platform) => out.push(platform),
+            Err(Fail::Denied(_)) => {}
+            Err(e) => return Err(e),
         }
+    }
+    Ok(out)
+}
+
+/// Of the integrations `among`: the current turn's thread link, else the conversation's own.
+async fn linked_choice(
+    conn: &mut PgConnection,
+    w: &Where,
+    among: &[Uuid],
+) -> Result<Option<Uuid>, Fail> {
+    if let Some(l) = current_link(&mut *conn, w).await?
+        && among.contains(&l.integration_id)
+    {
+        return Ok(Some(l.integration_id));
+    }
+    Ok(thread_links::for_conversation(conn, w.conversation_id)
+        .await?
+        .map(|l| l.integration_id)
+        .filter(|i| among.contains(i)))
+}
+
+/// Connector ids as `platform` takes them: sorted, each once.
+fn connector_ids<'a>(of: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    of.collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn unknown_platform<T>(name: &str, active: &[PresenceRow]) -> Result<T, Fail> {
+    let list = connector_ids(active.iter().map(|p| p.connector_id.as_str())).join(", ");
+    invalid(format!(
+        "No active presence on `{name}`. Platforms: {list}."
+    ))
+}
+
+fn several_workspaces<T>(name: &str) -> Result<T, Fail> {
+    invalid(format!(
+        "`{name}` has several workspaces; address a recipient found by find_recipient."
+    ))
+}
+
+fn several_platforms<T>(list: &str) -> Result<T, Fail> {
+    invalid(format!(
+        "Several platforms are available ({list}); pass `platform` with one of them."
+    ))
+}
+
+// ------------------------------------------------------------ direct messages
+
+const NO_DM_ANYWHERE: &str = "None of your chat platforms has direct messages. To reach the person, answer in this conversation.";
+
+/// Why nothing can be sent to one person on `platform`, and what can be done instead. `w` is the
+/// call that asks, absent for a send that was approved earlier.
+async fn no_direct_messages(
+    conn: &mut PgConnection,
+    agent: Uuid,
+    w: Option<&Where>,
+    platform: &Platform,
+) -> Result<String, Fail> {
+    let name = platform_label(conn, platform).await?;
+    let active = require_presences(conn, agent).await?;
+    let loaded = loaded_platforms(conn, agent, &active).await?;
+    let with = connector_ids(
+        loaded
+            .iter()
+            .filter(|p| p.ctx.has_dm())
+            .map(Platform::connector),
+    );
+    let others = if with.is_empty() {
+        NO_DM_ANYWHERE.to_owned()
     } else {
-        let mut pick = None;
-        if let Some(l) = current_link(&mut *conn, w).await?
-            && active.iter().any(|p| p.integration_id == l.integration_id)
-        {
-            pick = Some(l.integration_id);
-        }
-        if pick.is_none()
-            && let Some(l) = thread_links::for_conversation(&mut *conn, w.conversation_id).await?
-            && active.iter().any(|p| p.integration_id == l.integration_id)
-        {
-            pick = Some(l.integration_id);
-        }
-        if pick.is_none() && active.len() == 1 {
-            pick = Some(active[0].integration_id);
-        }
-        match pick {
-            Some(p) => p,
-            None => {
-                return invalid(format!(
-                    "Several platforms are available ({list}); pass `platform` with one of them."
-                ));
-            }
+        format!("Platforms with direct messages: {}.", with.join(", "))
+    };
+    // An issue tracker: its spaces are projects, which take no message outside an item's thread,
+    // and its connector lists none.
+    let instead = if !platform.ctx.open_spaces() {
+        "Write in a space instead.".to_owned()
+    } else {
+        let in_thread = match w {
+            Some(w) => current_link(conn, w)
+                .await?
+                .is_some_and(|l| l.integration_id == platform.ctx.id()),
+            None => false,
+        };
+        if in_thread {
+            format!(
+                "To reply in the thread you are in on {name} (the issue or merge request), use `to: \"here\"`."
+            )
+        } else {
+            format!(
+                "send_message cannot pick an issue or merge request on {name} (find_recipient lists none there); answer in this conversation."
+            )
         }
     };
-    load_platform(conn, chosen, agent).await
+    Ok(format!("{name} has no direct messages. {others} {instead}"))
+}
+
+async fn platform_label(conn: &mut PgConnection, platform: &Platform) -> Result<String, Fail> {
+    Ok(
+        crate::domains::people::turn_context::platform_name(conn, platform.ctx.id())
+            .await?
+            .unwrap_or_else(|| platform.connector().to_owned()),
+    )
+}
+
+/// The platform of a direct message to the turn's person (`user`, called `name`), and their
+/// account there: among the platforms with direct messages on which they are linked, chosen as
+/// [`resolve_platform`] chooses.
+async fn platform_to_me(
+    conn: &mut PgConnection,
+    agent: Uuid,
+    w: &Where,
+    user: Uuid,
+    name: &str,
+    explicit: Option<&str>,
+) -> Result<(Platform, String), Fail> {
+    let active = require_presences(conn, agent).await?;
+    let mut candidates = loaded_platforms(conn, agent, &active).await?;
+    if candidates.is_empty() {
+        return denied("That platform integration is not active.");
+    }
+    if !candidates.iter().any(|p| p.ctx.has_dm()) {
+        return denied(NO_DM_ANYWHERE);
+    }
+    if let Some(wanted) = explicit {
+        if !active.iter().any(|p| p.connector_id == wanted) {
+            return unknown_platform(wanted, &active);
+        }
+        candidates.retain(|p| p.connector() == wanted);
+        let Some(first) = candidates.first() else {
+            return denied("That platform integration is not active.");
+        };
+        if !candidates.iter().any(|p| p.ctx.has_dm()) {
+            let why = no_direct_messages(conn, agent, Some(w), first).await?;
+            return invalid(why);
+        }
+    }
+    candidates.retain(|p| p.ctx.has_dm());
+    let mut linked = Vec::new();
+    let mut unlinked = Vec::new();
+    for p in candidates {
+        match user_links::link_of_user_on(&mut *conn, user, p.ctx.id()).await? {
+            Some((user_ref, _)) => linked.push((p, user_ref)),
+            None => unlinked.push(p),
+        }
+    }
+    if linked.is_empty() {
+        let mut names = Vec::new();
+        for p in &unlinked {
+            let label = platform_label(conn, p).await?;
+            if !names.contains(&label) {
+                names.push(label);
+            }
+        }
+        return Err(Fail::Coded(
+            "not_linked",
+            format!(
+                "{name} has no linked {} account; they can link it under Account.",
+                names.join(" or ")
+            ),
+        ));
+    }
+    if linked.len() == 1 {
+        return Ok(linked.remove(0));
+    }
+    if let Some(wanted) = explicit {
+        return several_workspaces(wanted);
+    }
+    let ids: Vec<Uuid> = linked.iter().map(|(p, _)| p.ctx.id()).collect();
+    if let Some(chosen) = linked_choice(conn, w, &ids).await?
+        && let Some(at) = ids.iter().position(|i| *i == chosen)
+    {
+        return Ok(linked.remove(at));
+    }
+    let list = connector_ids(linked.iter().map(|(p, _)| p.connector()));
+    match list.as_slice() {
+        [one] => several_workspaces(one),
+        _ => several_platforms(&list.join(", ")),
+    }
 }
 
 // ----------------------------------------------------------------- recipients
@@ -763,10 +949,11 @@ async fn post_message(
         },
     )
     .await?;
-    queued.map_or_else(
-        || invalid("This platform has no direct messages. Write in a space instead."),
-        Ok,
-    )
+    match queued {
+        Some(op) => Ok(op),
+        // Only a send approved while the platform still had direct messages gets here.
+        None => invalid(no_direct_messages(conn, agent.id, None, platform).await?),
+    }
 }
 
 // --------------------------------------------------------------- tool back-ends
@@ -1166,6 +1353,13 @@ pub async fn send_message(
     let to = resolve_recipient(s, &agent, w, a.to, a.platform, For::Send).await?;
     let mut conn = s.pool.acquire().await?;
     let target = resolve_to(&mut conn, w, &to).await?;
+    // A person on a platform without direct messages: nothing to post, nothing to approve.
+    if target.kind == RKind::User {
+        let platform = load_platform(&mut conn, target.integration_id, agent_id).await?;
+        if !platform.ctx.has_dm() {
+            return invalid(no_direct_messages(&mut conn, agent_id, Some(w), &platform).await?);
+        }
+    }
     drop(conn);
     let own = outbound_gate(s, &agent, w, &target, cannot_reach).await?;
     let mut tx = s.pool.begin().await?;
@@ -1278,16 +1472,16 @@ pub async fn send_message(
 }
 
 /// (P5-PERSON, C-1055, SEC-139) `send_message` to `"me"`: the turn's person (C-1052) in a
-/// direct message on the turn's platform, through their own link. The person is the one the
-/// turn runs for and holds `can_use`, so there is no reach check and no approval; only
-/// `proactive_messaging = off` refuses. Nobody else can be addressed this way.
+/// direct message on a platform that has them ([`platform_to_me`]), through their own link. The
+/// person is the one the turn runs for and holds `can_use`, so there is no reach check and no
+/// approval; only `proactive_messaging = off` refuses. Nobody else can be addressed this way.
 async fn send_to_me(
     s: &AppState,
     agent: &AgentRow,
     w: &Where,
     a: SendArgs<'_>,
 ) -> Result<Value, Fail> {
-    use crate::domains::people::{turn_context, turn_person};
+    use crate::domains::people::turn_person;
     let mut conn = s.pool.acquire().await?;
     let Some(person) = turn_person::of_turn_id(
         &mut conn,
@@ -1304,20 +1498,10 @@ async fn send_to_me(
     };
     drop(conn);
     let mut tx = s.pool.begin().await?;
-    let platform = resolve_platform(&mut tx, agent.id, w, a.platform).await?;
-    let integration = platform.ctx.id();
     let name = sanitize::label(&person.display_name);
-    let Some((user_ref, _)) =
-        user_links::link_of_user_on(&mut *tx, person.user_id, integration).await?
-    else {
-        let pname = turn_context::platform_name(&mut tx, integration)
-            .await?
-            .unwrap_or_else(|| platform.connector().to_owned());
-        return Err(Fail::Coded(
-            "not_linked",
-            format!("{name} has no linked {pname} account; they can link it under Account."),
-        ));
-    };
+    let (platform, user_ref) =
+        platform_to_me(&mut tx, agent.id, w, person.user_id, &name, a.platform).await?;
+    let integration = platform.ctx.id();
     if let Some(m) = bad_text(a.text, &platform) {
         return invalid(m);
     }

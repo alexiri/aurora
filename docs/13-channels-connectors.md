@@ -1152,10 +1152,14 @@ Available to an agent only while it has an `active` presence.
   whether the person exists unreachable or not at all). `read_conversation`'s
   `target` resolves the same way. (phase 5, P5-PERSON, D-402(c), C-1055, SEC-139)
   **`to: "me"`** (any case) is the turn's person (`04 §The turn's person`: the person
-  speaker, or a schedule's creator) in a direct message on the platform chosen by the
-  rules above, through their own `user_links` row: no person → `no_person`; no link on
-  that integration → `not_linked` ("<name> has no linked <Platform> account; they can
-  link it under Account."); the person's own DM thread of this conversation → the
+  speaker, or a schedule's creator) in a direct message, through their own `user_links`
+  row: no person → `no_person`. (phase 6, FIX-349) Only platforms with direct messages
+  (`dm`) on which the person is linked are chosen from, in the order above (this turn's
+  thread link, then the conversation's, then the only one left; several left are listed);
+  no platform with direct messages → refused ("None of your chat platforms has direct
+  messages. …"); no link on any that has them → `not_linked` ("<name> has no linked
+  <Platform> account; they can link it under Account."); the person's own DM thread of
+  this conversation → the
   own-thread path; otherwise **sent, with no reach check and no approval, unless
   `proactive_messaging` is `off`** (refused). Only this person is reachable this way.
   `user.lookup` results also refresh the handle cache (`user_links.handle`) of linked
@@ -1179,6 +1183,12 @@ Available to an agent only while it has an `active` presence.
   are always defused, and model text never forms a token itself. A held `send_message`
   whose text carries `@here` adds "Notifies everyone online in the channel
   (@here)" to its approval summary (still platform-composed, never the text).
+- (phase 6, FIX-349) **Platforms without direct messages** (`dm: false`): a `to` that is
+  a person there, and `to: "me"` with that `platform`, are refused before anything is held
+  or queued, naming the platforms that have direct messages; on an issue tracker
+  (`open_spaces`) the refusal points at `here` when the turn is in a thread there, since
+  `find_recipient` lists only people on those (no `spaces.list`). The "several platforms"
+  refusal marks them "(no direct messages)".
 - `send_as_me {to, text}` (phase 5, P4-UTOK, D-281, D-283, C-856): offered only where the integration declares `user_tokens` and the conditions of §5.11 hold at the call. It never sends directly: it is a held action approval of the token's owner. `text` is an agent message body (§4.3), rendered and defused as `send_message` renders it.
 - `read_conversation {target?, limit?}`: requires `history`; current thread by
   default, or a space bound to this agent; returns sanitized messages labelled

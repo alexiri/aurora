@@ -767,6 +767,238 @@ async fn me_in_the_persons_own_dm_is_the_own_thread() {
     assert_eq!(posts[0]["target"]["space_ref"], "D1", "{}", posts[0]);
 }
 
+// ---------------------------------------------------------------- platforms without DMs
+
+impl W {
+    /// Another platform the agent is present on. `tracker`: no direct messages, as an issue
+    /// tracker declares it.
+    async fn platform(&self, connector: &str, name: &str, tracker: bool) -> Uuid {
+        let manifest = if tracker {
+            json!({"capabilities": {"dm": false, "open_spaces": true}})
+        } else {
+            json!({"capabilities": {"threads": true}})
+        };
+        let token = Uuid::now_v7().as_bytes().repeat(2);
+        sqlx::query("INSERT INTO connectors (id, token_hash, display_name, manifest, status) VALUES ($1,$2,$3,$4,'active')")
+            .bind(connector).bind(token).bind(name).bind(manifest).execute(self.pool()).await.unwrap();
+        let integ = Uuid::now_v7();
+        sqlx::query("INSERT INTO channel_integrations (id, org_id, connector_id, tenant_ref, tenant_label, config, credentials_ref, status) VALUES ($1,$2,$3,$3,$3,'{}','x','active')")
+            .bind(integ).bind(self.org).bind(connector).execute(self.pool()).await.unwrap();
+        sqlx::query("INSERT INTO channel_presences (id, agent_id, integration_id, mode, status, platform_user_ref, handle) VALUES ($1,$2,$3,'dedicated','active','B1','bot')")
+            .bind(Uuid::now_v7()).bind(self.agent).bind(integ).execute(self.pool()).await.unwrap();
+        integ
+    }
+
+    async fn link_person_on(&self, integ: Uuid, platform_ref: &str) {
+        sqlx::query("INSERT INTO user_links (id, integration_id, platform_user_ref, user_id, method) VALUES ($1,$2,$3,$4,'admin')")
+            .bind(Uuid::now_v7()).bind(integ).bind(platform_ref).bind(self.person)
+            .execute(self.pool()).await.unwrap();
+    }
+
+    /// A person's turn in a group conversation that is an issue's thread on `integ`.
+    async fn issue_turn(&self, integ: Uuid) -> (Uuid, Uuid) {
+        let conv = self.conversation("group", None).await;
+        let link = Uuid::now_v7();
+        sqlx::query("INSERT INTO thread_links (id, integration_id, agent_id, conversation_id, kind, space_ref, thread_ref, sender) VALUES ($1,$2,$3,$4,'group','10000','issue:7','\"shared\"')")
+            .bind(link).bind(integ).bind(self.agent).bind(conv)
+            .execute(self.pool()).await.unwrap();
+        let door = json!({"kind": "thread", "thread_link_id": link, "ref": "m1"});
+        let turn = self
+            .turn(conv, door, Some(self.person), "Grace Hopper")
+            .await;
+        (conv, turn)
+    }
+
+    async fn send(&self, conv: Uuid, turn: Uuid, call: &str, args: Value) -> Value {
+        let r = registry()
+            .call(
+                &self.ctx(conv, turn, call),
+                "send_message",
+                args,
+                Duration::from_secs(20),
+            )
+            .await;
+        serde_json::to_value(&r).unwrap()
+    }
+
+    /// Every queued post, whoever queued it.
+    async fn queued_posts(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM channel_ops WHERE kind='message.post'")
+            .fetch_one(self.pool())
+            .await
+            .unwrap()
+    }
+}
+
+fn message(v: &Value) -> &str {
+    assert_eq!(v["ok"], false, "{v}");
+    v["error"]["message"].as_str().unwrap()
+}
+
+/// (FIX-349) A turn that came from an issue: `me` skips the tracker and takes the person's
+/// direct message on the chat platform.
+#[tokio::test]
+async fn me_from_an_issue_thread_reaches_the_chat_direct_message() {
+    let w = W::new("ask").await;
+    let jira = w.platform("jira", "Jira", true).await;
+    w.link_person(None).await;
+    w.link_person_on(jira, "grace").await;
+    let (conv, t) = w.issue_turn(jira).await;
+    let v = w.send_me(conv, t, "c1").await;
+    assert_eq!(sent(&v)["status"], "sent", "{v}");
+    let (integ, payload): (Uuid, Value) =
+        sqlx::query_as("SELECT integration_id, payload FROM channel_ops WHERE kind='message.post'")
+            .fetch_one(w.pool())
+            .await
+            .unwrap();
+    assert_eq!(integ, w.integ);
+    assert_eq!(payload["target"]["user_ref"], "U_GRACE", "{payload}");
+    assert_eq!(w.approvals().await, 0);
+}
+
+/// (FIX-349) Naming a platform without direct messages for a person is refused before anything
+/// is posted or held, and the refusal names the platforms that have them.
+#[tokio::test]
+async fn a_direct_message_on_a_tracker_is_refused_up_front() {
+    let w = W::new("ask").await;
+    let jira = w.platform("jira", "Jira", true).await;
+    w.link_person(None).await;
+    w.link_person_on(jira, "grace").await;
+    let (conv, t) = w.issue_turn(jira).await;
+    let in_thread = "Jira has no direct messages. Platforms with direct messages: mattermost. To reply in the thread you are in on Jira (the issue or merge request), use `to: \"here\"`.";
+    let v = w
+        .send(
+            conv,
+            t,
+            "c1",
+            json!({"to": "me", "text": "hi", "platform": "jira"}),
+        )
+        .await;
+    assert_eq!(message(&v), in_thread);
+    // A person as `to`, with or without `platform`: no approval that could only fail later.
+    let person = format!("{jira}:user:grace");
+    for (call, args) in [
+        (
+            "c2",
+            json!({"to": person, "text": "hi", "platform": "jira"}),
+        ),
+        ("c3", json!({"to": person, "text": "hi"})),
+    ] {
+        let v = w.send(conv, t, call, args).await;
+        assert_eq!(message(&v), in_thread);
+    }
+    // Outside any thread there: nothing on Jira to point at.
+    let web = w.conversation("direct", Some(w.person)).await;
+    let t = w
+        .turn(web, json!({"kind": "web"}), Some(w.person), "Grace Hopper")
+        .await;
+    let v = w
+        .send(
+            web,
+            t,
+            "c4",
+            json!({"to": "me", "text": "hi", "platform": "jira"}),
+        )
+        .await;
+    assert_eq!(
+        message(&v),
+        "Jira has no direct messages. Platforms with direct messages: mattermost. send_message cannot pick an issue or merge request on Jira (find_recipient lists none there); answer in this conversation."
+    );
+    assert_eq!(w.queued_posts().await, 0);
+    assert_eq!(w.approvals().await, 0);
+}
+
+/// (FIX-349) Only trackers: `me` has nowhere to go, and nothing is queued.
+#[tokio::test]
+async fn me_with_only_trackers_is_refused() {
+    let w = W::new("allow").await;
+    sqlx::query("DELETE FROM channel_presences")
+        .execute(w.pool())
+        .await
+        .unwrap();
+    let jira = w.platform("jira", "Jira", true).await;
+    w.platform("gitlab", "GitLab", true).await;
+    w.link_person_on(jira, "grace").await;
+    let (conv, t) = w.issue_turn(jira).await;
+    let none = "None of your chat platforms has direct messages. To reach the person, answer in this conversation.";
+    for (call, args) in [
+        ("c1", json!({"to": "me", "text": "hi"})),
+        ("c2", json!({"to": "me", "text": "hi", "platform": "jira"})),
+    ] {
+        let v = w.send(conv, t, call, args).await;
+        assert_eq!(message(&v), none);
+    }
+    assert_eq!(w.queued_posts().await, 0);
+}
+
+/// (FIX-349) With no thread link, `me` takes the one platform with direct messages on which
+/// the person is linked; several are listed without the trackers.
+#[tokio::test]
+async fn me_chooses_only_among_linked_platforms_with_direct_messages() {
+    let w = W::new("ask").await;
+    let jira = w.platform("jira", "Jira", true).await;
+    let slack = w.platform("slack", "Slack", false).await;
+    w.link_person_on(jira, "grace").await;
+    let sched = w.schedule("Wakeup", Some(w.person), None).await;
+    let run = w.conversation("schedule", None).await;
+    let door = json!({"kind": "schedule", "ref": sched.to_string()});
+    let t = w.turn(run, door, None, "Schedule").await;
+    // Linked on the tracker only.
+    let v = w.send_me(run, t, "c1").await;
+    assert_eq!(code(&v), "not_linked");
+    assert_eq!(
+        v["error"]["message"],
+        "Grace Hopper has no linked Mattermost or Slack account; they can link it under Account."
+    );
+    assert_eq!(w.queued_posts().await, 0);
+    // Linked on one of the two chat platforms: that one.
+    w.link_person_on(slack, "U_SLACK").await;
+    let v = w.send_me(run, t, "c2").await;
+    assert_eq!(sent(&v)["status"], "sent", "{v}");
+    assert_eq!(w.posts().await[0]["target"]["user_ref"], "U_SLACK");
+    // Linked on both: choose, and the tracker is not a choice.
+    w.link_person(None).await;
+    let v = w.send_me(run, t, "c3").await;
+    assert_eq!(
+        message(&v),
+        "Several platforms are available (mattermost, slack); pass `platform` with one of them."
+    );
+    assert_eq!(w.queued_posts().await, 1);
+}
+
+/// (FIX-349) For anyone else, the list of platforms says which have no direct messages.
+#[tokio::test]
+async fn the_platform_list_marks_those_without_direct_messages() {
+    let w = W::new("ask").await;
+    w.platform("jira", "Jira", true).await;
+    let conv = w.conversation("api", None).await;
+    let t = w
+        .turn(conv, json!({"kind": "api"}), Some(w.person), "Grace Hopper")
+        .await;
+    let v = w
+        .send(conv, t, "c1", json!({"to": "bob", "text": "hi"}))
+        .await;
+    assert_eq!(
+        message(&v),
+        "Several platforms are available (jira (no direct messages), mattermost); pass `platform` with one of them."
+    );
+}
+
+/// (FIX-349) Skipping the tracker changes nothing else: `off` still refuses.
+#[tokio::test]
+async fn me_from_an_issue_thread_is_still_refused_when_proactive_is_off() {
+    let w = W::new("off").await;
+    let jira = w.platform("jira", "Jira", true).await;
+    w.link_person(None).await;
+    let (conv, t) = w.issue_turn(jira).await;
+    let v = w.send_me(conv, t, "c1").await;
+    assert!(
+        message(&v).contains("Proactive messaging is turned off"),
+        "{v}"
+    );
+    assert_eq!(w.queued_posts().await, 0);
+}
+
 // ---------------------------------------------------------------- handle cache
 
 /// A `find_recipient` lookup writes the handle of a linked platform user (reachable or not).
