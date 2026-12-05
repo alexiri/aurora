@@ -118,6 +118,7 @@ seccomp profile (the runtime default without `ptrace` and `process_vm_readv/writ
 Prerequisites on the host (standard podman, not checked by this repository): a running
 podman API socket (rootless: `systemctl --user enable --now podman.socket`) and the
 `aurora-sandbox` network (`podman network create --internal --disable-dns --subnet 10.89.250.0/24 --gateway 10.89.250.1 aurora-sandbox`).
+The runner pulls the sandbox image when it registers, so a sandbox start does not wait for a pull.
 The podman backend is what the host-process e2e suites (`scripts/e2e/hosted.sh`, `llm.sh`) use; the shipped installs use the Kubernetes backend.
 
 Phase 1 (OPS-017): the podman compose stack that ran this backend in a container is gone (its runner could not open the
@@ -169,6 +170,34 @@ spec in docs/11. The sandbox namespace enforces Pod Security `restricted` (the c
 
 The runner's RBAC from the chart allows Pods, PVCs and Secrets in the sandbox namespace,
 and Services in the core namespace.
+
+### Sandbox image prepull
+
+The sandbox image is large, and without help the first sandbox that lands on a node after an
+install, an upgrade or a node replacement waits for it to be pulled inside its start. With
+`runner.prepull.enabled` (default) the chart runs a DaemonSet `<release>-sandbox-prepull` in the
+sandbox namespace: on every node a sandbox can run on, one Pod runs the sandbox image and only
+sleeps. That pulls the image ahead of time and keeps it in use, so the kubelet's image garbage
+collection does not remove it. The Pods have the sandbox Pods' node selector, tolerations and pull
+secrets, no volumes and no token, pass Pod Security `restricted`, and are not sandboxes: the runner
+ignores them. They have no network at all: the sandbox namespace's egress rule leaves them out.
+
+- **Quota.** These Pods count against the sandbox namespace's ResourceQuota. Keep
+  `sandboxes.quota.pods` at least `max sandboxes + number of sandbox nodes` (the default is 50),
+  and add each node's `runner.prepull.resources` (10m CPU, 16 MiB) to the CPU and memory quota.
+  Too small a quota either leaves nodes without a prepull Pod or leaves less room for sandboxes.
+- **Upgrades.** A new image tag rolls the DaemonSet node by node (`runner.prepull.maxUnavailable`,
+  25%) while running sandboxes keep using the old image. The runner is not made to wait for it: a
+  sandbox that starts on a node before that node's new prepull Pod is ready pulls the image itself.
+- **Runtime classes.** The Pods never set `runtimeClassName` (with Kata that would be one VM per
+  node), because the node's container runtime pulls the image either way. A runtime class that
+  pulls images inside the guest (confidential-containers "guest pull") gets no benefit.
+- **Turn it off** with `runner.prepull.enabled: false`, for example on clusters with an image cache
+  or a pre-baked node image.
+
+If a prepull Pod is not Ready, `kubectl -n <sandboxes ns> describe pod -l app.kubernetes.io/component=sandbox-prepull`
+says why: the image cannot be pulled (name or pull secret), the quota is full, or the node does not
+accept the Pod.
 
 ## Sandbox seccomp profile (FIX-179, D-394, SEC-137)
 
@@ -424,7 +453,7 @@ sandbox_memory_mib = 4096
 home_gib = 20
 ```
 
-With Helm, put them under `config.runner` and keep `sandboxes.quota` at least `max_sandboxes` times the per-sandbox size.
+With Helm, put them under `config.runner` and keep `sandboxes.quota` at least `max_sandboxes` times the per-sandbox size, plus one [prepull Pod](#sandbox-image-prepull) per sandbox node.
 A sandbox image in a **private registry** is configured with `runner.k8s.image_pull_secrets`
 ([Private sandbox registry](#private-sandbox-registry), FIX-013); the service images use the chart's `image.pullSecrets` instead.
 

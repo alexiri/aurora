@@ -264,6 +264,17 @@ runner:
   # its five harnesses (claude-code, codex, pi, goose, opencode) as [runner] image_harnesses (FIX-188);
   # for any other image, or a slim build, set `config.runner.image_harnesses` (an explicit list wins).
   sandboxImage: ""
+  # (D-378) A DaemonSet in the sandboxes namespace that keeps the sandbox image on every node a
+  # sandbox can run on (one Pod per node that only sleeps, with the sandbox image, node selector,
+  # tolerations and pull secrets above), so no sandbox start waits for the image pull after an
+  # install, an upgrade or a node replacement. These Pods count against `sandboxes.quota`: allow
+  # `max sandboxes + number of sandbox nodes` pods, plus their CPU and memory. Turn it off on
+  # clusters with an image cache or a pre-baked node image.
+  prepull:
+    enabled: true
+    resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 10m, memory: 16Mi}}
+    maxUnavailable: 25%   # nodes that may be without a ready prepull Pod during a rollout
+    priorityClassName: ""
   k8s:                    # rendered into [runner.k8s]
     storageClass: ""
     runtimeClass: ""      # gVisor / Kata recommended

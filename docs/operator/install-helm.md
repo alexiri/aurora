@@ -351,6 +351,18 @@ The sandbox image name itself comes from `config.runner.image`, which the chart 
 `runner.sandboxImage` (or the legacy `config.runner.image`) only when your sandbox image is
 not the one published under the service tags.
 
+### Sandbox image prepull
+
+By default (`runner.prepull.enabled`) the chart keeps the sandbox image on every node a sandbox can
+run on, with a DaemonSet `<release>-sandbox-prepull` in the sandboxes namespace whose Pods only
+sleep, so no sandbox start waits for the image pull. Size `sandboxes.quota` for it: at least
+`max sandboxes + number of sandbox nodes` pods, plus 10m CPU and 16 MiB per node. `helm install
+--wait` and `helm upgrade --wait` also wait for these Pods, that is for the image to be pulled on
+the nodes (all but `runner.prepull.maxUnavailable` of them on an upgrade): raise `--timeout` if a
+pull takes minutes. Turn it off with `runner.prepull.enabled: false`, for example on clusters with
+an image cache or a pre-baked node image. Details:
+[runners.md](runners.md#sandbox-image-prepull).
+
 ### Plugin packages
 
 The API scans `plugins.dir` at startup and every 60 s (see [plugins-and-connectors.md](plugins-and-connectors.md#plugins)).
@@ -576,7 +588,9 @@ With `networkPolicy.enabled: true` (default) the chart renders:
   release's default-deny policy already exists — a regular chart resource would be applied
   only after the hooks — and without an allow policy the job's `kubectl` calls hang and the
   upgrade times out);
-- sandboxes namespace: `default-deny` and `allow-gateway-runner`.
+- sandboxes namespace: `default-deny` and `allow-gateway-runner`. The latter, and the gateway's and
+  runner's ingress rules for that namespace, leave out the
+  [image prepull Pods](runners.md#sandbox-image-prepull), which need no network.
 
 Set the selectors for your cluster:
 

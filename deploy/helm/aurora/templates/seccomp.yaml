@@ -10,6 +10,10 @@
 {{- if .Values.sandboxes.seccomp.install }}
 {{- $full := include "aurora.fullname" . -}}
 {{- $ns := .Values.sandboxes.seccomp.namespace -}}
+{{- /* With `runner.k8s.nodeSelector` set, the installer selects the sandbox Pods' whole effective node
+      selector (that key plus any `config.runner.k8s.node_selector`). */ -}}
+{{- $placement := dict -}}
+{{- include "aurora.sandboxPlacement" (dict "root" . "into" $placement) -}}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -50,8 +54,8 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.runner.k8s.nodeSelector }}
-      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- if .Values.runner.k8s.nodeSelector }}
+      nodeSelector: {{- toYaml $placement.node_selector | nindent 8 }}
       {{- end }}
       {{- with .Values.runner.k8s.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}

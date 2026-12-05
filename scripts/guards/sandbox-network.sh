@@ -4,6 +4,8 @@
 # namespace has a default-deny policy and a single egress policy. Port previews (P4-PRV-2) must
 # not widen this: the relay (:4112), the runner stream listener (:4108) and the api (:4101) are
 # control-plane only. Renders the chart with previews off and on and checks both.
+# The image prepull Pods (FIX-175, D-378) share the namespace and need no network: the egress policy and
+# the two ingress peers select every Pod except them, so only the default deny applies to them.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -60,7 +62,42 @@ for d in policies:
 got = sorted(p for _, p in admitted)
 if got != [4102, 4105]:
     fail("the core namespace must admit exactly gateway:4102 + runner:4105 from the sandboxes namespace, got %s" % admitted)
-print("sandbox-network: %s ok (egress 4102+4105 only, core ingress from sandboxes 4102+4105 only)" % label)
+# (FIX-175) The one selector of everything that gives the namespace a connection: every Pod but the prepull ones.
+sandboxes = {"matchExpressions": [{"key": "app.kubernetes.io/component", "operator": "NotIn", "values": ["sandbox-prepull"]}]}
+if deny["spec"].get("ingress") or deny["spec"].get("egress"):
+    fail("the sandboxes default-deny must allow nothing")
+if allow["spec"]["podSelector"] != sandboxes:
+    fail("allow-gateway-runner must select every pod but the prepull ones, got %s" % allow["spec"]["podSelector"])
+peers = [(d["metadata"]["name"], peer) for d in policies if d not in sb_pol
+         for rule in d["spec"].get("ingress") or [] for peer in rule.get("from") or []
+         if ((peer.get("namespaceSelector") or {}).get("matchLabels") or {}).get("kubernetes.io/metadata.name") == sb_ns]
+for name, peer in peers:
+    if peer.get("podSelector") != sandboxes:
+        fail("%s: the ingress peer for the sandboxes namespace must leave the prepull pods out, got %s" % (name, peer.get("podSelector")))
+def selects(selector, labels):
+    if any(labels.get(k) != v for k, v in (selector.get("matchLabels") or {}).items()):
+        return False
+    for e in selector.get("matchExpressions") or []:
+        have, among = e["key"] in labels, labels.get(e["key"]) in (e.get("values") or [])
+        if not {"In": among, "NotIn": not among, "Exists": have, "DoesNotExist": not have}[e["operator"]]:
+            return False
+    return True
+prepull = [d for d in docs if d["kind"] == "DaemonSet" and d["metadata"]["name"].endswith("-sandbox-prepull")]
+if len(prepull) != 1:
+    fail("no prepull DaemonSet to check")
+labels = prepull[0]["spec"]["template"]["metadata"]["labels"]
+applying = sorted(d["metadata"]["name"] for d in docs if d["kind"].endswith("NetworkPolicy")
+                  and d["metadata"].get("namespace") == sb_ns
+                  and selects(d["spec"].get("podSelector", d["spec"].get("endpointSelector")) or {}, labels))
+if applying != ["default-deny"]:
+    fail("only the default deny may select the prepull pods, got %s" % applying)
+if any(selects(peer.get("podSelector") or {}, labels) for _, peer in peers):
+    fail("an ingress rule of the core namespace admits the prepull pods")
+# a sandbox pod (the runner labels) keeps its fence: the egress policy and both ingress peers select it
+sandbox = {"aurora.managed": "true", "aurora.sandbox": "x", "aurora.boot": "y"}
+if not selects(allow["spec"]["podSelector"], sandbox) or not all(selects(p["podSelector"], sandbox) for _, p in peers):
+    fail("a sandbox pod is no longer selected")
+print("sandbox-network: %s ok (egress 4102+4105 only, core ingress from sandboxes 4102+4105 only, none for prepull pods)" % label)
 ' "$label"
 }
 
@@ -82,4 +119,19 @@ if helm template guard deploy/helm/aurora --set database.allowSharedLogin=true \
     | analyse "self-test" >/dev/null 2>&1; then
   fail "self-test: a core ingress opened to the sandboxes namespace on 4101 passed"
 fi
+# (FIX-175) Planted: the egress policy, then one ingress peer, selecting the prepull pods again.
+default_render="$(helm template guard deploy/helm/aurora --set database.allowSharedLogin=true)" || fail "the default chart render failed"
+planted() { # <what> <python statement on `docs`, with `named(suffix)`>
+  local out
+  out="$(python3 -I -c '
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+def named(s): return next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith(s))
+exec(sys.argv[1])
+yaml.safe_dump_all(docs, sys.stdout)
+' "$2" <<<"$default_render")" || fail "self-test: could not plant $1"
+  if analyse "self-test: $1" <<<"$out" >/dev/null 2>&1; then fail "self-test: $1 passed"; fi
+}
+planted "an egress policy for every pod" 'named("allow-gateway-runner")["spec"]["podSelector"] = {}'
+planted "an ingress peer for the whole namespace" 'del named("-aurora-runner")["spec"]["ingress"][0]["from"][0]["podSelector"]'
 echo "sandbox-network: self-test ok"

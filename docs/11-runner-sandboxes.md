@@ -120,6 +120,8 @@ entries (`ExtraHosts`). Sandboxes therefore cannot resolve or reach anything
 else. The runner verifies the network's `internal` flag at startup and
 refuses to run otherwise (escape hatch `runner.dev_allow_external_network`,
 logged as a warning on every start; never set in deployments).
+- The sandbox image is pulled when the runner registers (it reads the image's capability labels),
+so a sandbox start does not wait for a pull.
 - Homes: named volumes `aurora-home-<sandbox_id>`; durability `resident`.
 Size limits are best-effort on podman (documented).
 - Container: `--read-only` root, tmpfs `/tmp` (512 MiB) and `/run/aurora`
@@ -136,7 +138,8 @@ supervisor is PID 1 and reaps).
 
 - Namespace `runner.k8s.namespace` (default `aurora-sandboxes`), fenced by the
 Helm chart: default-deny NetworkPolicy plus an egress allow to gateway pods on
-4102 and runner pods on 4105 only; **no DNS egress**; ResourceQuota and
+4102 and runner pods on 4105 only (not for the image prepull Pods below, which get
+no connection at all); **no DNS egress**; ResourceQuota and
 LimitRange; Pod Security Admission `restricted`.
 - Per sandbox: **PVC** `home-<sandbox_id>` (storage class `runner.k8s.storage_class`,
 `ReadWriteOnce`, size from the profile; durability `resident`) and per boot a
@@ -155,6 +158,19 @@ it cannot start the pod), `readOnlyRootFilesystem: true` with
 `emptyDir` for `/tmp` and `/run/aurora` (memory medium), resource requests =
 limits from the profile, optional `runtimeClassName` (`runner.k8s.runtime_class`,
 gVisor or Kata recommended), node selector and tolerations from config.
+- **Image prepull** (D-378, chart, `runner.prepull.enabled`, default on): DaemonSet
+`<release>-sandbox-prepull` in the sandbox namespace, so that no sandbox start waits for the image
+pull after an install, an upgrade or a node replacement. It runs one container per eligible node
+from the sandbox image itself, which only sleeps: a running container keeps the image in use, so
+the kubelet's image garbage collection never removes it (an init container followed by a pause
+container would leave it unused). Image, node selector, tolerations and pull secrets are the ones
+sandbox Pods get (one chart helper for both); no runtime class, no volumes, no token, a Pod that
+passes `restricted`. It needs no network and gets none: the namespace's egress allow and the
+gateway's and runner's ingress rules for the namespace select every Pod except
+`app.kubernetes.io/component=sandbox-prepull` (a sandbox never carries that label: the runner sets
+sandbox Pods' labels), so only the default deny applies to it. It carries **no `aurora.*` label**: it is not a managed object, and neither
+reconcile nor the installation sweep (§Reconcile) sees it. The runner neither creates it nor waits
+for it: a start on a node whose prepull Pod is not ready yet pulls the image itself.
 - Unschedulable Pods (`PodScheduled=False`, reason `Unschedulable`) → hold
 `waiting_for_capacity`.
 - Runner RBAC (from the chart): create/get/list/watch/patch/delete Pods and

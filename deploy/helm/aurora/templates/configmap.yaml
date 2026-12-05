@@ -4,16 +4,11 @@
 {{- $k8s := dict "namespace" .Values.sandboxes.namespace "core_namespace" .Release.Namespace "gateway_service" (printf "%s-gateway-proxy" $full) "runner_service" (printf "%s-runner" $full) -}}
 {{- with .Values.runner.k8s.storageClass }}{{ $_ := set $k8s "storage_class" . }}{{ end -}}
 {{- with .Values.runner.k8s.runtimeClass }}{{ $_ := set $k8s "runtime_class" . }}{{ end -}}
-{{- with .Values.runner.k8s.nodeSelector }}{{ $_ := set $k8s "node_selector" . }}{{ end -}}
-{{- with .Values.runner.k8s.tolerations }}{{ $_ := set $k8s "tolerations" . }}{{ end -}}
-{{- with .Values.runner.sandboxImagePullSecrets }}{{ $_ := set $k8s "image_pull_secrets" . }}{{ end -}}
+{{- include "aurora.sandboxPlacement" (dict "root" . "into" $k8s) -}}
 {{- /* (D-159) sandbox image defaults to the same registry/tag as the service images, so one
       `image.tag` bump retargets every component (the sandbox image is published under the same
       tags as the services, docs/15 §Images). */ -}}
-{{- $sandboxImage := printf "aurora-sandbox:%s" (default .Chart.AppVersion .Values.image.tag) -}}
-{{- with .Values.image.registry }}{{ $sandboxImage = printf "%s/aurora-sandbox:%s" (trimSuffix "/" .) (default $.Chart.AppVersion $.Values.image.tag) }}{{ end -}}
-{{- $sandboxImage := default $sandboxImage .Values.runner.sandboxImage -}}
-{{- $_ := set $cfg "runner" (merge (dict "backend" "kubernetes" "api_url" (printf "http://%s-api:4101" $full) "image" (default $sandboxImage ($cfg.runner).image) "k8s" $k8s) (default (dict) $cfg.runner)) -}}
+{{- $_ := set $cfg "runner" (merge (dict "backend" "kubernetes" "api_url" (printf "http://%s-api:4101" $full) "image" (include "aurora.sandboxImage" .) "k8s" $k8s) (default (dict) $cfg.runner)) -}}
 {{- /* (FIX-188, C-1012) the Kubernetes backend cannot read the image label, so for the standard
       `aurora-sandbox` image (repository's last path segment exactly `aurora-sandbox`, any registry,
       tag or digest) the chart reports its harnesses. An operator-set `config.runner.image_harnesses`
