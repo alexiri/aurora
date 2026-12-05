@@ -293,6 +293,12 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     if parts.uri.path() == "/pat/self" {
         return Ok(refused_inputs::token_self(&parts.headers));
     }
+    // The shipped GitLab package reads a pasted token's own scopes before it first uses it.
+    if parts.uri.path() == "/api/v4/personal_access_tokens/self" {
+        return Ok(Response::new(Full::new(Bytes::from_static(
+            br#"{"scopes":["api"]}"#,
+        ))));
+    }
     // (FIX-104) The gateway withholds a response that echoes a value it put in the URL; a test
     // that wants to see the whole request asks for it hex-encoded (`x-echo-hex`).
     if parts.headers.contains_key("x-echo-hex") {
