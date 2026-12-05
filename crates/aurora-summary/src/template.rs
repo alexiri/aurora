@@ -1359,7 +1359,10 @@ fn commit_line(entry: &serde_json::Value) -> Option<String> {
     let mut parts = Vec::new();
     match text("content")? {
         Some(content) => parts.push(content_size(content, encoding)?),
-        // A moved file keeps its content; a file created or updated without one is empty.
+        // The server refuses an update that names no `content`: no card says what it would do.
+        None if action == "update" && !o.contains_key("content") => return None,
+        // A moved file keeps its content; a file created without one, or created or updated
+        // with `null`, is empty.
         None if action == "move" => parts.push("content unchanged".to_owned()),
         None if matches!(action, "create" | "update") => {
             parts.push("empty file (no content sent)".to_owned());

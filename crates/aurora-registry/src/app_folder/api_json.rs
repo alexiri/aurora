@@ -14,7 +14,7 @@ use super::{
 };
 use crate::identify::identify_tool_in;
 use crate::manifest::INSTANCE_HOST;
-use crate::operations::{Body, Field, Operation, OperationsFile, Pagination, Param};
+use crate::operations::{Body, Field, Operation, OperationsFile, Pagination, Param, ParamType};
 use crate::snapshot::{AppEntry, HostEntry};
 
 pub const FORMAT: &str = "aurora.app-api/1";
@@ -187,16 +187,25 @@ fn pagination_out(p: &Pagination) -> Pagination {
     }
 }
 
-/// `{param}` → a placeholder segment, as the gateway sees a concrete request path.
-fn placeholder_path(path: &str) -> String {
-    path.split('/')
-        .map(|s| {
-            if s.starts_with('{') && s.ends_with('}') {
-                "x"
-            } else {
-                s
-            }
-        })
+/// `{param}` → a placeholder segment, as the gateway sees a concrete request path: `1` for a
+/// whole number (a tool may take nothing else there), `x` otherwise.
+fn placeholder_path(op: &Operation) -> String {
+    op.path
+        .split('/')
+        .map(
+            |s| match s.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(name)
+                    if op
+                        .params
+                        .iter()
+                        .any(|p| p.name == name && p.ty == ParamType::Integer) =>
+                {
+                    "1"
+                }
+                Some(_) => "x",
+                None => s,
+            },
+        )
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -230,7 +239,7 @@ fn computed_tool(app: &AppEntry, op: &Operation, account_host: Option<String>) -
         instance,
         &host,
         443,
-        &placeholder_path(&op.path),
+        &placeholder_path(op),
         None,
         &op.method,
         &[],

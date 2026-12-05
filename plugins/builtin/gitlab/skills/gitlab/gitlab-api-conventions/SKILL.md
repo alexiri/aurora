@@ -48,13 +48,16 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 
 `iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
 the catalogue covers and what you are allowed to do with each; a request that matches none is refused, with any
-access: GraphQL, a path ending in `.json` and every other route.
+access: GraphQL, a path ending in `.json`, anything after the digits of an issue, merge request or suggestion
+number, and every other route.
 
 ## Git LFS
 
-A repository that stores large files with Git LFS works with `git clone` and `git push` where `git-lfs` is
-installed; use it rather than writing the LFS requests yourself. Downloading and the lock check before a push go
-with cloning and fetching. Uploading objects, locking files and releasing your own locks are a separate
+A repository that stores large files with Git LFS works with a normal `git clone` and `git push`: where
+`git-lfs` is installed, as it is in Aurora's sandbox, LFS files come down with the clone, so don't write the
+LFS requests yourself. If an LFS download is refused or fails, the clone ends in a failed checkout;
+`GIT_LFS_SKIP_SMUDGE=1 git clone …` gets the repository with pointer files instead. Downloading and the lock
+check before a push go with cloning and fetching. Uploading objects, locking files and releasing your own locks are a separate
 permission from the push, approved on their own: one push may ask for the upload list, each object and the push
 itself. Releasing a lock by force (`git lfs unlock --force`) breaks another person's lock: it is asked about
 on its own. Do it only when the person asks for it.
@@ -70,7 +73,8 @@ For anything larger than a few small files, use git: clone over HTTPS, commit an
 takes `branch`, `commit_message` and `actions`, and optionally `start_branch`, `start_sha`, `force` (overwrites
 the branch's history), `author_name` and `author_email`. Each action takes `action` (`create`, `update`, `move`,
 `delete` or `chmod`) and `file_path`, and optionally `previous_path`, `content`, `encoding` (`text` or
-`base64`), `last_commit_id` and `execute_filemode`. Anything else is refused, `start_project` included.
+`base64`), `last_commit_id` and `execute_filemode`. Anything else is refused, `start_project` included. An
+`update` always sends `content` (the whole new file).
 
 ```sh
 cat > commit.json <<'EOF'

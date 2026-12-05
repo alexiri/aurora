@@ -299,10 +299,42 @@ fn reaches(
     path: &str,
     method: &str,
 ) -> bool {
+    t.path_pattern().matches(path)
+        && reaches_apart_from_path(app, instance, t, host, port, path, method)
+}
+
+/// [`reaches`] without the tool's `path`.
+fn reaches_apart_from_path(
+    app: &AppEntry,
+    instance: bool,
+    t: &ToolItem,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
     tool_serves_host(app, t, host, port, instance)
-        && PathPattern::lenient(&t.path).matches(path)
         && (t.methods.is_empty() || t.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
         && (t.routes.is_empty() || t.routes.iter().any(|r| r.reaches(path, method)))
+}
+
+/// A request a tool would take but for what stands where it takes only a number
+/// (`issues/1.json`): the server may read the number and drop the rest, so it is refused
+/// rather than left untooled, which would step around the rules that name the tool.
+fn number_with_more(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
+    tools(app).any(|t| {
+        !t.number_segments.is_empty()
+            && PathPattern::lenient(&t.path).matches(path)
+            && !t.path_pattern().matches(path)
+            && reaches_apart_from_path(app, instance, t, host, port, path, method)
+    })
 }
 
 /// A path a tool with `routes` covers (whatever its `except_path`) that a tool found by its
@@ -503,8 +535,9 @@ pub fn tags(
 
 /// The tags of a request of the app that selected no tool: whether that is because two tools
 /// could be it, which the evaluator refuses under every grant. So is a request on a route that
-/// a body member picks, when the body picked none: a server may still read one of the two, and
-/// a rule that names it would be stepped around.
+/// a body member picks, when the body picked none, and one a tool would take but for what
+/// follows the digits of a number: a server may still read it as that tool's, and a rule that
+/// names it would be stepped around.
 pub fn unmatched_tags(
     m: &AppMatch<'_>,
     host: &str,
@@ -522,6 +555,7 @@ pub fn unmatched_tags(
     });
     ToolTags {
         ambiguous: body_picks
+            || number_with_more(m.app, m.instance, host, port, path, method)
             || git_or_another(m.app, m.instance, host, port, path, method, git)
             || git_under_dash(m.app, m.instance, host, port, path, method, git)
             || route_or_another(m.app, m.instance, host, port, path, method),

@@ -263,6 +263,49 @@ fn a_dropped_or_narrowed_except_path_is_reported_and_a_wider_one_is_not() {
 }
 
 #[test]
+fn a_dropped_digits_only_segment_is_reported_and_an_added_one_is_not() {
+    let from = "path: \"/api/boxes/*\", methods: [DELETE]";
+    let to = "path: \"/api/boxes/*\", number_segments: [3], methods: [DELETE]";
+    assert_eq!(change(from, to), []);
+    assert_eq!(
+        undo(from, to),
+        [reach(
+            "remove",
+            "now reaches paths `/api/boxes/*` (before `/api/boxes/{n}`)"
+        )]
+    );
+    // Digits asked of another segment instead: the one that had them takes anything again.
+    let two = "path: \"/api/*/*\", number_segments: [2], methods: [DELETE]";
+    let moved = "path: \"/api/*/*\", number_segments: [3], methods: [DELETE]";
+    assert_eq!(
+        widens(&parse(&with(from, two)), &parse(&with(from, moved))),
+        [reach(
+            "remove",
+            "now reaches paths `/api/*/{n}` (before `/api/{n}/*`)"
+        )]
+    );
+}
+
+/// Only a `*` segment of the path can be asked for digits: a declaration that names another
+/// would leave the tool matching nothing.
+#[test]
+fn a_digits_only_segment_that_is_no_wildcard_is_refused() {
+    let from = "path: \"/api/boxes/*\", methods: [DELETE]";
+    let bad = |numbers: &str| {
+        let to = format!("path: \"/api/boxes/*\", number_segments: {numbers}, methods: [DELETE]");
+        Manifest::parse(&with(from, &to), "0.1.0")
+            .map(|m| aurora_registry::validate::manifest(&m))
+            .unwrap_or_else(|v| v)
+            .iter()
+            .any(|v| v.code == "tool_path_invalid")
+    };
+    for numbers in ["[0]", "[2]", "[4]", "[3, 3]"] {
+        assert!(bad(numbers), "{numbers}");
+    }
+    assert!(!bad("[3]"));
+}
+
+#[test]
 fn a_wider_path_is_reported() {
     assert_eq!(
         change("path: \"/boxes/*\"", "path: \"/boxes/**\""),

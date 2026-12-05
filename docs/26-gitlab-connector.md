@@ -670,6 +670,19 @@ a file write and an applied suggestion warn first when they change `.gitlab-ci.y
 `.gitlab/`, or `CODEOWNERS` (root, `docs/`, `.gitlab/`). A project's own CI configuration path is not read, and
 a `git push` or a merge carries no warning.
 
+**Numbers are digits only (app 1.17.0, FIX-346; `09 §3.4`, `number_segments`).** GitLab drops any suffix
+from an issue's or a merge request's number (`PUT …/issues/1.json` edits issue 1; checked on CE 19.5.9), so
+the 18 tools whose address holds an issue, merge request or suggestion number take digits there and nothing
+else: `get_issue`, `list_issue_notes`, `list_issue_discussions`, `update_issue`, `create_issue_note`,
+`reply_issue_discussion`, `get_merge_request`, `get_merge_request_diffs`, `list_merge_request_notes`,
+`list_merge_request_discussions`, `get_merge_request_discussion`, `list_merge_request_versions`,
+`update_merge_request`, `merge_merge_request`, `create_merge_request_note`, `create_merge_request_discussion`,
+`reply_merge_request_discussion`, `apply_suggestion`. Anything else is no tool and is refused, under every
+grant and whatever credential wins, so a rule that names the tool still holds it. Branch names,
+file paths and commit references keep their suffix. Project, pipeline and job numbers are not restricted.
+The same version names the file of a file write as received (a long name with a digit no longer reads
+`[redacted]`), and asks nobody about a commit with an `update` that has no `content`, which GitLab refuses.
+
 **Git LFS (app 1.15.0, SEC-196, D-564; `09 §3.4 routes`).** Three tools, found by how the path ends below
 `<repository>.git` (never under `/api/`, and never with a `-` segment before it):
 

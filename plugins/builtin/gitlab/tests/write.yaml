@@ -120,6 +120,15 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/issues/7" }
   expect: { app: gitlab }
+# GitLab drops a suffix from the number: this would edit issue 7.
+- name: "negative update_issue: a suffix on the issue number selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/issues/7.json" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
+- name: "negative create_issue_note: a suffix on the issue number selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: POST, url: "https://gitlab.com/api/v4/projects/42/issues/7.json/notes" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "create_issue_note"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request:
@@ -349,6 +358,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PATCH, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3" }
   expect: { app: gitlab }
+- name: "negative update_merge_request: a suffix on the merge request number selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3.json" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "merge_merge_request"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/projects/42/merge_requests/3/merge" }
@@ -1541,6 +1554,10 @@
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/27/apply.json" }
   expect: { app: gitlab }
+- name: "negative apply_suggestion: a suffix on the suggestion number selects no tool"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: PUT, url: "https://gitlab.com/api/v4/suggestions/27.json/apply" }
+  expect: { app: gitlab, no_tool: true, refused: app_untooled_blocked }
 - name: "negative apply_suggestion: GET selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/suggestions/27/apply" }

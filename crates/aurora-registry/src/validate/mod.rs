@@ -845,6 +845,17 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                         "invalid path pattern",
                     );
                 }
+                let ascending = it.number_segments.windows(2).all(|w| w[0] < w[1]);
+                if !ascending
+                    || aurora_policy::PathPattern::parse(&it.path)
+                        .is_ok_and(|x| !x.with_numbers(&it.number_segments).is_valid())
+                {
+                    cx.v(
+                        "tool_path_invalid",
+                        &format!("{p}/number_segments"),
+                        "lists, in ascending order, `*` segments of `path`, counted from 1",
+                    );
+                }
                 if it
                     .except_path
                     .as_deref()

@@ -16,7 +16,14 @@ enum Seg {
     Lit(String),
     Prefix(String),
     One,
+    /// One segment that is an unsigned decimal number ([`PathPattern::with_numbers`]).
+    Number,
     Rest,
+}
+
+/// The segment is an unsigned decimal number: one or more ASCII digits and nothing else.
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +84,33 @@ impl PathPattern {
         }
     }
 
+    /// The same pattern with the `*` segments at `positions` (1 = the first segment) matching
+    /// only an unsigned decimal number, written `{n}` in [`PathPattern::as_str`]. A position
+    /// that is no `*` segment makes the pattern invalid: it matches nothing. For patterns made
+    /// where they are used: the `{n}` form is no syntax that [`PathPattern::parse`] reads back.
+    #[must_use]
+    pub fn with_numbers(mut self, positions: &[u8]) -> Self {
+        if positions.is_empty() {
+            return self;
+        }
+        self.segs = self.segs.and_then(|mut segs| {
+            for &p in positions {
+                match segs.get_mut(usize::from(p).checked_sub(1)?)? {
+                    s @ (Seg::One | Seg::Number) => *s = Seg::Number,
+                    _ => return None,
+                }
+            }
+            let raw: Vec<&str> = split(&self.raw)
+                .into_iter()
+                .zip(&segs)
+                .map(|(text, s)| if *s == Seg::Number { "{n}" } else { text })
+                .collect();
+            self.raw = format!("/{}", raw.join("/"));
+            Some(segs)
+        });
+        self
+    }
+
     pub fn as_str(&self) -> &str {
         &self.raw
     }
@@ -97,7 +131,9 @@ impl PathPattern {
             match (ours.get(i), theirs.get(i)) {
                 (Some(Seg::Rest), _) | (None, None) => return true,
                 (Some(Seg::One), Some(Seg::Lit(l))) if !l.is_empty() => {}
-                (Some(Seg::One), Some(Seg::One | Seg::Prefix(_))) => {}
+                (Some(Seg::One), Some(Seg::One | Seg::Prefix(_) | Seg::Number)) => {}
+                (Some(Seg::Number), Some(Seg::Number)) => {}
+                (Some(Seg::Number), Some(Seg::Lit(l))) if is_number(l) => {}
                 (Some(Seg::Prefix(p)), Some(Seg::Lit(l) | Seg::Prefix(l)))
                     if l.starts_with(p.as_str()) => {}
                 (Some(Seg::Lit(a)), Some(Seg::Lit(b))) if a == b => {}
@@ -127,6 +163,11 @@ impl PathPattern {
                             p.starts_with(q.as_str()) || q.starts_with(p.as_str())
                         }
                         (Seg::Lit(l), Seg::One) | (Seg::One, Seg::Lit(l)) => !l.is_empty(),
+                        (Seg::Lit(l), Seg::Number) | (Seg::Number, Seg::Lit(l)) => is_number(l),
+                        // A number starts with this prefix only if the prefix is digits.
+                        (Seg::Prefix(p), Seg::Number) | (Seg::Number, Seg::Prefix(p)) => {
+                            p.bytes().all(|b| b.is_ascii_digit())
+                        }
                         _ => true,
                     };
                     if !meet {
@@ -148,6 +189,11 @@ impl PathPattern {
                 Seg::Rest => return k + 1 == segs.len(),
                 Seg::One => {
                     if parts.get(i).is_none_or(|s| s.is_empty()) {
+                        return false;
+                    }
+                }
+                Seg::Number => {
+                    if !parts.get(i).is_some_and(|s| is_number(s)) {
                         return false;
                     }
                 }
@@ -254,7 +300,61 @@ mod tests {
         assert!(p("/a/*/x").overlaps(&p("/a/b/*")));
     }
 
+    #[test]
+    fn a_number_segment_takes_digits_only() {
+        let p = |s: &str| PathPattern::parse(s).unwrap();
+        let n = p("/a/*/issues/*").with_numbers(&[4]);
+        for ok in ["/a/42/issues/1", "/a/x/issues/007", "/a/x/issues/1/"] {
+            assert!(n.matches(ok), "{ok}");
+        }
+        for bad in [
+            "/a/42/issues/1.json",
+            "/a/42/issues/1%2Ejson",
+            "/a/42/issues/-1",
+            "/a/42/issues/+1",
+            "/a/42/issues/1x",
+            "/a/42/issues/\u{661}",
+            "/a/42/issues/",
+            "/a/42/issues",
+        ] {
+            assert!(!n.matches(bad), "{bad}");
+        }
+        assert_eq!(n.as_str(), "/a/*/issues/{n}");
+        // The `*` pattern takes all a number does, never the other way round.
+        let any = p("/a/*/issues/*");
+        assert!(any.covers(&n) && !n.covers(&any) && n.covers(&n.clone()));
+        assert!(n.covers(&p("/a/*/issues/12")) && !n.covers(&p("/a/*/issues/12*")));
+        assert!(!n.covers(&p("/a/*/issues/1.json")));
+        assert!(n.overlaps(&any) && n.overlaps(&p("/a/*/issues/1*")));
+        assert!(!n.overlaps(&p("/a/*/issues/x*")) && !n.overlaps(&p("/a/*/issues/latest")));
+        // A position that is no `*` segment makes a pattern that matches nothing.
+        for position in [0, 1, 5] {
+            let bad = p("/a/*/issues/*").with_numbers(&[position]);
+            assert!(
+                !bad.is_valid() && !bad.matches("/a/1/issues/1"),
+                "{position}"
+            );
+        }
+        assert!(!p("/a/**").with_numbers(&[2]).is_valid());
+        assert_eq!(any.clone().with_numbers(&[]), any);
+    }
+
     proptest! {
+        #[test]
+        fn numbers_agree_with_matching(
+            a in "(/(1|a|\\*|1\\*)){0,3}(/\\*\\*)?",
+            at in 1u8..4,
+            path in "(/(1|12|a|1a|)){0,4}",
+        ) {
+            let wide = PathPattern::lenient(&a);
+            let narrow = wide.clone().with_numbers(&[at]);
+            if narrow.matches(&path) {
+                prop_assert!(wide.matches(&path));
+                prop_assert!(wide.covers(&narrow));
+                prop_assert!(wide.overlaps(&narrow));
+            }
+        }
+
         /// Whatever a covering pattern's partner matches, it matches too.
         #[test]
         fn covers_agrees_with_matching(
