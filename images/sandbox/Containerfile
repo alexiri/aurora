@@ -105,7 +105,9 @@ RUN dnf -y install --setopt=install_weak_deps=False epel-release \
     && test "$(git config --system --get include.path)" = /run/aurora/gitconfig \
     # Git LFS is installed and its filters are on for every clone (`11 §Sandbox image`).
     && git lfs version \
-    && test "$(git config --system --get filter.lfs.process)" = "git-lfs filter-process" \
+    # Exactly one value: the package's own install script writes the section too, and must not add
+    # a second one beside the image file's.
+    && test "$(git config --system --get-all filter.lfs.process)" = "git-lfs filter-process" \
     # (FIX-103) Chromium is required, not best-effort: the `sandbox` target declares the `browser`
     # capability below, and the runner schedules browser boots from that label. A build where the
     # package is unavailable fails here instead of shipping an image that advertises a browser it lacks.

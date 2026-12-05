@@ -15,6 +15,30 @@ const CONNECTION_TOKEN: &str = "glpat-sandbox-journey-connection";
 /// The credential the test kit's server puts in its batch answers
 /// (`lfs:token-the-caller-must-not-see`).
 const ANSWER_CREDENTIAL: &str = "bGZzOnRva2VuLXRoZS1jYWxsZXItbXVzdC1ub3Qtc2Vl";
+/// Makes `git` and `git-lfs` print what they send and receive: headers, none redacted, and the
+/// batch answers' bodies.
+const TRACE: &str = "export GIT_TRACE=1 GIT_CURL_VERBOSE=1 LFS_DEBUG_HTTP=1";
+
+/// `traced` is what a command printed under [`TRACE`]: it shows a batch answer, and neither the
+/// credential the server put in it nor the connection's. This is where a credential the gateway
+/// let through would be seen: `git-lfs` keeps it in memory, and the gateway's own replaces it on
+/// the way out.
+fn assert_never_received(traced: &str) {
+    assert!(
+        traced.contains(r#""actions""#) && traced.contains("/gitlab-lfs/objects/"),
+        "no batch answer in the trace: {traced}"
+    );
+    for needle in [ANSWER_CREDENTIAL, CONNECTION_TOKEN] {
+        assert!(
+            !traced.contains(needle),
+            "{needle} reached the sandbox: {traced}"
+        );
+    }
+    assert!(
+        !traced.contains(&STANDARD.encode(format!("oauth2:{CONNECTION_TOKEN}"))),
+        "the connection's credential reached the sandbox: {traced}"
+    );
+}
 
 async fn podman(args: &[&str]) -> Output {
     let mut c = Command::new("podman");
@@ -355,7 +379,9 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
 
     // A normal clone, nothing set up by the agent: the real file, not a pointer.
     let url = format!("{public}/group/demo.git");
-    let cloned = sandbox.sh(&format!("git clone {url} demo 2>&1")).await;
+    let cloned = sandbox
+        .sh(&format!("{TRACE}; git clone {url} demo 2>&1"))
+        .await;
     if !cloned.status.success() {
         env.log.flush().await;
         for r in env.rows.lock().unwrap().iter() {
@@ -364,7 +390,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
         println!("{:#?}", server.requests());
     }
     assert!(cloned.status.success(), "{}", said(&cloned));
-    println!("{}", said(&cloned));
+    assert_never_received(&said(&cloned));
     let got = sandbox.ok("cat demo/big.bin").await;
     assert_eq!(got.as_bytes(), content, "the clone holds a pointer file");
 
@@ -375,7 +401,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
             "cd demo && printf '%s' '{added}' > new.bin && git add new.bin && git commit -qm add"
         ))
         .await;
-    let push = "cd demo && git push origin main 2>&1";
+    let push = &format!("{TRACE}; cd demo && git push origin main 2>&1");
     let ws = w.ws;
     let mut seen: Vec<Uuid> = Vec::new();
     let (denied, ()) = tokio::join!(sandbox.sh(push), async {
@@ -395,7 +421,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
     );
 
     let pushed = sandbox.approving(push, db.pool(), ws, &mut seen).await;
-    println!("{}", said(&pushed));
+    assert_never_received(&said(&pushed));
     assert!(
         server.has_lfs_object(added.as_bytes()),
         "the object was not uploaded"
