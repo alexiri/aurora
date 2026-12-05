@@ -167,6 +167,20 @@ Per sandbox the runner creates a PVC `home-<sandbox_id>`, a Pod `sbx-<handle>-<b
 Pods run with `automountServiceAccountToken: false`, `dnsPolicy: None` with the nameserver
 `127.0.0.1` (no DNS), the restricted security context and read-only root. These follow the
 spec in docs/11. The sandbox namespace enforces Pod Security `restricted` (the chart labels it).
+Sandbox Pods set `fsGroup: 1000` with `fsGroupChangePolicy: OnRootMismatch`, so a start does not
+walk the home volume to re-own every file (slow for a used home, above all on a network
+filesystem); the kubelet does that only when the volume's root directory does not have the
+expected group and permissions, as on a new volume.
+
+**Troubleshooting: files copied into a home by hand as another user** (a restore or a migration by
+an operator) are no longer fixed on mount. Fix them with `chown -R 1000:1000`, from a Pod that
+mounts the claim. Such a root Pod is refused in the sandbox namespace by its `restricted` label.
+Without extra privileges, mount the claim once, while the agent's computer is stopped, in a Pod
+that passes `restricted`, runs as uid 1000 and sets `fsGroup: 1000` and no
+`fsGroupChangePolicy`: the kubelet then gives every file group 1000 and group read/write. That
+fixes the group and group permissions only, not the owning uid. A
+`VolumePermissionChangeInProgress` event on the first start of a large restored volume is
+expected.
 
 The runner's RBAC from the chart allows Pods, PVCs and Secrets in the sandbox namespace,
 and Services in the core namespace.
