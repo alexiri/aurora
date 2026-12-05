@@ -115,6 +115,11 @@ fn pod_hardening_fields() {
     assert_eq!(psc.run_as_user, Some(1000));
     assert_eq!(psc.run_as_group, Some(1000));
     assert_eq!(psc.fs_group, Some(1000));
+    // A start must not walk the whole home volume to re-own it.
+    assert_eq!(
+        psc.fs_group_change_policy.as_deref(),
+        Some("OnRootMismatch")
+    );
     assert_eq!(psc.run_as_non_root, Some(true));
     // D-394 / SEC-137: the pod and the container carry the Localhost profile that denies ptrace.
     let want = crate::backends::SANDBOX_SECCOMP_LOCALHOST;

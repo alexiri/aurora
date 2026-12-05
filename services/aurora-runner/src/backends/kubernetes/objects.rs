@@ -357,6 +357,8 @@ pub fn pod_spec(
                 run_as_user: Some(SANDBOX_UID),
                 run_as_group: Some(SANDBOX_UID),
                 fs_group: Some(SANDBOX_UID),
+                // The default walks and re-owns the whole home volume on every mount.
+                fs_group_change_policy: Some("OnRootMismatch".into()),
                 run_as_non_root: Some(true),
                 seccomp_profile: Some(sandbox_seccomp()),
                 ..Default::default()
