@@ -495,7 +495,7 @@ fn execute(
             o.insert(
                 "refused".into(),
                 json!({ "code": "app_untooled_blocked",
-                        "message": "This request could be more than one operation of the app." }),
+                        "message": "This address could be a git operation or another of the app's tools, so it is refused." }),
             );
         }
         return Ok(obs);

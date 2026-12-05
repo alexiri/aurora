@@ -2573,6 +2573,12 @@ async fn github_enterprise_a_rest_path_that_ends_like_git_is_refused_under_a_ful
                 "{named_block} {method} {path}: {}",
                 r.body
             );
+            // The refusal says why, not that the request is missing from the tool list.
+            assert_eq!(
+                v["error"]["message"],
+                "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it.",
+                "{path}"
+            );
             assert!(!r.body.contains("GHTOKEN"), "{path}: {}", r.body);
         }
         // Git itself, and an ordinary untooled request, still go under the full grant.

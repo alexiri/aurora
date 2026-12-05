@@ -1125,9 +1125,10 @@ non-boolean values. Both flags are copied into the snapshot's `apps[].grants` (`
 A `git` tool is recognised by how a path ends, which a name in a REST path can copy
 (`…/repository/files/git-upload-pack`). So a request whose path ends like a git operation and that both a
 git tool of that operation and another tool of the app cover (host, path, method) **selects no tool**: it
-is neither. Such a request is not an ordinary untooled one: on the app's winning connection it is **blocked
-before any rule, under every grant** (`app_untooled_blocked`), whether or not the app sets
-`grants.block_untooled`, so no rule, ask default or body check of either tool is stepped around. A tool may
+is neither. Such a request is not an ordinary untooled one: it is **blocked before any rule, under every
+grant and whatever credential wins** (the app's connection, a generic secret or none; reason
+`app_untooled_blocked`, and the refusal and the simulator's trace name the ambiguity), whether or not the app
+sets `grants.block_untooled`, so no rule, ask default or body check of either tool is stepped around. A tool may
 also take `except_path`, a path pattern inside `path` that it never matches (the git tools of GitLab and
 GitHub Enterprise: `/api/**`).
 

@@ -180,6 +180,9 @@ pub enum Via {
     ReadOnlyBlocked,
     /// (FIX-136, D-241) `ToolScopeMissing` decided before any rule was consulted.
     ToolScopeBlocked,
+    /// (FIX-341) The request could be two of the app's tools (`ToolTags::ambiguous`): refused
+    /// before any rule, whatever credential wins, with `AppUntooledBlocked` as the reason.
+    AmbiguousToolBlocked,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -361,8 +364,6 @@ fn allowlisted(p: &ScopePolicy, f: &RequestFacts) -> bool {
 /// the app" (docs/09), so a request outside them is blocked before any rule, hand-written
 /// `network` allow rules included. The manifest linter requires both flags together; this keeps a
 /// snapshot that carries `custom_only` alone (one built before that rule) just as strict.
-/// (FIX-341) A request two tools could be is blocked on every app's connection: sent as an
-/// untooled one it would step around the rules, ask and body check of both.
 fn blocks_untooled(f: &RequestFacts) -> bool {
     !f.connect_time
         && f.tool_id.is_none()
@@ -372,8 +373,15 @@ fn blocks_untooled(f: &RequestFacts) -> bool {
                 block_untooled,
                 custom_only,
                 ..
-            }) if block_untooled || custom_only || f.tool_tags.ambiguous
+            }) if block_untooled || custom_only
         )
+}
+
+/// (FIX-341) A request two tools could be is blocked whoever wins, a generic secret or no
+/// credential too: sent as an untooled one it would step around the rules that name either tool
+/// (an app target with `tools` among them), their ask and their body check. Not at `CONNECT` time.
+fn blocks_ambiguous(f: &RequestFacts) -> bool {
+    !f.connect_time && f.tool_id.is_none() && f.tool_tags.ambiguous
 }
 
 /// (FIX-133, D-240) The winning credential is a read-only connection and the request is not a
@@ -404,6 +412,16 @@ fn eval_scope(p: &ScopePolicy, f: &RequestFacts, counters: &dyn RateCounter) -> 
         approval_timeout: None,
         in_doubt: false,
     };
+    if blocks_ambiguous(f) {
+        return finish(
+            Vec::new(),
+            None,
+            Via::AmbiguousToolBlocked,
+            Some(Verdict::Block {
+                reason: BlockReason::AppUntooledBlocked,
+            }),
+        );
+    }
     // (P4-GRANTS, D-123, SEC-67) `block_untooled`: before any rule, unoverridable. Not at
     // `CONNECT` time (nothing is injected into a tunnel).
     if blocks_untooled(f) {

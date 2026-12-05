@@ -173,9 +173,10 @@ fn scope_trace(t: &aurora_policy::eval::ScopeTrace, derived: &HashSet<Uuid>) -> 
         // (FIX-159, C-930) The checks a connection winner runs before any rule: read-only,
         // `block_untooled` and a missing scope. No rule explains them, so they get their own
         // entry (`pre_rule_entry`).
-        v @ (Via::AppUntooledBlocked | Via::ReadOnlyBlocked | Via::ToolScopeBlocked) => {
-            pre_rule_entry(v).map(|(name, reason)| (name, reason, true))
-        }
+        v @ (Via::AppUntooledBlocked
+        | Via::AmbiguousToolBlocked
+        | Via::ReadOnlyBlocked
+        | Via::ToolScopeBlocked) => pre_rule_entry(v).map(|(name, reason)| (name, reason, true)),
         Via::Rule | Via::Nothing => None,
     };
     if let Some((name, reason, matched)) = default {
@@ -217,6 +218,10 @@ impl Cand {
 fn pre_rule_entry(via: Via) -> Option<(&'static str, &'static str)> {
     match via {
         Via::AppUntooledBlocked => Some(("Request not in the app's catalogue", "block_untooled")),
+        Via::AmbiguousToolBlocked => Some((
+            "This address could be a git operation or another of the app's tools, so it is refused",
+            "ambiguous_tool",
+        )),
         Via::ReadOnlyBlocked => Some(("Read-only connection", "read_only_connection")),
         Via::ToolScopeBlocked => {
             Some(("Connection lacks a scope the action needs", "scope_missing"))

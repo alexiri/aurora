@@ -364,6 +364,21 @@ apps:
         .await;
     assert_eq!(v["verdict"], "block", "{v}");
     assert_eq!(v["app"]["tool_id"], Value::Null, "{v}");
+    assert_eq!(v["reason"], "rule", "{v}");
+    assert_eq!(v["guidance_code"], "blocked_by_policy", "{v}");
+    for scope in ["organization", "workspace"] {
+        let t = &v["trace"][scope];
+        assert_eq!(t["verdict"], "block", "{v}");
+        let considered = t["considered"].as_array().unwrap();
+        assert_eq!(considered.len(), 1, "no rule was consulted: {v}");
+        assert_eq!(considered[0]["reason"], "ambiguous_tool", "{v}");
+        assert_eq!(considered[0]["matched"], true, "{v}");
+        assert_eq!(
+            considered[0]["rule_name"],
+            "This address could be a git operation or another of the app's tools, so it is refused",
+            "{v}"
+        );
+    }
     for url in [
         "https://forge.test.example/o/r.git/git-upload-pack",
         "https://forge.test.example/anything",

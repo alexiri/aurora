@@ -1,4 +1,4 @@
-description: A request two tools could be (a git tool and another) is blocked before rules on the app's winning connection, whether or not the app blocks untooled requests
+description: A request two tools could be (a git tool and another) is blocked before rules with the app's connection winning, whether or not the app blocks untooled requests
 org: {ordered_rules: [{logical_id: 00000000-0000-0000-0000-0000000000a1, name: full, action: allow, targets: [{type: connection, id: 00000000-0000-0000-0000-0000000000c1}]}]}
 workspace: {ordered_rules: []}
 facts:
@@ -13,4 +13,4 @@ facts:
 expect:
   verdict: block
   reason: app_untooled_blocked
-  trace_via: {organization: app_untooled_blocked, workspace: app_untooled_blocked}
+  trace_via: {organization: ambiguous_tool_blocked, workspace: ambiguous_tool_blocked}
