@@ -186,21 +186,46 @@ impl W {
         .execute(self.h.pool())
         .await
         .unwrap();
+        let daneel = (self.daneel, self.org_a, self.ws_a);
+        self.call(daneel, conv, Some(turn), name, args).await
+    }
+
+    /// The agent `(id, organization, workspace)` calls `name` in `conv`.
+    async fn call(
+        &self,
+        (agent_id, org_id, workspace_id): (Uuid, Uuid, Uuid),
+        conv: Uuid,
+        turn: Option<Uuid>,
+        name: &str,
+        args: Value,
+    ) -> ToolResult {
         let ctx = ToolCallContext {
             agent: ToolContext {
                 pool: self.h.pool().clone(),
-                agent_id: self.daneel,
-                workspace_id: self.ws_a,
-                org_id: self.org_a,
+                agent_id,
+                workspace_id,
+                org_id,
             },
             conversation_id: conv,
-            turn_id: Some(turn),
+            turn_id: turn,
             call_id: "c1".into(),
             state: self.h.state.clone(),
         };
         registry()
             .call(&ctx, name, args, Duration::from_secs(20))
             .await
+    }
+
+    /// The text of the latest turn of `conv` that an agent speaks.
+    async fn turn_text(&self, conv: Uuid) -> String {
+        sqlx::query_scalar(
+            "SELECT text FROM turns WHERE conversation_id = $1 AND speaker_kind = 'agent'
+              ORDER BY created_at DESC, id DESC LIMIT 1",
+        )
+        .bind(conv)
+        .fetch_one(self.h.pool())
+        .await
+        .unwrap()
     }
 
     async fn message(&self, target: &str) -> ToolResult {
@@ -421,6 +446,108 @@ async fn an_id_resolves_as_before() {
     w.refused(&res, NO_SUCH, 1).await;
     let res = w.message(&far.to_string()).await;
     w.sent_to(&res, far).await;
+}
+
+/// Naming a frozen agent by its id reaches no further than naming it by handle.
+#[tokio::test]
+async fn a_frozen_agent_addressed_by_id_is_paused() {
+    let w = world().await;
+    let local = w.nightmanager(w.ws_a).await;
+    let far = w.nightmanager(w.ws_b).await;
+    w.freeze_agent(local).await;
+    let res = w.message(&local.to_string()).await;
+    w.refused(&res, PAUSED, 0).await;
+    w.link(far, "both").await;
+    w.freeze_agent(far).await;
+    let res = w.message(&far.to_string()).await;
+    w.refused(&res, PAUSED, 1).await;
+}
+
+/// Resolution counts every linked agent, also one whose link carries no task right now: beside a
+/// live local one the handle stays ambiguous.
+#[tokio::test]
+async fn a_blocked_or_paused_linked_agent_still_makes_the_handle_ambiguous() {
+    let w = world().await;
+    let local = w.nightmanager(w.ws_a).await;
+    let far = w.nightmanager(w.ws_b).await;
+    let link = w.link(far, "both").await;
+    let id = link["id"].as_str().unwrap();
+    w.set_link(id, "policy", json!({"agent_id": far, "policy": "blocked"}))
+        .await;
+    assert!(entry(&w.listed().await, far).is_none());
+    let res = w.message("@nightmanager").await;
+    w.refused(&res, AMBIGUOUS, 1).await;
+    w.set_link(id, "policy", json!({"agent_id": far, "policy": "allow"}))
+        .await;
+    w.cross_org(w.org_b, false).await;
+    assert!(entry(&w.listed().await, far).is_none());
+    assert!(entry(&w.listed().await, local).is_some());
+    let res = w.message("@nightmanager").await;
+    w.refused(&res, AMBIGUOUS, 1).await;
+}
+
+/// With only frozen local ones, the live linked agent is the one named, and a paused link refuses
+/// it for what it is.
+#[tokio::test]
+async fn a_paused_link_beside_a_frozen_local_agent_gives_the_organizations_refusal() {
+    let w = world().await;
+    let local = w.nightmanager(w.ws_a).await;
+    let far = w.nightmanager(w.ws_b).await;
+    w.link(far, "both").await;
+    w.freeze_agent(local).await;
+    w.cross_org(w.org_b, false).await;
+    let res = w.message("@nightmanager").await;
+    w.refused(
+        &res,
+        "Links between agents of different organizations are not available between these two \
+         agents right now.",
+        1,
+    )
+    .await;
+}
+
+/// The receiver of a one-way task has the requester in no list of its own: the task text gives it
+/// the id, which it needs when the handle names two agents. Its reply names it by id too.
+#[tokio::test]
+async fn a_task_gives_its_receiver_the_requesters_id() {
+    let w = world().await;
+    let far = w.nightmanager(w.ws_b).await;
+    // The receiver's organization has an agent by the requester's handle.
+    w.agent(w.ws_b, "Daneel", "daneel").await;
+    w.link(far, "to_peer").await;
+    let v = ok(&w.message(&far.to_string()).await);
+    let task: Uuid = v["peer_task_id"].as_str().unwrap().parse().unwrap();
+    let (conv, origin): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT task_conversation_id, origin_conversation_id FROM peer_tasks WHERE id = $1",
+    )
+    .bind(task)
+    .fetch_one(w.h.pool())
+    .await
+    .unwrap();
+    let text = w.turn_text(conv).await;
+    assert!(
+        text.contains(&format!("from agent Daneel (@daneel), id {}.", w.daneel)),
+        "{text}"
+    );
+    let reply = |target: String| {
+        w.call(
+            (far, w.org_b, w.ws_b),
+            conv,
+            None,
+            "message_agent",
+            json!({"agent": target, "text": "which ledger?"}),
+        )
+    };
+    assert_eq!(err(&reply("@daneel".into()).await), AMBIGUOUS);
+    let v = ok(&reply(w.daneel.to_string()).await);
+    assert_eq!(v["status"], "delivered", "{v}");
+    let text = w.turn_text(origin).await;
+    assert!(
+        text.contains(&format!(
+            "Message from agent NightManager (@nightmanager), id {far}, inside peer task {task}."
+        )),
+        "{text}"
+    );
 }
 
 /// A freeze of the workspace or of the organization counts like the agent's own flag.
