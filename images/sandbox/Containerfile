@@ -76,8 +76,10 @@ ENV PATH=/workspace/.local/bin:/workspace/.local/share/gem/bin:/workspace/.pixi/
 COPY images/sandbox/etc/profile.d/aurora.sh /etc/profile.d/aurora.sh
 COPY images/sandbox/etc/zshenv /etc/zshenv
 COPY images/sandbox/etc/zshrc /etc/zshrc
-# (FIX-337, D-559) The system git configuration only includes the default identity the supervisor
-# writes at boot (/run/aurora/gitconfig); the `base` stage checks git reads it.
+# (FIX-337, D-559; FIX-347) The system git configuration includes the default identity the
+# supervisor writes at boot (/run/aurora/gitconfig) and turns the Git LFS filters on; the `base`
+# stage checks git reads it. It holds no proxy, CA or credential setting: `git` and `git-lfs` take
+# the sandbox's proxy and gateway CA from the container environment.
 COPY --chmod=0644 images/sandbox/etc/gitconfig /etc/gitconfig
 # (FIX-138 item 1b, P5-HARN C-1015) `claude`, `codex`, `pi`, `goose` and `opencode` for the web terminal: wrappers on PATH that parse
 # /run/aurora/harness.env (written by the supervisor, no secret), keep their own state under
@@ -90,7 +92,7 @@ WORKDIR /workspace
 FROM os AS base
 RUN dnf -y install --setopt=install_weak_deps=False epel-release \
     && dnf -y install --setopt=install_weak_deps=False \
-         git curl jq ripgrep fd-find less openssh-clients python3 python3-pip \
+         git git-lfs curl jq ripgrep fd-find less openssh-clients python3 python3-pip \
          nodejs nodejs-full-i18n npm gcc gcc-c++ make unzip zip procps-ng chromium \
          ruby ruby-devel rubygems rubygem-bundler redhat-rpm-config \
          rubygem-bigdecimal rubygem-json rubygem-psych \
@@ -101,6 +103,9 @@ RUN dnf -y install --setopt=install_weak_deps=False epel-release \
     # (FIX-337) The agent reads /etc/gitconfig, which includes the identity written at boot.
     && test "$(stat -c '%a %U' /etc/gitconfig)" = "644 root" \
     && test "$(git config --system --get include.path)" = /run/aurora/gitconfig \
+    # Git LFS is installed and its filters are on for every clone (`11 §Sandbox image`).
+    && git lfs version \
+    && test "$(git config --system --get filter.lfs.process)" = "git-lfs filter-process" \
     # (FIX-103) Chromium is required, not best-effort: the `sandbox` target declares the `browser`
     # capability below, and the runner schedules browser boots from that label. A build where the
     # package is unavailable fails here instead of shipping an image that advertises a browser it lacks.
