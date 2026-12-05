@@ -31,24 +31,24 @@ pub struct ToolRoute {
     /// caller. Any other answer is withheld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer_shape: Option<AnswerShape>,
-    /// With `answer_shape`: entries of the answer whose next request needs a header the shape
-    /// drops are answered as errors instead.
+    /// With `answer_shape`: entries of the answer that name a next request elsewhere than on
+    /// the server asked are answered as errors instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_header: Option<NeedsHeader>,
+    pub own_server_actions: Option<OwnServerActions>,
 }
 
-/// Entries of the list `list` of an answer hold named requests to make next, under `actions`:
-/// `{href, header}`. One whose `header` carries `header` (a credential the caller is not given)
-/// and whose `href` is not on the server the request went to, where the gateway adds the
-/// connection's own, cannot be made. Its entry keeps what the shape keeps, loses `actions` and
-/// gets `error: {code: 403, message}`, so that a client gives up at once instead of trying,
-/// and asking, again.
+/// Entries of the list `list` of an answer hold named requests to make next, under `actions`,
+/// each at an `href`. Only a request to the server asked, where the gateway adds the
+/// connection's credential, at an address without a query can be made: elsewhere the caller
+/// would need a credential of the answer, whether it is a header or a signed address. An entry
+/// with any other action keeps what the shape keeps, loses `actions` and gets
+/// `error: {code: 403, message}`, so that it is passed on without that address and a client
+/// gives up at once instead of trying, and asking, again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NeedsHeader {
+pub struct OwnServerActions {
     pub list: String,
     pub actions: String,
-    pub header: String,
     /// What the caller is told; agent- and person-facing words.
     pub message: String,
 }
@@ -73,8 +73,9 @@ impl Origin {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let (host, port) = match authority.rsplit_once(':') {
             Some((host, port)) if !port.contains(']') => match port.parse() {
-                Ok(port) => (host, port),
-                Err(_) => return false,
+                // Digits only: `parse` also takes a sign.
+                Ok(number) if port.bytes().all(|b| b.is_ascii_digit()) => (host, number),
+                _ => return false,
             },
             _ => (authority, if https { 443 } else { 80 }),
         };
@@ -82,22 +83,16 @@ impl Origin {
     }
 }
 
-impl NeedsHeader {
-    /// The action of `entry` cannot be made: see [`NeedsHeader`].
+impl OwnServerActions {
+    /// An action of `entry` cannot be made: see [`OwnServerActions`].
     fn unusable(&self, entry: &Value, origin: &Origin) -> bool {
         let Some(actions) = entry.get(&self.actions).and_then(Value::as_object) else {
             return false;
         };
         actions.values().any(|a| {
-            let carries = a.get("header").and_then(Value::as_object).is_some_and(|h| {
-                h.iter()
-                    .any(|(k, v)| k.eq_ignore_ascii_case(&self.header) && !v.is_null())
-            });
-            carries
-                && !a
-                    .get("href")
-                    .and_then(Value::as_str)
-                    .is_some_and(|href| origin.holds(href))
+            !a.get("href")
+                .and_then(Value::as_str)
+                .is_some_and(|href| !href.contains('?') && origin.holds(href))
         })
     }
 
@@ -131,7 +126,7 @@ impl NeedsHeader {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reduction {
     pub shape: AnswerShape,
-    pub needs_header: Option<NeedsHeader>,
+    pub own_server_actions: Option<OwnServerActions>,
     pub origin: Origin,
 }
 
@@ -140,8 +135,8 @@ impl Reduction {
     #[must_use]
     pub fn apply(&self, body: &[u8]) -> Option<Vec<u8>> {
         let reduced = self.shape.reduce(body)?;
-        match &self.needs_header {
-            Some(n) => n.apply(body, &reduced, &self.origin),
+        match &self.own_server_actions {
+            Some(own) => own.apply(body, &reduced, &self.origin),
             None => Some(reduced),
         }
     }
@@ -462,11 +457,10 @@ mod tests {
         assert!(!o.holds("https://[::1]:444/a"));
     }
 
-    fn rule() -> NeedsHeader {
-        NeedsHeader {
+    fn rule() -> OwnServerActions {
+        OwnServerActions {
             list: "objects".into(),
             actions: "actions".into(),
-            header: "Authorization".into(),
             message: "no".into(),
         }
     }

@@ -2177,7 +2177,7 @@ impl PolicyHandler {
                 Some(AnswerFilter::Shape(Box::new(
                     aurora_registry::manifest::Reduction {
                         shape: r.answer_shape.clone()?,
-                        needs_header: r.needs_header.clone(),
+                        own_server_actions: r.own_server_actions.clone(),
                         origin: aurora_registry::manifest::Origin {
                             https: scheme == crate::pipeline::Scheme::Https,
                             host: host.clone(),

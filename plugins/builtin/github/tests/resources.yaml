@@ -355,7 +355,7 @@
   expect:
     app: github
     tool: add_issue_labels
-    summary: { title: "add labels to an issue or pull request", fields: { Owner: example, Repository: demo, Issue: "7", "Labels added": "bug, urgent" } }
+    summary: { title: "add labels to an issue or pull request", fields: { Owner: example, Repository: demo, Issue: "7", "Labels added": '"bug", "urgent"' } }
 - name: "negative add_issue_labels: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/issues/7/labels" }
@@ -377,7 +377,7 @@
   expect:
     app: github
     tool: request_reviewers
-    summary: { title: "request reviews of a pull request", fields: { Owner: example, Repository: demo, "Pull request": "12", Reviewers: "octo, mona", Teams: core } }
+    summary: { title: "request reviews of a pull request", fields: { Owner: example, Repository: demo, "Pull request": "12", Reviewers: '"octo", "mona"', Teams: '"core"' } }
 - name: "negative request_reviewers: PUT selects no tool"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: PUT, url: "https://api.github.com/repos/example/demo/pulls/12/requested_reviewers" }

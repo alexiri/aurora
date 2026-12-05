@@ -490,13 +490,13 @@ apps:
                           expires_in: number
                           header: { Content-Type: string, Transfer-Encoding: string }
                         verify: { href: url, expires_at: string, expires_in: number }
-                # An upload or its confirmation that needs the `Authorization` the answer is
-                # passed on without, on another server, cannot be made: its object is
-                # answered as an error, so that `git-lfs` gives up instead of asking again.
-                needs_header: &lfs_needs_credential
+                # An upload or its confirmation on another server, or at an address with a
+                # query, would need a credential from this answer, a header or a signed
+                # address, which is not passed on: its object is answered as an error, so
+                # that `git-lfs` gives up instead of asking again.
+                own_server_actions: &lfs_own_server
                   list: objects
                   actions: actions
-                  header: Authorization
                   message: "This new object cannot be uploaded through this connection: its upload needs a credential from this answer, which is not passed on. Do not retry; tell the person."
               - tail: "*.git/info/lfs/objects/verify"
                 methods: [POST]
@@ -689,7 +689,7 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels", whole: true }
           - { label: Issue, source: path, segment: 5 }
-          - { label: Labels added, source: body, steps: [ { json: "/labels/*" } ], whole: true }
+          - { label: Labels added, source: body, steps: [ { names: /labels } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/issues/{path.5}"
       remove_issue_label:
         title: remove a label from an issue or pull request
@@ -705,8 +705,8 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/requested_reviewers", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/requested_reviewers", whole: true }
           - { label: Pull request, source: path, segment: 5 }
-          - { label: Reviewers, source: body, steps: [ { json: "/reviewers/*" } ], whole: true }
-          - { label: Teams, source: body, steps: [ { json: "/team_reviewers/*" } ], whole: true }
+          - { label: Reviewers, source: body, steps: [ { names: /reviewers } ], whole: true }
+          - { label: Teams, source: body, steps: [ { names: /team_reviewers } ], whole: true }
         link: "https://github.com/{path.2}/{path.3}/pull/{path.5}"
       rerun_workflow_run:
         title: run all jobs of an Actions run again
@@ -1170,7 +1170,7 @@ apps:
                 refuse_query: true
                 body_check: *lfs_upload_batch
                 answer_shape: *lfs_upload_answer
-                needs_header: *lfs_needs_credential
+                own_server_actions: *lfs_own_server
               - { tail: "storage/lfs/*/objects/*", methods: [PUT], refuse_query: true }
               - tail: "*.git/info/lfs/objects/verify"
                 methods: [POST]
@@ -1345,7 +1345,7 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/issues/*/labels", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/issues/*/labels", whole: true }
           - { label: Issue, source: path, segment: 7 }
-          - { label: Labels added, source: body, steps: [ { json: "/labels/*" } ], whole: true }
+          - { label: Labels added, source: body, steps: [ { names: /labels } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/issues/{path.7}"
       remove_issue_label:
         title: remove a label from an issue or pull request
@@ -1361,8 +1361,8 @@ apps:
           - { label: Owner, source: tail_segment, tail: "repos/{}/*/pulls/*/requested_reviewers", whole: true }
           - { label: Repository, source: tail_segment, tail: "repos/*/{}/pulls/*/requested_reviewers", whole: true }
           - { label: Pull request, source: path, segment: 7 }
-          - { label: Reviewers, source: body, steps: [ { json: "/reviewers/*" } ], whole: true }
-          - { label: Teams, source: body, steps: [ { json: "/team_reviewers/*" } ], whole: true }
+          - { label: Reviewers, source: body, steps: [ { names: /reviewers } ], whole: true }
+          - { label: Teams, source: body, steps: [ { names: /team_reviewers } ], whole: true }
         link: "https://{request.host}/{path.4}/{path.5}/pull/{path.7}"
       rerun_workflow_run:
         title: run all jobs of an Actions run again

@@ -111,16 +111,17 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
                 "an answer shape is an object of at most 32 named members, nested at most 8 deep",
             );
         }
-        if r.needs_header.as_ref().is_some_and(|n| {
+        if r.own_server_actions.as_ref().is_some_and(|n| {
             r.answer_shape.is_none()
-                || ![&n.list, &n.actions, &n.header].iter().all(|s| plain(s))
+                || !plain(&n.list)
+                || !plain(&n.actions)
                 || n.message.trim().is_empty()
                 || n.message.chars().count() > WORDS_MAX * 2
         }) {
             v(
-                "tool_needs_header",
-                format!("{rp}/needs_header"),
-                "`needs_header` goes with an `answer_shape`, names a list, its actions and a header, and says what a caller is told (at most 400 characters)",
+                "tool_own_server_actions",
+                format!("{rp}/own_server_actions"),
+                "`own_server_actions` goes with an `answer_shape`, names a list and its actions, and says what a caller is told (at most 400 characters)",
             );
         }
     }

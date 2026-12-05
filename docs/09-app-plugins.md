@@ -313,8 +313,10 @@ failed. A `kinds` rule checks a top-level key's JSON type when the body carries 
 a key the body does not carry is allowed, and a value of another kind, such as an object where
 a duration belongs, is refused. (FIX-338) A fifth kind, `integers`, is a list whose every entry is an
 integer, and a sixth, `strings` (FIX-348), a list whose every entry is a string. `refuse_body: true`
-(FIX-348) refuses a request with any body at all: a write whose card says nothing of one. A card field
-may read named inputs with the body decoder `inputs: <pointer>` (one `"name" = value` line each, in the
+(FIX-348) refuses a request with any body at all: a write whose card says nothing of one (an upgrade
+to it from a check without `empty_ok` is reported, since it takes the empty body that check refused). A
+card field may read a list of names with the body decoder `names: <pointer>` (each quoted, so a name
+holding a comma stays one name), named inputs with the body decoder `inputs: <pointer>` (one `"name" = value` line each, in the
 order sent; strings, numbers and booleans only, at most `CARD_INPUTS_MAX`), and a `tail_segment` field
 may say `name_or_number: true`: the segment is shown only when it is plain digits or starts with a
 letter, `_` or `.`, since the server reads anything else by its leading digits (GitHub's workflow
@@ -471,13 +473,14 @@ an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
   Built-in users: `gitlab` (1.15.0: the Git LFS batch answer, whose `Authorization` header never
   reaches a caller), and `github`/`github-ghes` (2.9.0: a download answer keeps no header and no
   upload action; an upload answer keeps no header that holds a credential).
-- **`needs_header: {list, actions, header, message}`** (FIX-348, with `answer_shape`): the entries of the
-  answer's list `list` hold named requests under `actions` (`{href, header}`). An entry with one whose
-  `header` carries `header` (a name in any case) and whose `href` is not on the server the request went
-  to (scheme, host and port; there the gateway adds the connection's own) keeps what the shape keeps,
-  loses `actions` and gets `error: {code: 403, message}`. It only takes more out of an answer, so losing
-  it in an upgrade is no widening. Built-in: the GitHub upload batch, where `git-lfs` gives up on an
-  object answered so, instead of retrying with a new batch (and a new approval) each time.
+- **`own_server_actions: {list, actions, message}`** (FIX-348, with `answer_shape`): the entries of the
+  answer's list `list` hold named requests under `actions`, each at an `href`. Only an action on the
+  server the request went to (scheme, host and port; there the gateway adds the connection's credential)
+  at an address without a query can be made; elsewhere the caller would need a credential of the answer,
+  a header or a signed address. An entry with any other action keeps what the shape keeps, loses
+  `actions` and gets `error: {code: 403, message}`. Dropping it in an upgrade, or reading another list
+  or member, is reported as a filter that keeps more. Built-in: the GitHub upload batch, where `git-lfs`
+  gives up on an object answered so, instead of retrying with a new batch (and a new approval) each time.
 - **A `-` segment before the tail** never matches (`<project>/-/…` starts a server's own routes), for a
   route's `tail`, a card field's `at` and a `tail_segment`.
 - **`body_check.media_type`** (with `json_only`): the `application/…+json` type the body is sent as

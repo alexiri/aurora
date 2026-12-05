@@ -190,6 +190,31 @@ fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
     assert!(widens(&shipped, &shipped).is_empty());
 }
 
+/// An LFS upload answer without the rule that keeps addresses of other servers from the caller
+/// would pass them on: reported, as a filter that keeps more.
+#[test]
+fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
+    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let mut passes_on = shipped.clone();
+    let mut dropped = 0;
+    for a in &mut passes_on.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for r in write.items.iter_mut().flat_map(|t| &mut t.routes) {
+            dropped += usize::from(r.own_server_actions.take().is_some());
+        }
+    }
+    assert_eq!(dropped, 2);
+    let reported: Vec<(String, String)> = widens(&shipped, &passes_on)
+        .into_iter()
+        .map(|w| match w {
+            aurora_registry::diff::Widening::Projection { app, tool } => (app, tool),
+            other => panic!("widens more than the answer filter: {other:?}"),
+        })
+        .collect();
+    let push = |a: &str| (a.to_owned(), "git_lfs_push".to_owned());
+    assert_eq!(reported, [push("github"), push("github-ghes")]);
+}
+
 /// (FIX-342) 2.8.0 added warnings to the file card; an install on 2.7.0 gets them with the
 /// shipped version, and going back would drop them, which is reported.
 #[test]

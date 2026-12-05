@@ -1172,9 +1172,12 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
             Some(base) => (base, true, false),
             None => (p.as_str(), false, false),
         },
-        [Decoder::Variables(p) | Decoder::CommitActions(p) | Decoder::LfsObjects(p)] => {
-            (p.as_str(), true, true)
-        }
+        [
+            Decoder::Variables(p)
+            | Decoder::CommitActions(p)
+            | Decoder::LfsObjects(p)
+            | Decoder::Names(p),
+        ] => (p.as_str(), true, true),
         [Decoder::ContentSize(c)] => (c.content.as_str(), false, true),
         [Decoder::Inputs(p)] => (p.as_str(), false, true),
         _ => return Member::AsRead,
@@ -1330,6 +1333,16 @@ fn commit_lines(list: &serde_json::Value) -> Option<String> {
     }
     let lines: Vec<String> = list.iter().map(commit_line).collect::<Option<_>>()?;
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A list of names, each quoted; `None` unless it holds only strings and at least one.
+fn quoted_names(list: &serde_json::Value) -> Option<String> {
+    let names: Vec<String> = list
+        .as_array()?
+        .iter()
+        .map(|n| n.as_str().map(quote))
+        .collect::<Option<_>>()?;
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// The lines of a workflow's named inputs, in the order sent; `None` unless the object holds
@@ -1569,6 +1582,7 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::CommitActions(_)
             | Decoder::ContentSize(_)
             | Decoder::LfsObjects(_)
+            | Decoder::Names(_)
             | Decoder::Inputs(_)
     )
 }
@@ -1611,6 +1625,7 @@ fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
             | Decoder::Variables(p)
             | Decoder::CommitActions(p)
             | Decoder::LfsObjects(p)
+            | Decoder::Names(p)
             | Decoder::Inputs(p),
         ) => (vec![p], false),
         Some(Decoder::ContentSize(c)) => (vec![&c.content, &c.encoding], false),
@@ -1767,6 +1782,7 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
             | Decoder::Variables(p)
             | Decoder::CommitActions(p)
             | Decoder::LfsObjects(p)
+            | Decoder::Names(p)
             | Decoder::Inputs(p),
         ) => first(p).into_iter().collect(),
         Some(Decoder::ContentSize(c)) => [&c.content, &c.encoding]
@@ -2005,6 +2021,9 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
         }
         Decoder::Inputs(ptr) => {
             input_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::Names(ptr) => {
+            quoted_names(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
         }
         Decoder::CommitActions(ptr) => {
             commit_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)

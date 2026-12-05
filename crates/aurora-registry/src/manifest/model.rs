@@ -1347,6 +1347,9 @@ pub enum Decoder {
     /// their total size. An entry without a text `oid` and a whole `size` of 0 or more gives
     /// nothing.
     LfsObjects(String),
+    /// The list of names at this pointer, each quoted, so that a name holding a comma or a
+    /// quote stays one name. An entry that is no string gives nothing.
+    Names(String),
     /// The object of named inputs at this pointer (what a workflow is started with), one
     /// `"name" = value` line each, quoted so that no value passes for another line, every value
     /// whole. A value that is no string, number or boolean, and more than `CARD_INPUTS_MAX`

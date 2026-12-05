@@ -322,9 +322,10 @@ impl BodyCheck {
         // A rule that also requires the key: kept only as a rule.
         let never = |_: &String| false;
 
-        // No body at all is stricter than whatever else a check says.
+        // No body at all is stricter than whatever else a check says, but for the empty body
+        // it takes: a check without `empty_ok` refused that one.
         if self.refuse_body {
-            return false;
+            return !(was.refuse_body || was.empty_ok);
         }
         was.refuse_body
             || (self.empty_ok && !was.empty_ok)

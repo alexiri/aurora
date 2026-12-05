@@ -243,11 +243,17 @@ fn routes_loosened(app: &str, id: &str, old: &ToolItem, new: &ToolItem, out: &mu
                     }
                 }
             }
-            if let Some(kept) = &was.answer_shape
-                && !now
-                    .and_then(|r| r.answer_shape.as_ref())
+            let shape_grew = was.answer_shape.as_ref().is_some_and(|kept| {
+                !now.and_then(|r| r.answer_shape.as_ref())
                     .is_some_and(|n| keeps_no_more_shape(kept, n))
-            {
+            });
+            // The addresses of other servers it kept from the caller: the same list and
+            // actions are still read (the message is words).
+            let addresses_pass = was.own_server_actions.as_ref().is_some_and(|kept| {
+                !now.and_then(|r| r.own_server_actions.as_ref())
+                    .is_some_and(|n| (&n.list, &n.actions) == (&kept.list, &kept.actions))
+            });
+            if shape_grew || addresses_pass {
                 found.push(Widening::Projection {
                     app: app(),
                     tool: tool(),
@@ -427,9 +433,8 @@ const _: fn(&ToolRoute, &WhenBody, &AnswerShape) = |route, when, shape| {
         refuse_query: _,
         body_check: _,
         answer_shape: _,
-        // Only takes more out of an answer already reduced to the shape: losing it hands a
-        // caller nothing the shape withholds.
-        needs_header: _,
+        // `routes_loosened`.
+        own_server_actions: _,
     } = route;
     let WhenBody {
         member: _,

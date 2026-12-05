@@ -94,7 +94,7 @@ pub enum AnswerFilter {
     /// A tool's `project`: the `$`-paths every item of its JSON answer keeps.
     Project(Vec<String>),
     /// A route's `answer_shape`: the only parts, at every depth, of the JSON answer (and what
-    /// of it is answered as an error, `needs_header`).
+    /// of it is answered as an error, `own_server_actions`).
     Shape(Box<aurora_registry::manifest::Reduction>),
 }
 
