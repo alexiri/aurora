@@ -266,6 +266,7 @@ pub fn pick(mut sel: Vec<Cand>, named: Option<&str>) -> Pick {
 // with the policy simulator and the effective view.
 pub use aurora_registry::identify::{
     AppMatch, identify_tool, identify_tool_in, needs_body, tool_tags as registry_tool_tags,
+    unmatched_tags,
 };
 
 pub fn identify_app<'a>(l: &'a Loaded, host: &str, port: u16, path: &str) -> Option<AppMatch<'a>> {

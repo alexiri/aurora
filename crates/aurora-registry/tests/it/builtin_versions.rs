@@ -59,7 +59,33 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.6.0");
+    check("github", "2.0.0", "2.7.0");
+}
+
+/// (FIX-341) The Enterprise git tools never match under `/api/`: matching less widens nothing,
+/// so an install on 2.6.0 takes 2.7.0 by itself.
+#[test]
+fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_widening() {
+    check("github", "2.6.0", "2.7.0");
+    let new = read("../../plugins/builtin/github/plugin.yaml");
+    let app = new
+        .apps
+        .iter()
+        .find(|a| a.about.id == "github-ghes")
+        .unwrap();
+    let git: Vec<_> = app
+        .tools
+        .iter()
+        .flat_map(|t| [&t.read, &t.write])
+        .flatten()
+        .flat_map(|g| &g.items)
+        .filter(|t| t.git.is_some())
+        .collect();
+    assert_eq!(git.len(), 2);
+    assert!(
+        git.iter()
+            .all(|t| t.except_path.as_deref() == Some("/api/**"))
+    );
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
@@ -68,7 +94,7 @@ fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
 /// members.
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
-    check("github", "2.1.0", "2.6.0");
+    check("github", "2.1.0", "2.7.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [
@@ -142,14 +168,25 @@ fn microsoft_365_1_8_0_is_tools_only_and_replaces_1_7_0_without_widening() {
 fn gitlab_1_11_0_types_operations_and_replaces_1_10_0_without_widening() {
     // Later versions supersede 1.11.0; an install still on 1.10.0 takes the shipped version the
     // same way.
-    check("gitlab", "1.10.0", "1.13.0");
+    check("gitlab", "1.10.0", "1.14.0");
 }
 
 /// (FIX-338) The write cards show everything the writes send, and what they cannot show is
 /// refused: tighter checks and fuller cards widen nothing.
 #[test]
 fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
-    check("gitlab", "1.11.0", "1.13.0");
+    check("gitlab", "1.11.0", "1.14.0");
+}
+
+/// (FIX-341) Fuller commit cards, tighter bodies, more refused inputs and blocking what no tool
+/// names widen nothing, so an install on 1.13.0 takes 1.14.0 by itself.
+#[test]
+fn gitlab_1_14_0_blocks_untooled_requests_and_replaces_1_13_0_without_widening() {
+    check("gitlab", "1.13.0", "1.14.0");
+    let new = read("../../plugins/builtin/gitlab/plugin.yaml");
+    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    // `full` stays a grant: it means every tool.
+    assert!(new.apps.iter().all(|a| !a.grants.custom_only));
 }
 
 /// (FIX-339) Refusing the `sudo` scope, header and parameter widens nothing, so an install on
@@ -157,16 +194,22 @@ fn gitlab_1_12_0_shows_whole_writes_and_replaces_1_11_0_without_widening() {
 /// administrator, each named.
 #[test]
 fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
-    check("gitlab", "1.12.0", "1.13.0");
+    check("gitlab", "1.12.0", "1.14.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
     assert_eq!(
         refuse.request_headers,
-        ["Sudo", "PRIVATE-TOKEN", "Job-Token"]
+        ["Sudo", "PRIVATE-TOKEN", "Job-Token", "Deploy-Token"]
     );
     assert_eq!(
         refuse.request_params,
-        ["sudo", "private_token", "access_token", "job_token"]
+        [
+            "sudo",
+            "private_token",
+            "access_token",
+            "job_token",
+            "feed_token"
+        ]
     );
     let scopes = refuse.token_scopes.as_ref().expect("token scopes");
     assert_eq!(scopes.scopes, ["sudo"]);
@@ -181,10 +224,12 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     assert_eq!(
         dropped,
         [
+            "the `Deploy-Token` request header",
             "the `Job-Token` request header",
             "the `PRIVATE-TOKEN` request header",
             "the `Sudo` request header",
             "the `access_token` request parameter",
+            "the `feed_token` request parameter",
             "the `job_token` request parameter",
             "the `private_token` request parameter",
             "the `sudo` request parameter",

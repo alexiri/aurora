@@ -16,9 +16,9 @@ to GitLab; agents never see the token.
   - `api` additionally lets them create and change things. `write_repository` lets them push code.
   - **Don't tick `sudo`.** It lets a token act as any other user, and Aurora refuses such a token,
     when you connect it and later. Aurora also refuses any request to GitLab that carries a `Sudo`
-    header or a `sudo` parameter, or a token of its own (a `PRIVATE-TOKEN` or `Job-Token` header, a
-    `private_token`, `access_token` or `job_token` parameter): requests use the connected account
-    only.
+    header or a `sudo` parameter, or a token of its own (a `PRIVATE-TOKEN`, `Job-Token` or
+    `Deploy-Token` header, a `private_token`, `access_token`, `job_token` or `feed_token`
+    parameter): requests use the connected account only.
   - To check for these, Aurora reads form and JSON request bodies in full: a body over 10 MiB,
     including a multipart upload, is refused.
 - **Sign in with GitLab** (OAuth). An administrator registers a GitLab application once (see
@@ -48,10 +48,17 @@ Changing things is a separate permission and is held for approval: creating or u
 merge requests, commenting, starting a discussion on a merge request (on a line, several lines or a
 file), replying in an issue or merge request discussion, commenting on a commit, merging, running,
 retrying or cancelling pipelines, creating or deleting branches, committing and changing files, and
-`git push`. The approval shows the project, the item and, for JSON requests, the title or message; for a
-line comment it shows the file and the line or lines, and whatever else of the comment is sent in the
-address or in a form. Resolving discussions, editing or deleting comments and approving merge requests
-are not available.
+`git push`. These writes send one JSON body, and the approval shows what is in it; for a line comment it
+shows the file and the line or lines. For a commit or a file write it lists each file, what happens to it
+and the size of its new content (not the content), the branch and where it starts, whether it overwrites
+the branch's history, the author and the whole commit message; a commit of more than 100 files is refused
+when it has to be approved. A commit cannot start from another project. Resolving discussions, editing or
+deleting comments and approving merge requests are not available.
+
+**Only the operations listed here are sent, even with full access.** Any other request to GitLab is
+refused: GraphQL, Git LFS, the pipeline trigger and personal or impersonation token routes, project and
+group settings, variables, packages, job artifacts, archives, web pages, `HEAD` requests and paths ending
+in `.json` among them.
 
 ## Self-managed GitLab
 

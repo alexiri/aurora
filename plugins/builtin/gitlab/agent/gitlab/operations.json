@@ -674,7 +674,7 @@
       "id": "create_commit",
       "method": "POST",
       "path": "/api/v4/projects/{project}/repository/commits",
-      "summary": "Commit changes to files (a write): --body @file with JSON branch, commit_message, actions",
+      "summary": "Commit changes to files (a write): --body @file with JSON branch, commit_message, actions; see the gitlab-api-conventions skill",
       "tags": ["repository"],
       "params": [
         { "name": "project", "in": "path", "required": true, "type": "string", "description": "Numeric id (a full path with %2F is refused by the gateway)" }

@@ -395,7 +395,9 @@ fn reason_for(
             label: format!("Limited by {org_name}"),
             link: None,
         }),
-        Via::AppUntooledBlocked | Via::ToolScopeBlocked => Some(package()),
+        Via::AppUntooledBlocked | Via::AmbiguousToolBlocked | Via::ToolScopeBlocked => {
+            Some(package())
+        }
         Via::Rule => {
             let m = matched?;
             if derived.contains(&m.logical_id) {

@@ -27,6 +27,7 @@ fn approval() -> Approval {
 fn card(a: &Approval, path: &str, results: &LookupResults) -> Vec<(String, String)> {
     let hdr = |_: &str| None;
     let inp = Input {
+        method: "POST",
         host: "rooms.example.org",
         base_path: None,
         path,
@@ -217,6 +218,7 @@ fn plan(
 ) -> Vec<Result<String, NotVerified>> {
     let hdr = |_: &str| None;
     let inp = Input {
+        method: "POST",
         host: "rooms.example.org",
         base_path: None,
         path,

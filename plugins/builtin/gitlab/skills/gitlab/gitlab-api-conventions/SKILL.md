@@ -27,6 +27,8 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 
 - Send write bodies as JSON with `-H 'content-type: application/json'`, so the approval can show
   what a change does.
+- Commits, file writes, new branches and new discussions take a JSON body and nothing else: no form
+  and nothing in the address, a deletion of a file included. See "Commit and write files" below.
 - `401` means the connection has no valid credential; `403` that the token's scope or the person's role
   does not allow it; `404` that the project does not exist **or is not visible**; `409` and `422` come
   with a `message` that names the field.
@@ -45,7 +47,40 @@ pages with `page=<n>`; the response headers `x-next-page` (empty on the last pag
 | Pipelines and jobs | see the `gitlab-pipeline-failed` skill |
 
 `iid` is the number shown in the web UI (per project); `id` is the global id. `tools.md` lists the operations
-the catalogue covers and what you are allowed to do with each; a request that matches none is refused.
+the catalogue covers and what you are allowed to do with each; a request that matches none is refused, with any
+access: GraphQL, Git LFS, a path ending in `.json` and every other route.
+
+## Commit and write files
+
+For anything larger than a few small files, use git: clone over HTTPS, commit and push. Over the API, a commit
+takes `branch`, `commit_message` and `actions`, and optionally `start_branch`, `start_sha`, `force` (overwrites
+the branch's history), `author_name` and `author_email`. Each action takes `action` (`create`, `update`, `move`,
+`delete` or `chmod`) and `file_path`, and optionally `previous_path`, `content`, `encoding` (`text` or
+`base64`), `last_commit_id` and `execute_filemode`. Anything else is refused, `start_project` included.
+
+```sh
+cat > commit.json <<'EOF'
+{ "branch": "fix-typo", "start_branch": "main", "commit_message": "Fix a typo",
+  "actions": [ { "action": "update", "file_path": "docs/setup.md", "content": "…the whole new file…\n" } ] }
+EOF
+aurora-agent call gitlab create_commit project=$P --body @commit.json
+```
+
+One file at the repository root can also be written with
+`/api/v4/projects/$P/repository/files/<name>` (`POST` creates, `PUT` changes, `DELETE` deletes), with the JSON
+body `branch`, `commit_message` and, as needed, `content`, `encoding`, `start_branch`, `last_commit_id`,
+`author_name`, `author_email` and `execute_filemode`:
+
+```sh
+curl -s -X DELETE "https://$H/api/v4/projects/$P/repository/files/old.txt" \
+  -H 'content-type: application/json' -d '{"branch":"fix-typo","commit_message":"Remove old.txt"}'
+```
+
+An approval lists each file with the size of its new content, not the content, and the whole commit message. A
+commit of more than 100 files, or a message too long to show, is refused when it has to be approved. A request
+body over 256 KiB is refused: push with git instead.
+
+A branch is made with `aurora-agent call gitlab create_branch project=$P branch=<new> ref=<branch or sha>`.
 
 ## Read a file
 

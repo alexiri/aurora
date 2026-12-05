@@ -356,8 +356,8 @@ endpoint would answer `decrypt=true` with the contact points' settings and secre
 sent to it, for a service where one request header, parameter or kind of token turns an account
 into somebody else. Absent = nothing is refused (and no change to the package's snapshot hash).
 Built-in user: `gitlab` (1.13.0: the headers `Sudo`, `PRIVATE-TOKEN` and `Job-Token`, the
-parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; `26
-§Acting as another user`).
+parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; 1.14.0
+adds the header `Deploy-Token` and the parameter `feed_token`; `26 §Acting as another user`).
 
 ```yaml
     refuse:
@@ -833,7 +833,17 @@ text) and `mime_attachments` (the number of attachments of a message). (FIX-338)
 list of `{key, value, variable_type?}`, a pipeline's variables): one line each, `"key" = "value"` with
 quotes, backslashes and line breaks escaped so no value passes for another line, ` (file)` for a file
 variable; no value is ever cut (its end is where something could hide): a list that does not fit the card's
-room refuses the request, as a commit message does; any other member, kind or type gives nothing. (FIX-324, C-1241) `suggestion`
+room refuses the request, as a commit message does; any other member, kind or type gives nothing. (FIX-341)
+`commit_actions` (pointer to a list of `{action, file_path, previous_path?, content?, encoding?,
+last_commit_id?, execute_filemode?}`, a commit's file changes): one line each, the action (`create`, `update`,
+`move`, `delete`, `chmod`), the quoted path (`from` the previous one), the size of the new content in lines and
+bytes (decoded, with `sent as base64`), or without content `empty file (no content sent)` for a create or an
+update and `content unchanged` for a move, the executable bit and the expected last commit;
+**the content itself is never on the card**; a list over `CARD_COMMIT_ACTIONS_MAX` is too long, and any other
+member, action, encoding or type, or base64 that does not decode, gives nothing. (FIX-341) `content_size`
+(`{ content: <pointer>, encoding: <pointer> }`): the same size words for one file's content, under the same
+rules. (FIX-341) A field may also take `source: method` with `say: { <METHOD>: <words> }`: the request's
+method in those words (the method itself when none is listed). (FIX-324, C-1241) `suggestion`
 (`{ text: <pointer>, line?: <pointer> }`, a first step that reads the JSON body like `json`: for each
 fenced `suggestion` block of the comment at `text`, "Suggests replacing lines 13-15 with: …", counting the
 block's `-N+M` from the number at `line` (without `line`, "the commented line and N above it"); an empty
@@ -1007,13 +1017,15 @@ approvals:
   such a card), with two readings, or one no `whole` value's decoder reads; with `lookup_required`, also a body
   any value cannot be read from. (FIX-338) A one-line value that the card's text cleaning would change (a run
   of spaces, a character nobody sees) is a block too; and a JSON member read by a `whole` field's single
-  `json` or `variables` step that is there is never left off: an empty string reads `"" (empty)`, an empty
-  list `(empty list)`, and a list with an entry that is no scalar, or a member of the wrong kind, refuses the
-  request. `null` counts as absent. A gateway that does not know `whole` ignores it.
+  `json`, `variables`, `commit_actions` or `content_size` step that is there is never left off: an empty string
+  reads `"" (empty)` (a content, its size of nothing), an empty list `(empty list)`, and a list with an entry
+  that cannot be shown, or a member of the wrong kind, refuses the request. `null` counts as absent. A gateway that does not know `whole` ignores it.
   GitLab (1.10.0) sets it on the commit message of `apply_suggestion`, `apply_suggestions`, `create_commit` and
   `write_repository_file` (each way it can be sent) and on the merge and squash commit messages of
   `merge_merge_request`; (1.12.0) on every member of the issue, merge request, comment, reply, commit comment
-  and pipeline writes and on the comment of `create_merge_request_discussion`, wherever it is sent;
+  and pipeline writes and on the comment of `create_merge_request_discussion`, wherever it is sent; (1.14.0,
+  FIX-341, when those refuse the query and forms too) on every member of the commit, file-write and branch
+  writes;
   GitHub (2.6.0) on the message of `write_contents` and the commit title and message of `merge_pull`.
 - **Linter and diff.** A lookup whose declaration differs in any of these, or that uses a hint whose
   pattern changed, is a widening (`Widening::Lookup`); a hint's description is not. An older gateway
@@ -1090,7 +1102,8 @@ must change. For apps whose credential is far broader than their catalogue (Indi
   no hand-written rule can allow it. With `custom_only` it is implied; the flag matters
   for packages that keep `full` available but want it to cover
   *catalogued* tools only (a `full` grant then means "every tool the catalogue names,
-  including future ones", never "anything the token can do"). Built-in `microsoft-365` sets it
+  including future ones", never "anything the token can do"). Built-in `gitlab` sets it (1.14.0,
+  FIX-341), so no path, a `.json` suffix included, skips a write's card. Built-in `microsoft-365` sets it
   (1.8.0, D-504, SEC-168): a draft and its send, reply, reply all, forward and event changes or
   cancellations match no tool and are blocked, so mail and invitations leave only through
   `send_mail` and the event tools, which ask first (`§A package's default of Ask`, `07`).
@@ -1106,6 +1119,18 @@ They sit in contract 1 as an additive key: a core that does not know `grants` re
 package (unknown key; packages that use it declare `min_core` of the release that
 introduces it), which fails closed. The linter also rejects unknown keys inside `grants` and
 non-boolean values. Both flags are copied into the snapshot's `apps[].grants` (`§9`).
+
+#### Git tools and paths that end like git (FIX-341)
+
+A `git` tool is recognised by how a path ends, which a name in a REST path can copy
+(`…/repository/files/git-upload-pack`). So a request whose path ends like a git operation and that both a
+git tool of that operation and another tool of the app cover (host, path, method) **selects no tool**: it
+is neither. Such a request is not an ordinary untooled one: it is **blocked before any rule, under every
+grant and whatever credential wins** (the app's connection, a generic secret or none; reason
+`app_untooled_blocked`, and the refusal and the simulator's trace name the ambiguity), whether or not the app
+sets `grants.block_untooled`, so no rule, ask default or body check of either tool is stepped around. A tool may
+also take `except_path`, a path pattern inside `path` that it never matches (the git tools of GitLab and
+GitHub Enterprise: `/api/**`).
 
 #### `library` (phase 4, P4-GSL, D-148, D-149, SEC-84; **ignored since P5-SKLIB-1, D-448**)
 

@@ -28,7 +28,7 @@ use aurora_core::ApiError;
 use aurora_core::limits::{APPROVAL_BODY_PEEK, CONDITION_BODY_BUFFER};
 use aurora_db::repo::gateway as repo;
 use aurora_llm::governance::{OpenLaneAdmission, OpenLanePosture};
-use aurora_policy::eval::{BlockReason, Decision, MemoryCounter, RateCounter, Verdict};
+use aurora_policy::eval::{BlockReason, Decision, MemoryCounter, RateCounter, Verdict, Via};
 use aurora_policy::{Credential, RequestFacts, RequestIdentity, evaluate, selected_candidates};
 use bytes::{Bytes, BytesMut};
 use futures::StreamExt;
@@ -1018,14 +1018,23 @@ impl PolicyHandler {
                 ))
             }
             // (P4-GRANTS, D-123, SEC-67) Decided before any rule: the app's manifest says only
-            // catalogued tools may use its credential.
+            // catalogued tools may use its credential. (FIX-341) Or the request could be two of
+            // the app's tools, which the message says instead.
             Verdict::Block {
                 reason: BlockReason::AppUntooledBlocked,
             } => Some((
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "blocked_by_policy",
-                    "This app only allows the operations in its tool list, and this request matches none of them. No rule can allow it.".to_owned(),
+                    if [&d.trace.organization, &d.trace.workspace]
+                        .iter()
+                        .any(|t| t.via == Via::AmbiguousToolBlocked)
+                    {
+                        "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it."
+                    } else {
+                        "This app only allows the operations in its tool list, and this request matches none of them. No rule can allow it."
+                    }
+                    .to_owned(),
                 )
                 .with_details(json!({
                     "reason": "app_untooled_blocked", "method": method, "path": path,
@@ -1604,17 +1613,25 @@ impl PolicyHandler {
             truncated,
             app_id: ctx.app_id.clone(),
             tool_id: ctx.tool_id.clone(),
-            tool_tags: tool
-                .zip(app_match.as_ref())
-                .map(|(t, m)| {
-                    apps::tool_tags(
+            tool_tags: app_match
+                .as_ref()
+                .map(|m| match tool {
+                    Some(t) => apps::tool_tags(
                         m.app,
                         t,
                         match &winner {
                             Some(Cand::App(c)) => Some(c.as_ref()),
                             _ => None,
                         },
-                    )
+                    ),
+                    None => apps::unmatched_tags(
+                        m,
+                        &host,
+                        port,
+                        &app_path,
+                        query.as_deref(),
+                        method.as_str(),
+                    ),
                 })
                 .unwrap_or_default(),
             winning_credential: winner.as_ref().map(Cand::credential),

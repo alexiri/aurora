@@ -282,9 +282,52 @@ pub fn serves(
     path: &str,
     method: &str,
 ) -> bool {
+    reaches(app, instance, t, host, port, path, method)
+        && !t
+            .except_path
+            .as_deref()
+            .is_some_and(|p| PathPattern::lenient(p).matches(path))
+}
+
+/// [`serves`] without the tool's `except_path`.
+fn reaches(
+    app: &AppEntry,
+    instance: bool,
+    t: &ToolItem,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+) -> bool {
     tool_serves_host(app, t, host, port, instance)
         && PathPattern::lenient(&t.path).matches(path)
         && (t.methods.is_empty() || t.methods.iter().any(|m| m.eq_ignore_ascii_case(method)))
+}
+
+/// A request whose path ends like a git operation, reached by a git tool of that operation and
+/// by another tool too (a repository file named `git-upload-pack`): it could be either, so it is
+/// neither. Git tools are found by how a path ends, which a name in a REST path can copy.
+fn git_or_another(
+    app: &AppEntry,
+    instance: bool,
+    host: &str,
+    port: u16,
+    path: &str,
+    method: &str,
+    op: Option<aurora_policy::GitOp>,
+) -> bool {
+    let reached = |t: &ToolItem| reaches(app, instance, t, host, port, path, method);
+    op.is_some()
+        && tools(app).any(|t| t.git.is_some_and(|k| git_is(k, op)) && reached(t))
+        && tools(app).any(|t| t.git.is_none() && reached(t))
+}
+
+fn git_is(kind: GitKind, op: Option<aurora_policy::GitOp>) -> bool {
+    matches!(
+        (kind, op),
+        (GitKind::Fetch, Some(aurora_policy::GitOp::Fetch))
+            | (GitKind::Push, Some(aurora_policy::GitOp::Push))
+    )
 }
 
 /// A GraphQL-tagged tool, a tool with a `form` parameter condition (Q8, D-124), or a tool with
@@ -350,6 +393,9 @@ pub fn identify_tool_in<'a>(
 ) -> Option<&'a ToolItem> {
     let gql = graphql::classify(body_prefix, truncated, query);
     let git = aurora_policy::git::classify(path, query);
+    if git_or_another(app, instance, host, port, path, method, git) {
+        return None;
+    }
     let params = aurora_policy::ParamInput {
         query,
         headers,
@@ -372,13 +418,7 @@ pub fn identify_tool_in<'a>(
                         | (GraphqlKind::Mutation, PolicyGql::Mutation)
                 )
             })
-            && t.git.is_none_or(|k| {
-                matches!(
-                    (k, git),
-                    (GitKind::Fetch, Some(aurora_policy::GitOp::Fetch))
-                        | (GitKind::Push, Some(aurora_policy::GitOp::Push))
-                )
-            })
+            && t.git.is_none_or(|k| git_is(k, git))
     })
 }
 
@@ -405,6 +445,24 @@ pub fn tags(
         write,
         // (P5-TOOLASK, C-1042) Only a write tool can default to Ask (the linter refuses the rest).
         ask_default: ask_default && write,
+        ambiguous: false,
+    }
+}
+
+/// The tags of a request of the app that selected no tool: whether that is because two tools
+/// could be it, which the evaluator refuses under every grant.
+pub fn unmatched_tags(
+    m: &AppMatch<'_>,
+    host: &str,
+    port: u16,
+    path: &str,
+    query: Option<&str>,
+    method: &str,
+) -> ToolTags {
+    let git = aurora_policy::git::classify(path, query);
+    ToolTags {
+        ambiguous: git_or_another(m.app, m.instance, host, port, path, method, git),
+        ..ToolTags::default()
     }
 }
 

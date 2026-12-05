@@ -294,7 +294,11 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         return Ok(refused_inputs::token_self(&parts.headers));
     }
     // The shipped GitLab package reads a pasted token's own scopes before it first uses it.
-    if parts.uri.path() == "/api/v4/personal_access_tokens/self" {
+    if parts
+        .uri
+        .path()
+        .ends_with("/api/v4/personal_access_tokens/self")
+    {
         return Ok(Response::new(Full::new(Bytes::from_static(
             br#"{"scopes":["api"]}"#,
         ))));
@@ -2393,11 +2397,20 @@ async fn grafana_tool_refusals_are_logged_and_the_database_accepts_the_rows() {
         .expect("the database accepts every refusal row");
 }
 
-/// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
-/// and pipeline writes send one JSON body with the members their card shows, whatever the grant
-/// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
-#[tokio::test]
-async fn gitlab_writes_send_only_what_their_card_shows() {
+/// The shipped GitLab package on the live gateway, one registered instance on `localhost` and a
+/// grant of the whole connection.
+async fn shipped_gitlab() -> Env {
+    shipped_gitlab_granting(false).await
+}
+
+/// [`shipped_gitlab`], when `read_only` with a grant of the read tools only, as such a grant is
+/// compiled: they are allowed and the rest of the connection is blocked.
+async fn shipped_gitlab_granting(read_only: bool) -> Env {
+    shipped_gitlab_at(read_only, None).await
+}
+
+/// [`shipped_gitlab_granting`], the instance registered under `base_path`.
+async fn shipped_gitlab_at(read_only: bool, base_path: Option<&'static str>) -> Env {
     let path = format!(
         "{}/../../plugins/builtin/gitlab/plugin.yaml",
         env!("CARGO_MANIFEST_DIR")
@@ -2405,6 +2418,12 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
     let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
         .unwrap();
     m.apps[0].agent = None;
+    let reads: Vec<String> = m.apps[0]
+        .tools
+        .iter()
+        .filter_map(|t| t.read.as_ref())
+        .flat_map(|g| g.items.iter().map(|i| i.id.clone()))
+        .collect();
     let p = aurora_registry::snapshot::ActivePackage {
         manifest: m,
         digest: "d".into(),
@@ -2417,12 +2436,467 @@ async fn gitlab_writes_send_only_what_their_card_shows() {
     let (env, ..) = start(snap, &[("gl", r#"{"access_token":"GLTOKEN"}"#)], move |w| {
         let mut c = conn(w, "gitlab", "gl", None);
         c.instance_id = Some(inst);
-        let mut r = granted(c)(w);
+        let mut r = Rows::default();
+        let tools = read_only.then(|| reads.iter().map(String::as_str).collect());
+        r.ws.rules.push(allow_conn(&c, tools));
+        if read_only {
+            r.ws.rules.push(rule(
+                "rest",
+                "block",
+                json!([{"type": "connection", "id": c.id}]),
+                false,
+            ));
+        }
+        r.conns.push(c);
         r.instances
-            .push(instance_row_at(inst, "gitlab", "localhost", None));
+            .push(instance_row_at(inst, "gitlab", "localhost", base_path));
         r
     })
     .await;
+    env
+}
+
+/// A REST path that ends like a git service is no git fetch or push: under a read grant, and
+/// under a whole one, nothing is sent. Git's own paths are the git tools as before.
+#[tokio::test]
+async fn gitlab_no_rest_path_passes_for_git() {
+    const JSON: &str = "Content-Type: application/json\r\n";
+    let body = r#"{"branch":"b","commit_message":"m","content":"x","start_project":9}"#;
+    for read_only in [true, false] {
+        let env = shipped_gitlab_granting(read_only).await;
+        for (method, path) in [
+            (
+                "POST",
+                "/api/v4/projects/42/repository/files/git-upload-pack",
+            ),
+            (
+                "POST",
+                "/api/v4/projects/42/repository/files/git-receive-pack",
+            ),
+            (
+                "GET",
+                "/api/v4/projects/42/info/refs?service=git-upload-pack",
+            ),
+            (
+                "GET",
+                "/api/v4/projects/42/info/refs?service=git-receive-pack",
+            ),
+            ("POST", "/api/v4/users/5/git-upload-pack"),
+        ] {
+            let r = send_host_with(&env, method, "localhost", path, JSON, body).await;
+            assert_eq!(r.status, 403, "{read_only} {method} {path}: {}", r.body);
+            let v: Value = serde_json::from_str(&r.body).unwrap();
+            assert_eq!(
+                v["error"]["details"]["reason"], "app_untooled_blocked",
+                "{read_only} {method} {path}: {}",
+                r.body
+            );
+            assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+        }
+        for (method, path) in [
+            ("GET", "/group/demo.git/info/refs?service=git-upload-pack"),
+            ("POST", "/group/sub/demo.git/git-upload-pack"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            assert_eq!(r.status, 200, "{read_only} {method} {path}: {}", r.body);
+        }
+        for (method, path) in [
+            ("GET", "/group/demo.git/info/refs?service=git-receive-pack"),
+            ("POST", "/group/demo.git/git-receive-pack"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            let want = if read_only { 403 } else { 200 };
+            assert_eq!(r.status, want, "{read_only} {method} {path}: {}", r.body);
+        }
+    }
+}
+
+/// A request a git tool and another tool both reach is refused under every grant, on an app that
+/// lets untooled requests through a full one too: a rule that names the other tool, or the other
+/// tool's asking, is never stepped around by a name that ends like git. Shipped GitHub Enterprise.
+#[tokio::test]
+async fn github_enterprise_a_rest_path_that_ends_like_git_is_refused_under_a_full_grant() {
+    let path = format!(
+        "{}/../../plugins/builtin/github/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    for a in &mut m.apps {
+        a.agent = None;
+    }
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    for named_block in [true, false] {
+        let inst = Uuid::now_v7();
+        let (env, ..) = start(
+            snap.clone(),
+            &[("gh", r#"{"access_token":"GHTOKEN"}"#)],
+            move |w| {
+                let mut c = conn(w, "github-ghes", "gh", None);
+                c.instance_id = Some(inst);
+                let mut r = Rows::default();
+                if named_block {
+                    r.ws.rules.push(rule(
+                        "no contents",
+                        "block",
+                        json!([{"type": "connection", "id": c.id, "tools": ["get_contents"]}]),
+                        false,
+                    ));
+                }
+                r.ws.rules.push(allow_conn(&c, None));
+                r.conns.push(c);
+                r.instances
+                    .push(instance_row_at(inst, "github-ghes", "localhost", None));
+                r
+            },
+        )
+        .await;
+        for (method, path) in [
+            ("GET", "/api/v3/repos/o/r/contents/dir/git-upload-pack"),
+            (
+                "GET",
+                "/api/v3/repos/o/r/contents/info/refs?service=git-upload-pack",
+            ),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            assert_eq!(r.status, 403, "{named_block} {method} {path}: {}", r.body);
+            let v: Value = serde_json::from_str(&r.body).unwrap();
+            assert_eq!(
+                v["error"]["details"]["reason"], "app_untooled_blocked",
+                "{named_block} {method} {path}: {}",
+                r.body
+            );
+            // The refusal says why, not that the request is missing from the tool list.
+            assert_eq!(
+                v["error"]["message"],
+                "This address could be a git operation or another of the app's tools, so it is refused. No rule can allow it.",
+                "{path}"
+            );
+            assert!(!r.body.contains("GHTOKEN"), "{path}: {}", r.body);
+        }
+        // Git itself, and an ordinary untooled request, still go under the full grant.
+        for (method, path) in [
+            ("GET", "/o/r.git/info/refs?service=git-upload-pack"),
+            ("POST", "/o/r.git/git-receive-pack"),
+            ("GET", "/api/v3/rate_limit"),
+        ] {
+            let r = send_host(&env, method, "localhost", path).await;
+            assert_eq!(r.status, 200, "{named_block} {method} {path}: {}", r.body);
+        }
+    }
+}
+
+/// The same for a third party's app: a write held for approval cannot be sent with no card by a
+/// file named like a git service.
+#[tokio::test]
+async fn a_held_write_named_like_a_git_service_is_refused_under_a_full_grant() {
+    let tool = |id: &str, path: &str, methods: &[&str], git: Option<&str>| {
+        let mut t = json!({"id": id, "name": id, "host": "127.0.0.1", "path": path,
+                           "methods": methods});
+        if let Some(g) = git {
+            t["git"] = json!(g);
+        }
+        t
+    };
+    let app = app_json(
+        "forge",
+        json!({
+            "read": {"items": [tool("git_fetch", "/**", &["GET", "POST"], Some("fetch"))]},
+            "write": {"items": [
+                tool("write_contents", "/contents/**", &["POST"], None),
+                tool("git_push", "/**", &["GET", "POST"], Some("push")),
+            ]}
+        }),
+        false,
+    );
+    let snap = snapshot(
+        vec![app],
+        vec![host_json(
+            "forge",
+            None,
+            json!({"inject": [{"bearer": "{credentials.tok}"}]}),
+        )],
+    );
+    let (env, ..) = start(snap, &[("c1", r#"{"tok":"FORGE-TOKEN"}"#)], |w| {
+        let c = conn(w, "forge", "c1", None);
+        granted(c)(w)
+    })
+    .await;
+    for path in [
+        "/contents/dir/git-receive-pack",
+        "/contents/dir/git-upload-pack",
+    ] {
+        let r = send(&env, "POST", path, "", "{}").await;
+        assert_eq!(r.status, 403, "{path}: {}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{path}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("FORGE-TOKEN"), "{path}: {}", r.body);
+    }
+    let r = send(&env, "POST", "/o/r.git/git-receive-pack", "", "{}").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+/// On a GitLab registered under a base path, nothing under its `/api/` is git, and git is.
+#[tokio::test]
+async fn gitlab_under_a_base_path_takes_no_rest_path_for_git() {
+    let env = shipped_gitlab_at(false, Some("/gitlab")).await;
+    for (method, path) in [
+        (
+            "GET",
+            "/gitlab/api/v4/projects/42/info/refs?service=git-upload-pack",
+        ),
+        ("POST", "/gitlab/api/v4/users/5/git-upload-pack"),
+        (
+            "POST",
+            "/gitlab/api/v4/projects/42/repository/files/git-upload-pack",
+        ),
+    ] {
+        let r = send_host(&env, method, "localhost", path).await;
+        assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{method} {path}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("GLTOKEN"), "{path}: {}", r.body);
+    }
+    for (method, path) in [
+        (
+            "GET",
+            "/gitlab/group/demo.git/info/refs?service=git-upload-pack",
+        ),
+        ("POST", "/gitlab/group/demo.git/git-receive-pack"),
+        ("GET", "/gitlab/api/v4/projects/42"),
+    ] {
+        let r = send_host(&env, method, "localhost", path).await;
+        assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// Commits, file writes, new branches and new discussions send one JSON body with the members
+/// their card shows: no form, no query, no other project, nothing the card would leave out.
+#[tokio::test]
+async fn gitlab_commits_and_file_writes_send_only_what_their_card_shows() {
+    let env = shipped_gitlab().await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let commits = "/api/v4/projects/42/repository/commits";
+    let file = "/api/v4/projects/42/repository/files/setup.md";
+    let branches = "/api/v4/projects/42/repository/branches";
+    let discussions = "/api/v4/projects/42/merge_requests/3/discussions";
+    let ok = r#"{"branch":"b","commit_message":"m","actions":[{"action":"create","file_path":"a","content":"x"}]}"#;
+    for (method, path, extra, body, code) in [
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","start_project":9,"actions":[]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","stats":false,"actions":[]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","actions":[{"action":"create","file_path":"a","content":"x","sneaky":1}]}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            commits,
+            FORM,
+            "branch=b&commit_message=m",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/commits?force=true",
+            JSON,
+            ok,
+            "tool_query_refused",
+        ),
+        (
+            "PUT",
+            file,
+            JSON,
+            r#"{"branch":"b","commit_message":"m","content":"x","start_project":9}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            file,
+            FORM,
+            "branch=b&commit_message=m&content=x",
+            "tool_body_refused",
+        ),
+        // GitLab's own examples delete a file and make a branch from the address alone.
+        (
+            "DELETE",
+            "/api/v4/projects/42/repository/files/setup.md?branch=b&commit_message=m",
+            "",
+            "",
+            "tool_body_refused",
+        ),
+        (
+            "DELETE",
+            "/api/v4/projects/42/repository/files/setup.md?commit_message=m",
+            JSON,
+            r#"{"branch":"b","commit_message":"m"}"#,
+            "tool_query_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/branches?branch=n&ref=main",
+            "",
+            "",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/repository/branches?ref=other",
+            JSON,
+            r#"{"branch":"n","ref":"main"}"#,
+            "tool_query_refused",
+        ),
+        (
+            "POST",
+            branches,
+            FORM,
+            "branch=n&ref=main",
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            "/api/v4/projects/42/merge_requests/3/discussions?body=hi",
+            JSON,
+            r#"{"body":"hi"}"#,
+            "tool_query_refused",
+        ),
+        ("POST", discussions, FORM, "body=hi", "tool_body_refused"),
+        (
+            "POST",
+            discussions,
+            JSON,
+            r#"{"body":"hi","created_at":"2020-01-01"}"#,
+            "tool_body_refused",
+        ),
+        (
+            "POST",
+            discussions,
+            JSON,
+            r#"{"body":"hi","position":{"position_type":"image","x":1}}"#,
+            "tool_body_refused",
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, extra, body).await;
+        assert_eq!(r.status, 403, "{method} {path} {extra} {body}: {}", r.body);
+        assert_eq!(r.code(), code, "{method} {path} {extra} {body}");
+        assert!(!r.body.contains("GLTOKEN"), "{}", r.body);
+    }
+    for (method, path, body) in [
+        ("POST", commits, ok),
+        (
+            "POST",
+            commits,
+            r#"{"branch":"b","commit_message":"m","start_branch":"main","force":true,"author_name":"A","author_email":"a@example.org","actions":[{"action":"move","file_path":"b","previous_path":"a","last_commit_id":"abc","encoding":"text","execute_filemode":false}]}"#,
+        ),
+        (
+            "PUT",
+            file,
+            r#"{"branch":"b","commit_message":"m","content":"eA==","encoding":"base64","start_branch":"main","last_commit_id":"abc","author_name":"A","author_email":"a@example.org","execute_filemode":true}"#,
+        ),
+        ("DELETE", file, r#"{"branch":"b","commit_message":"m"}"#),
+        ("POST", branches, r#"{"branch":"n","ref":"main"}"#),
+        (
+            "POST",
+            discussions,
+            r#"{"body":"hi","commit_id":"abc","position":{"position_type":"text","base_sha":"a","start_sha":"b","head_sha":"c","old_path":"x","new_path":"x","new_line":2,"line_range":{"start":{"line_code":"l","type":"new"},"end":{"line_code":"m","type":"new"}}}}"#,
+        ),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, body).await;
+        assert_eq!(r.status, 200, "{method} {path} {body}: {}", r.body);
+        assert!(has_token(&r, "GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+}
+
+/// A grant of the whole GitLab connection sends nothing that no tool names: a format suffix, a
+/// token for another user, a pipeline trigger or GraphQL cannot skip a card. Other credentials a
+/// request brings are refused first.
+#[tokio::test]
+async fn gitlab_full_grant_sends_nothing_outside_its_tools() {
+    let env = shipped_gitlab().await;
+    const JSON: &str = "Content-Type: application/json\r\n";
+    for (method, path) in [
+        ("POST", "/api/v4/projects/42/merge_requests/1/notes.json"),
+        ("POST", "/api/v4/projects/42/issues/7/notes.json"),
+        ("POST", "/api/v4/projects/42/repository/commits.json"),
+        ("POST", "/api/v4/projects/42/pipeline.json"),
+        ("POST", "/api/v4/users/5/impersonation_tokens"),
+        ("POST", "/api/v4/users/5/personal_access_tokens"),
+        ("POST", "/api/v4/projects/42/trigger/pipeline"),
+        ("POST", "/api/v4/projects/42/ref/main/trigger/pipeline"),
+        ("DELETE", "/api/v4/projects/42"),
+        ("GET", "/api/v4/projects/42/variables"),
+        ("POST", "/api/graphql"),
+        ("POST", "/group/demo.git/info/lfs/objects/batch"),
+    ] {
+        let r = send_host_with(&env, method, "localhost", path, JSON, r#"{"name":"x"}"#).await;
+        assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
+        assert_eq!(r.code(), "blocked_by_policy", "{method} {path}");
+        let v: Value = serde_json::from_str(&r.body).unwrap();
+        assert_eq!(
+            v["error"]["details"]["reason"], "app_untooled_blocked",
+            "{method} {path}: {}",
+            r.body
+        );
+        assert!(!r.body.contains("GLTOKEN"), "{method} {path}: {}", r.body);
+    }
+    for (path, extra) in [
+        ("/api/v4/projects", "Deploy-Token: gldt-other\r\n"),
+        ("/api/v4/projects", "deploy_token: gldt-other\r\n"),
+        ("/api/v4/projects?feed_token=other", ""),
+    ] {
+        let r = send_host_with(&env, "GET", "localhost", path, extra, "").await;
+        assert_eq!(r.status, 403, "{path} {extra}: {}", r.body);
+        assert_eq!(r.code(), "request_input_refused", "{path} {extra}");
+    }
+    for (method, path) in [
+        ("GET", "/api/v4/projects/42/merge_requests/3"),
+        ("GET", "/group/demo.git/info/refs?service=git-upload-pack"),
+        ("GET", "/group/demo.git/info/refs?service=git-receive-pack"),
+        ("POST", "/group/demo.git/git-upload-pack"),
+        ("POST", "/group/demo.git/git-receive-pack"),
+        ("POST", "/api/v4/projects/42/pipelines/9/retry"),
+    ] {
+        let r = send_host(&env, method, "localhost", path).await;
+        assert_eq!(r.status, 200, "{method} {path}: {}", r.body);
+    }
+}
+
+/// (FIX-338) The shipped GitLab package on the live gateway: its issue, merge request, comment
+/// and pipeline writes send one JSON body with the members their card shows, whatever the grant
+/// allows: no form (nor a JSON body GitLab would read as one), no query, no other project.
+#[tokio::test]
+async fn gitlab_writes_send_only_what_their_card_shows() {
+    let env = shipped_gitlab().await;
     const JSON: &str = "Content-Type: application/json\r\n";
     const FORM: &str = "Content-Type: application/x-www-form-urlencoded\r\n";
     let mr = "/api/v4/projects/42/merge_requests";

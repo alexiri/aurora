@@ -272,7 +272,7 @@ async fn gitlab_takes_no_other_user_and_no_other_token_from_a_request() {
         assert_eq!(r.code(), "request_input_refused", "{what}: {}", r.body);
         assert!(!r.body.contains("path="), "{what}: {}", r.body);
     };
-    for name in ["Sudo", "PRIVATE-TOKEN", "Job-Token"] {
+    for name in ["Sudo", "PRIVATE-TOKEN", "Job-Token", "Deploy-Token"] {
         for spelled in [
             name.to_owned(),
             name.to_ascii_lowercase(),
@@ -284,7 +284,13 @@ async fn gitlab_takes_no_other_user_and_no_other_token_from_a_request() {
         }
     }
     let multi = "Content-Type: multipart/form-data; boundary=b\r\n";
-    for name in ["sudo", "private_token", "access_token", "job_token"] {
+    for name in [
+        "sudo",
+        "private_token",
+        "access_token",
+        "job_token",
+        "feed_token",
+    ] {
         let upper = name.to_ascii_uppercase();
         let escaped = format!("%{:02X}{}", name.as_bytes()[0], &name[1..]);
         for q in [

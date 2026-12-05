@@ -137,10 +137,10 @@ a repository or CI variable would be used under the connection's name. Aurora ne
 with `sudo` and never sends any of these. The GitLab app declares it (`apps[].refuse`, `09 §3.4`);
 nothing in the gateway or the API names GitLab.
 
-- **The request** (`refuse.request_headers: [Sudo, PRIVATE-TOKEN, Job-Token]`, `request_params:
-  [sudo, private_token, access_token, job_token]`): the gateway refuses it on every GitLab host and
-  path, reads, GraphQL, git and requests no tool matches included, `403 request_input_refused`. It
-  is refused, never stripped.
+- **The request** (`refuse.request_headers: [Sudo, PRIVATE-TOKEN, Job-Token, Deploy-Token]`,
+  `request_params: [sudo, private_token, access_token, job_token, feed_token]`; the last of each
+  since 1.14.0): the gateway refuses it on every GitLab host and path, reads, GraphQL, git and
+  requests no tool matches included, `403 request_input_refused`. It is refused, never stripped.
 - **Limit: request bodies over 10 MiB.** To look for those parameters the gateway reads in full
   every body GitLab would take parameters from: JSON, a urlencoded or multipart form, XML, or a body
   without a content type. One longer than **10 MiB** is refused, as is a compressed one. **A
@@ -161,12 +161,11 @@ nothing in the gateway or the API names GitLab.
   uses it for nothing and sends `presence.removed` (`account_too_powerful`): the presence needs
   attention ("The token can act as other users (sudo scope)…"), until the token is replaced. A
   connection-backed presence also loses its token when the connection goes `reauth_required`.
-- **Not closed: an administrator's token without `sudo`.** It can still call GitLab's
-  administrator routes, among them `POST /api/v4/users/:id/impersonation_tokens` and
-  `POST /api/v4/users/:id/personal_access_tokens`, which make a token of another user. No tool of
-  the GitLab app covers either; such a request matches no tool and is sent only where the whole
-  connection is allowed (the Act level, a full grant). FIX-341 closes it by blocking requests no
-  tool matches. A token made that way cannot be sent back through the gateway in the places above.
+- **An administrator's token without `sudo`** still has GitLab's administrator routes, among them
+  `POST /api/v4/users/:id/impersonation_tokens` and `POST /api/v4/users/:id/personal_access_tokens`,
+  which make a token of another user. No tool of the GitLab app covers either, and since 1.14.0 a
+  request no tool matches is blocked under every grant (`grants.block_untooled`, below), so neither
+  is sent. What the app's tools themselves reach with such a token stays reachable.
 - **`admin_mode` is not refused.** It lets an administrator's token use administrator routes where
   the instance has Admin Mode on; it does not make a request act as another user, and an
   administrator's token on an instance without Admin Mode has those routes anyway, so refusing the
@@ -631,10 +630,40 @@ and `reviewer_ids` are lists of integers. The merge may be sent with no body. Th
 whole: texts, comma-separated label strings, ids, switches, branches, `sha`; an emptied value says it is empty;
 each pipeline variable's key and whole value (secrets included: the approver decides on them). Nothing is
 cut: GitLab runs quick actions in descriptions, comments and replies, and the end of a text is where one
-would hide. `create_merge_request_discussion` still takes a form or the query, and shows its comment whole
-from each. The apply tools, which already refused a query and other members, also want the JSON body sent as
+would hide. (Until 1.14.0 `create_merge_request_discussion` still took a form or the query.) The apply tools, which already refused a query and other members, also want the JSON body sent as
 `application/json`. A card that cannot show a member (over the card's room of 200 lines and 16 KiB, a variable of
 another shape) refuses the request when it has to be approved (`card_text_not_whole`).
+
+**Commit and file-write cards; nothing outside the tools (FIX-341; app 1.14.0).** `create_commit`,
+`write_repository_file`, `create_branch` and `create_merge_request_discussion` take no query string and only a
+JSON body sent as `application/json`, holding only these members: a commit `branch`, `commit_message`,
+`actions` (each `action`, `file_path`, `previous_path`, `content`, `encoding`, `last_commit_id`,
+`execute_filemode`), `start_branch`, `start_sha`, `force`, `author_name`, `author_email`; a file write `branch`,
+`commit_message`, `content`, `encoding`, `start_branch`, `last_commit_id`, `author_name`, `author_email`,
+`execute_filemode`; a branch `branch`, `ref`; a discussion `body`, `commit_id`, `position` (`position_type`,
+the three commit ids, the two paths, the two line numbers, `line_range`). `start_project` (a commit started
+from another project) is refused with every other member. **The cards say what changes, not the contents:** per
+file the action, the path, the previous path of a move, the size of the new content in lines and bytes (and
+whether it is sent as base64), the executable bit and the expected last commit; the branch, where it starts,
+"Overwrites the branch's history" for `force`, the author; a file write also says whether the file is created,
+changed or deleted (the request's method). The commit message is whole. A commit of more than 100 files
+(`CARD_COMMIT_ACTIONS_MAX`), an action the card cannot read (an unknown member inside it is refused on every
+send), or base64 that does not decode refuses the request when it has to be approved. A body over the
+gateway's 256 KiB condition buffer is refused for these writes on every send: larger changes go by `git push`.
+
+**`grants.block_untooled`:** a request that matches no tool is blocked under every grant, a full one included
+(`403 blocked_by_policy`, `app_untooled_blocked`): GraphQL (`/api/graphql`), Git LFS, a path with a format
+suffix such as `…/notes.json` or `…/commits.json`, the impersonation and personal access token routes, the
+pipeline trigger routes, `HEAD` and `OPTIONS` requests, and every other REST route or web page. Git fetch and
+push over HTTPS are tools. Aurora's own reads (probes, card lookups, token scopes) are not agent requests.
+
+**No REST path passes for git (1.14.0).** Git tools are recognised by how a path ends, so
+`POST …/repository/files/git-upload-pack` used to be `git_fetch`, a read tool: a read grant could create that
+file, with no body check and no card. Now a path that ends like a git operation and that a git tool and
+another tool both cover selects no tool and is blocked under every grant and credential, for every app (`09 §Git tools and paths that end
+like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be written or read over the API: use
+git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
+(`api` is no group's name on GitLab).
 
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,

@@ -15,7 +15,7 @@ use aurora_registry::manifest::{
 };
 use aurora_registry::template::{Ns, Part};
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use mail_parser::{HeaderValue, MessageParser};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::collections::BTreeMap;
@@ -30,6 +30,8 @@ const LINK_VALUE: &AsciiSet = &NON_ALPHANUMERIC
 /// Everything the template summarizer may look at.
 #[derive(Clone, Copy)]
 pub struct Input<'a> {
+    /// The request method, read by a `method` row.
+    pub method: &'a str,
     pub host: &'a str,
     /// (D-231, D-467) The base path of the matched self-hosted registration (`/sub`), validated
     /// at registration; `None` for every other request. `{request.host}` in a link renders
@@ -921,6 +923,12 @@ fn build(a: &Approval, inp: &Input<'_>) -> (ApprovalSummary, Option<Unshown>) {
                     unshown.get_or_insert_with(|| Unshown::Unread(f.label.clone()));
                     continue;
                 }
+                Member::TooLong => {
+                    too_long = true;
+                    unshown.get_or_insert_with(|| Unshown::TooLong(f.label.clone()));
+                    fields.push(SummaryField::line(f.label.clone(), TOO_LONG));
+                    continue;
+                }
             }
         }
         if let Some(value) = value {
@@ -1027,23 +1035,30 @@ enum Member {
     Empty(&'static str),
     /// It is there and the card cannot show all of it.
     Unread,
+    /// It is a list with more entries than a card lists.
+    TooLong,
 }
 
-/// For a field that reads one JSON pointer (a final `*` lists an array) or a variable list: a
-/// member of the body that the decoded value does not stand for in full. `null` counts as
-/// absent, as before; a body that does not parse is judged elsewhere.
+/// For a field that reads one JSON pointer (a final `*` lists an array), a variable list, a
+/// commit's actions or a file content: a member of the body that the decoded value does not
+/// stand for in full. `null` counts as absent, as before; a body that does not parse is judged
+/// elsewhere.
 fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
     let Source::Body { steps } = source else {
         return Member::AsRead;
     };
-    let (pointer, list, variables) = match steps.as_slice() {
+    // `decoded`: the list is read by a decoder of its own, which says whether it is all shown.
+    let (pointer, list, decoded) = match steps.as_slice() {
         [Decoder::Json(p)] => match p.strip_suffix("/*") {
             Some(base) => (base, true, false),
             None => (p.as_str(), false, false),
         },
-        [Decoder::Variables(p)] => (p.as_str(), true, true),
+        [Decoder::Variables(p) | Decoder::CommitActions(p)] => (p.as_str(), true, true),
+        [Decoder::ContentSize(c)] => (c.content.as_str(), false, true),
         _ => return Member::AsRead,
     };
+    let max_entries = matches!(steps.as_slice(), [Decoder::CommitActions(_)])
+        .then_some(aurora_core::limits::CARD_COMMIT_ACTIONS_MAX as usize);
     if inp.truncated || pointer.contains('*') {
         return Member::AsRead;
     }
@@ -1058,10 +1073,17 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
         Lookup::Ambiguous => return Member::Unread,
     };
     match node {
+        // A content's size is shown, an empty one included, or the content cannot be measured.
+        Node::Scalar(_) if decoded && !list => match source_value(source, inp) {
+            Some(_) => Member::AsRead,
+            None => Member::Unread,
+        },
         Node::Array(items) if list => {
             if items.is_empty() {
                 Member::Empty("(empty list)")
-            } else if variables {
+            } else if max_entries.is_some_and(|max| items.len() > max) {
+                Member::TooLong
+            } else if decoded {
                 match source_value(source, inp) {
                     Some(_) => Member::AsRead,
                     None => Member::Unread,
@@ -1089,21 +1111,6 @@ fn member_shown(source: &Source, inp: &Input<'_>) -> Member {
 /// string `key` and a string `value`, with at most a `variable_type` of `env_var` or `file`.
 /// No value is cut: one that does not fit the card refuses the request.
 fn variable_lines(list: &serde_json::Value) -> Option<String> {
-    let quote = |s: &str| {
-        let mut out = String::from("\"");
-        for c in s.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-        out
-    };
     let lines: Vec<String> = list
         .as_array()?
         .iter()
@@ -1128,6 +1135,118 @@ fn variable_lines(list: &serde_json::Value) -> Option<String> {
         })
         .collect::<Option<_>>()?;
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A text in quotes, on one line, that cannot close its quotes or start another line.
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// (FIX-341) What a card says of a file content instead of showing it: its lines and bytes,
+/// decoded when sent as base64 (line breaks and white space in the base64 aside). `None` for
+/// another encoding or base64 that does not decode: its size is not known.
+fn content_size(content: &str, encoding: Option<&str>) -> Option<String> {
+    let (bytes, sent) = match encoding {
+        None | Some("text") => (content.as_bytes().to_vec(), ""),
+        Some("base64") => {
+            let packed: String = content
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace())
+                .collect();
+            (STANDARD.decode(packed).ok()?, ", sent as base64")
+        }
+        Some(_) => return None,
+    };
+    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
+    let lines = breaks + usize::from(bytes.last().is_some_and(|b| *b != b'\n'));
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    Some(format!(
+        "{}, {}{sent}",
+        count(lines, "line"),
+        count(bytes.len(), "byte")
+    ))
+}
+
+/// (FIX-341) The lines of a commit's actions: what happens to which file, with the size of the
+/// new content and never the content. `None` unless every entry is an object of only the
+/// members a line says, each of its kind (`null` counts as absent), and the list is no longer
+/// than a card lists.
+fn commit_lines(list: &serde_json::Value) -> Option<String> {
+    let list = list.as_array()?;
+    if list.len() > aurora_core::limits::CARD_COMMIT_ACTIONS_MAX as usize {
+        return None;
+    }
+    let lines: Vec<String> = list.iter().map(commit_line).collect::<Option<_>>()?;
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn commit_line(entry: &serde_json::Value) -> Option<String> {
+    const MEMBERS: [&str; 7] = [
+        "action",
+        "file_path",
+        "previous_path",
+        "content",
+        "encoding",
+        "last_commit_id",
+        "execute_filemode",
+    ];
+    let o = entry.as_object()?;
+    if o.keys().any(|k| !MEMBERS.contains(&k.as_str())) {
+        return None;
+    }
+    let text = |name: &str| match o.get(name) {
+        None | Some(serde_json::Value::Null) => Some(None),
+        Some(v) => v.as_str().map(Some),
+    };
+    let action = text("action")??;
+    if !matches!(action, "create" | "update" | "move" | "delete" | "chmod") {
+        return None;
+    }
+    let mut line = format!("{action} {}", quote(text("file_path")??));
+    if let Some(from) = text("previous_path")? {
+        line.push_str(&format!(" from {}", quote(from)));
+    }
+    let encoding = text("encoding")?;
+    if !matches!(encoding, None | Some("text" | "base64")) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    match text("content")? {
+        Some(content) => parts.push(content_size(content, encoding)?),
+        // A moved file keeps its content; a file created or updated without one is empty.
+        None if action == "move" => parts.push("content unchanged".to_owned()),
+        None if matches!(action, "create" | "update") => {
+            parts.push("empty file (no content sent)".to_owned());
+        }
+        None => {}
+    }
+    match o.get("execute_filemode") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(v) => parts.push(format!(
+            "executable bit {}",
+            if v.as_bool()? { "on" } else { "off" }
+        )),
+    }
+    if let Some(id) = text("last_commit_id")? {
+        parts.push(format!("only if its last commit is {}", quote(id)));
+    }
+    if !parts.is_empty() {
+        line.push_str(": ");
+        line.push_str(&parts.join(", "));
+    }
+    Some(line)
 }
 
 /// (P6-CARD-4) A row that shows a text whole over several lines.
@@ -1251,6 +1370,8 @@ fn reads_document(d: &Decoder) -> bool {
             | Decoder::Graphql(_)
             | Decoder::Suggestion(_)
             | Decoder::Variables(_)
+            | Decoder::CommitActions(_)
+            | Decoder::ContentSize(_)
     )
 }
 
@@ -1286,9 +1407,13 @@ fn unreadable_by(steps: &[Decoder], body: &[u8]) -> Option<&'static str> {
 fn has_two_readings(steps: &[Decoder], body: &[u8]) -> bool {
     let (pointers, wildcard): (Vec<&str>, bool) = match steps.first() {
         Some(Decoder::Json(p)) => (vec![p], true),
-        Some(Decoder::JsonCount(p) | Decoder::JsonText(p) | Decoder::Variables(p)) => {
-            (vec![p], false)
-        }
+        Some(
+            Decoder::JsonCount(p)
+            | Decoder::JsonText(p)
+            | Decoder::Variables(p)
+            | Decoder::CommitActions(p),
+        ) => (vec![p], false),
+        Some(Decoder::ContentSize(c)) => (vec![&c.content, &c.encoding], false),
         Some(Decoder::Graphql(_)) => (vec!["/query", "/operationName"], false),
         Some(Decoder::Suggestion(s)) => (
             std::iter::once(s.text.as_str())
@@ -1411,8 +1536,16 @@ fn members_read(steps: &[Decoder]) -> Vec<String> {
     };
     match steps.first() {
         Some(
-            Decoder::Json(p) | Decoder::JsonCount(p) | Decoder::JsonText(p) | Decoder::Variables(p),
+            Decoder::Json(p)
+            | Decoder::JsonCount(p)
+            | Decoder::JsonText(p)
+            | Decoder::Variables(p)
+            | Decoder::CommitActions(p),
         ) => first(p).into_iter().collect(),
+        Some(Decoder::ContentSize(c)) => [&c.content, &c.encoding]
+            .into_iter()
+            .filter_map(|p| first(p))
+            .collect(),
         Some(Decoder::Graphql(_)) => vec!["query".to_owned(), "operationName".to_owned()],
         Some(Decoder::Suggestion(s)) => std::iter::once(s.text.as_str())
             .chain(s.line.as_deref())
@@ -1500,6 +1633,11 @@ fn source_value(s: &Source, inp: &Input<'_>) -> Option<String> {
             }
             (inp.header)(name)
         }
+        Source::Method { say } => Some(
+            say.get(inp.method)
+                .cloned()
+                .unwrap_or_else(|| inp.method.to_owned()),
+        ),
         Source::Body { steps } => {
             // A form value is what a receiver reads only when it reads the body as a form.
             if inp.truncated || (form_first(steps) && !read_as_form(inp)) {
@@ -1622,6 +1760,17 @@ fn step(d: &Decoder, v: &Val) -> Option<Val> {
         Decoder::Suggestion(src) => suggestion_words(v.bytes(), src).map(Val::Text),
         Decoder::Variables(ptr) => {
             variable_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::CommitActions(ptr) => {
+            commit_lines(json_at(v.bytes(), ptr, false)?.first()?).map(Val::Text)
+        }
+        Decoder::ContentSize(c) => {
+            let content = json_at(v.bytes(), &c.content, false)?;
+            let encoding = match json_at(v.bytes(), &c.encoding, false)?.first() {
+                None | Some(serde_json::Value::Null) => None,
+                Some(e) => Some(e.as_str()?.to_owned()),
+            };
+            content_size(content.first()?.as_str()?, encoding.as_deref()).map(Val::Text)
         }
         Decoder::MimeText(_) => {
             let msg = MessageParser::default().parse(v.bytes())?;
@@ -1927,6 +2076,7 @@ mod tests {
         summarize(
             &a,
             &Input {
+                method: "POST",
                 host: "api.example.com",
                 base_path: None,
                 path,
@@ -2417,6 +2567,7 @@ mod tests {
         summarize(
             &a,
             &Input {
+                method: "POST",
                 host,
                 base_path,
                 path: "/x/KEY-7",
@@ -2510,6 +2661,7 @@ mod tests {
         summarize(
             &a,
             &Input {
+                method: "POST",
                 host: "forge.example.org",
                 base_path: None,
                 path: "/api/v4/projects/42/merge_requests/3/notes",
@@ -2723,6 +2875,7 @@ mod tests {
             let a = entry(required);
             let hdr = |_: &str| None;
             let inp = Input {
+                method: "POST",
                 host: "api.example.com",
                 base_path: None,
                 path: "/x",
@@ -2786,6 +2939,7 @@ mod tests {
                     .then(|| ct.to_owned())
             };
             let inp = Input {
+                method: "POST",
                 host: "api.example.com",
                 base_path: None,
                 path: "/x",
@@ -2826,6 +2980,7 @@ mod tests {
         let a: Approval = serde_json::from_value(json!({"title":"T","fields":fields})).unwrap();
         let hdr = |_: &str| None;
         let inp = Input {
+            method: "POST",
             host: "api.example.com",
             base_path: None,
             path: "/x",

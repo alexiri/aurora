@@ -843,6 +843,17 @@ fn app_rules(cx: &mut Ctx<'_>, clients: &BTreeSet<&str>, used: &mut BTreeSet<Hoo
                         "invalid path pattern",
                     );
                 }
+                if it
+                    .except_path
+                    .as_deref()
+                    .is_some_and(|x| aurora_policy::PathPattern::parse(x).is_err())
+                {
+                    cx.v(
+                        "tool_path_invalid",
+                        &format!("{p}/except_path"),
+                        "invalid path pattern",
+                    );
+                }
             }
         }
     }
@@ -1425,6 +1436,11 @@ fn lookup_rules(
                     &format!("{vp}/source"),
                     "a variable reads the request, not another lookup",
                 ),
+                Source::Method { .. } => cx.v(
+                    "lookup_var_source",
+                    &format!("{vp}/source"),
+                    "a variable reads a value of the request, not its method",
+                ),
                 Source::Path { segment } if *segment == 0 => cx.v(
                     "lookup_var_source",
                     &format!("{vp}/segment"),
@@ -1602,7 +1618,7 @@ fn find_rules(
                 || n.starts_with("x-aurora-")
                 || injected.contains(&n))
         }
-        Source::Lookup { .. } => false,
+        Source::Lookup { .. } | Source::Method { .. } => false,
     };
     if !read {
         cx.v(

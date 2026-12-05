@@ -365,7 +365,7 @@ fn execute(
 
     // (P5-ICS) A secret-link request: the synthetic request of the secret-link lane.
     if let Some(mut obs) = link_case(l, &host, &path, method.as_str()) {
-        link_summary(l, &mut obs, &host, body);
+        link_summary(l, &mut obs, method.as_str(), &host, body);
         return Ok(obs);
     }
 
@@ -479,6 +479,27 @@ fn execute(
         c.connection.method.as_deref(),
     );
     let mut obs = json!({ "app": m.app.app_id, "tool": tool.map(|t| t.id.as_str()) });
+    // A request two tools could be is refused under every grant (the evaluator's own rule).
+    if tool.is_none()
+        && crate::apps::unmatched_tags(
+            &m,
+            &host,
+            port,
+            &app_path,
+            query.as_deref(),
+            method.as_str(),
+        )
+        .ambiguous
+    {
+        if let Some(o) = obs.as_object_mut() {
+            o.insert(
+                "refused".into(),
+                json!({ "code": "app_untooled_blocked",
+                        "message": "This address could be a git operation or another of the app's tools, so it is refused." }),
+            );
+        }
+        return Ok(obs);
+    }
     // (FIX-339) What the app is never sent, the gateway's own functions.
     if let Some(rules) = &m.app.refuse
         && let Some(err) = crate::decide::refuse::check_head(rules, &headers, query.as_deref())
@@ -1192,7 +1213,7 @@ fn link_case(l: &Loaded, host: &str, path: &str, method: &str) -> Option<Value> 
 /// (P5-WEBHOOK-1) The approval summary of a link case whose tool the app gives a template (a
 /// send-mode app's `send`): the template over the request's body, as for an HTTP request. The
 /// lane's `slots` decoder replaces it in P5-WEBHOOK-2.
-fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
+fn link_summary(l: &Loaded, obs: &mut Value, method: &str, host: &str, body: &[u8]) {
     use aurora_summary::template;
     let (Some(app_id), Some(tool)) = (obs["app"].as_str(), obs["tool"].as_str()) else {
         return;
@@ -1206,6 +1227,7 @@ fn link_summary(l: &Loaded, obs: &mut Value, host: &str, body: &[u8]) {
     let summary = template::summarize(
         approval,
         &template::Input {
+            method,
             host,
             base_path: None,
             path: "/",

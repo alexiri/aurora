@@ -1,6 +1,6 @@
 package:
   id: github
-  version: 2.6.0
+  version: 2.7.0
   contract: 1
   min_core: 0.1.0
   publisher: aurora
@@ -470,7 +470,9 @@ apps:
           - { id: search_issues, description: "Searches issues and pull requests.", name: Search issues and pull requests, host: "{instance}", path: /api/v3/search/issues, methods: [GET] }
           - { id: search_code, description: "Searches the code of repositories.", name: Search code, host: "{instance}", path: /api/v3/search/code, methods: [GET] }
           - { id: graphql_query, description: "Runs a read-only GraphQL query against GitHub.", name: GraphQL query, host: "{instance}", path: /api/graphql, methods: [POST], graphql: query }
-          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/*/*/**", methods: [GET, POST], git: fetch }
+          # Git is recognised by how a path ends: never under the server's API, where a name could
+          # end the same way.
+          - { id: git_fetch, description: "Clones or fetches a repository over HTTPS.", name: Clone and fetch over HTTPS, host: "{instance}", path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: fetch }
       write:
         items:
           - { id: create_issue, description: "Opens a new issue.", name: Create an issue, host: "{instance}", path: "/api/v3/repos/*/*/issues", methods: [POST] }
@@ -481,7 +483,7 @@ apps:
           - { id: write_contents, description: "Creates, changes or deletes a file in a repository.", name: "Create, change or delete a repository file", host: "{instance}", path: "/api/v3/repos/*/*/contents/**", methods: [PUT, DELETE] }
           - { id: create_ref, description: "Creates a branch or tag.", name: Create a branch or tag, host: "{instance}", path: "/api/v3/repos/*/*/git/refs", methods: [POST] }
           - { id: graphql_mutation, description: "Runs a GraphQL mutation, a change made through GitHub's GraphQL API.", name: GraphQL mutation, host: "{instance}", path: /api/graphql, methods: [POST], graphql: mutation }
-          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/*/*/**", methods: [GET, POST], git: push }
+          - { id: git_push, description: "Pushes commits to a repository over HTTPS.", name: Push code over HTTPS, host: "{instance}", path: "/*/*/**", except_path: "/api/**", methods: [GET, POST], git: push }
     approvals:
       create_issue:
         title: create an issue

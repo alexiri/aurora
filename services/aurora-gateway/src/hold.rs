@@ -77,6 +77,7 @@ pub fn plan_card_lookups(
     template::plan_lookups(
         a,
         &template::Input {
+            method: r.method,
             host: r.host,
             base_path: r.base_path,
             path: r.path,
@@ -315,6 +316,7 @@ fn with_input<T>(
         .collect();
     let injected = template::injected_header_names(&m.entry.inject);
     f(&template::Input {
+        method: r.method,
         host: r.host,
         base_path: r.base_path,
         path: r.path,
