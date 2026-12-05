@@ -1794,6 +1794,13 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
     added method, an `except_path` dropped or excluding less, fewer `params` conditions, a
     `graphql` or `git` kind dropped or changed, one more of the connect methods both versions
     declare, or a place in the matching order ahead of a tool it may share requests with;
+  - a tool's `routes` (FIX-343): a route its old routes do not cover (a wider tail or method list, a
+    dropped or changed `when_body`, `or_absent` added) and routes taken away are `tool_reach`; routes
+    added where there were none, narrowed or removed also count for `tool_escape`. Each new route that
+    may take an old route's requests must keep its `refuse_query` (`query_check`), a body check at
+    least as strict, `json_only` and `media_type` included (`body_check`, `json_only`), and an
+    `answer_shape` keeping no more (`projection`). A card field that gains or changes `at` shows on
+    fewer requests (`card_row`);
   - a tool, with or without checks of its own, that now covers fewer requests or is gone
     (`tool_escape`: rules naming it no longer meet them), unless the app blocks untooled
     requests and no other tool can take them (a move to `{instance}` keeps the default server's

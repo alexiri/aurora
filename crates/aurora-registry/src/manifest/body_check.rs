@@ -313,6 +313,8 @@ impl BodyCheck {
         let never = |_: &String| false;
 
         (self.empty_ok && !was.empty_ok)
+            // (FIX-343) Another type the body is read as.
+            || (was.json_only && self.media_type != was.media_type)
             || was.refuse_keys.iter().any(|k| !refuses(k))
             || (!was.allow_keys.is_empty()
                 && (self.allow_keys.is_empty() || !within(&self.allow_keys, &was.allow_keys)))

@@ -25,3 +25,4 @@ mod semver_precedence;
 mod snapshot;
 mod webhook;
 mod widening;
+mod widening_routes;

@@ -109,6 +109,44 @@ pub fn tail_match<'p>(tail: &str, path: &'p str) -> Option<Option<&'p str>> {
     Some(captured)
 }
 
+/// Whether every path `narrow` matches, `wide` matches too. False where it cannot be shown.
+#[must_use]
+pub fn tail_covers(wide: &str, narrow: &str) -> bool {
+    let w: Vec<&str> = wide.split('/').collect();
+    let n: Vec<&str> = narrow.split('/').collect();
+    let Some(extra) = n.len().checked_sub(w.len()) else {
+        return false;
+    };
+    // What `narrow` names before `wide` begins must never be a `-`, which `wide` refuses there.
+    n[..extra].iter().all(|s| !matches!(*s, "-" | "*" | "{}"))
+        && w.iter().zip(&n[extra..]).all(|(w, n)| match *w {
+            "*" | "{}" => true,
+            _ => match w.strip_prefix('*') {
+                Some(suffix) => match n.strip_prefix('*') {
+                    Some(longer) => longer.ends_with(suffix),
+                    None => *n != "{}" && n.len() > suffix.len() && n.ends_with(suffix),
+                },
+                None => w == n,
+            },
+        })
+}
+
+/// Whether some path may match both tails.
+#[must_use]
+pub fn tails_may_meet(a: &str, b: &str) -> bool {
+    a.rsplit('/').zip(b.rsplit('/')).all(|(a, b)| {
+        if matches!(a, "*" | "{}") || matches!(b, "*" | "{}") {
+            return true;
+        }
+        match (a.strip_prefix('*'), b.strip_prefix('*')) {
+            (Some(a), Some(b)) => a.ends_with(b) || b.ends_with(a),
+            (Some(suffix), None) => b.len() > suffix.len() && b.ends_with(suffix),
+            (None, Some(suffix)) => a.len() > suffix.len() && a.ends_with(suffix),
+            (None, None) => a == b,
+        }
+    })
+}
+
 /// Most segments of a tail.
 pub const TAIL_SEGMENTS_MAX: usize = 8;
 
