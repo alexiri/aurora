@@ -134,6 +134,8 @@ pub struct GlState {
     pub failures: Vec<(String, String, u16, u32)>,
     /// Names whose lookup fails with `500`.
     pub lookup_broken: bool,
+    /// What a token's read of itself answers (`200`) instead of its record.
+    pub token_self: Option<Value>,
     /// Discussions a listing leaves out (past a page cap, or not listed yet); reading one by
     /// its id still works.
     pub hidden_discussions: std::collections::HashSet<String>,
@@ -615,6 +617,9 @@ fn route(
             _ => not_found(),
         },
         ("GET", ["api", "v4", "personal_access_tokens", "self"]) => {
+            if let Some(answer) = st.token_self.clone() {
+                return ok(answer);
+            }
             let t = &st.tokens[&token];
             ok(json!({"scopes": t.scopes, "expires_at": t.expires_at, "active": t.active}))
         }

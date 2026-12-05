@@ -537,6 +537,63 @@ async fn a_served_token_that_can_act_as_other_users_is_not_used() {
     t.finish().await;
 }
 
+/// (FIX-339) A token whose record lists no scopes says nothing about what it may do: it is not
+/// used, and nothing is concluded about it until its record can be read.
+#[tokio::test]
+async fn a_served_token_whose_scopes_cannot_be_read_is_not_used() {
+    let t = start(
+        Options {
+            tune: |s| s.poll_override = Some(Duration::from_millis(100)),
+            ..Options::default()
+        },
+        |_| {},
+    )
+    .await;
+    let unreadable = [
+        json!({"active": true}),
+        json!({"scopes": null, "active": true}),
+        json!({"scopes": "api", "active": true}),
+    ];
+    let mut served = String::new();
+    for (answer, version) in unreadable.into_iter().zip(2u64..) {
+        let token = {
+            let mut st = t.gl.state();
+            st.token_self = Some(answer.clone());
+            st.new_token(NM, &["api"], None)
+        };
+        t.h.core.add_presence(presence_of(
+            t.presence,
+            t.integration,
+            t.connection,
+            &token,
+            version,
+        ));
+        t.wait("the new token served", || {
+            (current(&t) == token).then_some(())
+        })
+        .await;
+        let r = t.op("message.post", t.post("Issue:501", json!({}))).await;
+        assert_ne!(r.outcome, Outcome::Ok, "{answer}: {r:?}");
+        // A poll that was under way with the token before is over by now.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let polls = t.gl.state().polls();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(t.gl.state().polls(), polls, "{answer}: polled with it");
+        served = token;
+    }
+    assert!(t.notes(ISSUE).is_empty(), "{:?}", t.notes(ISSUE));
+    assert!(t.events().is_empty(), "{:?}", t.events());
+    // Once the record reads, the same token is used.
+    let polls = t.gl.state().polls();
+    t.gl.state().token_self = None;
+    t.wait("polls again", || {
+        (t.gl.state().polls() > polls).then_some(())
+    })
+    .await;
+    assert_eq!(current(&t), served);
+    t.finish().await;
+}
+
 #[tokio::test]
 async fn a_token_replaced_in_time_is_never_reported_dead() {
     let t = start(

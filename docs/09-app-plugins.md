@@ -355,8 +355,9 @@ endpoint would answer `decrypt=true` with the contact points' settings and secre
 **What an app refuses (`apps[].refuse`, FIX-339, SEC-195).** An app-wide list of what is never
 sent to it, for a service where one request header, parameter or kind of token turns an account
 into somebody else. Absent = nothing is refused (and no change to the package's snapshot hash).
-Built-in user: `gitlab` (1.13.0: `Sudo`, `sudo` and the `sudo` scope; `26 §Acting as another
-user`).
+Built-in user: `gitlab` (1.13.0: the headers `Sudo`, `PRIVATE-TOKEN` and `Job-Token`, the
+parameters `sudo`, `private_token`, `access_token` and `job_token`, and the `sudo` scope; `26
+§Acting as another user`).
 
 ```yaml
     refuse:

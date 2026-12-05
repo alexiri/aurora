@@ -325,6 +325,57 @@
     headers: { content-type: application/json }
     body: '{"query":"{ currentUser { id } }","sudo":"root"}'
   expect: { refused: request_input_refused }
+# GitLab prefers a token of the request over the injected one: no request carries its own, on the
+# API, GraphQL or git, whether or not a tool matches it.
+- name: "other token: the PRIVATE-TOKEN header is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/user", headers: { PRIVATE-TOKEN: "glpat-other" } }
+  expect: { app: gitlab, refused: request_input_refused }
+- name: "other token: the Job-Token header is refused on git"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/group/demo.git/info/refs?service=git-upload-pack", headers: { JOB-TOKEN: "job-other" } }
+  expect: { refused: request_input_refused }
+- name: "other token: a private_token parameter is refused"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/api/v4/projects?private_token=glpat-other" }
+  expect: { refused: request_input_refused }
+- name: "other token: an access_token parameter is refused on git"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request: { method: GET, url: "https://gitlab.com/group/demo.git/info/refs?service=git-upload-pack&access_token=other" }
+  expect: { refused: request_input_refused }
+- name: "other token: a job_token member is refused on GraphQL"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/graphql"
+    headers: { content-type: application/json }
+    body: '{"query":"{ currentUser { id } }","job_token":"job-other"}'
+  expect: { refused: request_input_refused }
+- name: "other token: a private_token form field is refused on a request no tool matches"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/users/5/impersonation_tokens"
+    headers: { content-type: application/x-www-form-urlencoded }
+    body: "name=x&private_token=glpat-other"
+  expect: { refused: request_input_refused }
+# No tool covers making a token for another user: only a grant of the whole connection reaches it.
+- name: "negative: no tool makes an impersonation token"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/users/5/impersonation_tokens"
+    headers: { content-type: application/json }
+    body: '{"name":"x","scopes":["api"]}'
+  expect: { app: gitlab, no_tool: true }
+- name: "negative: no tool makes a token for another user"
+  connection: { credentials: { access_token: "tok-fixture-1" } }
+  request:
+    method: POST
+    url: "https://gitlab.com/api/v4/users/5/personal_access_tokens"
+    headers: { content-type: application/json }
+    body: '{"name":"x","scopes":["api"]}'
+  expect: { app: gitlab, no_tool: true }
 - name: "sudo: a search for the word is not a sudo parameter"
   connection: { credentials: { access_token: "tok-fixture-1" } }
   request: { method: GET, url: "https://gitlab.com/api/v4/projects/42/search?scope=blobs&search=sudo" }

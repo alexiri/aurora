@@ -97,11 +97,13 @@ apps:
         inject:
           - basic: { user: oauth2, password: "{credentials.access_token}" }
     # GitLab lets an administrator's token with the sudo scope act as any other user, through the
-    # Sudo header or a sudo parameter. No such token is used, and no request carries either.
+    # Sudo header or a sudo parameter; and it prefers a token the request brings (PRIVATE-TOKEN,
+    # Job-Token, private_token, access_token, job_token) over the injected one. No token with the
+    # sudo scope is used, and no request carries any of these.
     refuse:
-      request_headers: [Sudo]
-      request_params: [sudo]
-      message: "It would act as another GitLab user."
+      request_headers: [Sudo, PRIVATE-TOKEN, Job-Token]
+      request_params: [sudo, private_token, access_token, job_token]
+      message: "Requests use only the connected account, as itself: not another user (sudo) and not another token."
       token_scopes:
         scopes: [sudo]
         path: /api/v4/personal_access_tokens/self

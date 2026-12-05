@@ -68,7 +68,7 @@ pub fn is_refused(account: &Account) -> bool {
 
 #[derive(Debug, Deserialize)]
 struct TokenInfo {
-    #[serde(default)]
+    /// Required: an answer that lists no scopes says nothing about what the token may do.
     scopes: Vec<String>,
     #[serde(default)]
     expires_at: Option<String>,

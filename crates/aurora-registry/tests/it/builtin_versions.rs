@@ -160,8 +160,14 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     check("gitlab", "1.12.0", "1.13.0");
     let new = read("../../plugins/builtin/gitlab/plugin.yaml");
     let refuse = new.apps[0].refuse.as_ref().expect("gitlab refuses");
-    assert_eq!(refuse.request_headers, ["Sudo"]);
-    assert_eq!(refuse.request_params, ["sudo"]);
+    assert_eq!(
+        refuse.request_headers,
+        ["Sudo", "PRIVATE-TOKEN", "Job-Token"]
+    );
+    assert_eq!(
+        refuse.request_params,
+        ["sudo", "private_token", "access_token", "job_token"]
+    );
     let scopes = refuse.token_scopes.as_ref().expect("token scopes");
     assert_eq!(scopes.scopes, ["sudo"]);
     let old = read("tests/fixtures/previous/gitlab-1.12.0.yaml");
@@ -175,7 +181,12 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     assert_eq!(
         dropped,
         [
+            "the `Job-Token` request header",
+            "the `PRIVATE-TOKEN` request header",
             "the `Sudo` request header",
+            "the `access_token` request parameter",
+            "the `job_token` request parameter",
+            "the `private_token` request parameter",
             "the `sudo` request parameter",
             "tokens with the `sudo` scope",
         ]

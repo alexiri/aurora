@@ -16,7 +16,11 @@ to GitLab; agents never see the token.
   - `api` additionally lets them create and change things. `write_repository` lets them push code.
   - **Don't tick `sudo`.** It lets a token act as any other user, and Aurora refuses such a token,
     when you connect it and later. Aurora also refuses any request to GitLab that carries a `Sudo`
-    header or a `sudo` parameter.
+    header or a `sudo` parameter, or a token of its own (a `PRIVATE-TOKEN` or `Job-Token` header, a
+    `private_token`, `access_token` or `job_token` parameter): requests use the connected account
+    only.
+  - To check for these, Aurora reads form and JSON request bodies in full: a body over 10 MiB,
+    including a multipart upload, is refused.
 - **Sign in with GitLab** (OAuth). An administrator registers a GitLab application once (see
   below), then people connect with *Sign in with GitLab*. Aurora offers read access by default; write access is a
   separate, clearly marked choice. Tokens refresh automatically.

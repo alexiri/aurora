@@ -247,6 +247,106 @@ async fn an_app_without_a_refuse_block_forwards_the_same_requests() {
     assert_forwarded(&r, "post");
 }
 
+// ------------------------------------------------------------------ the shipped GitLab list
+
+/// What the shipped GitLab package refuses of a request, as its snapshot carries it.
+fn gitlab_refuses() -> Value {
+    let yaml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/builtin/gitlab/plugin.yaml"
+    ))
+    .unwrap();
+    let manifest = aurora_registry::Manifest::parse(&yaml, "9.9.9").unwrap();
+    let mut refuse = serde_json::to_value(manifest.apps[0].refuse.as_ref().unwrap()).unwrap();
+    refuse.as_object_mut().unwrap().remove("token_scopes");
+    refuse
+}
+
+/// GitLab takes another user from `sudo`, and another token than the injected one from these
+/// headers and parameters: none of them leaves, however it is written and wherever it is put.
+#[tokio::test]
+async fn gitlab_takes_no_other_user_and_no_other_token_from_a_request() {
+    let env = env_with(gitlab_refuses()).await;
+    let assert_refused = |r: &Reply, what: &str| {
+        assert_eq!(r.status, 403, "{what}: {}", r.body);
+        assert_eq!(r.code(), "request_input_refused", "{what}: {}", r.body);
+        assert!(!r.body.contains("path="), "{what}: {}", r.body);
+    };
+    for name in ["Sudo", "PRIVATE-TOKEN", "Job-Token"] {
+        for spelled in [
+            name.to_owned(),
+            name.to_ascii_lowercase(),
+            name.to_ascii_uppercase(),
+            name.replace('-', "_"),
+        ] {
+            let header = format!("{spelled}: glpat-other\r\n");
+            assert_refused(&get(&env, "/x", &header).await, &header);
+        }
+    }
+    let multi = "Content-Type: multipart/form-data; boundary=b\r\n";
+    for name in ["sudo", "private_token", "access_token", "job_token"] {
+        let upper = name.to_ascii_uppercase();
+        let escaped = format!("%{:02X}{}", name.as_bytes()[0], &name[1..]);
+        for q in [
+            format!("{name}=v"),
+            format!("{upper}=v"),
+            format!("{escaped}=v"),
+            format!("per_page=1&{name}=v"),
+            format!("per_page=1;{name}=v"),
+            format!("{name}[]=v"),
+            format!("[{name}]=v"),
+            format!("+{name}=v"),
+        ] {
+            assert_refused(&get(&env, &format!("/x?{q}"), "").await, &q);
+        }
+        for (headers, body) in [
+            (
+                "Content-Type: application/json\r\n",
+                format!(r#"{{"title":"t","{name}":"v"}}"#),
+            ),
+            (
+                "Content-Type: application/json\r\n",
+                format!(r#"{{"{upper}":"v"}}"#),
+            ),
+            (
+                "Content-Type: application/x-www-form-urlencoded\r\n",
+                format!("title=t&{escaped}=v"),
+            ),
+            ("", format!(r#"{{"{name}":"v"}}"#)),
+            ("", format!("{name}=v")),
+            (
+                multi,
+                format!(
+                    "--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\nv\r\n--b--\r\n"
+                ),
+            ),
+            (
+                "Content-Type: application/xml\r\n",
+                format!("<hash><{name}>v</{name}></hash>"),
+            ),
+        ] {
+            let r = send(&env, "POST", "/x", headers, &body).await;
+            assert_refused(&r, &format!("{headers:?} {body}"));
+        }
+    }
+    for q in ["search=private_token", "token=v", "runners_token=v"] {
+        assert_forwarded(&get(&env, &format!("/x?{q}"), "").await, q);
+    }
+    assert_forwarded(
+        &get(&env, "/x", "X-Private-Token-Note: v\r\n").await,
+        "note",
+    );
+    let r = send(
+        &env,
+        "POST",
+        "/x",
+        "Content-Type: application/json\r\n",
+        r#"{"token":"trigger","description":"rotate the private_token"}"#,
+    )
+    .await;
+    assert_forwarded(&r, "other members");
+}
+
 // ------------------------------------------------------------------ a token's scopes
 
 struct Fx {
