@@ -232,6 +232,81 @@ fn a_route_that_holds_less_is_reported_and_one_that_holds_more_is_not() {
     assert_eq!(undo("{ href: url }", "{ href: string }"), []);
 }
 
+/// A condition on a boolean is held as one on a text is: another value, or a body without the
+/// member too, takes other requests.
+#[test]
+fn a_boolean_condition_that_changes_is_reported() {
+    let picked = "when_body: { member: operation, value: upload }";
+    let boolean = |value: &str| {
+        parse(&with(
+            "grants: { block_untooled: true }",
+            picked,
+            &format!("when_body: {{ member: force, value: {value} }}"),
+        ))
+    };
+    for (was, now) in [
+        ("false", "true"),
+        ("true", "false"),
+        ("false", "false, or_absent: true"),
+        ("true", "true, or_absent: true"),
+        // A text is not the boolean it spells.
+        ("\"true\"", "true"),
+    ] {
+        let w = widens(&boolean(was), &boolean(now));
+        assert!(kinds(&w).contains(&"tool_reach"), "{was} -> {now}: {w:?}");
+    }
+    assert_eq!(
+        widens(&boolean("false, or_absent: true"), &boolean("false")),
+        []
+    );
+}
+
+/// The shipped release of a lock by force, moved into the tool for pushes, which does not ask:
+/// that tool takes more, and the one rules and the ask by default named is gone.
+#[test]
+fn a_release_by_force_moved_into_a_tool_that_does_not_ask_is_reported() {
+    let yaml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/builtin/gitlab/plugin.yaml"
+    ))
+    .unwrap();
+    let old = parse(&yaml.replacen("min_core: 0.1.0", "min_core: 0.0.1", 1));
+    let mut new = old.clone();
+    let write = &mut new.apps[0]
+        .tools
+        .as_mut()
+        .unwrap()
+        .write
+        .as_mut()
+        .unwrap()
+        .items;
+    let at = write
+        .iter()
+        .position(|t| t.id == "git_lfs_force_unlock")
+        .unwrap();
+    let force = write.remove(at);
+    assert!(force.approval.is_some());
+    let push = write.iter_mut().find(|t| t.id == "git_lfs_push").unwrap();
+    assert!(push.approval.is_none());
+    push.routes.extend(force.routes);
+    new.apps[0].approvals.remove("git_lfs_force_unlock");
+    let w = widens(&old, &new);
+    assert!(
+        w.iter().any(|x| matches!(x,
+            Widening::ToolReach { tool, what, .. }
+                if tool == "git_lfs_push" && what.contains("*.git/info/lfs/locks/*/unlock"))),
+        "{w:?}"
+    );
+    assert!(
+        w.contains(&Widening::ToolEscape {
+            app: "gitlab".to_owned(),
+            tool: "git_lfs_force_unlock".to_owned(),
+            removed: true,
+        }),
+        "{w:?}"
+    );
+}
+
 #[test]
 fn a_card_row_that_shows_on_fewer_requests_is_reported() {
     let id = r#"{ label: Id, source: tail_segment, tail: "*.box/objects/{}" }"#;

@@ -418,7 +418,7 @@ async fn gitlab_lfs_a_release_by_force_asks_even_under_a_full_grant() {
 }
 
 /// Under a `-` segment are GitLab's own routes: a path there that ends like a git operation is
-/// no git tool, and is sent with no credential at all.
+/// no git tool, and is refused, under a grant of the whole connection and under a secret.
 #[tokio::test]
 async fn gitlab_lfs_a_git_path_under_a_dash_segment_is_refused() {
     for env in [shipped_gitlab().await, gitlab_with_a_secret().await] {
