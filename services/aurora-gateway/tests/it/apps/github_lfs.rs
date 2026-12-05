@@ -3,6 +3,7 @@
 //! full grant, and the reads and writes added so that agents keep working (D-564, D-565).
 
 use super::*;
+use aurora_testkit::git_server::GitServer;
 use base64::engine::general_purpose::STANDARD;
 
 const LFS: &str = "Content-Type: application/vnd.git-lfs+json; charset=utf-8\r\n";
@@ -36,6 +37,13 @@ pub(super) fn batch_answer(host: &str, path: &str, body: &[u8]) -> Response<Full
         format!("https://lfs.github.com/gh/demo/objects/{OID}/verify")
     };
     let remote = format!("RemoteAuth {REMOTE_AUTH}");
+    if upload && path.contains("/signed.git/") {
+        // No header at all: the address on the other server is itself the credential.
+        let href = format!("{upload_at}&X-Amz-Signature={SIGNATURE}");
+        let answer = json!({"objects": [{"oid": OID, "size": 5,
+                                         "actions": {"upload": {"href": href}}}]});
+        return Response::new(Full::new(Bytes::from(answer.to_string())));
+    }
     let upload_actions = json!({
         "href": upload_at,
         "expires_in": 3600,
@@ -235,6 +243,173 @@ async fn github_lfs_an_upload_that_needs_a_withheld_credential_is_answered_as_an
     );
     assert_eq!(upload["header"], json!({}), "{}", r.body);
     assert!(v["objects"][0].get("error").is_none(), "{}", r.body);
+}
+
+/// An upload address on another server that is itself the credential (a signed address, no
+/// header) is no more passed on than a header would be.
+#[tokio::test]
+async fn github_lfs_a_signed_upload_address_on_another_server_never_reaches_a_caller() {
+    let env = shipped_github(Grant::Full).await;
+    let signed = "/gh/signed.git/info/lfs/objects/batch";
+    let r = send_host_with(&env, "POST", "localhost", signed, LFS, UPLOAD).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for needle in [SIGNATURE, "X-Amz", "github-cloud"] {
+        assert!(!r.body.contains(needle), "{needle}: {}", r.body);
+    }
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["objects"][0]["error"]["code"], 403, "{}", r.body);
+    assert!(v["objects"][0].get("actions").is_none(), "{}", r.body);
+}
+
+/// The github.com app over TLS: git on `github.com`, objects on other hosts. An upload batch
+/// for a new object comes back as its error, whether GitHub offers a header or a signed address;
+/// an object it holds is answered as sent, and a download keeps its signed address.
+#[tokio::test]
+async fn github_com_lfs_uploads_to_another_host_are_errors_and_downloads_keep_their_address() {
+    use aurora_testkit::git_server::{GITHUB_ANSWER_REMOTE_AUTH, GITHUB_ANSWER_SIGNATURE};
+    let server = GitServer::start().await;
+    server.serve_lfs_as_github("https://github-cloud.githubusercontent.com");
+    server.require_token("x-access-token", "GHTOKEN");
+    let held = b"a large file GitHub holds";
+    server.add_lfs_object(held);
+    let plain: SocketAddr = server.base().rsplit('/').next().unwrap().parse().unwrap();
+    let (egress, server_ca) = super::sandbox_lfs::tls_front(plain, &["github.com"]).await;
+    let w = World {
+        org: Uuid::now_v7(),
+        ws: Uuid::now_v7(),
+        agent: Uuid::now_v7(),
+    };
+    let c = conn(&w, "github", "gh", None);
+    let (env, ..) = start_via(
+        w,
+        shipped_github_snapshot(),
+        &[("gh", r#"{"access_token":"GHTOKEN"}"#)],
+        granted(c),
+        Some(server_ca),
+        None,
+        None,
+        false,
+        Some(egress.to_string()),
+    )
+    .await;
+    let oid = {
+        use sha2::{Digest as _, Sha256};
+        |b: &[u8]| -> String {
+            Sha256::digest(b)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        }
+    };
+    let (new, old) = (oid(b"a new large file"), oid(held));
+    let batch = |operation: &str| {
+        json!({"operation": operation, "objects": [
+            {"oid": new, "size": 16}, {"oid": old, "size": held.len()}]})
+        .to_string()
+    };
+    let path = "/group/demo.git/info/lfs/objects/batch";
+
+    let (status, body) = over_tls(env.proxy, "github.com", path, &batch("upload")).await;
+    assert_eq!(status, 200, "{body}");
+    for needle in [
+        GITHUB_ANSWER_SIGNATURE,
+        GITHUB_ANSWER_REMOTE_AUTH,
+        "github-cloud.s3",
+        "lfs.github.com",
+        "GHTOKEN",
+    ] {
+        assert!(!body.contains(needle), "{needle}: {body}");
+    }
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["objects"][0]["error"]["code"], 403, "{body}");
+    assert!(v["objects"][0].get("actions").is_none(), "{body}");
+    assert_eq!(v["objects"][1], json!({"oid": old, "size": held.len()}));
+
+    let (status, body) = over_tls(env.proxy, "github.com", path, &batch("download")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(GITHUB_ANSWER_REMOTE_AUTH), "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let href = v["objects"][1]["actions"]["download"]["href"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        href.starts_with("https://github-cloud.githubusercontent.com/alambic/")
+            && href.contains("X-Amz-Signature="),
+        "{body}"
+    );
+    // GitHub got the connection's credential, which the gateway added.
+    let sent = format!("Basic {}", STANDARD.encode("x-access-token:GHTOKEN"));
+    assert!(
+        server
+            .requests()
+            .iter()
+            .all(|r| r.authorization.as_deref() == Some(sent.as_str())),
+        "{:?}",
+        server.requests()
+    );
+}
+
+/// The shipped GitHub package, compiled.
+fn shipped_github_snapshot() -> Value {
+    let path = format!(
+        "{}/../../plugins/builtin/github/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m = aurora_registry::Manifest::parse(&std::fs::read_to_string(&path).unwrap(), "9.9.9")
+        .unwrap();
+    for a in &mut m.apps {
+        a.agent = None;
+    }
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    serde_json::from_slice(&compiled.json).unwrap()
+}
+
+/// A Git LFS `POST` to `https://<host><path>` through the proxy, inside a `CONNECT` tunnel
+/// whose certificate is the gateway's, as `git-lfs` sends it: `(status, body)`.
+async fn over_tls(proxy: SocketAddr, host: &str, path: &str, body: &str) -> (u16, String) {
+    let mut s = crate::common::connect(proxy).await;
+    let auth = STANDARD.encode(format!("agent:{TOKEN}"));
+    s.write_all(
+        format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(s.read_u8().await.unwrap());
+    }
+    assert!(head.starts_with(b"HTTP/1.1 200"), "{head:?}");
+    let tls = tokio_rustls::TlsConnector::from(crate::common::client_config(
+        &crate::common::trust_pem(proxy),
+        &[b"http/1.1"],
+    ));
+    let mut s = tls
+        .connect(host.to_owned().try_into().unwrap(), s)
+        .await
+        .unwrap();
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\n{LFS}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    s.flush().await.unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut out)).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, dechunk(body))
 }
 
 #[tokio::test]

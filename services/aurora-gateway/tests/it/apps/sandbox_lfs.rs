@@ -128,7 +128,10 @@ const HOST: &str = "gitlab.sandbox-journey.test";
 /// A TLS server for `hosts` (certificate of a CA made here) in front of the plain git server,
 /// behind an egress proxy that answers `CONNECT <host>:443` with it for each of them. Returns
 /// the egress proxy's address and the CA.
-async fn tls_front(plain: SocketAddr, hosts: &'static [&'static str]) -> (SocketAddr, String) {
+pub(super) async fn tls_front(
+    plain: SocketAddr,
+    hosts: &'static [&'static str],
+) -> (SocketAddr, String) {
     let (cfg, ca) = crate::common::private_ca_server_for(hosts);
     let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();

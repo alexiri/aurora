@@ -261,7 +261,7 @@ fn cases() -> Vec<Case> {
             "POST",
             "issues/7/labels",
             json!({"labels": ["bug", "urgent"]}),
-            &[("Issue", "7"), ("Labels added", "bug, urgent")],
+            &[("Issue", "7"), ("Labels added", "\"bug\", \"urgent\"")],
         ),
         (
             "remove_issue_label",
@@ -280,8 +280,8 @@ fn cases() -> Vec<Case> {
             json!({"reviewers": ["octo", "mona"], "team_reviewers": ["core"]}),
             &[
                 ("Pull request", "12"),
-                ("Reviewers", "octo, mona"),
-                ("Teams", "core"),
+                ("Reviewers", "\"octo\", \"mona\""),
+                ("Teams", "\"core\""),
             ],
         ),
         (
@@ -503,10 +503,57 @@ fn workflow_inputs_are_shown_whole_or_nobody_is_asked() {
         let (_, why) = asked(bad.clone());
         assert_eq!(why, Some(Unshown::Unread("Inputs".into())), "{bad}");
     }
-    let many: serde_json::Map<String, Value> =
-        (0..101).map(|i| (format!("k{i}"), json!("v"))).collect();
-    let (_, why) = asked(json!({"ref": "main", "inputs": many}));
-    assert!(why.is_some());
+    let many = |n: usize| -> serde_json::Map<String, Value> {
+        (0..n).map(|i| (format!("k{i}"), json!("v"))).collect()
+    };
+    let (s, why) = asked(json!({"ref": "main", "inputs": many(25)}));
+    assert_eq!(why, None, "{s:?}");
+    let (_, why) = asked(json!({"ref": "main", "inputs": many(26)}));
+    assert_eq!(why, Some(Unshown::TooLong("Inputs".into())));
+}
+
+/// A name with a comma in it, which GitHub allows in a label, stays one name on the card: each
+/// entry of a list is quoted.
+#[test]
+fn every_name_of_a_list_is_one_name_on_the_card() {
+    let list = |tool: &str, rest: &str, body: Value, label: &str| {
+        let path = format!("/repos/acme/web/{rest}");
+        let body = serde_json::to_vec(&body).unwrap();
+        let (s, why) = card("github", tool, "POST", &path, &body);
+        assert_eq!(why, None, "{s:?}");
+        rows(&s)
+            .iter()
+            .find(|r| r.0 == label)
+            .map(|r| r.1.to_owned())
+    };
+    let labels = |names: Value| {
+        list(
+            "add_issue_labels",
+            "issues/7/labels",
+            json!({ "labels": names }),
+            "Labels added",
+        )
+    };
+    assert_eq!(labels(json!(["bug, ui"])).as_deref(), Some(r#""bug, ui""#));
+    assert_eq!(
+        labels(json!(["bug", "ui"])).as_deref(),
+        Some(r#""bug", "ui""#)
+    );
+    assert_eq!(
+        labels(json!(["a\", \"b"])).as_deref(),
+        Some(r#""a\", \"b""#)
+    );
+    assert_eq!(labels(json!([""])).as_deref(), Some(r#""""#));
+    assert_eq!(labels(json!([])).as_deref(), Some("(empty list)"));
+    for (key, row) in [("reviewers", "Reviewers"), ("team_reviewers", "Teams")] {
+        let said = list(
+            "request_reviewers",
+            "pulls/12/requested_reviewers",
+            json!({ key: ["octo, mona"] }),
+            row,
+        );
+        assert_eq!(said.as_deref(), Some(r#""octo, mona""#), "{key}");
+    }
 }
 
 #[test]

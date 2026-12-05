@@ -1116,6 +1116,32 @@ mod tests {
         assert!(why.contains("no `data`[5]"), "{why}");
     }
 
+    /// Refusing every body is stricter than any check but for one thing: it lets an empty body
+    /// through, which a check without `empty_ok` refused.
+    #[test]
+    fn refusing_every_body_is_looser_only_than_a_check_that_refused_an_empty_one() {
+        let read = |v: Value| -> BodyCheck { serde_json::from_value(v).unwrap() };
+        let none = read(json!({"refuse_body": true}));
+        for was in [
+            json!({"allow_keys": ["a"]}),
+            json!({"json_only": true, "allow_keys": ["a"]}),
+            json!({}),
+        ] {
+            assert!(none.looser_than(&read(was.clone())), "{was}");
+        }
+        for was in [
+            json!({"refuse_body": true}),
+            json!({"empty_ok": true}),
+            json!({"empty_ok": true, "json_only": true, "allow_keys": ["a"]}),
+        ] {
+            assert!(!none.looser_than(&read(was.clone())), "{was}");
+        }
+        // Taking a body again is looser than refusing every one.
+        for now in [json!({}), json!({"empty_ok": true, "allow_keys": ["a"]})] {
+            assert!(read(now.clone()).looser_than(&none), "{now}");
+        }
+    }
+
     #[test]
     fn the_first_steps_model_carries_only_the_keys_the_script_sends() {
         let c = check();

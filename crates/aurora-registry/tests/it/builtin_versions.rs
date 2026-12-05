@@ -119,6 +119,77 @@ fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0()
     assert_eq!(untooled, ["github", "github-ghes"]);
 }
 
+/// A later version that took a body again where a write refuses every one, or showed a
+/// workflow name the server reads as another, would be held for an administrator.
+#[test]
+fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
+    use aurora_registry::diff::Widening;
+    use aurora_registry::manifest::Source;
+    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let mut takes_a_body = shipped.clone();
+    let mut no_check = shipped.clone();
+    let mut any_name = shipped.clone();
+    for a in &mut takes_a_body.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for t in &mut write.items {
+            if let Some(c) = t.body_check.as_mut().filter(|c| c.refuse_body) {
+                c.refuse_body = false;
+                c.empty_ok = true;
+            }
+        }
+    }
+    for a in &mut no_check.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for t in &mut write.items {
+            if t.body_check.as_ref().is_some_and(|c| c.refuse_body) {
+                t.body_check = None;
+            }
+        }
+    }
+    for a in &mut any_name.apps {
+        for f in &mut a.approvals.get_mut("dispatch_workflow").unwrap().fields {
+            if let Source::TailSegment { name_or_number, .. } = &mut f.source {
+                *name_or_number = false;
+            }
+        }
+    }
+    let bodies = |new: &Manifest| -> Vec<(String, String, bool)> {
+        widens(&shipped, new)
+            .into_iter()
+            .map(|w| match w {
+                Widening::BodyCheck { app, tool, dropped } => (app, tool, dropped),
+                other => panic!("widens more than a body check: {other:?}"),
+            })
+            .collect()
+    };
+    for (new, dropped) in [(&takes_a_body, false), (&no_check, true)] {
+        let want: Vec<(String, String, bool)> = ["github", "github-ghes"]
+            .iter()
+            .flat_map(|a| {
+                ["cancel_workflow_run", "remove_issue_label"]
+                    .map(|t| ((*a).to_owned(), t.to_owned(), dropped))
+            })
+            .collect();
+        let mut got = bodies(new);
+        got.sort();
+        assert_eq!(got, want);
+    }
+    let rows: Vec<(String, Option<String>)> = widens(&shipped, &any_name)
+        .into_iter()
+        .map(|w| match w {
+            Widening::CardRow { app, tool, row } => {
+                assert_eq!(tool, "dispatch_workflow");
+                (app, row)
+            }
+            other => panic!("widens more than a card row: {other:?}"),
+        })
+        .collect();
+    let row = |a: &str| (a.to_owned(), Some("Workflow".to_owned()));
+    assert_eq!(rows, [row("github"), row("github-ghes")]);
+    // The shipped version loses nothing over itself.
+    assert!(widens(&shipped, &shipped).is_empty());
+}
+
 /// (FIX-342) 2.8.0 added warnings to the file card; an install on 2.7.0 gets them with the
 /// shipped version, and going back would drop them, which is reported.
 #[test]

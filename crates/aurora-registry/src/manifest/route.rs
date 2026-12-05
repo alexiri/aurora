@@ -404,3 +404,161 @@ fn web_address(s: &str) -> bool {
         && !authority.contains(['@', '\\'])
         && !s.chars().any(|c| c.is_control() || c.is_whitespace())
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use serde_json::json;
+
+    fn origin(https: bool, host: &str, port: u16) -> Origin {
+        Origin {
+            https,
+            host: host.to_owned(),
+            port,
+        }
+    }
+
+    #[test]
+    fn an_origin_holds_only_addresses_plainly_on_its_scheme_host_and_port() {
+        let o = origin(true, "git.example.com", 443);
+        for href in [
+            "https://git.example.com",
+            "https://git.example.com/a/b",
+            "https://git.example.com:443/a",
+            "https://GIT.Example.COM/a",
+            "https://git.example.com#a",
+        ] {
+            assert!(o.holds(href), "{href}");
+        }
+        for href in [
+            "http://git.example.com/a",
+            "http://git.example.com:443/a",
+            // A scheme written otherwise is not read: not held.
+            "HTTPS://git.example.com/a",
+            "//git.example.com/a",
+            "git.example.com/a",
+            "https://git.example.com:444/a",
+            "https://git.example.com:/a",
+            "https://git.example.com:+443/a",
+            "https://git.example.com:99999/a",
+            "https://user@git.example.com/a",
+            "https://user:pw@git.example.com/a",
+            "https://git.example.com@other.example/a",
+            "https://other.example\\@git.example.com/a",
+            "https://git.example.com.other.example/a",
+            "https://other.example/https://git.example.com/a",
+            "",
+        ] {
+            assert!(!o.holds(href), "{href}");
+        }
+        let o = origin(false, "localhost", 8080);
+        assert!(o.holds("http://localhost:8080/a"));
+        assert!(!o.holds("http://localhost/a"));
+        assert!(!o.holds("https://localhost:8080/a"));
+        assert!(origin(false, "localhost", 80).holds("http://localhost/a"));
+        let o = origin(true, "[::1]", 443);
+        assert!(o.holds("https://[::1]/a") && o.holds("https://[::1]:443/a"));
+        assert!(!o.holds("https://[::1]:444/a"));
+    }
+
+    fn rule() -> NeedsHeader {
+        NeedsHeader {
+            list: "objects".into(),
+            actions: "actions".into(),
+            header: "Authorization".into(),
+            message: "no".into(),
+        }
+    }
+
+    /// The entry `entry` as the caller gets it from a request on `https://git.example.com`,
+    /// whose answer's shape keeps all of it but headers.
+    fn answered(entry: &Value) -> Value {
+        let mut reduced = entry.clone();
+        for a in reduced
+            .get_mut("actions")
+            .and_then(Value::as_object_mut)
+            .into_iter()
+            .flat_map(|a| a.values_mut())
+        {
+            a.as_object_mut().unwrap().remove("header");
+        }
+        let sent = json!({"objects": [entry]}).to_string();
+        let reduced = json!({"objects": [reduced]}).to_string();
+        let out = rule()
+            .apply(
+                sent.as_bytes(),
+                reduced.as_bytes(),
+                &origin(true, "git.example.com", 443),
+            )
+            .unwrap();
+        serde_json::from_slice::<Value>(&out).unwrap()["objects"][0].clone()
+    }
+
+    /// An upload or confirmation on another server cannot be made with anything the caller may
+    /// be given: neither with a header nor with an address that is itself signed. On the
+    /// request's own server the gateway adds the credential, unless the address carries a query.
+    #[test]
+    fn an_action_on_another_server_or_with_a_query_makes_its_entry_an_error() {
+        let own = "https://git.example.com/storage/a";
+        let far = "https://storage.example.net/a";
+        let error = json!({"oid": "a", "error": {"code": 403, "message": "no"}});
+        for actions in [
+            json!({"upload": {"href": far, "header": {"Authorization": "x"}}}),
+            json!({"upload": {"href": format!("{far}?X-Amz-Signature=x")}}),
+            json!({"upload": {"href": far}}),
+            json!({"upload": {"href": far, "header": {"Authorization": null}}}),
+            json!({"upload": {"href": own}, "verify": {"href": far}}),
+            json!({"upload": {"href": format!("{own}?token=x")}}),
+            json!({"upload": {"href": own}, "verify": {"href": format!("{own}?t=x")}}),
+            json!({"upload": {"header": {}}}),
+            json!({"upload": "https://git.example.com/a"}),
+        ] {
+            let entry = json!({"oid": "a", "actions": actions});
+            assert_eq!(answered_loosely(&entry), error, "{entry}");
+        }
+        for entry in [
+            json!({"oid": "a"}),
+            json!({"oid": "a", "actions": {}}),
+            json!({"oid": "a", "actions": {"upload": {"href": own}}}),
+            json!({"oid": "a", "actions": {"upload": {"href": own, "header": {"Authorization": "x"}}}}),
+        ] {
+            let got = answered(&entry);
+            assert!(got.get("error").is_none(), "{entry}: {got}");
+            assert_eq!(got.get("actions").is_some(), entry.get("actions").is_some());
+        }
+    }
+
+    /// [`answered`] also for an action that is no object.
+    fn answered_loosely(entry: &Value) -> Value {
+        if entry["actions"]
+            .as_object()
+            .is_some_and(|a| a.values().all(Value::is_object))
+        {
+            return answered(entry);
+        }
+        let body = json!({"objects": [entry]}).to_string();
+        let out = rule()
+            .apply(
+                body.as_bytes(),
+                body.as_bytes(),
+                &origin(true, "git.example.com", 443),
+            )
+            .unwrap();
+        serde_json::from_slice::<Value>(&out).unwrap()["objects"][0].clone()
+    }
+
+    #[test]
+    fn lists_that_cannot_be_read_side_by_side_withhold_the_answer() {
+        let o = origin(true, "git.example.com", 443);
+        let two = br#"{"objects":[{"oid":"a"},{"oid":"b"}]}"#;
+        let one = br#"{"objects":[{"oid":"a"}]}"#;
+        assert_eq!(rule().apply(two, one, &o), None);
+        assert_eq!(rule().apply(one, two, &o), None);
+        assert_eq!(rule().apply(one, br#"{}"#, &o), None);
+        assert_eq!(rule().apply(one, br#"{"objects":{}}"#, &o), None);
+        assert_eq!(rule().apply(b"not json", one, &o), None);
+        // An answer with no such list holds no entry to act on.
+        assert_eq!(rule().apply(b"{}", b"{}", &o), Some(b"{}".to_vec()));
+    }
+}
