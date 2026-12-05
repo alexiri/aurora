@@ -57,6 +57,13 @@ pub fn manifest(m: &mut Manifest) {
                 for i in &mut g.items {
                     lab(&mut i.name);
                     opt(&mut i.description);
+                    for n in i
+                        .routes
+                        .iter_mut()
+                        .filter_map(|r| r.own_server_actions.as_mut())
+                    {
+                        text(&mut n.message);
+                    }
                 }
             }
         }

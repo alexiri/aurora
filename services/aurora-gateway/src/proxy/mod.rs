@@ -830,7 +830,7 @@ async fn filtered_response(
     }
     let bytes = match filter {
         AnswerFilter::Project(paths) => projected(paths, &prefix),
-        AnswerFilter::Shape(shape) => shape.reduce(&prefix),
+        AnswerFilter::Shape(reduction) => reduction.apply(&prefix),
     };
     let Some(bytes) = bytes else {
         return Err(withheld());

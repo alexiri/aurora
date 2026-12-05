@@ -125,11 +125,14 @@ async fn approvals(pool: &sqlx::PgPool) -> Vec<(String, String, Option<String>)>
 /// below can reach it, on the port a self-hosted instance is served on.
 const HOST: &str = "gitlab.sandbox-journey.test";
 
-/// A TLS server for [`HOST`] (certificate of a CA made here) in front of the plain git
-/// server, behind an egress proxy that answers `CONNECT HOST:443` with it. Returns the egress
-/// proxy's address and the CA.
-async fn tls_front(plain: SocketAddr) -> (SocketAddr, String) {
-    let (cfg, ca) = crate::common::private_ca_server(HOST);
+/// A TLS server for `hosts` (certificate of a CA made here) in front of the plain git server,
+/// behind an egress proxy that answers `CONNECT <host>:443` with it for each of them. Returns
+/// the egress proxy's address and the CA.
+pub(super) async fn tls_front(
+    plain: SocketAddr,
+    hosts: &'static [&'static str],
+) -> (SocketAddr, String) {
+    let (cfg, ca) = crate::common::private_ca_server_for(hosts);
     let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let egress = l.local_addr().unwrap();
@@ -145,8 +148,10 @@ async fn tls_front(plain: SocketAddr) -> (SocketAddr, String) {
                     };
                     head.push(b);
                 }
-                let want = format!("CONNECT {HOST}:443 ");
-                if !head.starts_with(want.as_bytes()) {
+                if !hosts
+                    .iter()
+                    .any(|h| head.starts_with(format!("CONNECT {h}:443 ").as_bytes()))
+                {
                     let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
                     return;
                 }
@@ -162,128 +167,39 @@ async fn tls_front(plain: SocketAddr) -> (SocketAddr, String) {
     (egress, ca)
 }
 
-/// The real journey. `AURORA_SANDBOX_IMAGE` is a built `--target sandbox` image. Not a CI job.
-/// Needs rootless podman with pasta.
-///
-/// ```sh
-/// AURORA_SANDBOX_IMAGE=localhost/<lane>-sandbox:dev \
-///   scripts/dev/test.sh <lane> rust -p aurora-gateway -E 'test(/sandbox_image_lfs/)' \
-///   --run-ignored only --no-capture
-/// ```
-#[tokio::test]
-#[ignore = "needs a built sandbox image (AURORA_SANDBOX_IMAGE)"]
-async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval() {
-    let image = std::env::var("AURORA_SANDBOX_IMAGE").expect("AURORA_SANDBOX_IMAGE");
-
-    // The git server, behind TLS.
-    let server = GitServer::start().await;
-    server.add_repo("group/demo.git");
-    let plain: SocketAddr = server
-        .base()
-        .rsplit('/')
-        .next()
-        .unwrap()
-        .parse()
-        .expect("the git server listens on an address");
-    let (egress, server_ca) = tls_front(plain).await;
-    let public = format!("https://{HOST}");
-    server.serve_lfs(&public);
-    server.require_token("oauth2", CONNECTION_TOKEN);
-    let content = b"the content of a large file\n";
-    let pointer = server.add_lfs_object(content);
-    server.commit(
-        "group/demo.git",
-        "main",
-        &[
-            Change::Put(
-                ".gitattributes".into(),
-                b"*.bin filter=lfs diff=lfs merge=lfs -text\n".to_vec(),
-            ),
-            Change::Put("big.bin".into(), pointer.into_bytes()),
-        ],
-    );
-
-    // The gateway: the shipped GitLab package, a connection granted whole, uploads asked about.
-    let mut db = aurora_testkit::TestDb::new().await;
-    let role_url = db.gateway_role_url().await.unwrap();
-    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
-    let w = World {
-        org: Uuid::now_v7(),
-        ws: Uuid::now_v7(),
-        agent: Uuid::now_v7(),
-    };
-    let manifest = format!(
-        "{}/../../plugins/builtin/gitlab/plugin.yaml",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut m =
-        aurora_registry::Manifest::parse(&std::fs::read_to_string(&manifest).unwrap(), "9.9.9")
-            .unwrap();
-    m.apps[0].agent = None;
-    let p = aurora_registry::snapshot::ActivePackage {
-        manifest: m,
-        digest: "d".into(),
-        publisher: "aurora".into(),
-        hooks_digest: None,
-    };
-    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
-    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
-    let inst = Uuid::now_v7();
-    let mut c = conn(&w, "gitlab", "gl", None);
-    c.instance_id = Some(inst);
+/// The organization, workspace and connection the approval holds refer to.
+async fn seed(pool: &sqlx::PgPool, w: &World, c: &AppConnectionRow, app: &str) {
     sqlx::query(
         "INSERT INTO organizations (id, slug, name, external_id) VALUES ($1,'o','O','ext')",
     )
     .bind(w.org)
-    .execute(db.pool())
+    .execute(pool)
     .await
     .unwrap();
     sqlx::query("INSERT INTO workspaces (id, org_id, slug, name) VALUES ($1,$2,'w','W')")
         .bind(w.ws)
         .bind(w.org)
-        .execute(db.pool())
+        .execute(pool)
         .await
         .unwrap();
     sqlx::query(
         "INSERT INTO app_connections (id, org_id, workspace_id, app_id, package_id, app_version, label, status, credentials_ref) \
-         VALUES ($1,$2,$3,'gitlab','pkg','1','L','active',$4)",
+         VALUES ($1,$2,$3,$4,'pkg','1','L','active',$5)",
     )
     .bind(c.id)
     .bind(w.org)
     .bind(w.ws)
+    .bind(app)
     .bind(&c.credentials_ref)
-    .execute(db.pool())
+    .execute(pool)
     .await
     .unwrap();
-    let creds = json!({ "access_token": CONNECTION_TOKEN }).to_string();
-    let (env, ..) = start_via(
-        w,
-        snap,
-        &[("gl", creds.as_str())],
-        move |w| {
-            let asked = rule(
-                "uploads",
-                "allow",
-                json!([{"type": "connection", "id": c.id, "tools": ["git_lfs_push"]}]),
-                true,
-            );
-            let mut r = granted(c)(w);
-            // The first rule that matches decides.
-            r.ws.rules.insert(0, asked);
-            r.instances
-                .push(instance_row_at(inst, "gitlab", HOST, None));
-            r
-        },
-        Some(server_ca),
-        Some(pool),
-        None,
-        true,
-        Some(egress.to_string()),
-    )
-    .await;
-    let gw_ca = crate::common::trust_pem(env.proxy);
+}
 
-    // The sandbox, as the podman runner starts one.
+/// A container of `image` started as the podman runner starts a sandbox, its supervisor's
+/// proxy pointed at the gateway of `env`.
+async fn start_sandbox(image: &str, env: &Env) -> Sandbox {
+    let gw_ca = crate::common::trust_pem(env.proxy);
     let run = Uuid::now_v7().simple().to_string();
     let sandbox = Sandbox {
         name: format!("aurora-journey-{run}"),
@@ -359,7 +275,7 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
     for v in &vars {
         args.extend(["-e", v.as_str()]);
     }
-    args.push(&image);
+    args.push(image);
     let o = podman(&args).await;
     assert!(o.status.success(), "podman run: {}", said(&o));
     let up = sandbox
@@ -376,6 +292,347 @@ async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval
             .ok("git --version; git lfs version || true; git config --system --list")
             .await
     );
+    sandbox
+}
+
+/// github.com and the hosts its Git LFS answers point at.
+const GITHUB_HOSTS: &[&str] = &[
+    "github.com",
+    "github-cloud.githubusercontent.com",
+    "github-cloud.s3.amazonaws.com",
+    "lfs.github.com",
+];
+
+/// The same journey on the shipped GitHub package (github.com) against the test kit's server
+/// answering as GitHub does: objects on other hosts, a signed address to download, headers that
+/// hold credentials to upload.
+///
+/// ```sh
+/// AURORA_SANDBOX_IMAGE=localhost/<lane>-sandbox:dev \
+///   scripts/dev/test.sh <lane> rust -p aurora-gateway -E 'test(/sandbox_image_github_lfs/)' \
+///   --run-ignored only --no-capture
+/// ```
+#[tokio::test]
+#[ignore = "needs a built sandbox image (AURORA_SANDBOX_IMAGE)"]
+async fn sandbox_image_github_lfs_clones_and_pushes_without_a_credential_from_the_answer() {
+    use aurora_testkit::git_server::{GITHUB_ANSWER_REMOTE_AUTH, GITHUB_ANSWER_SIGNATURE};
+    const TOKEN_OF_CONNECTION: &str = "ghp-sandbox-journey-connection";
+    let image = std::env::var("AURORA_SANDBOX_IMAGE").expect("AURORA_SANDBOX_IMAGE");
+    let server = GitServer::start().await;
+    server.add_repo("group/demo.git");
+    let plain: SocketAddr = server
+        .base()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse()
+        .expect("the git server listens on an address");
+    let (egress, server_ca) = tls_front(plain, GITHUB_HOSTS).await;
+    server.serve_lfs_as_github("https://github-cloud.githubusercontent.com");
+    // Every request on github.com wants the connection's credential; objects are elsewhere.
+    server.require_token("x-access-token", TOKEN_OF_CONNECTION);
+    let content = b"the content of a large file\n";
+    let pointer = server.add_lfs_object(content);
+    server.commit(
+        "group/demo.git",
+        "main",
+        &[
+            Change::Put(
+                ".gitattributes".into(),
+                b"*.bin filter=lfs diff=lfs merge=lfs -text\n".to_vec(),
+            ),
+            Change::Put("big.bin".into(), pointer.into_bytes()),
+        ],
+    );
+
+    let mut db = aurora_testkit::TestDb::new().await;
+    let role_url = db.gateway_role_url().await.unwrap();
+    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
+    let w = World {
+        org: Uuid::now_v7(),
+        ws: Uuid::now_v7(),
+        agent: Uuid::now_v7(),
+    };
+    let manifest = format!(
+        "{}/../../plugins/builtin/github/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m =
+        aurora_registry::Manifest::parse(&std::fs::read_to_string(&manifest).unwrap(), "9.9.9")
+            .unwrap();
+    for a in &mut m.apps {
+        a.agent = None;
+    }
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    let c = conn(&w, "github", "gh", None);
+    seed(db.pool(), &w, &c, "github").await;
+    let creds = json!({ "access_token": TOKEN_OF_CONNECTION }).to_string();
+    let (env, ..) = start_via(
+        w,
+        snap,
+        &[("gh", creds.as_str())],
+        move |w| {
+            let asked = rule(
+                "uploads",
+                "allow",
+                json!([{"type": "connection", "id": c.id, "tools": ["git_lfs_push"]}]),
+                true,
+            );
+            let mut r = granted(c)(w);
+            r.ws.rules.insert(0, asked);
+            // The hosts GitHub keeps objects on: no app claims them, the workspace allows them.
+            for host in &GITHUB_HOSTS[1..] {
+                r.ws.rules.push(rule(
+                    host,
+                    "allow",
+                    json!([{"type": "network", "host": host}]),
+                    false,
+                ));
+            }
+            r
+        },
+        Some(server_ca),
+        Some(pool),
+        None,
+        true,
+        Some(egress.to_string()),
+    )
+    .await;
+    let sandbox = start_sandbox(&image, &env).await;
+
+    // What a command printed under the traces: a batch answer, and no credential.
+    let assert_clean = |traced: &str| {
+        assert!(traced.contains(r#""objects""#), "no batch answer: {traced}");
+        for needle in [
+            GITHUB_ANSWER_SIGNATURE,
+            GITHUB_ANSWER_REMOTE_AUTH,
+            TOKEN_OF_CONNECTION,
+            &STANDARD.encode(format!("x-access-token:{TOKEN_OF_CONNECTION}")),
+        ] {
+            assert!(
+                !traced.contains(needle),
+                "{needle} reached the sandbox: {traced}"
+            );
+        }
+    };
+    const GIT_TRACE: &str =
+        "export GIT_TRACE=1 GIT_TRACE_CURL=1 GIT_CURL_VERBOSE=1 LFS_DEBUG_HTTP=1";
+
+    // A normal clone: the real file, from the signed address on the other host.
+    let url = "https://github.com/group/demo.git";
+    let cloned = sandbox
+        .sh(&format!("{GIT_TRACE}; git clone {url} demo 2>&1"))
+        .await;
+    if !cloned.status.success() {
+        env.log.flush().await;
+        for r in env.rows.lock().unwrap().iter() {
+            println!("{r:?}");
+        }
+        println!("{:#?}", server.requests());
+    }
+    assert!(cloned.status.success(), "{}", said(&cloned));
+    assert_clean(&said(&cloned));
+    let got = sandbox.ok("cat demo/big.bin").await;
+    assert_eq!(got.as_bytes(), content, "the clone holds a pointer file");
+
+    // A file GitHub already has though no commit of the repository names it: the upload batch
+    // is asked about, GitHub asks for nothing, and the push goes through.
+    let known = "a large file the server already holds";
+    server.add_lfs_object(known.as_bytes());
+    sandbox
+        .ok(&format!(
+            "cd demo && printf '%s' '{known}' > known.bin && git add known.bin && git commit -qm known"
+        ))
+        .await;
+    let push = &format!("{GIT_TRACE}; cd demo && git push origin main 2>&1");
+    let ws = w.ws;
+    let mut seen: Vec<Uuid> = Vec::new();
+    let pushed = sandbox.approving(push, db.pool(), ws, &mut seen).await;
+    println!("{}", said(&pushed));
+
+    // A new object: asked about once, and the push fails with a message that says why, for the
+    // header its upload needs stays away.
+    let added = "another large file, pushed from the sandbox";
+    sandbox
+        .ok(&format!(
+            "cd demo && printf '%s' '{added}' > new.bin && git add new.bin && git commit -qm add"
+        ))
+        .await;
+    let before = seen.len();
+    let running = sandbox.sh(push);
+    tokio::pin!(running);
+    let failed = loop {
+        tokio::select! {
+            o = &mut running => break o,
+            id = pending(db.pool(), ws, &seen) => {
+                seen.push(id);
+                approve(db.pool(), id, ws).await;
+            }
+        }
+    };
+    println!("{}", said(&failed));
+    assert!(!failed.status.success(), "{}", said(&failed));
+    assert_eq!(seen.len(), before + 1, "one push, one approval");
+    assert!(
+        said(&failed).contains("cannot be uploaded"),
+        "{}",
+        said(&failed)
+    );
+    assert_clean(&said(&failed));
+    assert!(!server.has_lfs_object(added.as_bytes()), "uploaded");
+
+    // Locks, and a release by force asked about as its own tool.
+    let locking = "cd demo && git lfs lock big.bin && git lfs locks && git lfs unlock big.bin \
+                   && git lfs lock big.bin && git lfs unlock --force big.bin 2>&1";
+    let locked = sandbox.approving(locking, db.pool(), ws, &mut seen).await;
+    println!("{}", said(&locked));
+    let asked = approvals(db.pool()).await;
+    println!("approvals: {asked:?}");
+    assert!(
+        asked
+            .iter()
+            .any(|a| a.2.as_deref() == Some("git_lfs_force_unlock")),
+        "{asked:?}"
+    );
+
+    // github.com got the connection's credential on every request; the storage hosts never got
+    // it, and no header of the answer reached them either.
+    let sent = format!(
+        "Basic {}",
+        STANDARD.encode(format!("x-access-token:{TOKEN_OF_CONNECTION}"))
+    );
+    let requests = server.requests();
+    for r in &requests {
+        if r.target.starts_with("/alambic/") {
+            assert_eq!(r.authorization, None, "{r:?}");
+        } else {
+            assert_eq!(r.authorization.as_deref(), Some(sent.as_str()), "{r:?}");
+        }
+    }
+    assert!(
+        requests.iter().all(|r| r.method != "PUT"),
+        "an upload was tried"
+    );
+
+    // No credential stays in the sandbox.
+    for needle in [
+        TOKEN_OF_CONNECTION,
+        GITHUB_ANSWER_SIGNATURE,
+        GITHUB_ANSWER_REMOTE_AUTH,
+    ] {
+        let o = sandbox
+            .sh(&format!(
+                "grep -rls -e '{needle}' /workspace /tmp /run/aurora; true"
+            ))
+            .await;
+        assert_eq!(said(&o), "", "{needle}");
+    }
+}
+
+/// The real journey. `AURORA_SANDBOX_IMAGE` is a built `--target sandbox` image. Not a CI job.
+/// Needs rootless podman with pasta.
+///
+/// ```sh
+/// AURORA_SANDBOX_IMAGE=localhost/<lane>-sandbox:dev \
+///   scripts/dev/test.sh <lane> rust -p aurora-gateway -E 'test(/sandbox_image_lfs/)' \
+///   --run-ignored only --no-capture
+/// ```
+#[tokio::test]
+#[ignore = "needs a built sandbox image (AURORA_SANDBOX_IMAGE)"]
+async fn sandbox_image_lfs_a_clone_gets_real_files_and_a_push_waits_for_approval() {
+    let image = std::env::var("AURORA_SANDBOX_IMAGE").expect("AURORA_SANDBOX_IMAGE");
+
+    // The git server, behind TLS.
+    let server = GitServer::start().await;
+    server.add_repo("group/demo.git");
+    let plain: SocketAddr = server
+        .base()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse()
+        .expect("the git server listens on an address");
+    let (egress, server_ca) = tls_front(plain, &[HOST]).await;
+    let public = format!("https://{HOST}");
+    server.serve_lfs(&public);
+    server.require_token("oauth2", CONNECTION_TOKEN);
+    let content = b"the content of a large file\n";
+    let pointer = server.add_lfs_object(content);
+    server.commit(
+        "group/demo.git",
+        "main",
+        &[
+            Change::Put(
+                ".gitattributes".into(),
+                b"*.bin filter=lfs diff=lfs merge=lfs -text\n".to_vec(),
+            ),
+            Change::Put("big.bin".into(), pointer.into_bytes()),
+        ],
+    );
+
+    // The gateway: the shipped GitLab package, a connection granted whole, uploads asked about.
+    let mut db = aurora_testkit::TestDb::new().await;
+    let role_url = db.gateway_role_url().await.unwrap();
+    let pool = aurora_db::PgPool::connect(&role_url).await.unwrap();
+    let w = World {
+        org: Uuid::now_v7(),
+        ws: Uuid::now_v7(),
+        agent: Uuid::now_v7(),
+    };
+    let manifest = format!(
+        "{}/../../plugins/builtin/gitlab/plugin.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut m =
+        aurora_registry::Manifest::parse(&std::fs::read_to_string(&manifest).unwrap(), "9.9.9")
+            .unwrap();
+    m.apps[0].agent = None;
+    let p = aurora_registry::snapshot::ActivePackage {
+        manifest: m,
+        digest: "d".into(),
+        publisher: "aurora".into(),
+        hooks_digest: None,
+    };
+    let compiled = aurora_registry::snapshot::compile(&[p], &[], &[], 1).unwrap();
+    let snap: Value = serde_json::from_slice(&compiled.json).unwrap();
+    let inst = Uuid::now_v7();
+    let mut c = conn(&w, "gitlab", "gl", None);
+    c.instance_id = Some(inst);
+    seed(db.pool(), &w, &c, "gitlab").await;
+    let creds = json!({ "access_token": CONNECTION_TOKEN }).to_string();
+    let (env, ..) = start_via(
+        w,
+        snap,
+        &[("gl", creds.as_str())],
+        move |w| {
+            let asked = rule(
+                "uploads",
+                "allow",
+                json!([{"type": "connection", "id": c.id, "tools": ["git_lfs_push"]}]),
+                true,
+            );
+            let mut r = granted(c)(w);
+            // The first rule that matches decides.
+            r.ws.rules.insert(0, asked);
+            r.instances
+                .push(instance_row_at(inst, "gitlab", HOST, None));
+            r
+        },
+        Some(server_ca),
+        Some(pool),
+        None,
+        true,
+        Some(egress.to_string()),
+    )
+    .await;
+    let sandbox = start_sandbox(&image, &env).await;
 
     // A normal clone, nothing set up by the agent: the real file, not a pointer.
     let url = format!("{public}/group/demo.git");

@@ -81,7 +81,7 @@ fn built_in_app<'a>(snap: &'a Snapshot, app: &str, host: &str, path: &str) -> Ap
 }
 
 /// Whether the request, having selected no tool, is refused under every grant.
-fn unmatched_is_refused(
+pub(crate) fn unmatched_is_refused(
     package: &str,
     app: &str,
     host: &str,
@@ -109,7 +109,7 @@ fn built_in_tool(
 }
 
 /// [`built_in_tool`] of a request with this body.
-fn built_in_tool_of(
+pub(crate) fn built_in_tool_of(
     package: &str,
     app: &str,
     host: &str,

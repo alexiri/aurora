@@ -111,6 +111,19 @@ fn tool_rules(app: &App, t: &ToolItem, p: &str, out: &mut Vec<Violation>) {
                 "an answer shape is an object of at most 32 named members, nested at most 8 deep",
             );
         }
+        if r.own_server_actions.as_ref().is_some_and(|n| {
+            r.answer_shape.is_none()
+                || !plain(&n.list)
+                || !plain(&n.actions)
+                || n.message.trim().is_empty()
+                || n.message.chars().count() > WORDS_MAX * 2
+        }) {
+            v(
+                "tool_own_server_actions",
+                format!("{rp}/own_server_actions"),
+                "`own_server_actions` goes with an `answer_shape`, names a list and its actions, and says what a caller is told (at most 400 characters)",
+            );
+        }
     }
 }
 
@@ -137,7 +150,7 @@ pub fn app_rules(app: &App, base: &str, out: &mut Vec<Violation>) {
                 ));
             }
             match &f.source {
-                Source::TailSegment { tail } if !tail_ok(tail) || !tail.contains("{}") => {
+                Source::TailSegment { tail, .. } if !tail_ok(tail) || !tail.contains("{}") => {
                     out.push(Violation::new(
                         "card_tail_invalid",
                         format!("{p}/tail"),

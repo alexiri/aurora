@@ -167,17 +167,56 @@ instance disables its connections and removes its OAuth clients.
 
 ## What agents can do
 
-Reading is allowed by default: your profile and repositories, repository metadata, issues and
-pull requests with their comments, changed files, repository files, commits, issue and code
-search, GraphQL queries, and `git clone` / `git fetch`.
+Reading is allowed by default: your profile and repositories, users and organizations, repository
+metadata, branches, tags, commits and comparisons, Git references and objects, checks, repository
+files, issues and pull requests with their comments, labels, events, reviews and changed files,
+Actions workflows, runs, jobs, logs and artifacts, releases and their files, search, GraphQL
+queries, and `git clone` / `git fetch` with Git LFS downloads.
 
 Changing things is a separate permission and is held for approval: creating and updating issues,
-commenting, creating and merging pull requests, creating, changing or deleting repository files,
-creating branches and tags, GraphQL mutations, and `git push`. The approval shows the repository,
-the item and, for JSON requests, the title or message. The approval of a file change warns first when it
-changes CI configuration (anything under `.github/workflows/` or `.github/actions/`) or who must review
-(`CODEOWNERS` at the root, in `docs/` or in `.github/`). A `git push` shows no files, so it carries no such
-warning, and neither does a merge or a GraphQL mutation.
+commenting, adding and removing labels, creating, changing and merging pull requests, reviewing them
+and commenting on their lines, asking for reviews, starting Actions workflows, re-running and
+cancelling Actions runs, creating releases, setting commit statuses, creating, changing or deleting
+repository files, creating branches and tags, GraphQL mutations, `git push`, and Git LFS uploads and
+file locks. The approval shows the repository, the item and, for JSON requests, the title or message.
+For pull request changes, reviews, line comments, labels, review requests, Actions, releases and
+commit statuses it shows everything the request sends, in full; a request that does not fit an
+approval is refused. A workflow named by a file that starts with a digit cannot be shown (GitHub
+would read the digits as another workflow): the agent has to use the workflow's number.
+The approval of a file change warns first when it changes CI configuration
+(anything under `.github/workflows/` or `.github/actions/`) or who must review (`CODEOWNERS` at the
+root, in `docs/` or in `.github/`). A `git push` shows no files, so it carries no such warning, and
+neither does a merge or a GraphQL mutation. Releasing another person's Git LFS lock
+(`git lfs unlock --force`) is asked about on its own, even where pushes are not.
+
+### Nothing else is sent
+
+**A request that is none of these operations is refused under every grant, full access included**
+(from version 2.9.0). Among what is therefore refused: administering repositories, organizations,
+teams, collaborators, webhooks, keys, secrets, variables and branch protection; creating, forking,
+transferring or deleting repositories; editing or deleting releases and uploading their files; check
+runs; enabling or disabling a workflow, forcing a cancel and deleting runs, logs, artifacts or
+caches; editing or deleting comments, labels and milestones, replacing or removing all
+labels, assignees through their own address (the issue update still sets them), dismissing reviews and
+removing review requests; changing or deleting references (use `git push` or GraphQL); source
+archives (`tarball`, `zipball`: use `git clone`); notifications, gists, projects, packages, security
+alerts and deployments; web pages and release download links on the website (use the releases API);
+`HEAD` and `OPTIONS`; and GraphQL requests that are neither one query nor one mutation. Where
+GitHub offers it through GraphQL, a GraphQL mutation (held for approval) still does it.
+
+### Git LFS
+
+`git clone`, `git pull` and lock listing work with a read grant where `git-lfs` is installed, as it
+is in Aurora's sandbox; `GIT_LFS_SKIP_SMUDGE=1 git clone …` gets pointer files where LFS is refused.
+GitHub keeps objects on other hosts (`github-cloud.githubusercontent.com` for downloads): no app
+covers them, so the workspace's rules for those hosts decide, and no GitHub credential is sent there.
+Aurora passes the batch answer on **without any header that holds a credential**. On github.com an
+upload needs such a header, so **pushing a new file through Git LFS to GitHub does not work**: the
+push fails with a message saying the object cannot be uploaded. Where uploads are asked about, it
+asks once before failing (once per 100 new files). Push new LFS files outside Aurora. Cloning, pulling, file locks
+and pushes that add no new LFS file work. On GitHub Enterprise Server, objects the server
+keeps itself (`/storage/lfs/…`) are reached with the connection's credential; this has not been
+checked against a real server.
 
 ## Skill libraries
 
@@ -202,6 +241,7 @@ the old package. Nothing needs reconnecting. Until you approve, the old package 
 
 - Installation tokens (GitHub App connections) cannot call endpoints that act as a user.
 - GraphQL: queries are read tools; any mutation is a write tool.
+- Pushing a new file to github.com through Git LFS does not work (see *Git LFS*).
 - Hosts other than the ones above, such as `uploads.github.com`, `gist.github.com` or
   `ghcr.io`, are not covered.
 - Webhooks are not part of this package.

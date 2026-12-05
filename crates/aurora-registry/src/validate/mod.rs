@@ -2048,6 +2048,7 @@ fn method_rules(cx: &mut Ctx<'_>) {
                             && (!bc.one_of.is_empty()
                                 || bc.json_only
                                 || bc.empty_ok
+                                || bc.refuse_body
                                 || *bc == empty))
                     {
                         cx.v(

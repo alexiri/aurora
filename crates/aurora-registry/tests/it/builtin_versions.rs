@@ -16,27 +16,210 @@ fn read(path: &str) -> Manifest {
     Manifest::parse(&y, "9.9.9").unwrap_or_else(|e| panic!("{path}: {e:?}"))
 }
 
-/// (FIX-344) From any version before 2.7.0, the Enterprise git tools leave the paths under
-/// `/api/`: the app does not block what no tool names, so a request there that ends like a git
-/// operation can still be sent, and rules naming the git tools no longer meet it. That is all
-/// a GitHub step reports.
+/// (D-565) What a GitHub step to the shipped version reports: the new tools of both apps
+/// (FIX-344), and nothing else. The apps block untooled requests from 2.9.0 on, so what an
+/// earlier step let go of is refused rather than sent without its tool.
 fn check_github(previous: &str) {
-    let escape = |tool: &str| aurora_registry::diff::Widening::ToolEscape {
-        app: "github-ghes".into(),
-        tool: tool.into(),
-        removed: false,
-    };
-    assert_eq!(
-        check_upgrade("github", previous, "2.8.0"),
-        [escape("git_fetch"), escape("git_push")]
-    );
+    let mut added: Vec<(String, String, bool)> = check_upgrade("github", previous, "2.9.0")
+        .into_iter()
+        .map(|w| match w {
+            aurora_registry::diff::Widening::NewTool { app, tool, write } => (app, tool, write),
+            other => panic!("github {previous} widens more than new tools: {other:?}"),
+        })
+        .collect();
+    added.sort();
+    let mut want: Vec<(String, String, bool)> = ["github", "github-ghes"]
+        .iter()
+        .flat_map(|app| {
+            GITHUB_NEW_READS
+                .iter()
+                .map(|t| (t, false))
+                .chain(GITHUB_NEW_WRITES.iter().map(|t| (t, true)))
+                .map(|(t, w)| ((*app).to_owned(), (*t).to_owned(), w))
+        })
+        .collect();
+    want.sort();
+    assert_eq!(added, want, "{previous}");
 }
 
-/// (FIX-342) 2.8.0 adds warnings to the file card, which widens nothing; going back would drop
-/// them, and that is reported.
+/// The tools GitHub 2.9.0 adds.
+const GITHUB_NEW_READS: &[&str] = &[
+    "compare_commits",
+    "get_check_runs",
+    "get_check_suites",
+    "get_commit",
+    "get_git_objects",
+    "get_issue_timeline",
+    "get_org",
+    "get_pull_merge_status",
+    "get_rate_limit",
+    "get_readme",
+    "get_user",
+    "get_workflow_job",
+    "git_lfs_fetch",
+    "list_artifacts",
+    "list_branches",
+    "list_issue_events",
+    "list_issue_labels",
+    "list_labels",
+    "list_milestones",
+    "list_org_repos",
+    "list_pull_commits",
+    "list_pull_review_comments",
+    "list_pull_reviews",
+    "list_releases",
+    "list_repo_issue_comments",
+    "list_repo_review_comments",
+    "list_requested_reviewers",
+    "list_tags",
+    "list_user_public_repos",
+    "list_workflow_runs",
+    "list_workflows",
+    "search_commits",
+    "search_repositories",
+    "search_users",
+];
+
+const GITHUB_NEW_WRITES: &[&str] = &[
+    "add_issue_labels",
+    "cancel_workflow_run",
+    "create_commit_status",
+    "create_pull_review",
+    "create_pull_review_comment",
+    "create_release",
+    "dispatch_workflow",
+    "git_lfs_force_unlock",
+    "git_lfs_push",
+    "remove_issue_label",
+    "reply_pull_review_comment",
+    "request_reviewers",
+    "rerun_failed_jobs",
+    "rerun_workflow_run",
+    "submit_pull_review",
+    "update_pull",
+];
+
+/// (D-565) 2.9.0 blocks untooled requests, which widens nothing; going back to 2.8.0 would send
+/// them again under a full grant, and that is reported for both apps.
 #[test]
-fn github_2_8_0_adds_file_warnings_and_replaces_2_7_0_without_widening() {
-    check("github", "2.7.0", "2.8.0");
+fn github_2_9_0_blocks_untooled_requests_and_reports_only_new_tools_over_2_8_0() {
+    check_github("2.8.0");
+    let new = read("../../plugins/builtin/github/plugin.yaml");
+    assert!(new.apps.iter().all(|a| a.grants.block_untooled));
+    // `full` stays a grant: it means every tool.
+    assert!(new.apps.iter().all(|a| !a.grants.custom_only));
+    let old = read("tests/fixtures/previous/github-2.8.0.yaml");
+    let untooled: Vec<String> = widens(&new, &old)
+        .into_iter()
+        .filter_map(|w| match w {
+            aurora_registry::diff::Widening::Untooled { app } => Some(app),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(untooled, ["github", "github-ghes"]);
+}
+
+/// A later version that took a body again where a write refuses every one, or showed a
+/// workflow name the server reads as another, would be held for an administrator.
+#[test]
+fn dropping_refuse_body_or_name_or_number_from_github_is_reported() {
+    use aurora_registry::diff::Widening;
+    use aurora_registry::manifest::Source;
+    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let mut takes_a_body = shipped.clone();
+    let mut no_check = shipped.clone();
+    let mut any_name = shipped.clone();
+    for a in &mut takes_a_body.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for t in &mut write.items {
+            if let Some(c) = t.body_check.as_mut().filter(|c| c.refuse_body) {
+                c.refuse_body = false;
+                c.empty_ok = true;
+            }
+        }
+    }
+    for a in &mut no_check.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for t in &mut write.items {
+            if t.body_check.as_ref().is_some_and(|c| c.refuse_body) {
+                t.body_check = None;
+            }
+        }
+    }
+    for a in &mut any_name.apps {
+        for f in &mut a.approvals.get_mut("dispatch_workflow").unwrap().fields {
+            if let Source::TailSegment { name_or_number, .. } = &mut f.source {
+                *name_or_number = false;
+            }
+        }
+    }
+    let bodies = |new: &Manifest| -> Vec<(String, String, bool)> {
+        widens(&shipped, new)
+            .into_iter()
+            .map(|w| match w {
+                Widening::BodyCheck { app, tool, dropped } => (app, tool, dropped),
+                other => panic!("widens more than a body check: {other:?}"),
+            })
+            .collect()
+    };
+    for (new, dropped) in [(&takes_a_body, false), (&no_check, true)] {
+        let want: Vec<(String, String, bool)> = ["github", "github-ghes"]
+            .iter()
+            .flat_map(|a| {
+                ["cancel_workflow_run", "remove_issue_label"]
+                    .map(|t| ((*a).to_owned(), t.to_owned(), dropped))
+            })
+            .collect();
+        let mut got = bodies(new);
+        got.sort();
+        assert_eq!(got, want);
+    }
+    let rows: Vec<(String, Option<String>)> = widens(&shipped, &any_name)
+        .into_iter()
+        .map(|w| match w {
+            Widening::CardRow { app, tool, row } => {
+                assert_eq!(tool, "dispatch_workflow");
+                (app, row)
+            }
+            other => panic!("widens more than a card row: {other:?}"),
+        })
+        .collect();
+    let row = |a: &str| (a.to_owned(), Some("Workflow".to_owned()));
+    assert_eq!(rows, [row("github"), row("github-ghes")]);
+    // The shipped version loses nothing over itself.
+    assert!(widens(&shipped, &shipped).is_empty());
+}
+
+/// An LFS upload answer without the rule that keeps addresses of other servers from the caller
+/// would pass them on: reported, as a filter that keeps more.
+#[test]
+fn dropping_own_server_actions_from_github_lfs_uploads_is_reported() {
+    let shipped = read("../../plugins/builtin/github/plugin.yaml");
+    let mut passes_on = shipped.clone();
+    let mut dropped = 0;
+    for a in &mut passes_on.apps {
+        let write = a.tools.as_mut().unwrap().write.as_mut().unwrap();
+        for r in write.items.iter_mut().flat_map(|t| &mut t.routes) {
+            dropped += usize::from(r.own_server_actions.take().is_some());
+        }
+    }
+    assert_eq!(dropped, 2);
+    let reported: Vec<(String, String)> = widens(&shipped, &passes_on)
+        .into_iter()
+        .map(|w| match w {
+            aurora_registry::diff::Widening::Projection { app, tool } => (app, tool),
+            other => panic!("widens more than the answer filter: {other:?}"),
+        })
+        .collect();
+    let push = |a: &str| (a.to_owned(), "git_lfs_push".to_owned());
+    assert_eq!(reported, [push("github"), push("github-ghes")]);
+}
+
+/// (FIX-342) 2.8.0 added warnings to the file card; an install on 2.7.0 gets them with the
+/// shipped version, and going back would drop them, which is reported.
+#[test]
+fn github_2_8_0_file_warnings_stay_and_going_back_to_2_7_0_reports_them_lost() {
+    check_github("2.7.0");
     let new = read("../../plugins/builtin/github/plugin.yaml");
     let old = read("tests/fixtures/previous/github-2.7.0.yaml");
     assert_eq!(lost_warnings(&widens(&new, &old)), 2 * 5);

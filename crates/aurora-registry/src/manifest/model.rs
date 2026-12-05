@@ -1281,6 +1281,11 @@ pub enum Source {
     /// (FIX-343) The path segment at the `{}` of `tail`, for a path that ends so.
     TailSegment {
         tail: String,
+        /// The server reads a segment that does not start as a name (a letter, `_` or `.`) by
+        /// its leading digits (`12-lint.yml`, `+12` are 12): only a name or plain digits are
+        /// shown, and anything else is not asked about (on a `whole` field).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        name_or_number: bool,
     },
     /// (FIX-343) The package's own words (what the request on the field's `at` does).
     Words {
@@ -1342,6 +1347,14 @@ pub enum Decoder {
     /// their total size. An entry without a text `oid` and a whole `size` of 0 or more gives
     /// nothing.
     LfsObjects(String),
+    /// The list of names at this pointer, each quoted, so that a name holding a comma or a
+    /// quote stays one name. An entry that is no string gives nothing.
+    Names(String),
+    /// The object of named inputs at this pointer (what a workflow is started with), one
+    /// `"name" = value` line each, quoted so that no value passes for another line, every value
+    /// whole. A value that is no string, number or boolean, and more than `CARD_INPUTS_MAX`
+    /// of them, gives nothing.
+    Inputs(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

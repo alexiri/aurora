@@ -112,6 +112,8 @@ const EVAL_CTX: &str = "auc_eval";
 /// (FIX-290) a boot credential with the `browser` capability (the open lane).
 const BROWSER: &str = "aub_browser";
 
+/// Git LFS and untooled requests on the shipped GitHub package.
+mod github_lfs;
 /// Git LFS on the shipped GitLab package.
 mod gitlab_lfs;
 /// (FIX-339) Refused request headers and parameters, and refused token scopes.
@@ -295,6 +297,14 @@ async fn upstream(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
         return Ok(r);
     }
     if parts.uri.path().ends_with("/info/lfs/objects/batch") {
+        if parts.uri.path().starts_with("/gh/") {
+            let host = parts
+                .headers
+                .get("host")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            return Ok(github_lfs::batch_answer(host, parts.uri.path(), &body));
+        }
         return Ok(gitlab_lfs::batch_answer(parts.uri.path(), &body));
     }
     if parts.uri.path() == "/pat/self" {
@@ -2618,7 +2628,7 @@ async fn github_enterprise_a_rest_path_that_ends_like_git_is_refused_under_a_ful
             );
             assert!(!r.body.contains("GHTOKEN"), "{path}: {}", r.body);
         }
-        // Git itself, and an ordinary untooled request, still go under the full grant.
+        // Git itself, and another tool's request, still go under the full grant.
         for (method, path) in [
             ("GET", "/o/r.git/info/refs?service=git-upload-pack"),
             ("POST", "/o/r.git/git-receive-pack"),

@@ -26,12 +26,45 @@ accounts: add the header `x-aurora-connection-id: <connection id>` (see `app.md`
 | Pull requests, one, its files | `GET /repos/<owner>/<repo>/pulls`, `/pulls/<n>`, `/pulls/<n>/files` |
 | File contents | `GET /repos/<owner>/<repo>/contents/<path>?ref=<branch>` |
 | Commits | `GET /repos/<owner>/<repo>/commits?sha=<branch>` |
-| Search | `GET /search/issues?q=<query>`, `GET /search/code?q=<query>` |
+| Search | `GET /search/issues?q=<query>`, `/search/code`, `/search/repositories`, `/search/commits`, `/search/users` |
+| Users and organizations | `GET /users/<login>`, `/users/<login>/repos`, `/orgs/<org>`, `/orgs/<org>/repos`, `/rate_limit` |
+| One commit, its checks; compare | `GET /repos/<owner>/<repo>/commits/<ref>`, `/commits/<ref>/check-runs`, `/commits/<ref>/status`, `/compare/<base>...<head>` |
+| Branches, tags, Git data, checks | `GET /repos/<owner>/<repo>/branches`, `/tags`, `/git/ref/heads/<branch>` (also `git/commits`, `git/trees`, `git/blobs`), `/check-runs/<id>`, `/check-suites/<id>` |
+| README, labels, milestones, releases | `GET /repos/<owner>/<repo>/readme`, `/labels`, `/milestones`, `/releases`, `/releases/latest`, `/releases/assets/<id>` |
+| Issue history and labels; one comment | `GET /repos/<owner>/<repo>/issues/<n>/events`, `/timeline`, `/labels`; `/issues/comments/<id>` |
+| Pull request reviews, line comments, commits | `GET /repos/<owner>/<repo>/pulls/<n>/reviews`, `/comments`, `/commits`, `/requested_reviewers`, `/merge`; `/pulls/comments/<id>` |
+| Actions | `GET /repos/<owner>/<repo>/actions/workflows`, `/actions/runs`, `/actions/runs/<id>/jobs`, `/actions/jobs/<id>/logs`, `/actions/runs/<id>/artifacts` |
+| Change a pull request | `PATCH /repos/<owner>/<repo>/pulls/<n>` (`title`, `body`, `state`, `base`, `maintainer_can_modify`) |
+| Review a pull request | `POST …/pulls/<n>/reviews` (`event`, `body`, `commit_id`); `POST …/pulls/<n>/reviews/<id>/events` |
+| Comment on a line; reply | `POST …/pulls/<n>/comments` (`body`, `commit_id`, `path`, `line`, `side`, …); `POST …/pulls/<n>/comments/<id>/replies` |
+| Labels and reviewers | `POST …/issues/<n>/labels` with `{"labels": ["bug"]}`; `DELETE …/issues/<n>/labels/<name>`; `POST …/pulls/<n>/requested_reviewers` |
+| Actions runs | `POST …/actions/runs/<id>/rerun`, `/rerun-failed-jobs`, `/cancel` (no body) |
+| Start a workflow | `POST …/actions/workflows/<file or id>/dispatches` (`ref`, `inputs`) |
+| Create a release | `POST …/releases` (`tag_name`, `target_commitish`, `name`, `body`, `draft`, `prerelease`, `make_latest`, `generate_release_notes`, `discussion_category_name`) |
+| Set a commit status | `POST …/statuses/<sha>` (`state`, `context`, `description`, `target_url`) |
 | GraphQL | `POST /graphql` with `{"query": "..."}` (queries are reads, mutations are writes) |
 
-A pull request is also an issue: **comment on a pull request through the issue comment endpoint**
-(`POST /repos/<owner>/<repo>/issues/<n>/comments`, body `{"body": "..."}`). Send write bodies as
-JSON (`-H 'content-type: application/json'`) so approvals can show what a change does.
+**Nothing outside `tools.md` is sent**, whatever you were granted: when you need something it does
+not list, say so. Write numbers as plain digits. A pull request is also an issue: **comment on a
+pull request through the issue comment endpoint** (`POST /repos/<owner>/<repo>/issues/<n>/comments`,
+body `{"body": "..."}`). Send write bodies as JSON (`-H 'content-type: application/json'`) so
+approvals can show what a change does. The writes from *Change a pull request* down take no query
+string and only the fields named (removing a label and cancelling a run take no body at all); a
+review cannot carry line comments, so post each one on its own. An approval shows these writes in
+full, so keep texts short enough to read. Name a workflow by its file name or number; a file name
+that starts with a digit cannot be approved, so use the workflow's number.
+
+## Git LFS
+
+A repository that stores large files with Git LFS works with a normal `git clone` and `git pull`:
+where `git-lfs` is installed, as it is in Aurora's sandbox, LFS files come down with the clone, so
+don't write the LFS requests yourself. If an LFS download is refused or fails, the clone ends in a
+failed checkout; `GIT_LFS_SKIP_SMUDGE=1 git clone …` gets the repository with pointer files instead.
+**Pushing a new file through Git LFS to GitHub does not work**: its upload needs a credential you are
+not given, and the push fails saying the object cannot be uploaded. Don't try such a push (it still
+asks for approval first); tell the person. `git lfs lock` and `git lfs unlock` work;
+releasing another person's lock (`git lfs unlock --force`) is asked about on its own, so do it only
+when the person asks.
 
 ## Pagination
 

@@ -101,6 +101,9 @@ pub struct BodyCheck {
     /// there is held to every other part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_ok: bool,
+    /// A request with any body at all is refused: a write whose card says nothing of a body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refuse_body: bool,
 }
 
 /// An entry rule of [`BodyCheck::entry_len`].
@@ -145,6 +148,9 @@ pub enum JsonKind {
     /// (FIX-338) A list whose every entry is an integer (ids): an entry of another kind
     /// would drop out of the card's list.
     Integers,
+    /// A list whose every entry is a string (names): an entry of another kind would drop out
+    /// of the card's list.
+    Strings,
 }
 
 impl JsonKind {
@@ -159,6 +165,9 @@ impl JsonKind {
             Self::Integers => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|e| Self::Integer.matches(e))),
+            Self::Strings => v
+                .as_array()
+                .is_some_and(|a| a.iter().all(serde_json::Value::is_string)),
         }
     }
 
@@ -170,6 +179,7 @@ impl JsonKind {
             Self::Integer => "an integer",
             Self::Boolean => "a boolean",
             Self::Integers => "a list of integers",
+            Self::Strings => "a list of strings",
         }
     }
 }
@@ -312,7 +322,13 @@ impl BodyCheck {
         // A rule that also requires the key: kept only as a rule.
         let never = |_: &String| false;
 
-        (self.empty_ok && !was.empty_ok)
+        // No body at all is stricter than whatever else a check says, but for the empty body
+        // it takes: a check without `empty_ok` refused that one.
+        if self.refuse_body {
+            return !(was.refuse_body || was.empty_ok);
+        }
+        was.refuse_body
+            || (self.empty_ok && !was.empty_ok)
             // (FIX-343) Another type the body is read as.
             || (was.json_only && self.media_type != was.media_type)
             || was.refuse_keys.iter().any(|k| !refuses(k))
@@ -387,6 +403,10 @@ impl BodyCheck {
     /// Why the body violates the shape, in words shown to the agent (`None` = it may pass).
     #[must_use]
     pub fn violation(&self, body: &[u8], truncated: bool) -> Option<String> {
+        if self.refuse_body {
+            return (truncated || !body.is_empty())
+                .then(|| "this request takes no body: send it without one".into());
+        }
         if self.empty_ok && !truncated && body.is_empty() {
             return None;
         }
@@ -1095,6 +1115,32 @@ mod tests {
         let b = serde_json::to_vec(&json!({ "data": [{ "refId": "A" }] })).unwrap();
         let why = c.violation(b.as_slice(), false).unwrap();
         assert!(why.contains("no `data`[5]"), "{why}");
+    }
+
+    /// Refusing every body is stricter than any check but for one thing: it lets an empty body
+    /// through, which a check without `empty_ok` refused.
+    #[test]
+    fn refusing_every_body_is_looser_only_than_a_check_that_refused_an_empty_one() {
+        let read = |v: Value| -> BodyCheck { serde_json::from_value(v).unwrap() };
+        let none = read(json!({"refuse_body": true}));
+        for was in [
+            json!({"allow_keys": ["a"]}),
+            json!({"json_only": true, "allow_keys": ["a"]}),
+            json!({}),
+        ] {
+            assert!(none.looser_than(&read(was.clone())), "{was}");
+        }
+        for was in [
+            json!({"refuse_body": true}),
+            json!({"empty_ok": true}),
+            json!({"empty_ok": true, "json_only": true, "allow_keys": ["a"]}),
+        ] {
+            assert!(!none.looser_than(&read(was.clone())), "{was}");
+        }
+        // Taking a body again is looser than refusing every one.
+        for now in [json!({}), json!({"empty_ok": true, "allow_keys": ["a"]})] {
+            assert!(read(now.clone()).looser_than(&none), "{now}");
+        }
     }
 
     #[test]
