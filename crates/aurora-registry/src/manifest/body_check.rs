@@ -145,6 +145,9 @@ pub enum JsonKind {
     /// (FIX-338) A list whose every entry is an integer (ids): an entry of another kind
     /// would drop out of the card's list.
     Integers,
+    /// A list whose every entry is a string (names): an entry of another kind would drop out
+    /// of the card's list.
+    Strings,
 }
 
 impl JsonKind {
@@ -159,6 +162,9 @@ impl JsonKind {
             Self::Integers => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|e| Self::Integer.matches(e))),
+            Self::Strings => v
+                .as_array()
+                .is_some_and(|a| a.iter().all(serde_json::Value::is_string)),
         }
     }
 
@@ -170,6 +176,7 @@ impl JsonKind {
             Self::Integer => "an integer",
             Self::Boolean => "a boolean",
             Self::Integers => "a list of integers",
+            Self::Strings => "a list of strings",
         }
     }
 }

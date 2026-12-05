@@ -46,8 +46,14 @@ fn github_lfs_requests_select_the_lfs_tools() {
         let host = git_host(app);
         let batch = "/o/demo.git/info/lfs/objects/batch";
         for (body, want) in [
-            (r#"{"operation":"download","objects":[]}"#, Some("git_lfs_fetch")),
-            (r#"{"operation":"upload","objects":[]}"#, Some("git_lfs_push")),
+            (
+                r#"{"operation":"download","objects":[]}"#,
+                Some("git_lfs_fetch"),
+            ),
+            (
+                r#"{"operation":"upload","objects":[]}"#,
+                Some("git_lfs_push"),
+            ),
             (r#"{"objects":[]}"#, None),
             (r#"{"operation":"upload","operation":"upload"}"#, None),
             (r#"{"operation":"download","operation":"upload"}"#, None),
@@ -56,7 +62,11 @@ fn github_lfs_requests_select_the_lfs_tools() {
             (r#"{"operation":["download"]}"#, None),
             ("operation=download", None),
         ] {
-            assert_eq!(tool(app, host, batch, "POST", body).as_deref(), want, "{app} {body}");
+            assert_eq!(
+                tool(app, host, batch, "POST", body).as_deref(),
+                want,
+                "{app} {body}"
+            );
             if want.is_none() {
                 assert!(
                     unmatched_is_refused("github", app, host, batch, None, "POST"),
@@ -66,14 +76,54 @@ fn github_lfs_requests_select_the_lfs_tools() {
         }
         for (method, rest, body, want) in [
             ("GET", "/info/lfs/locks", "", Some("git_lfs_fetch")),
-            ("POST", "/info/lfs/locks/verify", "{}", Some("git_lfs_fetch")),
-            ("POST", "/info/lfs/locks", r#"{"path":"a"}"#, Some("git_lfs_push")),
-            ("POST", "/info/lfs/objects/verify", "{}", Some("git_lfs_push")),
-            ("POST", "/info/lfs/locks/7/unlock", "{}", Some("git_lfs_push")),
-            ("POST", "/info/lfs/locks/7/unlock", r#"{"force":false}"#, Some("git_lfs_push")),
-            ("POST", "/info/lfs/locks/7/unlock", r#"{"force":true}"#, Some("git_lfs_force_unlock")),
-            ("POST", "/info/lfs/locks/7/unlock", r#"{"force":"true"}"#, None),
-            ("POST", "/info/lfs/locks/7/unlock", r#"{"force":true,"force":false}"#, None),
+            (
+                "POST",
+                "/info/lfs/locks/verify",
+                "{}",
+                Some("git_lfs_fetch"),
+            ),
+            (
+                "POST",
+                "/info/lfs/locks",
+                r#"{"path":"a"}"#,
+                Some("git_lfs_push"),
+            ),
+            (
+                "POST",
+                "/info/lfs/objects/verify",
+                "{}",
+                Some("git_lfs_push"),
+            ),
+            (
+                "POST",
+                "/info/lfs/locks/7/unlock",
+                "{}",
+                Some("git_lfs_push"),
+            ),
+            (
+                "POST",
+                "/info/lfs/locks/7/unlock",
+                r#"{"force":false}"#,
+                Some("git_lfs_push"),
+            ),
+            (
+                "POST",
+                "/info/lfs/locks/7/unlock",
+                r#"{"force":true}"#,
+                Some("git_lfs_force_unlock"),
+            ),
+            (
+                "POST",
+                "/info/lfs/locks/7/unlock",
+                r#"{"force":"true"}"#,
+                None,
+            ),
+            (
+                "POST",
+                "/info/lfs/locks/7/unlock",
+                r#"{"force":true,"force":false}"#,
+                None,
+            ),
             ("DELETE", "/info/lfs/locks/7", "", None),
         ] {
             let path = format!("/o/demo.git{rest}");
@@ -93,11 +143,21 @@ fn github_lfs_requests_select_the_lfs_tools() {
             Some(want),
             "{method}"
         );
-        assert_eq!(tool("github", "github.com", object, method, ""), None, "{method}");
+        assert_eq!(
+            tool("github", "github.com", object, method, ""),
+            None,
+            "{method}"
+        );
     }
     // Under the Enterprise API nothing is Git LFS.
     assert_eq!(
-        tool("github-ghes", "ghes.example.org", "/api/x.git/info/lfs/locks", "GET", ""),
+        tool(
+            "github-ghes",
+            "ghes.example.org",
+            "/api/x.git/info/lfs/locks",
+            "GET",
+            ""
+        ),
         None
     );
 }
@@ -140,11 +200,17 @@ const READS: &[(&str, &str)] = &[
     ("/repos/o/r/pulls/comments", "get_pull"),
     ("/repos/o/r/issues/comments/55", "list_repo_issue_comments"),
     ("/repos/o/r/pulls/12/reviews", "list_pull_reviews"),
-    ("/repos/o/r/pulls/12/reviews/3/comments", "list_pull_reviews"),
+    (
+        "/repos/o/r/pulls/12/reviews/3/comments",
+        "list_pull_reviews",
+    ),
     ("/repos/o/r/pulls/12/comments", "list_pull_review_comments"),
     ("/repos/o/r/pulls/comments/55", "list_repo_review_comments"),
     ("/repos/o/r/pulls/12/commits", "list_pull_commits"),
-    ("/repos/o/r/pulls/12/requested_reviewers", "list_requested_reviewers"),
+    (
+        "/repos/o/r/pulls/12/requested_reviewers",
+        "list_requested_reviewers",
+    ),
     ("/repos/o/r/pulls/12/merge", "get_pull_merge_status"),
     ("/repos/o/r/actions/workflows", "list_workflows"),
     ("/repos/o/r/actions/workflows/ci.yml/runs", "list_workflows"),
@@ -168,7 +234,10 @@ fn github_reads_agents_use_have_read_tools() {
                 Some(*want),
                 "{app} {path}"
             );
-            assert!(reads.iter().any(|t| t.id == *want), "{app} {want} is a read");
+            assert!(
+                reads.iter().any(|t| t.id == *want),
+                "{app} {want} is a read"
+            );
         }
     }
 }
@@ -177,15 +246,47 @@ fn github_reads_agents_use_have_read_tools() {
 const WRITES: &[(&str, &str, &str)] = &[
     ("PATCH", "/repos/o/r/pulls/12", "update_pull"),
     ("POST", "/repos/o/r/pulls/12/reviews", "create_pull_review"),
-    ("POST", "/repos/o/r/pulls/12/reviews/3/events", "submit_pull_review"),
-    ("POST", "/repos/o/r/pulls/12/comments", "create_pull_review_comment"),
-    ("POST", "/repos/o/r/pulls/12/comments/55/replies", "reply_pull_review_comment"),
+    (
+        "POST",
+        "/repos/o/r/pulls/12/reviews/3/events",
+        "submit_pull_review",
+    ),
+    (
+        "POST",
+        "/repos/o/r/pulls/12/comments",
+        "create_pull_review_comment",
+    ),
+    (
+        "POST",
+        "/repos/o/r/pulls/12/comments/55/replies",
+        "reply_pull_review_comment",
+    ),
     ("POST", "/repos/o/r/issues/7/labels", "add_issue_labels"),
-    ("DELETE", "/repos/o/r/issues/7/labels/bug", "remove_issue_label"),
-    ("POST", "/repos/o/r/pulls/12/requested_reviewers", "request_reviewers"),
-    ("POST", "/repos/o/r/actions/runs/8/rerun", "rerun_workflow_run"),
-    ("POST", "/repos/o/r/actions/runs/8/rerun-failed-jobs", "rerun_failed_jobs"),
-    ("POST", "/repos/o/r/actions/runs/8/cancel", "cancel_workflow_run"),
+    (
+        "DELETE",
+        "/repos/o/r/issues/7/labels/bug",
+        "remove_issue_label",
+    ),
+    (
+        "POST",
+        "/repos/o/r/pulls/12/requested_reviewers",
+        "request_reviewers",
+    ),
+    (
+        "POST",
+        "/repos/o/r/actions/runs/8/rerun",
+        "rerun_workflow_run",
+    ),
+    (
+        "POST",
+        "/repos/o/r/actions/runs/8/rerun-failed-jobs",
+        "rerun_failed_jobs",
+    ),
+    (
+        "POST",
+        "/repos/o/r/actions/runs/8/cancel",
+        "cancel_workflow_run",
+    ),
 ];
 
 #[test]
@@ -193,7 +294,14 @@ fn github_writes_agents_use_have_write_tools() {
     let m = manifest();
     for (app, host, prefix) in APPS {
         let section = m.apps.iter().find(|a| a.about.id == app).unwrap();
-        let writes = &section.tools.as_ref().unwrap().write.as_ref().unwrap().items;
+        let writes = &section
+            .tools
+            .as_ref()
+            .unwrap()
+            .write
+            .as_ref()
+            .unwrap()
+            .items;
         for (method, path, want) in WRITES {
             let path = format!("{prefix}{path}");
             assert_eq!(
@@ -201,7 +309,10 @@ fn github_writes_agents_use_have_write_tools() {
                 Some(*want),
                 "{app} {method} {path}"
             );
-            assert!(writes.iter().any(|t| t.id == *want), "{app} {want} is a write");
+            assert!(
+                writes.iter().any(|t| t.id == *want),
+                "{app} {want} is a write"
+            );
         }
     }
 }
@@ -229,7 +340,11 @@ fn github_requests_left_without_a_tool() {
             ("HEAD", "/repos/o/r"),
         ] {
             let path = format!("{prefix}{path}");
-            assert_eq!(tool(app, host, &path, method, "{}"), None, "{app} {method} {path}");
+            assert_eq!(
+                tool(app, host, &path, method, "{}"),
+                None,
+                "{app} {method} {path}"
+            );
         }
     }
 }
@@ -250,7 +365,11 @@ fn github_numbers_of_writes_are_plain_digits() {
             ("POST", "/repos/o/r/actions/runs/8.json/cancel"),
         ] {
             let path = format!("{prefix}{path}");
-            assert_eq!(tool(app, host, &path, method, "{}"), None, "{app} {method} {path}");
+            assert_eq!(
+                tool(app, host, &path, method, "{}"),
+                None,
+                "{app} {method} {path}"
+            );
             assert!(
                 unmatched_is_refused("github", app, host, &path, None, method),
                 "{app} {method} {path}"
@@ -260,6 +379,9 @@ fn github_numbers_of_writes_are_plain_digits() {
         // such an address is an ordinary untooled one.
         let path = format!("{prefix}/repos/o/r/pulls/1/merge.json");
         assert_eq!(tool(app, host, &path, "PUT", "{}"), None, "{app}");
-        assert!(!unmatched_is_refused("github", app, host, &path, None, "PUT"), "{app}");
+        assert!(
+            !unmatched_is_refused("github", app, host, &path, None, "PUT"),
+            "{app}"
+        );
     }
 }

@@ -235,14 +235,24 @@ async fn github_untooled_requests_are_refused_under_a_full_grant() {
         ("GET", "/api/v3/meta", "", ""),
         ("DELETE", "/api/v3/repos/o/r", "", ""),
         ("POST", "/api/v3/repos/o/r/releases", JSON, "{}"),
-        ("POST", "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches", JSON, "{}"),
+        (
+            "POST",
+            "/api/v3/repos/o/r/actions/workflows/ci.yml/dispatches",
+            JSON,
+            "{}",
+        ),
         ("GET", "/o/r/releases/download/v1/tool.tar.gz", "", ""),
         // A batch whose operation cannot be read is neither tool.
         ("POST", BATCH, LFS, r#"{"objects":[]}"#),
     ] {
         let r = send_host_with(&env, method, "localhost", path, extra, body).await;
         assert_eq!(r.status, 403, "{method} {path}: {}", r.body);
-        assert_eq!(reason(&r), "app_untooled_blocked", "{method} {path}: {}", r.body);
+        assert_eq!(
+            reason(&r),
+            "app_untooled_blocked",
+            "{method} {path}: {}",
+            r.body
+        );
         assert!(!r.body.contains("GHTOKEN"), "{path}: {}", r.body);
     }
 }
@@ -291,8 +301,16 @@ async fn github_new_reads_pass_a_read_grant_and_new_writes_do_not() {
     }
     for (method, path, body) in [
         ("PATCH", "/api/v3/repos/o/r/pulls/12", r#"{"title":"x"}"#),
-        ("POST", "/api/v3/repos/o/r/pulls/12/reviews", r#"{"event":"APPROVE"}"#),
-        ("POST", "/api/v3/repos/o/r/issues/7/labels", r#"{"labels":["a"]}"#),
+        (
+            "POST",
+            "/api/v3/repos/o/r/pulls/12/reviews",
+            r#"{"event":"APPROVE"}"#,
+        ),
+        (
+            "POST",
+            "/api/v3/repos/o/r/issues/7/labels",
+            r#"{"labels":["a"]}"#,
+        ),
         ("DELETE", "/api/v3/repos/o/r/issues/7/labels/a", ""),
         ("POST", "/api/v3/repos/o/r/actions/runs/8/cancel", ""),
     ] {
@@ -348,9 +366,9 @@ async fn github_added_writes_send_only_what_their_cards_show() {
             "tool_body_refused",
         ),
         (
-            "/api/v3/repos/o/r/actions/runs/8/cancel",
+            "/api/v3/repos/o/r/actions/runs/8/rerun",
             JSON,
-            r#"{"force":true}"#,
+            r#"{"enable_debug_logging":"yes"}"#,
             "tool_body_refused",
         ),
     ] {

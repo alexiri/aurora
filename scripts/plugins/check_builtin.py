@@ -53,12 +53,17 @@ POST_READS = {("grafana", "query_datasources"): "D-462"}
 # string and takes a JSON body only: (app id, tool id, route tail) -> (decision, the exact
 # `when_body` it must have or None for none, whether it must list the body's members). A body
 # member picking a route proves nothing about what the request does, so each is listed by hand.
-# gitlab Git LFS (FIX-343): the batch request that says `operation: download` asks where to
-# download from; locks/verify asks which locks are whose and changes nothing (D-564).
+# Git LFS of gitlab (FIX-343) and of both github apps (D-565): the batch request that says
+# `operation: download` asks where to download from; locks/verify asks which locks are whose
+# and changes nothing (D-564).
 POST_READ_ROUTES = {
-    ("gitlab", "git_lfs_fetch", "*.git/info/lfs/objects/batch"):
-        ("FIX-343", {"member": "operation", "value": "download"}, False),
-    ("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify"): ("D-564", None, True),
+    key: entry
+    for app in ("gitlab", "github", "github-ghes")
+    for key, entry in (
+        ((app, "git_lfs_fetch", "*.git/info/lfs/objects/batch"),
+         ("FIX-343", {"member": "operation", "value": "download"}, False)),
+        ((app, "git_lfs_fetch", "*.git/info/lfs/locks/verify"), ("D-564", None, True)),
+    )
 }
 
 

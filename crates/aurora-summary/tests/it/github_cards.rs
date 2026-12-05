@@ -40,7 +40,11 @@ fn card(
     };
     let inp = Input {
         method,
-        host: if app == "github" { "github.com" } else { "ghes.example.org" },
+        host: if app == "github" {
+            "github.com"
+        } else {
+            "ghes.example.org"
+        },
         base_path: None,
         path,
         query: None,
@@ -80,8 +84,7 @@ fn a_github_lfs_upload_names_the_repository_counts_its_objects_and_says_what_wil
             ("Request", "uploads Git LFS objects"),
             (
                 "Note",
-                "An object GitHub does not already have will not upload: GitHub asks for a \
-                 credential from its answer, which the agent is not given."
+                "A new object will not upload: GitHub needs a credential the agent never gets."
             ),
             ("Objects", "2 objects, 1024 bytes in total"),
             ("Ref", "refs/heads/main"),
@@ -148,7 +151,10 @@ fn an_enterprise_lfs_object_upload_names_the_object_and_its_size() {
     assert_eq!(
         rows(&s),
         [
-            ("Request", "uploads one Git LFS object (its content is not shown)"),
+            (
+                "Request",
+                "uploads one Git LFS object (its content is not shown)"
+            ),
             ("Storage area", "16"),
             (
                 "Object",
@@ -231,7 +237,11 @@ fn cases() -> Vec<Case> {
             "POST",
             "pulls/12/comments/55/replies",
             json!({"body": "Done"}),
-            &[("Pull request", "12"), ("Reply to comment", "55"), ("Reply", "Done")],
+            &[
+                ("Pull request", "12"),
+                ("Reply to comment", "55"),
+                ("Reply", "Done"),
+            ],
         ),
         (
             "add_issue_labels",
@@ -245,7 +255,10 @@ fn cases() -> Vec<Case> {
             "DELETE",
             "issues/7/labels/do-not-merge-before-release-2026",
             Value::Null,
-            &[("Issue", "7"), ("Label removed", "do-not-merge-before-release-2026")],
+            &[
+                ("Issue", "7"),
+                ("Label removed", "do-not-merge-before-release-2026"),
+            ],
         ),
         (
             "request_reviewers",
