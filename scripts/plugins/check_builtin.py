@@ -49,22 +49,64 @@ REFUSED = {
 # (P5-GRAFANA-2, D-462).
 POST_READS = {("grafana", "query_datasources"): "D-462"}
 
-# (app id, tool id, route tail) -> decision: a route of a read tool that is a `POST` no body member
-# proves a read. It must refuse a query string and hold its body to `json_only` and an allow list.
-# gitlab Git LFS locks/verify asks which locks are whose and changes nothing (D-564).
-POST_READ_ROUTES = {("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify"): "D-564"}
+# The only routes of a read tool that may carry a body method, each a `POST` that refuses a query
+# string and takes a JSON body only: (app id, tool id, route tail) -> (decision, the exact
+# `when_body` it must have or None for none, whether it must list the body's members). A body
+# member picking a route proves nothing about what the request does, so each is listed by hand.
+# gitlab Git LFS (FIX-343): the batch request that says `operation: download` asks where to
+# download from; locks/verify asks which locks are whose and changes nothing (D-564).
+POST_READ_ROUTES = {
+    ("gitlab", "git_lfs_fetch", "*.git/info/lfs/objects/batch"):
+        ("FIX-343", {"member": "operation", "value": "download"}, False),
+    ("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify"): ("D-564", None, True),
+}
 
 
 def read_route(app_id, tool_id, route):
     if set(route["methods"]) <= {"GET", "HEAD"}:
         return True
-    when = route.get("when_body")
-    if when and not when.get("or_absent"):
-        return True
+    listed = POST_READ_ROUTES.get((app_id, tool_id, route["tail"]))
+    if listed is None:
+        return False
+    _, when, allow_list = listed
     check = route.get("body_check") or {}
-    return ((app_id, tool_id, route["tail"]) in POST_READ_ROUTES and route["methods"] == ["POST"]
+    return (route["methods"] == ["POST"] and route.get("when_body") == when
             and bool(route.get("refuse_query")) and bool(check.get("json_only"))
-            and bool(check.get("allow_keys")))
+            and (not allow_list or bool(check.get("allow_keys"))))
+
+
+def self_check():
+    """The read-route rule on cases no shipped package holds, on every run: what is wrong with it."""
+    verify = ("gitlab", "git_lfs_fetch", "*.git/info/lfs/locks/verify")
+    batch = ("gitlab", "git_lfs_fetch", "*.git/info/lfs/objects/batch")
+
+    def route(key, when=None, **changed):
+        r = {"tail": key[2], "methods": ["POST"], "refuse_query": True,
+             "body_check": {"json_only": True, "allow_keys": ["a"]}}
+        if when is not None:
+            r["when_body"] = when
+        return {**r, **changed}
+
+    download = {"member": "operation", "value": "download"}
+    other = ("demo", "list", "*.box/info/batch")
+    cases = [
+        ("a GET needs nothing", True, other, route(other, methods=["GET"])),
+        ("the lock check", True, verify, route(verify)),
+        ("the download batch", True, batch, route(batch, download)),
+        ("a POST picked by dry_run: true", False, other, route(other, {"member": "dry_run", "value": True})),
+        ("the batch tail picked by dry_run: true", False, batch, route(batch, {"member": "dry_run", "value": True})),
+        ("the download batch under another tool", False, other, route(batch, download)),
+        ("the batch pinned to upload", False, batch, route(batch, {"member": "operation", "value": "upload"})),
+        ("the batch with or_absent", False, batch, route(batch, {**download, "or_absent": True})),
+        ("the batch without when_body", False, batch, route(batch)),
+        ("the batch with a PUT", False, batch, route(batch, download, methods=["POST", "PUT"])),
+        ("the batch taking a query", False, batch, route(batch, download, refuse_query=False)),
+        ("the batch without json_only", False, batch, route(batch, download, body_check={})),
+        ("the lock check with a when_body", False, verify, route(verify, download)),
+        ("the lock check without an allow list", False, verify, route(verify, body_check={"json_only": True})),
+    ]
+    return [f"read_route: {what}: expected {'a read' if want else 'refused'}"
+            for what, want, key, r in cases if read_route(key[0], key[1], r) is not want]
 
 
 def run(aurora, *args, timeout=300):
@@ -345,8 +387,7 @@ def check_app(app, paired, err):
                 # when the parameter proves the read) may carry a body method, e.g. AWS Describe*.
                 ok = (t.get("git") == "fetch" or t.get("graphql") == "query"
                       or bool(t.get("params"))
-                      # `routes`: every route that carries a body method is picked by a body
-                      # member (fail closed, as `params` is), or is a listed exception.
+                      # `routes`: every route that carries a body method is a listed exception.
                       or bool(t.get("routes")) and all(
                           read_route(aid, tid, r) for r in t["routes"])
                       or set(t["methods"]) <= {"GET", "HEAD"}
@@ -454,6 +495,12 @@ def main():
     aurora, dirs = sys.argv[1], sys.argv[2:]
     if not dirs:
         print("no built-in packages found", file=sys.stderr)
+        return 1
+    broken = self_check()
+    if broken:
+        print("FAIL the check's own rules", file=sys.stderr)
+        for e in broken:
+            print("  " + e, file=sys.stderr)
         return 1
     errs = []
     for d in dirs:
