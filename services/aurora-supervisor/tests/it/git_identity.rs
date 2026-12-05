@@ -130,6 +130,29 @@ fn without_both_values_no_file_is_written() {
     }
 }
 
+/// The image turns the Git LFS filters on system-wide, exactly as `git lfs install --system`
+/// writes them, so every clone gets real files; and it names no credential helper, credential or
+/// proxy of its own: LFS requests go where `git`'s go.
+#[test]
+fn the_image_turns_the_lfs_filters_on_and_nothing_else() {
+    let tmp = TempDir::new();
+    let d = tmp.path();
+    let f = d.join("etc-gitconfig");
+    std::fs::write(&f, IMAGE_GITCONFIG).unwrap();
+    let mut entries = listed(d, &f);
+    entries.sort();
+    assert_eq!(
+        entries,
+        [
+            "filter.lfs.clean\ngit-lfs clean -- %f",
+            "filter.lfs.process\ngit-lfs filter-process",
+            "filter.lfs.required\ntrue",
+            "filter.lfs.smudge\ngit-lfs smudge -- %f",
+            "include.path\n/run/aurora/gitconfig",
+        ]
+    );
+}
+
 #[test]
 fn it_is_the_lowest_priority_identity() {
     let tmp = TempDir::new();

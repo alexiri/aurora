@@ -3,3 +3,10 @@
 # the include when the file is missing.
 [include]
 	path = /run/aurora/gitconfig
+# Git LFS for every clone, as `git lfs install --system` writes it: a repository that stores large
+# files with Git LFS gets the files, not their pointers.
+[filter "lfs"]
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge -- %f
+	process = git-lfs filter-process
+	required = true

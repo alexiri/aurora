@@ -116,6 +116,8 @@ const BROWSER: &str = "aub_browser";
 mod gitlab_lfs;
 /// (FIX-339) Refused request headers and parameters, and refused token scopes.
 mod refused_inputs;
+/// Git LFS from inside a container of the built sandbox image.
+mod sandbox_lfs;
 /// (FIX-290, D-511) Self-hosted app hosts on private addresses.
 mod self_hosted;
 /// (FIX-290) How often an unresolvable service of Aurora's is logged.
@@ -485,6 +487,33 @@ async fn start_in(
     // With a `touch_pool`: also give the handler a hold store on that database (approval holds).
     with_holds: bool,
 ) -> (Env, Arc<Src>, Arc<SnapshotStore>) {
+    start_via(
+        w,
+        snap,
+        creds,
+        mk,
+        extra_ca_pem,
+        touch_pool,
+        account_health,
+        with_holds,
+        None,
+    )
+    .await
+}
+
+/// [`start_in`] for a gateway that dials its upstreams through `egress_proxy`.
+#[allow(clippy::too_many_arguments)]
+async fn start_via(
+    w: World,
+    snap: Value,
+    creds: &[(&str, &str)],
+    mk: impl FnOnce(&World) -> Rows,
+    extra_ca_pem: Option<String>,
+    touch_pool: Option<aurora_db::PgPool>,
+    account_health: Option<Arc<aurora_gateway::account_health::AccountHealth>>,
+    with_holds: bool,
+    egress_proxy: Option<String>,
+) -> (Env, Arc<Src>, Arc<SnapshotStore>) {
     let mem = Arc::new(MemoryStore::new("mem"));
     for (p, c) in creds {
         mem.preload(p, None, c.as_bytes());
@@ -557,8 +586,10 @@ async fn start_in(
             Arc::new(
                 aurora_gateway::guard::Guard::new(&["127.0.0.0/8".to_owned()], Vec::new()).unwrap(),
             ),
-            None,
-            None,
+            egress_proxy
+                .as_deref()
+                .map(|p| aurora_gateway::upstream::EgressProxy::parse(p).unwrap()),
+            extra_ca_pem.as_deref().map(str::as_bytes),
             Duration::from_secs(3),
         )
         .unwrap(),
@@ -569,11 +600,12 @@ async fn start_in(
     let cache = handler.link_cache();
     let handler = Arc::new(handler);
     let gw = ca::generate("gw").unwrap();
-    let (proxy, handle) = crate::common::spawn_proxy(
+    let (proxy, handle) = crate::common::spawn_proxy_via(
         &gw,
         Arc::new(Static(w)),
         handler,
         extra_ca_pem.map(String::into_bytes),
+        egress_proxy,
     )
     .await;
     (
