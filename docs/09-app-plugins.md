@@ -441,8 +441,9 @@ an LDAP, secret-link or database app may not use them (`tool_routes_lane`).
 
 - **`when_body`** picks the route by a member of the body, for one address that two tools share. It
   holds only for a body read whole that is one JSON object repeating no name at any depth and
-  holding `member`, in no other spelling beside it, as exactly that string (the reader of
-  `body_check`). A request on such a route whose body picks no tool is refused **under every grant,
+  holding `member`, in no other spelling beside it, as exactly `value`, a string or a boolean (the
+  reader of `body_check`); with `or_absent: true`, also for such a body that holds the member in no
+  spelling. A request on such a route whose body picks no tool is refused **under every grant,
   whatever credential wins** (`app_untooled_blocked`, as a request two tools could be, FIX-341): the
   server may still read one of the two, and a rule that names it would be stepped around. A route
   that two tools without a body choice could both take is refused the same way. The route's own
@@ -1772,6 +1773,44 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   (`version_downgrade`), or when the package id belongs to the built-in source and the
   version does not (`builtin_id_reserved`). Widening includes a new static token-endpoint
   host or `permissions.token_hosts` entry (SEC-17).
+- **A dropped protection or a wider tool is a widening too** (FIX-344, SEC-15). Apps and tools
+  are compared by id (a renamed tool is one removed and one added), and anything not provably as
+  strict counts. Each is one line of the review, with its `widenings[].kind`:
+  - the app: `block_untooled` dropped (`untooled`), `custom_only` dropped (`full_grants`), a
+    new app, with how many read and write tools it brings (`new_app`), an entry of `refuse`
+    removed (`refusal`), and an `agent.default_blocklist` entry removed (`blocklist`);
+  - where and how credentials go: a host claim is a rule's `match.host` and, for `{instance}`,
+    also the app's `instances.default_host` and every preset, so a new one of those is a
+    `host_claim`; a rule over a claim both versions hold whose `inject`, `tenant`,
+    `rewrite_host`, `finalize`, `transform`, `intercept` or `passthrough` differs in any way
+    (`host_rule`; adding `intercept` answers the agent with the live access token); a changed
+    `instances.default_host`, which connections on the default server follow (`default_host`);
+  - a tool: new (`new_tool`, saying which group); moved from write to read (`read_group`); no
+    longer asking by default (`ask_default`); `body_check` dropped or accepting what it refused
+    (`body_check`), `json_only` dropped (`json_only`), `refuse_query` dropped (`query_check`); a
+    response `project` dropped or keeping more (`projection`); its `scopes` emptied or gaining
+    one, any of which is enough (`scopes`);
+  - what a tool matches (`tool_reach`): another host, a path the old pattern does not cover, an
+    added method, an `except_path` dropped or excluding less, fewer `params` conditions, a
+    `graphql` or `git` kind dropped or changed, one more of the connect methods both versions
+    declare, or a place in the matching order ahead of a tool it may share requests with;
+  - a tool, with or without checks of its own, that now covers fewer requests or is gone
+    (`tool_escape`: rules naming it no longer meet them), unless the app blocks untooled
+    requests and no other tool can take them (a move to `{instance}` keeps the default server's
+    and presets' requests);
+  - an approval card: a row removed or reading another value (`card_row`; a new label over the
+    same value is not one, nor is a row over a query or a form the tool now refuses outright), a
+    `whole` row cut again (`card_cut`), `lookup_required` dropped (`card_required`).
+  A tightening of a tool or card reports nothing; a changed host rule is reported either way.
+  Not compared, so a change in any of these is not reported:
+  - an app's `about` (`web_hosts` included), `credentials`, `metadata` and `token`;
+  - the `oauth_clients`, beyond their token hosts and zones;
+  - a connect method only one version declares;
+  - a card's `title`, `link` and `summarize`;
+  - the `own_server` block, whose `inject` decides where credentials go;
+  - the `secret_link` block (a `mode` going from `fetch` to `send` loosens it);
+  - the `database` block;
+  - the `agent` block's text, `env` and `stubs`.
 - **Trust revocation**: revoking a key disables every package it signed; their
   connections stop injecting and show why; nothing is deleted.
 - **App ids and tool ids are immutable**; credential fields may only be added
@@ -1838,16 +1877,18 @@ States: `pending_approval` → `active` (→ `superseded` by a newer active vers
   workspace, nothing else), and a built-in or uploaded upgrade with N > 0 is held
   `pending_approval` (reason `converts_grants`) like `breaks_connections`, never auto-activated.
   Activation that introduces `block_untooled` converts nothing (the evaluator applies it at
-  once). A later version that drops either flag converts nothing back: custom grants stay custom.
+  once). A later version that drops either flag waits for approval as a widening (above) and
+  converts nothing back: custom grants stay custom.
 - (FIX-134, D-243) **Superseded apps of the same package.** The table also lists apps that became
   **preset instances** or the **registered instances** of another app of their own package
   (`sentry-us` → `sentry` on `us.sentry.io`, `sentry-de` → `sentry` on `de.sentry.io`,
   `sentry-self-hosted` → `sentry`). The same activation step seeds the presets first, moves the old
   app's connections (the region ones are bound to the preset's instance row; `connect_method`,
   credentials, scopes and grants stay) and registrations, and retires nothing at package level.
-  **Upgrade path for an install with `sentry` 1.0.x:** 2.0.0 does not widen permissions (every host
-  was claimed already) and breaks no connection, so it activates by itself; the step runs in
-  that transaction. A conflict or a held version waits for approval as usual. Rerunning is a no-op.
+  **Upgrade path for an install with `sentry` 1.0.x:** 2.0.0 claims no new host and breaks no
+  connection; the shipped package activates by itself (D-381), and the step runs in
+  that transaction. (As an uploaded package it would be held: its tools moved to the app's
+  registered servers, `09 §10` above.) A conflict or a held version waits for approval as usual. Rerunning is a no-op.
 - (FIX-123, D-195(a), D-215) **Superseded apps.** A built-in app that became a **connect method of
   another app** is listed in the API's table of superseded apps (`github-app` → `github`/`github_app`,
   `github-app-ghes` → `github-ghes`/`github_app`, `aws-role` → `aws-keys`/`assume_role`). In the

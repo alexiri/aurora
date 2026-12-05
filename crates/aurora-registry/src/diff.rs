@@ -6,8 +6,10 @@
 //! pattern, even if narrower, counts as new (conservative).
 use std::collections::BTreeSet;
 
-use crate::claims::claim_key;
-use crate::manifest::{Hook, Manifest, UrlOrTemplate};
+mod tools;
+
+use crate::claims::{claim_key, rule_fingerprint, static_hosts};
+use crate::manifest::{App, Hook, HostRule, INSTANCE_HOST, Manifest, UrlOrTemplate};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Widening {
@@ -52,6 +54,113 @@ pub enum Widening {
     Refusal {
         app: String,
         what: String,
+    },
+    /// (FIX-344) The app no longer sets `grants.block_untooled`: requests that match no tool are
+    /// sent under a full grant.
+    Untooled {
+        app: String,
+    },
+    /// (FIX-344) The app no longer sets `grants.custom_only`: full access grants are allowed.
+    FullGrants {
+        app: String,
+    },
+    /// (FIX-344) A new app (not in the installed version) with its tools. A renamed app counts
+    /// as removed and added.
+    NewApp {
+        app: String,
+        read: usize,
+        write: usize,
+    },
+    /// (FIX-344) A new tool of an app the installed version has. A renamed tool is new.
+    NewTool {
+        app: String,
+        tool: String,
+        write: bool,
+    },
+    /// (FIX-344) A tool moved from the write group to the read group.
+    ReadGroup {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool the package asked about by default no longer does.
+    AskDefault {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool's body check is dropped, or accepts a body it refused.
+    BodyCheck {
+        app: String,
+        tool: String,
+        dropped: bool,
+    },
+    /// (FIX-344) A tool no longer refuses a query string.
+    QueryCheck {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool no longer requires its body to be sent as JSON.
+    JsonOnly {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool no longer keeps all of its answer's other members from the agent.
+    Projection {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A tool matches requests it did not before; `what` says how.
+    ToolReach {
+        app: String,
+        tool: String,
+        what: String,
+    },
+    /// (FIX-344) A tool covers fewer requests (or is gone) while what it left can still be sent,
+    /// so rules and checks that named it no longer meet those requests.
+    ToolEscape {
+        app: String,
+        tool: String,
+        removed: bool,
+    },
+    /// (FIX-344) A row of a tool's approval card is gone or reads something else; `row` `None`
+    /// means the tool has no card of its own any more.
+    CardRow {
+        app: String,
+        tool: String,
+        row: Option<String>,
+    },
+    /// (FIX-344) A row the card showed whole is cut again.
+    CardCut {
+        app: String,
+        tool: String,
+        row: String,
+    },
+    /// (FIX-344) A card whose unverifiable lookup refused the request now only asks about it.
+    CardRequired {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A host rule both versions claim treats requests and credentials differently
+    /// (`inject`, `tenant`, `rewrite_host`, `finalize`, `transform`, `intercept`,
+    /// `passthrough`); `host` is the claim's host, with its path prefix if it has one.
+    HostRule {
+        app: String,
+        host: String,
+    },
+    /// (FIX-344) The default server of an app with instances moved: connections on it follow.
+    DefaultHost {
+        app: String,
+        was: String,
+        now: String,
+    },
+    /// (FIX-344) A host the app's `agent.default_blocklist` blocked is no longer listed.
+    Blocklist {
+        app: String,
+        host: String,
+    },
+    /// (FIX-344) A tool refuses fewer connections for lacking a scope.
+    Scopes {
+        app: String,
+        tool: String,
     },
 }
 
@@ -100,12 +209,66 @@ fn zones(m: &Manifest) -> BTreeSet<String> {
     z
 }
 
+/// What a rule claims, as `(claim key, the host in words)`: its own matcher and, for an
+/// `{instance}` rule, the app's default server and presets.
+fn rule_keys<'a>(app: &'a App, r: &'a HostRule) -> impl Iterator<Item = (String, String)> + 'a {
+    let prefix = r.matcher.path_prefix.as_deref();
+    let own = r.matcher.host.as_str();
+    std::iter::once(own)
+        .chain(static_hosts(app, r).filter(move |h| *h != own))
+        .map(move |host| {
+            let shown = if host == INSTANCE_HOST {
+                "the app's registered servers"
+            } else {
+                host
+            };
+            (
+                claim_key(host, prefix),
+                format!("{shown}{}", prefix.filter(|p| *p != "/").unwrap_or("")),
+            )
+        })
+}
+
 fn claim_keys(m: &Manifest) -> BTreeSet<String> {
     m.apps
         .iter()
-        .flat_map(|a| &a.hosts)
-        .map(|h| claim_key(&h.matcher.host, h.matcher.path_prefix.as_deref()))
+        .flat_map(|a| a.hosts.iter().flat_map(move |r| rule_keys(a, r)))
+        .map(|(key, _)| key)
         .collect()
+}
+
+/// Rules over a claim both versions hold that do something else with its requests. A claim is
+/// compared with the same app's; a named host another app held before, with that app's.
+fn host_rules(old: &Manifest, new: &Manifest, out: &mut Vec<Widening>) {
+    for a in &new.apps {
+        for r in &a.hosts {
+            for (key, shown) in rule_keys(a, r) {
+                let held: Vec<(&App, &HostRule)> = old
+                    .apps
+                    .iter()
+                    .flat_map(|o| o.hosts.iter().map(move |x| (o, x)))
+                    .filter(|(o, x)| rule_keys(o, x).any(|(k, _)| k == key))
+                    .collect();
+                let own = held.iter().any(|(o, _)| o.about.id == a.about.id);
+                // Every app with instances claims `{instance}`: another's says nothing.
+                if !own && key.starts_with(INSTANCE_HOST) {
+                    continue;
+                }
+                let mut before = held
+                    .iter()
+                    .filter(|(o, _)| !own || o.about.id == a.about.id)
+                    .peekable();
+                let now = rule_fingerprint(&key, r);
+                if before.peek().is_some() && !before.any(|(_, x)| rule_fingerprint(&key, x) == now)
+                {
+                    out.push(Widening::HostRule {
+                        app: a.about.id.clone(),
+                        host: shown,
+                    });
+                }
+            }
+        }
+    }
 }
 
 pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
@@ -143,6 +306,7 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
             .cloned()
             .map(Widening::HostClaim),
     );
+    host_rules(old, new, &mut out);
     let old_zones = zones(old);
     out.extend(
         zones(new)
@@ -230,6 +394,12 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
     }
     for a in &new.apps {
         let Some(was) = old.apps.iter().find(|o| o.about.id == a.about.id) else {
+            let (read, write) = tools::counts(a);
+            out.push(Widening::NewApp {
+                app: a.about.id.clone(),
+                read,
+                write,
+            });
             continue;
         };
         out.extend(
@@ -240,6 +410,7 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
                     what,
                 }),
         );
+        tools::loosened(was, a, &mut out);
     }
     out.sort();
     out.dedup();

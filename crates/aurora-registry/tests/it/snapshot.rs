@@ -222,7 +222,17 @@ fn widening_zone() {
         field: "connection.tenant_host".into(),
         zone: "*.x.com".into(),
     });
-    assert_eq!(widens(&old, &new), vec![Widening::Zone("*.x.com".into())]);
+    // (FIX-344) The rule over the claim also does something else with its requests now.
+    assert_eq!(
+        widens(&old, &new),
+        vec![
+            Widening::Zone("*.x.com".into()),
+            Widening::HostRule {
+                app: "aa".into(),
+                host: "api.x.com".into()
+            }
+        ]
+    );
 }
 
 /// (FIX-107, SEC-17) A static token endpoint on a new host, or a new `token_hosts` entry, is a

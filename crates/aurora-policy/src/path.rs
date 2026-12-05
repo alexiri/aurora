@@ -85,6 +85,59 @@ impl PathPattern {
         self.segs.is_some()
     }
 
+    /// Every path `other` matches, this pattern matches too. An invalid pattern matches
+    /// nothing, so it covers only another that does.
+    pub fn covers(&self, other: &PathPattern) -> bool {
+        let Some(theirs) = &other.segs else {
+            return true;
+        };
+        let Some(ours) = &self.segs else { return false };
+        let mut i = 0;
+        loop {
+            match (ours.get(i), theirs.get(i)) {
+                (Some(Seg::Rest), _) | (None, None) => return true,
+                (Some(Seg::One), Some(Seg::Lit(l))) if !l.is_empty() => {}
+                (Some(Seg::One), Some(Seg::One | Seg::Prefix(_))) => {}
+                (Some(Seg::Prefix(p)), Some(Seg::Lit(l) | Seg::Prefix(l)))
+                    if l.starts_with(p.as_str()) => {}
+                (Some(Seg::Lit(a)), Some(Seg::Lit(b))) if a == b => {}
+                _ => return false,
+            }
+            i += 1;
+        }
+    }
+
+    /// Some path matches both patterns.
+    pub fn overlaps(&self, other: &PathPattern) -> bool {
+        let (Some(a), Some(b)) = (&self.segs, &other.segs) else {
+            return false;
+        };
+        let mut i = 0;
+        loop {
+            match (a.get(i), b.get(i)) {
+                (Some(Seg::Rest), _) | (_, Some(Seg::Rest)) | (None, None) => return true,
+                (None, _) | (_, None) => return false,
+                (Some(x), Some(y)) => {
+                    let meet = match (x, y) {
+                        (Seg::Lit(l), Seg::Lit(m)) => l == m,
+                        (Seg::Lit(l), Seg::Prefix(p)) | (Seg::Prefix(p), Seg::Lit(l)) => {
+                            l.starts_with(p.as_str())
+                        }
+                        (Seg::Prefix(p), Seg::Prefix(q)) => {
+                            p.starts_with(q.as_str()) || q.starts_with(p.as_str())
+                        }
+                        (Seg::Lit(l), Seg::One) | (Seg::One, Seg::Lit(l)) => !l.is_empty(),
+                        _ => true,
+                    };
+                    if !meet {
+                        return false;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
     /// `path` is already normalized; a query suffix is ignored defensively.
     pub fn matches(&self, path: &str) -> bool {
         let Some(segs) = &self.segs else { return false };
@@ -171,7 +224,53 @@ mod tests {
         assert!(!PathPattern::lenient("/a/**/b").matches("/a/x/b"));
     }
 
+    #[test]
+    fn one_pattern_covers_and_overlaps_another() {
+        let p = |s: &str| PathPattern::parse(s).unwrap();
+        for (wide, narrow) in [
+            ("/api/**", "/api/v4/**"),
+            ("/api/**", "/api"),
+            ("/a/*", "/a/b"),
+            ("/a/*", "/a/b*"),
+            ("/a/b*", "/a/bc"),
+            ("/a/b*", "/a/bc*"),
+            ("/**", "/a/*/c"),
+        ] {
+            assert!(p(wide).covers(&p(narrow)), "{wide} covers {narrow}");
+            assert!(!p(narrow).covers(&p(wide)), "{narrow} covers {wide}");
+            assert!(p(wide).overlaps(&p(narrow)) && p(narrow).overlaps(&p(wide)));
+        }
+        assert!(p("/a/b").covers(&p("/a/b/")));
+        assert!(!p("/a/*").covers(&p("/a//")));
+        for (a, b) in [
+            ("/a", "/b"),
+            ("/a/*", "/a"),
+            ("/a/b*", "/a/c*"),
+            ("/a/*/x", "/a/b/y"),
+        ] {
+            assert!(!p(a).overlaps(&p(b)), "{a} overlaps {b}");
+            assert!(!p(a).covers(&p(b)), "{a} covers {b}");
+        }
+        assert!(p("/a/*/x").overlaps(&p("/a/b/*")));
+    }
+
     proptest! {
+        /// Whatever a covering pattern's partner matches, it matches too.
+        #[test]
+        fn covers_agrees_with_matching(
+            a in "(/(a|ab|\\*|a\\*)){0,3}(/\\*\\*)?",
+            b in "(/(a|ab|\\*|a\\*)){0,3}(/\\*\\*)?",
+            path in "(/(a|ab|b|)){0,4}",
+        ) {
+            let (a, b) = (PathPattern::lenient(&a), PathPattern::lenient(&b));
+            if a.covers(&b) && b.matches(&path) {
+                prop_assert!(a.matches(&path));
+            }
+            if a.matches(&path) && b.matches(&path) {
+                prop_assert!(a.overlaps(&b));
+            }
+        }
+
         #[test]
         fn never_panics(pat in ".{0,40}", path in ".{0,60}") {
             let _ = PathPattern::lenient(&pat).matches(&path);

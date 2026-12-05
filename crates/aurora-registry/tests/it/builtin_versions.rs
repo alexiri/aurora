@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! FIX-133/FIX-136 package versions: the shipped `github` and `indico` manifests changed after
 //! `github` 2.0.0 / `indico` 1.1.1 (verbatim copies in `tests/fixtures/previous/`). Each shipped
-//! version is higher than the previous, is a minor (not a major) upgrade, and widens nothing —
-//! so an instance that has the previous version active takes the new one through the built-in
-//! upgrade path automatically, without waiting for an administrator (09 §10, SEC-15). Where a
-//! version added card lookups (P6-CARD-2), the test says exactly which and that nothing else
-//! widens.
+//! version is higher than the previous, and each test says exactly what the step widens: most
+//! widen nothing; some add card lookups (P6-CARD-2); GitHub to 2.7.0 and Sentry to 2.x change
+//! what tools match (FIX-344). A shipped package activates by itself either way (D-381); the
+//! same step in an uploaded package that widens would wait for an administrator (09 §10,
+//! SEC-15).
 use aurora_registry::Manifest;
 use aurora_registry::diff::widens;
 use aurora_registry::manifest::parse_semver;
@@ -14,6 +14,22 @@ use aurora_registry::upgrade::is_major_upgrade;
 fn read(path: &str) -> Manifest {
     let y = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     Manifest::parse(&y, "9.9.9").unwrap_or_else(|e| panic!("{path}: {e:?}"))
+}
+
+/// (FIX-344) From any version before 2.7.0, the Enterprise git tools leave the paths under
+/// `/api/`: the app does not block what no tool names, so a request there that ends like a git
+/// operation can still be sent, and rules naming the git tools no longer meet it. That is all
+/// a GitHub step reports.
+fn check_github(previous: &str) {
+    let escape = |tool: &str| aurora_registry::diff::Widening::ToolEscape {
+        app: "github-ghes".into(),
+        tool: tool.into(),
+        removed: false,
+    };
+    assert_eq!(
+        check_upgrade("github", previous, "2.7.0"),
+        [escape("git_fetch"), escape("git_push")]
+    );
 }
 
 fn check(id: &str, previous: &str, shipped: &str) {
@@ -56,17 +72,16 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 }
 
 #[test]
-fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
+fn github_2_0_0_upgrades_to_the_shipped_version_widening_only_the_enterprise_git_escape() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.7.0");
+    check_github("2.0.0");
 }
 
-/// (FIX-341) The Enterprise git tools never match under `/api/`: matching less widens nothing,
-/// so an install on 2.6.0 takes 2.7.0 by itself.
+/// (FIX-341) The Enterprise git tools never match under `/api/`.
 #[test]
-fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_widening() {
-    check("github", "2.6.0", "2.7.0");
+fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2_6_0() {
+    check_github("2.6.0");
     let new = read("../../plugins/builtin/github/plugin.yaml");
     let app = new
         .apps
@@ -89,12 +104,12 @@ fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_w
 }
 
 /// FIX-135 (D-242): the packages that declare app families (presentation only) are a minor bump;
-/// `github` widens nothing, and `atlassian` only the card lookup of the Data Center page update
-/// (P6-CARD-2). Every member of a family is in the package, and a family has the same name on all
-/// members.
+/// `github` widens only what [`check_github`] says, and `atlassian` only the card lookup of the
+/// Data Center page update (P6-CARD-2). Every member of a family is in the package, and a family
+/// has the same name on all members.
 #[test]
-fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
-    check("github", "2.1.0", "2.7.0");
+fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_git_escape_and_a_lookup() {
+    check_github("2.1.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [
@@ -122,18 +137,34 @@ fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_look
 }
 
 /// FIX-134 (D-243): `sentry` 1.0.2 had four apps (sentry.io, US, DE, self-hosted); 2.0.0 is one
-/// app with two preset instances. Dropping apps is a major version, but it widens nothing (the
-/// hosts were all claimed by 1.0.2 already), and the shipped version takes over every old app.
+/// app with two preset instances. Dropping apps is a major version; it claims no new host (1.0.2
+/// claimed them all), widens the tools' hosts and a card lookup, and the shipped version takes
+/// over every old app.
 #[test]
-fn sentry_2_0_0_replaces_1_0_2_widening_only_the_card_lookup_and_takes_over_the_old_apps() {
+fn sentry_2_0_0_replaces_1_0_2_widening_the_tool_hosts_and_a_card_lookup_and_takes_over_the_old_apps()
+ {
     let old = read("tests/fixtures/previous/sentry-1.0.2.yaml");
     let new = read("../../plugins/builtin/sentry/plugin.yaml");
     assert_eq!(old.package.version, "1.0.2");
     assert_eq!(new.package.version, "2.5.0");
     assert!(is_major_upgrade(&old.package.version, &new.package.version));
-    // (P6-CARD-2) Only the issue card's lookup widens.
-    let w = widens(&old, &new);
-    assert_eq!(lookup_tools("sentry", &w), ["update_issue"]);
+    // (P6-CARD-2) The issue card's lookup widens. (FIX-344) So does that every tool of `sentry`
+    // went from the host `sentry.io` to the app's registered servers.
+    let (moved, rest): (Vec<_>, Vec<_>) = widens(&old, &new)
+        .into_iter()
+        .partition(|w| matches!(w, aurora_registry::diff::Widening::ToolReach { .. }));
+    assert_eq!(lookup_tools("sentry", &rest), ["update_issue"]);
+    assert_eq!(moved.len(), 11);
+    for w in &moved {
+        let aurora_registry::diff::Widening::ToolReach { app, what, .. } = w else {
+            unreachable!()
+        };
+        assert_eq!(app, "sentry");
+        assert_eq!(
+            what,
+            "now serves whichever servers are registered for the app"
+        );
+    }
     let old_ids: Vec<&str> = old.apps.iter().map(|a| a.about.id.as_str()).collect();
     assert_eq!(
         old_ids,
@@ -221,11 +252,12 @@ fn gitlab_1_13_0_refuses_sudo_and_replaces_1_12_0_without_widening() {
     let scopes = refuse.token_scopes.as_ref().expect("token scopes");
     assert_eq!(scopes.scopes, ["sudo"]);
     let old = read("tests/fixtures/previous/gitlab-1.12.0.yaml");
+    // Going back would also loosen tools and cards (FIX-344 reports those too).
     let dropped: Vec<String> = widens(&new, &old)
         .into_iter()
-        .map(|w| match w {
-            aurora_registry::diff::Widening::Refusal { what, .. } => what,
-            other => panic!("only refusals differ: {other:?}"),
+        .filter_map(|w| match w {
+            aurora_registry::diff::Widening::Refusal { what, .. } => Some(what),
+            _ => None,
         })
         .collect();
     assert_eq!(

@@ -128,6 +128,27 @@ describe("PluginReview", () => {
     expect(push.mock.calls[0]![0]).toContain("/admin/apps");
   });
 
+  it("shows what an upgrade loosens as plain lines, without the code of the kind", () => {
+    mockFetch(() => json(200, plugin));
+    const line = "git: the app no longer blocks requests outside its tools";
+    wrap(
+      <PluginReview
+        plugin={{
+          ...plugin,
+          widenings: [
+            { kind: "untooled", detail: line },
+            { kind: "new_tool", detail: "git: new write tool `purge`" },
+          ],
+        }}
+      />,
+    );
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toContain(line);
+    expect(items).toContain("git: new write tool `purge`");
+    expect(screen.queryByText("untooled")).toBeNull();
+    expect(screen.queryByText("new_tool")).toBeNull();
+  });
+
   it("says reason codes and the {instance} placeholder in words", () => {
     mockFetch(() => json(200, plugin));
     wrap(

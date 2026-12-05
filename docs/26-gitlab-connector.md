@@ -665,21 +665,30 @@ like git`; a file named `git-upload-pack` or `git-receive-pack` cannot be writte
 git), and `git_fetch` and `git_push` carry `except_path: /api/**`, so nothing under GitLab's own routes is git
 (`api` is no group's name on GitLab).
 
-**Git LFS (app 1.15.0, SEC-196; `09 §3.4 routes`).** Two tools, found by how the path ends below
-`<repository>.git` (never under `/api/`):
+**Git LFS (app 1.15.0, SEC-196, D-564; `09 §3.4 routes`).** Three tools, found by how the path ends below
+`<repository>.git` (never under `/api/`, and never with a `-` segment before it):
 
 | Request | Tool |
 |---|---|
 | `POST …/info/lfs/objects/batch`, body `"operation":"download"` | `git_lfs_fetch` (read) |
 | `GET …/gitlab-lfs/objects/<oid>` (and `/<oid>/<size>`), `GET …/info/lfs/locks` | `git_lfs_fetch` |
+| `POST …/info/lfs/locks/verify` (which locks are whose) | `git_lfs_fetch` |
 | `POST …/info/lfs/objects/batch`, body `"operation":"upload"` | `git_lfs_push` (write) |
 | `PUT …/gitlab-lfs/objects/<oid>/<size>`, `POST …/info/lfs/objects/verify` | `git_lfs_push` |
-| `POST …/info/lfs/locks`, `…/locks/verify`, `…/locks/<id>/unlock` | `git_lfs_push` |
+| `POST …/info/lfs/locks`; `…/locks/<id>/unlock` without `force`, or with `false` | `git_lfs_push` |
+| `POST …/info/lfs/locks/<id>/unlock`, body `"force":true` | `git_lfs_force_unlock` (write, asks by default) |
 
 The batch body is sent as `application/vnd.git-lfs+json` with no query string; a batch whose `operation` is
-missing, repeated or unknown is blocked under every grant. The `POST` bodies hold only what git-lfs sends and
-the card shows. `git_lfs_push` follows the ask settings like any write tool; its card names the repository and
-the objects' number and total size, the object, the file to lock, or the lock released and whether by force.
+missing, repeated or unknown, and an unlock whose `force` is anything but absent, `true` or `false`, is blocked
+under every grant. The `POST` bodies hold only what git-lfs sends and the card shows. `git_lfs_push` follows the
+ask settings like any write tool; its card names the repository and the objects' number and total size, the
+object, the file to lock, or the account's own lock released. `git_lfs_force_unlock` is asked about unless a
+rule names it; its card names the repository, the lock's number and "Breaks another person's lock". It does not
+name the locked file: a card lookup would have to read `…/<repository>.git/info/lfs/locks`, and no lookup
+variable can hold a repository's path.
+
+**Git paths under `-`.** A path that ends like a git operation and has a `-` segment before that ending
+(`<project>/-/…`, GitLab's own routes) is no git tool and is blocked under every grant (GitHub's apps too).
 
 **GitLab's batch answer carries a credential** (`actions.*.header.Authorization`): a two-hour LFS token of the
 account, good for `download_code` and `push_code` on the project's LFS routes whatever the connection's token
@@ -691,6 +700,25 @@ download `href` is a presigned address on the storage's host: it is passed on as
 an ordinary one to another host, with no GitLab credential, under the workspace's rules for that host. Nothing
 was widened for it. Git LFS over SSH and a client without `git-lfs` are not covered; the sandbox image does not
 ship `git-lfs`.
+
+**Request shapes checked on a real server (FIX-345, CE 19.5.9, 2026-12-05;
+`services/aurora-gateway/tests/it/card_gitlab_shapes_live.rs`, opt-in).**
+
+- A file is deleted, and a branch created from its `ref`, by a JSON body: the commit carries the body's message
+  and author, the branch starts where `ref` says.
+- GitLab drops **any** suffix (`.json`, `.txt`, `.zzz`, `%2Ejson`, …) from an issue's or merge request's number:
+  `PUT …/issues/7.json` edits issue 7 under `update_issue`, and its card shows `7.json`. A branch name and a file
+  path keep their suffix (`DELETE …/branches/main.json` never touches `main`).
+- `"content": null` makes an empty file in a commit action and in a direct file write; the gateway refuses it in a
+  file write (`tool_body_refused`). A file write with no `content` is refused by GitLab, as is a commit **update**
+  with the member left out (its card still says "empty file"); a **create** without it makes an empty file.
+- Quick actions run in comments, replies, new discussions and descriptions (`/assign`, `/label`, `/target_branch`;
+  `/approve` in the three comment writes), and `/tag` in a commit comment. **`/merge` never runs through Aurora:**
+  a comment needs `merge_request_diff_head_sha` beside it, which the gateway refuses, and replies and new
+  discussions don't run it even with it.
+- Asked directly, GitLab acts on `…/pipeline.json`, `…/notes.json` (issues and merge requests),
+  `…/branches.json` and `…/merge.json`; `…/repository/commits.json` answers `400 file is missing`. The gateway
+  refuses all of them.
 
 **The apply cards (P6-CARD-3, D-546, D-547, C-1247, SEC-189; P6-CARD-4, D-551; app 1.9.0).** What the paragraph below says of
 a card that cannot show the change is history: both apply tools now declare **context hints** (`project`,

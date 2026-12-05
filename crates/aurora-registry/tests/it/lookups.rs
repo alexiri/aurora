@@ -326,16 +326,24 @@ fn adding_or_changing_a_lookup_is_a_widening() {
     )
     .unwrap();
     let with_lookup = Manifest::parse(&good(), "0.1.0").unwrap();
+    // The new card also no longer shows the plain `Id` row.
     let w = widens(&none, &with_lookup);
     assert!(
-        matches!(&w[..], [Widening::Lookup { tool, lookup, get, take, .. }]
+        matches!(&w[..], [Widening::Lookup { tool, lookup, get, take, .. }, Widening::CardRow { .. }]
             if tool == "cancel_booking" && lookup == "booking" && get == "/rooms/api/bookings/{id}"
                 && take.iter().any(|p| p == "/room/full_name")),
         "{w:?}"
     );
-    // Identical: nothing. Removed: nothing.
+    // Identical: nothing. Removed: no new read, but the card loses what the lookup showed.
     assert!(widens(&with_lookup, &with_lookup).is_empty());
-    assert!(widens(&with_lookup, &none).is_empty());
+    let removed = widens(&with_lookup, &none);
+    assert!(
+        !removed.is_empty()
+            && removed
+                .iter()
+                .all(|w| matches!(w, Widening::CardRow { .. } | Widening::CardRequired { .. })),
+        "{removed:?}"
+    );
     // Another path, another pointer, another variable pattern: each counts.
     for (from, to) in [
         ("/rooms/api/bookings/{id}", "/rooms/api/bookings/{id}/x"),

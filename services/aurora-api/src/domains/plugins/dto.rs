@@ -280,6 +280,106 @@ fn widening(w: &Widening) -> PluginWidening {
             "library",
             format!("{app} can serve a skill library: reads repository files from {host}"),
         ),
+        Widening::Untooled { app } => (
+            "untooled",
+            format!("{app}: the app no longer blocks requests outside its tools"),
+        ),
+        Widening::FullGrants { app } => (
+            "full_grants",
+            format!("{app}: the app allows full access grants again"),
+        ),
+        Widening::NewApp { app, read, write } => (
+            "new_app",
+            format!(
+                "new app `{app}` with {read} read and {write} write {}",
+                if *write == 1 { "tool" } else { "tools" }
+            ),
+        ),
+        Widening::NewTool { app, tool, write } => (
+            "new_tool",
+            format!(
+                "{app}: new {} tool `{tool}`",
+                if *write { "write" } else { "read" }
+            ),
+        ),
+        Widening::ReadGroup { app, tool } => (
+            "read_group",
+            format!("{app}: `{tool}` is now a read tool, not a write tool"),
+        ),
+        Widening::AskDefault { app, tool } => (
+            "ask_default",
+            format!("{app}: `{tool}` no longer asks for approval by default"),
+        ),
+        Widening::BodyCheck { app, tool, dropped } => (
+            "body_check",
+            if *dropped {
+                format!("{app}: `{tool}` no longer checks its body")
+            } else {
+                format!("{app}: `{tool}` accepts bodies it refused before")
+            },
+        ),
+        Widening::QueryCheck { app, tool } => (
+            "query_check",
+            format!("{app}: `{tool}` no longer refuses a query string"),
+        ),
+        Widening::JsonOnly { app, tool } => (
+            "json_only",
+            format!("{app}: `{tool}` no longer requires its body to be sent as JSON"),
+        ),
+        Widening::Projection { app, tool } => (
+            "projection",
+            format!("{app}: `{tool}` lets the agent see more of its answers"),
+        ),
+        Widening::ToolReach { app, tool, what } => {
+            ("tool_reach", format!("{app}: `{tool}` {what}"))
+        }
+        Widening::ToolEscape { app, tool, removed } => (
+            "tool_escape",
+            if *removed {
+                format!(
+                    "{app}: `{tool}` is gone, so rules and checks for it no longer apply to its requests"
+                )
+            } else {
+                format!(
+                    "{app}: `{tool}` covers fewer requests, so rules and checks for it no longer apply to the rest"
+                )
+            },
+        ),
+        Widening::CardRow { app, tool, row } => (
+            "card_row",
+            match row {
+                Some(r) => {
+                    format!("{app}: the approval card of `{tool}` no longer shows “{r}” as it did")
+                }
+                None => format!("{app}: `{tool}` no longer has its own approval card"),
+            },
+        ),
+        Widening::CardCut { app, tool, row } => (
+            "card_cut",
+            format!("{app}: the approval card of `{tool}` cuts “{row}” short again"),
+        ),
+        Widening::HostRule { app, host } => (
+            "host_rule",
+            format!("{app}: changes how credentials are sent to {host}"),
+        ),
+        Widening::DefaultHost { app, was, now } => (
+            "default_host",
+            format!("{app}: connections on the default server now go to `{now}` (before `{was}`)"),
+        ),
+        Widening::Blocklist { app, host } => (
+            "blocklist",
+            format!("{app}: no longer blocks `{host}` for agents by default"),
+        ),
+        Widening::Scopes { app, tool } => (
+            "scopes",
+            format!("{app}: `{tool}` no longer needs the scopes it did"),
+        ),
+        Widening::CardRequired { app, tool } => (
+            "card_required",
+            format!(
+                "{app}: `{tool}` no longer refuses a request whose approval card cannot be checked"
+            ),
+        ),
     };
     PluginWidening {
         kind: kind.to_owned(),

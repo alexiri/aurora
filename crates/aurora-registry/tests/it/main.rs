@@ -24,3 +24,4 @@ mod secret_link;
 mod semver_precedence;
 mod snapshot;
 mod webhook;
+mod widening;
