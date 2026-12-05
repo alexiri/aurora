@@ -101,6 +101,31 @@ pub async fn check(
     if !is_cross(from, to) {
         return Ok(None);
     }
+    if let Some(stop) = standing_stop(conn, link, from, to, true).await? {
+        return Ok(Some(stop));
+    }
+    // 4. The person, in their own right, on both workspaces.
+    let Some(user) = requester else {
+        return Ok(Some(Stop::Requester));
+    };
+    for ws in [from.workspace_id, to.workspace_id] {
+        if authz::own_access(&mut *conn, user, ws).await?.is_none() {
+            return Ok(Some(Stop::Requester));
+        }
+    }
+    Ok(None)
+}
+
+/// Conditions 1 to 3 for two agents of two organizations: everything that does not depend on a
+/// person. `lock` reads the organizations `FOR SHARE`, as a decision that writes must; a listing
+/// passes `false`.
+pub async fn standing_stop(
+    conn: &mut PgConnection,
+    link: &AgentLinkRow,
+    from: &AgentRow,
+    to: &AgentRow,
+    lock: bool,
+) -> Result<Option<Stop>, ApiError> {
     // 1. The link and its consent state, on both sides.
     if link.policy_of(from.id).is_none_or(|p| p == "blocked")
         || link.policy_of(to.id).is_none_or(|p| p == "blocked")
@@ -113,28 +138,18 @@ pub async fn check(
     // one decision the link's views and the settle use (`pause_of`, over every flow the link
     // allows): a link shown paused carries no task in either direction, so a task the settle
     // would end at its next pass never opens (P6-XORG-1 security review).
-    let facts = repo::load(conn, &[from.org_id, to.org_id], true).await?;
+    let facts = repo::load(conn, &[from.org_id, to.org_id], lock).await?;
     let (Some(f), Some(t)) = (facts.get(&from.org_id), facts.get(&to.org_id)) else {
         return Ok(Some(Stop::Organizations));
     };
     if !repo::allowed_between(f, t) {
         return Ok(Some(Stop::Organizations));
     }
-    match repo::pause_of(f, t, true, link.allows(to.id)) {
-        None => {}
-        Some(p) if p.reason == "governance_gate" => return Ok(Some(Stop::Governance)),
-        Some(_) => return Ok(Some(Stop::Organizations)),
-    }
-    // 4. The person, in their own right, on both workspaces.
-    let Some(user) = requester else {
-        return Ok(Some(Stop::Requester));
-    };
-    for ws in [from.workspace_id, to.workspace_id] {
-        if authz::own_access(&mut *conn, user, ws).await?.is_none() {
-            return Ok(Some(Stop::Requester));
-        }
-    }
-    Ok(None)
+    Ok(match repo::pause_of(f, t, true, link.allows(to.id)) {
+        None => None,
+        Some(p) if p.reason == "governance_gate" => Some(Stop::Governance),
+        Some(_) => Some(Stop::Organizations),
+    })
 }
 
 /// (P6-XORG-1) The audit rows of one step of a cross-organization task or link, one in **each**

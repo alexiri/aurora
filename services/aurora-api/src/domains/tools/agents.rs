@@ -30,7 +30,7 @@ fn parse<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolError> {
     serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))
 }
 
-fn fail(e: ApiError) -> ToolError {
+pub(super) fn fail(e: ApiError) -> ToolError {
     if e.status().is_client_error() {
         ToolError::Failed(e.message().to_owned())
     } else {
@@ -87,11 +87,11 @@ struct MessageArgs {
 impl PlatformTool for MessageAgent {
     common!(
         "message_agent",
-        "Ask another agent (id or @handle, see list_agents) to do something. While a person is \
-         talking to you this opens a peer task: the other agent works on it and its report \
-         comes back to this conversation. Inside an open task you may reply to the requesting \
-         agent. Messages may need a person's approval first; the result then says \
-         pending_approval.",
+        "Ask another agent (id or @handle, see list_agents) to do something. If a handle names \
+         more than one agent, use the id. While a person is talking to you this opens a peer \
+         task: the other agent works on it and its report comes back to this conversation. \
+         Inside an open task you may reply to the requesting agent. Messages may need a \
+         person's approval first; the result then says pending_approval.",
         json!({"type": "object", "additionalProperties": false, "required": ["agent", "text"],
             "properties": {"agent": {"type": "string"}, "text": {"type": "string"}}})
     );
