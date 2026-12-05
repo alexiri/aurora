@@ -16,6 +16,22 @@ fn read(path: &str) -> Manifest {
     Manifest::parse(&y, "9.9.9").unwrap_or_else(|e| panic!("{path}: {e:?}"))
 }
 
+/// (FIX-344) From any version before 2.7.0, the Enterprise git tools leave the paths under
+/// `/api/`: the app does not block what no tool names, so a request there that ends like a git
+/// operation can still be sent, and rules naming the git tools no longer meet it. That is all
+/// a GitHub step reports.
+fn check_github(previous: &str) {
+    let escape = |tool: &str| aurora_registry::diff::Widening::ToolEscape {
+        app: "github-ghes".into(),
+        tool: tool.into(),
+        removed: false,
+    };
+    assert_eq!(
+        check_upgrade("github", previous, "2.7.0"),
+        [escape("git_fetch"), escape("git_push")]
+    );
+}
+
 fn check(id: &str, previous: &str, shipped: &str) {
     let w = check_upgrade(id, previous, shipped);
     assert!(
@@ -59,14 +75,13 @@ fn lookup_tools(id: &str, w: &[aurora_registry::diff::Widening]) -> Vec<String> 
 fn github_2_0_0_still_upgrades_to_the_shipped_version_without_widening() {
     // 2.1.0 (FIX-133/136) is superseded by 2.2.0 (FIX-135); an install still on 2.0.0 takes the
     // shipped version the same way.
-    check("github", "2.0.0", "2.7.0");
+    check_github("2.0.0");
 }
 
-/// (FIX-341) The Enterprise git tools never match under `/api/`: matching less widens nothing,
-/// so an install on 2.6.0 takes 2.7.0 by itself.
+/// (FIX-341) The Enterprise git tools never match under `/api/`.
 #[test]
-fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_widening() {
-    check("github", "2.6.0", "2.7.0");
+fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_reports_only_that_over_2_6_0() {
+    check_github("2.6.0");
     let new = read("../../plugins/builtin/github/plugin.yaml");
     let app = new
         .apps
@@ -94,7 +109,7 @@ fn github_2_7_0_keeps_git_out_of_the_enterprise_api_and_replaces_2_6_0_without_w
 /// members.
 #[test]
 fn github_2_2_0_and_atlassian_1_1_0_declare_families_widening_only_the_card_lookup() {
-    check("github", "2.1.0", "2.7.0");
+    check_github("2.1.0");
     let w = check_upgrade("atlassian", "1.0.3", "1.7.0");
     assert_eq!(lookup_tools("atlassian", &w), ["update_content"]);
     for (id, fams) in [

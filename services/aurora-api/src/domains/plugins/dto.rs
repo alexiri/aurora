@@ -336,10 +336,12 @@ fn widening(w: &Widening) -> PluginWidening {
         Widening::ToolEscape { app, tool, removed } => (
             "tool_escape",
             if *removed {
-                format!("{app}: `{tool}` is gone, so its checks no longer apply to its requests")
+                format!(
+                    "{app}: `{tool}` is gone, so rules and checks for it no longer apply to its requests"
+                )
             } else {
                 format!(
-                    "{app}: `{tool}` covers fewer requests, so its checks no longer apply to the rest"
+                    "{app}: `{tool}` covers fewer requests, so rules and checks for it no longer apply to the rest"
                 )
             },
         ),
@@ -355,6 +357,22 @@ fn widening(w: &Widening) -> PluginWidening {
         Widening::CardCut { app, tool, row } => (
             "card_cut",
             format!("{app}: the approval card of `{tool}` cuts “{row}” short again"),
+        ),
+        Widening::HostRule { app, host } => (
+            "host_rule",
+            format!("{app}: changes how credentials are sent to {host}"),
+        ),
+        Widening::DefaultHost { app, was, now } => (
+            "default_host",
+            format!("{app}: connections on the default server now go to `{now}` (before `{was}`)"),
+        ),
+        Widening::Blocklist { app, host } => (
+            "blocklist",
+            format!("{app}: no longer blocks `{host}` for agents by default"),
+        ),
+        Widening::Scopes { app, tool } => (
+            "scopes",
+            format!("{app}: `{tool}` no longer needs the scopes it did"),
         ),
         Widening::CardRequired { app, tool } => (
             "card_required",

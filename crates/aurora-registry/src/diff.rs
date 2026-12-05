@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 mod tools;
 
-use crate::claims::claim_key;
-use crate::manifest::{Hook, Manifest, UrlOrTemplate};
+use crate::claims::{claim_key, rule_fingerprint, static_hosts};
+use crate::manifest::{App, Hook, HostRule, INSTANCE_HOST, Manifest, UrlOrTemplate};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Widening {
@@ -114,8 +114,8 @@ pub enum Widening {
         tool: String,
         what: String,
     },
-    /// (FIX-344) A tool with a check or an ask by default covers fewer requests (or is gone), so
-    /// the requests it left are no longer held to it.
+    /// (FIX-344) A tool covers fewer requests (or is gone) while what it left can still be sent,
+    /// so rules and checks that named it no longer meet those requests.
     ToolEscape {
         app: String,
         tool: String,
@@ -136,6 +136,29 @@ pub enum Widening {
     },
     /// (FIX-344) A card whose unverifiable lookup refused the request now only asks about it.
     CardRequired {
+        app: String,
+        tool: String,
+    },
+    /// (FIX-344) A host rule both versions claim treats requests and credentials differently
+    /// (`inject`, `tenant`, `rewrite_host`, `finalize`, `transform`, `intercept`,
+    /// `passthrough`); `host` is the claim's host, with its path prefix if it has one.
+    HostRule {
+        app: String,
+        host: String,
+    },
+    /// (FIX-344) The default server of an app with instances moved: connections on it follow.
+    DefaultHost {
+        app: String,
+        was: String,
+        now: String,
+    },
+    /// (FIX-344) A host the app's `agent.default_blocklist` blocked is no longer listed.
+    Blocklist {
+        app: String,
+        host: String,
+    },
+    /// (FIX-344) A tool refuses fewer connections for lacking a scope.
+    Scopes {
         app: String,
         tool: String,
     },
@@ -186,12 +209,66 @@ fn zones(m: &Manifest) -> BTreeSet<String> {
     z
 }
 
+/// What a rule claims, as `(claim key, the host in words)`: its own matcher and, for an
+/// `{instance}` rule, the app's default server and presets.
+fn rule_keys<'a>(app: &'a App, r: &'a HostRule) -> impl Iterator<Item = (String, String)> + 'a {
+    let prefix = r.matcher.path_prefix.as_deref();
+    let own = r.matcher.host.as_str();
+    std::iter::once(own)
+        .chain(static_hosts(app, r).filter(move |h| *h != own))
+        .map(move |host| {
+            let shown = if host == INSTANCE_HOST {
+                "the app's registered servers"
+            } else {
+                host
+            };
+            (
+                claim_key(host, prefix),
+                format!("{shown}{}", prefix.filter(|p| *p != "/").unwrap_or("")),
+            )
+        })
+}
+
 fn claim_keys(m: &Manifest) -> BTreeSet<String> {
     m.apps
         .iter()
-        .flat_map(|a| &a.hosts)
-        .map(|h| claim_key(&h.matcher.host, h.matcher.path_prefix.as_deref()))
+        .flat_map(|a| a.hosts.iter().flat_map(move |r| rule_keys(a, r)))
+        .map(|(key, _)| key)
         .collect()
+}
+
+/// Rules over a claim both versions hold that do something else with its requests. A claim is
+/// compared with the same app's; a named host another app held before, with that app's.
+fn host_rules(old: &Manifest, new: &Manifest, out: &mut Vec<Widening>) {
+    for a in &new.apps {
+        for r in &a.hosts {
+            for (key, shown) in rule_keys(a, r) {
+                let held: Vec<(&App, &HostRule)> = old
+                    .apps
+                    .iter()
+                    .flat_map(|o| o.hosts.iter().map(move |x| (o, x)))
+                    .filter(|(o, x)| rule_keys(o, x).any(|(k, _)| k == key))
+                    .collect();
+                let own = held.iter().any(|(o, _)| o.about.id == a.about.id);
+                // Every app with instances claims `{instance}`: another's says nothing.
+                if !own && key.starts_with(INSTANCE_HOST) {
+                    continue;
+                }
+                let mut before = held
+                    .iter()
+                    .filter(|(o, _)| !own || o.about.id == a.about.id)
+                    .peekable();
+                let now = rule_fingerprint(&key, r);
+                if before.peek().is_some() && !before.any(|(_, x)| rule_fingerprint(&key, x) == now)
+                {
+                    out.push(Widening::HostRule {
+                        app: a.about.id.clone(),
+                        host: shown,
+                    });
+                }
+            }
+        }
+    }
 }
 
 pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
@@ -229,6 +306,7 @@ pub fn widens(old: &Manifest, new: &Manifest) -> Vec<Widening> {
             .cloned()
             .map(Widening::HostClaim),
     );
+    host_rules(old, new, &mut out);
     let old_zones = zones(old);
     out.extend(
         zones(new)

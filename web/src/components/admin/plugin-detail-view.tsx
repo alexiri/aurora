@@ -79,6 +79,10 @@ const PLAIN_WIDENINGS = new Set([
   "card_row",
   "card_cut",
   "card_required",
+  "host_rule",
+  "default_host",
+  "blocklist",
+  "scopes",
   "refusal",
 ]);
 
