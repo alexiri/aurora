@@ -210,6 +210,18 @@ pub fn frozen_agent_sql(agent_col: &str) -> String {
     )
 }
 
+/// Those of `agents` that are effectively frozen ([`frozen_agent_sql`]).
+pub async fn frozen_among(conn: &mut PgConnection, agents: &[Uuid]) -> Result<Vec<Uuid>, DbError> {
+    let sql = format!(
+        "SELECT a.id FROM agents a WHERE a.id = ANY($1) AND {}",
+        frozen_agent_sql("a.id")
+    );
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(agents)
+        .fetch_all(conn)
+        .await?)
+}
+
 fn level_of(s: &str) -> Scope {
     Scope::parse(s).unwrap_or(Scope::Agent)
 }
